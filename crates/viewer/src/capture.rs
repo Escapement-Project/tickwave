@@ -1,14 +1,14 @@
 use std::fs::File;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
-use escapement_tickwave_egui::view::format::annotations::MeasureKind;
+use escapement_tickwave_egui::view::format::annotations::{self, Analysis, MeasureKind};
 use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
 use escapement_tickwave_egui::view::readouts::{
     Measure, Reading, format_interval, format_rate, measure_reading,
@@ -19,7 +19,7 @@ use escapement_tickwave_egui::{
     TraceState, UNDER, ViewState, Viewer, Window, Y,
 };
 
-use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
+use crate::annotation_edit::{self, At, EDITOR_WIDTH, Editing, Landed, Show};
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
@@ -69,6 +69,15 @@ pub struct Capture {
     editor_open: bool,
     /// The sidecar document the editor edits, kept while it is closed.
     editing: Editing,
+    /// The decoders as last bound or written into the document: a change the reader makes in
+    /// the decoder dialog differs from it, and goes into the document's `[[decode]]` tables.
+    recipe: Recipe,
+    /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
+    /// recording: a decode bound again in place takes the document's text as it is then.
+    viewed: Arc<Mutex<Option<Arc<Sidecar>>>>,
+    /// How many decodes have started.
+    #[cfg(test)]
+    starts: usize,
     target: Option<DestinationRequest>,
     citation: Option<String>,
     keep_window: bool,
@@ -309,7 +318,7 @@ impl Capture {
             traces,
             lanes,
             order,
-            sidecar,
+            sidecar: sidecar.clone(),
             sidecar_problems,
             measure: Default::default(),
             decode_problem,
@@ -319,6 +328,10 @@ impl Capture {
             stepper: Stepper::default(),
             editor_open: false,
             editing: Editing::Idle,
+            recipe: Recipe::default(),
+            viewed: Arc::new(Mutex::new(sidecar)),
+            #[cfg(test)]
+            starts: 0,
             target: None,
             citation: None,
             keep_window: false,
@@ -417,19 +430,38 @@ impl Capture {
 
     /// The editor beside the plot, and the document's changes as they land, which the viewer
     /// already reads: the catalog the stepper and the Annotations panel read is read again, and a
-    /// decode binds again where the decoded items' aliases changed. Called every frame, the
+    /// decode binds again where the decoded items' aliases changed. The decoders as the reader
+    /// changed them go into the document, read first where it isn't. Called every frame, the
     /// editor open or not.
-    pub fn editor_panel(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
-        match self.editing.poll() {
+    pub fn editor_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: Option<&eframe::Frame>,
+        palette: &Palette,
+    ) {
+        self.take_recipe(ui.ctx());
+        match self.editing.poll(ui.ctx()) {
             Some(Landed::Shown { aliases }) => {
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
+                *self.viewed() = self.read_sidecar();
                 if aliases && let Some((decode, _)) = &self.decode {
                     let recipe = decode.recipe();
                     self.start_decode(ui.ctx(), recipe);
                 }
             }
-            Some(Landed::Saved(sidecar)) => self.sidecar = Some(sidecar),
+            Some(Landed::Discarded { aliases, tables }) => {
+                self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
+                *self.viewed() = self.read_sidecar();
+                self.take_back_decoders(ui.ctx(), aliases, &tables);
+            }
+            Some(Landed::Saved(sidecar)) => {
+                self.sidecar = Some(sidecar);
+                *self.viewed() = self.read_sidecar();
+            }
             None => {}
+        }
+        if let Some(show) = self.editing.take_show() {
+            self.show_annotation(show);
         }
         if !self.editor_open {
             return;
@@ -437,12 +469,93 @@ impl Capture {
         let plot = annotation_edit::Plot {
             selection: self.state.selection.clone(),
             a: self.cursors.resolved_ticks()[0],
-            selected_id: self.navigation.selected_id(),
         };
         egui::Panel::right("annotation editor")
             .resizable(false)
             .exact_size(EDITOR_WIDTH)
-            .show(ui, |ui| self.editing.show(ui, frame, &plot));
+            .show(ui, |ui| self.editing.show(ui, frame, &plot, palette));
+    }
+
+    /// The sidecar the decode's opener reads.
+    fn viewed(&self) -> std::sync::MutexGuard<'_, Option<Arc<Sidecar>>> {
+        self.viewed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The sidecar the viewer reads: the document's text where it has changes, else the
+    /// capture's own sidecar, or None for the recording's bundled one.
+    fn read_sidecar(&self) -> Option<Arc<Sidecar>> {
+        (self.editing.document())
+            .filter(|d| d.changed())
+            .map(|d| d.previewed())
+            .or_else(|| self.sidecar.clone())
+    }
+
+    /// Where the decoders differ from those last bound or written, their tables go into the
+    /// document on its worker, the sidecar read first where it isn't (the web's `takeRecipe`).
+    fn take_recipe(&mut self, ctx: &egui::Context) {
+        let Some((decode, _)) = &self.decode else {
+            return;
+        };
+        let recipe = decode.recipe();
+        if recipe == self.recipe {
+            return;
+        }
+        let text = annotations::recipe_text(&recipe.to_tables());
+        self.recipe = recipe;
+        self.write_recipe(ctx, text);
+    }
+
+    /// The decoders' tables' TOML into the document, or why they can't be written, which the
+    /// state line then says: the sidecar read first where it isn't.
+    fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
+        if matches!(self.editing, Editing::Idle | Editing::Failed(_)) {
+            self.editing = Editing::open(
+                ctx,
+                self.path.clone(),
+                Arc::clone(&self.viewer),
+                self.sidecar.clone(),
+                self.channels.clone(),
+                None,
+            );
+        }
+        self.editing.take_recipe(ctx, text);
+    }
+
+    /// After a Discard, the decode takes the decoders the sidecar's `[[decode]]` tables give, none
+    /// where it has none, starting again where the reader had changed them; `Capture::recipe`
+    /// takes them too, so nothing is written back. Where the decoders are the sidecar's, it
+    /// starts again only where the aliases changed, as after any change.
+    fn take_back_decoders(&mut self, ctx: &egui::Context, aliases: bool, tables: &[Analysis]) {
+        let Some((decode, _)) = &self.decode else {
+            return;
+        };
+        let recipe = Recipe::from_tables(tables).unwrap_or_else(|error| {
+            self.decode_problem = Some(error.to_string());
+            Recipe::default()
+        });
+        let bound = decode.recipe();
+        if bound != recipe {
+            self.start_decode(ctx, recipe);
+        } else if aliases {
+            self.start_decode(ctx, bound);
+        }
+    }
+
+    /// Shows annotation `show` in the plot as a click on its label in the lane does, the stepper
+    /// and the Annotations panel taking it: its span, or the decoded item an alias cites, which
+    /// the decode finds.
+    fn show_annotation(&mut self, show: Show) {
+        self.stepper.show(&self.navigation, &show.id);
+        self.navigation.select_id(&show.id);
+        self.navigation_problem = None;
+        self.keep_window = false;
+        match show.at {
+            At::Span(span) => {
+                self.state.note = Some(show.id);
+                self.focus_span(span);
+            }
+            At::Citation(citation) => self.citation = Some(citation),
+        }
     }
 
     /// Opens or closes the editor; opening it the first time reads the sidecar on a worker.
@@ -472,11 +585,12 @@ impl Capture {
     }
 
     /// The toolbar's status line where no problem shows: what the navigation is under way with,
-    /// else the save state while there are changes not saved and the editor is closed (open, it
-    /// says so itself), else what reading the annotations left out.
+    /// else, with the editor closed (open, it says so itself), the save state while there are
+    /// changes not saved or why the decoders' change didn't go into the sidecar, else what
+    /// reading the annotations left out.
     pub fn status_line(&self) -> Option<String> {
         let unsaved = (self.editing.document())
-            .filter(|d| !self.editor_open && d.changed())
+            .filter(|d| !self.editor_open && (d.changed() || d.unwritten().is_some()))
             .map(|d| d.state());
         (self.navigation_status())
             .or(unsaved)
@@ -589,11 +703,12 @@ impl Capture {
 
     fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
         let path = self.path.clone();
-        // The sidecar the viewer reads: the editor's text where it has changes.
-        let sidecar = (self.editing.document())
-            .filter(|d| d.changed())
-            .map(|d| d.previewed())
-            .or_else(|| self.sidecar.clone());
+        let viewed = Arc::clone(&self.viewed);
+        self.recipe = recipe.clone();
+        #[cfg(test)]
+        {
+            self.starts += 1;
+        }
         let decode = Decode::start(
             ctx,
             DecodeOptions::default(),
@@ -602,6 +717,10 @@ impl Capture {
             move || {
                 let file = File::open(&path)?;
                 let recording = Recording::open(Arc::new(file), Cache::new(DECODE_CACHE_BYTES))?;
+                // The sidecar the viewer reads as the decode opens, not as it started.
+                let sidecar = viewed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                #[cfg(test)]
+                tests::opened(&path, sidecar.as_deref());
                 let recording = match &sidecar {
                     Some(sidecar) => recording.with_sidecar(&sidecar.hand, &sidecar.included())?,
                     None => recording,
@@ -982,6 +1101,10 @@ impl Capture {
                     if let Some(note) = &shown.clicked_note {
                         self.stepper.show(&self.navigation, &note.id);
                         self.navigation.select_id(&note.id);
+                        // While editing, the form takes it, asking first where it has changes.
+                        if self.editor_open {
+                            self.editing.pick_id(&note.id);
+                        }
                     }
                     #[cfg(feature = "figures")]
                     {
@@ -1233,6 +1356,25 @@ mod tests {
     use std::time::{Duration, Instant};
 
     const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+
+    /// The hand-written text each decode's opener opened the recording with, by the capture's
+    /// path: None for the recording's bundled sidecar.
+    static OPENED: std::sync::Mutex<Vec<(PathBuf, Option<String>)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    pub(crate) fn opened(path: &Path, sidecar: Option<&Sidecar>) {
+        let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+        opened.push((path.to_owned(), sidecar.map(|s| s.hand.clone())));
+    }
+
+    /// What each decode's opener opened `path` with, in order.
+    fn opened_with(path: &Path) -> Vec<Option<String>> {
+        let opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+        (opened.iter())
+            .filter(|(p, _)| p == path)
+            .map(|(_, hand)| hand.clone())
+            .collect()
+    }
 
     #[test]
     fn stored_view_can_list_derived_traces_before_analog_traces() {
@@ -1657,40 +1799,45 @@ channels = ["I", "range", "under_range", "DIO0"]
             let mut ringed = vec![];
             for _ in 0..30 {
                 frame(&mut capture, vec![tab()]).drop_without_applying_deltas();
+                // What the frame drew, taken before its output drops: an assertion that fails
+                // with the output held aborts the run as it unwinds.
                 let out = frame(&mut capture, vec![]);
                 let update = out.platform_output.accesskit_update.as_ref().unwrap();
                 let focused = (update.nodes.iter())
                     .find(|(id, _)| *id == update.focus)
                     .and_then(|(_, n)| n.label().map(str::to_owned));
-                if let Some(label) = focused.filter(|l| l.starts_with("Height of")) {
-                    let shapes = || out.shapes.iter().map(|s| &s.shape);
-                    let rings: Vec<egui::Rect> = (shapes())
-                        .filter_map(|s| match s {
-                            egui::Shape::Rect(r)
-                                if r.stroke.width == escapement_tickwave_desktop::FOCUS_WIDTH =>
-                            {
-                                Some(r.rect.expand(r.stroke.width))
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    assert_eq!(rings.len(), 1, "{label}");
-                    for t in shapes().filter_map(|s| match s {
-                        egui::Shape::Text(t) => Some(t),
+                let shapes = || out.shapes.iter().map(|s| &s.shape);
+                let rings: Vec<egui::Rect> = (shapes())
+                    .filter_map(|s| match s {
+                        egui::Shape::Rect(r)
+                            if r.stroke.width == escapement_tickwave_desktop::FOCUS_WIDTH =>
+                        {
+                            Some(r.rect.expand(r.stroke.width))
+                        }
                         _ => None,
-                    }) {
-                        let text = t.visual_bounding_rect();
+                    })
+                    .collect();
+                let texts: Vec<(String, egui::Rect)> = (shapes())
+                    .filter_map(|s| match s {
+                        egui::Shape::Text(t) => {
+                            Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                out.drop_without_applying_deltas();
+                if let Some(label) = focused.filter(|l| l.starts_with("Height of")) {
+                    assert_eq!(rings.len(), 1, "{label}");
+                    for (words, text) in &texts {
                         // Bounds that only touch share no ink.
                         assert!(
-                            !rings[0].intersect(text).is_positive(),
-                            "{recording:?}: {label}'s ring {:?} over {:?} at {text:?}",
+                            !rings[0].intersect(*text).is_positive(),
+                            "{recording:?}: {label}'s ring {:?} over {words:?} at {text:?}",
                             rings[0],
-                            t.galley.text()
                         );
                     }
                     ringed.push(label);
                 }
-                out.drop_without_applying_deltas();
             }
             ringed.sort();
             ringed.dedup();
@@ -1825,8 +1972,9 @@ channels = ["I", "range", "under_range", "DIO0"]
         capture.state.window = Window::At(376_600_000..377_200_000);
         catalogued(&mut capture, &ctx, size);
         let out = frame(&mut capture, &ctx, size, vec![]);
-        let note = text_at(&out, "Attaching").expect("the attach note drawn");
+        let note = text_at(&out, "Attaching");
         out.drop_without_applying_deltas();
+        let note = note.expect("the attach note drawn");
         for events in click(note) {
             drawn(&mut capture, &ctx, size, events);
         }
@@ -2055,13 +2203,15 @@ label = "Long"
             events,
             ..Default::default()
         };
-        capture.poll_navigation();
-        ctx.run_ui(input, |ui| {
-            ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
-            capture.sidecar_problems(ui);
-            capture.editor_panel(ui, None);
-            capture.annotation_panel(ui, &palette);
-            capture.show(ui, &palette);
+        annotation_edit::tests::as_frame(|| {
+            capture.poll_navigation();
+            ctx.run_ui(input, |ui| {
+                ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
+                capture.sidecar_problems(ui);
+                capture.editor_panel(ui, None, &palette);
+                capture.annotation_panel(ui, &palette);
+                capture.show(ui, &palette);
+            })
         })
     }
 
@@ -2205,24 +2355,27 @@ start = 999999999999
         for _ in 0..3 {
             whole(&mut capture, &ctx, size, vec![]);
         }
+        // The lines drawn, each with its bounds and clip, taken before the output drops: an
+        // assertion that fails with the output held aborts the run as it unwinds.
         let out = whole_output(&mut capture, &ctx, size, vec![]);
-        let mut drawn = 0;
-        for s in &out.shapes {
-            if let egui::Shape::Text(text) = &s.shape
-                && text.galley.text().starts_with("annotation ")
-            {
-                let bounds = text.visual_bounding_rect();
-                assert!(
-                    s.clip_rect.contains_rect(bounds),
-                    "{:?} cut off: {bounds:?} in {:?}",
-                    text.galley.text(),
-                    s.clip_rect
-                );
-                drawn += 1;
-            }
-        }
+        let drawn: Vec<(String, egui::Rect, egui::Rect)> = (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("annotation ") => Some((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect(),
+                    s.clip_rect,
+                )),
+                _ => None,
+            })
+            .collect();
         out.drop_without_applying_deltas();
-        assert_eq!(drawn, 3);
+        for (words, bounds, clip) in &drawn {
+            assert!(
+                clip.contains_rect(*bounds),
+                "{words:?} cut off: {bounds:?} in {clip:?}"
+            );
+        }
+        assert_eq!(drawn.len(), 3);
         for events in click(at(&nodes, "Close").center()) {
             whole(&mut capture, &ctx, size, events);
         }
@@ -2265,6 +2418,66 @@ start = 999999999999
         let nodes = whole(capture, ctx, size, vec![]);
         for events in click(at(&nodes, label).center()) {
             whole(capture, ctx, size, events);
+        }
+    }
+
+    /// The editor list's row of annotation `id`: its words start with the id.
+    fn row_of(nodes: &[(String, egui::Rect)], id: &str) -> Option<egui::Rect> {
+        let (dot, comma) = (format!("{id} · "), format!("{id}, "));
+        (nodes.iter())
+            .find(|(l, _)| l == id || l.starts_with(&dot) || l.starts_with(&comma))
+            .map(|(_, r)| *r)
+    }
+
+    /// The editor list's row of `id`, brought into the window: the editor's body turned to its
+    /// foot first, so the whole list is in the window, then the list to its top and down a row at
+    /// a time until the row is. The nodes of the frame it shows in.
+    fn show_row(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        id: &str,
+    ) -> (egui::Rect, Vec<(String, egui::Rect)>) {
+        let body = egui::pos2(size.x - EDITOR_WIDTH / 2.0, 150.0);
+        for _ in 0..4 {
+            turn(capture, ctx, size, body, -400.0);
+        }
+        let list = egui::pos2(size.x - 200.0, size.y - 30.0);
+        turn(capture, ctx, size, list, 100_000.0);
+        for _ in 0..200 {
+            let nodes = whole(capture, ctx, size, vec![]);
+            if let Some(r) = row_of(&nodes, id).filter(|r| r.bottom() <= size.y) {
+                return (r, nodes);
+            }
+            turn(capture, ctx, size, list, -30.0);
+        }
+        let nodes = whole(capture, ctx, size, vec![]);
+        panic!("{id}'s row never in the window: {nodes:?}");
+    }
+
+    /// Clicks the editor list's row of `id`, brought into the window first.
+    fn press_row(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2, id: &str) {
+        let (r, _) = show_row(capture, ctx, size, id);
+        for events in click(r.center()) {
+            whole(capture, ctx, size, events);
+        }
+    }
+
+    /// The wheel turned `by` points over `at`, and the frames that ease it.
+    fn turn(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2, at: egui::Pos2, by: f32) {
+        let turn = vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, by),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        whole(capture, ctx, size, turn);
+        for _ in 0..30 {
+            whole(capture, ctx, size, vec![]);
         }
     }
 
@@ -2482,6 +2695,958 @@ start = 999999999999
         }
     }
 
+    /// A node's role, words, whether it is off, and where.
+    struct Node {
+        role: egui::accesskit::Role,
+        label: String,
+        value: String,
+        off: bool,
+        rect: egui::Rect,
+    }
+
+    fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
+        let update = output.platform_output.accesskit_update.as_ref().unwrap();
+        (update.nodes.iter())
+            .filter_map(|(_, n)| {
+                let b = n.bounds()?;
+                Some(Node {
+                    role: n.role(),
+                    label: n.label().unwrap_or_default().replace('\u{a0}', " "),
+                    value: n.value().unwrap_or_default().replace('\u{a0}', " "),
+                    off: n.is_disabled(),
+                    rect: egui::Rect::from_min_max(
+                        egui::pos2(b.x0 as f32, b.y0 as f32),
+                        egui::pos2(b.x1 as f32, b.y1 as f32),
+                    ),
+                })
+            })
+            .collect()
+    }
+
+    /// A frame's nodes and the text it drew, each with where, the frame's output dropped first:
+    /// a test's assertion that fails with an output held aborts the whole run as it unwinds.
+    fn seen(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+    ) -> (Vec<Node>, Vec<(String, egui::Rect)>) {
+        let out = whole_output(capture, ctx, size, vec![]);
+        let nodes = nodes_of(&out);
+        let texts = (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        (nodes, texts)
+    }
+
+    /// The field or button in the form's row that `label` names: the first control right of it.
+    fn field<'a>(nodes: &'a [Node], label: &str) -> &'a Node {
+        use egui::accesskit::Role;
+        let name = (nodes.iter())
+            .find(|n| n.role == Role::Label && (n.label == label || n.value == label))
+            .unwrap_or_else(|| panic!("{label}'s label"));
+        let y = name.rect.center().y;
+        (nodes.iter())
+            .filter(|n| {
+                matches!(
+                    n.role,
+                    Role::TextInput | Role::MultilineTextInput | Role::Button | Role::ComboBox
+                ) && n.rect.left() > name.rect.right()
+                    && n.rect.top() <= y + 12.0
+                    && n.rect.bottom() >= y - 12.0
+            })
+            .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+            .unwrap_or_else(|| panic!("{label}'s field"))
+    }
+
+    /// The form's title: the strong label over its Add or Apply.
+    fn title(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2) -> String {
+        let out = whole_output(capture, ctx, size, vec![]);
+        let nodes = nodes_of(&out);
+        out.drop_without_applying_deltas();
+        let button = (nodes.iter())
+            .filter(|n| n.role == egui::accesskit::Role::Button)
+            .find(|n| n.label == "Add" || n.label == "Apply")
+            .expect("Add or Apply")
+            .rect;
+        (nodes.iter())
+            .filter(|n| n.role == egui::accesskit::Role::Label)
+            .filter(|n| {
+                n.rect.bottom() <= button.top() + 1.0 && n.rect.left() >= button.left() - 1.0
+            })
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .map(|n| {
+                if n.label.is_empty() {
+                    n.value.clone()
+                } else {
+                    n.label.clone()
+                }
+            })
+            .expect("the form's title")
+    }
+
+    /// Clicks the button `label` names in the ask about the form's changes, not the form's of the
+    /// same words.
+    fn answer(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2, label: &str) {
+        let nodes = whole(capture, ctx, size, vec![]);
+        let ask = *at(&nodes, annotation_edit::ASK);
+        let button = (nodes.iter())
+            .filter(|(l, r)| l == label && r.top() >= ask.bottom() - 1.0)
+            .map(|(_, r)| *r)
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap_or_else(|| panic!("{label} in the ask"));
+        for events in click(button.center()) {
+            whole(capture, ctx, size, events);
+        }
+    }
+
+    /// Types `text` into the form's field that `label` names, in place of what it holds.
+    fn retype(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        label: &str,
+        text: &str,
+    ) {
+        let at = field(&seen(capture, ctx, size).0, label).rect.center();
+        for events in click(at) {
+            whole(capture, ctx, size, events);
+        }
+        whole(
+            capture,
+            ctx,
+            size,
+            vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        whole(capture, ctx, size, vec![egui::Event::Text(text.into())]);
+    }
+
+    fn pressed_with(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    /// The editor's list: every annotation in sidecar order, the hand-written file's then the
+    /// generator's lines, each in the web's words (`renderList`): "id · kind · label", its times,
+    /// and "names X" for an alias or "from src, named Y" for a generated one. The expected rows
+    /// are identify-swd.annotations.toml's and identify-swd.swd.jsonl's, read by hand. The row
+    /// drawn says the same.
+    #[test]
+    fn the_editors_list_holds_every_annotation_in_sidecar_order() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let rows = capture.editing.document().unwrap().rows();
+        // 8 hand-written, and the generator file's 688 lines less its first.
+        assert_eq!(rows.len(), 8 + 687);
+        let ids: Vec<&str> = (rows.iter().take(9))
+            .map(|r| r[0].split(" · ").next().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "first-wait",
+                "attach",
+                "line-reset",
+                "jtag-to-swd",
+                "dpidr-read",
+                "dpidr-request",
+                "dpidr-ack",
+                "reset-clock",
+                "swd/reset/376719436"
+            ]
+        );
+        let row = |what: &str, when: &str, from: &str| -> [String; 3] {
+            [what.into(), when.into(), from.into()]
+        };
+        assert_eq!(
+            rows[0],
+            row(
+                "first-wait · wait · The target answers WAIT",
+                "379.065159 ms to 379.068159 ms",
+                "names swd/wait/379065159"
+            )
+        );
+        assert_eq!(
+            rows[1],
+            row(
+                "attach · attach · Attaching: line reset, select, line reset, then the first read",
+                "376.719436 ms to 377.140560 ms",
+                ""
+            )
+        );
+        assert_eq!(
+            rows[8],
+            row(
+                "swd/reset/376719436 · reset · line reset, 51 clocks",
+                "376.719436 ms to 376.774581 ms",
+                "from swd, named line-reset"
+            )
+        );
+        assert_eq!(
+            rows[10],
+            row(
+                "swd/reset/376944982 · reset · line reset, 51 clocks",
+                "376.944982 ms to 377.000125 ms",
+                "from swd"
+            )
+        );
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        assert!(
+            nodes.iter().any(|(l, _)| l
+                == "first-wait · wait · The target answers WAIT, 379.065159\u{a0}ms to \
+                    379.068159\u{a0}ms, names swd/wait/379065159"),
+            "{nodes:?}"
+        );
+    }
+
+    /// ↑ and ↓ beside a hand-written row move it in the file; the first can't go up. A generated
+    /// row has neither.
+    #[test]
+    fn the_arrows_move_a_hand_written_annotation() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let out = whole_output(&mut capture, &ctx, size, vec![]);
+        let nodes = nodes_of(&out);
+        out.drop_without_applying_deltas();
+        let arrow = |label: &str| (nodes.iter()).find(|n| n.label == label).map(|n| n.off);
+        assert_eq!(
+            arrow("Move up: first-wait"),
+            Some(true),
+            "the first can't go up"
+        );
+        assert_eq!(arrow("Move down: first-wait"), Some(false));
+        press(&mut capture, &ctx, size, "Move down: first-wait");
+        landed(&mut capture, &ctx, size);
+        let order = |capture: &Capture| {
+            let text = capture.editing.document().unwrap().text().to_owned();
+            (
+                text.find("id = \"attach\"").unwrap(),
+                text.find("id = \"first-wait\"").unwrap(),
+            )
+        };
+        let (attach, first) = order(&capture);
+        assert!(attach < first, "moved down");
+        let rows = capture.editing.document().unwrap().rows();
+        assert!(rows[0][0].starts_with("attach · "), "{:?}", rows[0]);
+        assert!(rows[1][0].starts_with("first-wait · "), "{:?}", rows[1]);
+        press(&mut capture, &ctx, size, "Move up: first-wait");
+        landed(&mut capture, &ctx, size);
+        let (attach, first) = order(&capture);
+        assert!(first < attach, "and up again");
+        // The form follows the annotation it shows as it moves: Apply then changes that one.
+        press_row(&mut capture, &ctx, size, "attach");
+        press(&mut capture, &ctx, size, "Move up: attach");
+        landed(&mut capture, &ctx, size);
+        let rows = capture.editing.document().unwrap().rows();
+        assert!(rows[0][0].starts_with("attach · "), "{:?}", rows[0]);
+        retype(&mut capture, &ctx, size, "Label", "Attaching");
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let apply = (nodes.iter())
+            .filter(|(l, _)| l == "Apply")
+            .map(|(_, r)| *r)
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap();
+        for events in click(apply.center()) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        landed(&mut capture, &ctx, size);
+        let doc = capture.editing.document().unwrap();
+        assert_eq!(doc.problem(), None);
+        let text = doc.text();
+        let table = |id: &str| {
+            let at = text.find(&format!("id = \"{id}\"")).unwrap();
+            text[at..]
+                .split("[[annotation]]")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        assert!(table("attach").contains("label = \"Attaching\""), "{text}");
+        assert!(
+            table("first-wait").contains("The target answers WAIT"),
+            "{text}"
+        );
+        // The last hand-written row and the first generated one, in view together: arrows on the
+        // one, none on the other, and the last can't go down.
+        let (_, nodes) = show_row(&mut capture, &ctx, size, "swd/reset/376719436");
+        let has = |label: &str| nodes.iter().any(|(l, _)| l == label);
+        assert!(
+            has("Move up: reset-clock") && has("Move down: reset-clock"),
+            "{nodes:?}"
+        );
+        assert!(!has("Move up: swd/reset/376719436") && !has("Move down: swd/reset/376719436"));
+        let last = (seen(&mut capture, &ctx, size).0.into_iter())
+            .find(|n| n.label == "Move down: reset-clock");
+        assert!(last.unwrap().off, "the last can't go down");
+    }
+
+    /// Another annotation picked while the form differs from the one it shows asks first.
+    /// Keep editing stays with the changes; Discard drops them and takes the other; Apply applies
+    /// them, then takes the other. With the form as it opened, nothing is asked.
+    #[test]
+    fn picking_another_annotation_asks_first_where_the_form_has_changes() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let before = capture.editing.document().unwrap().text().to_owned();
+        let asked = |capture: &Capture| capture.editing.document().unwrap().asking();
+        // Unchanged: nothing asked.
+        press_row(&mut capture, &ctx, size, "attach");
+        assert_eq!(title(&mut capture, &ctx, size), "attach");
+        press_row(&mut capture, &ctx, size, "dpidr-read");
+        assert!(!asked(&capture));
+        assert_eq!(title(&mut capture, &ctx, size), "dpidr-read");
+        // Keep editing.
+        retype(&mut capture, &ctx, size, "Label", "Reading DPIDR");
+        press_row(&mut capture, &ctx, size, "attach");
+        assert!(asked(&capture));
+        let said = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(said.iter().any(|l| l == annotation_edit::ASK), "{said:?}");
+        answer(&mut capture, &ctx, size, "Keep editing");
+        assert!(!asked(&capture));
+        assert_eq!(title(&mut capture, &ctx, size), "dpidr-read");
+        let nodes = seen(&mut capture, &ctx, size).0;
+        assert_eq!(field(&nodes, "Label").value, "Reading DPIDR");
+        // Discard.
+        press_row(&mut capture, &ctx, size, "attach");
+        answer(&mut capture, &ctx, size, "Discard");
+        assert_eq!(title(&mut capture, &ctx, size), "attach");
+        assert_eq!(capture.editing.document().unwrap().text(), before);
+        // Apply.
+        retype(&mut capture, &ctx, size, "Label", "Attach");
+        press_row(&mut capture, &ctx, size, "first-wait");
+        answer(&mut capture, &ctx, size, "Apply");
+        landed(&mut capture, &ctx, size);
+        let text = capture.editing.document().unwrap().text().to_owned();
+        assert!(text.contains("label = \"Attach\"\n"), "{text}");
+        assert_eq!(title(&mut capture, &ctx, size), "first-wait");
+    }
+
+    /// An alias's span and channels are the annotation's it names, shown with their fields off and
+    /// its times in the list's words; the form keeps its height from a span's annotation to an alias.
+    #[test]
+    fn an_aliass_span_and_channels_are_off_and_the_form_keeps_its_height() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let form = |capture: &mut Capture| {
+            let out = whole_output(capture, &ctx, size, vec![]);
+            let nodes = nodes_of(&out);
+            out.drop_without_applying_deltas();
+            let f = |label: &str| {
+                let n = field(&nodes, label);
+                (n.label.clone(), n.value.clone(), n.off)
+            };
+            let foot = field(&nodes, "Text").rect.bottom();
+            ([f("Label"), f("Start"), f("End"), f("Channels")], foot)
+        };
+        press_row(&mut capture, &ctx, size, "attach");
+        let (span, foot) = form(&mut capture);
+        assert_eq!(span[1].1, "376.719436 ms");
+        assert!(!span[1].2 && !span[2].2 && !span[3].2, "{span:?}");
+        assert_eq!(span[3].0, "2 channels");
+        press_row(&mut capture, &ctx, size, "first-wait");
+        let (alias, held) = form(&mut capture);
+        assert!(!alias[0].2, "the label takes changes");
+        assert_eq!(
+            (alias[1].1.as_str(), alias[1].2),
+            ("379.065159 ms", true),
+            "the start of swd/wait/379065159"
+        );
+        assert_eq!((alias[2].1.as_str(), alias[2].2), ("379.068159 ms", true));
+        assert_eq!((alias[3].0.as_str(), alias[3].2), ("SWDIO", true));
+        assert_eq!(held, foot, "the form keeps its height");
+    }
+
+    /// A sidecar whose generator file holds one line with a label, a kind and a text.
+    fn events_copy() -> (tempfile::TempDir, PathBuf) {
+        let (dir, recording) = identify_copy(false);
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n\
+             include = [\"identify-swd.events.jsonl\"]\n"
+        );
+        let generated = format!(
+            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"events\",\"recording_id\":\"{CONTENT}\"}}\n\
+             {{\"id\":\"ready\",\"start\":377100000,\"end\":377120000,\"label\":\"Target ready\",\
+             \"kind\":\"event\",\"text\":\"The target answers.\"}}\n"
+        );
+        fs::write(Sidecar::adjacent(&recording), hand).unwrap();
+        fs::write(dir.path().join("identify-swd.events.jsonl"), generated).unwrap();
+        (dir, recording)
+    }
+
+    /// Text drawn whose words start with `starts`, inside `rect`.
+    fn drawn_in(texts: &[(String, egui::Rect)], starts: &str, rect: egui::Rect) -> bool {
+        (texts.iter()).any(|(t, r)| t.starts_with(starts) && rect.contains(r.center()))
+    }
+
+    /// A generated annotation in the form is read-only. Name it opens a new alias of it, whose
+    /// empty Label, Kind and Text show the generated one's as hints, its id made from the label.
+    #[test]
+    fn name_it_opens_an_alias_with_the_generated_ones_words_as_hints() {
+        let (_dir, recording) = events_copy();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        press_row(&mut capture, &ctx, size, "events/ready");
+        assert_eq!(title(&mut capture, &ctx, size), "events/ready");
+        let out = whole_output(&mut capture, &ctx, size, vec![]);
+        let nodes = nodes_of(&out);
+        out.drop_without_applying_deltas();
+        for label in ["Label", "ID", "Start", "Kind", "Text"] {
+            assert!(field(&nodes, label).off, "{label} read-only");
+        }
+        assert_eq!(field(&nodes, "Label").value, "Target ready");
+        // Times it can't change, in the list's words.
+        assert_eq!(field(&nodes, "Start").value, "377.100000 ms");
+        assert_eq!(field(&nodes, "End").value, "377.120000 ms");
+        let apply = (nodes.iter())
+            .find(|n| n.label == "Add" || n.label == "Apply")
+            .unwrap();
+        assert!(apply.off);
+        press(&mut capture, &ctx, size, "⋯");
+        press(&mut capture, &ctx, size, "Name it");
+        assert_eq!(title(&mut capture, &ctx, size), "A name for events/ready");
+        let (nodes, texts) = seen(&mut capture, &ctx, size);
+        let (label, kind, text) = (
+            field(&nodes, "Label"),
+            field(&nodes, "Kind"),
+            field(&nodes, "Text"),
+        );
+        assert_eq!((label.value.as_str(), label.off), ("", false));
+        assert_eq!(kind.value, "");
+        assert_eq!(text.value, "");
+        assert!(
+            drawn_in(&texts, "Target ready", label.rect),
+            "the label's hint"
+        );
+        assert!(drawn_in(&texts, "event", kind.rect), "the kind's hint");
+        assert!(
+            drawn_in(&texts, "The target answers.", text.rect),
+            "the text's hint"
+        );
+        assert_eq!(field(&nodes, "ID").value, "target-ready");
+        assert_eq!(field(&nodes, "Start").value, "377.100000 ms");
+        assert!(field(&nodes, "Start").off);
+    }
+
+    /// The Channels picker says "Every channel" for none, the channel's name for one, and "n
+    /// channels" for several, as the web's; it filters as the reader types.
+    #[test]
+    fn the_channels_picker_says_every_channel_the_name_or_how_many() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        let says = |capture: &mut Capture| {
+            field(&seen(capture, &ctx, size).0, "Channels")
+                .label
+                .clone()
+        };
+        assert_eq!(says(&mut capture), "Every channel");
+        press(&mut capture, &ctx, size, "Every channel");
+        let tick = |capture: &mut Capture, name: &str| {
+            let at = (seen(capture, &ctx, size).0.into_iter())
+                .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == name)
+                .unwrap_or_else(|| panic!("{name}'s choice"))
+                .rect
+                .center();
+            for events in click(at) {
+                whole(capture, &ctx, size, events);
+            }
+        };
+        tick(&mut capture, "SWCLK");
+        assert_eq!(says(&mut capture), "SWCLK");
+        tick(&mut capture, "SWDIO");
+        assert_eq!(says(&mut capture), "2 channels");
+        tick(&mut capture, "SWCLK");
+        assert_eq!(says(&mut capture), "SWDIO");
+    }
+
+    /// The Kind field offers the kinds the sidecar names that match what is typed, ranked as the
+    /// browser's lists rank theirs: a click takes one, and so does Enter on the one lit.
+    #[test]
+    fn the_kind_field_offers_the_sidecars_kinds_that_match() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        let kind = |capture: &mut Capture| {
+            let out = whole_output(capture, &ctx, size, vec![]);
+            let nodes = nodes_of(&out);
+            out.drop_without_applying_deltas();
+            let f = field(&nodes, "Kind");
+            let offered: Vec<String> = (nodes.iter())
+                .filter(|n| {
+                    n.role == egui::accesskit::Role::Button && n.rect.top() >= f.rect.bottom()
+                })
+                .filter(|n| {
+                    n.rect.left() >= f.rect.left() - 1.0 && n.rect.top() < f.rect.bottom() + 200.0
+                })
+                // The list's arrows lie under the form too.
+                .filter(|n| !n.label.starts_with("Move "))
+                .map(|n| n.label.clone())
+                .collect();
+            (f.value.clone(), f.rect, offered)
+        };
+        let (_, field_at, _) = kind(&mut capture);
+        for events in click(field_at.center()) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        whole(
+            &mut capture,
+            &ctx,
+            size,
+            vec![egui::Event::Text("wa".into())],
+        );
+        let (typed, _, offered) = kind(&mut capture);
+        assert_eq!(typed, "wa");
+        assert_eq!(offered, ["wait"], "the kinds that match");
+        let wait = (seen(&mut capture, &ctx, size).0.into_iter())
+            .find(|n| n.role == egui::accesskit::Role::Button && n.label == "wait")
+            .unwrap()
+            .rect;
+        for events in click(wait.center()) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        assert_eq!(kind(&mut capture).0, "wait");
+        for events in click(field_at.center()) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        whole(
+            &mut capture,
+            &ctx,
+            size,
+            vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        whole(
+            &mut capture,
+            &ctx,
+            size,
+            vec![egui::Event::Text("rese".into())],
+        );
+        assert_eq!(kind(&mut capture).2, ["reset"]);
+        whole(&mut capture, &ctx, size, vec![pressed(egui::Key::Enter)]);
+        assert_eq!(kind(&mut capture).0, "reset");
+    }
+
+    /// While editing, a note clicked in the lane goes into the form: a generated one read-only.
+    /// A row clicked in the list shows its annotation in the plot as a note's click does.
+    #[test]
+    fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.state.window = Window::At(377_150_000..377_260_000);
+        edit(&mut capture, &ctx, size);
+        catalogued(&mut capture, &ctx, size);
+        let out = whole_output(&mut capture, &ctx, size, vec![]);
+        let note = text_at(&out, "ABORT write");
+        out.drop_without_applying_deltas();
+        let note = note.expect("a generated note drawn");
+        for events in click(note) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        let id = title(&mut capture, &ctx, size);
+        assert!(id.starts_with("swd/write/"), "{id}");
+        press_row(&mut capture, &ctx, size, "attach");
+        for _ in 0..5 {
+            whole(&mut capture, &ctx, size, vec![]);
+        }
+        assert_eq!(capture.state.note.as_deref(), Some("attach"));
+        let Window::At(window) = &capture.state.window else {
+            panic!("a window");
+        };
+        assert!(
+            window.start <= 376_719_436 && window.end >= 377_140_560,
+            "{window:?} around attach"
+        );
+    }
+
+    /// The decoders as the reader changes them go into the document's `[[decode]]` tables,
+    /// read first where nothing had read it, and the viewer reads them; the decode, which
+    /// changed in place, isn't started again by its own tables coming back.
+    #[test]
+    fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording.clone(), None).unwrap();
+        assert!(capture.decode.is_none());
+        press(&mut capture, &ctx, size, "Decoders");
+        press(&mut capture, &ctx, size, "Add decoder…");
+        let t = Instant::now();
+        while !heard(&whole(&mut capture, &ctx, size, vec![]))
+            .iter()
+            .any(|l| l == "SWD")
+        {
+            assert!(t.elapsed() < Duration::from_secs(20), "the dialog");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        press(&mut capture, &ctx, size, "SWD");
+        press(&mut capture, &ctx, size, "Save");
+        // The dialog binds the change in place: no decode starts.
+        let starts = capture.starts;
+        let t = Instant::now();
+        let text = loop {
+            whole(&mut capture, &ctx, size, vec![]);
+            if let Some(doc) = capture.editing.document()
+                && doc.text().contains("[[decode]]")
+            {
+                break doc.text().to_owned();
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the tables in the document"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert!(text.contains("decoder = \"swd\""), "{text}");
+        assert!(
+            text.contains("id = \"first-wait\""),
+            "the sidecar read first: {text}"
+        );
+        landed(&mut capture, &ctx, size);
+        let tables = capture.viewer.recording(|r| r.analyses().unwrap().0);
+        assert_eq!(tables.len(), 1, "the viewer reads them");
+        assert_eq!(tables[0].decoder, "swd");
+        let opens = opened_with(&recording).len();
+        for _ in 0..30 {
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(opened_with(&recording).len(), opens, "nor opened again");
+        assert_eq!(capture.starts, starts, "not started again");
+        let (decode, _) = capture.decode.as_ref().unwrap();
+        assert_eq!(decode.recipe(), capture.recipe);
+        assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
+    }
+
+    /// The decode of none, its dialog's SWD added and saved: a decoder change the sidecar takes.
+    fn add_swd(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2) {
+        press(capture, ctx, size, "Decoders");
+        press(capture, ctx, size, "Add decoder…");
+        let t = Instant::now();
+        while !heard(&whole(capture, ctx, size, vec![]))
+            .iter()
+            .any(|l| l == "SWD")
+        {
+            assert!(t.elapsed() < Duration::from_secs(20), "the dialog");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        press(capture, ctx, size, "SWD");
+        press(capture, ctx, size, "Save");
+    }
+
+    /// Decoders that can't be written as tables are refused as a change the file can't take:
+    /// the sidecar is read first, nothing is written, and with the editor closed the toolbar says
+    /// why. No recipe fails `recipe_text` (every setting is a bool, a whole number, a string, a
+    /// list of whole numbers or a finite decimal), so the refusal is handed in as the capture
+    /// hands it on.
+    #[test]
+    fn decoders_that_cant_be_written_say_why() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        assert!(matches!(capture.editing, Editing::Idle));
+        capture.write_recipe(&ctx, Err("the recipe: a value TOML can't hold".into()));
+        let says = "The decoders' change can't go into the sidecar: the recipe: a value TOML \
+                    can't hold";
+        let t = Instant::now();
+        while capture.status_line().as_deref() != Some(says) {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "{:?}",
+                capture.status_line()
+            );
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!capture.unsaved(), "nothing written");
+        edit(&mut capture, &ctx, size);
+        let said = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(said.iter().any(|l| l == says), "{said:?}");
+    }
+
+    /// Discard after a decoder change puts the decoders back with the text: the decode takes the
+    /// sidecar's (none here), nothing is unsaved, and nothing is written back.
+    #[test]
+    fn discarding_a_decoder_change_puts_the_decoders_back() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        add_swd(&mut capture, &ctx, size);
+        let t = Instant::now();
+        while !capture.unsaved() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the tables written");
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        edit(&mut capture, &ctx, size);
+        press(&mut capture, &ctx, size, "Discard changes…");
+        press(&mut capture, &ctx, size, "Discard changes");
+        landed(&mut capture, &ctx, size);
+        for _ in 0..30 {
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let (decode, _) = capture.decode.as_ref().unwrap();
+        assert_eq!(decode.recipe(), Recipe::default(), "the sidecar's decoders");
+        assert_eq!(capture.recipe, Recipe::default());
+        assert!(!capture.unsaved(), "nothing written back");
+        let text = capture.editing.document().unwrap().text().to_owned();
+        assert!(!text.contains("[[decode]]"), "{text}");
+    }
+
+    /// A decoder change that comes while another change is under way waits for it and goes in
+    /// after: the annotation added and the decoder's table both land.
+    #[test]
+    fn a_decoder_change_during_another_goes_in_after_it() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let held = annotation_edit::tests::hold(&capture.viewer);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        add_swd(&mut capture, &ctx, size);
+        let t = Instant::now();
+        while !capture.editing.document().unwrap().queued() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the decoders queued");
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let text = capture.editing.document().unwrap().text().to_owned();
+        assert!(
+            !text.contains("id = \"annotation\""),
+            "the Add still under way"
+        );
+        drop(held);
+        let t = Instant::now();
+        let text = loop {
+            whole(&mut capture, &ctx, size, vec![]);
+            let doc = capture.editing.document().unwrap();
+            if doc.text().contains("[[decode]]") && !doc.queued() {
+                break doc.text().to_owned();
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "both landed");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        landed(&mut capture, &ctx, size);
+        assert!(text.contains("id = \"annotation\""), "{text}");
+        assert!(text.contains("decoder = \"swd\""), "{text}");
+        let (decode, _) = capture.decode.as_ref().unwrap();
+        assert_eq!(decode.recipe(), capture.recipe);
+    }
+
+    /// A sidecar whose decoders are an inline array can't take the dialog's change: the state
+    /// says so in the web's words, and the change stays in the view.
+    #[test]
+    fn a_decoders_change_the_sidecar_cant_take_says_so() {
+        let (dir, recording) = identify_copy(false);
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{CONTENT}\"\n\
+                 decode = [{{ id = \"wire\", decoder = \"swd\", version = 1, inputs = {{ SWCLK = \
+                 \"SWCLK\", SWDIO = \"SWDIO\" }} }}]\n"
+            ),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        let t = Instant::now();
+        while !capture
+            .decode
+            .as_ref()
+            .is_some_and(|(d, _)| matches!(d.progress(), Progress::Running(_)))
+        {
+            assert!(t.elapsed() < Duration::from_secs(20), "bound");
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // The decoders as the sidecar gives them aren't written back: nothing has read it.
+        assert!(matches!(capture.editing, Editing::Idle));
+        press(&mut capture, &ctx, size, "Decoders");
+        press(&mut capture, &ctx, size, "Add decoder…");
+        let t = Instant::now();
+        while !heard(&whole(&mut capture, &ctx, size, vec![]))
+            .iter()
+            .any(|l| l == "ADIv5 on SWD")
+        {
+            assert!(t.elapsed() < Duration::from_secs(20), "the dialog");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        press(&mut capture, &ctx, size, "ADIv5 on SWD");
+        press(&mut capture, &ctx, size, "Save");
+        let lead = "The decoders' change can't go into the sidecar: ";
+        let t = Instant::now();
+        let line = loop {
+            whole(&mut capture, &ctx, size, vec![]);
+            if let Some(line) = capture.status_line().filter(|l| l.starts_with(lead)) {
+                break line;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "{:?}",
+                capture.status_line()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert!(line.len() > lead.len(), "and why: {line}");
+        assert!(!capture.unsaved(), "the file as it was");
+        let (decode, _) = capture.decode.as_ref().unwrap();
+        assert_eq!(decode.recipe().analyses.len(), 2, "the view keeps it");
+        drop(dir);
+    }
+
+    /// The decode's opener reads the sidecar the viewer reads as it opens, not as the decode
+    /// started: a change that doesn't start the decode again is in what it opens next.
+    #[test]
+    fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("decoding.bundle.tickwave");
+        fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording.clone(), None).unwrap();
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_200_000..377_300_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        let opens = opened_with(&recording).len();
+        let (decode, _) = capture.decode.as_ref().unwrap();
+        decode.reopen().unwrap();
+        let opened = opened_with(&recording);
+        assert_eq!(opened.len(), opens + 1, "opened again, in place");
+        let text = capture.editing.document().unwrap().text().to_owned();
+        assert_eq!(opened.last().unwrap().as_deref(), Some(text.as_str()));
+        assert!(text.contains("id = \"annotation\""));
+    }
+
+    /// After a change, the catalog read again keeps the Annotations panel's selection, by id,
+    /// without scrolling its list back to it: the list stays turned away from the selected row.
+    #[test]
+    fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        catalogued(&mut capture, &ctx, size);
+        capture.navigation.open = true;
+        capture.navigation.select_id("first-wait");
+        // The panel's first row in view: the topmost button under its search field.
+        let first = |capture: &mut Capture| {
+            use egui::accesskit::Role;
+            let out = whole_output(capture, &ctx, size, vec![]);
+            let nodes = nodes_of(&out);
+            out.drop_without_applying_deltas();
+            let left = |n: &&Node| n.rect.left() < 800.0;
+            let search = (nodes.iter())
+                .filter(|n| n.role == Role::TextInput)
+                .filter(left)
+                .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+                .expect("the panel's search")
+                .rect;
+            (nodes.iter())
+                .filter(|n| n.role == Role::Button && !n.label.is_empty())
+                .filter(left)
+                .filter(|n| n.rect.top() > search.bottom())
+                .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+                .map(|n| n.label.clone())
+        };
+        let shown = first(&mut capture);
+        // The panel's list turned well away from the selected row.
+        let list = egui::pos2(200.0, size.y - 60.0);
+        for _ in 0..4 {
+            turn(&mut capture, &ctx, size, list, -400.0);
+        }
+        let away = first(&mut capture);
+        assert_ne!(away, shown, "turned");
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        catalog_holds(&mut capture, &ctx, size, "annotation");
+        for _ in 0..10 {
+            whole(&mut capture, &ctx, size, vec![]);
+        }
+        assert_eq!(
+            capture.navigation.selected_id().as_deref(),
+            Some("first-wait")
+        );
+        // The list as the reader turned it, the new annotation one row in it at most; scrolled
+        // back, the selected row would head it.
+        let selected = Some("The target answers WAIT".to_owned());
+        assert_ne!(away, selected);
+        assert_ne!(first(&mut capture), selected, "not scrolled back");
+    }
+
     const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
 
     /// Edit opens the editor beside the plot and, pressed again, closes it; the Annotations
@@ -2640,9 +3805,18 @@ start = 999999999999
         capture.cursors.place_at(377_050_000);
         press(&mut capture, &ctx, size, "New annotation");
         assert_eq!(times(&capture), Some(("377050000".into(), String::new())));
-        press(&mut capture, &ctx, size, "Cancel edit");
+        // The new one untouched, New annotation takes the selection in its place: the button,
+        // over the form's title that says the same.
         capture.state.selection = Some(377_000_000..377_100_000);
-        press(&mut capture, &ctx, size, "New annotation");
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let button = (nodes.iter())
+            .filter(|(l, _)| l == "New annotation")
+            .map(|(_, r)| *r)
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap();
+        for events in click(button.center()) {
+            whole(&mut capture, &ctx, size, events);
+        }
         assert_eq!(
             times(&capture),
             Some(("377000000".into(), "377100000".into()))
@@ -2663,6 +3837,8 @@ start = 999999999999
         let mut capture = Capture::open(&ctx, recording.clone(), None).unwrap();
         edit(&mut capture, &ctx, size);
         let state = |capture: &mut Capture| {
+            // Taken before the output drops: an assertion that fails with the output held aborts
+            // the run as it unwinds.
             let out = whole_output(capture, &ctx, size, vec![]);
             let update = out.platform_output.accesskit_update.as_ref().unwrap();
             // The label, not the text run inside it.
@@ -2675,11 +3851,14 @@ start = 999999999999
                         || words == "Changes not saved"
                 })
                 .map(|(_, n)| {
-                    assert_eq!(n.live(), Some(egui::accesskit::Live::Polite));
-                    n.label().or(n.value()).unwrap_or_default().to_owned()
+                    let words = n.label().or(n.value()).unwrap_or_default().to_owned();
+                    (words, n.live())
                 });
             out.drop_without_applying_deltas();
-            line
+            line.map(|(words, live)| {
+                assert_eq!(live, Some(egui::accesskit::Live::Polite));
+                words
+            })
         };
         assert_eq!(
             state(&mut capture).as_deref(),
@@ -2770,12 +3949,12 @@ start = 999999999999
         let size = egui::vec2(1600.0, 600.0);
         let mut capture = Capture::open(&ctx, recording, None).unwrap();
         edit(&mut capture, &ctx, size);
-        press(
-            &mut capture,
-            &ctx,
-            size,
-            "Attaching: line reset, select, line reset, then the first read · attach",
-        );
+        press_row(&mut capture, &ctx, size, "attach");
+        // The body back at its top, the list's row picked.
+        let top = egui::pos2(size.x - EDITOR_WIDTH / 2.0, 150.0);
+        for _ in 0..4 {
+            turn(&mut capture, &ctx, size, top, 400.0);
+        }
         // A start that doesn't read: Apply says why, under the form.
         let nodes = whole(&mut capture, &ctx, size, vec![]);
         let start = at(&nodes, "Start");
@@ -2957,25 +4136,9 @@ start = 999999999999
         edit(&mut capture, &ctx, size);
         let plot = |capture: &mut Capture| *at(&whole(capture, &ctx, size, vec![]), PLOT);
         let none = plot(&mut capture);
-        press(
-            &mut capture,
-            &ctx,
-            size,
-            "The target answers WAIT · first-wait",
-        );
-        let said = heard(&whole(&mut capture, &ctx, size, vec![]));
-        assert!(!said.iter().any(|l| l == "Start"), "an alias's form");
-        assert!(said.iter().any(|l| l == "Reference"), "{said:?}");
+        press_row(&mut capture, &ctx, size, "first-wait");
         let alias = plot(&mut capture);
-        press(&mut capture, &ctx, size, "Cancel edit");
-        press(
-            &mut capture,
-            &ctx,
-            size,
-            "Attaching: line reset, select, line reset, then the first read · attach",
-        );
-        let said = heard(&whole(&mut capture, &ctx, size, vec![]));
-        assert!(said.iter().any(|l| l == "Start"), "a span's form");
+        press_row(&mut capture, &ctx, size, "attach");
         let span = plot(&mut capture);
         assert_eq!(alias, none);
         assert_eq!(span, none);

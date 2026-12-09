@@ -393,8 +393,9 @@ impl Navigation {
         self.selected = None;
         self.generation += 1;
         self.filter();
-        if let Some(id) = selected {
-            self.select_id(&id);
+        // By id, the list left where the reader has it: it may be turned away from the row.
+        if let (Some(id), List::Ready(catalog)) = (selected, &self.list) {
+            self.selected = catalog.entries.iter().position(|e| e.id == id);
         }
     }
 

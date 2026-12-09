@@ -70,6 +70,27 @@ enum Dialog {
     },
 }
 
+/// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
+enum Leave {
+    /// The window's close, cancelled while the ask waits.
+    Close,
+    /// Another capture: by Open… or its shortcut, Open annotations…, or a drop.
+    Open(Next),
+}
+
+enum Next {
+    Pick,
+    Annotations,
+    Dropped(PathBuf),
+}
+
+/// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
+/// same for the window's close.
+const LOSE_ON_CLOSE: &str =
+    "The annotations have changes that aren't saved. Close the window and lose them?";
+const LOSE_ON_OPEN: &str =
+    "The annotations have changes that aren't saved. Open another recording and lose them?";
+
 impl Dialog {
     fn picked(&self) -> &Pending<Option<PathBuf>> {
         match self {
@@ -91,6 +112,10 @@ struct App {
     dialog: Option<Dialog>,
     saving: Option<Pending<Result<(), String>>>,
     error: Option<String>,
+    /// What waits on the reader's answer to losing the annotations' unsaved changes.
+    leaving: Option<Leave>,
+    /// The reader chose to close without saving: the next close goes through.
+    closing: bool,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -118,6 +143,8 @@ impl App {
             dialog: None,
             saving: None,
             error,
+            leaving: None,
+            closing: false,
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
@@ -280,6 +307,60 @@ impl App {
         }
     }
 
+    /// Asks before what loses the annotations' unsaved changes: the window's close, cancelled
+    /// meanwhile, or another capture. Close without saving or Open without saving goes on;
+    /// Keep editing, Escape or a click off the ask stays.
+    fn ask_to_leave(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let Some(leave) = &self.leaving else {
+            return;
+        };
+        let (words, go) = match leave {
+            Leave::Close => (LOSE_ON_CLOSE, "Close without saving"),
+            Leave::Open(_) => (LOSE_ON_OPEN, "Open without saving"),
+        };
+        let mut answer = None;
+        let modal =
+            egui::Modal::new(egui::Id::unique("lose unsaved annotations")).show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(words);
+                ui.horizontal(|ui| {
+                    if ui.button(go).clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Keep editing").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(false);
+        }
+        let Some(go) = answer else { return };
+        let Some(leave) = self.leaving.take() else {
+            return;
+        };
+        if !go {
+            return;
+        }
+        match leave {
+            Leave::Close => {
+                self.closing = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Leave::Open(next) => self.go(ctx, frame, next),
+        }
+    }
+
+    /// Opens what the reader asked for: a dropped capture, or a file dialog for one or for
+    /// annotations.
+    fn go(&mut self, ctx: &Context, frame: &eframe::Frame, next: Next) {
+        match next {
+            Next::Dropped(path) => self.open(ctx, path, None, OpenAt::default()),
+            Next::Pick => self.pick(ctx, frame),
+            Next::Annotations => self.pick_annotations(ctx, frame),
+        }
+    }
+
     fn poll_export(&mut self) {
         let Some(saved) = self.saving.as_ref().and_then(Pending::poll) else {
             return;
@@ -381,12 +462,16 @@ impl eframe::App for App {
                 .first()
                 .map(|file| file.path().to_owned())
         });
-        // No other file can open while one is opening or a dialog is open, nor over annotations
-        // with changes not saved.
-        let idle = self.opening.is_none() && self.dialog.is_none();
+        // No other file can open while one is opening, a dialog is open or an ask waits.
+        let idle = self.opening.is_none() && self.dialog.is_none() && self.leaving.is_none();
         let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
-        let shortcut = !unsaved && ui.input_mut(|input| input.consume_shortcut(&OPEN));
+        let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
+        // The window's close asks first where it would lose the annotations' changes.
+        if ctx.input(|i| i.viewport().close_requested()) && unsaved && !self.closing {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.leaving = Some(Leave::Close);
+        }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pick = false;
         let mut pick_annotations = false;
@@ -400,12 +485,12 @@ impl eframe::App for App {
                 ui.horizontal_wrapped(|ui| {
                     let shortcut_text = ctx.format_shortcut(&OPEN);
                     pick = ui
-                        .add_enabled(idle && !unsaved, egui::Button::new("Open…"))
+                        .add_enabled(idle, egui::Button::new("Open…"))
                         .on_hover_text(shortcut_text)
                         .clicked();
                     pick_annotations = ui
                         .add_enabled(
-                            self.capture.is_some() && idle && !unsaved,
+                            self.capture.is_some() && idle,
                             egui::Button::new("Open annotations…"),
                         )
                         .clicked();
@@ -456,19 +541,28 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
-        if idle && !unsaved {
-            if let Some(path) = dropped {
-                self.open(&ctx, path, None, OpenAt::default());
-            } else if pick || shortcut {
-                self.pick(&ctx, frame);
-            } else if pick_annotations {
-                self.pick_annotations(&ctx, frame);
+        let next = if let Some(path) = dropped {
+            Some(Next::Dropped(path))
+        } else if pick || shortcut {
+            Some(Next::Pick)
+        } else if pick_annotations {
+            Some(Next::Annotations)
+        } else {
+            None
+        };
+        if idle && let Some(next) = next {
+            // Another capture, or annotations in place of these, asks first where it would lose
+            // their changes.
+            match unsaved {
+                true => self.leaving = Some(Leave::Open(next)),
+                false => self.go(&ctx, frame, next),
             }
         }
+        self.ask_to_leave(&ctx, frame);
         let idle = self.opening.is_none() && self.dialog.is_none();
 
         if let Some(capture) = &mut self.capture {
-            capture.editor_panel(ui, Some(frame));
+            capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
         }
         let palette = &self.palettes[theme];
@@ -566,6 +660,270 @@ mod tests {
         let mut bad = open(Some(problems));
         assert!(takes_place(None, &mut bad, true), "nothing shown");
         assert!(!takes_place(Some(&mut shown), &mut bad, true));
+    }
+
+    /// A file dropped on the window, in a test.
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+
+    const SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
+
+    /// The app showing `capture`, with no settings file read or kept.
+    fn app(capture: Option<Capture>) -> App {
+        App {
+            palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
+            face: KeptFace::load(None),
+            settings: Settings::default(),
+            capture,
+            opening: None,
+            dialog: None,
+            saving: None,
+            error: None,
+            leaving: None,
+            closing: false,
+            #[cfg(feature = "figures")]
+            figures: None,
+        }
+    }
+
+    /// One of the app's frames: `events`, the window's close asked for where `close`, and a file
+    /// dropped where `dropped`.
+    fn frame(
+        app: &mut App,
+        ctx: &Context,
+        events: Vec<egui::Event>,
+        close: bool,
+        dropped: Option<&Path>,
+    ) -> egui::FullOutput {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+            events,
+            ..Default::default()
+        };
+        if close {
+            let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            root.events.push(egui::ViewportEvent::Close);
+        }
+        if let Some(path) = dropped {
+            input
+                .dropped_files
+                .push(std::sync::Arc::new(Dropped(path.to_owned())));
+        }
+        let mut eframe = eframe::Frame::_new_kittest();
+        annotation_edit::tests::as_frame(|| {
+            if let Some(capture) = &mut app.capture {
+                capture.poll_navigation();
+            }
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe))
+        })
+    }
+
+    /// The labelled nodes `output` gave, and where.
+    fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+        let update = output.platform_output.accesskit_update.as_ref().unwrap();
+        (update.nodes.iter())
+            .filter_map(|(_, n)| {
+                let b = n.bounds()?;
+                let label = n.label().or(n.value())?.to_owned();
+                let rect = egui::Rect::from_min_max(
+                    egui::pos2(b.x0 as f32, b.y0 as f32),
+                    egui::pos2(b.x1 as f32, b.y1 as f32),
+                );
+                Some((label, rect))
+            })
+            .collect()
+    }
+
+    fn quiet(app: &mut App, ctx: &Context) -> Vec<(String, egui::Rect)> {
+        let out = frame(app, ctx, vec![], false, None);
+        let nodes = labelled(&out);
+        out.drop_without_applying_deltas();
+        nodes
+    }
+
+    /// Clicks `at`, a frame for each of the click's events.
+    fn click(app: &mut App, ctx: &Context, at: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            frame(app, ctx, events, false, None).drop_without_applying_deltas();
+        }
+    }
+
+    fn press(app: &mut App, ctx: &Context, label: &str) {
+        let nodes = quiet(app, ctx);
+        let at = (nodes.iter())
+            .find(|(l, _)| l == label)
+            .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
+            .1
+            .center();
+        click(app, ctx, at);
+    }
+
+    /// Frames until `done`, each with a moment for the workers.
+    fn until(app: &mut App, ctx: &Context, what: &str, done: impl Fn(&App) -> bool) {
+        let t = std::time::Instant::now();
+        while !done(app) {
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "{what}");
+            quiet(app, ctx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// The app showing a copy of identify-swd, a capture with no sidecar, with one annotation
+    /// added in the editor and not saved, or none where not `changed`.
+    fn shown(changed: bool) -> (tempfile::TempDir, Context, App) {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("identify-swd.tickwave");
+        std::fs::copy(fixtures.join("identify-swd.tickwave"), &recording).unwrap();
+        let ctx = Context::default();
+        desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let capture = Capture::open(&ctx, recording, None).unwrap();
+        let mut app = app(Some(capture));
+        if changed {
+            press(&mut app, &ctx, "Edit");
+            let t = std::time::Instant::now();
+            while !quiet(&mut app, &ctx)
+                .iter()
+                .any(|(l, _)| l == "New annotation")
+            {
+                assert!(
+                    t.elapsed() < std::time::Duration::from_secs(20),
+                    "the editor"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            // Cursor A placed with a click in the plot, then a note there.
+            let plot = (quiet(&mut app, &ctx).into_iter())
+                .find(|(l, _)| l.starts_with("Plot."))
+                .unwrap()
+                .1;
+            click(&mut app, &ctx, plot.center());
+            let nodes = quiet(&mut app, &ctx);
+            let button = (nodes.iter())
+                .filter(|(l, _)| l == "New annotation")
+                .map(|(_, r)| *r)
+                .min_by(|a, b| a.top().total_cmp(&b.top()))
+                .unwrap();
+            click(&mut app, &ctx, button.center());
+            press(&mut app, &ctx, "Add");
+            until(&mut app, &ctx, "the change", |app| {
+                app.capture.as_ref().is_some_and(Capture::unsaved)
+            });
+        }
+        // Frames as a window draws before the reader can close it.
+        for _ in 0..5 {
+            quiet(&mut app, &ctx);
+        }
+        (dir, ctx, app)
+    }
+
+    /// The commands `output` gives the window, the output dropped first: a test's assertion
+    /// that fails with an output held aborts the whole run as it unwinds.
+    fn commands(output: egui::FullOutput) -> Vec<egui::ViewportCommand> {
+        let commands = (output.viewport_output.get(&egui::ViewportId::ROOT))
+            .map(|v| v.commands.clone())
+            .unwrap_or_default();
+        output.drop_without_applying_deltas();
+        commands
+    }
+
+    /// The window's close with changes not saved is cancelled, and asks in the web's words:
+    /// Keep editing stays; Close without saving closes, and lets the next close through. With
+    /// nothing unsaved, the close goes through at once.
+    #[test]
+    fn closing_with_unsaved_changes_asks_first() {
+        let (_dir, ctx, mut app) = shown(true);
+        let out = frame(&mut app, &ctx, vec![], true, None);
+        assert!(commands(out).contains(&egui::ViewportCommand::CancelClose));
+        let said = quiet(&mut app, &ctx);
+        assert!(said.iter().any(|(l, _)| l == LOSE_ON_CLOSE), "{said:?}");
+        press(&mut app, &ctx, "Keep editing");
+        assert!(app.leaving.is_none());
+        let out = frame(&mut app, &ctx, vec![], true, None);
+        assert!(commands(out).contains(&egui::ViewportCommand::CancelClose));
+        let nodes = quiet(&mut app, &ctx);
+        let at = (nodes.iter())
+            .find(|(l, _)| l == "Close without saving")
+            .unwrap()
+            .1
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(at)],
+            false,
+            None,
+        )
+        .drop_without_applying_deltas();
+        frame(&mut app, &ctx, vec![button(true)], false, None).drop_without_applying_deltas();
+        let out = frame(&mut app, &ctx, vec![button(false)], false, None);
+        assert!(commands(out).contains(&egui::ViewportCommand::Close));
+        let out = frame(&mut app, &ctx, vec![], true, None);
+        assert!(!commands(out).contains(&egui::ViewportCommand::CancelClose));
+
+        let (_dir, ctx, mut app) = shown(false);
+        let out = frame(&mut app, &ctx, vec![], true, None);
+        assert!(!commands(out).contains(&egui::ViewportCommand::CancelClose));
+        assert!(app.leaving.is_none());
+    }
+
+    /// Another capture dropped, or Open annotations…, with changes not saved asks first, in the
+    /// web's words: Keep editing opens nothing; Open without saving opens the dropped one. With
+    /// nothing unsaved, a drop opens at once. No file dialog is opened.
+    #[test]
+    fn opening_another_with_unsaved_changes_asks_first() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let other = fixtures.join("energy.tickwave");
+        let (_dir, ctx, mut app) = shown(true);
+        frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+        assert!(app.opening.is_none());
+        let said = quiet(&mut app, &ctx);
+        assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
+        press(&mut app, &ctx, "Keep editing");
+        assert!(app.leaving.is_none() && app.opening.is_none());
+        press(&mut app, &ctx, "Open annotations…");
+        assert!(matches!(app.leaving, Some(Leave::Open(Next::Annotations))));
+        assert!(app.dialog.is_none(), "no file dialog");
+        press(&mut app, &ctx, "Keep editing");
+        assert!(app.dialog.is_none() && app.leaving.is_none());
+        frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+        press(&mut app, &ctx, "Open without saving");
+        assert_eq!(
+            app.opening.as_ref().map(|o| o.path.clone()),
+            Some(other.clone())
+        );
+
+        let (_dir, ctx, mut app) = shown(false);
+        frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+        assert!(app.leaving.is_none());
+        assert_eq!(app.opening.as_ref().map(|o| o.path.clone()), Some(other));
     }
 
     #[test]
