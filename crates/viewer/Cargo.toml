@@ -27,3 +27,6 @@ tempfile = "3.27.0"
 [features]
 # Each frame's timing, for the wall-clock harness in figures/ (README.md there).
 figures = ["dep:rustix"]
+
+[dev-dependencies]
+serde_json = "1.0.156"

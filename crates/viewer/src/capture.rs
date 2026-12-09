@@ -10,8 +10,8 @@ use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Strip, TraceState,
-    UNDER, ViewState, Viewer, Window, Y,
+    Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Step, Strip,
+    TraceState, UNDER, ViewState, Viewer, Window, Y,
 };
 
 use crate::annotation_edit::Editor;
@@ -19,6 +19,7 @@ use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
+use crate::stepper::{self, Go, Stepper};
 
 const STRIP_HEIGHT: f32 = 64.0;
 const DECODE_PANEL_WIDTH: f32 = 360.0;
@@ -54,6 +55,8 @@ pub struct Capture {
     /// nothing moves under the reader as it comes and goes.
     record_shown: bool,
     navigation: Navigation,
+    /// The toolbar's stepper, through one kind of annotation or the selected decoded item's kind.
+    stepper: Stepper,
     target: Option<DestinationRequest>,
     citation: Option<String>,
     keep_window: bool,
@@ -215,6 +218,7 @@ impl Capture {
             decode: None,
             record_shown: false,
             navigation: Navigation::default(),
+            stepper: Stepper::default(),
             target: None,
             citation: None,
             keep_window: false,
@@ -230,6 +234,9 @@ impl Capture {
         if !recipe.analyses.is_empty() {
             capture.start_decode(ctx, recipe);
         }
+        // The catalog the stepper and the Annotations panel read, on a worker from the first
+        // frame.
+        capture.navigation.load(ctx, Arc::clone(&capture.viewer));
         // For the timing harness: the panel open from the first frame.
         #[cfg(feature = "figures")]
         if std::env::var_os("TICKWAVE_FIGURES_MEASUREMENTS").is_some() {
@@ -238,7 +245,7 @@ impl Capture {
         Ok(capture)
     }
 
-    pub fn open_at(&mut self, ctx: &egui::Context, target: OpenAt) {
+    pub fn open_at(&mut self, target: OpenAt) {
         if let Some(window) = target.window {
             match navigation::window_ticks(window, self.viewer.recording(|r| r.timebase())) {
                 Ok(window) => {
@@ -249,7 +256,6 @@ impl Capture {
             }
         }
         if let Some(id) = target.id {
-            self.navigation.load(ctx, Arc::clone(&self.viewer));
             self.target = Some(DestinationRequest::Id(id));
         }
     }
@@ -263,6 +269,8 @@ impl Capture {
 
     pub fn poll_navigation(&mut self) {
         self.navigation.poll();
+        self.navigation
+            .sync_aliases(self.decode.as_ref().map(|(decode, _)| decode));
         if let Some(target) = self.target.take() {
             match target {
                 DestinationRequest::Destination(Destination::Marker(span)) => self.focus_span(span),
@@ -270,8 +278,14 @@ impl Capture {
                     self.citation = Some(citation)
                 }
                 DestinationRequest::Id(id) => match self.navigation.locate(&id) {
-                    Some(Ok(Destination::Marker(span))) => self.focus_span(span),
-                    Some(Ok(Destination::Citation(citation))) => self.citation = Some(citation),
+                    Some(Ok(Destination::Marker(span))) => {
+                        self.stepper.show(&self.navigation, &id);
+                        self.focus_span(span);
+                    }
+                    Some(Ok(Destination::Citation(citation))) => {
+                        self.stepper.show(&self.navigation, &id);
+                        self.citation = Some(citation);
+                    }
                     Some(Err(problem)) => {
                         self.navigation_problem = Some(problem);
                         self.keep_window = false;
@@ -341,18 +355,13 @@ impl Capture {
             }
         }
         self.navigation.open = previous.navigation.open;
-        if self.navigation.open {
-            self.navigation.load(ctx, Arc::clone(&self.viewer));
-        }
+        self.stepper = Stepper::carried(&previous.stepper);
     }
 
     pub fn annotation_panel(&mut self, ui: &mut egui::Ui, edit_enabled: bool) -> bool {
         if !self.navigation.open {
             return false;
         }
-        self.navigation
-            .sync_aliases(self.decode.as_ref().map(|(decode, _)| decode));
-        let visible = self.state.window.resolve(Some(&(0..self.length)), None);
         let mut edit = false;
         egui::Panel::bottom("annotation navigation")
             .default_size(190.0)
@@ -362,7 +371,13 @@ impl Capture {
                 edit = ui
                     .add_enabled(edit_enabled, egui::Button::new("Edit annotations…"))
                     .clicked();
-                if let Some(target) = self.navigation.panel(ui, &visible) {
+                if let Some(target) = self.navigation.panel(ui) {
+                    // A pick: the stepper takes its kind and place, as the web view's `show`.
+                    if let (DestinationRequest::Destination(_), Some(id)) =
+                        (&target, self.navigation.selected_id())
+                    {
+                        self.stepper.show(&self.navigation, &id);
+                    }
                     self.citation = None;
                     self.navigation_problem = None;
                     self.keep_window = false;
@@ -395,7 +410,7 @@ impl Capture {
         self.record_shown = false;
     }
 
-    pub fn controls(&mut self, ui: &mut egui::Ui) {
+    pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         ui.menu_button("Channels", |ui| {
             egui::ScrollArea::vertical()
                 .max_height(280.0)
@@ -468,13 +483,7 @@ impl Capture {
                 self.start_decode(ui.ctx(), Recipe::default());
             }
         });
-        if ui
-            .toggle_value(&mut self.navigation.open, "Annotations")
-            .clicked()
-            && self.navigation.open
-        {
-            self.navigation.load(ui.ctx(), Arc::clone(&self.viewer));
-        }
+        ui.toggle_value(&mut self.navigation.open, "Annotations");
         let select =
             egui::Button::selectable(self.state.select_mode, "Select").frame_when_inactive(true);
         if ui.add(select).clicked() {
@@ -496,6 +505,35 @@ impl Capture {
                 self.keep_fitted(fitted);
             }
         });
+        let decoded = match &self.decode {
+            Some((decode, state)) if state.panel.selected.is_some() => stepper::Decoded {
+                selected: decode.selected(state),
+                any: true,
+                can: [Step::Previous, Step::Next].map(|s| decode.can_step(state, s)),
+            },
+            _ => stepper::Decoded {
+                selected: None,
+                any: false,
+                can: [false; 2],
+            },
+        };
+        let window = self.state.window.resolve(Some(&(0..self.length)), None);
+        match self
+            .stepper
+            .ui(ui, palette, &self.navigation, &decoded, &window)
+        {
+            Some(Go::Annotation { id, span }) => {
+                self.state.note = Some(id);
+                self.keep_window = false;
+                self.focus_span(span);
+            }
+            Some(Go::Item(step)) => {
+                if let Some((decode, state)) = &mut self.decode {
+                    decode.step(state, step);
+                }
+            }
+            None => {}
+        }
     }
 
     /// The channels `kind` takes, in the rows' order.
@@ -663,6 +701,10 @@ impl Capture {
                 };
                 if let Some(shown) = Graph::shown(&response) {
                     scroll_names(ui, &shown);
+                    // A note clicked: the stepper takes its kind and place, as the web view's.
+                    if let Some(note) = &shown.clicked_note {
+                        self.stepper.show(&self.navigation, &note.id);
+                    }
                     #[cfg(feature = "figures")]
                     {
                         use std::fmt::Write as _;
@@ -1118,7 +1160,7 @@ channels = ["P", "DIO0", "I", "under_range"]
                 input.events.push(home());
             }
             ctx.run_ui(input, |ui| {
-                capture.controls(ui);
+                capture.controls(ui, &palette);
                 let edit = ui.add(egui::TextEdit::singleline(&mut text).id_salt("search"));
                 if focus {
                     edit.request_focus();
@@ -1146,8 +1188,8 @@ channels = ["P", "DIO0", "I", "under_range"]
         );
     }
 
-    /// A frame as the app draws one, on a screen `size` points: the toolbar, the capture, then
-    /// Home.
+    /// A frame as the app draws one, on a screen `size` points: the annotations' reading taken in,
+    /// the toolbar, the capture, then Home.
     fn frame(
         capture: &mut Capture,
         ctx: &egui::Context,
@@ -1160,8 +1202,9 @@ channels = ["P", "DIO0", "I", "under_range"]
             events,
             ..Default::default()
         };
+        capture.poll_navigation();
         ctx.run_ui(input, |ui| {
-            ui.horizontal_wrapped(|ui| capture.controls(ui));
+            ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
             capture.show(ui, &palette);
             capture.home(ui.ctx());
         })
@@ -1320,7 +1363,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                     ..Default::default()
                 };
                 ctx.run_ui(input, |ui| {
-                    ui.horizontal_wrapped(|ui| capture.controls(ui));
+                    ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
                     capture.show(ui, &palette);
                     capture.home(ui.ctx());
                     escapement_tickwave_desktop::focus_ring(ui.ctx());
@@ -1426,6 +1469,408 @@ channels = ["I", "range", "under_range", "DIO0"]
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
+    }
+
+    /// The stepper's count in `nodes`, between its ‹ and ›, without the room it holds.
+    fn count(nodes: &[(String, egui::Rect)]) -> String {
+        let (before, after) = (at(nodes, "\u{2039}"), at(nodes, "\u{203a}"));
+        (nodes.iter())
+            .find(|(_, r)| {
+                r.center().x > before.right()
+                    && r.center().x < after.left()
+                    && (r.center().y - before.center().y).abs() < before.height()
+            })
+            .map(|(l, _)| l.trim_end_matches('\u{a0}').to_owned())
+            .unwrap_or_else(|| panic!("no count in {nodes:?}"))
+    }
+
+    /// Where the text `starts` begins a galley of in `output`'s shapes.
+    fn text_at(output: &egui::FullOutput, starts: &str) -> Option<egui::Pos2> {
+        (output.shapes.iter()).find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with(starts) => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+    }
+
+    /// Frames until the stepper has read the catalog as it stands; the nodes the last gave.
+    fn catalogued(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+    ) -> Vec<(String, egui::Rect)> {
+        let t = Instant::now();
+        while !capture.stepper.ready(&capture.navigation) {
+            assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
+            drawn(capture, ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drawn(capture, ctx, size, vec![]);
+        drawn(capture, ctx, size, vec![])
+    }
+
+    /// The stepper on identify-swd with its sidecar starts on the first annotation's kind, `wait`,
+    /// from no place: "– of 16". Its › goes to the first WAIT, "1 of 16", the window round it and
+    /// its note focused.
+    #[test]
+    fn the_stepper_starts_on_the_first_kind_and_steps_from_no_place() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
+        assert_eq!(capture.annotation_failure(), None);
+        let nodes = catalogued(&mut capture, &ctx, size);
+        assert_eq!(capture.stepper.kind(), (Some("wait"), false));
+        assert_eq!(count(&nodes), "\u{2013} of 16");
+        for events in click(at(&nodes, "\u{203a}").center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        assert_eq!(count(&nodes), "1 of 16");
+        assert!(capture.state.note.is_some(), "its note focused");
+        let Window::At(window) = capture.state.window.clone() else {
+            panic!("a window round it: {:?}", capture.state.window);
+        };
+        assert!(window.end - window.start < 1_000_000, "{window:?}");
+    }
+
+    /// A note's click in the lane sets the stepper's kind and place, as the web view's `show`: the
+    /// attach note, the only one of its kind, "1 of 1".
+    #[test]
+    fn a_notes_click_sets_the_steppers_kind_and_place() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
+        capture.state.window = Window::At(376_600_000..377_200_000);
+        catalogued(&mut capture, &ctx, size);
+        let out = frame(&mut capture, &ctx, size, vec![]);
+        let note = text_at(&out, "Attaching").expect("the attach note drawn");
+        out.drop_without_applying_deltas();
+        for events in click(note) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        assert_eq!(capture.stepper.kind(), (Some("attach"), false));
+        assert_eq!(count(&nodes), "1 of 1");
+    }
+
+    /// A frame's labelled nodes and the focused node's label.
+    type Seen = (Vec<(String, egui::Rect)>, Option<String>);
+
+    /// The desktop face's frames, as the app draws them: the annotations' reading taken in, the
+    /// toolbar, the capture, Home and the focus ring. Each gives the labelled nodes, a dropdown's
+    /// value as a node of its own labelled "{label}: {value}", and the focused node's label.
+    fn desktop(path: PathBuf) -> (Capture, impl FnMut(&mut Capture, Vec<egui::Event>) -> Seen) {
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let palette = Palette::from(&escapement_tickwave_desktop::DAY);
+        let size = egui::vec2(1600.0, 900.0);
+        let capture = Capture::open(&ctx, path, None).unwrap();
+        let frame = move |capture: &mut Capture, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            capture.poll_navigation();
+            let out = ctx.run_ui(input, |ui| {
+                ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
+                capture.show(ui, &palette);
+                capture.home(ui.ctx());
+                escapement_tickwave_desktop::focus_ring(ui.ctx());
+            });
+            let mut nodes = labelled(&out);
+            let update = out.platform_output.accesskit_update.as_ref().unwrap();
+            for (_, n) in &update.nodes {
+                if n.role() == egui::accesskit::Role::ComboBox
+                    && let (Some(label), Some(value), Some(b)) = (n.label(), n.value(), n.bounds())
+                {
+                    let rect = egui::Rect::from_min_max(
+                        egui::pos2(b.x0 as f32, b.y0 as f32),
+                        egui::pos2(b.x1 as f32, b.y1 as f32),
+                    );
+                    nodes.push((format!("{label}: {value}"), rect));
+                }
+            }
+            let focused = (update.nodes.iter())
+                .find(|(id, _)| *id == update.focus)
+                .and_then(|(_, n)| n.label().map(str::to_owned));
+            out.drop_without_applying_deltas();
+            (nodes, focused)
+        };
+        (capture, frame)
+    }
+
+    /// Nothing in the stepper moves, in the desktop face: the dropdown, ‹, the count and › hold
+    /// their places from the first frame through "– of 16", "16 of 16" and another kind's
+    /// "1 of 1".
+    #[test]
+    fn the_stepper_holds_its_places() {
+        let (mut capture, mut frame) = desktop(fixture("identify-swd.tickwave"));
+        let places = |nodes: &[(String, egui::Rect)]| -> Vec<(f32, f32)> {
+            let (before, after) = (at(nodes, "\u{2039}"), at(nodes, "\u{203a}"));
+            let count = (nodes.iter())
+                .find(|(_, r)| {
+                    r.center().x > before.right()
+                        && r.center().x < after.left()
+                        && (r.center().y - before.center().y).abs() < before.height()
+                })
+                .map(|(_, r)| *r)
+                .unwrap_or_else(|| panic!("no count in {nodes:?}"));
+            let kind = *at(nodes, "Step through");
+            [kind, *before, count, *after]
+                .iter()
+                .map(|r| (r.left(), r.right()))
+                .collect()
+        };
+        let (first, _) = frame(&mut capture, vec![]);
+        let held = places(&first);
+        let mut counts = vec![];
+        let seen = |nodes: &[(String, egui::Rect)], counts: &mut Vec<String>| {
+            assert_eq!(places(nodes), held, "at {}", count(nodes));
+            counts.push(count(nodes));
+        };
+        seen(&first, &mut counts);
+        let t = Instant::now();
+        while !capture.stepper.ready(&capture.navigation) {
+            assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
+            frame(&mut capture, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let (nodes, _) = frame(&mut capture, vec![]);
+        seen(&nodes, &mut counts);
+        for events in click(at(&nodes, "\u{2039}").center()) {
+            frame(&mut capture, events);
+        }
+        let (nodes, _) = frame(&mut capture, vec![]);
+        seen(&nodes, &mut counts);
+        capture.stepper.show(&capture.navigation, "attach");
+        let (nodes, _) = frame(&mut capture, vec![]);
+        seen(&nodes, &mut counts);
+        assert_eq!(
+            counts[counts.len() - 3..],
+            ["\u{2013} of 16", "16 of 16", "1 of 1"]
+        );
+    }
+
+    /// Presses `key` until the focus is on the node labelled `on`, as `desktop`'s `frame` draws.
+    fn focus_on(
+        capture: &mut Capture,
+        frame: &mut impl FnMut(&mut Capture, Vec<egui::Event>) -> Seen,
+        key: egui::Event,
+        on: &str,
+    ) {
+        for _ in 0..40 {
+            frame(capture, vec![key.clone()]);
+            if frame(capture, vec![]).1.as_deref() == Some(on) {
+                return;
+            }
+        }
+        panic!("{on} never focused");
+    }
+
+    /// A kind longer than the dropdown is cut short in it, the stepper holding its places, and
+    /// read whole as the dropdown's value.
+    #[test]
+    fn a_long_kind_is_cut_short_and_nothing_moves() {
+        let long = "a-kind-whose-name-is-far-longer-than-the-dropdown-is-wide";
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("capture.tickwave");
+        fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                r#"format = "tickwave-annotations/1"
+recording_id = "{CONTENT}"
+
+[[annotation]]
+id = "short"
+start = 376800000
+kind = "a"
+label = "Short"
+
+[[annotation]]
+id = "long"
+start = 376900000
+kind = "{long}"
+label = "Long"
+"#
+            ),
+        )
+        .unwrap();
+        let (mut capture, mut frame) = desktop(recording);
+        let t = Instant::now();
+        while !capture.stepper.ready(&capture.navigation) {
+            assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
+            frame(&mut capture, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let places = |nodes: &[(String, egui::Rect)]| -> Vec<(f32, f32)> {
+            ["Step through", "\u{2039}", "\u{203a}"]
+                .iter()
+                .map(|l| at(nodes, l))
+                .map(|r| (r.left(), r.right()))
+                .collect()
+        };
+        let (nodes, _) = frame(&mut capture, vec![]);
+        assert_eq!(capture.stepper.kind(), (Some("a"), false));
+        let short = places(&nodes);
+        capture.stepper.show(&capture.navigation, "long");
+        let (nodes, _) = frame(&mut capture, vec![]);
+        assert_eq!(capture.stepper.kind(), (Some(long), false));
+        assert_eq!(
+            places(&nodes),
+            short,
+            "the dropdown and the steps hold their places"
+        );
+        at(&nodes, &format!("Step through: {long}"));
+    }
+
+    /// A step button the step turns off hands its focus to the kind dropdown, as the web view's:
+    /// › twice by its key, then ‹ to the first, where ‹ goes off.
+    #[test]
+    fn a_step_button_turned_off_hands_its_focus_to_the_dropdown() {
+        let (mut capture, mut frame) = desktop(fixture("identify-swd.tickwave"));
+        let t = Instant::now();
+        while !capture.stepper.ready(&capture.navigation) {
+            assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
+            frame(&mut capture, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        focus_on(&mut capture, &mut frame, tab(), "\u{203a}");
+        for _ in 0..2 {
+            frame(&mut capture, vec![pressed(egui::Key::Enter)]);
+            frame(&mut capture, vec![]);
+        }
+        let (nodes, _) = frame(&mut capture, vec![]);
+        assert_eq!(count(&nodes), "2 of 16");
+        let back = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        focus_on(&mut capture, &mut frame, back, "\u{2039}");
+        frame(&mut capture, vec![pressed(egui::Key::Enter)]);
+        frame(&mut capture, vec![]);
+        let (nodes, focused) = frame(&mut capture, vec![]);
+        assert_eq!(count(&nodes), "1 of 16");
+        assert_eq!(focused.as_deref(), Some("Step through"));
+    }
+
+    /// A decoded item an annotation of the stepper's kind names moves its place there, the kind
+    /// kept, as the web view's `namedSelection`: on the decoding bundle, the transfer its
+    /// first-read alias names, the alias's kind chosen in the dropdown.
+    #[test]
+    fn a_named_item_moves_the_steppers_place() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("decoding.bundle.tickwave"), None).unwrap();
+        capture.state.window = Window::At(377_000_000..377_600_000);
+        catalogued(&mut capture, &ctx, size);
+        let t = Instant::now();
+        let kind = loop {
+            let marks = capture.navigation.marks().unwrap();
+            let resolved = (marks.aliases.iter())
+                .find(|(_, a)| a.id == "first-read" && a.end.is_some())
+                .and_then(|(_, a)| a.kind.clone());
+            if let Some(kind) = resolved
+                && capture.stepper.ready(&capture.navigation)
+            {
+                break kind;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "first-read resolved");
+            drawn(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        for events in click(at(&nodes, "Step through").center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        for events in click(at(&nodes, &kind).center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        assert_eq!(capture.stepper.kind(), (Some(kind.as_str()), false));
+        assert_eq!(count(&nodes), "\u{2013} of 1");
+        loop {
+            let (decode, state) = capture.decode.as_mut().expect("a decode");
+            if let Ok(Some(_)) = decode.select_citation(state, "wire/transfer/377095057") {
+                break;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the transfer selected"
+            );
+            drawn(&mut capture, &ctx, size, vec![]);
+        }
+        let mut nodes = drawn(&mut capture, &ctx, size, vec![]);
+        while count(&nodes) != "1 of 1" {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the place: {}",
+                count(&nodes)
+            );
+            std::thread::sleep(Duration::from_millis(2));
+            nodes = drawn(&mut capture, &ctx, size, vec![]);
+        }
+        assert_eq!(capture.stepper.kind(), (Some(kind.as_str()), false));
+    }
+
+    /// A decoded item selected that no annotation of the stepper's kind names takes the dropdown to
+    /// the item's kind, its count "–": › steps through the decode (`Decode::step`) to the next
+    /// transfer.
+    #[test]
+    fn a_decoded_items_kind_steps_through_the_decode() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("decoding.bundle.tickwave"), None).unwrap();
+        capture.state.window = Window::At(377_000_000..377_600_000);
+        catalogued(&mut capture, &ctx, size);
+        let selected = |capture: &Capture| {
+            let (decode, state) = capture.decode.as_ref().unwrap();
+            decode.selected(state).map(|s| s.citation)
+        };
+        let t = Instant::now();
+        loop {
+            let (decode, state) = capture.decode.as_mut().expect("a decode");
+            if let Ok(Some(_)) = decode.select_citation(state, "wire/transfer/377095057") {
+                break;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the transfer selected"
+            );
+            drawn(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        while selected(&capture).is_none() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the transfer shown");
+            drawn(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        assert!(capture.stepper.kind().1, "on the item's kind");
+        assert_eq!(count(&nodes), "\u{2013}");
+        for events in click(at(&nodes, "\u{203a}").center()) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        while selected(&capture).as_deref() == Some("wire/transfer/377095057") {
+            assert!(t.elapsed() < Duration::from_secs(20), "the next transfer");
+            drawn(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            selected(&capture).as_deref(),
+            Some("wire/transfer/377230978")
+        );
     }
 
     /// With no decode, the Decoders menu offers "Add decoder…" where it offered "Enable decoding",
@@ -2511,12 +2956,12 @@ label = "First read"
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        jump(&mut capture, &ctx, "events/ready", None);
+        jump(&mut capture, "events/ready", None);
         assert_eq!(
             capture.state.window,
             Window::At(navigation::around(377100000..377100000, capture.length))
         );
-        jump(&mut capture, &ctx, "first-read", None);
+        jump(&mut capture, "first-read", None);
         assert_eq!(capture.navigation_problem, None);
         let framed = capture.state.window.clone();
         assert_ne!(framed, Window::At(377090000..377250000));
@@ -2524,14 +2969,13 @@ label = "First read"
 
         jump(
             &mut capture,
-            &ctx,
             "wire/request/377095057",
             Some("377.09ms..377.25ms"),
         );
         assert_eq!(capture.navigation_problem, None);
         assert_eq!(capture.state.window, Window::At(377090000..377250000));
 
-        jump(&mut capture, &ctx, "not-an-annotation", None);
+        jump(&mut capture, "not-an-annotation", None);
         assert_eq!(capture.state.window, Window::At(377090000..377250000));
         assert!(
             capture
@@ -2541,7 +2985,7 @@ label = "First read"
                 .contains("No annotation")
         );
         capture.navigation_problem = None;
-        jump(&mut capture, &ctx, "mem/mem-read/380577389", None);
+        jump(&mut capture, "mem/mem-read/380577389", None);
         assert_eq!(capture.navigation_problem, None);
         assert_eq!(
             capture.state.window,
@@ -2570,14 +3014,11 @@ label = "First read"
         assert!(!capture.lanes.is_empty());
     }
 
-    fn jump(capture: &mut Capture, ctx: &egui::Context, id: &str, window: Option<&str>) {
-        capture.open_at(
-            ctx,
-            OpenAt {
-                id: Some(id.to_owned()),
-                window: window.map(|span| navigation::parse_window(span).unwrap()),
-            },
-        );
+    fn jump(capture: &mut Capture, id: &str, window: Option<&str>) {
+        capture.open_at(OpenAt {
+            id: Some(id.to_owned()),
+            window: window.map(|span| navigation::parse_window(span).unwrap()),
+        });
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             capture.poll_navigation();

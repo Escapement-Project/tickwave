@@ -10,6 +10,8 @@ mod measurements;
 mod navigation;
 mod settings;
 mod sidecar;
+mod stepper;
+mod steps;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -155,7 +157,7 @@ impl App {
         self.notice = None;
         match Pending::spawn(ctx, "tickwave open", move || {
             Capture::open(&worker_ctx, worker_path, annotations).map(|mut capture| {
-                capture.open_at(&worker_ctx, target);
+                capture.open_at(target);
                 capture
             })
         }) {
@@ -383,6 +385,7 @@ impl eframe::App for App {
         let idle = self.opening.is_none() && self.dialog.is_none();
         let shortcut = editor_closed && ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
+        let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pick = false;
         let mut pick_annotations = false;
         egui::Panel::top("capture controls")
@@ -406,7 +409,9 @@ impl eframe::App for App {
                         .clicked();
                     ui.separator();
                     if let Some(capture) = &mut self.capture {
-                        ui.add_enabled_ui(editor_closed, |ui| capture.controls(ui));
+                        ui.add_enabled_ui(editor_closed, |ui| {
+                            capture.controls(ui, &self.palettes[theme])
+                        });
                         if capture.fitted() != self.settings.keep_values_fitted {
                             self.settings.keep_values_fitted = capture.fitted();
                             self.keep_settings();
@@ -468,7 +473,7 @@ impl eframe::App for App {
             self.editor = Some(capture.edit_annotations(&ctx));
             self.notice = None;
         }
-        let palette = &self.palettes[usize::from(ctx.theme() == egui::Theme::Dark)];
+        let palette = &self.palettes[theme];
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
             .show(ui, |ui| {

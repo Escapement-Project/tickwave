@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -7,6 +7,8 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::format::{annotations::Citation, model::Ratio};
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
+
+use crate::steps::Mark;
 
 #[derive(Default)]
 pub struct OpenAt {
@@ -128,10 +130,16 @@ impl Entry {
 #[derive(Default)]
 struct Catalog {
     entries: Vec<Entry>,
+    /// The markers in sidecar order, as the stepper reads them, before the aliases a decode
+    /// resolves join them.
+    marks: Arc<[Mark]>,
     aliases: BTreeMap<String, usize>,
     order: Vec<usize>,
-    kinds: BTreeMap<Option<String>, Vec<usize>>,
+    kinds: BTreeSet<String>,
     bound: bool,
+    /// `order` and `kinds` hold for the entries as they stand: an alias's change leaves them
+    /// until the panel next reads them.
+    sorted: bool,
 }
 
 impl Catalog {
@@ -139,12 +147,14 @@ impl Catalog {
         viewer.recording(|r| {
             r.load_markers().map_err(|why| why.to_string())?;
             let mut catalog = Self::default();
+            let mut marks = vec![];
             let mut after = None;
             loop {
                 let page = r
                     .try_markers(i64::MIN..i64::MAX, after, 256)
                     .map_err(|why| why.to_string())?;
                 for marker in page.entries {
+                    marks.push((marker.cursor.arrival, Mark::from(&marker.annotation)));
                     let a = marker.annotation;
                     let title = a
                         .label
@@ -164,6 +174,8 @@ impl Catalog {
                     break;
                 }
             }
+            marks.sort_by_key(|(arrival, _)| *arrival);
+            catalog.marks = marks.into_iter().map(|(_, m)| m).collect();
             for (place, alias) in r.decoded_aliases().map_err(|why| why.to_string())? {
                 let kind = alias.kind.or_else(|| {
                     Citation::parse(&alias.citation)
@@ -204,15 +216,17 @@ impl Catalog {
         order.sort_unstable_by_key(|&index| self.key(index));
         self.order = order;
         self.kinds.clear();
-        for &index in &self.order {
-            let entry = &self.entries[index];
-            let same_kind = self
-                .kinds
-                .entry(entry.kind().map(str::to_owned))
-                .or_default();
-            if entry.start().is_some() {
-                same_kind.push(index);
+        for kind in self.entries.iter().filter_map(Entry::kind) {
+            if !self.kinds.contains(kind) {
+                self.kinds.insert(kind.to_owned());
             }
+        }
+        self.sorted = true;
+    }
+
+    fn sort(&mut self) {
+        if !self.sorted {
+            self.reindex();
         }
     }
 
@@ -236,7 +250,7 @@ impl Catalog {
             }
         }
         if order_changed {
-            self.reindex();
+            self.sorted = false;
         }
         order_changed || title_changed
     }
@@ -260,6 +274,10 @@ enum List {
 pub struct Navigation {
     pub open: bool,
     list: List,
+    /// An alias's change since the panel last filtered the list.
+    unfiltered: bool,
+    /// Counts each change to what `marks` gives: the catalog read, an alias resolved or let go.
+    generation: u64,
     text: String,
     kind: Option<String>,
     matching: Vec<usize>,
@@ -299,7 +317,30 @@ impl Navigation {
             Ok(catalog) => List::Ready(catalog),
             Err(problem) => List::Failed(problem),
         };
+        self.generation += 1;
         self.filter();
+    }
+
+    /// What changes when `marks` gives another list.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The stepper's list (`steps`) as it stands, to read on a worker: the markers in sidecar
+    /// order, and each alias a decode resolves with its place, as the decode gives it, a pending
+    /// one as a point at its anchor. None until the catalog is read.
+    pub fn marks(&self) -> Option<Marks> {
+        let List::Ready(catalog) = &self.list else {
+            return None;
+        };
+        let aliases = (catalog.aliases.values())
+            .filter_map(|&i| catalog.entries[i].decoded())
+            .map(|a| (a.place, Mark::from(&a.annotation)))
+            .collect();
+        Some(Marks {
+            markers: Arc::clone(&catalog.marks),
+            aliases,
+        })
     }
 
     pub fn locate(&mut self, id: &str) -> Option<Result<Destination, String>> {
@@ -324,8 +365,13 @@ impl Navigation {
     }
 
     fn filter(&mut self) {
-        if let List::Ready(catalog) = &self.list {
+        if let List::Ready(catalog) = &mut self.list {
+            catalog.sort();
             let needle = self.text.trim().to_lowercase();
+            if needle.is_empty() && self.kind.is_none() {
+                self.matching.clone_from(&catalog.order);
+                return;
+            }
             self.matching = catalog
                 .order
                 .iter()
@@ -353,7 +399,8 @@ impl Navigation {
         }
         self.decoder_active = decoder.is_some_and(|decoder| decoder.failure().is_none());
         if catalog.alias_changes(decoder.and_then(Decode::take_alias_changes)) {
-            self.filter();
+            self.generation += 1;
+            self.unfiltered = true;
         }
     }
 
@@ -361,7 +408,10 @@ impl Navigation {
         self.selected = Some(index);
     }
 
-    pub fn panel(&mut self, ui: &mut egui::Ui, visible: &Range<i64>) -> Option<DestinationRequest> {
+    pub fn panel(&mut self, ui: &mut egui::Ui) -> Option<DestinationRequest> {
+        if std::mem::take(&mut self.unfiltered) {
+            self.filter();
+        }
         let catalog = match &self.list {
             List::Ready(catalog) => catalog,
             List::Failed(why) => {
@@ -393,7 +443,7 @@ impl Navigation {
                     filter |= ui
                         .selectable_value(&mut self.kind, None, "All kinds")
                         .changed();
-                    for kind in catalog.kinds.keys().flatten() {
+                    for kind in &catalog.kinds {
                         filter |= ui
                             .selectable_value(&mut self.kind, Some(kind.to_owned()), kind)
                             .changed();
@@ -409,27 +459,7 @@ impl Navigation {
         let List::Ready(catalog) = &self.list else {
             return None;
         };
-        let current = self.selected.filter(|&index| {
-            self.kind
-                .as_deref()
-                .is_none_or(|kind| catalog.entries[index].kind() == Some(kind))
-        });
-        let (previous, next) = neighbors(catalog, &self.matching, current, visible);
         let mut pick = None;
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(previous.is_some(), egui::Button::new("Previous"))
-                .clicked()
-            {
-                pick = previous;
-            }
-            if ui
-                .add_enabled(next.is_some(), egui::Button::new("Next"))
-                .clicked()
-            {
-                pick = next;
-            }
-        });
         if self.matching.is_empty() {
             ui.label("No matching annotations.");
         }
@@ -493,82 +523,21 @@ impl Navigation {
     }
 }
 
+/// What `Navigation::marks` gives.
+pub struct Marks {
+    pub markers: Arc<[Mark]>,
+    /// The aliases, each with its place in the list.
+    pub aliases: Vec<(usize, Mark)>,
+}
+
 pub enum DestinationRequest {
     Id(String),
     Destination(Destination),
 }
 
-fn neighbors(
-    catalog: &Catalog,
-    matching: &[usize],
-    current: Option<usize>,
-    visible: &Range<i64>,
-) -> (Option<usize>, Option<usize>) {
-    if let Some(current) = current.filter(|&index| catalog.entries[index].start().is_some()) {
-        let kind = catalog.entries[current].kind().map(str::to_owned);
-        let same_kind = &catalog.kinds[&kind];
-        let split = same_kind.partition_point(|&index| catalog.key(index) < catalog.key(current));
-        return (
-            split.checked_sub(1).map(|p| same_kind[p]),
-            same_kind.get(split + 1).copied(),
-        );
-    }
-    let matching = &matching[..matching.partition_point(|&i| catalog.entries[i].start().is_some())];
-    let at = |&index: &usize| catalog.key(index).0;
-    let previous = matching.partition_point(|i| at(i) < visible.end);
-    let next = matching.partition_point(|i| at(i) < visible.start);
-    (
-        previous
-            .checked_sub(1)
-            .map(|p| matching[p])
-            .or_else(|| matching.first().copied()),
-        matching
-            .get(next)
-            .copied()
-            .or_else(|| matching.last().copied()),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn steps_through_the_selected_kind_and_keeps_equal_ticks_in_order() {
-        let mut catalog = Catalog::default();
-        for (i, (kind, tick)) in [("read", 20), ("write", 20), ("read", 20), ("read", 90)]
-            .into_iter()
-            .enumerate()
-        {
-            let kind = Some(kind.to_owned());
-            catalog.entries.push(Entry {
-                id: i.to_string(),
-                title: i.to_string(),
-                search: i.to_string(),
-                kind,
-                place: i as u64,
-                target: EntryTarget::Marker(tick..tick),
-            });
-        }
-        catalog.reindex();
-        let all = [0, 1, 2, 3];
-        assert_eq!(
-            neighbors(&catalog, &all, None, &(30..45)),
-            (Some(2), Some(3))
-        );
-        assert_eq!(
-            neighbors(&catalog, &all, Some(0), &(0..100)),
-            (None, Some(2))
-        );
-        assert_eq!(
-            neighbors(&catalog, &[2], Some(2), &(0..100)),
-            (Some(0), Some(3))
-        );
-        assert_eq!(
-            neighbors(&catalog, &all, Some(3), &(0..100)),
-            (Some(2), None)
-        );
-    }
 
     #[test]
     fn resolved_alias_joins_the_time_order_and_leaves_it_when_decoder_rebinds() {
@@ -600,10 +569,6 @@ mod tests {
         });
         catalog.reindex();
         assert_eq!(catalog.order, [0, 1, 2]);
-        assert_eq!(
-            neighbors(&catalog, &catalog.order, Some(0), &(0..50)),
-            (None, Some(1))
-        );
         let resolved = Aliased {
             place: 2,
             analysis: Some(0),
@@ -627,21 +592,15 @@ mod tests {
             },
         };
         assert!(catalog.alias_changes(Some(vec![resolved])));
+        catalog.sort();
         assert_eq!(catalog.order, [0, 2, 1]);
         assert_eq!(catalog.entries[2].title(), "Read DP");
-        assert_eq!(
-            neighbors(&catalog, &catalog.order, Some(0), &(0..50)),
-            (None, Some(2))
-        );
-        assert_eq!(
-            neighbors(&catalog, &catalog.order, Some(2), &(0..50)),
-            (Some(0), Some(1))
-        );
         assert!(
             matches!(catalog.entries[2].destination(), Destination::Citation(id) if id == citation)
         );
         assert!(catalog.alias_changes(None));
         assert_eq!(catalog.entries[2].title(), "Read");
+        catalog.sort();
         assert_eq!(catalog.order, [0, 1, 2]);
     }
 }
