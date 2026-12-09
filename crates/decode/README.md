@@ -70,8 +70,10 @@ where they stand, taking no turns, for a view whose decode record gives what the
   none there, so it crowds no window's out.
 - `live` (default): wire input from a recording a writer in the same process is still writing.
 - `recipe`: the analyses to run over a recording, as a recipe's `[[decode]]` tables name them,
-  bound through a `Registry` of decoders the host application passes; and `recipe::reading`, a
-  kind's measure taken over an item's span on the channel its port is bound to.
+  bound through a `Registry` of decoders the host application passes. `Recipe::from_tables` reads
+  a recipe from a sidecar's or a recipe file's tables, and `Recipe::to_tables` writes one back as
+  tables, as a host does to put a reader's decoder changes into a sidecar. `recipe::reading` takes a
+  kind's measure over an item's span on the channel its port is bound to.
 - `serde`: `Serialize` and `Deserialize` for the output's types (`Id`, `Span`, `Value`,
   `Element` and the rest), for a decoder that writes its state with serde.
 - `record`: the decode record (FORMAT.md, "Decode record"), with `recipe`. `record::write` runs

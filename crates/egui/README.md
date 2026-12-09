@@ -79,9 +79,8 @@ Queries run on a thread of their own. A newer query replaces one that hasn't sta
 that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the first
 answer arrives, the graph and the strip draw a sketch of the first query from each channel's
 coarsest level. A finished file's footer holds that level, so the first frame waits on nothing past
-the footer. That frame also settles whether the graph shows the lane of notes, with
-`Notes::Annotated`, the default: it does where the recording has annotations then, read or not, and
-keeps to that, so the lane never comes or goes under the reader.
+the footer. That frame also settles whether the graph shows the lane of notes by default: it does
+where the recording has annotations then, read or not ([The lane of notes](#the-lane-of-notes)).
 
 A graph following a recording as it's written draws every frame. After each snapshot the viewer
 answers the last request again itself, at once, whatever its window: it keeps the columns of the
@@ -105,12 +104,13 @@ why the last query or snapshot failed. `Viewer::recording` reads the recording i
 says of the whole capture: samples lost, gaps, sources and markers.
 
 `Viewer::annotate` reads the recording's annotations from a sidecar in place of those it has, or,
-given None, the ones the file bundles. It opens the recording again over the same file and cache,
-so only the footer is read again. It returns once the query thread holds the new recording: from
-then on `recording` and every query read the new annotations, and the graph asks again for its
-view. A query under way can hold it up, so call it off the UI thread; the graph draws meanwhile. A
-sidecar that doesn't fit the recording, a file its writer hasn't finished, or a viewer `release`
-let go of returns an error, and the viewer keeps the annotations it had.
+given None, the ones the file bundles. It opens the recording again over the same file and cache:
+its trailer and footer are read again, and its blocks come from the cache. It returns once the
+query thread holds the new recording: from then on `recording` and every query read the new
+annotations, and the graph asks again for its view. A query under way can hold it up, so call it
+off the UI thread; the graph draws meanwhile. A sidecar that doesn't fit the recording, a file its
+writer hasn't finished, or a viewer `release` let go of returns an error, and the viewer keeps the
+annotations it had.
 
 ## A recording being written
 
@@ -227,22 +227,26 @@ whole column's. A drag never waits for a query.
 ## The lane of notes
 
 Over the first row, a trace or a lane, the graph keeps a lane for the recording's annotations:
-three sub-lanes, each a label's row with room for a bracket. `Graph::notes` says when:
-`Notes::Annotated` where the recording has annotations at the graph's first frame, `Notes::Always`
-or `Notes::Never`. Shown, the lane keeps its height whatever the window holds.
+three sub-lanes, each a label's row with room for a bracket. `Graph::notes` says when. With
+`Notes::Annotated`, the default, the lane shows where the recording has annotations at the graph's
+first frame, a decode's aliases of decoded items among them, and keeps to that, so it never comes
+or goes under the reader. `Notes::Always` shows it whatever the recording holds, for a recording a
+writer adds annotations to later, and `Notes::Never` leaves it out. Shown, the lane keeps its
+height whatever the window holds.
 
 The lane takes the annotations that meet the window, a span from before it too, that lie on a
-channel shown or on every channel and have a label or paint nothing; and the aliases a decode
-resolves ([Decoding](#decoding)). A span is a bracket over its ticks and a point a tick. A point's
-label sits beside its tick, and a span's over its middle, cut short where its neighbours leave less
-room. The notes go into the sub-lanes in time order, each into the one free longest, across the
-whole window. A note no sub-lane has room for is left out. So is each of a run of spans narrower
-than a point in one sub-lane, but for the last to start in each point: they overlap there anyway.
-The names column beside the lane says how many it leaves out: "37 more". The pointer over that count
-says "Zoom in or use the list". Where no annotation lies on a channel shown, anywhere in the
-recording, the lane says the host's words, `Graph::empty_notes`; with none given, it says nothing.
-The aliases a decode resolves count wherever their anchors are, and an annotation that names no
-channel lies on every one.
+channel shown or on every channel and have a label or paint nothing, as the view core's
+`MarkerQuery::notes` gives them; and the aliases a decode resolves whose anchors lie in the window
+([Decoding](#decoding)). A span is a bracket over its ticks and a point a tick. A point's label
+sits beside its tick, an alias's beside its anchor, and a span's over its middle, cut short where
+its neighbours leave less room. The notes go into the sub-lanes in time order, each into the one
+free longest, across the whole window. A note no sub-lane has room for is left out. So is each of
+a run of spans narrower than a point in one sub-lane, but for the last to start in each point:
+they overlap there anyway. The names column beside the lane says how many it leaves out:
+"37 more". The pointer over that count says "Zoom in or use the list". Where no annotation lies
+on a channel shown, anywhere in the recording, the lane says the host's words,
+`Graph::empty_notes`; with none given, it says nothing. The aliases a decode resolves count
+wherever their anchors are, and an annotation that names no channel lies on every one.
 
 The pointer within 3 points of a note washes it, and a tooltip gives its time at the recording's
 tick, then its words; an alias's says where it stands. A click on a note shows it, as the web view's
@@ -529,12 +533,13 @@ is drawn in the look of the role that drives each part of its analysis's items;
 plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
 let go of the file and open it again, as the viewer's do.
 
-You must place `Decode::menu` in a menu of your own, as the demo does in its top bar. It adds
-"Add decoder…" and "Use the recording's settings" to that menu. Its "Add decoder…" calls
-`DecodeState::add_decoder`, which opens the decoder dialog on what can be added as the decode view
-next draws with its decode bound; the focus goes back, as the dialog closes, to what had it outside
-the menu. Nothing else adds a decoder. Before you have a decode, start one with no analyses and call
-`add_decoder` in the same press, as the viewer's Decoders menu does: the dialog opens once it binds.
+Nothing in the graph or the side panel adds a decoder, so place `Decode::menu` in a menu of your
+own, as the demo does in its top bar. It adds "Add decoder…" and "Use the recording's settings" to
+that menu. Its "Add decoder…" calls `DecodeState::add_decoder`, which a control of your own may call
+too. That opens the decoder dialog on what can be added, as the decode view next draws with its
+decode bound, and as the dialog closes the focus goes back to what had it outside the menu. Before
+you have a decode, start one with no analyses and call `add_decoder` in the same press, as the
+viewer's Decoders menu does: the dialog opens once it binds.
 
 A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
 A row with more than one lane, where its items may overlap, has a bracket down its lanes beside the
@@ -566,12 +571,11 @@ The side panel holds the decode's results, in three tabs:
   spanned fields as sections that open to their bits, the values it couldn't know and why, its
   links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation on hover,
   and among them the items stacked on it that read it, by title, each selecting its item; for an
-  item its track marks, why, in the ink it marks it with. Previous and next step through its kind,
-  and an item off screen comes into view, keeping the window's span. Where the window's items hold
-  no other of its kind, they look past the window, as `Decode::step` does. Its ⋯ menu copies its
-  citation, or the tab as text, to the clipboard, and Zoom to it fits the window to the item with a
-  quarter of its length either side, no closer than the closest zoom and inside the recording, eased
-  as a zoom step is.
+  item its track marks, why, in the ink it marks it with. Previous and next step through its kind
+  as `Decode::step` does (below), and an item off screen comes into view, keeping the window's
+  span. Its ⋯ menu copies its citation, or the tab as text, to the clipboard, and Zoom to it fits
+  the window to the item with a quarter of its length either side, no closer than the closest zoom
+  and inside the recording, eased as a zoom step is.
 - **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
   there are several: those the decode holds where the window is, the window's own decode zoomed in,
   and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
@@ -614,10 +618,10 @@ its span. `Decode::step` steps from it as Selected's previous and next do, for a
 own, and `Decode::can_step` says whether it can. A step shows the item it selects: the panel opens
 on Selected. Where the window's items hold no other of its kind, a step looks past the window over
 the frames that follow: one window after another where its row's counts say items start, 24 at
-most. The one found is selected and centred at the window's width.
-Where none turns up, the window goes back, the plot says so ("No next transfer found past this
-one"), and that way stays off for the item until another is selected. The reader moving the window,
-a window you set, or another item selected ends the look where it is.
+most. The one found is selected and centred at the window's width. Where none turns up, the window
+goes back, the plot says so ("No next transfer found past this one"), and that way stays off for
+the item until another is selected. The reader moving the window, a window you set, or another
+item selected ends the look where it is, and a step while a look is under way does nothing.
 
 The decoder dialog (`egui::Modal`) holds a decoder's ports and settings, for adding and for editing.
 It is at most 480 points wide, 16 points in from either side of a narrower screen, its top fixed so

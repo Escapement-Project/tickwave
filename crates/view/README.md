@@ -24,14 +24,17 @@ table, with no part read. `roles` gives the paint roles the sidecar declares, in
 alone, or a host's sidecar. `paints` gives every annotation that paints over a span with a declared
 role, from the parts the span meets, and a query's `MarkerQuery::paints` asks for those over its
 columns. A query's `MarkerQuery::notes` asks for the window's markers as an annotation lane lays
-them out (`NoteLane`). The page holds those `notes::layout` places in a lane of the width and
-sub-lanes the query gives, in the lane's order. Of a run of spans narrower than a unit, it keeps the
-last to start in each unit, so it holds at most `sub_lanes` × (`width` + 3). Its `total` counts
-every marker the lane takes. Its `next` is None: no query pages a lane. `notes::lane_x` gives the
-scale it was placed at. The answer says too whether any annotation lies on the lane's channels
-anywhere in the recording. A hand-written `ref` shows once every part is read, as `load_markers`,
-`marker_count`, `markers_left_out` and a query's marker list read them, and `load_markers` says why
-they don't read, where they don't.
+them out (`NoteLane`). The lane takes those that meet the window, a span reaching in from before it
+included, that lie on one of its channels or on every channel and have a label or paint nothing,
+leaving out a generated one that a hand-written alias names (`notes::takes`). The page holds those
+`notes::layout` places in a lane of the width and sub-lanes the query gives, in the lane's order.
+Of a run of spans narrower than a unit, it keeps the last to start in each unit, so it holds at
+most `sub_lanes` × (`width` + 3). Its `total` counts every marker the lane takes. Its `next` is
+None: no query pages a lane. `notes::lane_x` gives the scale it was placed at. The answer's
+`notes_anywhere` says whether any annotation lies on the lane's channels anywhere in the recording.
+A hand-written `ref` shows once every part is read, as `load_markers`, `marker_count`,
+`markers_left_out` and a query's marker list read them, and `load_markers` says why they don't
+read, where they don't.
 
 A query's `strip` and `fallbacks` ask for channels' columns over the whole extent, which a host
 draws past `around` while a newer answer is on the way. Each comes with the parts outside `around`
@@ -170,6 +173,7 @@ the writer can still add comes before what it has reported.
 | `runs` | `web/src/source.ts` | which sample sits at or around a tick, where a sample's time ends, and a break's lost samples |
 | `spans` | `web/src/source.ts` | where a channel's data lies, between its gaps or across its runs |
 | `roles` | `web/src/roles.ts` | a paint role's look, field by field from the host's setting, held to a declaration's bounds, then its declaration, and for its colour its place; which role draws each stretch of a row; and where a dash's phase starts |
+| `notes` | `web/src/render/notes.ts`, `web/src/render/fit.ts`'s `elide`, the lane's parts of `web/src/annotations.ts` | the annotation lane: which annotations it takes, in what order and with what text (an annotation's `number` value, then its label), where each note lies across the plot and in which sub-lane, a label cut to its room, and the span a view shows an annotation over |
 
 Each port takes the same inputs and gives the same outputs as its TypeScript module, and both are
 tested against the cases in `testdata/view/`.
