@@ -77,6 +77,13 @@ impl Entry {
         }
     }
 
+    fn citation(&self) -> Option<&str> {
+        match &self.target {
+            EntryTarget::Alias { citation, .. } => Some(citation),
+            EntryTarget::Marker(_) => None,
+        }
+    }
+
     fn title(&self) -> &str {
         self.decoded()
             .and_then(|alias| alias.annotation.label.as_deref())
@@ -261,12 +268,15 @@ impl Catalog {
         }
     }
 
-    /// What the decode said of each alias the old catalog shares with this one, by id: the decode
-    /// told the old one, which took its changes while this was read.
+    /// What the decode said of each alias the old catalog shares with this one, by id and
+    /// citation: the decode told the old one, which took its changes while this was read. An
+    /// alias whose citation changed waits for a decode to say where the new one is.
     fn carry_aliases(&mut self, old: &Catalog) {
         self.bound = old.bound;
         for (id, &index) in &self.aliases {
-            if let Some(&was) = old.aliases.get(id) {
+            if let Some(&was) = old.aliases.get(id)
+                && old.entries[was].citation() == self.entries[index].citation()
+            {
                 let decoded = old.entries[was].decoded().cloned();
                 if self.entries[index].update_alias(decoded).0 {
                     self.sorted = false;
@@ -444,6 +454,23 @@ impl Navigation {
             text: entry.text(),
             measure: entry.measure(),
         })
+    }
+
+    /// What alias `id` cites in the catalog as it stands, and what the decode last said of it:
+    /// how it looks and where.
+    #[cfg(test)]
+    pub fn alias(&self, id: &str) -> Option<(&str, Option<(Look, i64)>)> {
+        let List::Ready(catalog) = &self.list else {
+            return None;
+        };
+        let entry = &catalog.entries[*catalog.aliases.get(id)?];
+        let EntryTarget::Alias { citation, decoded } = &entry.target else {
+            return None;
+        };
+        Some((
+            citation,
+            decoded.as_ref().map(|a| (a.look, a.annotation.start)),
+        ))
     }
 
     /// Selects the annotation `id` in the panel's list, and brings its row into view.
@@ -755,5 +782,89 @@ mod tests {
         assert_eq!(catalog.entries[2].title(), "Read");
         catalog.sort();
         assert_eq!(catalog.order, [0, 1, 2]);
+    }
+
+    /// A catalog of aliases, each `(id, citation)`, none resolved.
+    fn aliases(cited: &[(&str, &str)]) -> Catalog {
+        let mut catalog = Catalog::default();
+        for (place, &(id, citation)) in cited.iter().enumerate() {
+            catalog.aliases.insert(id.into(), place);
+            catalog.entries.push(Entry {
+                id: id.into(),
+                title: id.into(),
+                search: id.into(),
+                kind: Some("transfer".into()),
+                place: place as u64,
+                target: EntryTarget::Alias {
+                    citation: citation.into(),
+                    decoded: None,
+                },
+                text: None,
+                measure: None,
+            });
+        }
+        catalog.reindex();
+        catalog
+    }
+
+    /// What a decode says of alias `id` citing `citation`, resolved at `start`.
+    fn current(id: &str, citation: &str, place: usize, start: i64) -> Aliased {
+        use escapement_tickwave_egui::view::format::annotations::Annotation;
+        Aliased {
+            place,
+            analysis: Some(0),
+            anchor: start,
+            look: Look::Current,
+            state: "current".into(),
+            deriving: false,
+            annotation: Annotation {
+                id: id.into(),
+                target: Some(citation.into()),
+                source: None,
+                start,
+                end: Some(start + 5),
+                channels: vec![],
+                kind: Some("transfer".into()),
+                label: None,
+                text: None,
+                paint: None,
+                measure: None,
+                values: None,
+            },
+        }
+    }
+
+    /// The catalog read again after an edit takes what the decode said of an alias only where
+    /// the alias cites what it cited: one whose reference changed, here to an item no decode
+    /// holds, waits for the decode bound again rather than keeping the old item's place.
+    #[test]
+    fn an_alias_whose_reference_changed_is_pending_in_the_catalog_read_again() {
+        let mut old = aliases(&[
+            ("kept", "wire/transfer/100"),
+            ("moved", "wire/transfer/200"),
+        ]);
+        assert!(old.alias_changes(Some(vec![
+            current("kept", "wire/transfer/100", 0, 100),
+            current("moved", "wire/transfer/200", 1, 200),
+        ])));
+        let mut new = aliases(&[
+            ("kept", "wire/transfer/100"),
+            ("moved", "wire/transfer/999"),
+        ]);
+        new.carry_aliases(&old);
+        let start = |catalog: &Catalog, id: &str| {
+            catalog.entries[catalog.aliases[id]]
+                .decoded()
+                .map(|alias| alias.annotation.start)
+        };
+        assert_eq!(start(&new, "kept"), Some(100));
+        assert_eq!(start(&new, "moved"), None, "pending, not at the old item");
+        let marks = new
+            .aliases
+            .values()
+            .filter_map(|&i| new.entries[i].decoded());
+        assert_eq!(marks.count(), 1);
+        new.sort();
+        assert_eq!(new.order, [0, 1], "kept at 100, moved last");
     }
 }

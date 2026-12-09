@@ -1225,6 +1225,7 @@ fn record_job(said: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::Layou
 mod tests {
     use super::*;
     use crate::lines::WAITING;
+    use escapement_tickwave_egui::Look;
     use escapement_tickwave_egui::Progress;
     use escapement_tickwave_egui::view::readouts::format_value;
     use std::fs;
@@ -2410,6 +2411,75 @@ start = 999999999999
             whole(&mut capture, &ctx, size, vec![]);
         }
         assert!(resolved(&capture), "first-read after the reload");
+    }
+
+    /// An alias whose reference an edit changes to an item no decode holds keeps no place of the
+    /// item it cited before, in any frame from the one that reads the catalog again: the decode
+    /// bound again says where the new one is.
+    #[test]
+    fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("decoding.bundle.tickwave");
+        fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.state.window = Window::At(377_000_000..377_600_000);
+        let t = Instant::now();
+        let current = Some((Look::Current, 377_094_557));
+        while capture.navigation.alias("first-read").and_then(|a| a.1) != current {
+            assert!(t.elapsed() < Duration::from_secs(20), "first-read resolved");
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let (old, _) = capture.navigation.alias("first-read").unwrap();
+        assert_eq!(old, "wire/transfer/377095057");
+        capture.navigation.select_id("first-read");
+        edit(&mut capture, &ctx, size);
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let reference = at(&nodes, "Reference");
+        for events in click(egui::pos2(reference.right() + 120.0, reference.center().y)) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        let all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        whole(&mut capture, &ctx, size, vec![all]);
+        let typed = egui::Event::Text("wire/transfer/1".into());
+        whole(&mut capture, &ctx, size, vec![typed]);
+        press(&mut capture, &ctx, size, "Apply");
+        landed(&mut capture, &ctx, size);
+        let t = Instant::now();
+        while capture.navigation.alias("first-read").map(|a| a.0) != Some("wire/transfer/1") {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the catalog read again"
+            );
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // Until the decode bound again says the item isn't there, every frame: unbound, then
+        // pending at the citation's tick, then missing there.
+        let t = Instant::now();
+        loop {
+            let (_, state) = capture.navigation.alias("first-read").unwrap();
+            if state == Some((Look::Missing, 1)) {
+                break;
+            }
+            assert!(
+                matches!(state, None | Some((Look::Pending, 1))),
+                "{state:?}"
+            );
+            assert!(t.elapsed() < Duration::from_secs(20), "first-read missing");
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
