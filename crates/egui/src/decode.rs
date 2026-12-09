@@ -828,6 +828,28 @@ const NO_ITEM: [&str; 2] = [
 ];
 
 impl DecodeState {
+    /// Opens the decoder dialog on what can be added, as the decode view next draws with its
+    /// decode bound: a host's "Add decoder…" calls it, as `Decode::menu`'s does, and may start a
+    /// decode with no analyses and call it in the same press. The focus goes back, as the dialog
+    /// closes, to what had it outside the menu `ui` is in.
+    pub fn add_decoder(&mut self, ui: &Ui) {
+        let opener = self.opener(ui);
+        self.dialog.add(opener);
+        ui.ctx().request_repaint();
+    }
+
+    /// What had the focus outside the menu `ui` is in: what `Decode::menu` noted as the menu
+    /// opened, where it has shown since, else what has it now outside `ui`'s layer.
+    fn opener(&self, ui: &Ui) -> Option<Id> {
+        let pass = ui.ctx().cumulative_pass_nr();
+        let outside = (ui.memory(|m| m.focused()))
+            .filter(|id| (ui.ctx().read_response(*id)).is_none_or(|r| r.layer_id != ui.layer_id()));
+        match self.dialog.menu {
+            Some((seen, kept)) if seen + 1 >= pass => kept.or(outside),
+            _ => outside,
+        }
+    }
+
     /// The selection held while a change made in place decodes its lane again (`reselect`).
     fn hold_selection(&mut self) {
         if let Some((k, id)) = self.panel.selected {
@@ -1952,9 +1974,9 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
 impl Decode {
     /// "Add decoder…", then "Use the recording's settings", or "Use my settings" while the
     /// recording's tables stand in for the reader's analyses: items for a menu the host owns, as a
-    /// page's view has them in its toolbar's ⋯ menu. A host must place them, for nothing else adds
-    /// a decoder; `state` is the decode view's. "Add decoder…" opens the decoder dialog on what can
-    /// be added, and gives the focus back, as it closes, to what had it as the menu opened.
+    /// page's view has them in its toolbar's ⋯ menu. A host must place them, or call
+    /// `DecodeState::add_decoder` from a control of its own, for nothing else adds a decoder;
+    /// `state` is the decode view's. "Add decoder…" calls `add_decoder`.
     /// "Use the recording's settings" is offered where the reader's analyses differ from the
     /// recording's tables, their order included; a recording without tables has none to go back
     /// to. Each takes effect as the decode view next draws.
@@ -1969,17 +1991,10 @@ impl Decode {
             mine || (!g.started.analyses.is_empty() && r.recipe_differs(&g.started, &g.recipe));
         drop(g);
         // What had the focus outside the menu as it opened: kept while the menu shows.
-        let pass = ui.ctx().cumulative_pass_nr();
-        let outside = (ui.memory(|m| m.focused()))
-            .filter(|id| (ui.ctx().read_response(*id)).is_none_or(|r| r.layer_id != ui.layer_id()));
-        let opener = match state.dialog.menu {
-            Some((seen, kept)) if seen + 1 >= pass => kept.or(outside),
-            _ => outside,
-        };
-        state.dialog.menu = Some((pass, opener));
+        let opener = state.opener(ui);
+        state.dialog.menu = Some((ui.ctx().cumulative_pass_nr(), opener));
         if ui.button("Add decoder…").clicked() {
-            state.dialog.add(opener);
-            ui.ctx().request_repaint();
+            state.add_decoder(ui);
         }
         let words = match mine {
             true => "Use my settings",

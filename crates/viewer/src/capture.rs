@@ -452,7 +452,16 @@ impl Capture {
                     decode.menu(ui, state);
                     false
                 }
-                None => ui.button("Enable decoding").clicked(),
+                // A decode of none, its dialog open on what can be added once it binds.
+                None if ui.button("Add decoder…").clicked() => {
+                    self.decode_problem = None;
+                    self.start_decode(ui.ctx(), Recipe::default());
+                    if let Some((_, state)) = &mut self.decode {
+                        state.add_decoder(ui);
+                    }
+                    false
+                }
+                None => false,
             };
             if start {
                 self.decode_problem = None;
@@ -1417,6 +1426,49 @@ channels = ["I", "range", "under_range", "DIO0"]
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
+    }
+
+    /// With no decode, the Decoders menu offers "Add decoder…" where it offered "Enable decoding",
+    /// and one press starts a decode of none and opens the decoder dialog once it binds.
+    #[test]
+    fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(1400.0, 900.0);
+        let mut capture = Capture::open(&ctx, fixture("energy.tickwave"), None).unwrap();
+        assert!(capture.decode.is_none());
+        let at = |nodes: &[(String, egui::Rect)], label: &str| {
+            (nodes.iter())
+                .find(|(l, _)| l == label)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
+        };
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        for events in click(at(&nodes, "Decoders")) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        let nodes = drawn(&mut capture, &ctx, size, vec![]);
+        assert!(
+            nodes.iter().all(|(l, _)| l != "Enable decoding"),
+            "{nodes:?}"
+        );
+        for events in click(at(&nodes, "Add decoder…")) {
+            drawn(&mut capture, &ctx, size, events);
+        }
+        assert!(capture.decode.is_some(), "a decode of none");
+        let t = Instant::now();
+        loop {
+            let nodes = drawn(&mut capture, &ctx, size, vec![]);
+            // The dialog's heading over what can be added.
+            if nodes.iter().any(|(l, _)| l == "Add decoder") {
+                break;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the dialog: {nodes:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// Fixture `name` with the Measurements panel open, A and B placed at `cursors` and `selected`

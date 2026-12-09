@@ -2572,6 +2572,9 @@ struct Configuring {
     cursors: Option<(i64, i64)>,
     /// The graph's `motion`: on, as a graph's is by default.
     motion: bool,
+    /// The host's own "Add decoder…" pressed, in a layer of its own: `DecodeState::add_decoder`
+    /// called in the next frame.
+    add: bool,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
@@ -2618,6 +2621,10 @@ fn configured(
                 }
                 ui.add(g);
                 super::host_menu(ui, &v.decode, &mut v.decoded);
+                if std::mem::take(&mut v.add) {
+                    let id = ui.make_persistent_id("test host's own add");
+                    egui::Area::new(id).show(ui.ctx(), |ui| v.decoded.add_decoder(ui));
+                }
             },
             Configuring {
                 viewer: Viewer::open(&ctx, &fixture()).unwrap(),
@@ -2636,6 +2643,7 @@ fn configured(
                 lanes,
                 cursors: None,
                 motion: true,
+                add: false,
             },
         )
 }
@@ -3708,6 +3716,30 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
     stepped(&mut h, "added", |d| bound(d).1 == 1);
     h.run_steps(2);
     assert!(!item(&mut h, "Use the recording's settings"));
+}
+
+/// A host's own "Add decoder…" on a decode with no analyses: the decoder dialog opens on what can
+/// be added once the decode is bound, and as it closes the focus goes back to the plot, which had
+/// it.
+#[test]
+fn add_decoder_opens_the_dialog_once_bound_and_gives_the_focus_back() {
+    let mut h = configuring("", 0..1_000_000);
+    h.get_by_label_contains("Plot.").focus();
+    h.step();
+    h.state_mut().add = true;
+    h.step();
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(super::DIALOG_STEPS);
+    h.get_by_label("Add decoder");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(super::DIALOG_STEPS);
+    assert!(h.query_by_label("Add decoder").is_none(), "closed");
+    assert!(
+        h.get_by_label_contains("Plot.").is_focused(),
+        "the focus back"
+    );
 }
 
 /// "Add decoder…" opens the decoder dialog on what can be added, its field focused, filtered as
