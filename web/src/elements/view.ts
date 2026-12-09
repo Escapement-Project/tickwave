@@ -2,11 +2,11 @@
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
-import { around, citesItem, indexAnnotations, ofKind, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
+import { around, citesItem, indexAnnotations, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
-import { formatCount, formatInterval, formatMarks } from "../readouts.ts";
+import { formatInterval, formatMarks } from "../readouts.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
@@ -2195,9 +2195,10 @@ export class TickwaveView extends TickwaveElement {
   #renderKinds(toItem = false): void {
     const l = this.#loaded;
     if (!l) return;
-    const kinds = [...new Set(this.#decoding.annotationsOf(l).list.map((a) => a.kind).filter((k): k is string => k !== null))];
     const item = this.#decoding.selectedFull;
-    const options: [string, string][] = [...kinds.map((k) => [k, k] as [string, string]), ...(item ? [[ITEM_KIND, item.kind] as [string, string]] : [])];
+    const all = stepKinds(this.#decoding.annotationsOf(l).list, item ? item.kind : null);
+    const kinds = item ? all.slice(0, -1) : all;
+    const options = all.map((k, i): [string, string] => [i < kinds.length ? k : ITEM_KIND, k]);
     this.#steps.hidden = options.length === 0;
     const was = this.#kind.value;
     if (JSON.stringify(options) !== JSON.stringify([...this.#kind.options].map((o) => [o.value, o.text]))) {
@@ -2244,7 +2245,7 @@ export class TickwaveView extends TickwaveElement {
     const list = this.#ofKind();
     // An alias's state changing redraws the steps as a pass goes: a live region set to the same
     // words says them again.
-    const said = `${this.#stepIndex >= 0 ? formatCount(this.#stepIndex + 1) : "\u2013"} of ${formatCount(list.length)}`;
+    const said = stepCount(this.#stepIndex, list.length);
     if (count.textContent !== said) count.textContent = said;
     // A bundled sidecar read a range at a time may hold more of the kind: the count says so.
     count.classList.toggle("partial", this.#loaded?.annotations.partial === true);
@@ -2285,18 +2286,8 @@ export class TickwaveView extends TickwaveElement {
       return;
     }
     const list = this.#ofKind();
-    if (list.length === 0) return;
-    let i = this.#stepIndex;
-    if (i < 0) {
-      // From no position, next goes to the first that starts in the view or after it, previous to
-      // the last that starts in it or before it: from the whole recording, the first and the last.
-      const { start, end } = this.#plot.view;
-      const from = list.findIndex((a) => a.start >= start);
-      const before = list.findLastIndex((a) => a.start < end);
-      i = by > 0 ? (from < 0 ? list.length - 1 : from) : Math.max(0, before);
-    } else i += by;
-    i = Math.max(0, Math.min(list.length - 1, i));
-    void this.show(list[i].id);
+    const i = stepFrom(list, this.#stepIndex, this.#plot.view, by);
+    if (i >= 0) void this.show(list[i].id);
   }
 }
 

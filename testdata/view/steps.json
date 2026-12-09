@@ -1,0 +1,859 @@
+{
+  "about": "The stepper's rules (the web's `web/src/annotations.ts`, `stepKinds`, `ofKind`, `stepFrom`, `namedIndex` and `stepCount`; the native viewer's `steps`). An annotation is `id`, `start`, `end` (null for a point), `kind`, and where it has them `ref`, the generated annotation it names, and `source`; a list is in sidecar order, an alias spliced in at its place, a pending one as a point at its anchor. `kinds` gives the kinds to choose from, the selected decoded item's (`item`) last. `of_kind` gives the ids of one kind's annotations, in the order the stepper goes through them. `step` gives the place in that order ‹ (`by` -1) or › (+1) goes to from place `at`, or from none at view `[start, end]`, null where the kind has none. `named` gives the place in that order of the annotation that names a selected item, or null. `count` gives the count's words.",
+  "source": "web/src/annotations.ts",
+  "tests": [
+    {
+      "name": "kinds: in sidecar order, each once where it first comes, an alias's at its place, the selected item's kind last",
+      "rows": [
+        {
+          "fn": "kinds",
+          "args": {
+            "list": [
+              {
+                "id": "a",
+                "start": 30,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "b",
+                "start": 10,
+                "end": 20,
+                "kind": "transfer"
+              },
+              {
+                "id": "c",
+                "start": 5,
+                "end": null,
+                "kind": null
+              },
+              {
+                "id": "alias",
+                "start": 40,
+                "end": null,
+                "kind": "session"
+              },
+              {
+                "id": "d",
+                "start": 0,
+                "end": 5,
+                "kind": "wait"
+              }
+            ],
+            "item": null
+          },
+          "expect": [
+            "wait",
+            "transfer",
+            "session"
+          ],
+          "note": "An annotation with no kind gives none. The alias, spliced in at its sidecar place, gives its kind there."
+        },
+        {
+          "fn": "kinds",
+          "args": {
+            "list": [
+              {
+                "id": "a",
+                "start": 30,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "b",
+                "start": 10,
+                "end": 20,
+                "kind": "transfer"
+              }
+            ],
+            "item": "transfer"
+          },
+          "expect": [
+            "wait",
+            "transfer",
+            "transfer"
+          ],
+          "note": "The selected decoded item's kind comes last, apart, though an annotation kind has its name."
+        },
+        {
+          "fn": "kinds",
+          "args": {
+            "list": [],
+            "item": "read"
+          },
+          "expect": [
+            "read"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "of_kind: in time order, the longer first at the same start, sidecar order where the spans are the same",
+      "rows": [
+        {
+          "fn": "of_kind",
+          "args": {
+            "list": [
+              {
+                "id": "p",
+                "start": 10,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "short",
+                "start": 10,
+                "end": 20,
+                "kind": "wait"
+              },
+              {
+                "id": "long",
+                "start": 10,
+                "end": 40,
+                "kind": "wait"
+              },
+              {
+                "id": "x",
+                "start": 5,
+                "end": null,
+                "kind": "read"
+              },
+              {
+                "id": "same1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "early",
+                "start": 2,
+                "end": 4,
+                "kind": "wait"
+              },
+              {
+                "id": "same2",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait"
+          },
+          "expect": [
+            "early",
+            "long",
+            "short",
+            "p",
+            "same1",
+            "same2"
+          ],
+          "note": "A point is as long as nothing, so after the spans at its start. same1 and same2 tie whole: sidecar order."
+        }
+      ]
+    },
+    {
+      "name": "of_kind: a generated annotation a hand-written alias names is left out, its alias stepped at its anchor",
+      "rows": [
+        {
+          "fn": "of_kind",
+          "args": {
+            "list": [
+              {
+                "id": "hand",
+                "start": 30,
+                "end": null,
+                "kind": "transfer",
+                "ref": "wire/transfer/30"
+              },
+              {
+                "id": "gen/x",
+                "start": 20,
+                "end": 25,
+                "kind": "transfer",
+                "source": "gen"
+              },
+              {
+                "id": "wire/transfer/30",
+                "start": 30,
+                "end": 34,
+                "kind": "transfer",
+                "source": "wire"
+              },
+              {
+                "id": "other",
+                "start": 25,
+                "end": null,
+                "kind": "transfer"
+              }
+            ],
+            "kind": "transfer"
+          },
+          "expect": [
+            "gen/x",
+            "other",
+            "hand"
+          ],
+          "note": "wire/transfer/30 is named by hand's ref, so steps as hand alone."
+        },
+        {
+          "fn": "of_kind",
+          "args": {
+            "list": [
+              {
+                "id": "t1",
+                "start": 100,
+                "end": 120,
+                "kind": "transfer"
+              },
+              {
+                "id": "pending",
+                "start": 250,
+                "end": null,
+                "kind": "transfer",
+                "ref": "wire/transfer/250"
+              },
+              {
+                "id": "t2",
+                "start": 300,
+                "end": 320,
+                "kind": "transfer"
+              }
+            ],
+            "kind": "transfer"
+          },
+          "expect": [
+            "t1",
+            "pending",
+            "t2"
+          ],
+          "note": "An alias whose item the decode hasn't reached yet comes as a point at its anchor, 250, and steps there."
+        }
+      ]
+    },
+    {
+      "name": "step: from a place, held at the ends",
+      "rows": [
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": 1,
+            "view": [
+              0,
+              100
+            ],
+            "by": 1
+          },
+          "expect": 2
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": 1,
+            "view": [
+              0,
+              100
+            ],
+            "by": -1
+          },
+          "expect": 0
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": 0,
+            "view": [
+              0,
+              100
+            ],
+            "by": -1
+          },
+          "expect": 0,
+          "note": "Held at the first."
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": 3,
+            "view": [
+              0,
+              100
+            ],
+            "by": 1
+          },
+          "expect": 3,
+          "note": "Held at the last."
+        }
+      ]
+    },
+    {
+      "name": "step: from no place, at a narrow window and at the whole recording",
+      "rows": [
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": null,
+            "view": [
+              22,
+              33
+            ],
+            "by": 1
+          },
+          "expect": 2,
+          "note": "In time order the waits start at 10, 20, 30 and 50: the first starting in the view or after it is 30's."
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": null,
+            "view": [
+              22,
+              33
+            ],
+            "by": -1
+          },
+          "expect": 2,
+          "note": "The last starting before the view's end, 33, is 30's too."
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": null,
+            "view": [
+              51,
+              60
+            ],
+            "by": 1
+          },
+          "expect": 3,
+          "note": "None starts at 51 or after it: the last."
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": null,
+            "view": [
+              0,
+              5
+            ],
+            "by": -1
+          },
+          "expect": 0,
+          "note": "None starts before 5: the first."
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": null,
+            "view": [
+              0,
+              1000
+            ],
+            "by": 1
+          },
+          "expect": 0,
+          "note": "The whole recording: › to the first."
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "wait",
+            "at": null,
+            "view": [
+              0,
+              1000
+            ],
+            "by": -1
+          },
+          "expect": 3,
+          "note": "‹ to the last."
+        },
+        {
+          "fn": "step",
+          "args": {
+            "list": [
+              {
+                "id": "w1",
+                "start": 30,
+                "end": 35,
+                "kind": "wait"
+              },
+              {
+                "id": "w2",
+                "start": 10,
+                "end": 15,
+                "kind": "wait"
+              },
+              {
+                "id": "w3",
+                "start": 50,
+                "end": null,
+                "kind": "wait"
+              },
+              {
+                "id": "w4",
+                "start": 20,
+                "end": 25,
+                "kind": "wait"
+              }
+            ],
+            "kind": "read",
+            "at": null,
+            "view": [
+              0,
+              1000
+            ],
+            "by": 1
+          },
+          "expect": null,
+          "note": "No annotation of the kind: nowhere."
+        }
+      ]
+    },
+    {
+      "name": "named: the annotation of the kind that names a selected decoded item, by its citation or its span",
+      "rows": [
+        {
+          "fn": "named",
+          "args": {
+            "list": [
+              {
+                "id": "n1",
+                "start": 100,
+                "end": 200,
+                "kind": "session"
+              },
+              {
+                "id": "n2",
+                "start": 300,
+                "end": 400,
+                "kind": "session",
+                "ref": "sess/session/300"
+              },
+              {
+                "id": "n3",
+                "start": 500,
+                "end": null,
+                "kind": "session"
+              }
+            ],
+            "kind": "session",
+            "item": {
+              "citation": "sess/session/300",
+              "start": 310,
+              "end": 390
+            }
+          },
+          "expect": 1,
+          "note": "By its ref, whatever its span."
+        },
+        {
+          "fn": "named",
+          "args": {
+            "list": [
+              {
+                "id": "n1",
+                "start": 100,
+                "end": 200,
+                "kind": "session"
+              },
+              {
+                "id": "n2",
+                "start": 300,
+                "end": 400,
+                "kind": "session",
+                "ref": "sess/session/300"
+              },
+              {
+                "id": "n3",
+                "start": 500,
+                "end": null,
+                "kind": "session"
+              }
+            ],
+            "kind": "session",
+            "item": {
+              "citation": "sess/session/100",
+              "start": 100,
+              "end": 200
+            }
+          },
+          "expect": 0,
+          "note": "By its span."
+        },
+        {
+          "fn": "named",
+          "args": {
+            "list": [
+              {
+                "id": "n1",
+                "start": 100,
+                "end": 200,
+                "kind": "session"
+              },
+              {
+                "id": "n2",
+                "start": 300,
+                "end": 400,
+                "kind": "session",
+                "ref": "sess/session/300"
+              },
+              {
+                "id": "n3",
+                "start": 500,
+                "end": null,
+                "kind": "session"
+              }
+            ],
+            "kind": "session",
+            "item": {
+              "citation": "sess/session/500",
+              "start": 500,
+              "end": 520
+            }
+          },
+          "expect": null,
+          "note": "A point at the item's start doesn't name it: its span isn't the item's."
+        },
+        {
+          "fn": "named",
+          "args": {
+            "list": [
+              {
+                "id": "n1",
+                "start": 100,
+                "end": 200,
+                "kind": "session"
+              },
+              {
+                "id": "n2",
+                "start": 300,
+                "end": 400,
+                "kind": "session",
+                "ref": "sess/session/300"
+              },
+              {
+                "id": "n3",
+                "start": 500,
+                "end": null,
+                "kind": "session"
+              }
+            ],
+            "kind": "session",
+            "item": {
+              "citation": "sess/session/700",
+              "start": 700,
+              "end": 800
+            }
+          },
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "count: n of N, a dash with no place, thousands separated",
+      "rows": [
+        {
+          "fn": "count",
+          "args": {
+            "at": 2,
+            "total": 16
+          },
+          "expect": "3 of 16"
+        },
+        {
+          "fn": "count",
+          "args": {
+            "at": null,
+            "total": 16
+          },
+          "expect": "– of 16"
+        },
+        {
+          "fn": "count",
+          "args": {
+            "at": 1233,
+            "total": 36000
+          },
+          "expect": "1,234 of 36,000"
+        },
+        {
+          "fn": "count",
+          "args": {
+            "at": null,
+            "total": 0
+          },
+          "expect": "– of 0"
+        }
+      ]
+    }
+  ]
+}

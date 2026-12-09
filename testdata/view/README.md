@@ -17,6 +17,7 @@ implementations are held to one set of cases.
 | `roles.json` | `web/src/roles.ts`, `roles` | `roles.test.ts` |
 | `notes.json` | `web/src/render/notes.ts`, `web/src/render/fit.ts` (`elide`), `web/src/annotations.ts`; `notes` | `notes.test.ts` |
 | `seek.json` | `web/src/decode/seek.ts`; egui's decode view (`decode::seek`) | `seek.test.ts` |
+| `steps.json` | `web/src/annotations.ts` (`stepKinds`, `ofKind`, `stepFrom`, `namedIndex`, `stepCount`) | `steps.test.ts` |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 

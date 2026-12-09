@@ -4,6 +4,7 @@
 
 import type { Colour, Role } from "./roles.ts";
 import type { Channel, Ratio } from "./source.ts";
+import { formatCount } from "./readouts.ts";
 import { parseTime, toTicks } from "./time.ts";
 
 /** The view a sidecar stores (ANNOTATIONS.md, "The stored view"): what a view shows where the page
@@ -379,6 +380,39 @@ export function around(start: number, end: number | null, length: number, closes
 /** The annotations of one kind, in time order, to step through. */
 export function ofKind(r: Resolved, kind: string): Annotation[] {
   return r.byTime.filter((a) => a.kind === kind && !r.named.has(a.id));
+}
+
+/** The stepper's kinds: those of `list`, in sidecar order, each once where it first comes; then,
+ * where a decoded item is selected, its kind, which the stepper steps through apart. */
+export function stepKinds(list: readonly Annotation[], item: string | null): string[] {
+  const kinds = [...new Set(list.map((a) => a.kind).filter((k): k is string => k !== null))];
+  return item === null ? kinds : [...kinds, item];
+}
+
+/** Where ‹ (`by` below 0) or › goes in `list`, one kind's annotations in time order (`ofKind`):
+ * from place `at`; from none (-1), › to the first that starts in `view` or after it and ‹ to the
+ * last that starts before its end, so from the whole recording the first and the last. Held at
+ * the ends; -1 where `list` is empty. */
+export function stepFrom(list: readonly Annotation[], at: number, view: { readonly start: number; readonly end: number }, by: number): number {
+  if (list.length === 0) return -1;
+  let i = at;
+  if (i < 0) {
+    const from = list.findIndex((a) => a.start >= view.start);
+    const before = list.findLastIndex((a) => a.start < view.end);
+    i = by > 0 ? (from < 0 ? list.length - 1 : from) : Math.max(0, before);
+  } else i += by;
+  return Math.max(0, Math.min(list.length - 1, i));
+}
+
+/** The place in `list` of the annotation that names a selected decoded item: its `ref` the item's
+ * citation, or its span the item's. -1 where none does. */
+export function namedIndex(list: readonly Annotation[], item: { readonly citation: string; readonly start: number; readonly end: number | null }): number {
+  return list.findIndex((a) => a.ref === item.citation || (a.start === item.start && a.end === item.end));
+}
+
+/** The stepper's count: "3 of 16" at place `at`, "– of 16" at none (-1). */
+export function stepCount(at: number, total: number): string {
+  return `${at >= 0 ? formatCount(at + 1) : "\u2013"} of ${formatCount(total)}`;
 }
 
 /** Whether an annotation applies to a channel. */

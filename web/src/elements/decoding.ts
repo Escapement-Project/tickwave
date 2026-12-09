@@ -4,7 +4,7 @@
 // and the washes over what the pointer is on. It asks the view for what label.ts, readout.ts and
 // shaping.ts ask; the view's stepper asks it for the item selected.
 
-import { citesItem, fromCore, indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
+import { citesItem, fromCore, indexAnnotations, namedIndex, type Annotation, type Resolved } from "../annotations.ts";
 import { reducedMotion } from "../face.ts";
 import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
@@ -834,7 +834,7 @@ export class Decoding {
   /** The place in `list` of the annotation that names the selected decoded item, else -1. */
   namedSelection(list: readonly Annotation[]): number {
     const sel = this.#selectedItem;
-    return sel ? list.findIndex((a) => a.ref === sel.citation || (a.start === sel.start && a.end === sel.end)) : -1;
+    return sel ? namedIndex(list, sel) : -1;
   }
 
   /** The view's width from which the panel stands beside the plot: the page's
