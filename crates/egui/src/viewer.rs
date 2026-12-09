@@ -225,7 +225,12 @@ struct Slot {
     update_failure: Option<String>,
     #[cfg(feature = "live")]
     snapshot: Option<Snapshot>,
-    replace: Option<Recording>,
+    /// A recording to put in place of the one the viewer reads, with its number: `reopen`'s or
+    /// `annotate`'s, the latest asked.
+    replace: Option<(u64, Recording)>,
+    /// Replacements asked for so far, and the number of the last one put in place.
+    replaces: u64,
+    replaced: u64,
     facts: Facts,
     /// Snapshots taken, for the tests.
     #[cfg(test)]
@@ -242,6 +247,9 @@ struct Slot {
     /// Sketches held, for the tests.
     #[cfg(test)]
     sketches: u64,
+    /// `annotate` calls that have asked for their recording and wait for it, for the tests.
+    #[cfg(test)]
+    annotating: u64,
     /// The query thread waits with nothing to run, for the tests.
     #[cfg(test)]
     idle: bool,
@@ -271,6 +279,26 @@ struct Slot {
 type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Ratio]>), Error>>;
 
 impl Slot {
+    /// Asks the query thread to put `recording`, a finished file's, in place of the one the viewer
+    /// reads; it supersedes a replacement asked for before and not yet put in. Cancels what runs
+    /// and has the graph ask again. Returns its number, which `replaced` reaches once it is in
+    /// place.
+    fn put(&mut self, recording: Recording) -> u64 {
+        self.replaces += 1;
+        self.replace = Some((self.replaces, recording));
+        self.snaps.cancel();
+        #[cfg(feature = "live")]
+        {
+            self.finished_live |= self.facts.live;
+            self.snapshot = None;
+        }
+        if let Some(cancel) = &self.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.sent = None;
+        self.replaces
+    }
+
     /// After a snapshot, the newest request again, whatever its window, from the answer to it
     /// where that is the one held: a snapshot can change any answer, through its channels, its
     /// gaps, its markers, or the extent its strip spans. One that follows the recording ends at
@@ -367,12 +395,17 @@ struct Shared {
     /// lock, so a `release` and a `reopen` on two threads agree on which file is let go of.
     bytes: Mutex<Arc<Releasable>>,
     cache_bytes: usize,
-    /// The cache of the latest recording.
-    #[cfg(test)]
+    /// The cache of the latest recording, which `annotate` opens the recording again over.
     cache: Mutex<Cache>,
     recording: RwLock<Recording>,
     slot: Mutex<Slot>,
     wake: Condvar,
+    /// Held by `reopen` and `annotate` from opening a recording until it is in the slot, and by
+    /// `annotate` until the query thread has put it in place: of two calls on two threads, the
+    /// last to return is the one whose recording the viewer reads.
+    turn: Mutex<()>,
+    /// The query thread has put a replacement in place.
+    replaced: Condvar,
 }
 
 impl Shared {
@@ -499,7 +532,7 @@ impl Viewer {
         ctx: &egui::Context,
         open: Opener,
         bytes: Arc<Releasable>,
-        #[cfg_attr(not(test), allow(unused_variables))] cache: Cache,
+        cache: Cache,
         cache_bytes: usize,
         recording: Recording,
         live: bool,
@@ -509,7 +542,6 @@ impl Viewer {
             open,
             bytes: Mutex::new(bytes),
             cache_bytes,
-            #[cfg(test)]
             cache: Mutex::new(cache),
             slot: Mutex::new(Slot {
                 issued: 0,
@@ -528,6 +560,8 @@ impl Viewer {
                 #[cfg(feature = "live")]
                 snapshot: None,
                 replace: None,
+                replaces: 0,
+                replaced: 0,
                 facts: Facts::of(&recording, live),
                 #[cfg(test)]
                 snapshots: 0,
@@ -539,6 +573,8 @@ impl Viewer {
                 extends: 0,
                 #[cfg(test)]
                 sketches: 0,
+                #[cfg(test)]
+                annotating: 0,
                 #[cfg(test)]
                 idle: false,
                 no_sketch: false,
@@ -556,6 +592,8 @@ impl Viewer {
             }),
             recording: RwLock::new(recording),
             wake: Condvar::new(),
+            turn: Mutex::new(()),
+            replaced: Condvar::new(),
         });
         let work = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -591,6 +629,7 @@ impl Viewer {
     /// it, and carries on live. On another error the viewer keeps the recording it had, let go of
     /// where `release` let go of it.
     pub fn reopen(&self) -> Result<(), Error> {
+        let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
         let opened = (self.shared.open)()?;
         let bytes = Releasable::new(Arc::clone(&opened));
         let cache = Cache::new(self.shared.cache_bytes);
@@ -613,28 +652,51 @@ impl Viewer {
         };
         let mut slot = self.shared.slot();
         *self.shared.bytes.lock().unwrap_or_else(|e| e.into_inner()) = bytes;
-        #[cfg(test)]
-        {
-            *self.shared.cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
-        }
-        slot.replace = Some(recording);
-        slot.snaps.cancel();
+        *self.shared.cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
         slot.released = false;
-        #[cfg(feature = "live")]
-        {
-            slot.finished_live |= slot.facts.live;
-        }
-        #[cfg(feature = "live")]
-        {
-            slot.snapshot = None;
-        }
-        if let Some(cancel) = &slot.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        slot.sent = None;
+        slot.put(recording);
         drop(slot);
         self.shared.wake.notify_all();
         self.shared.ctx.request_repaint();
+        Ok(())
+    }
+
+    /// Reads the recording's annotations from `hand` and the files it includes in place of those
+    /// it reads now; with None, the ones its file bundles. The recording is opened again over the
+    /// same file and cache: its footer is read again, its blocks come from the cache. The query
+    /// under way is cancelled and the graph asks again for the same view. It returns once the
+    /// query thread has let go of the old recording, so a `recording` read and a query asked after
+    /// it read the new annotations: call it off the UI thread. On an error the viewer keeps what
+    /// it had: the sidecar's error, `Error::Unfinished` for a file its writer hasn't finished, or
+    /// a read's for a viewer `release` let go of. Of two calls on two threads, or one and a
+    /// `reopen`, the last to return is the one whose recording the viewer reads. `reopen` reads
+    /// the bundled annotations again.
+    pub fn annotate(&self, sidecar: Option<(&str, &[Included<'_>])>) -> Result<(), Error> {
+        let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
+        let bytes = Arc::clone(&self.shared.bytes.lock().unwrap_or_else(|e| e.into_inner()));
+        let cache = self
+            .shared
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let recording = Recording::open(bytes, cache)?;
+        let recording = match sidecar {
+            Some((hand, included)) => recording.with_sidecar(hand, included)?,
+            None => recording,
+        };
+        let mut slot = self.shared.slot();
+        let number = slot.put(recording);
+        self.shared.wake.notify_all();
+        self.shared.ctx.request_repaint();
+        #[cfg(test)]
+        {
+            slot.annotating += 1;
+        }
+        // The wait lets go of the slot: frames read it meanwhile.
+        while slot.replaced < number && !slot.stopped {
+            slot = (self.shared.replaced.wait(slot)).unwrap_or_else(|e| e.into_inner());
+        }
         Ok(())
     }
 
@@ -703,6 +765,12 @@ impl Viewer {
         drop(slot);
         self.shared.wake.notify_all();
         generation
+    }
+
+    /// `annotate` calls that have asked for their recording, which then wait for it to be put in.
+    #[cfg(test)]
+    pub(crate) fn annotating(&self) -> u64 {
+        self.shared.slot().annotating
     }
 
     /// Snapshots taken so far.
@@ -920,11 +988,12 @@ impl Viewer {
         (slot.running.as_ref()).is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
-    /// The query thread waits with nothing to run: it runs nothing more until a request, a
-    /// snapshot, a reopen or a release.
+    /// The query thread waits with nothing to run and no recording waiting to be put in place:
+    /// it runs nothing more until a request, a snapshot, a reopen, an annotate or a release.
     #[cfg(test)]
     pub(crate) fn idle(&self) -> bool {
-        self.shared.slot().idle
+        let slot = self.shared.slot();
+        slot.idle && slot.replace.is_none()
     }
 
     /// `release` has let go of the file, its query under way cancelled.
@@ -973,8 +1042,8 @@ fn answer(shared: &Shared) {
                     slot = shared.wake.wait(slot).unwrap_or_else(|e| e.into_inner());
                     continue;
                 }
-                if let Some(recording) = slot.replace.take() {
-                    slot = replace_job(shared, slot, recording);
+                if let Some((number, recording)) = slot.replace.take() {
+                    slot = replace_job(shared, slot, number, recording);
                     continue;
                 }
                 if let Some(snap) = slot.snaps.pending.iter_mut().find_map(Option::take) {
@@ -1013,11 +1082,12 @@ fn answer(shared: &Shared) {
     }
 }
 
-/// Puts `recording`, the slot's `replace`, in place of the recording the viewer reads, with its
-/// facts.
+/// Puts `recording`, the slot's `replace` numbered `number`, in place of the recording the viewer
+/// reads, with its facts.
 fn replace_job<'s>(
     shared: &'s Shared,
     mut slot: MutexGuard<'s, Slot>,
+    number: u64,
     recording: Recording,
 ) -> MutexGuard<'s, Slot> {
     drop(slot);
@@ -1026,6 +1096,8 @@ fn replace_job<'s>(
     slot = shared.slot();
     slot.facts = facts;
     slot.update_failure = None;
+    slot.replaced = number;
+    shared.replaced.notify_all();
     slot
 }
 
@@ -1268,6 +1340,8 @@ mod tests {
             #[cfg(feature = "live")]
             snapshot: None,
             replace: None,
+            replaces: 0,
+            replaced: 0,
             facts: Facts {
                 timebase: Ratio::ONE,
                 channels: Arc::new([]),
@@ -1282,6 +1356,7 @@ mod tests {
             landed: Vec::new(),
             extends: 0,
             sketches: 0,
+            annotating: 0,
             idle: false,
             no_sketch: false,
             released: false,
