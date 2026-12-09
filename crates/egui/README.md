@@ -530,7 +530,11 @@ plot, or under it where the plot would be left too narrow. `Decode::release` and
 let go of the file and open it again, as the viewer's do.
 
 You must place `Decode::menu` in a menu of your own, as the demo does in its top bar. It adds
-"Add decoder…" and "Use the recording's settings" to that menu, and nothing else adds a decoder.
+"Add decoder…" and "Use the recording's settings" to that menu. Its "Add decoder…" calls
+`DecodeState::add_decoder`, which opens the decoder dialog on what can be added as the decode view
+next draws with its decode bound; the focus goes back, as the dialog closes, to what had it outside
+the menu. Nothing else adds a decoder. Before you have a decode, start one with no analyses and call
+`add_decoder` in the same press, as the viewer's Decoders menu does: the dialog opens once it binds.
 
 A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
 A row with more than one lane, where its items may overlap, has a bracket down its lanes beside the
@@ -592,6 +596,19 @@ The side panel holds the decode's results, in three tabs:
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 
+Where you turn saving on (`PanelState::enable_export`), each tab's ⋯ menu saves what it copies too,
+for you to write where the reader picks (`PanelState::take_export`), offering a name after the
+analysis's id, as the web viewer names its downloads: the List's rows as `swd.tsv`, the Text's lines
+as `mem.txt`, the selected item as `swd-item.txt`. An analysis with no id gives `items.tsv`,
+`text.txt` and `item.txt`.
+
+The panel's keys are the web viewer's. The tab row is one Tab stop: ← → choose the tab before or
+after the one shown, wrapping, and Home and End the first and last. The List is one Tab stop, a list
+box: ↑ ↓ Page Up Page Down Home End move its active row, from the selected item's row where none is
+active, and stop at either end, and Enter selects the active row as a click does. The Text is one
+Tab stop, which the same keys scroll. Escape in the panel gives the plot the focus, unless it closes
+a menu or a dropdown in the panel.
+
 `Decode::selected` names the item selected, as Selected shows it: its citation, its kind's name and
 its span. `Decode::step` steps from it as Selected's previous and next do, for a stepper of your
 own, and `Decode::can_step` says whether it can. A step shows the item it selects: the panel opens
@@ -632,6 +649,11 @@ doesn't take is refused: the refusal names the setting by its label, the setting
 it takes, and the dialog stays open. A setting changed decodes that analysis's chain again, and the
 window on screen at once, provisional until the pass reaches it; changed back to what the record
 holds, the chain takes the record again.
+
+A change keeps the selection while its analysis decodes again. Once the decode has settled where
+the window holds the item, and the item isn't there, nothing is selected, and Selected says "The
+decoders' change leaves no such item here." A change that binds the analyses afresh, one removed or
+a port moved, keeps the selection where an analysis of its id is still bound, at its place there.
 
 "Use the recording's settings", in the host's menu, puts the recording's tables back in place of the
 reader's analyses, in their order. Then it reads "Use my settings" until taken again, which puts the
