@@ -1,23 +1,25 @@
 # The view's shared cases
 
-Each file here holds the fixed cases of one of the web viewer's modules. The web's unit tests in
-`web/test/` and the Rust view core's in `crates/view/tests/tables.rs` both read them, so the two
-implementations are held to one set of cases.
+Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
+does the same work. The web's unit tests in `web/test/` read every file. On the Rust side, the view
+core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode view reads
+`seek.json`, and the native viewer reads `steps.json`. So each pair of implementations is held to
+one set of cases.
 
-| File | Module | Web test |
-| --- | --- | --- |
-| `readouts.json` | `web/src/readouts.ts`, `readouts` | `readouts.test.ts` |
-| `periods.json` | `web/src/readouts.ts`, `readouts` (`PeriodCounter`) | `periods.test.ts` |
-| `time.json` | `web/src/time.ts`, `time` | `time.test.ts` |
-| `scale.json` | `web/src/render/scale.ts`, `scale` | `scale.test.ts` |
-| `axis.json` | `web/src/render/axis.ts`, `axis` | `layout.test.ts` |
-| `columns.json` | `web/src/render/columns.ts`, `columns` | `columns.test.ts` |
-| `probe.json` | `web/src/probe.ts`, `probe` | `probe.test.ts` |
-| `shade.json` | `web/src/render/shade.ts`, `shade` | `shade.test.ts` |
-| `roles.json` | `web/src/roles.ts`, `roles` | `roles.test.ts` |
-| `notes.json` | `web/src/render/notes.ts`, `web/src/render/fit.ts` (`elide`), `web/src/annotations.ts`; `notes` | `notes.test.ts` |
-| `seek.json` | `web/src/decode/seek.ts`; egui's decode view (`decode::seek`) | `seek.test.ts` |
-| `steps.json` | `web/src/annotations.ts` (`stepKinds`, `ofKind`, `stepFrom`, `namedIndex`, `stepCount`) | `steps.test.ts` |
+| File | Holds | Web module; test | Rust module; test |
+| --- | --- | --- | --- |
+| `readouts.json` | readouts with the digits their source supports: intervals, rates, periods, values and counts | `web/src/readouts.ts`; `readouts.test.ts` | `readouts`; `tables.rs` |
+| `periods.json` | a span's periods as `PeriodCounter` counts them in its two passes, gaps included | `web/src/readouts.ts`; `periods.test.ts` | `readouts` (`PeriodCounter`); `tables.rs` |
+| `time.json` | times as attributes and annotations write them, to ticks | `web/src/time.ts`; `time.test.ts` | `time`; `tables.rs` |
+| `scale.json` | an analog row's value range as the reader zooms and moves it | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
+| `axis.json` | the time axis's labelled ticks | `web/src/render/axis.ts`; `layout.test.ts` | `axis`; `tables.rs` |
+| `columns.json` | what each pixel column of a row shows | `web/src/render/columns.ts`; `columns.test.ts` | `columns`; `tables.rs` |
+| `probe.json` | a pulse around a tick and its figures, a crowded pixel's edges and share high, a channel's known span around a tick, and an analog channel at a pixel | `web/src/probe.ts`; `probe.test.ts` | `probe`; `tables.rs` |
+| `shade.json` | how a digital column with edges reads | `web/src/render/shade.ts`; `shade.test.ts` | `shade`; `tables.rs` |
+| `roles.json` | a paint role's look, which role draws each stretch of a row, where a dash's phase starts, and whether numbers make a dash | `web/src/roles.ts`; `roles.test.ts` | `roles`; `tables.rs` |
+| `notes.json` | the annotation lane: which annotations it takes, their order and text, where each note lies and in which sub-lane, a label cut to its room, and the span a view shows an annotation over | `web/src/render/notes.ts`, `web/src/render/fit.ts` (`elide`), `web/src/annotations.ts`; `notes.test.ts` | `notes`; `tables.rs` |
+| `seek.json` | the look past the window for a selected decoded item's previous or next of its kind: where it looks, how far, and the item it finds or the window it goes back to | `web/src/decode/seek.ts`; `seek.test.ts` | egui's decode view's planner, `crates/egui/src/decode/seek.rs`; its tests |
+| `steps.json` | the stepper's rules: the kinds to choose from, one kind's annotations in the order it steps through them, where ‹ and › go, the annotation that names a selected decoded item, and the count | `web/src/annotations.ts`; `steps.test.ts` | the native viewer's `steps`, `crates/viewer/src/steps.rs`; its tests |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 
