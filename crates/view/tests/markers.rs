@@ -614,6 +614,64 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
     );
 }
 
+/// A host's sidecar of a later minor version names what this version leaves out of it as the same
+/// files bundled do: a table of the hand-written file's (later.bundle.tickwave's), and a key in a
+/// generator file's lines (later-lines.bundle.tickwave's).
+#[test]
+fn a_hosts_sidecar_leaves_out_what_the_same_files_bundled_leave_out() {
+    let plain = written(100_000, &[], Some(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let hand = |format: &str, extra: &str| {
+        format!(
+            "format = \"{format}\"\nrecording_id = \"{id}\"\ninclude = [\"rec.b.jsonl\"]\n\
+             [[annotation]]\nid = \"h\"\nstart = 30\n{extra}"
+        )
+    };
+    let known = generator_file("beta", None, id, &[line("x/0", 10)]);
+    let later_lines = generator_file(
+        "beta",
+        None,
+        id,
+        &[r#"{"id":"x/0","start":10,"confidence":"0.9"}"#.to_owned()],
+    )
+    .replacen("tickwave-annotations/1\"", "tickwave-annotations/1.2\"", 1);
+    let cases = [
+        (
+            hand("tickwave-annotations/1.2", "[[chart]]\nid = \"swd\"\n"),
+            known,
+            "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves \
+             out chart",
+        ),
+        (
+            hand("tickwave-annotations/1", ""),
+            later_lines,
+            "rec.b.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
+             annotation.confidence",
+        ),
+    ];
+    for (hand, generated, want) in cases {
+        let files = BTreeMap::from([
+            ("rec.annotations.toml".to_owned(), hand.clone()),
+            ("rec.b.jsonl".to_owned(), generated.clone()),
+        ]);
+        let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+        let bundled = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+        bundled.load_markers().unwrap();
+        let included = [Included {
+            name: "rec.b.jsonl",
+            text: &generated,
+        }];
+        let apart = Recording::open(Arc::new(plain.clone()), Cache::new(1 << 20))
+            .unwrap()
+            .with_sidecar(&hand, &included)
+            .unwrap();
+        assert_eq!(bundled.markers_left_out(), [want]);
+        assert_eq!(apart.markers_left_out(), bundled.markers_left_out());
+        assert_eq!(apart.marker_count(), bundled.marker_count());
+    }
+}
+
 /// A bundle's hand-written file is its one TOML file (FORMAT.md, "Annotations"). A bundle that
 /// holds two says so, and neither gives markers, the first by name no more than the other.
 #[test]

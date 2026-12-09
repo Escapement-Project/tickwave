@@ -1627,7 +1627,10 @@ impl Recording {
         let resolved = resolved.map_err(|problems| Error::Annotations(problems.join("; ")))?;
         let mut list = markers_of(resolved.annotations);
         self.declared = OnceLock::from(declared);
-        let mut left_out = Vec::new();
+        // What a later minor version holds that this one leaves out, as the bundled reading
+        // names it (`every_marker`). The lines and problems that reading also names refuse a
+        // host's sidecar above.
+        let mut left_out = annotations::notes(hand, included);
         self.keep_available(&mut list, &mut left_out);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
