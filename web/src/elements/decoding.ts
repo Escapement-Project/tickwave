@@ -11,7 +11,8 @@ import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/decoded.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, RecordLine, Selected } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected } from "../decode/protocol.ts";
+import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import type { DecoderDialog } from "./decoders.ts";
 import { el, scroller } from "./dom.ts";
@@ -33,9 +34,6 @@ const CONTROLS_SHOWN = [":hover", ":focus-within", ".moving", ":has(> [aria-expa
 /** What the plot says when a tap opens the panel under the screen's foot. */
 const DETAILS_BELOW = "The item's details are below";
 
-/** The most windows the stepper's ‹ and › move the view through past its own for an item of the
- * selected one's kind. */
-const SEEK_MOVES = 24;
 /** The view's width at which the panel opens beside the plot, where the page sets no
  * `--tickwave-panel-beside`. */
 const BESIDE_AT = "1200px";
@@ -665,48 +663,37 @@ export class Decoding {
     const kind = kinds.indexOf(sel.kind);
     const hidden = kinds.flatMap((name, i) => (name === sel.kind ? [] : [i]));
     const next = which === "next";
-    const from = { ...this.#plot.view };
-    const width = from.end - from.start;
-    let at = next ? from.end : from.start;
-    // The stretch the last window lay in, and that window's width.
-    let last: readonly [number, number] | null = null;
-    let wide = width;
-    for (let moves = 0; moves < SEEK_MOVES && at > 0 && at < length; ) {
-      const counted = kind < 0 ? null : await decode.stretch(k, kind, at, next);
-      if (this.#selectedItem?.citation !== sel.citation) return true;
-      const stretch = counted?.stretch ?? null;
-      if (!stretch && counted?.whole) break;
-      // Unknown ahead of the pass: a stretch from here on.
-      const [a, b] = stretch ?? (next ? [at, length] : [0, at]);
-      const near = next ? Math.max(at, a) : Math.min(at, b);
-      wide = last && last[0] === a && last[1] === b ? wide * 2 : width;
-      last = [a, b];
-      let [start, end] = [near, near];
-      for (;;) {
-        [start, end] = next ? [near, Math.min(length, near + wide)] : [Math.max(0, near - wide), near];
-        this.#host.setWindow(start, end);
-        moves++;
-        await this.#host.settled();
-        // The reader chose another item meanwhile.
-        if (this.#selectedItem?.citation !== sel.citation) return true;
-        if (!this.#plot.trackAnswers[k]?.lane.density || moves >= SEEK_MOVES) break;
-        wide /= 2;
+    const seek = new Seek(which, this.#plot.view, length, sel.start);
+    let rows: ListPage["rows"] = [];
+    for (let step = seek.begin(); ; ) {
+      if ("none" in step) {
+        this.#host.setWindow(step.start, step.end);
+        this.#host.say(`No ${which} ${sel.kind} found past this one`);
+        return false;
       }
-      const first = await decode.list(k, hidden, false, [0, 1], null);
-      const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
-      const rows = (page?.rows ?? []).filter((r) => (next ? r.start > sel.start : r.start < sel.start));
-      const row = next ? rows[0] : rows.at(-1);
-      if (row) {
-        const middle = (row.start + row.end) / 2;
-        this.#host.setWindow(middle - width / 2, middle + width / 2);
+      if ("found" in step) {
+        const row = rows[step.found];
+        this.#host.setWindow(step.start, step.end);
         await this.select({ analysis: k, key: row.key, start: row.start, end: row.end }, true);
         return true;
       }
-      at = next ? end : start;
+      if (step.ask === "stretch") {
+        const counted = kind < 0 ? null : await decode.stretch(k, kind, step.at, next);
+        if (this.#selectedItem?.citation !== sel.citation) return true;
+        step = seek.stretched(counted);
+      } else if (step.ask === "show") {
+        this.#host.setWindow(step.start, step.end);
+        await this.#host.settled();
+        // The reader chose another item meanwhile.
+        if (this.#selectedItem?.citation !== sel.citation) return true;
+        step = seek.shown(!!this.#plot.trackAnswers[k]?.lane.density);
+      } else {
+        const first = await decode.list(k, hidden, false, [0, 1], null);
+        const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
+        rows = page?.rows ?? [];
+        step = seek.listed(rows);
+      }
     }
-    this.#host.setWindow(from.start, from.end);
-    this.#host.say(`No ${which} ${sel.kind} found past this one`);
-    return false;
   }
 
   /**

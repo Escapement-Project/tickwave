@@ -1,0 +1,832 @@
+{
+  "about": "The look for a selected decoded item's previous or next of its kind past the window (`Seek`, the web's `web/src/decode/seek.ts`). A row gives the way (`which`), the view it starts from (`from`), the recording's `length`, the selected item's start (`selected`), and its host's answers in the order the seek asks for them: the row's counts past a tick (`stretches`: a stretch and whether the counts cover the way whole, or null where there are none), whether each window shown counts its items rather than drawing them (`counted`), and each window's items of the kind (`lists`). It gives the ticks it asked about (`asked`, `asks` many), the windows it showed (`shown`), how many (`moves`), and either the item found, by its place in the last list, with the window centred on it (`found`, `window`), or none, with the window to go back to (`none`). Ticks are numbers: a halved window may fall between them.",
+  "source": "web/src/decode/seek.ts",
+  "tests": [
+    {
+      "name": "seek: found in the first window past the view, centred at the view's width",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": [
+                  300,
+                  320
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false
+            ],
+            "lists": [
+              [
+                {
+                  "start": 140,
+                  "end": 145
+                },
+                {
+                  "start": 305,
+                  "end": 310
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              200
+            ],
+            "shown": [
+              [
+                300,
+                400
+              ]
+            ],
+            "moves": 1,
+            "found": 1,
+            "window": [
+              257.5,
+              357.5
+            ]
+          },
+          "note": "The stretch past 200 starts at 300: a window of the view's 100 from there. Of the items listed, the one at 140 starts before the selected one's 150; the next is the one at 305, centred: its middle 307.5, 50 either side."
+        }
+      ]
+    },
+    {
+      "name": "seek: a stretch narrower than the view, then the next stretch at the view's width again",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": [
+                  300,
+                  310
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  600,
+                  610
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false,
+              false
+            ],
+            "lists": [
+              [],
+              [
+                {
+                  "start": 605,
+                  "end": 606
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              200,
+              400
+            ],
+            "shown": [
+              [
+                300,
+                400
+              ],
+              [
+                600,
+                700
+              ]
+            ],
+            "moves": 2,
+            "found": 0,
+            "window": [
+              555.5,
+              655.5
+            ]
+          },
+          "note": "Nothing of the kind in 300 to 400, so the next ask is from that window's end, 400. The stretch there is another, so the window is the view's 100 wide again, from 600."
+        }
+      ]
+    },
+    {
+      "name": "seek: within a stretch wider than the view, each window twice as wide as the last",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": [
+                  300,
+                  1000
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  300,
+                  1000
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  300,
+                  1000
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false,
+              false,
+              false
+            ],
+            "lists": [
+              [],
+              [],
+              [
+                {
+                  "start": 700,
+                  "end": 710
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              200,
+              400,
+              600
+            ],
+            "shown": [
+              [
+                300,
+                400
+              ],
+              [
+                400,
+                600
+              ],
+              [
+                600,
+                1000
+              ]
+            ],
+            "moves": 3,
+            "found": 0,
+            "window": [
+              655,
+              755
+            ]
+          },
+          "note": "The same stretch, 300 to 1000, each time: 100 wide from 300, then 200 from 400, then 400 from 600, held to the length, 1000."
+        }
+      ]
+    },
+    {
+      "name": "seek: a window whose track counts its items is halved until the track draws them",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": [
+                  300,
+                  320
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              true,
+              true,
+              false
+            ],
+            "lists": [
+              [
+                {
+                  "start": 301,
+                  "end": 302
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              200
+            ],
+            "shown": [
+              [
+                300,
+                400
+              ],
+              [
+                300,
+                350
+              ],
+              [
+                300,
+                325
+              ]
+            ],
+            "moves": 3,
+            "found": 0,
+            "window": [
+              251.5,
+              351.5
+            ]
+          },
+          "note": "Counted at 100 and at 50 wide; drawn at 25. Each halving is a move. The item found is centred at the view's own 100."
+        }
+      ]
+    },
+    {
+      "name": "seek: counts that cover the way whole and say no stretch: none, and the view goes back",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": null,
+                "whole": true
+              }
+            ]
+          },
+          "expect": {
+            "asked": [
+              200
+            ],
+            "shown": [],
+            "moves": 0,
+            "none": [
+              100,
+              200
+            ]
+          },
+          "note": "No stretch past 200 and the counts cover the way to the end: nothing to look in."
+        }
+      ]
+    },
+    {
+      "name": "seek: ahead of where the pass has come, a stretch from here to the end",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": null,
+                "whole": false
+              }
+            ],
+            "counted": [
+              false
+            ],
+            "lists": [
+              [
+                {
+                  "start": 250,
+                  "end": 260
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              200
+            ],
+            "shown": [
+              [
+                200,
+                300
+              ]
+            ],
+            "moves": 1,
+            "found": 0,
+            "window": [
+              205,
+              305
+            ]
+          },
+          "note": "No stretch, but the counts stop where the pass has come: the stretch is taken to run from 200 to the length, and the window starts at 200."
+        },
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              null
+            ],
+            "counted": [
+              false
+            ],
+            "lists": [
+              [
+                {
+                  "start": 250,
+                  "end": 260
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              200
+            ],
+            "shown": [
+              [
+                200,
+                300
+              ]
+            ],
+            "moves": 1,
+            "found": 0,
+            "window": [
+              205,
+              305
+            ]
+          },
+          "note": "No counts at all, as for a kind the analysis doesn't know: the same as counts that say nothing past 200."
+        }
+      ]
+    },
+    {
+      "name": "seek: 24 windows at most, across stretches",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 100000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": [
+                  250,
+                  260
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  400,
+                  410
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  550,
+                  560
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  700,
+                  710
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  850,
+                  860
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  1000,
+                  1010
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  1150,
+                  1160
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  1300,
+                  1310
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  1450,
+                  1460
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  1600,
+                  1610
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  1750,
+                  1760
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  1900,
+                  1910
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  2050,
+                  2060
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  2200,
+                  2210
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  2350,
+                  2360
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  2500,
+                  2510
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  2650,
+                  2660
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  2800,
+                  2810
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  2950,
+                  2960
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  3100,
+                  3110
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  3250,
+                  3260
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  3400,
+                  3410
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  3550,
+                  3560
+                ],
+                "whole": true
+              },
+              {
+                "stretch": [
+                  3700,
+                  3710
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ],
+            "lists": [
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              [],
+              []
+            ]
+          },
+          "expect": {
+            "asked": {
+              "0": 200,
+              "1": 350,
+              "23": 3650
+            },
+            "asks": 24,
+            "shown": {
+              "0": [
+                250,
+                350
+              ],
+              "1": [
+                400,
+                500
+              ],
+              "23": [
+                3700,
+                3800
+              ]
+            },
+            "moves": 24,
+            "none": [
+              100,
+              200
+            ]
+          },
+          "note": "Each stretch starts 50 past where the last window ended, and none holds an item of the kind: window k is 250 + 150 k to 350 + 150 k, and the ask before it from 200, then 350 + 150 (k − 1). After the 24th, from 3800, no more: none, and the view goes back."
+        }
+      ]
+    },
+    {
+      "name": "seek: 24 windows at most, halving within one",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": [
+                  300,
+                  320
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ],
+            "lists": [
+              []
+            ]
+          },
+          "expect": {
+            "asked": [
+              200
+            ],
+            "shown": {
+              "0": [
+                300,
+                400
+              ],
+              "1": [
+                300,
+                350
+              ],
+              "23": [
+                300,
+                300.0000119209289550781
+              ]
+            },
+            "moves": 24,
+            "none": [
+              100,
+              200
+            ]
+          },
+          "note": "Counted at every width: the 24th window is 100 / 2^23 = 25 / 2^21 wide, 0.0000119209289550781 of a tick, and then the window is listed as it is. Nothing there, and no move left."
+        }
+      ]
+    },
+    {
+      "name": "seek: previous stops at the recording's start",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "previous",
+            "from": [
+              200,
+              300
+            ],
+            "length": 1000,
+            "selected": 250,
+            "stretches": [
+              {
+                "stretch": [
+                  50,
+                  60
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false
+            ],
+            "lists": [
+              []
+            ]
+          },
+          "expect": {
+            "asked": [
+              200
+            ],
+            "shown": [
+              [
+                0,
+                60
+              ]
+            ],
+            "moves": 1,
+            "none": [
+              200,
+              300
+            ]
+          },
+          "note": "Looking back from 200, the stretch 50 to 60 is nearest: the window ends at 60 and is held to the start, 0. Nothing there, and the next ask would be from 0, the start: none."
+        },
+        {
+          "fn": "seek",
+          "args": {
+            "which": "previous",
+            "from": [
+              0,
+              100
+            ],
+            "length": 1000,
+            "selected": 50,
+            "stretches": []
+          },
+          "expect": {
+            "asked": [],
+            "shown": [],
+            "moves": 0,
+            "none": [
+              0,
+              100
+            ]
+          },
+          "note": "A view at the start has nothing before it to look in."
+        }
+      ]
+    }
+  ]
+}

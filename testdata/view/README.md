@@ -16,6 +16,7 @@ implementations are held to one set of cases.
 | `shade.json` | `web/src/render/shade.ts`, `shade` | `shade.test.ts` |
 | `roles.json` | `web/src/roles.ts`, `roles` | `roles.test.ts` |
 | `notes.json` | `web/src/render/notes.ts`, `web/src/render/fit.ts` (`elide`), `web/src/annotations.ts`; `notes` | `notes.test.ts` |
+| `seek.json` | `web/src/decode/seek.ts` | `seek.test.ts` |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 
