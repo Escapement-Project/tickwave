@@ -11,6 +11,9 @@ decoders change, where the item is still there; on a slow machine it was sometim
 focused grip's or ⋯'s ring stays clear of the track's name, and a row label the grip and ⋯ reach is
 hidden while they show, rather than left half covered.
 
+A view's annotation lane shows an annotation's `number` value before its label, as the native
+renderer's does. A note in a crowded lane no longer overlaps another in its row.
+
 `tickwave-viewer` has Keep values fitted in its View menu: every trace fits the values in view and
 follows them, and its scale takes no gesture. It keeps the choice across launches. A web view with
 `values="fit"` keeps its analog rows fitted the same way, its `values` property reflecting the
@@ -28,21 +31,35 @@ cursors and each digital lane's periods between them. Over a selected span it gi
 lane's edges, the periods of the lane you choose, and each trace's samples, least, mean, greatest
 and integral, charge or energy where the unit makes one. A span holding a gap in a lane says so.
 Copy copies the readout's lines. A screen reader announces A, B, Δt and each measurement as they
-change. It reads the sidecar beside the recording, or one you open: its annotations, to search, step
-through, edit and save, or to bundle into a copy of the recording; and its decoders, with their
-tracks and the Selected, List and Text panel, whose contents it can save. Where the recording's
-decode record doesn't give a decoder's results, a line above the plot says why and how far decoding
-has come. `--at` opens it at an annotation or a decoded item, and `--window` at a span.
+change. `--at` opens it at an annotation or a decoded item, and `--window` at a span.
 `tickwave open --native` starts it from the command line. It wears day or night as the desktop is
 set, holds still when the desktop asks for reduced motion, and keeps drawing while a file dialog is
 open.
 
+`tickwave-viewer` reads the sidecar beside the recording, or one you open. Where a sidecar has
+problems, it lists them a line each and opens the recording without it. The annotations on the
+channels shown sit in a lane over the first row, as in a web view, and a click on one shows it. The
+stepper on the toolbar steps through one kind of annotation, or through the selected decoded item's
+kind. The Annotations panel searches them, lists what reading them left out, and shows an
+annotation's text and its measure's reading. Edit opens an editor beside the plot: each change
+shows in the plot before you save it, a list holds every annotation in the sidecar, and a copy of
+the recording can bundle the sidecar. Closing the window or opening another recording asks first
+while there are changes not saved. The viewer runs the sidecar's decoders and any you add, drawing
+their tracks and the Selected, List and Text panel. Add decoder… works before anything is decoded,
+and a decoder you add, change or remove goes into the sidecar's `[[decode]]` tables. Where the
+recording's decode record doesn't give a decoder's results, a line above the plot says why and how
+far decoding has come.
+
 The native renderer draws several analog or derived traces on one time axis with `Graph::traces`,
-each keeping its own scale, and places A and B cursors with `Graph::cursors`. Its decode view
-selects a decoded item by citation, and its side panel offers the host its List, Text and selected
-item to save. `Decode::record_line` gives the line on the decode record that a view shows above its
-plot. Its `face` feature adds `Palette::from(&Face)`, the graph in the Escapement Project's desktop
-face.
+each keeping its own scale, and places A and B cursors with `Graph::cursors`. `Viewer::annotate`
+reads a sidecar's annotations into an open viewer in place of those it has, over the same file and
+cache. Its decode view selects a decoded item by citation, and its side panel offers the host its
+List, Text and selected item to save, each named after its analysis as a view names its downloads.
+`Decode::selected` names the selected item, and `Decode::step` and `Decode::can_step` step from it.
+`DecodeState::add_decoder` opens the decoder dialog from a host's own control, and `panel::pick`
+gives a host the panel's filtered list behind a button of its own. `Decode::record_line` gives the
+line on the decode record that a view shows above its plot. Its `face` feature adds
+`Palette::from(&Face)`, the graph in the Escapement Project's desktop face.
 
 The native renderer's graph takes the web view's gestures. The wheel over the plot or a decode's
 tracks zooms time, and Shift with it or a sideways swipe moves along it, as a drag does, held inside
@@ -65,6 +82,16 @@ the lanes give way, down to 24 points each. `Graph::least_height` gives the leas
 draws at. A channel this version can't read keeps its row and says so, and `tickwave-viewer` lists
 such channels in its Channels menu.
 
+The native renderer's graph draws a recording's annotations as the web view does, in a lane of
+notes over its first row: a span as a bracket and a point as a tick, each with its number and label
+where they fit, on the channels shown, a span that starts before the window included. Where the lane
+has no room for every note, the names column beside it says how many it left out. A click on a note
+brings the window round it and focuses it (`ViewState::note`), and `Shown::clicked_note` reports it;
+with `Graph::cursors`, a click between notes places a cursor. The lane shows where the recording has
+annotations as the graph first draws it, and `Graph::notes(Notes::Always)` keeps it for a recording
+that gains them later. `Graph::empty_notes` gives the words an empty lane says, and
+`Graph::note_rules` rules every note's bounds across the rows.
+
 The native renderer's graph selects a span as the web view does: drag along the time axis, or
 Shift-drag on the plot or a decode's tracks, where a plain drag pans as on the plot. Coming onto
 the axis or clicking it says so until you have selected once, and a click there places no cursor. A
@@ -85,6 +112,13 @@ A graph with decoded tracks stops drawing once its decoders have finished and no
 tracks take clicks but not the focus: a click or a drag on them gives the plot the keys, and Tab
 passes over them.
 
+The native renderer's side panel takes the web view's keys. Its tab row, its List and its Text are
+one Tab stop each. Escape in the panel gives the plot the focus. Selected's previous and next look
+past the window where it holds no other item of the kind, as a view's stepper does. A change to the
+decoders keeps the selected item while its analysis decodes again, and across a change that binds
+the analyses afresh where an analysis of its id is still bound. Where the change leaves no such
+item, Selected says so.
+
 `escapement-tickwave-desktop` is the Escapement Project's face for its desktop apps in egui: the
 design tokens and fonts, egui's widgets set in them, a focus ring, following the desktop's day or
 night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave
@@ -104,6 +138,15 @@ gaps, the readout says how many beside each channel's edge count and periods. Th
 `readouts::period_stats` and `readouts::measure_reading` take a span's gap ends, which
 `Recording::gap_ends` gives, and `PeriodCounter::gap` takes each in order with the edges.
 `Periods::gaps` holds the gaps a span meets.
+
+The view crate's `MarkerQuery::notes` asks for a window's markers as an annotation lane lays them
+out (`NoteLane`): those that meet the window on the lane's channels, a span that starts before it
+included, placed as the web viewer places them. `MarkerAnswer::notes_anywhere` says whether any
+lies on those channels anywhere in the recording. For a sidecar given with
+`Recording::with_sidecar`, `markers_left_out` names what a later version of the format holds that
+this one doesn't know, as it does for a bundled sidecar.
+
+The decode crate's `Recipe::to_tables` writes a recipe's analyses back as `[[decode]]` tables.
 
 `tickwave verify`, `repair`, `recut` and `bundle` take a recording with thousands of gaps or breaks
 in one block, as the default block size gives a channel with many short losses, where they refused
