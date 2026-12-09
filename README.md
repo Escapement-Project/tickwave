@@ -183,12 +183,18 @@ such as an annotation past the end of the recording, one on a channel this versi
 a table from a newer version of the format, is counted at the end of the toolbar when nothing else
 shows there, as "3 left out of the annotations", and listed at the top of the Annotations panel.
 
-Open Annotations and choose Edit annotations to add, change, move or delete hand-written notes.
-Select a span on the waveform before opening the editor to use it for a new annotation.
-Use Reference to name a generated annotation or a decoded citation. Apply the edit, then
-choose Save sidecar to update the active TOML or create one beside the capture.
-Save a copy can write the sidecar with its included files or make a new `.tickwave` capture
-with the sidecar built in.
+Choose Edit to open the editor beside the plot, where you add, change, move or delete
+hand-written notes; Edit again closes it, and the plot stays in use meanwhile. New annotation
+takes the span you selected on the waveform, or a point at cursor A, so select a span or place A
+first. Use Reference to name a generated annotation or a decoded citation. Each edit you apply
+shows in the plot at once, before any save, and the lane of notes stays while the editor is open,
+saying so where no note lies on the channels shown. Save sidecar writes the active TOML, or creates one
+beside the capture, and the view stays where it is. Discard changes puts the sidecar back as it
+was last saved. The line under the editor's title says whether the sidecar is saved: "New
+sidecar, not saved yet", "Changes not saved", or "Saved" and its name. With the editor closed,
+the toolbar says the same while there are changes not saved. Until they're saved or discarded,
+Open…, Open annotations… and dropping a file are off. Save a copy can write the sidecar with its
+included files or make a new `.tickwave` capture with the sidecar built in.
 
 Decoder settings from the active sidecar open with the capture. Use Decoders to add an
 analysis. Where the capture's decode record doesn't give an analysis, a line above the plot says
