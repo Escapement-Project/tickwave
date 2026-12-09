@@ -434,6 +434,12 @@ impl Navigation {
         })
     }
 
+    /// The catalog read holds an annotation, on any channel, its aliases of decoded items among
+    /// them: what `Notes::Annotated` counts. False until it is read.
+    pub fn annotated(&self) -> bool {
+        matches!(&self.list, List::Ready(catalog) if !catalog.entries.is_empty())
+    }
+
     /// The annotations reading the markers left out, each with why; none until the catalog is
     /// read.
     pub fn left_out(&self) -> &[String] {

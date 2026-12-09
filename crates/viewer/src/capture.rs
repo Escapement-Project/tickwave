@@ -1085,9 +1085,14 @@ impl Capture {
                 if has_trace {
                     graph = graph.height(height - tracks - under);
                 }
-                // While editing, the lane stays, saying so where it holds nothing.
+                // While editing, the lane stays, saying so where it holds nothing. Closed, it stays
+                // while the annotations hold any: `Notes::Annotated` alone keeps its first
+                // layout's decision, so a capture opened with none would lose the lane as the
+                // editor that gave it its first note closes.
                 if self.editor_open {
                     graph = graph.notes(Notes::Always).empty_notes(EMPTY_LANE);
+                } else if self.navigation.annotated() {
+                    graph = graph.notes(Notes::Always);
                 }
                 let response = if let Some((decode, state)) = &mut self.decode {
                     ui.add(graph.decoded(decode, state).panel(place))
@@ -3917,6 +3922,75 @@ start = 999999999999
         while !words(&mut capture) {
             assert!(t.elapsed() < Duration::from_secs(20), "the lane's words");
             std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Where the first row's handle lies: lower while the lane of notes is laid out over the rows.
+    fn first_row(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2) -> egui::Rect {
+        *at(&whole(capture, ctx, size, vec![]), "Height of SWCLK")
+    }
+
+    /// A capture opened with no annotation, given one in the editor: once the editor closes, the
+    /// lane stays and shows it, as it would for a capture opened with it.
+    #[test]
+    fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
+        let (_dir, recording) = identify_copy(false);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.state.window = Window::At(376_990_000..377_110_000);
+        let bare = first_row(&mut capture, &ctx, size);
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        retype(&mut capture, &ctx, size, "Label", "Idle before the read");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        catalog_holds(&mut capture, &ctx, size, "idle-before-the-read");
+        press(&mut capture, &ctx, size, "Edit");
+        let drawn = |capture: &mut Capture| {
+            let out = whole_output(capture, &ctx, size, vec![]);
+            let note = text_at(&out, "Idle before the read");
+            out.drop_without_applying_deltas();
+            note
+        };
+        let t = Instant::now();
+        while drawn(&mut capture).is_none() {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the note in the lane"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!capture.editor_open);
+        assert!(
+            first_row(&mut capture, &ctx, size).top() > bare.top(),
+            "the lane over the rows"
+        );
+    }
+
+    /// A capture opened with no annotation, the editor opened and closed with nothing applied:
+    /// the lane goes with the editor.
+    #[test]
+    fn a_lane_never_given_a_note_goes_when_the_editor_closes() {
+        let (_dir, recording) = identify_copy(false);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        catalogued(&mut capture, &ctx, size);
+        let bare = first_row(&mut capture, &ctx, size);
+        edit(&mut capture, &ctx, size);
+        assert!(
+            first_row(&mut capture, &ctx, size).top() > bare.top(),
+            "the lane while editing"
+        );
+        press(&mut capture, &ctx, size, "Edit");
+        for _ in 0..10 {
+            assert_eq!(first_row(&mut capture, &ctx, size), bare, "no lane");
         }
     }
 
