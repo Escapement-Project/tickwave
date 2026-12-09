@@ -1979,6 +1979,45 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     );
 }
 
+/// Escape in the panel gives the plot the focus, as the web view's does, from a tab. With a menu of
+/// the panel's open, it closes the menu alone.
+#[test]
+fn escape_in_the_panel_gives_the_plot_the_focus() {
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
+    let mut h = stepping(&rec, window);
+    select(&mut h, transfers[0].0);
+    let plot = |h: &Harness<'static, Stepped>| h.get_by_label_contains("Plot.").is_focused();
+    let escape = |h: &mut Harness<'static, Stepped>| {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+    };
+    h.get_by_label("Selected").focus();
+    h.run_steps(2);
+    assert!(!plot(&h));
+    escape(&mut h);
+    assert!(plot(&h), "from a tab");
+    h.get_by_label("List").click();
+    h.run_steps(2);
+    // The List's menu, opened from the keys: Escape closes it, and the plot is left alone.
+    let panel = h.get_by_label("List").rect();
+    let more = (h.get_all_by_label("⋯"))
+        .find(|n| n.rect().left() >= panel.left())
+        .unwrap();
+    more.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("Copy the rows");
+    escape(&mut h);
+    assert!(
+        h.query_by_label("Copy the rows").is_none(),
+        "the menu closed"
+    );
+    assert!(!plot(&h), "the menu alone");
+}
+
 /// The SWD fixture's items of `kind`, in order: each one's id and span.
 fn of_kind(
     kind: escapement_tickwave_decode::KindId,

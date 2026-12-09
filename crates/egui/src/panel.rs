@@ -34,6 +34,10 @@
 //! know as ·: characters a host's fonts all hold. The character under the pointer lights its item's
 //! span, and a click selects that item. Its ⋯ menu copies the lines, each after its start.
 //!
+//! Its keys are the web view's. The tab row is one Tab stop, the tab shown: ← → choose the tab
+//! before or after it, wrapping, and Home End the first and last. In a decode view, Escape in the
+//! panel gives the plot the focus, unless it closes a popup or menu there.
+//!
 //! The panel holds the decode's results alone: the decoders are set in the decoder dialog, which a
 //! track's name and the host's menu open (`Decode::menu`). With nothing decoded, Selected says how
 //! to add a decoder.
@@ -50,8 +54,9 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use egui::{
-    Align, Align2, Button, CollapsingHeader, ComboBox, Grid, Layout, Rect, Response, RichText,
-    Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Layout, Modifiers,
+    Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
 use escapement_tickwave_present::decoding::{Listing, list_empty, span_says, text_empty};
@@ -146,6 +151,8 @@ pub(crate) struct Spans<'a> {
     /// Previous or next pressed in the Selected tab this frame, which the decode view takes
     /// (`Decode::step`) in place of the panel's own step among the window's items.
     pub step: &'a mut Option<Step>,
+    /// The plot, which Escape in the panel gives the focus.
+    pub back: egui::Id,
 }
 
 /// The panel's tabs.
@@ -222,6 +229,9 @@ pub struct PanelState {
     conditions: bool,
     /// The selection the List tab last scrolled to.
     scrolled: Option<(usize, Id)>,
+    /// The focus was in the panel as the last frame ended. egui lets go of the focus as Escape
+    /// comes, so the frame Escape comes in reads where it was.
+    focus_in: bool,
     /// Each analysis's store as the panel has read it, by its place.
     indexes: Vec<Index>,
     /// The frame it last read them in: a frame of several passes reads once.
@@ -374,21 +384,67 @@ impl<'a> Panel<'a> {
             .color(self.palette.ink_2)
     }
 
-    /// A choice that is on or off, without hue as the project's interaction is: on, its text in
-    /// ink and underlined; off, in the quieter ink.
-    fn toggle(&self, ui: &mut Ui, on: bool, text: &str) -> Response {
-        let words = if on {
-            self.text(text)
-        } else {
-            self.quiet(text)
+    /// A tab, without hue as the project's interaction is: the one shown, its text in ink and
+    /// underlined, the tab row's Tab stop; another, in the quieter ink, taking clicks alone.
+    fn tab(&self, ui: &mut Ui, on: bool, text: &str) -> Response {
+        let (words, sense) = match on {
+            true => (self.text(text), Sense::click()),
+            false => (self.quiet(text), Sense::CLICK),
         };
-        let r = ui.add(Button::new(words).frame(false));
+        let r = ui.add(Button::new(words).frame(false).sense(sense));
+        r.widget_info(|| WidgetInfo::labeled(Role::Tab, true, text));
+        ui.ctx()
+            .accesskit_node_builder(r.id, |n| n.set_selected(on));
         if on {
             let under = [r.rect.left_bottom(), r.rect.right_bottom()];
             ui.painter()
                 .line_segment(under, Stroke::new(1.5, self.palette.ink));
         }
         r
+    }
+
+    /// The tab row: a tab clicked is shown, and the one shown, the row's Tab stop, takes ← → for the
+    /// tab before or after it, wrapping, and Home End for the first and last, the focus going with
+    /// it.
+    fn tabs(&mut self, ui: &mut Ui) {
+        const TABS: [(Tab, &str); 3] = [
+            (Tab::Selected, "Selected"),
+            (Tab::List, "List"),
+            (Tab::Text, "Text"),
+        ];
+        let n = TABS.len();
+        let at = (TABS.iter())
+            .position(|(t, _)| *t == self.state.tab)
+            .unwrap_or(0);
+        let shown: Vec<Response> = (TABS.iter().enumerate())
+            .map(|(k, (_, name))| self.tab(ui, k == at, name))
+            .collect();
+        let mut to = shown.iter().position(Response::clicked);
+        if shown[at].has_focus() {
+            let filter = EventFilter {
+                horizontal_arrows: true,
+                ..EventFilter::default()
+            };
+            ui.memory_mut(|m| m.set_focus_lock_filter(shown[at].id, filter));
+            let keys = [
+                (Key::ArrowRight, (at + 1) % n),
+                (Key::ArrowLeft, (at + n - 1) % n),
+                (Key::Home, 0),
+                (Key::End, n - 1),
+            ];
+            let keyed = ui.input_mut(|i| {
+                (keys.into_iter())
+                    .find(|&(key, _)| i.consume_key(Modifiers::NONE, key))
+                    .map(|(_, k)| k)
+            });
+            if let Some(k) = keyed {
+                shown[k].request_focus();
+                to = Some(k);
+            }
+        }
+        if let Some(k) = to {
+            self.state.tab = TABS[k].0;
+        }
     }
 
     fn figures(&self, t: impl Into<String>) -> RichText {
@@ -1155,6 +1211,9 @@ impl<'a> Panel<'a> {
 impl Widget for Panel<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
         self.read(ui.ctx());
+        // A popup or menu open as the frame began takes this frame's Escape.
+        let popup = Popup::is_any_open(ui.ctx());
+        let back = self.spans.as_ref().map(|s| s.back);
         let size = match self.under {
             Some(h) => vec2(ui.available_width(), Self::reserved_height(self.state, h)),
             None => vec2(
@@ -1194,19 +1253,10 @@ impl Widget for Panel<'_> {
             );
             let row = UiBuilder::new()
                 .max_rect(tabs)
-                .layout(Layout::left_to_right(Align::Center));
-            ui.scope_builder(row, |ui| {
-                let tabs = [
-                    (Tab::Selected, "Selected"),
-                    (Tab::List, "List"),
-                    (Tab::Text, "Text"),
-                ];
-                for (tab, name) in tabs {
-                    if self.toggle(ui, self.state.tab == tab, name).clicked() {
-                        self.state.tab = tab;
-                    }
-                }
-            });
+                .layout(Layout::left_to_right(Align::Center))
+                .accessibility_role(Role::TabList)
+                .accessibility_label("Panel tabs");
+            ui.scope_builder(row, |ui| self.tabs(ui));
             let body = Rect::from_min_max(pos2(rect.left(), control.bottom()), rect.right_bottom());
             let builder = UiBuilder::new()
                 .max_rect(body)
@@ -1225,6 +1275,25 @@ impl Widget for Panel<'_> {
             self.state.selected = Some(to);
             self.state.lit = None;
         }
+        // Escape with the focus in the panel gives the plot the focus, as the web view's does.
+        if let Some(back) = back
+            && !popup
+            && self.state.focus_in
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            ui.memory_mut(|m| m.request_focus(back));
+        }
+        // In a frame with a press, from where it came: reading the focused widget's response then
+        // would let go of its focus where the press missed it, as one on a List row misses the List.
+        let focus = ui.memory(|m| m.focused());
+        let press = ui.input(|i| {
+            (i.pointer.any_pressed() || i.pointer.any_click()).then(|| i.pointer.interact_pos())
+        });
+        self.state.focus_in = match press {
+            Some(at) => focus.is_some() && at.is_some_and(|p| rect.contains(p)),
+            None => (focus.and_then(|id| ui.ctx().read_response(id)))
+                .is_some_and(|r| r.layer_id == ui.layer_id() && rect.intersects(r.rect)),
+        };
         ui.data_mut(|d| d.insert_temp(response.id, go));
         response
     }

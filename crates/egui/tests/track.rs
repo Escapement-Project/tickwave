@@ -1677,6 +1677,86 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.get_by_label("No analysis here reads as text.");
 }
 
+/// The focused node's role and label.
+fn focused<S>(h: &Harness<'_, S>) -> Option<(egui::accesskit::Role, String)> {
+    use egui_kittest::kittest::{NodeT, Queryable, by};
+    let n = h.query(by().predicate(|n| n.is_focused()))?;
+    let a = n.accesskit_node();
+    Some((a.role(), a.label().unwrap_or_default()))
+}
+
+/// What Tab reaches from what has the focus, once round to it again: each stop's role and label.
+fn tab_stops<S>(h: &mut Harness<'_, S>) -> Vec<(egui::accesskit::Role, String)> {
+    let first = focused(h).expect("a focus to start from");
+    let mut stops = vec![first.clone()];
+    for _ in 0..100 {
+        h.key_press(egui::Key::Tab);
+        h.run();
+        let at = focused(h).expect("a focus");
+        if at == first {
+            return stops;
+        }
+        stops.push(at);
+    }
+    panic!("Tab never came back to {first:?}: {stops:?}");
+}
+
+/// The tab row is one Tab stop, the tab shown, as the web view's is: ← → choose the tab before or
+/// after it, wrapping, Home End the first and last, the focus going with each.
+#[test]
+fn the_tab_row_is_one_tab_stop_its_arrows_choose_a_tab() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
+    use escapement_tickwave_egui::panel::Tab;
+    let (decoded, map, _) = decode(&fixture());
+    let t = transfers(&decoded);
+    let mut h = panel(&decoded, 0, t[0], map, &fixture());
+    h.get_by_label("Selected").focus();
+    h.run();
+    let key = |h: &mut Harness<'_, PanelState>, k: egui::Key| {
+        h.key_press(k);
+        h.run();
+        (h.state().tab, focused(h).map(|f| f.1))
+    };
+    let on = |tab: Tab, name: &str| (tab, Some(name.to_owned()));
+    assert_eq!(
+        key(&mut h, egui::Key::ArrowLeft),
+        on(Tab::Text, "Text"),
+        "wraps"
+    );
+    assert_eq!(key(&mut h, egui::Key::Home), on(Tab::Selected, "Selected"));
+    assert_eq!(key(&mut h, egui::Key::End), on(Tab::Text, "Text"));
+    assert_eq!(
+        key(&mut h, egui::Key::ArrowRight),
+        on(Tab::Selected, "Selected"),
+        "wraps"
+    );
+    assert_eq!(key(&mut h, egui::Key::ArrowRight), on(Tab::List, "List"));
+    // A tab list whose tab shown is selected.
+    let row = h.get_by_role(Role::TabList);
+    let tabs: Vec<_> = (h.query_all_by_role(Role::Tab))
+        .map(|n| {
+            (
+                n.accesskit_node().label().unwrap_or_default(),
+                n.accesskit_node().is_selected(),
+            )
+        })
+        .collect();
+    assert_eq!(row.accesskit_node().label().as_deref(), Some("Panel tabs"));
+    let named = |s: &str, on: bool| (s.to_owned(), Some(on));
+    assert_eq!(
+        tabs,
+        [
+            named("Selected", false),
+            named("List", true),
+            named("Text", false)
+        ]
+    );
+    let stops = tab_stops(&mut h);
+    let tabs = stops.iter().filter(|(r, _)| *r == Role::Tab).count();
+    assert_eq!(tabs, 1, "{stops:?}");
+}
+
 /// An export is named after its analysis's id, as the web view's downloads are: the List's rows
 /// `<id>.tsv`, the Text's lines `<id>.txt`, the selected item `<id>-item.txt`. Where no id names
 /// the analysis: `items.tsv`, `text.txt` and `item.txt`.

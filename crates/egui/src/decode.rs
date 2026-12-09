@@ -952,7 +952,8 @@ impl Widget for DecodedGraph<'_> {
                     }))
                     .inner;
                     let marks = marks.with_graph_cursors(state.shown.as_ref());
-                    panel(ui, decode, state, palette, timebase, w, None, marks);
+                    let back = response.id;
+                    panel(ui, decode, state, palette, timebase, w, None, marks, back);
                     response
                 })
                 .inner
@@ -969,6 +970,7 @@ impl Widget for DecodedGraph<'_> {
                     ui.available_width(),
                     Some(h),
                     marks,
+                    response.id,
                 );
                 response
             }
@@ -1635,8 +1637,8 @@ impl Marks {
     }
 }
 
-/// The side panel over what the tracks drew, `width` wide, beside the plot or `under` it; then
-/// what a control in it asked for.
+/// The side panel over what the tracks drew, `width` wide, beside the plot or `under` it, Escape
+/// in it giving the focus to the plot, `back`; then what a control in it asked for.
 #[expect(clippy::too_many_arguments, reason = "each is the panel's own")]
 fn panel(
     ui: &mut Ui,
@@ -1647,6 +1649,7 @@ fn panel(
     width: f32,
     under: Option<f32>,
     marks: Marks,
+    back: Id,
 ) {
     let mut g = decode.lock();
     let Phase::Running(r) = &mut g.phase else {
@@ -1698,6 +1701,7 @@ fn panel(
         ask: &mut ask,
         beyond,
         step: &mut step,
+        back,
     };
     let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase).spans(spans);
     let response = ui.add(match under {
