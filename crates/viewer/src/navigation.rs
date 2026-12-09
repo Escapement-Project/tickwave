@@ -168,6 +168,8 @@ struct Catalog {
 
 impl Catalog {
     fn read(viewer: &Viewer) -> Result<Self, String> {
+        #[cfg(test)]
+        crate::annotation_edit::tests::gate(viewer, "catalog");
         viewer.recording(|r| {
             r.load_markers().map_err(|why| why.to_string())?;
             let mut catalog = Self::default();
@@ -259,6 +261,20 @@ impl Catalog {
         }
     }
 
+    /// What the decode said of each alias the old catalog shares with this one, by id: the decode
+    /// told the old one, which took its changes while this was read.
+    fn carry_aliases(&mut self, old: &Catalog) {
+        self.bound = old.bound;
+        for (id, &index) in &self.aliases {
+            if let Some(&was) = old.aliases.get(id) {
+                let decoded = old.entries[was].decoded().cloned();
+                if self.entries[index].update_alias(decoded).0 {
+                    self.sorted = false;
+                }
+            }
+        }
+    }
+
     fn alias_changes(&mut self, changes: Option<Vec<Aliased>>) -> bool {
         let (mut order_changed, mut title_changed) = (false, false);
         if let Some(changes) = changes {
@@ -305,6 +321,9 @@ pub struct Navigation {
     list: List,
     /// An alias's change since the panel last filtered the list.
     unfiltered: bool,
+    /// The catalog read again after the recording's annotations changed: the list shows the one
+    /// it has until this lands.
+    next: Option<Pending<Result<Catalog, String>>>,
     /// Counts each change to what `marks` gives: the catalog read, an alias resolved or let go.
     generation: u64,
     text: String,
@@ -334,20 +353,52 @@ impl Navigation {
     }
 
     pub fn poll(&mut self) {
-        let List::Loading(pending) = &self.list else {
+        if let List::Loading(pending) = &self.list {
+            let result = match pending.poll() {
+                Some(Ok(result)) => result,
+                None => return,
+                Some(Err(Stopped)) => Err("The annotation reader stopped.".into()),
+            };
+            self.list = match result {
+                Ok(catalog) => List::Ready(catalog),
+                Err(problem) => List::Failed(problem),
+            };
+            self.generation += 1;
+            self.filter();
+        }
+        let Some(answer) = self.next.as_ref().and_then(Pending::poll) else {
             return;
         };
-        let result = match pending.poll() {
-            Some(Ok(result)) => result,
-            None => return,
-            Some(Err(Stopped)) => Err("The annotation reader stopped.".into()),
+        self.next = None;
+        let selected = self.selected_id();
+        let result = answer.unwrap_or_else(|Stopped| Err("The annotation reader stopped.".into()));
+        self.list = match (result, std::mem::take(&mut self.list)) {
+            (Ok(mut catalog), List::Ready(old)) => {
+                catalog.carry_aliases(&old);
+                List::Ready(catalog)
+            }
+            (Ok(catalog), _) => List::Ready(catalog),
+            (Err(problem), _) => List::Failed(problem),
         };
-        self.list = match result {
-            Ok(catalog) => List::Ready(catalog),
-            Err(problem) => List::Failed(problem),
-        };
+        self.selected = None;
         self.generation += 1;
         self.filter();
+        if let Some(id) = selected {
+            self.select_id(&id);
+        }
+    }
+
+    /// Reads the catalog again on a worker, the recording's annotations having changed. The
+    /// panel and the stepper keep the one they have until it lands; the panel keeps its search,
+    /// its kind and its selection, by id.
+    pub fn reload(&mut self, ctx: &egui::Context, viewer: Arc<Viewer>) {
+        if matches!(self.list, List::Idle | List::Loading(_)) {
+            self.list = List::Idle;
+            self.load(ctx, viewer);
+            return;
+        }
+        self.next =
+            Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&viewer)).ok();
     }
 
     /// What changes when `marks` gives another list.

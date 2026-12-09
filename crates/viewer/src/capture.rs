@@ -15,11 +15,11 @@ use escapement_tickwave_egui::view::readouts::{
 };
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Shown, Step, Strip,
+    Cursors, Decode, DecodeOptions, DecodeState, Graph, Notes, Palette, Place, Shown, Step, Strip,
     TraceState, UNDER, ViewState, Viewer, Window, Y,
 };
 
-use crate::annotation_edit::Editor;
+use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
@@ -65,6 +65,10 @@ pub struct Capture {
     navigation: Navigation,
     /// The toolbar's stepper, through one kind of annotation or the selected decoded item's kind.
     stepper: Stepper,
+    /// The annotation editor is open beside the plot.
+    editor_open: bool,
+    /// The sidecar document the editor edits, kept while it is closed.
+    editing: Editing,
     target: Option<DestinationRequest>,
     citation: Option<String>,
     keep_window: bool,
@@ -111,6 +115,10 @@ fn scroll_names(ui: &egui::Ui, shown: &Shown) {
         ui.scroll_with_delta_animation(egui::vec2(0.0, dy), egui::style::ScrollAnimation::none());
     }
 }
+
+/// The lane's words while editing where no annotation lies on a channel shown: the web's
+/// `EMPTY_LANE`.
+const EMPTY_LANE: &str = "No annotations on the channels shown";
 
 /// The web's lead over a sidecar's problems.
 const PROBLEMS_LEAD: &str =
@@ -309,6 +317,8 @@ impl Capture {
             record_shown: false,
             navigation: Navigation::default(),
             stepper: Stepper::default(),
+            editor_open: false,
+            editing: Editing::Idle,
             target: None,
             citation: None,
             keep_window: false,
@@ -405,67 +415,83 @@ impl Capture {
         }
     }
 
-    pub fn edit_annotations(&self, ctx: &egui::Context) -> Editor {
-        let span = self.state.selection.clone().unwrap_or_else(|| {
-            let window = self.state.window.resolve(Some(&(0..self.length)), None);
-            let tick = window
-                .start
-                .midpoint(window.end)
-                .clamp(0, (self.length - 1).max(0));
-            tick..tick
-        });
-        Editor::open(
-            ctx,
-            self.path.clone(),
-            Arc::clone(&self.viewer),
-            self.sidecar.clone(),
-            span,
-            self.channels.clone(),
-            self.navigation.selected_id(),
-        )
-    }
-
-    pub fn restore_view(&mut self, ctx: &egui::Context, previous: &mut Self) {
-        self.state = previous.state.clone();
-        self.cursors = std::mem::take(&mut previous.cursors);
-        self.measurements.open = previous.measurements.open;
-        self.measurements.keep_room(&previous.measurements);
-        self.fitted = previous.fitted;
-        self.traces.clone_from(&previous.traces);
-        self.lanes.clone_from(&previous.lanes);
-        self.order.clone_from(&previous.order);
-        if let Some((decoder, _)) = &previous.decode {
-            let recipe = decoder.recipe();
-            if self
-                .decode
-                .as_ref()
-                .is_none_or(|(new, _)| new.recipe() != recipe)
-            {
-                self.start_decode(ctx, recipe);
+    /// The editor beside the plot, and the document's changes as they land, which the viewer
+    /// already reads: the catalog the stepper and the Annotations panel read is read again, and a
+    /// decode binds again where the decoded items' aliases changed. Called every frame, the
+    /// editor open or not.
+    pub fn editor_panel(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
+        match self.editing.poll() {
+            Some(Landed::Shown { aliases }) => {
+                self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
+                if aliases && let Some((decode, _)) = &self.decode {
+                    let recipe = decode.recipe();
+                    self.start_decode(ui.ctx(), recipe);
+                }
             }
+            Some(Landed::Saved(sidecar)) => self.sidecar = Some(sidecar),
+            None => {}
         }
-        self.navigation.open = previous.navigation.open;
-        self.stepper = Stepper::carried(&previous.stepper);
+        if !self.editor_open {
+            return;
+        }
+        let plot = annotation_edit::Plot {
+            selection: self.state.selection.clone(),
+            a: self.cursors.resolved_ticks()[0],
+            selected_id: self.navigation.selected_id(),
+        };
+        egui::Panel::right("annotation editor")
+            .resizable(false)
+            .exact_size(EDITOR_WIDTH)
+            .show(ui, |ui| self.editing.show(ui, frame, &plot));
     }
 
-    pub fn annotation_panel(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        edit_enabled: bool,
-    ) -> bool {
-        if !self.navigation.open {
-            return false;
+    /// Opens or closes the editor; opening it the first time reads the sidecar on a worker.
+    fn toggle_editor(&mut self, ctx: &egui::Context) {
+        if self.editor_open && matches!(self.editing, Editing::Idle | Editing::Failed(_)) {
+            self.editing = Editing::open(
+                ctx,
+                self.path.clone(),
+                Arc::clone(&self.viewer),
+                self.sidecar.clone(),
+                self.channels.clone(),
+                self.navigation.selected_id(),
+            );
         }
-        let mut edit = false;
+    }
+
+    /// The document has changes not saved.
+    pub fn unsaved(&self) -> bool {
+        self.editing.document().is_some_and(|d| d.changed())
+    }
+
+    /// The document's save state, where it says anything: "Changes not saved" and the like.
+    #[cfg(test)]
+    pub fn save_state(&self) -> Option<String> {
+        let state = self.editing.document()?.state();
+        (!state.is_empty()).then_some(state)
+    }
+
+    /// The toolbar's status line where no problem shows: what the navigation is under way with,
+    /// else the save state while there are changes not saved and the editor is closed (open, it
+    /// says so itself), else what reading the annotations left out.
+    pub fn status_line(&self) -> Option<String> {
+        let unsaved = (self.editing.document())
+            .filter(|d| !self.editor_open && d.changed())
+            .map(|d| d.state());
+        (self.navigation_status())
+            .or(unsaved)
+            .or_else(|| self.left_out_line())
+    }
+
+    pub fn annotation_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        if !self.navigation.open {
+            return;
+        }
         egui::Panel::bottom("annotation navigation")
             .default_size(190.0)
             .resizable(true)
             .size_range(132.0..=(ui.available_height() - 120.0).max(132.0))
             .show(ui, |ui| {
-                edit = ui
-                    .add_enabled(edit_enabled, egui::Button::new("Edit annotations…"))
-                    .clicked();
                 self.navigation.left_out_ui(ui);
                 // The list beside the annotation it shows, each keeping its width.
                 let spacing = ui.spacing().item_spacing.x;
@@ -497,7 +523,6 @@ impl Capture {
                     self.poll_navigation();
                 }
             });
-        edit
     }
 
     /// The annotation the panel shows: its title, its text, and its measure with the reading,
@@ -564,7 +589,11 @@ impl Capture {
 
     fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
         let path = self.path.clone();
-        let sidecar = self.sidecar.clone();
+        // The sidecar the viewer reads: the editor's text where it has changes.
+        let sidecar = (self.editing.document())
+            .filter(|d| d.changed())
+            .map(|d| d.previewed())
+            .or_else(|| self.sidecar.clone());
         let decode = Decode::start(
             ctx,
             DecodeOptions::default(),
@@ -658,6 +687,9 @@ impl Capture {
             }
         });
         ui.toggle_value(&mut self.navigation.open, "Annotations");
+        if ui.toggle_value(&mut self.editor_open, "Edit").clicked() {
+            self.toggle_editor(ui.ctx());
+        }
         let select =
             egui::Button::selectable(self.state.select_mode, "Select").frame_when_inactive(true);
         if ui.add(select).clicked() {
@@ -773,6 +805,7 @@ impl Capture {
     }
 
     /// The sidecar's problems on one line.
+    #[cfg(test)]
     pub fn annotation_failure(&self) -> Option<String> {
         let p = self.sidecar_problems.as_ref()?;
         let path = p.path.display();
@@ -783,7 +816,7 @@ impl Capture {
     }
 
     /// "3 left out of the annotations", once the catalog is read and it left any out.
-    pub fn left_out_line(&self) -> Option<String> {
+    fn left_out_line(&self) -> Option<String> {
         let n = self.navigation.left_out().len();
         (n > 0).then(|| navigation::left_out_words(n))
     }
@@ -842,11 +875,12 @@ impl Capture {
             });
     }
 
+    #[cfg(test)]
     pub fn sidecar_path(&self) -> Option<&Path> {
         self.sidecar.as_ref().map(|sidecar| sidecar.path.as_path())
     }
 
-    pub fn navigation_status(&self) -> Option<String> {
+    fn navigation_status(&self) -> Option<String> {
         if let Some(citation) = &self.citation {
             return Some(format!("Finding {citation}…"));
         }
@@ -931,6 +965,10 @@ impl Capture {
                         .value_gestures(!self.fitted);
                 if has_trace {
                     graph = graph.height(height - tracks - under);
+                }
+                // While editing, the lane stays, saying so where it holds nothing.
+                if self.editor_open {
+                    graph = graph.notes(Notes::Always).empty_notes(EMPTY_LANE);
                 }
                 let response = if let Some((decode, state)) = &mut self.decode {
                     ui.add(graph.decoded(decode, state).panel(place))
@@ -2020,7 +2058,8 @@ label = "Long"
         ctx.run_ui(input, |ui| {
             ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
             capture.sidecar_problems(ui);
-            capture.annotation_panel(ui, &palette, true);
+            capture.editor_panel(ui, None);
+            capture.annotation_panel(ui, &palette);
             capture.show(ui, &palette);
         })
     }
@@ -2192,6 +2231,684 @@ start = 999999999999
             !labels.iter().any(|l| l.starts_with("annotation ")),
             "{labels:?}"
         );
+    }
+
+    /// A copy of identify-swd, with its sidecar and the file it includes where `sidecar`, in a
+    /// folder of its own, so a save writes nothing of the fixtures.
+    fn identify_copy(sidecar: bool) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("identify-swd.tickwave");
+        fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
+        if sidecar {
+            for name in ["identify-swd.annotations.toml", "identify-swd.swd.jsonl"] {
+                fs::copy(fixture(name), dir.path().join(name)).unwrap();
+            }
+        }
+        (dir, recording)
+    }
+
+    /// Edit pressed, and frames until the editor has read the sidecar.
+    fn edit(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2) {
+        press(capture, ctx, size, "Edit");
+        let t = Instant::now();
+        while capture.editing.document().is_none() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the sidecar read");
+            whole(capture, ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        whole(capture, ctx, size, vec![]);
+    }
+
+    /// Clicks the node labelled `label`, a frame for each of the click's events.
+    fn press(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2, label: &str) {
+        let nodes = whole(capture, ctx, size, vec![]);
+        for events in click(at(&nodes, label).center()) {
+            whole(capture, ctx, size, events);
+        }
+    }
+
+    /// Frames until the document has taken in what its worker did.
+    fn landed(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2) {
+        let t = Instant::now();
+        loop {
+            let nodes = whole(capture, ctx, size, vec![]);
+            if !heard(&nodes).iter().any(|l| l == "Working…") {
+                return;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "the change landed");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The ids of the notes the graph's answer holds in its window: the lane's page.
+    fn lane_ids(capture: &Capture) -> Vec<String> {
+        let answer = capture.viewer.answer();
+        (answer.iter())
+            .flat_map(|a| a.markers.window.entries.iter())
+            .map(|m| m.annotation.id.clone())
+            .collect()
+    }
+
+    /// Frames until the lane's page holds `id`, or no longer does.
+    fn lane_holds(
+        capture: &mut Capture,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        id: &str,
+        holds: bool,
+    ) {
+        let t = Instant::now();
+        while lane_ids(capture).iter().any(|i| i == id) != holds {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "{id} in the lane {holds}: {:?}",
+                lane_ids(capture)
+            );
+            whole(capture, ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Frames until the catalog the stepper and the Annotations panel read holds `id`: read
+    /// again after the change, a decoded alias resolved.
+    fn catalog_holds(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2, id: &str) {
+        let t = Instant::now();
+        loop {
+            let marks = capture.navigation.marks();
+            let held = marks.is_some_and(|m| {
+                m.markers.iter().any(|m| m.id == id)
+                    || m.aliases.iter().any(|(_, a)| a.id == id && a.end.is_some())
+            });
+            if held {
+                return;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "{id} in the catalog");
+            whole(capture, ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// An alias of a decoded item added in the editor resolves: the decode binds again, as it
+    /// binds a sidecar's aliases only as it starts.
+    #[test]
+    fn an_alias_added_binds_the_decode_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("decoding.bundle.tickwave");
+        fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.state.window = Window::At(377_000_000..377_600_000);
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_200_000..377_300_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let reference = at(&nodes, "Reference");
+        let field = egui::pos2(reference.right() + 120.0, reference.center().y);
+        for events in click(field) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        let typed = egui::Event::Text("wire/transfer/377230978".into());
+        whole(&mut capture, &ctx, size, vec![typed]);
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        // An alias, not a span: resolved by the decode, from the start of the transfer that
+        // holds the citation's tick (377.230478 ms, as the Selected panel says).
+        let t = Instant::now();
+        loop {
+            let marks = capture.navigation.marks();
+            let alias = (marks.iter().flat_map(|m| &m.aliases))
+                .find(|(_, a)| a.id == "annotation")
+                .map(|(_, a)| (a.start, a.end));
+            if let Some((start, Some(_))) = alias {
+                assert_eq!(start, 377_230_478);
+                break;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "the alias resolved: {alias:?}"
+            );
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// An alias the decode resolved stays resolved through a change that leaves the aliases as
+    /// they were: the decode, which says what changed only once, isn't started again, and the
+    /// catalog read again takes what it said from the one before.
+    #[test]
+    fn a_resolved_alias_stays_resolved_through_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("decoding.bundle.tickwave");
+        fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.state.window = Window::At(377_000_000..377_600_000);
+        let resolved = |capture: &Capture| {
+            let marks = capture.navigation.marks();
+            (marks.iter().flat_map(|m| &m.aliases))
+                .any(|(_, a)| a.id == "first-read" && a.end.is_some())
+        };
+        let t = Instant::now();
+        while !resolved(&capture) {
+            assert!(t.elapsed() < Duration::from_secs(20), "first-read resolved");
+            whole(&mut capture, &ctx, size, vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_200_000..377_300_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        catalog_holds(&mut capture, &ctx, size, "annotation");
+        for _ in 0..10 {
+            whole(&mut capture, &ctx, size, vec![]);
+        }
+        assert!(resolved(&capture), "first-read after the reload");
+    }
+
+    const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
+
+    /// Edit opens the editor beside the plot and, pressed again, closes it; the Annotations
+    /// panel has no Edit annotations… of its own.
+    #[test]
+    fn edit_opens_and_closes_the_editor_beside_the_plot() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.navigation.open = true;
+        let closed = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(
+            !closed.iter().any(|l| l == "Edit annotations"),
+            "{closed:?}"
+        );
+        assert!(
+            !closed.iter().any(|l| l == "Edit annotations…"),
+            "{closed:?}"
+        );
+        edit(&mut capture, &ctx, size);
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let title = at(&nodes, "Edit annotations");
+        assert!(
+            title.left() > at(&nodes, PLOT).right() - 1.0,
+            "beside the plot"
+        );
+        press(&mut capture, &ctx, size, "Edit");
+        let shut = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(!shut.iter().any(|l| l == "Edit annotations"), "{shut:?}");
+    }
+
+    /// An annotation added shows in the graph's answer, the lane's page holding it, with no save:
+    /// the file stays as it was. Discarding takes it out again.
+    #[test]
+    fn an_applied_change_shows_in_the_lane_without_a_save() {
+        let (dir, recording) = identify_copy(true);
+        let sidecar = dir.path().join("identify-swd.annotations.toml");
+        let before = fs::read_to_string(&sidecar).unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        // A window where the lane lays the new note out among the generated ones.
+        capture.state.window = Window::At(376_990_000..377_110_000);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        lane_holds(&mut capture, &ctx, size, "annotation", true);
+        catalog_holds(&mut capture, &ctx, size, "annotation");
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), before, "no save");
+        assert!(capture.unsaved());
+        press(&mut capture, &ctx, size, "Discard changes…");
+        press(&mut capture, &ctx, size, "Discard changes");
+        landed(&mut capture, &ctx, size);
+        lane_holds(&mut capture, &ctx, size, "annotation", false);
+        assert!(!capture.unsaved());
+    }
+
+    /// The viewer reads an applied change on a worker: with the worker held, frames go on and
+    /// the lane keeps what it had; let go, the lane takes the change. One reached on the frame's
+    /// thread panics in the hold.
+    #[test]
+    fn annotate_runs_off_the_frame() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        // A window where the lane lays the new note out among the generated ones.
+        capture.state.window = Window::At(376_990_000..377_110_000);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        let held = annotation_edit::tests::hold(&capture.viewer);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        for _ in 0..20 {
+            let nodes = whole(&mut capture, &ctx, size, vec![]);
+            assert!(heard(&nodes).iter().any(|l| l == "Working…"), "held");
+            assert!(!lane_ids(&capture).iter().any(|i| i == "annotation"));
+        }
+        drop(held);
+        landed(&mut capture, &ctx, size);
+        lane_holds(&mut capture, &ctx, size, "annotation", true);
+    }
+
+    /// Save writes the file and opens nothing again: the window, the cursors, the selection and
+    /// the viewer stay as they are.
+    #[test]
+    fn save_keeps_the_view_and_reopens_nothing() {
+        let (dir, recording) = identify_copy(true);
+        let sidecar = dir.path().join("identify-swd.annotations.toml");
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        let window = Window::At(376_900_000..377_300_000);
+        capture.state.window = window.clone();
+        capture.cursors.place_at(377_010_000);
+        capture.cursors.place_at(377_020_000);
+        capture.state.selection = Some(377_030_000..377_040_000);
+        let viewer = Arc::clone(&capture.viewer);
+        press(&mut capture, &ctx, size, "Save sidecar");
+        landed(&mut capture, &ctx, size);
+        assert!(!capture.unsaved());
+        let saved = fs::read_to_string(&sidecar).unwrap();
+        assert!(saved.contains("id = \"annotation\""), "{saved}");
+        assert_eq!(capture.state.window, window);
+        assert_eq!(
+            capture.cursors.ticks(),
+            [Some(377_010_000), Some(377_020_000)]
+        );
+        assert_eq!(capture.state.selection, Some(377_030_000..377_040_000));
+        assert!(Arc::ptr_eq(&viewer, &capture.viewer), "the same viewer");
+        assert_eq!(capture.sidecar_path(), Some(sidecar.as_path()));
+        assert_eq!(
+            capture.save_state().as_deref(),
+            Some("Saved identify-swd.annotations.toml")
+        );
+    }
+
+    /// New annotation takes the selection; else a point at cursor A; with neither, the web's
+    /// words and no form.
+    #[test]
+    fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let times = |capture: &Capture| {
+            let doc = capture.editing.document().unwrap();
+            doc.draft_times().map(|(s, e)| (s.to_owned(), e.to_owned()))
+        };
+        press(&mut capture, &ctx, size, "New annotation");
+        let said = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(
+            said.iter().any(|l| l == annotation_edit::NO_SPAN),
+            "{said:?}"
+        );
+        assert_eq!(times(&capture), None, "no form");
+        capture.cursors.place_at(377_050_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        assert_eq!(times(&capture), Some(("377050000".into(), String::new())));
+        press(&mut capture, &ctx, size, "Cancel edit");
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        assert_eq!(
+            times(&capture),
+            Some(("377000000".into(), "377100000".into()))
+        );
+    }
+
+    /// The save state line, a polite live region under the editor's head, in the web's words: a
+    /// sidecar started here reads as not saved yet through its changes until its first save, then
+    /// "Saved" and the file until the next change, then "Changes not saved". With the editor
+    /// closed, the capture gives the same words for the toolbar.
+    #[test]
+    fn the_save_state_reads_new_then_saved_then_changed() {
+        let (_dir, recording) = identify_copy(false);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording.clone(), None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let state = |capture: &mut Capture| {
+            let out = whole_output(capture, &ctx, size, vec![]);
+            let update = out.platform_output.accesskit_update.as_ref().unwrap();
+            // The label, not the text run inside it.
+            let line = (update.nodes.iter())
+                .filter(|(_, n)| n.role() == egui::accesskit::Role::Label)
+                .find(|(_, n)| {
+                    let words = n.label().or(n.value()).unwrap_or_default();
+                    words.starts_with("New sidecar")
+                        || words.starts_with("Saved ")
+                        || words == "Changes not saved"
+                })
+                .map(|(_, n)| {
+                    assert_eq!(n.live(), Some(egui::accesskit::Live::Polite));
+                    n.label().or(n.value()).unwrap_or_default().to_owned()
+                });
+            out.drop_without_applying_deltas();
+            line
+        };
+        assert_eq!(
+            state(&mut capture).as_deref(),
+            Some("New sidecar, not saved yet")
+        );
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        assert_eq!(
+            state(&mut capture).as_deref(),
+            Some("New sidecar, not saved yet")
+        );
+        press(&mut capture, &ctx, size, "Save sidecar");
+        landed(&mut capture, &ctx, size);
+        assert_eq!(
+            state(&mut capture).as_deref(),
+            Some("Saved identify-swd.annotations.toml")
+        );
+        let saved = recording.with_file_name("identify-swd.annotations.toml");
+        assert_eq!(
+            capture.sidecar_path(),
+            Some(saved.as_path()),
+            "read from now on"
+        );
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        assert_eq!(state(&mut capture).as_deref(), Some("Changes not saved"));
+        press(&mut capture, &ctx, size, "Edit");
+        assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
+    }
+
+    /// While the editor is open the lane of notes stays, though the capture has no annotation,
+    /// and says so: the web's `EMPTY_LANE`. Closed, the lane goes with nothing to show.
+    #[test]
+    fn the_lane_stays_while_editing_and_says_when_empty() {
+        let (_dir, recording) = identify_copy(false);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        let words = |capture: &mut Capture| {
+            let out = whole_output(capture, &ctx, size, vec![]);
+            let said = (out.shapes.iter())
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == EMPTY_LANE));
+            out.drop_without_applying_deltas();
+            said
+        };
+        for _ in 0..5 {
+            assert!(!words(&mut capture), "no lane, the editor closed");
+        }
+        edit(&mut capture, &ctx, size);
+        let t = Instant::now();
+        while !words(&mut capture) {
+            assert!(t.elapsed() < Duration::from_secs(20), "the lane's words");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A wheel's turn over `at`, then frames for its scroll to settle.
+    fn wheel(capture: &mut Capture, ctx: &egui::Context, size: egui::Vec2, at: egui::Pos2) {
+        let turn = vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        whole(capture, ctx, size, turn);
+        for _ in 0..30 {
+            whole(capture, ctx, size, vec![]);
+        }
+    }
+
+    /// In a short window the editor's body scrolls under its head: the form's last field and the
+    /// line saying what went wrong come into the panel, and the head and the state line stay put.
+    #[test]
+    fn the_editors_body_scrolls_under_its_head() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 600.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        press(
+            &mut capture,
+            &ctx,
+            size,
+            "Attaching: line reset, select, line reset, then the first read · attach",
+        );
+        // A start that doesn't read: Apply says why, under the form.
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let start = at(&nodes, "Start");
+        assert!(start.bottom() < size.y, "Start in reach: {start:?}");
+        for events in click(egui::pos2(start.right() + 120.0, start.center().y)) {
+            whole(&mut capture, &ctx, size, events);
+        }
+        let all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        whole(&mut capture, &ctx, size, vec![all]);
+        whole(
+            &mut capture,
+            &ctx,
+            size,
+            vec![egui::Event::Text("soon".into())],
+        );
+        press(&mut capture, &ctx, size, "Apply");
+        landed(&mut capture, &ctx, size);
+        let problem = (capture.editing.document().unwrap().problem())
+            .expect("Apply says why")
+            .to_owned();
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        let head = *at(&nodes, "Edit annotations");
+        assert!(
+            at(&nodes, "Text").bottom() > size.y,
+            "the form runs past the foot"
+        );
+        let body = egui::pos2(size.x - EDITOR_WIDTH / 2.0, at(&nodes, "Label").center().y);
+        let inside = |nodes: &[(String, egui::Rect)], label: &str| {
+            (nodes.iter())
+                .any(|(l, r)| l == label && r.bottom() <= size.y && r.top() > head.bottom())
+        };
+        for _ in 0..20 {
+            let nodes = whole(&mut capture, &ctx, size, vec![]);
+            if inside(&nodes, "Text") && inside(&nodes, &problem) {
+                assert_eq!(*at(&nodes, "Edit annotations"), head, "the head stays");
+                return;
+            }
+            wheel(&mut capture, &ctx, size, body);
+        }
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        panic!("Text and {problem:?} never in the panel: {nodes:?}");
+    }
+
+    /// While the catalog is read again after a change, the Annotations panel keeps the one it
+    /// has: its rows and the annotation selected stay, and so do the details. The new one then
+    /// swaps in, the selection kept by id.
+    #[test]
+    fn the_annotations_panel_keeps_its_catalog_while_it_is_read_again() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        capture.state.window = Window::At(376_990_000..377_110_000);
+        catalogued(&mut capture, &ctx, size);
+        capture.navigation.open = true;
+        capture.navigation.select_id("attach");
+        let title = "Attaching: line reset, select, line reset, then the first read";
+        let shown = |capture: &mut Capture| {
+            let labels = heard(&whole(capture, &ctx, size, vec![]));
+            assert!(
+                !labels.iter().any(|l| l == "Reading annotations…"),
+                "{labels:?}"
+            );
+            labels.iter().filter(|l| *l == title).count()
+        };
+        let rows = shown(&mut capture);
+        assert!(rows >= 2, "the row and the details");
+        edit(&mut capture, &ctx, size);
+        let held = annotation_edit::tests::hold_catalog(&capture.viewer);
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        for _ in 0..20 {
+            assert_eq!(shown(&mut capture), rows);
+            assert_eq!(capture.navigation.selected_id().as_deref(), Some("attach"));
+        }
+        drop(held);
+        catalog_holds(&mut capture, &ctx, size, "annotation");
+        assert_eq!(capture.navigation.selected_id().as_deref(), Some("attach"));
+        assert_eq!(shown(&mut capture), rows);
+    }
+
+    /// The toolbar's status line where no problem shows: what the navigation is under way with,
+    /// else, with the editor closed, the save state while there are changes not saved, else what
+    /// reading the annotations left out. Saved, or the editor open, it says no state. The capture
+    /// is unavailable.tickwave with a sidecar of its own holding a note on V, a channel this
+    /// version can't read: left out by the sidecar given at open and by the previewed one alike.
+    #[test]
+    fn the_toolbar_says_the_state_only_while_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("unavailable.tickwave");
+        fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let id = Viewer::open(&ctx, &recording)
+            .unwrap()
+            .recording(|r| r.content_id())
+            .unwrap();
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
+                 [[annotation]]\nid = \"on-v\"\nstart = 1000\nchannels = [\"V\"]\n"
+            ),
+        )
+        .unwrap();
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        assert_eq!(capture.failure(), None);
+        catalogued(&mut capture, &ctx, size);
+        let left = Some("1 left out of the annotations".to_owned());
+        assert_eq!(capture.status_line(), left);
+        edit(&mut capture, &ctx, size);
+        capture.state.selection = Some(10_000..20_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        catalog_holds(&mut capture, &ctx, size, "annotation");
+        assert_eq!(capture.status_line(), left, "the editor says it");
+        press(&mut capture, &ctx, size, "Edit");
+        assert_eq!(capture.status_line().as_deref(), Some("Changes not saved"));
+        capture.target = Some(DestinationRequest::Id("annotation".into()));
+        assert_eq!(
+            capture.status_line().as_deref(),
+            Some("Reading annotations…")
+        );
+        capture.target = None;
+        press(&mut capture, &ctx, size, "Edit");
+        press(&mut capture, &ctx, size, "Save sidecar");
+        landed(&mut capture, &ctx, size);
+        press(&mut capture, &ctx, size, "Edit");
+        assert!(!capture.unsaved());
+        assert_eq!(capture.status_line(), left, "saved: no state words");
+    }
+
+    /// New annotation keeps its place as the state line goes from saying nothing to "Changes
+    /// not saved".
+    #[test]
+    fn the_editors_controls_hold_their_place_as_the_state_line_fills() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        assert_eq!(capture.save_state(), None, "says nothing");
+        let before = *at(&nodes, "New annotation");
+        capture.state.selection = Some(377_000_000..377_100_000);
+        press(&mut capture, &ctx, size, "New annotation");
+        press(&mut capture, &ctx, size, "Add");
+        landed(&mut capture, &ctx, size);
+        let nodes = whole(&mut capture, &ctx, size, vec![]);
+        assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
+        assert_eq!(*at(&nodes, "New annotation"), before);
+    }
+
+    /// The editor keeps its width as its form changes, an alias's, with no span, and a span's,
+    /// so the plot beside it doesn't move.
+    #[test]
+    fn the_plot_holds_its_place_as_the_form_changes() {
+        let (_dir, recording) = identify_copy(true);
+        let ctx = egui::Context::default();
+        escapement_tickwave_desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Capture::open(&ctx, recording, None).unwrap();
+        edit(&mut capture, &ctx, size);
+        let plot = |capture: &mut Capture| *at(&whole(capture, &ctx, size, vec![]), PLOT);
+        let none = plot(&mut capture);
+        press(
+            &mut capture,
+            &ctx,
+            size,
+            "The target answers WAIT · first-wait",
+        );
+        let said = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(!said.iter().any(|l| l == "Start"), "an alias's form");
+        assert!(said.iter().any(|l| l == "Reference"), "{said:?}");
+        let alias = plot(&mut capture);
+        press(&mut capture, &ctx, size, "Cancel edit");
+        press(
+            &mut capture,
+            &ctx,
+            size,
+            "Attaching: line reset, select, line reset, then the first read · attach",
+        );
+        let said = heard(&whole(&mut capture, &ctx, size, vec![]));
+        assert!(said.iter().any(|l| l == "Start"), "a span's form");
+        let span = plot(&mut capture);
+        assert_eq!(alias, none);
+        assert_eq!(span, none);
     }
 
     /// A sidecar opened over the capture shown that has problems isn't opened: the capture keeps
@@ -2891,8 +3608,7 @@ measure = {{ channel = "SWDIO", what = "rate" }}
     }
 
     /// The Measurements panel keeps the room its lines have taken as they go, so nothing above it
-    /// moves: Clear leaves one line of energy's fifteen, and the graph's foot stays. The same
-    /// recording opened again keeps it too.
+    /// moves: Clear leaves one line of energy's fifteen, and the graph's foot stays.
     #[test]
     fn the_panel_keeps_its_room_as_lines_go() {
         let ctx = egui::Context::default();
@@ -2917,9 +3633,6 @@ measure = {{ channel = "SWDIO", what = "rate" }}
         let nodes = drawn(&mut capture, &ctx, size, vec![]);
         at(&nodes, "Place cursor A to measure channels.");
         assert_eq!(foot(&nodes), measured);
-        let mut again = energy(&ctx, size);
-        again.restore_view(&ctx, &mut capture);
-        assert_eq!(foot(&drawn(&mut again, &ctx, size, vec![])), measured);
     }
 
     /// The panel's lines take no more than `MOST` of the room under the toolbar, and scroll past
@@ -3377,9 +4090,6 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
         take(&mut capture, "Keep values fitted");
         assert!(capture.fitted());
         assert!(fitted(&capture), "{:?}", capture.traces);
-        let mut again = energy(&ctx, size);
-        again.restore_view(&ctx, &mut capture);
-        assert!(again.fitted(), "the same recording opened again");
         take(&mut capture, "Fit the whole capture");
         assert_eq!(capture.state.window, ViewState::default().window);
         assert!(fitted(&capture), "Fit the whole capture");

@@ -1,3 +1,8 @@
+//! The annotation editor beside the plot, and the sidecar document it edits. The capture keeps the
+//! document while the editor is closed. Each change applied shows in the plot at once: the
+//! document checks it and the viewer reads the new text (`Viewer::annotate`) on a worker. Save
+//! writes the file and the capture stays as it is.
+
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,33 +12,66 @@ use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, Role, Stopped, picker, text};
 use escapement_tickwave_egui::Viewer;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
-use escapement_tickwave_format::annotations::{self, Time};
+use escapement_tickwave_format::annotations::{self, Included, Time};
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::record::MAX_BUNDLE;
 
-use crate::capture::{Capture, filename};
+use crate::capture::filename;
+use crate::lines::live;
 use crate::sidecar::Sidecar;
 
-pub enum Editor {
+/// The editor's width: the form's fields never change it, so the plot beside it doesn't move.
+pub const EDITOR_WIDTH: f32 = 400.0;
+
+/// What New annotation says where there is no span to take: the web's words.
+pub const NO_SPAN: &str =
+    "Select a span first, by dragging along the time axis, or place cursor A with a click.";
+
+/// The sidecar document, from the first time the editor opens.
+#[derive(Default)]
+pub enum Editing {
+    #[default]
+    Idle,
     Loading(Pending<Result<Document, String>>),
     Ready(Box<Document>),
     Failed(String),
 }
 
+/// What the capture takes in when a change to the document lands.
+pub enum Landed {
+    /// The viewer reads the document's text, or the baseline's again; `aliases` where the
+    /// decoded items' aliases changed with it, which a decode binds only as it starts.
+    Shown { aliases: bool },
+    /// The sidecar saved, which the capture reads from now on.
+    Saved(Arc<Sidecar>),
+}
+
+/// Where a new annotation can lie, as the plot has it when New annotation or Use plot span is
+/// pressed, and the panel's annotation.
+pub struct Plot {
+    pub selection: Option<Range<i64>>,
+    pub a: Option<i64>,
+    pub selected_id: Option<String>,
+}
+
 pub struct Document {
     capture: PathBuf,
     viewer: Arc<Viewer>,
+    /// The sidecar as last saved, or as the capture read it: what discarding puts back.
     baseline: Arc<Sidecar>,
+    /// The baseline is a file of its own, not the recording's bundle or a new sidecar.
     external: bool,
+    /// A sidecar started here, saved nowhere yet.
+    fresh: bool,
     hand: String,
-    changed: bool,
     entries: Vec<Fields>,
     draft: Option<Draft>,
-    span: Range<i64>,
     channels: Vec<ChannelInfo>,
     roles: Vec<String>,
-    selected_id: Option<String>,
     problem: Option<String>,
+    /// What the last save said, until the next change.
+    done: Option<String>,
+    /// Where Save a copy wrote.
     notice: Option<String>,
     pending: Option<Pending<Result<Outcome, String>>>,
     /// A Save a copy dialog that is open, and what to write where it says.
@@ -53,78 +91,69 @@ enum Outcome {
         hand: String,
         entries: Vec<Fields>,
         selected: Option<usize>,
+        aliases: bool,
     },
-    Saved(Box<Capture>),
+    Discarded {
+        aliases: bool,
+    },
+    Saved(Sidecar),
     Copied(PathBuf),
 }
 
-impl Editor {
+impl Editing {
+    /// Reads the sidecar to edit on a worker: `sidecar` where the capture has one of its own, else
+    /// the one the recording bundles, else a new one beside the capture.
     pub fn open(
         ctx: &egui::Context,
         capture: PathBuf,
         viewer: Arc<Viewer>,
         sidecar: Option<Arc<Sidecar>>,
-        span: Range<i64>,
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
     ) -> Self {
         match Pending::spawn(ctx, "load annotations", move || {
-            Document::open(capture, viewer, sidecar, span, channels, selected_id)
+            Document::open(capture, viewer, sidecar, channels, selected_id)
         }) {
             Ok(pending) => Self::Loading(pending),
             Err(error) => Self::Failed(error.to_string()),
         }
     }
 
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
-        close: &mut bool,
-    ) -> Option<Capture> {
+    /// Takes in the document once read, and a change once it lands.
+    pub fn poll(&mut self) -> Option<Landed> {
         if let Self::Loading(pending) = self {
-            match pending.poll() {
-                Some(Ok(Ok(doc))) => *self = Self::Ready(Box::new(doc)),
-                Some(Ok(Err(error))) => *self = Self::Failed(error),
-                Some(Err(Stopped)) => {
-                    *self = Self::Failed("The annotation reader stopped.".into());
-                }
-                None => {}
+            match pending.poll()? {
+                Ok(Ok(doc)) => *self = Self::Ready(Box::new(doc)),
+                Ok(Err(error)) => *self = Self::Failed(error),
+                Err(Stopped) => *self = Self::Failed("The annotation reader stopped.".into()),
             }
         }
-        let mut reloaded = None;
-        let viewport = ctx.content_rect();
-        let size = egui::vec2(
-            (viewport.width() - 48.0).clamp(240.0, 620.0),
-            (viewport.height() - 40.0).clamp(230.0, 590.0),
-        );
-        let id = egui::Id::unique("annotation editor");
-        egui::Modal::new(id)
-            .area(egui::Modal::default_area(id).default_size(size))
-            .show(ctx, |ui| {
-                ui.set_width(size.x);
-                ui.set_height(size.y);
-                ui.label(text(Role::Title, "Edit annotations"));
-                match self {
-                    Self::Loading(_) => {
-                        ui.label("Reading the sidecar…");
-                        *close = ui.button("Cancel").clicked();
-                    }
-                    Self::Failed(error) => {
-                        ui.colored_label(ui.visuals().error_fg_color, error.as_str());
-                        *close = ui.button("Close").clicked();
-                    }
-                    Self::Ready(doc) => {
-                        reloaded = doc.poll();
-                        if reloaded.is_some() {
-                            *close = true;
-                            return;
-                        }
-                        doc.show(ui, frame, close);
-                    }
-                }
-            });
-        reloaded
+        match self {
+            Self::Ready(doc) => doc.poll(),
+            _ => None,
+        }
+    }
+
+    pub fn document(&self) -> Option<&Document> {
+        match self {
+            Self::Ready(doc) => Some(doc),
+            _ => None,
+        }
+    }
+
+    /// The editor's panel: its head and its save state, then the document's controls, list and
+    /// form.
+    pub fn show(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>, plot: &Plot) {
+        ui.label(text(Role::Title, "Edit annotations"));
+        match self {
+            Self::Idle | Self::Loading(_) => {
+                ui.label("Reading the sidecar…");
+            }
+            Self::Failed(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, error.as_str());
+            }
+            Self::Ready(doc) => doc.show(ui, frame, plot),
+        }
     }
 }
 
@@ -133,11 +162,11 @@ impl Document {
         capture: PathBuf,
         viewer: Arc<Viewer>,
         sidecar: Option<Arc<Sidecar>>,
-        span: Range<i64>,
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
     ) -> Result<Self, String> {
         let external = sidecar.is_some();
+        let mut fresh = false;
         let baseline = match sidecar {
             Some(sidecar) => sidecar,
             None => Arc::new(viewer.recording(|r| {
@@ -145,6 +174,7 @@ impl Document {
                 if let Some(bundled) = r.bundled_sidecar(MAX_BUNDLE).map_err(message)? {
                     return Sidecar::from_bundle(path, bundled.files);
                 }
+                fresh = true;
                 let hand = edit::edit(
                     "",
                     &Op::Start {
@@ -179,15 +209,14 @@ impl Document {
             viewer,
             baseline,
             external,
+            fresh,
             hand,
-            changed: false,
             entries,
             draft,
-            span,
             channels,
             roles: roles.into_iter().map(|role| role.name).collect(),
-            selected_id,
             problem: None,
+            done: None,
             notice: None,
             pending: None,
             dialog: None,
@@ -196,9 +225,59 @@ impl Document {
         })
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, close: &mut bool) {
+    /// The text differs from the baseline's: changes not saved.
+    pub fn changed(&self) -> bool {
+        self.hand != self.baseline.hand
+    }
+
+    /// The save state, in the web's words (`showState`): a sidecar started here reads as one not
+    /// saved yet until its first save, not as one with changes.
+    pub fn state(&self) -> String {
+        if self.fresh {
+            "New sidecar, not saved yet".into()
+        } else if self.changed() {
+            "Changes not saved".into()
+        } else {
+            self.done.clone().unwrap_or_default()
+        }
+    }
+
+    /// What the last change said went wrong.
+    #[cfg(test)]
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    /// The form's start and end, as typed.
+    #[cfg(test)]
+    pub fn draft_times(&self) -> Option<(&str, &str)> {
+        (self.draft.as_ref()).map(|d| (d.start.as_str(), d.end.as_str()))
+    }
+
+    /// The sidecar as the viewer reads it now: the document's text, with the baseline's place
+    /// and includes.
+    pub fn previewed(&self) -> Arc<Sidecar> {
+        Arc::new(Sidecar {
+            path: self.baseline.path.clone(),
+            hand: self.hand.clone(),
+            files: self.baseline.files.clone(),
+        })
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>, plot: &Plot) {
         self.poll_dialog(ui.ctx());
         ui.add(egui::Label::new(self.baseline.path.display().to_string()).truncate());
+        let state = ui.add(egui::Label::new(self.state()).truncate());
+        live(ui, state.id);
+        // Under the head the body scrolls: in a short window the form runs past the panel's foot.
+        egui::ScrollArea::vertical()
+            .id_salt("editor body")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.body(ui, frame, plot));
+    }
+
+    /// The editor under its head: the controls, the list, the form, and what the last change said.
+    fn body(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>, plot: &Plot) {
         let dirty = self.draft.as_ref().is_some_and(Draft::changed);
         let idle = self.pending.is_none() && self.dialog.is_none();
         ui.add_enabled_ui(idle, |ui| {
@@ -207,81 +286,37 @@ impl Document {
                     .add_enabled(!dirty, egui::Button::new("New annotation"))
                     .clicked()
                 {
-                    self.new_draft(None);
+                    self.new_draft(None, plot);
                 }
-                if let Some(id) = self.selected_id.as_ref().filter(|id| id.contains('/'))
+                if let Some(id) = plot.selected_id.as_ref().filter(|id| id.contains('/'))
                     && ui
                         .add_enabled(!dirty, egui::Button::new("Name selected marker"))
                         .clicked()
                 {
-                    self.new_draft(Some(id.clone()));
+                    self.new_draft(Some(id.clone()), plot);
                 }
                 if ui
                     .add_enabled(
-                        !dirty && (!self.external || self.changed),
+                        !dirty && (!self.external || self.changed()),
                         egui::Button::new("Save sidecar"),
                     )
                     .clicked()
                 {
                     self.write(ui.ctx(), self.baseline.path.clone(), Output::Save);
                 }
-                ui.add_enabled_ui(!dirty, |ui| {
-                    ui.menu_button("Save a copy", |ui| {
-                        for (label, output, source, extension) in [
-                            (
-                                "Sidecar and includes…",
-                                Output::Export,
-                                self.baseline.path.clone(),
-                                "toml",
-                            ),
-                            (
-                                "Capture with sidecar…",
-                                Output::Bundle,
-                                self.capture.clone(),
-                                "tickwave",
-                            ),
-                        ] {
-                            if ui.button(label).clicked() {
-                                ui.close();
-                                let mut dialog = AsyncFileDialog::new()
-                                    .set_parent(frame)
-                                    .set_title(label.trim_end_matches('…'))
-                                    .set_file_name(match output {
-                                        Output::Bundle => format!(
-                                            "{}-annotated.tickwave",
-                                            source
-                                                .file_stem()
-                                                .unwrap_or_default()
-                                                .to_string_lossy()
-                                        ),
-                                        _ => filename(&source),
-                                    })
-                                    .add_filter(label.trim_end_matches('…'), &[extension]);
-                                if let Some(parent) = source.parent() {
-                                    dialog = dialog.set_directory(parent);
-                                }
-                                match picker::save_file(ui.ctx(), dialog) {
-                                    Ok(picked) => self.dialog = Some((picked, output)),
-                                    Err(error) => {
-                                        self.problem =
-                                            Some(format!("Could not show the file dialog: {error}"))
-                                    }
-                                }
-                                break;
-                            }
-                        }
-                    });
-                });
-                if ui.button("Close").clicked() {
-                    self.confirm_discard = dirty || self.changed;
-                    *close = !self.confirm_discard;
+                ui.add_enabled_ui(!dirty, |ui| self.save_a_copy(ui, frame));
+                if ui
+                    .add_enabled(self.changed(), egui::Button::new("Discard changes…"))
+                    .clicked()
+                {
+                    self.confirm_discard = true;
                 }
             });
             if self.confirm_discard {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Discard changes to this sidecar?");
                     if ui.button("Discard changes").clicked() {
-                        *close = true;
+                        self.discard(ui.ctx());
                     }
                     if ui.button("Keep editing").clicked() {
                         self.confirm_discard = false;
@@ -290,14 +325,9 @@ impl Document {
             }
             ui.separator();
             let row = ui.spacing().interact_size.y;
-            let list_height = if ui.available_height() < 200.0 {
-                row
-            } else {
-                2.5 * row
-            };
             egui::ScrollArea::vertical()
                 .id_salt("hand-written annotations")
-                .max_height(list_height)
+                .max_height(2.5 * row)
                 .show_rows(ui, row, self.entries.len(), |ui, rows| {
                     for index in rows {
                         let entry = &self.entries[index];
@@ -322,7 +352,7 @@ impl Document {
                 });
             if self.draft.is_some() {
                 ui.separator();
-                self.form(ui);
+                self.form(ui, plot);
             } else if self.entries.is_empty() {
                 ui.label("No hand-written annotations.");
             }
@@ -342,6 +372,54 @@ impl Document {
         }
     }
 
+    /// The Save a copy menu: the sidecar and its includes, or the capture with the sidecar in it,
+    /// each where a file dialog says.
+    fn save_a_copy(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
+        ui.menu_button("Save a copy", |ui| {
+            for (label, output, source, extension) in [
+                (
+                    "Sidecar and includes…",
+                    Output::Export,
+                    self.baseline.path.clone(),
+                    "toml",
+                ),
+                (
+                    "Capture with sidecar…",
+                    Output::Bundle,
+                    self.capture.clone(),
+                    "tickwave",
+                ),
+            ] {
+                if ui.button(label).clicked() {
+                    ui.close();
+                    let mut dialog = AsyncFileDialog::new()
+                        .set_title(label.trim_end_matches('…'))
+                        .set_file_name(match output {
+                            Output::Bundle => format!(
+                                "{}-annotated.tickwave",
+                                source.file_stem().unwrap_or_default().to_string_lossy()
+                            ),
+                            _ => filename(&source),
+                        })
+                        .add_filter(label.trim_end_matches('…'), &[extension]);
+                    if let Some(frame) = frame {
+                        dialog = dialog.set_parent(frame);
+                    }
+                    if let Some(parent) = source.parent() {
+                        dialog = dialog.set_directory(parent);
+                    }
+                    match picker::save_file(ui.ctx(), dialog) {
+                        Ok(picked) => self.dialog = Some((picked, output)),
+                        Err(error) => {
+                            self.problem = Some(format!("Could not show the file dialog: {error}"))
+                        }
+                    }
+                    break;
+                }
+            }
+        });
+    }
+
     fn poll_dialog(&mut self, ctx: &egui::Context) {
         let Some(picked) = self.dialog.as_ref().and_then(|(picked, _)| picked.poll()) else {
             return;
@@ -356,7 +434,10 @@ impl Document {
         }
     }
 
-    fn new_draft(&mut self, target: Option<String>) {
+    /// A new annotation, or a name for the generated one `target`, on the plot's selection or
+    /// cursor A; with neither, the web's words, and no form.
+    fn new_draft(&mut self, target: Option<String>, plot: &Plot) {
+        let named = target.is_some();
         let mut draft = Draft::new(
             None,
             Fields {
@@ -364,18 +445,23 @@ impl Document {
                 ..Fields::default()
             },
         );
-        draft.set_span(&self.span);
-        draft.suggest_id(&self.entries);
-        self.draft = Some(draft);
         self.confirm_remove = false;
         self.problem = None;
+        if !named && !draft.take_span(plot) {
+            self.draft = None;
+            self.problem = Some(NO_SPAN.into());
+            return;
+        }
+        draft.suggest_id(&self.entries);
+        self.draft = Some(draft);
     }
 
-    fn form(&mut self, ui: &mut egui::Ui) {
+    fn form(&mut self, ui: &mut egui::Ui, plot: &Plot) {
         let draft = self.draft.as_mut().unwrap();
         let index = draft.index;
         let mut submit = None;
         let mut cancel = false;
+        let mut untaken = false;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(if index.is_some() { "Apply" } else { "Add" })
@@ -391,7 +477,7 @@ impl Document {
                 });
             }
             if draft.is_timed() && ui.button("Use plot span").clicked() {
-                draft.set_span(&self.span);
+                untaken = !draft.take_span(plot);
             }
             cancel = ui.button("Cancel edit").clicked();
             if let Some(index) = index {
@@ -421,6 +507,9 @@ impl Document {
                 }
             }
         });
+        if untaken {
+            self.problem = Some(NO_SPAN.into());
+        }
         if cancel {
             self.draft = None;
             self.problem = None;
@@ -446,31 +535,28 @@ impl Document {
             }
             self.apply(ui.ctx(), op);
         }
-        let height = (ui.available_height() - 58.0).max(32.0);
-        egui::ScrollArea::vertical()
-            .id_salt("annotation fields")
-            .max_height(height)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if let Some(draft) = &mut self.draft {
-                    draft.show(ui, &self.channels, &self.roles, &self.entries);
-                }
-            });
+        if let Some(draft) = &mut self.draft {
+            draft.show(ui, &self.channels, &self.roles, &self.entries);
+        }
     }
 
+    /// Applies `op` on a worker: the edit, the sidecar's check, then the viewer reads the new
+    /// text, so the plot shows it without a save.
     fn apply(&mut self, ctx: &egui::Context, op: Op) {
         let baseline = Arc::clone(&self.baseline);
         let viewer = Arc::clone(&self.viewer);
         let hand = self.hand.clone();
         self.problem = None;
         self.notice = None;
-        match Pending::spawn(ctx, "validate annotations", move || {
+        match Pending::spawn(ctx, "apply annotations", move || {
             let hand = edit::edit(&hand, &op).map_err(message)?;
             baseline.check_size(&hand)?;
+            let included = baseline.included();
             viewer
-                .recording(|r| r.check_sidecar(&hand, &baseline.included()))
+                .recording(|r| r.check_sidecar(&hand, &included))
                 .map_err(message)?;
             let entries = edit::fields(&hand).map_err(message)?;
+            let aliases = preview(&viewer, Some((hand.as_str(), included.as_slice())))?;
             let selected = match op {
                 Op::Insert { index, .. } | Op::Replace { index, .. } => Some(index),
                 Op::Move { to, .. } => Some(to),
@@ -480,7 +566,33 @@ impl Document {
                 hand,
                 entries,
                 selected,
+                aliases,
             })
+        }) {
+            Ok(pending) => self.pending = Some(pending),
+            Err(error) => self.problem = Some(error.to_string()),
+        }
+    }
+
+    /// Puts the baseline back, in the document and, on a worker, in the viewer: a sidecar of
+    /// its own as it was saved, else the recording's bundled annotations.
+    fn discard(&mut self, ctx: &egui::Context) {
+        let baseline = Arc::clone(&self.baseline);
+        let viewer = Arc::clone(&self.viewer);
+        let external = self.external;
+        self.problem = None;
+        self.notice = None;
+        self.confirm_discard = false;
+        self.draft = None;
+        match Pending::spawn(ctx, "discard annotations", move || {
+            let sidecar = external.then(|| (baseline.hand.as_str(), baseline.included()));
+            let aliases = preview(
+                &viewer,
+                sidecar
+                    .as_ref()
+                    .map(|(hand, included)| (*hand, &included[..])),
+            )?;
+            Ok(Outcome::Discarded { aliases })
         }) {
             Ok(pending) => self.pending = Some(pending),
             Err(error) => self.problem = Some(error.to_string()),
@@ -493,7 +605,6 @@ impl Document {
         let viewer = Arc::clone(&self.viewer);
         let hand = self.hand.clone();
         let external = self.external;
-        let worker_ctx = ctx.clone();
         self.problem = None;
         self.notice = None;
         match Pending::spawn(ctx, "write annotations", move || {
@@ -516,11 +627,11 @@ impl Document {
                     } else {
                         baseline.copy_to(&path, &hand)?;
                     }
-                    let opened = Capture::open(&worker_ctx, capture, Some(path))?;
-                    if let Some(error) = opened.annotation_failure() {
-                        return Err(error);
-                    }
-                    Ok(Outcome::Saved(Box::new(opened)))
+                    // Read back as the next save reads the disk to check it: its includes in the
+                    // file's order, which a bundle's need not be.
+                    let saved = Sidecar::load(path.clone(), true)?
+                        .ok_or_else(|| format!("{} isn't there after the save", path.display()))?;
+                    Ok(Outcome::Saved(saved))
                 }
                 Output::Export => {
                     baseline.copy_to(&path, &hand)?;
@@ -546,11 +657,18 @@ impl Document {
         }
     }
 
-    fn poll(&mut self) -> Option<Capture> {
+    fn poll(&mut self) -> Option<Landed> {
         let outcome = self.pending.as_ref()?.poll()?;
         self.pending = None;
         match outcome {
-            Ok(Ok(Outcome::Saved(capture))) => return Some(*capture),
+            Ok(Ok(Outcome::Saved(sidecar))) => {
+                let sidecar = Arc::new(sidecar);
+                self.done = Some(format!("Saved {}", filename(&sidecar.path)));
+                self.baseline = Arc::clone(&sidecar);
+                self.external = true;
+                self.fresh = false;
+                return Some(Landed::Saved(sidecar));
+            }
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
             }
@@ -558,18 +676,37 @@ impl Document {
                 hand,
                 entries,
                 selected,
+                aliases,
             })) => {
                 self.draft = selected.map(|i| Draft::new(Some(i), entries[i].clone()));
-                self.changed = hand != self.baseline.hand;
                 self.hand = hand;
                 self.entries = entries;
+                self.done = None;
                 self.confirm_remove = false;
+                return Some(Landed::Shown { aliases });
+            }
+            Ok(Ok(Outcome::Discarded { aliases })) => {
+                self.hand = self.baseline.hand.clone();
+                self.entries = edit::fields(&self.hand).unwrap_or_default();
+                return Some(Landed::Shown { aliases });
             }
             Ok(Err(problem)) => self.problem = Some(problem),
             Err(Stopped) => self.problem = Some("The annotation writer stopped.".into()),
         }
         None
     }
+}
+
+/// The viewer reads `sidecar`, or the recording's bundled annotations with None. It waits for the
+/// viewer's query thread, so it runs on a worker, never on the frame's thread. Whether the decoded
+/// items' aliases changed with it.
+fn preview(viewer: &Viewer, sidecar: Option<(&str, &[Included<'_>])>) -> Result<bool, String> {
+    #[cfg(test)]
+    tests::gate(viewer, "preview");
+    let aliases = || viewer.recording(|r| r.decoded_aliases().ok());
+    let before = aliases();
+    viewer.annotate(sidecar).map_err(message)?;
+    Ok(aliases() != before)
 }
 
 struct Draft {
@@ -600,6 +737,16 @@ impl Draft {
         } else {
             span.end.to_string()
         };
+    }
+
+    /// The plot's selection, else a point at cursor A, into the time fields; false with neither.
+    fn take_span(&mut self, plot: &Plot) -> bool {
+        match (&plot.selection, plot.a) {
+            (Some(span), _) => self.set_span(span),
+            (None, Some(a)) => self.set_span(&(a..a)),
+            (None, None) => return false,
+        }
+        true
     }
 
     fn changed(&self) -> bool {
@@ -795,13 +942,68 @@ fn message(error: impl std::fmt::Display) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
+    use std::sync::{Condvar, Mutex};
+    use std::thread::ThreadId;
     use std::time::{Duration, Instant};
 
+    /// What waits, by the viewer's address and the gate's name ("preview", "catalog"), each with
+    /// the thread that holds it: the frame's.
+    static HELD: Mutex<Vec<(usize, &'static str, ThreadId)>> = Mutex::new(Vec::new());
+    static TURN: Condvar = Condvar::new();
+
+    /// Holds `viewer`'s previews on their workers until the guard drops; one reached on the
+    /// calling thread, the frame's, panics.
+    pub(crate) fn hold(viewer: &Viewer) -> Held {
+        hold_at(viewer, "preview")
+    }
+
+    /// Holds `viewer`'s catalog reads the same way.
+    pub(crate) fn hold_catalog(viewer: &Viewer) -> Held {
+        hold_at(viewer, "catalog")
+    }
+
+    fn hold_at(viewer: &Viewer, what: &'static str) -> Held {
+        let at = viewer as *const Viewer as usize;
+        held().push((at, what, std::thread::current().id()));
+        Held(at, what)
+    }
+
+    /// The held viewers, whatever a test that panicked holding them left.
+    fn held() -> std::sync::MutexGuard<'static, Vec<(usize, &'static str, ThreadId)>> {
+        HELD.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) struct Held(usize, &'static str);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            held().retain(|(at, what, _)| (*at, *what) != (self.0, self.1));
+            TURN.notify_all();
+        }
+    }
+
+    pub(crate) fn gate(viewer: &Viewer, what: &'static str) {
+        let at = viewer as *const Viewer as usize;
+        let me = std::thread::current().id();
+        let mut guard = held();
+        while let Some(&(_, _, frame)) = guard.iter().find(|(a, w, _)| (*a, *w) == (at, what)) {
+            // Let go first: the hold's guard drops as the panic unwinds, and takes the lock.
+            if frame == me {
+                drop(guard);
+                panic!("the frame's thread reached the held {what}");
+            }
+            guard = TURN.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// An alias of a generated annotation changed, previewed with no save, saved, and bundled
+    /// into a copy: Save writes the file and opens nothing, and the next save checks against what
+    /// it wrote.
     #[test]
-    fn edit_a_generated_alias_save_reload_and_bundle_a_copy() {
+    fn edit_a_generated_alias_save_and_bundle_a_copy() {
         let dir = tempfile::tempdir().unwrap();
         let capture = dir.path().join("capture.tickwave");
         let before = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
@@ -832,13 +1034,21 @@ values = {{ evidence = "17" }}
         let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
         let mut document = Document::open(
             capture.clone(),
-            viewer,
+            Arc::clone(&viewer),
             sidecar,
-            377100000..377100000,
             Vec::new(),
             Some("on-page".into()),
         )
         .unwrap();
+        assert_eq!(document.state(), "");
+        let label = |viewer: &Viewer| {
+            viewer.recording(|r| {
+                let page = r.markers(i64::MIN..i64::MAX, None, 100);
+                (page.entries.iter())
+                    .find(|m| m.annotation.id == "on-page")
+                    .and_then(|m| m.annotation.label.clone())
+            })
+        };
         let mut alias = document.draft.as_ref().unwrap().fields();
         alias.label = Some("Ready to read".into());
         document.apply(
@@ -848,12 +1058,22 @@ values = {{ evidence = "17" }}
                 fields: alias,
             },
         );
-        finish(&mut document);
+        assert!(matches!(
+            finish(&mut document),
+            Some(Landed::Shown { aliases: false })
+        ));
         let updated = hand.replace("label = \"Ready\"", "label = \"Ready to read\"");
         assert_eq!(document.hand, updated);
+        assert_eq!(document.state(), "Changes not saved");
+        assert_eq!(
+            label(&viewer).as_deref(),
+            Some("Ready to read"),
+            "previewed"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), hand, "not saved yet");
         let dest = dir.path().join("share.tickwave");
         document.write(&ctx, dest.clone(), Output::Bundle);
-        finish(&mut document);
+        assert!(finish(&mut document).is_none());
         assert_eq!(fs::read(&capture).unwrap(), before);
         let bundled = Viewer::open(&ctx, &dest).unwrap();
         bundled.recording(|r| {
@@ -863,22 +1083,138 @@ values = {{ evidence = "17" }}
             assert_eq!(files["events.jsonl"], generated);
         });
         document.write(&ctx, path.clone(), Output::Save);
-        let reopened = finish(&mut document).unwrap();
-        assert!(reopened.failure().is_none());
+        let Some(Landed::Saved(saved)) = finish(&mut document) else {
+            panic!("saved");
+        };
+        assert_eq!(saved.hand, updated);
+        assert_eq!(document.state(), "Saved capture.annotations.toml");
         assert_eq!(fs::read_to_string(&path).unwrap(), updated);
         assert_eq!(
             fs::read_to_string(dir.path().join("events.jsonl")).unwrap(),
             generated
         );
+        // The next save checks against the file it wrote.
+        let mut alias = document.draft.as_ref().unwrap().fields();
+        alias.label = Some("Ready again".into());
+        document.apply(
+            &ctx,
+            Op::Replace {
+                index: 0,
+                fields: alias,
+            },
+        );
+        finish(&mut document);
+        assert_eq!(document.state(), "Changes not saved");
+        document.write(&ctx, path.clone(), Output::Save);
+        assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
+        assert!(fs::read_to_string(&path).unwrap().contains("Ready again"));
     }
 
-    fn finish(document: &mut Document) -> Option<Capture> {
+    /// A sidecar the recording bundles, saved beside it, then changed and saved again: the
+    /// second save checks the file against what the first wrote, read back. The bundle holds its
+    /// includes in name order and the file names them in another, which the check must not take
+    /// for a change on disk.
+    #[test]
+    fn a_bundled_sidecar_saved_beside_the_capture_saves_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.tickwave");
+        fs::write(
+            &plain,
+            include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let id = Viewer::open(&ctx, &plain)
+            .unwrap()
+            .recording(|r| r.content_id())
+            .unwrap();
+        let generator = |source: &str, at: i64| {
+            format!(
+                "{{\"format\":\"tickwave-annotations/1\",\"source\":\"{source}\",\"recording_id\":\"{id}\"}}\n\
+                 {{\"id\":\"{source}1\",\"start\":{at}}}\n"
+            )
+        };
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\
+             include = [\"zz.jsonl\", \"aa.jsonl\"]\n"
+        );
+        let files = std::collections::BTreeMap::from([
+            ("annotations.toml".to_owned(), hand),
+            ("zz.jsonl".to_owned(), generator("zz", 377_100_000)),
+            ("aa.jsonl".to_owned(), generator("aa", 377_200_000)),
+        ]);
+        let folder = dir.path().join("bundled");
+        fs::create_dir(&folder).unwrap();
+        let capture = folder.join("capture.tickwave");
+        crate::annotation_bundle::write(&plain, &capture, id, files).unwrap();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document =
+            Document::open(capture.clone(), Arc::clone(&viewer), None, Vec::new(), None).unwrap();
+        let add = |document: &mut Document, name: &str| {
+            let fields = Fields {
+                id: Some(name.into()),
+                start: Some(Time::Ticks(377_150_000)),
+                ..Fields::default()
+            };
+            document.apply(&ctx, Op::Insert { index: 0, fields });
+            finish(document);
+            let path = document.baseline.path.clone();
+            document.write(&ctx, path, Output::Save);
+            assert!(matches!(finish(document), Some(Landed::Saved(_))), "{name}");
+        };
+        add(&mut document, "first");
+        add(&mut document, "second");
+        let saved = fs::read_to_string(Sidecar::adjacent(&capture)).unwrap();
+        assert!(saved.contains("\"second\""), "{saved}");
+    }
+
+    /// Discarding puts the baseline back in the document and in the viewer.
+    #[test]
+    fn discarding_puts_the_baseline_back_in_the_viewer() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document =
+            Document::open(capture.clone(), Arc::clone(&viewer), None, Vec::new(), None).unwrap();
+        assert_eq!(document.state(), "New sidecar, not saved yet");
+        let ids = |viewer: &Viewer| {
+            viewer.recording(|r| {
+                let page = r.markers(i64::MIN..i64::MAX, None, 100);
+                (page.entries.iter())
+                    .map(|m| m.annotation.id.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let baseline = ids(&viewer);
+        let fields = Fields {
+            id: Some("here".into()),
+            start: Some(Time::Ticks(377_100_000)),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        finish(&mut document);
+        assert!(ids(&viewer).contains(&"here".to_owned()));
+        assert_eq!(document.state(), "New sidecar, not saved yet");
+        assert!(document.changed());
+        document.discard(&ctx);
+        assert!(matches!(finish(&mut document), Some(Landed::Shown { .. })));
+        assert!(!document.changed());
+        assert_eq!(ids(&viewer), baseline);
+    }
+
+    pub(crate) fn finish(document: &mut Document) -> Option<Landed> {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let capture = document.poll();
+            let landed = document.poll();
             assert!(document.problem.is_none(), "{:?}", document.problem);
-            if document.pending.is_none() || capture.is_some() {
-                return capture;
+            if document.pending.is_none() {
+                return landed;
             }
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));

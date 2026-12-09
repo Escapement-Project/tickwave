@@ -142,17 +142,6 @@ pub struct Stepper {
 }
 
 impl Stepper {
-    /// The stepper a capture reopened over an edited sidecar starts from: `previous`'s kind and
-    /// place, by id, as the web view's keeps them over its annotations read again.
-    pub fn carried(previous: &Self) -> Self {
-        Self {
-            kind: previous.kind.clone(),
-            at: previous.at.clone(),
-            room: previous.room.clone(),
-            ..Self::default()
-        }
-    }
-
     /// An annotation shown, by a note's click, a pick in the Annotations panel or `--at`: its kind
     /// and its place, as the web view's `show` sets them. One without a kind leaves the kind, from
     /// no place.

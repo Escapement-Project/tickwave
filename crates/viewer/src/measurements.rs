@@ -218,12 +218,6 @@ impl Measurements {
         self.room.max(line).min(most.max(line))
     }
 
-    /// Keeps `other`'s room and chosen channel: the same recording, opened again.
-    pub fn keep_room(&mut self, other: &Self) {
-        self.room = other.room;
-        self.chosen = other.chosen;
-    }
-
     fn entries(&self, shown: &Shown) -> Vec<Entry> {
         let mut out = vec![];
         let digital = shown.digital();

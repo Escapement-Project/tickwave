@@ -16,7 +16,6 @@ mod steps;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use annotation_edit::Editor;
 use capture::{Capture, filename};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
@@ -91,9 +90,7 @@ struct App {
     opening: Option<Opening>,
     dialog: Option<Dialog>,
     saving: Option<Pending<Result<(), String>>>,
-    editor: Option<Editor>,
     error: Option<String>,
-    notice: Option<String>,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -120,9 +117,7 @@ impl App {
             opening: None,
             dialog: None,
             saving: None,
-            editor: None,
             error,
-            notice: None,
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
@@ -154,7 +149,6 @@ impl App {
         let worker_path = path.clone();
         let worker_ctx = ctx.clone();
         self.error = None;
-        self.notice = None;
         match Pending::spawn(ctx, "tickwave open", move || {
             Capture::open(&worker_ctx, worker_path, annotations).map(|mut capture| {
                 capture.open_at(target);
@@ -387,10 +381,11 @@ impl eframe::App for App {
                 .first()
                 .map(|file| file.path().to_owned())
         });
-        let editor_closed = self.editor.is_none();
-        // No other file can open while one is opening or a dialog is open.
+        // No other file can open while one is opening or a dialog is open, nor over annotations
+        // with changes not saved.
         let idle = self.opening.is_none() && self.dialog.is_none();
-        let shortcut = editor_closed && ui.input_mut(|input| input.consume_shortcut(&OPEN));
+        let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
+        let shortcut = !unsaved && ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pick = false;
@@ -405,20 +400,18 @@ impl eframe::App for App {
                 ui.horizontal_wrapped(|ui| {
                     let shortcut_text = ctx.format_shortcut(&OPEN);
                     pick = ui
-                        .add_enabled(idle, egui::Button::new("Open…"))
+                        .add_enabled(idle && !unsaved, egui::Button::new("Open…"))
                         .on_hover_text(shortcut_text)
                         .clicked();
                     pick_annotations = ui
                         .add_enabled(
-                            self.capture.is_some() && idle,
+                            self.capture.is_some() && idle && !unsaved,
                             egui::Button::new("Open annotations…"),
                         )
                         .clicked();
                     ui.separator();
                     if let Some(capture) = &mut self.capture {
-                        ui.add_enabled_ui(editor_closed, |ui| {
-                            capture.controls(ui, &self.palettes[theme])
-                        });
+                        capture.controls(ui, &self.palettes[theme]);
                         if capture.fitted() != self.settings.keep_values_fitted {
                             self.settings.keep_values_fitted = capture.fitted();
                             self.keep_settings();
@@ -454,23 +447,16 @@ impl eframe::App for App {
                         )
                         .on_hover_text(error);
                     } else if let Some(status) =
-                        self.capture.as_ref().and_then(Capture::navigation_status)
+                        self.capture.as_ref().and_then(Capture::status_line)
                     {
                         ui.add(egui::Label::new(status).truncate());
-                    } else if let Some(notice) = &self.notice {
-                        ui.add(egui::Label::new(notice).truncate())
-                            .on_hover_text(notice);
-                    } else if let Some(left) =
-                        self.capture.as_ref().and_then(Capture::left_out_line)
-                    {
-                        ui.add(egui::Label::new(left).truncate());
                     }
                 });
             });
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
-        if idle && self.editor.is_none() {
+        if idle && !unsaved {
             if let Some(path) = dropped {
                 self.open(&ctx, path, None, OpenAt::default());
             } else if pick || shortcut {
@@ -481,22 +467,18 @@ impl eframe::App for App {
         }
         let idle = self.opening.is_none() && self.dialog.is_none();
 
-        if let Some(capture) = &mut self.capture
-            && capture.annotation_panel(ui, &self.palettes[theme], idle && self.editor.is_none())
-        {
-            self.editor = Some(capture.edit_annotations(&ctx));
-            self.notice = None;
+        if let Some(capture) = &mut self.capture {
+            capture.editor_panel(ui, Some(frame));
+            capture.annotation_panel(ui, &self.palettes[theme]);
         }
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
             .show(ui, |ui| {
                 if let Some(capture) = &mut self.capture {
-                    capture.enable_export(self.saving.is_none() && idle && self.editor.is_none());
+                    capture.enable_export(self.saving.is_none() && idle);
                     capture.show(ui, palette);
-                    if editor_closed {
-                        capture.home(&ctx);
-                    }
+                    capture.home(&ctx);
                 } else {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                         ui.add_space((ui.available_height() - 50.0).max(0.0) / 2.0);
@@ -507,22 +489,6 @@ impl eframe::App for App {
                     });
                 }
             });
-        if let Some(editor) = &mut self.editor {
-            let mut close = false;
-            if let Some(mut updated) = editor.show(&ctx, frame, &mut close) {
-                if let Some(previous) = &mut self.capture {
-                    updated.restore_view(&ctx, previous);
-                }
-                self.notice = updated
-                    .sidecar_path()
-                    .map(|path| format!("Saved {}", filename(path)));
-                self.capture = Some(updated);
-                self.error = None;
-            }
-            if close {
-                self.editor = None;
-            }
-        }
         desktop::focus_ring(&ctx);
         if self.saving.is_none()
             && self.dialog.is_none()
