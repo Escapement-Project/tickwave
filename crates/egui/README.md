@@ -104,6 +104,14 @@ answer is of the last snapshot given, unless `Viewer::failure` says why not. `Vi
 why the last query or snapshot failed. `Viewer::recording` reads the recording itself, for what it
 says of the whole capture: samples lost, gaps, sources and markers.
 
+`Viewer::annotate` reads the recording's annotations from a sidecar in place of those it has, or,
+given None, the ones the file bundles. It opens the recording again over the same file and cache,
+so only the footer is read again. It returns once the query thread holds the new recording: from
+then on `recording` and every query read the new annotations, and the graph asks again for its
+view. A query under way can hold it up, so call it off the UI thread; the graph draws meanwhile. A
+sidecar that doesn't fit the recording, a file its writer hasn't finished, or a viewer `release`
+let go of returns an error, and the viewer keeps the annotations it had.
+
 ## A recording being written
 
 What you do for a viewer of a recording that its writer is still writing:
@@ -555,10 +563,11 @@ The side panel holds the decode's results, in three tabs:
   links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation on hover,
   and among them the items stacked on it that read it, by title, each selecting its item; for an
   item its track marks, why, in the ink it marks it with. Previous and next step through its kind,
-  and an item off screen comes into view, keeping the window's span. Its ⋯ menu copies its citation,
-  or the tab as text, to the clipboard, and Zoom to it fits the window to the item with a quarter of
-  its length either side, no closer than the closest zoom and inside the recording, eased as a
-  zoom step is.
+  and an item off screen comes into view, keeping the window's span. Where the window's items hold
+  no other of its kind, they look past the window, as `Decode::step` does. Its ⋯ menu copies its
+  citation, or the tab as text, to the clipboard, and Zoom to it fits the window to the item with a
+  quarter of its length either side, no closer than the closest zoom and inside the recording, eased
+  as a zoom step is.
 - **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
   there are several: those the decode holds where the window is, the window's own decode zoomed in,
   and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
@@ -582,6 +591,16 @@ The side panel holds the decode's results, in three tabs:
   bytes in memory order. Its ⋯ menu copies the lines, each after its start.
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
+
+`Decode::selected` names the item selected, as Selected shows it: its citation, its kind's name and
+its span. `Decode::step` steps from it as Selected's previous and next do, for a stepper of your
+own, and `Decode::can_step` says whether it can. A step shows the item it selects: the panel opens
+on Selected. Where the window's items hold no other of its kind, a step looks past the window over
+the frames that follow: one window after another where its row's counts say items start, 24 at
+most. The one found is selected and centred at the window's width.
+Where none turns up, the window goes back, the plot says so ("No next transfer found past this
+one"), and that way stays off for the item until another is selected. The reader moving the window,
+a window you set, or another item selected ends the look where it is.
 
 The decoder dialog (`egui::Modal`) holds a decoder's ports and settings, for adding and for editing.
 It is at most 480 points wide, 16 points in from either side of a narrower screen, its top fixed so
