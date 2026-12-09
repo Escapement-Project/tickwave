@@ -82,15 +82,17 @@ the lanes give way, down to 24 points each. `Graph::least_height` gives the leas
 draws at. A channel this version can't read keeps its row and says so, and `tickwave-viewer` lists
 such channels in its Channels menu.
 
-The native renderer's graph draws a recording's annotations as the web view does, in a lane of
-notes over its first row: a span as a bracket and a point as a tick, each with its number and label
-where they fit, on the channels shown, a span that starts before the window included. Where the lane
-has no room for every note, the names column beside it says how many it left out. A click on a note
-brings the window round it and focuses it (`ViewState::note`), and `Shown::clicked_note` reports it;
-with `Graph::cursors`, a click between notes places a cursor. The lane shows where the recording has
-annotations as the graph first draws it, and `Graph::notes(Notes::Always)` keeps it for a recording
-that gains them later. `Graph::empty_notes` gives the words an empty lane says, and
-`Graph::note_rules` rules every note's bounds across the rows.
+The native renderer's graph draws a recording's annotations as the web view does, in a lane of notes
+of its own above the first row, three label rows tall, which a graph of a fixed height takes from
+its rows. A span shows as a bracket and a point as a tick, each with its number and label where they
+fit, on the channels shown, a span that starts before the window included. Where the lane has no
+room for every note, the names column beside it says how many it left out. A click on a note brings
+the window round it and focuses it (`ViewState::note`), and `Shown::clicked_note` reports it; with
+`Graph::cursors`, a click between notes places a cursor. The graph decides whether the lane shows as
+it first draws its viewer, by whether the recording has annotations then, and keeps to that through
+`Viewer::reopen` and `Viewer::annotate`. `Graph::notes(Notes::Always)` shows the lane for a
+recording that gains annotations later, and `Notes::Never` leaves it out. `Graph::empty_notes` gives
+the words an empty lane says, and `Graph::note_rules` rules every note's bounds across the rows.
 
 The native renderer's graph selects a span as the web view does: drag along the time axis, or
 Shift-drag on the plot or a decode's tracks, where a plain drag pans as on the plot. Coming onto
@@ -141,10 +143,11 @@ gaps, the readout says how many beside each channel's edge count and periods. Th
 
 The view crate's `MarkerQuery::notes` asks for a window's markers as an annotation lane lays them
 out (`NoteLane`): those that meet the window on the lane's channels, a span that starts before it
-included, placed as the web viewer places them. `MarkerAnswer::notes_anywhere` says whether any
-lies on those channels anywhere in the recording. For a sidecar given with
-`Recording::with_sidecar`, `markers_left_out` names what a later version of the format holds that
-this one doesn't know, as it does for a bundled sidecar.
+included, placed as the web viewer places them. `MarkerAnswer::notes_anywhere` says whether any lies
+on those channels anywhere in the recording. The crate's `notes` module lays a lane out as both
+renderers do (`notes::layout`) and gives the window round a note (`notes::around`). For a sidecar
+given with `Recording::with_sidecar`, `markers_left_out` names what a later version of the format
+holds that this one doesn't know, as it does for a bundled sidecar.
 
 The decode crate's `Recipe::to_tables` writes a recipe's analyses back as `[[decode]]` tables.
 
