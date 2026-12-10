@@ -1804,8 +1804,8 @@ channels = ["I", "range", "under_range", "DIO0"]
             let mut ringed = vec![];
             for _ in 0..30 {
                 frame(&mut capture, vec![tab()]).drop_without_applying_deltas();
-                // What the frame drew, taken before its output drops: an assertion that fails
-                // with the output held aborts the run as it unwinds.
+                // What the frame drew, taken before its output drops: dropped as a failing
+                // assertion unwinds, an output that carries texture changes aborts the run.
                 let out = frame(&mut capture, vec![]);
                 let update = out.platform_output.accesskit_update.as_ref().unwrap();
                 let focused = (update.nodes.iter())
@@ -2360,8 +2360,9 @@ start = 999999999999
         for _ in 0..3 {
             whole(&mut capture, &ctx, size, vec![]);
         }
-        // The lines drawn, each with its bounds and clip, taken before the output drops: an
-        // assertion that fails with the output held aborts the run as it unwinds.
+        // The lines drawn, each with its bounds and clip, taken before the output drops:
+        // dropped as a failing assertion unwinds, an output that carries texture changes aborts
+        // the run.
         let out = whole_output(&mut capture, &ctx, size, vec![]);
         let drawn: Vec<(String, egui::Rect, egui::Rect)> = (out.shapes.iter())
             .filter_map(|s| match &s.shape {
@@ -2729,7 +2730,8 @@ start = 999999999999
     }
 
     /// A frame's nodes and the text it drew, each with where, the frame's output dropped first:
-    /// a test's assertion that fails with an output held aborts the whole run as it unwinds.
+    /// dropped as a failing assertion unwinds, an output that carries texture changes panics and
+    /// aborts the run.
     fn seen(
         capture: &mut Capture,
         ctx: &egui::Context,
@@ -3842,8 +3844,8 @@ start = 999999999999
         let mut capture = Capture::open(&ctx, recording.clone(), None).unwrap();
         edit(&mut capture, &ctx, size);
         let state = |capture: &mut Capture| {
-            // Taken before the output drops: an assertion that fails with the output held aborts
-            // the run as it unwinds.
+            // Taken before the output drops: dropped as a failing assertion unwinds, an output
+            // that carries texture changes aborts the run.
             let out = whole_output(capture, &ctx, size, vec![]);
             let update = out.platform_output.accesskit_update.as_ref().unwrap();
             // The label, not the text run inside it.

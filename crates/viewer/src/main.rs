@@ -838,8 +838,8 @@ mod tests {
         (dir, ctx, app)
     }
 
-    /// The commands `output` gives the window, the output dropped first: a test's assertion
-    /// that fails with an output held aborts the whole run as it unwinds.
+    /// The commands `output` gives the window, the output dropped first: dropped as a failing
+    /// assertion unwinds, an output that carries texture changes panics and aborts the run.
     fn commands(output: egui::FullOutput) -> Vec<egui::ViewportCommand> {
         let commands = (output.viewport_output.get(&egui::ViewportId::ROOT))
             .map(|v| v.commands.clone())
