@@ -262,6 +262,33 @@ fn painted(id: &str) -> String {
     toml
 }
 
+/// Flood's spans: back to back, each `FLOOD_SPAN` ticks, from tick 0.
+pub const FLOOD_SPANS: i64 = 20_000;
+pub const FLOOD_SPAN: i64 = 1600;
+
+/// A sidecar naming the recording `id`, its hand-written file holding `FLOOD_SPANS` labelled spans
+/// back to back over the first third of a second, each narrower than a point of a lane a few
+/// thousand points wide over the second, then four that stand alone: points at 0.5 s, 0.8 s and
+/// 0.99 s, and a span from 0.6 s to 0.64 s.
+fn flood(id: &str) -> String {
+    let mut toml = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+    let mut note = |id: &str, start: i64, end: Option<i64>| {
+        let end = end.map_or(String::new(), |e| format!("end = {e}\n"));
+        toml.push_str(&format!(
+            "\n[[annotation]]\nid = \"{id}\"\nstart = {start}\n{end}label = \"{id}\"\n"
+        ));
+    };
+    for k in 0..FLOOD_SPANS {
+        note(&format!("f{k}"), k * FLOOD_SPAN, Some((k + 1) * FLOOD_SPAN));
+    }
+    let ms = CLOCK_HZ as i64 / 1000;
+    note("p1", 500 * ms, None);
+    note("s1", 600 * ms, Some(640 * ms));
+    note("p2", 800 * ms, None);
+    note("p3", 990 * ms, None);
+    toml
+}
+
 /// The recordings the benches read.
 #[derive(Clone, Copy, Debug)]
 pub enum Capture {
@@ -282,6 +309,9 @@ pub enum Capture {
     /// `Verge` with no markers and a sidecar bundled that paints I and the DIO lanes in two
     /// roles, one dashed, over four spans from 4.2 s to 5.9 s.
     Painted,
+    /// 1 s at 1,000 samples a second, no markers, and a sidecar bundled whose hand-written file
+    /// holds `flood`'s 20,004 annotations: 20,000 narrow spans back to back, then four alone.
+    Flood,
     /// SWD on SWCLK and SWDIO at 1 GHz, built like the web's swd-long fixture: SELECT, CSW and
     /// TAR written, then `SWD_READS` transfers from tick 10. But every transfer is a read of DRW,
     /// 48 bits, on a steady bit of `SWD_PERIOD` ticks: no RDBUFF pairs, no wandering clock.
@@ -645,6 +675,7 @@ impl Capture {
             Self::CutMarkers => "cut-markers",
             Self::Clock => "clock",
             Self::Painted => "painted",
+            Self::Flood => "flood",
             Self::SwdLong => "swd-long",
             Self::Irregular => "irregular",
             Self::Shared => "shared",
@@ -696,6 +727,18 @@ impl Capture {
                     painted(&id.to_string()),
                 )]);
                 plain().finish_bundled(10, Some(Bundle::Files(files)))
+            }
+            Self::Flood => {
+                let plain = || {
+                    let mut synth = Synth::new(every(CLOCK_HZ / 1000), 1000, 1);
+                    synth.second(0, false, 0);
+                    synth
+                };
+                let first = plain().finish_bundled(1, None);
+                let id = Footer::parse_file(&first).unwrap().header.content_id;
+                let files =
+                    BTreeMap::from([("flood.annotations.toml".to_owned(), flood(&id.to_string()))]);
+                plain().finish_bundled(1, Some(Bundle::Files(files)))
             }
             Self::SwdLong => swd_long(),
             Self::Irregular => stamps_file(1),

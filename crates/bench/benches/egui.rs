@@ -2,6 +2,7 @@
 //! and DIO0 to DIO3 in lanes, in a window 2,000 points wide, its answer landed and nothing asked,
 //! so the query thread idles and the count is the frame's alone, egui's own work included. Seven
 //! frames: the bench crate's layout plain; the same with four painted spans, two of them dashed;
+//! `Markers` over a second, 1,000 of its 36,000 markers in the window, and over all 36 s;
 //! the plain one moved past what its answer covers, the viewer let go of its file so nothing is
 //! asked, its lanes drawn from their columns over the extent; and the plain one with the pointer
 //! resting in the trace's row, and on DIO0, where the probe reads, and moved a point in each.
@@ -130,6 +131,15 @@ fn crowded(capture: Capture) -> Host {
     host
 }
 
+/// `capture` whole, its answer landed: all of `Markers`'s 36,000 in the window, its lane's page
+/// as full as room thinning leaves it.
+fn crowded_whole(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.state.window = Window::At(0..36 * SECOND);
+    settle(&mut host);
+    host
+}
+
 /// `landed`'s, the pointer resting `(across, up)` of the graph's width from its left, and points
 /// up from its foot: in the trace's row, or on a lane, the time axis 24 points and each lane 24.
 fn pointed((capture, across, up): (Capture, f32, f32)) -> Host {
@@ -166,6 +176,7 @@ fn past_around(capture: Capture) -> Host {
 #[bench::plain(args = (Capture::Verge,), setup = landed)]
 #[bench::painted(args = (Capture::Painted,), setup = landed)]
 #[bench::markers(args = (Capture::Markers,), setup = crowded)]
+#[bench::markers_whole(args = (Capture::Markers,), setup = crowded_whole)]
 #[bench::past_around(args = (Capture::Verge,), setup = past_around)]
 #[bench::pointed_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = pointed)]
 #[bench::pointed_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = pointed)]

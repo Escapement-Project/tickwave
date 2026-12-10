@@ -16,7 +16,7 @@ use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Seen, Until};
 use escapement_tickwave_view::readouts::period_stats;
 use escapement_tickwave_view::roles::length_at;
-use escapement_tickwave_view::{Answer, Bytes, Cache, MarkerQuery, Query, Recording};
+use escapement_tickwave_view::{Answer, Bytes, Cache, MarkerQuery, NoteLane, Query, Recording};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
 
@@ -106,6 +106,55 @@ fn markers_read(capture: Capture) -> Recording {
 #[bench::whole(args = (Capture::Markers,), setup = markers_read)]
 fn markers_by_range(rec: Recording) {
     black_box(rec.markers(0..rec.length(), None, 512));
+}
+
+/// The query egui's graph asks for its lane of notes over `window`, a lane 1,900 points wide with
+/// three sub-lanes over the lanes it draws, and nothing else.
+fn lane_query(window: Range<i64>) -> Query {
+    let (width, sub_lanes) = (1900, 3);
+    let mut q = Query::new(window, 1920);
+    q.markers = {
+        let mut m = MarkerQuery::default();
+        m.limit = sub_lanes * (width as usize + 3);
+        let names = ["I", "DIO0", "DIO1", "DIO2", "DIO3"]
+            .map(str::to_owned)
+            .to_vec();
+        m.notes = Some(NoteLane::new(names, width, sub_lanes));
+        m
+    };
+    q
+}
+
+/// `capture`, and its lane's query over `window` of it in tenths of a second, asked once so the
+/// parts it reads are cached; with every marker read first (`Recording::load_markers`), as a host
+/// with a catalog has them, where `read`.
+fn lane((capture, window, read): (Capture, Range<i64>, bool)) -> (Recording, Query) {
+    let rec = open(capture);
+    if read {
+        rec.load_markers().unwrap();
+    }
+    let tenth = CLOCK_HZ as i64 / 10;
+    let q = lane_query(window.start * tenth..window.end * tenth);
+    rec.query(&q, &AtomicBool::new(false)).unwrap();
+    (rec, q)
+}
+
+// A lane's page of notes (`MarkerQuery::notes`), from the parts the window meets or from every
+// marker read: `Markers`'s 36,000 generated ones over a second (1,000 in it) and over the whole;
+// Flood's 20,004 hand-written ones over the whole second and over its first tenth, which 6,000 of
+// the flood's spans meet and 14,000 follow.
+#[library_benchmark]
+#[bench::markers_second(args = ((Capture::Markers, 100..110, false),), setup = lane)]
+#[bench::markers_whole(args = ((Capture::Markers, 0..360, false),), setup = lane)]
+#[bench::markers_second_read(args = ((Capture::Markers, 100..110, true),), setup = lane)]
+#[bench::markers_whole_read(args = ((Capture::Markers, 0..360, true),), setup = lane)]
+#[bench::flood_whole(args = ((Capture::Flood, 0..10, false),), setup = lane)]
+#[bench::flood_early(args = ((Capture::Flood, 0..1, false),), setup = lane)]
+#[bench::flood_whole_read(args = ((Capture::Flood, 0..10, true),), setup = lane)]
+#[bench::flood_early_read(args = ((Capture::Flood, 0..1, true),), setup = lane)]
+fn notes_by_range((rec, q): (Recording, Query)) -> Recording {
+    black_box(rec.query(black_box(&q), &AtomicBool::new(false)).unwrap());
+    rec
 }
 
 /// The bench crate's layout live: a second written with `markers` markers, every one still in lines
@@ -532,6 +581,7 @@ library_benchmark_group!(
         open_recording,
         statistics_each_sample,
         markers_by_range,
+        notes_by_range,
         live_update,
         make_live,
         query_dense,
