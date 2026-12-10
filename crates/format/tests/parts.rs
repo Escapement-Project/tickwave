@@ -405,11 +405,28 @@ fn a_lines_span_reads_as_a_map_of_json_values_would() {
     }
     // Not vacuous: five lines read, and the refusals worded eleven ways.
     assert_eq!((read, why.len()), (5, 11), "{why:#?}");
+    // In an object within the line, which the scan of any value reads: the first key named again
+    // is the one named, not the least, and a key with an escape is the key its text names. Of
+    // many keys, the first named twice is found wherever it comes: k3 among the first sixteen,
+    // k16 the seventeenth, k18 after it.
+    let many = |again: &str| {
+        let keys: String = (0..20).map(|k| format!("\"k{k}\":{k},")).collect();
+        format!("{{\"start\":1,\"x\":{{{keys}{again}:0}}}}")
+    };
+    let (k3, k16, k18) = (many(r#""k3""#), many(r#""k16""#), many(r#""k18""#));
+    let k3_escaped = many(r#""\u006b3""#);
     for (line, key) in [
         (r#"{"start":"bad","start":3}"#, "start"),
         (r#"{"start":3,"start":"bad"}"#, "start"),
         (r#"{"start":1,"x":{"y":1,"y":2}}"#, "y"),
         (r#"{"start":1,"x":[{"y":1},{"y":2,"y":3}]}"#, "y"),
+        (r#"{"start":1,"x":{"b":1,"a":1,"b":2,"a":2}}"#, "b"),
+        (r#"{"start":1,"x":{"y":1,"\u0079":2}}"#, "y"),
+        (r#"{"start":1,"x":{"\u0079":1,"y":2}}"#, "y"),
+        (&k3, "k3"),
+        (&k16, "k16"),
+        (&k18, "k18"),
+        (&k3_escaped, "k3"),
     ] {
         assert_eq!(
             escapement_tickwave_format::parts::line_span(line, timebase),

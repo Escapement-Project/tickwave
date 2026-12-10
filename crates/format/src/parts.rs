@@ -4,6 +4,7 @@
 //! `Footer::parts_meeting` finds them, `Footer::decode_part` reads one, and `Footer::read_sidecar`
 //! joins the sidecar's files back from the bundle and every part.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{ControlFlow, Range};
 
@@ -305,17 +306,81 @@ impl<'de> de::Visitor<'de> for Any {
         Ok(AnyValue(twice))
     }
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<AnyValue, A::Error> {
-        let mut keys = BTreeSet::new();
+        let mut keys = Keys::Few(Vec::new());
         let mut twice = None;
-        while let Some((key, AnyValue(inner))) = map.next_entry::<String, AnyValue>()? {
-            if keys.contains(&key) {
-                twice.get_or_insert(key);
-            } else {
-                keys.insert(key);
+        while let Some((Key(key), AnyValue(inner))) = map.next_entry::<Key<'de>, AnyValue>()? {
+            if let Some(again) = keys.insert(key) {
+                twice.get_or_insert(again.into_owned());
             }
             twice = twice.or(inner);
         }
         Ok(AnyValue(twice))
+    }
+}
+
+/// A key of an object, borrowed from the JSON text where it holds no escape.
+struct Key<'de>(Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for Key<'de> {
+    fn deserialize<D: de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl<'de> de::Visitor<'de> for Visit {
+            type Value = Key<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a string")
+            }
+            fn visit_borrowed_str<E>(self, s: &'de str) -> Result<Key<'de>, E> {
+                Ok(Key(Cow::Borrowed(s)))
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Key<'de>, E> {
+                Ok(Key(Cow::Owned(s.to_owned())))
+            }
+            fn visit_string<E>(self, s: String) -> Result<Key<'de>, E> {
+                Ok(Key(Cow::Owned(s)))
+            }
+        }
+        d.deserialize_string(Visit)
+    }
+}
+
+/// How many of an object's keys are looked through one by one before they go into a set.
+const FEW_KEYS: usize = 16;
+
+/// The keys an object has named: a few in order, looked through one by one, as an annotation's
+/// or a header's are; past `FEW_KEYS`, a set, so an object of many keys costs what a set does.
+/// The set's keys are owned, so it shares its code with the other sets of `String`.
+enum Keys<'de> {
+    Few(Vec<Cow<'de, str>>),
+    Many(BTreeSet<String>),
+}
+
+impl<'de> Keys<'de> {
+    /// Takes `key` in; gives it back where it was named already.
+    fn insert(&mut self, key: Cow<'de, str>) -> Option<Cow<'de, str>> {
+        match self {
+            Keys::Few(few) if few.contains(&key) => Some(key),
+            Keys::Few(few) if few.len() < FEW_KEYS => {
+                few.push(key);
+                None
+            }
+            Keys::Few(few) => {
+                let mut many = BTreeSet::new();
+                for k in few.drain(..) {
+                    many.insert(k.into_owned());
+                }
+                many.insert(key.into_owned());
+                *self = Keys::Many(many);
+                None
+            }
+            Keys::Many(many) => {
+                let key = key.into_owned();
+                if many.contains(&key) {
+                    return Some(Cow::Owned(key));
+                }
+                many.insert(key);
+                None
+            }
+        }
     }
 }
 
