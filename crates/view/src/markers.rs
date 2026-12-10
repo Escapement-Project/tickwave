@@ -809,7 +809,10 @@ fn kept_lines<'a>(
     parts: &'a [(u64, Arc<PartMarkers>)],
 ) -> Result<Parts<'a>, Error> {
     let mut out = Parts::default();
-    let mut ids: HashSet<(&str, &str), foldhash::fast::RandomState> = HashSet::default();
+    // Room for every line's id up front: the set never grows.
+    let lines = parts.iter().map(|(_, part)| part.lines.len()).sum();
+    let mut ids: HashSet<(&str, &str), foldhash::fast::RandomState> =
+        HashSet::with_capacity_and_hasher(lines, Default::default());
     for (at, part) in parts {
         let Some(&rank) = file.ranks.get(&part.source) else {
             return Err(DecodeError::Corrupt(format!(
