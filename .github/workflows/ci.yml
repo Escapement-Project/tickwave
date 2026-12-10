@@ -111,6 +111,9 @@ jobs:
           path: web/fixtures/identify-swd.swd.jsonl
           if-no-files-found: error
 
+      # The viewer's tests that read the files written above, which skip in the rust job.
+      - run: cargo test -p escapement-tickwave-viewer
+
       # The browsers @playwright/test's version in package-lock.json pins.
       - working-directory: web
         run: npx playwright install --with-deps chromium firefox
