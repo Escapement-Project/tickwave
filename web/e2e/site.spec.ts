@@ -815,12 +815,12 @@ const PAGES = [
 test.describe("screenshots", () => {
   for (const face of ["day", "night"] as const) {
     for (const width of [1100, 360]) {
-      test(`${face} at ${width} px, with no sideways scroll`, async ({ page }, info) => {
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ reducedMotion: "reduce" });
-        await page.addInitScript((face) => localStorage.setItem("face", face), face);
-        mkdirSync("screenshots", { recursive: true });
-        for (const [name, path] of PAGES) {
+      for (const [name, path] of PAGES) {
+        test(`${name}, ${face} at ${width} px, with no sideways scroll`, async ({ page }, info) => {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ reducedMotion: "reduce" });
+          await page.addInitScript((face) => localStorage.setItem("face", face), face);
+          mkdirSync("screenshots", { recursive: true });
           await page.goto(`${SITE}${path}`);
           await page.evaluate(() => document.fonts.ready);
           if (name === "viewer") await viewReady(page);
@@ -839,8 +839,8 @@ test.describe("screenshots", () => {
               await page.screenshot({ path: `${file}-${k + 1}.png`, fullPage: true, clip });
             }
           }
-        }
-      });
+        });
+      }
     }
   }
 });
