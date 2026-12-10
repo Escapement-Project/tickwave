@@ -3,6 +3,7 @@
 //! document checks it and the viewer reads the new text (`Viewer::annotate`) on a worker, which
 //! builds the list under the form too. Save writes the file and the capture stays as it is.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -414,7 +415,7 @@ impl Document {
     pub fn rows(&self) -> Vec<[String; 3]> {
         let plain = |s: &str| s.replace('\u{a0}', " ");
         (self.list.rows.iter())
-            .map(|r| [plain(&r.what), plain(&r.when), plain(&r.from)])
+            .map(|r| [plain(&r.what), plain(self.list.when(r)), plain(&r.from)])
             .collect()
     }
 
@@ -583,7 +584,8 @@ impl Document {
                             (Of::Generated(i), Some(Shows::Generated(j))) => i == j,
                             _ => false,
                         };
-                        if row_button(ui, palette, r, width, row, current).clicked() {
+                        let when = self.list.when(r);
+                        if row_button(ui, palette, r, when, width, row, current).clicked() {
                             picked = Some(k);
                         }
                         if let Of::Hand(i) = r.of {
@@ -1237,7 +1239,11 @@ impl Of {
 struct Row {
     id: String,
     what: String,
-    when: String,
+    /// Its times, as `List::when` words them: a span's the first time they are read, the rest's
+    /// as the list is built.
+    when: OnceCell<String>,
+    /// The span its times are, where it resolves to one.
+    span: Option<(i64, Option<i64>)>,
     from: String,
     of: Of,
     show: Option<Show>,
@@ -1248,6 +1254,8 @@ struct Row {
 #[derive(Default)]
 struct List {
     rows: Vec<Row>,
+    /// The timebase its spans' times are worded in; none for a list with no rows.
+    timebase: Option<Ratio>,
     /// The generated annotations, in the rows' order: what the form shows of one, read-only, and
     /// what an alias of one takes as hints.
     generated: Vec<Annotation>,
@@ -1305,13 +1313,15 @@ impl List {
                 }
                 None => resolved(&id),
             };
-            let (when, show) = match (a, cited(&id)) {
+            let (when, span, show) = match (a, cited(&id)) {
                 (Some(a), _) => (
-                    span_words(a.start, a.end, tb),
+                    OnceCell::new(),
+                    Some((a.start, a.end)),
                     Some(Destination::Marker(a.start..a.end.unwrap_or(a.start))),
                 ),
                 (None, Some(alias)) => (
-                    String::new(),
+                    OnceCell::from(String::new()),
+                    None,
                     Some(Destination::Citation(alias.citation.clone())),
                 ),
                 (None, None) => {
@@ -1320,7 +1330,7 @@ impl List {
                         Some(end) => format!("{start} to {}", time_text(Some(end))),
                         None => start,
                     };
-                    (when, None)
+                    (OnceCell::from(when), None, None)
                 }
             };
             let k = a.map_or(f.kind.as_deref(), |a| a.kind.as_deref());
@@ -1329,6 +1339,7 @@ impl List {
             rows.push(Row {
                 what: what_words(&id, k, label),
                 when,
+                span,
                 from: f
                     .target
                     .as_ref()
@@ -1346,7 +1357,8 @@ impl List {
             rows.push(Row {
                 id: a.id.clone(),
                 what: what_words(&a.id, a.kind.as_deref(), a.label.as_deref()),
-                when: span_words(a.start, a.end, tb),
+                when: OnceCell::new(),
+                span: Some((a.start, a.end)),
                 from: match named {
                     Some(named) => format!("from {source}, named {named}"),
                     None => format!("from {source}"),
@@ -1360,9 +1372,19 @@ impl List {
         }
         Self {
             rows,
+            timebase: Some(tb),
             generated,
             kinds,
         }
+    }
+
+    /// Row `r`'s times as the list words them: a span's worked out the first time a frame draws the
+    /// row, so a change on a long list words only the rows shown.
+    fn when<'r>(&self, r: &'r Row) -> &'r str {
+        r.when.get_or_init(|| match (r.span, self.timebase) {
+            (Some((start, end)), Some(tb)) => span_words(start, end, tb),
+            _ => String::new(),
+        })
     }
 
     /// The row `picked` names.
@@ -1402,12 +1424,13 @@ fn row_button(
     ui: &mut egui::Ui,
     palette: &Palette,
     r: &Row,
+    when: &str,
     width: f32,
     height: f32,
     current: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    let said: Vec<&str> = [r.what.as_str(), r.when.as_str(), r.from.as_str()]
+    let said: Vec<&str> = [r.what.as_str(), when, r.from.as_str()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect();
@@ -1430,9 +1453,9 @@ fn row_button(
             )
         };
         let top = line(&r.what, visuals.text_color());
-        let second = match (r.when.is_empty(), r.from.is_empty()) {
-            (false, false) => format!("{} · {}", r.when, r.from),
-            _ => format!("{}{}", r.when, r.from),
+        let second = match (when.is_empty(), r.from.is_empty()) {
+            (false, false) => format!("{when} · {}", r.from),
+            _ => format!("{when}{}", r.from),
         };
         let under = line(&second, palette.ink_2);
         let at = rect.min + egui::vec2(pad.x, 2.0);
