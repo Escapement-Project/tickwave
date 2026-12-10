@@ -508,6 +508,13 @@ impl Capture {
     /// The decoders' tables' TOML into the document, or why they can't be written, which the
     /// state line then says: the sidecar read first where it isn't.
     fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
+        self.open_document(ctx, None);
+        self.editing.take_recipe(ctx, text);
+    }
+
+    /// Reads the sidecar into the editor on a worker, where it isn't read or being read; the
+    /// document opens on annotation `selected_id`.
+    fn open_document(&mut self, ctx: &egui::Context, selected_id: Option<String>) {
         if matches!(self.editing, Editing::Idle | Editing::Failed(_)) {
             self.editing = Editing::open(
                 ctx,
@@ -515,10 +522,9 @@ impl Capture {
                 Arc::clone(&self.viewer),
                 self.sidecar.clone(),
                 self.channels.clone(),
-                None,
+                selected_id,
             );
         }
-        self.editing.take_recipe(ctx, text);
     }
 
     /// After a Discard, the decode takes the decoders the sidecar's `[[decode]]` tables give, none
@@ -560,15 +566,8 @@ impl Capture {
 
     /// Opens or closes the editor; opening it the first time reads the sidecar on a worker.
     fn toggle_editor(&mut self, ctx: &egui::Context) {
-        if self.editor_open && matches!(self.editing, Editing::Idle | Editing::Failed(_)) {
-            self.editing = Editing::open(
-                ctx,
-                self.path.clone(),
-                Arc::clone(&self.viewer),
-                self.sidecar.clone(),
-                self.channels.clone(),
-                self.navigation.selected_id(),
-            );
+        if self.editor_open {
+            self.open_document(ctx, self.navigation.selected_id());
         }
     }
 

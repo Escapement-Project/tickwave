@@ -980,10 +980,8 @@ impl Document {
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
-        self.problem = None;
-        self.notice = None;
         let decoders = matches!(after, After::Decoders);
-        match Pending::spawn(ctx, "apply annotations", move || {
+        self.run(ctx, "apply annotations", after, move || {
             let edited = edit::edit(&hand, &op).map_err(message)?;
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {
@@ -1002,10 +1000,7 @@ impl Document {
                 list,
                 aliases,
             })
-        }) {
-            Ok(pending) => self.pending = Some((pending, after)),
-            Err(error) => self.problem = Some(error.to_string()),
-        }
+        });
     }
 
     /// Puts the baseline back, in the document and, on a worker, in the viewer: a sidecar of
@@ -1015,11 +1010,9 @@ impl Document {
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
         let external = self.external;
-        self.problem = None;
-        self.notice = None;
         self.confirm_discard = false;
         self.draft = None;
-        match Pending::spawn(ctx, "discard annotations", move || {
+        self.run(ctx, "discard annotations", After::Removed, move || {
             let included = baseline.included();
             let entries = edit::fields(&baseline.hand).map_err(message)?;
             let list = List::read(&entries, &baseline.hand, &included, &header);
@@ -1031,10 +1024,7 @@ impl Document {
                 aliases,
                 tables,
             })
-        }) {
-            Ok(pending) => self.pending = Some((pending, After::Removed)),
-            Err(error) => self.problem = Some(error.to_string()),
-        }
+        });
     }
 
     fn write(&mut self, ctx: &egui::Context, path: PathBuf, output: Output) {
@@ -1044,9 +1034,7 @@ impl Document {
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
         let external = self.external;
-        self.problem = None;
-        self.notice = None;
-        match Pending::spawn(ctx, "write annotations", move || {
+        self.run(ctx, "write annotations", After::Other, move || {
             baseline.check_size(&hand)?;
             check(&hand, &baseline.included(), &header, false)?;
             match output {
@@ -1088,8 +1076,22 @@ impl Document {
                     Ok(Outcome::Copied(path))
                 }
             }
-        }) {
-            Ok(pending) => self.pending = Some((pending, After::Other)),
+        });
+    }
+
+    /// Runs `job` on a worker called `name`, the last change's problem and notice cleared; what
+    /// it gives lands in `poll`, `after` saying what follows.
+    fn run(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        after: After,
+        job: impl FnOnce() -> Result<Outcome, String> + Send + 'static,
+    ) {
+        self.problem = None;
+        self.notice = None;
+        match Pending::spawn(ctx, name, job) {
+            Ok(pending) => self.pending = Some((pending, after)),
             Err(error) => self.problem = Some(error.to_string()),
         }
     }
@@ -2262,6 +2264,41 @@ end = 376700000
             hand,
             "the file as it was"
         );
+    }
+
+    /// A change clears what the last one said: a refusal's problem, an export's notice.
+    #[test]
+    fn a_change_clears_the_last_ones_problem_and_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document = Document::open(capture, viewer, None, Vec::new(), None).unwrap();
+        let here = |channel: &str| Fields {
+            id: Some("here".into()),
+            start: Some(Time::Ticks(377_100_000)),
+            channels: Some(vec![channel.into()]),
+            ..Fields::default()
+        };
+        let fields = here("NOPE");
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        settle(&mut document);
+        assert!(document.problem().is_some(), "refused");
+        let fields = here("SWDIO");
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        settle(&mut document);
+        assert_eq!(document.problem(), None, "the problem cleared");
+        document.write(&ctx, dir.path().join("copy.toml"), Output::Export);
+        settle(&mut document);
+        assert!(document.notice.is_some(), "exported");
+        document.apply(&ctx, Op::Remove { index: 0 });
+        settle(&mut document);
+        assert_eq!(document.notice, None, "the notice cleared");
     }
 
     /// Discarding puts the baseline back in the document and in the viewer.
