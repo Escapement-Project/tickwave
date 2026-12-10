@@ -566,17 +566,18 @@ impl Analysis {
     /// float writes back in as few places. `from_table` reads it back as this analysis, except a
     /// whole-number decimal, which it reads as a whole number, and a time, which it reads as a name.
     pub fn to_table(&self) -> annotations::Analysis {
-        let inputs = (self.inputs.iter())
-            .map(|(port, i)| {
-                let i = match i {
-                    Input::Channel(c) => annotations::Input::Channel(c.clone()),
-                    Input::Analysis(a) => annotations::Input::Analysis {
-                        analysis: a.clone(),
-                    },
-                };
-                (port.clone(), i)
-            })
-            .collect();
+        // Built by `insert`: `collect` would sort the pairs first, a sort tickwave-decode.wasm
+        // would carry for this map alone.
+        let mut inputs = BTreeMap::new();
+        for (port, i) in &self.inputs {
+            let i = match i {
+                Input::Channel(c) => annotations::Input::Channel(c.clone()),
+                Input::Analysis(a) => annotations::Input::Analysis {
+                    analysis: a.clone(),
+                },
+            };
+            inputs.insert(port.clone(), i);
+        }
         let settings = (self.settings.iter())
             .map(|(name, v)| {
                 let v = match v {
