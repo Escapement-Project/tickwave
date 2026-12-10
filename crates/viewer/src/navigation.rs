@@ -311,6 +311,9 @@ impl Catalog {
     }
 }
 
+/// Where an annotation shows: its span, or the decoded item an alias cites, which the decode
+/// finds.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
     Marker(Range<i64>),
     Citation(String),

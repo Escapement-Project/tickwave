@@ -26,6 +26,7 @@ use escapement_tickwave_present::rank;
 
 use crate::capture::filename;
 use crate::lines::live;
+use crate::navigation::Destination;
 use crate::sidecar::Sidecar;
 
 /// The editor's width: the form's fields never change it, so the plot beside it doesn't move.
@@ -90,14 +91,7 @@ pub struct Plot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Show {
     pub id: String,
-    pub at: At,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum At {
-    Span(Range<i64>),
-    /// The decoded item an alias cites, which the decode finds.
-    Citation(String),
+    pub at: Destination,
 }
 
 pub struct Document {
@@ -1314,9 +1308,12 @@ impl List {
             let (when, show) = match (a, cited(&id)) {
                 (Some(a), _) => (
                     span_words(a.start, a.end, tb),
-                    Some(At::Span(a.start..a.end.unwrap_or(a.start))),
+                    Some(Destination::Marker(a.start..a.end.unwrap_or(a.start))),
                 ),
-                (None, Some(alias)) => (String::new(), Some(At::Citation(alias.citation.clone()))),
+                (None, Some(alias)) => (
+                    String::new(),
+                    Some(Destination::Citation(alias.citation.clone())),
+                ),
                 (None, None) => {
                     let start = time_text(f.start.as_ref());
                     let when = match &f.end {
@@ -1357,7 +1354,7 @@ impl List {
                 of: Of::Generated(k),
                 show: Some(Show {
                     id: a.id.clone(),
-                    at: At::Span(a.start..a.end.unwrap_or(a.start)),
+                    at: Destination::Marker(a.start..a.end.unwrap_or(a.start)),
                 }),
             });
         }

@@ -19,7 +19,7 @@ use escapement_tickwave_egui::{
     TraceState, UNDER, ViewState, Viewer, Window, Y,
 };
 
-use crate::annotation_edit::{self, At, EDITOR_WIDTH, Editing, Landed, Show};
+use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
@@ -78,8 +78,11 @@ pub struct Capture {
     /// How many decodes have started.
     #[cfg(test)]
     starts: usize,
-    target: Option<DestinationRequest>,
+    /// An annotation or a citation asked for by ID (`--at`, the panel's Go), shown once the
+    /// catalog is read.
+    target: Option<String>,
     citation: Option<String>,
+    /// `--at`'s target opens in the window `--window` gave: the next framing keeps the window.
     keep_window: bool,
     navigation_problem: Option<String>,
     length: i64,
@@ -363,13 +366,13 @@ impl Capture {
             match navigation::window_ticks(window, self.viewer.recording(|r| r.timebase())) {
                 Ok(window) => {
                     self.state.window = Window::At(window);
-                    self.keep_window = true;
+                    self.keep_window = target.id.is_some();
                 }
                 Err(problem) => self.navigation_problem = Some(problem),
             }
         }
         if let Some(id) = target.id {
-            self.target = Some(DestinationRequest::Id(id));
+            self.target = Some(id);
         }
     }
 
@@ -384,27 +387,28 @@ impl Capture {
         self.navigation.poll();
         self.navigation
             .sync_aliases(self.decode.as_ref().map(|(decode, _)| decode));
-        if let Some(target) = self.target.take() {
-            match target {
-                DestinationRequest::Destination(Destination::Marker(span)) => self.focus_span(span),
-                DestinationRequest::Destination(Destination::Citation(citation)) => {
-                    self.citation = Some(citation)
+        if let Some(id) = self.target.take() {
+            match self.navigation.locate(&id) {
+                // An annotation, which locating selects in the panel.
+                Some(Ok(to)) if self.navigation.selected_id().as_deref() == Some(id.as_str()) => {
+                    // Here the line holds only this request's own problem, why `--window`
+                    // couldn't be taken, and it stays; the panel's Go clears the line as it asks.
+                    let problem = self.navigation_problem.take();
+                    self.show_annotation(&id, Some(to));
+                    self.navigation_problem = problem;
                 }
-                DestinationRequest::Id(id) => match self.navigation.locate(&id) {
-                    Some(Ok(Destination::Marker(span))) => {
-                        self.stepper.show(&self.navigation, &id);
-                        self.focus_span(span);
-                    }
-                    Some(Ok(Destination::Citation(citation))) => {
-                        self.stepper.show(&self.navigation, &id);
+                // A decoded item's citation that no annotation names.
+                Some(Ok(to)) => {
+                    self.stepper.show(&self.navigation, &id);
+                    if let Destination::Citation(citation) = to {
                         self.citation = Some(citation);
                     }
-                    Some(Err(problem)) => {
-                        self.navigation_problem = Some(problem);
-                        self.keep_window = false;
-                    }
-                    None => self.target = Some(DestinationRequest::Id(id)),
-                },
+                }
+                Some(Err(problem)) => {
+                    self.navigation_problem = Some(problem);
+                    self.keep_window = false;
+                }
+                None => self.target = Some(id),
             }
         }
         let Some(citation) = &self.citation else {
@@ -461,7 +465,7 @@ impl Capture {
             None => {}
         }
         if let Some(show) = self.editing.take_show() {
-            self.show_annotation(show);
+            self.show_annotation(&show.id, Some(show.at));
         }
         if !self.editor_open {
             return;
@@ -547,20 +551,24 @@ impl Capture {
         }
     }
 
-    /// Shows annotation `show` in the plot as a click on its label in the lane does, the stepper
-    /// and the Annotations panel taking it: its span, or the decoded item an alias cites, which
-    /// the decode finds.
-    fn show_annotation(&mut self, show: Show) {
-        self.stepper.show(&self.navigation, &show.id);
-        self.navigation.select_id(&show.id);
+    /// Shows annotation `id`, as the web view's `show`, from wherever it was asked: the stepper
+    /// takes its kind and place, the Annotations panel selects it, the plot focuses its note, the
+    /// problem line clears, and the window goes to `to`, or the decode finds the item an alias
+    /// cites there. With no `to` the window stays: a note's click, which the graph has framed.
+    fn show_annotation(&mut self, id: &str, to: Option<Destination>) {
+        self.stepper.show(&self.navigation, id);
+        // Selected already where the panel's pick or locating chose it: selecting again would
+        // scroll the list to it.
+        if self.navigation.selected_id().as_deref() != Some(id) {
+            self.navigation.select_id(id);
+        }
+        self.state.note = Some(id.to_owned());
         self.navigation_problem = None;
-        self.keep_window = false;
-        match show.at {
-            At::Span(span) => {
-                self.state.note = Some(show.id);
-                self.focus_span(span);
-            }
-            At::Citation(citation) => self.citation = Some(citation),
+        self.citation = None;
+        match to {
+            Some(Destination::Marker(span)) => self.focus_span(span),
+            Some(Destination::Citation(citation)) => self.citation = Some(citation),
+            None => {}
         }
     }
 
@@ -622,18 +630,19 @@ impl Capture {
                         self.annotation_details(ui, palette);
                     });
                 });
-                if let Some(target) = target {
-                    // A pick: the stepper takes its kind and place, as the web view's `show`.
-                    if let (DestinationRequest::Destination(_), Some(id)) =
-                        (&target, self.navigation.selected_id())
-                    {
-                        self.stepper.show(&self.navigation, &id);
+                match target {
+                    Some(DestinationRequest::Destination(to)) => {
+                        if let Some(id) = self.navigation.selected_id() {
+                            self.show_annotation(&id, Some(to));
+                        }
                     }
-                    self.citation = None;
-                    self.navigation_problem = None;
-                    self.keep_window = false;
-                    self.target = Some(target);
-                    self.poll_navigation();
+                    Some(DestinationRequest::Id(id)) => {
+                        self.citation = None;
+                        self.navigation_problem = None;
+                        self.target = Some(id);
+                        self.poll_navigation();
+                    }
+                    None => {}
                 }
             });
     }
@@ -847,10 +856,7 @@ impl Capture {
             .ui(ui, palette, &self.navigation, &decoded, &window)
         {
             Some(Go::Annotation { id, span }) => {
-                self.navigation.select_id(&id);
-                self.state.note = Some(id);
-                self.keep_window = false;
-                self.focus_span(span);
+                self.show_annotation(&id, Some(Destination::Marker(span)))
             }
             Some(Go::Item(step)) => {
                 if let Some((decode, state)) = &mut self.decode {
@@ -1100,11 +1106,8 @@ impl Capture {
                 };
                 if let Some(shown) = Graph::shown(&response) {
                     scroll_names(ui, &shown);
-                    // A note clicked: the stepper takes its kind and place, as the web view's, and
-                    // the Annotations panel shows it.
                     if let Some(note) = &shown.clicked_note {
-                        self.stepper.show(&self.navigation, &note.id);
-                        self.navigation.select_id(&note.id);
+                        self.show_annotation(&note.id, None);
                         // While editing, the form takes it, asking first where it has changes.
                         if self.editor_open {
                             self.editing.pick_id(&note.id);
@@ -2339,6 +2342,213 @@ channels = ["I", "range", "under_range", "DIO0"]
         let nodes = capture.drawn(vec![]);
         assert_eq!(capture.stepper.kind(), (Some("attach"), false));
         assert_eq!(count(&nodes), "1 of 1");
+    }
+
+    /// The line saying what the navigation couldn't do, as `--at` with no such annotation
+    /// leaves it.
+    fn stale_problem(capture: &mut Capture) {
+        jump(capture, "nope", None);
+        let said = Some("No annotation named \"nope\".");
+        assert_eq!(
+            capture.navigation_problem.as_deref(),
+            said,
+            "the stale line"
+        );
+    }
+
+    /// A pick in the Annotations panel focuses its note in the plot, as the web view's `show`
+    /// does, and so does Go with an annotation's ID: attach picked from its row, reset-clock by
+    /// Go.
+    #[test]
+    fn a_pick_in_the_panel_focuses_its_note() {
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Scene::open(fixture("identify-swd.tickwave"), None, size);
+        capture.catalogued();
+        capture.navigation.open = true;
+        capture.whole(vec![]);
+        let search = |capture: &mut Scene, id: &str| {
+            let go = *at(&capture.whole(vec![]), "Go");
+            capture.click(egui::pos2(go.left() - 40.0, go.center().y));
+            capture.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
+            capture.whole(vec![egui::Event::Text(id.into())]);
+        };
+        search(&mut capture, "attach");
+        let title = "Attaching: line reset, select, line reset, then the first read";
+        let nodes = capture.whole(vec![]);
+        let row = (nodes.iter())
+            .filter(|(l, r)| l == title && r.bottom() <= size.y)
+            .min_by(|a, b| a.1.left().total_cmp(&b.1.left()))
+            .map(|(_, r)| r.center())
+            .unwrap_or_else(|| panic!("no row {title} in {nodes:?}"));
+        capture.click(row);
+        assert_eq!(capture.state.note.as_deref(), Some("attach"), "picked");
+        search(&mut capture, "reset-clock");
+        capture.press("Go");
+        assert_eq!(capture.state.note.as_deref(), Some("reset-clock"), "by Go");
+    }
+
+    /// `--at` focuses its note and frames it; with `--window` it opens in that window. A window
+    /// it can't take is said, and stays said once the annotation shows, framed as without one.
+    #[test]
+    fn at_focuses_its_note_and_opens_in_a_given_window() {
+        let open = || Capture::open(&context(false), fixture("identify-swd.tickwave"), None);
+        let attach = 376_719_436..377_140_560;
+        let mut capture = open().unwrap();
+        jump(&mut capture, "attach", None);
+        assert_eq!(capture.state.note.as_deref(), Some("attach"));
+        let framed = Window::At(navigation::around(attach, capture.length));
+        assert_eq!(capture.state.window, framed);
+        let mut capture = open().unwrap();
+        jump(&mut capture, "attach", Some("376ms..378ms"));
+        assert_eq!(capture.state.note.as_deref(), Some("attach"));
+        assert_eq!(capture.state.window, Window::At(376_000_000..378_000_000));
+        let mut capture = open().unwrap();
+        jump(&mut capture, "attach", Some("378ms..376ms"));
+        assert_eq!(capture.state.note.as_deref(), Some("attach"));
+        assert_eq!(capture.state.window, framed);
+        let said = "The requested window must increase and stay within the tick range.";
+        assert_eq!(capture.navigation_problem.as_deref(), Some(said));
+    }
+
+    /// A step by › clears the line saying what the navigation couldn't do before.
+    #[test]
+    fn a_step_clears_a_stale_problem_line() {
+        let mut capture = Scene::open(
+            fixture("identify-swd.tickwave"),
+            None,
+            egui::vec2(1600.0, 900.0),
+        );
+        let nodes = capture.catalogued();
+        stale_problem(&mut capture);
+        capture.click_drawn(at(&nodes, "\u{203a}").center());
+        let nodes = capture.drawn(vec![]);
+        assert_eq!(count(&nodes), "1 of 16", "stepped");
+        assert_eq!(capture.navigation_problem, None);
+        let selected = capture.navigation.selected_id();
+        assert_eq!(selected.as_deref(), Some("first-wait"), "in the panel");
+    }
+
+    /// `--window` with no `--at` holds the window for nothing after: the first step frames its
+    /// annotation, first-wait.
+    #[test]
+    fn a_window_with_no_target_holds_for_no_step() {
+        let mut capture = Scene::open(
+            fixture("identify-swd.tickwave"),
+            None,
+            egui::vec2(1600.0, 900.0),
+        );
+        capture.open_at(OpenAt {
+            id: None,
+            window: Some(navigation::parse_window("376ms..378ms").unwrap()),
+        });
+        assert_eq!(capture.state.window, Window::At(376_000_000..378_000_000));
+        let nodes = capture.catalogued();
+        capture.click_drawn(at(&nodes, "\u{203a}").center());
+        let first_wait = navigation::around(379_065_159..379_068_159, capture.length);
+        assert_eq!(capture.state.window, Window::At(first_wait));
+    }
+
+    /// `--at` with a decoded item's citation that no annotation names finds the item, and
+    /// focuses no note: there is none.
+    #[test]
+    fn a_citation_no_annotation_names_focuses_no_note() {
+        let open = Capture::open(&context(false), fixture("decoding.bundle.tickwave"), None);
+        let mut capture = open.unwrap();
+        jump(&mut capture, "wire/transfer/377095057", None);
+        assert_eq!(capture.navigation_problem, None);
+        assert!(
+            capture.decode.as_ref().unwrap().1.panel.selected.is_some(),
+            "found"
+        );
+        assert_eq!(capture.state.note, None);
+    }
+
+    /// Showing an annotation drops a citation still being looked for: the window stays on what
+    /// was shown last, and the line says nothing of the other.
+    #[test]
+    fn showing_drops_a_citation_still_looked_for() {
+        let open = Capture::open(&context(false), fixture("identify-swd.tickwave"), None);
+        let mut capture = open.unwrap();
+        let attach = 376_719_436..377_140_560;
+        capture.citation = Some("wire/transfer/1".into());
+        capture.show_annotation("attach", Some(Destination::Marker(attach.clone())));
+        capture.poll_navigation();
+        assert_eq!(capture.navigation_problem, None);
+        let framed = Window::At(navigation::around(attach, capture.length));
+        assert_eq!(capture.state.window, framed);
+    }
+
+    /// A pick in the Annotations panel leaves its list where the reader turned it: the row picked
+    /// stays where it was, and the first in view stays first.
+    #[test]
+    fn a_pick_in_the_panel_keeps_its_list_where_it_is() {
+        let size = egui::vec2(1600.0, 900.0);
+        let mut capture = Scene::desktop(fixture("identify-swd.tickwave"), None, size);
+        capture.catalogued();
+        capture.navigation.open = true;
+        // The panel's rows in view, top first: the buttons under its search field.
+        let rows = |capture: &mut Scene| {
+            use egui::accesskit::Role;
+            let nodes = capture.seen().0;
+            let left = |n: &&Node| n.rect.left() < 800.0;
+            let search = (nodes.iter())
+                .filter(|n| n.role == Role::TextInput)
+                .filter(left)
+                .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+                .expect("the panel's search")
+                .rect;
+            let mut rows: Vec<(String, egui::Rect)> = (nodes.iter())
+                .filter(|n| n.role == Role::Button && !n.label.is_empty())
+                .filter(left)
+                .filter(|n| n.rect.top() > search.bottom() && n.rect.bottom() <= size.y)
+                .map(|n| (n.label.clone(), n.rect))
+                .collect();
+            rows.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+            rows
+        };
+        capture.turn(egui::pos2(200.0, size.y - 60.0), -100.0);
+        let before = rows(&mut capture);
+        assert!(before.len() >= 3, "{before:?}");
+        capture.click(before[2].1.center());
+        let picked = capture.navigation.selected().map(|s| s.title.to_string());
+        assert_eq!(picked.as_ref(), Some(&before[2].0), "picked");
+        let after = rows(&mut capture);
+        assert_eq!(after[..3], before[..3], "the list where it was");
+    }
+
+    /// A note's click in the lane clears the line saying what the navigation couldn't do before,
+    /// and the window is the one the graph framed the note in: for a point, the larger of ten
+    /// closest spans and a 2000th of the capture either side, rounded out, where the
+    /// navigation's own framing rounds in.
+    #[test]
+    fn a_notes_click_clears_a_stale_problem_line_and_keeps_the_graphs_window() {
+        let (_dir, recording) = identify_copy(false);
+        let here = 377_100_000;
+        fs::write(
+            Sidecar::adjacent(&recording),
+            format!(
+                "format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n\n\
+                 [[annotation]]\nid = \"here\"\nstart = {here}\nlabel = \"Here\"\n"
+            ),
+        )
+        .unwrap();
+        let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
+        capture.state.window = Window::At(377_000_000..377_200_000);
+        capture.catalogued();
+        stale_problem(&mut capture);
+        let out = capture.frame(vec![]);
+        let note = text_at(&out, "Here");
+        out.drop_without_applying_deltas();
+        capture.click_drawn(note.expect("the note drawn"));
+        capture.drawn(vec![]);
+        assert_eq!(capture.navigation_problem, None);
+        assert_eq!(capture.state.note.as_deref(), Some("here"));
+        let selected = capture.navigation.selected_id();
+        assert_eq!(selected.as_deref(), Some("here"), "in the panel");
+        let length = capture.length;
+        let graphs = escapement_tickwave_egui::view::notes::around(here, Some(here), length, 2);
+        assert_eq!(capture.state.window, Window::At(graphs.clone()));
+        assert_ne!(graphs, navigation::around(here..here, length));
     }
 
     /// A frame's labelled nodes and the focused node's label.
@@ -3906,7 +4116,7 @@ start = 999999999999
         assert_eq!(capture.status_line(), left, "the editor says it");
         capture.press("Edit");
         assert_eq!(capture.status_line().as_deref(), Some("Changes not saved"));
-        capture.target = Some(DestinationRequest::Id("annotation".into()));
+        capture.target = Some("annotation".into());
         assert_eq!(
             capture.status_line().as_deref(),
             Some("Reading annotations…")

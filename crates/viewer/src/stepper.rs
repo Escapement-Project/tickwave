@@ -142,9 +142,8 @@ pub struct Stepper {
 }
 
 impl Stepper {
-    /// An annotation shown, by a note's click, a pick in the Annotations panel or `--at`: its kind
-    /// and its place, as the web view's `show` sets them. One without a kind leaves the kind, from
-    /// no place.
+    /// An annotation shown (`Capture::show_annotation`): its kind and its place, as the web
+    /// view's `show` sets them. One without a kind leaves the kind, from no place.
     pub fn show(&mut self, navigation: &Navigation, id: &str) {
         let current = (self.read.as_ref()).is_some_and(|r| r.generation == navigation.generation());
         let found = (self.read.as_ref()).and_then(|r| Some(r.mark(r.find(id)?).kind.clone()));
