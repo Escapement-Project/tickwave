@@ -12,7 +12,8 @@ round of measurement on full-size captures:
 - repair of a cut file;
 - warm and cold queries;
 - statistics that sum each sample;
-- markers by range;
+- markers by range, and a lane's page of notes over 36,000 generated markers and over a flood of
+  20,000 narrow hand-written spans, from the parts a window meets or with every marker read;
 - edges read back block by block: from one line changing at irregular times, from eight such lines
   and from one of them, from a clock and from SWD;
 - a decoder's input merged from a running clock's channels, and from eight lines that often change
@@ -25,7 +26,7 @@ round of measurement on full-size captures:
   interleaved, some with heights set;
 - the probe's reading with the pointer resting or moved;
 - a frame of the graph over a second that holds 1,000 of a recording's 36,000 markers, its lane of
-  notes crowded;
+  notes crowded, and over all of them;
 - a span's periods: a counter's two passes over a clock's edges and over many distinct periods, and
   a span over many blocks, its blocks held for the second pass where they are few enough, and read
   again where they aren't.
