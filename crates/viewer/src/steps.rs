@@ -68,11 +68,12 @@ pub fn of_kind<M: Borrow<Mark>>(list: &[M], kind: &str) -> Vec<usize> {
     out
 }
 
-/// Where `step` goes in `steps` (from `of_kind`): from place `at`; from none, next to the first
-/// that starts in `view` or after it and previous to the last that starts before its end, so from
-/// the whole recording the first and the last. Held at the ends; None where `steps` is empty.
-pub fn step<M: Borrow<Mark>>(
-    list: &[M],
+/// Where `step` goes in `steps` (from `of_kind`), `mark` giving the list's annotation at a place:
+/// from place `at`; from none, next to the first that starts in `view` or after it and previous to
+/// the last that starts before its end, so from the whole recording the first and the last. Held at
+/// the ends; None where `steps` is empty.
+pub fn step<'a>(
+    mark: impl Fn(usize) -> &'a Mark,
     steps: &[usize],
     at: Option<usize>,
     view: &Range<i64>,
@@ -83,25 +84,25 @@ pub fn step<M: Borrow<Mark>>(
         (Some(at), Step::Next) => at + 1,
         (Some(at), Step::Previous) => at.saturating_sub(1),
         // `steps` goes by start, so the first at or after a tick is where those before it end.
-        (None, Step::Next) => steps.partition_point(|&i| list[i].borrow().start < view.start),
+        (None, Step::Next) => steps.partition_point(|&i| mark(i).start < view.start),
         (None, Step::Previous) => {
-            let before = steps.partition_point(|&i| list[i].borrow().start < view.end);
+            let before = steps.partition_point(|&i| mark(i).start < view.end);
             before.saturating_sub(1)
         }
     };
     Some(to.min(last))
 }
 
-/// The place in `steps` of the annotation that names a selected decoded item: its `ref` the
-/// item's citation, or its span the item's.
-pub fn named<M: Borrow<Mark>>(
-    list: &[M],
+/// The place in `steps` of the annotation that names a selected decoded item, `mark` giving the
+/// list's annotation at a place: its `ref` the item's citation, or its span the item's.
+pub fn named<'a>(
+    mark: impl Fn(usize) -> &'a Mark,
     steps: &[usize],
     citation: &str,
     span: &Range<i64>,
 ) -> Option<usize> {
     steps.iter().position(|&i| {
-        let m = list[i].borrow();
+        let m = mark(i);
         m.target.as_deref() == Some(citation) || (m.start == span.start && m.end == Some(span.end))
     })
 }
@@ -150,14 +151,14 @@ mod tests {
                     _ => Step::Previous,
                 };
                 let steps = of_kind(&list, kind);
-                json!(step(&list, &steps, place(&args["at"]), &view, way))
+                json!(step(|i| &list[i], &steps, place(&args["at"]), &view, way))
             }
             "named" => {
                 let item = &args["item"];
                 let span = item["start"].as_i64().unwrap()..item["end"].as_i64().unwrap();
                 let steps = of_kind(&list, kind);
                 json!(named(
-                    &list,
+                    |i| &list[i],
                     &steps,
                     item["citation"].as_str().unwrap(),
                     &span

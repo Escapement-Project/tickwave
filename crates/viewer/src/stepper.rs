@@ -6,6 +6,7 @@
 //! What it steps through is read on a worker, again each time the catalog changes: a frame only
 //! looks up what the last reading gave.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -48,6 +49,8 @@ struct Read {
     slots: Vec<Slot>,
     kinds: Vec<String>,
     orders: HashMap<String, Vec<usize>>,
+    /// The list's places sorted by id, ties in list order: where `find` looks.
+    by_id: Vec<usize>,
     /// "N of N", N the most annotations a kind steps through.
     widest: String,
 }
@@ -71,6 +74,7 @@ impl Read {
             slots,
             kinds: vec![],
             orders: HashMap::new(),
+            by_id: vec![],
             widest: String::new(),
         };
         let list = read.list();
@@ -82,6 +86,9 @@ impl Read {
         read.widest = steps::count(most.checked_sub(1), most);
         read.kinds = kinds;
         read.orders = orders;
+        let mut by_id: Vec<usize> = (0..read.slots.len()).collect();
+        by_id.sort_by(|&a, &b| read.mark(a).id.cmp(&read.mark(b).id));
+        read.by_id = by_id;
         read
     }
 
@@ -92,7 +99,7 @@ impl Read {
         }
     }
 
-    /// The list as the rules take it.
+    /// The list as the rules that read it whole take it, on the worker.
     fn list(&self) -> Vec<&Mark> {
         (0..self.slots.len()).map(|i| self.mark(i)).collect()
     }
@@ -102,9 +109,24 @@ impl Read {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Where the annotation `id` is in the list.
+    /// Where the annotation `id` is in the list: the first place, where ids tie.
     fn find(&self, id: &str) -> Option<usize> {
-        (0..self.slots.len()).find(|&i| self.mark(i).id == id)
+        let at = self
+            .by_id
+            .partition_point(|&i| self.mark(i).id.as_str() < id);
+        (self.by_id.get(at).copied()).filter(|&i| self.mark(i).id == id)
+    }
+
+    /// Where list place `i` is in `order`, a kind's order from `steps::of_kind`: by start, the
+    /// longer first, ties in list order.
+    fn place_in(&self, order: &[usize], i: usize) -> Option<usize> {
+        let key = |j: usize| {
+            let m = self.mark(j);
+            (m.start, Reverse(m.end.unwrap_or(m.start)))
+        };
+        let from = order.partition_point(|&j| key(j) < key(i));
+        let mut ties = order[from..].iter().take_while(|&&j| key(j) == key(i));
+        ties.position(|&j| j == i).map(|p| from + p)
     }
 }
 
@@ -182,8 +204,8 @@ impl Stepper {
             return;
         };
         let order = read.order(self.kind.as_deref());
-        self.place =
-            (self.at.as_deref()).and_then(|at| order.iter().position(|&i| read.mark(i).id == at));
+        // A catalog's ids are its own: an id names one place, which `find` gives.
+        self.place = (self.at.as_deref()).and_then(|at| read.place_in(order, read.find(at)?));
     }
 
     /// Takes in a reading that landed, and asks for another where the catalog has changed since
@@ -257,7 +279,7 @@ impl Stepper {
         }
         let named = self.read.as_ref().and_then(|read| {
             let order = read.order(self.kind.as_deref());
-            let p = steps::named(&read.list(), order, &item.citation, &item.span)?;
+            let p = steps::named(|i| read.mark(i), order, &item.citation, &item.span)?;
             Some(read.mark(order[p]).id.clone())
         });
         match named {
@@ -388,7 +410,7 @@ impl Stepper {
     fn step(&mut self, window: &Range<i64>, step: Step) -> Option<Go> {
         let read = self.read.as_ref()?;
         let order = read.order(self.kind.as_deref());
-        let p = steps::step(&read.list(), order, self.place, window, step)?;
+        let p = steps::step(|i| read.mark(i), order, self.place, window, step)?;
         let m = read.mark(order[p]);
         let go = Go::Annotation {
             id: m.id.clone(),
@@ -397,5 +419,85 @@ impl Stepper {
         self.at = Some(m.id.clone());
         self.place = Some(p);
         Some(go)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mark(id: &str, start: i64, end: Option<i64>) -> Mark {
+        Mark {
+            id: id.to_owned(),
+            kind: Some("k".to_owned()),
+            target: None,
+            start,
+            end,
+        }
+    }
+
+    /// A stepper on kind "k" of a list whose step order is not its order: a point at 50 first,
+    /// then three spans from 10, one an alias spliced in at place 2, and two spans alike from 30.
+    fn on_a_list() -> Stepper {
+        let markers: Arc<[Mark]> = vec![
+            mark("e", 50, None),
+            mark("b", 10, Some(20)),
+            mark("a", 10, Some(40)),
+            mark("d", 30, Some(35)),
+            mark("c", 30, Some(35)),
+        ]
+        .into();
+        let aliases = vec![(2, mark("f", 10, Some(30)))];
+        Stepper {
+            kind: Some("k".to_owned()),
+            read: Some(Read::new(0, Marks { markers, aliases })),
+            ..Stepper::default()
+        }
+    }
+
+    /// The annotation the stepper stands at has its place in step order, not in the list: from
+    /// one start the longer first, alike spans in list order, an alias among the markers.
+    #[test]
+    fn the_stepper_stands_at_an_annotations_place_in_step_order() {
+        let mut stepper = on_a_list();
+        let read = stepper.read.as_ref().unwrap();
+        let order: Vec<&str> = (read.order(Some("k")).iter())
+            .map(|&i| read.mark(i).id.as_str())
+            .collect();
+        assert_eq!(order, ["a", "f", "b", "d", "c", "e"]);
+        for (id, place) in [
+            ("a", Some(0)),
+            ("f", Some(1)),
+            ("b", Some(2)),
+            ("d", Some(3)),
+            ("c", Some(4)),
+            ("e", Some(5)),
+            ("z", None),
+        ] {
+            stepper.at = Some(id.to_owned());
+            stepper.settle();
+            assert_eq!(stepper.place, place, "{id}");
+        }
+    }
+
+    /// From no place, › goes to the first in step order that starts in the window or after it,
+    /// and ‹ to the last that starts before the window's end: from 45, the point at 50; to 45,
+    /// the second of the spans alike from 30.
+    #[test]
+    fn a_step_from_no_place_goes_by_the_starts_in_step_order() {
+        let mut stepper = on_a_list();
+        let go = stepper.step(&(45..60), Step::Next);
+        let e = Go::Annotation {
+            id: "e".to_owned(),
+            span: 50..50,
+        };
+        assert_eq!((go, stepper.place), (Some(e), Some(5)));
+        let mut stepper = on_a_list();
+        let go = stepper.step(&(0..45), Step::Previous);
+        let c = Go::Annotation {
+            id: "c".to_owned(),
+            span: 30..35,
+        };
+        assert_eq!((go, stepper.place), (Some(c), Some(4)));
     }
 }
