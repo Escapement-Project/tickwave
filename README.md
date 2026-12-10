@@ -187,14 +187,14 @@ room for every note in the window, the names column beside it says how many it l
 it, and the note is drawn in full ink with its bounds ruled across the rows.
 
 The stepper after View steps through the annotations of one kind. Choose the kind in its dropdown,
-and ‹ and › go to the one before and the one after. The count between them says where you are,
+and ‹ and › show the one before and the one after. The count between them says where you are,
 such as 3 of 16. Click a note in the lane, or pick one in the Annotations panel, and the stepper
 moves to it and its kind. Decoded aliases join the steps at their places. Select a decoded item that
 an annotation of the stepper's kind names, and the stepper moves to that annotation. Otherwise it
 takes the item's kind, and ‹ and › step through the decoded items of that kind.
 
-Open Annotations to search by label or ID, or to list one kind. Select a row to jump to it. Beside
-the list, the panel shows the selected annotation's text, and its measure with the reading, such
+Open Annotations to search by label or ID, or to list one kind. Select a row to show it. Beside
+the list, the panel gives the selected annotation's text, and its measure with the reading, such
 as the rate of a clock over the annotation's span. Enter an exact annotation ID or decoded citation
 and choose Go to open it. Anything reading the annotations leaves out, such as an annotation past
 the end of the recording, one on a channel this version can't read, or a table from a newer version
