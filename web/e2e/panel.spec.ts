@@ -377,19 +377,27 @@ for (const [width, under] of [
   [390, false],
 ] as const) {
   test(`on the Open page at ${width}, the toolbar ${under ? "sticks under the header" : "stays in its place, as the header scrolls away"}`, async ({ page }) => {
+    // The Open page brings the drawn view into sight, and the Panel button the panel, smoothly unless
+    // motion is reduced: a scroll still running would move the page under the test's own.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 700 });
     await page.goto(`/dist/site/open.html?src=fixtures/identify-swd.tickwave`);
     const view = page.locator("tickwave-view");
     await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
     await settled(view);
+    // The header goes away, and the toolbar stops sticking under it, on the page's scroll event,
+    // which comes with the next frame: each reading waits for it.
+    const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await view.locator(".toolbar button.panel-open").click();
     await page.addStyleTag({ content: "body { padding-bottom: 1500px; }" });
+    await frames();
     // Scrolled 20 px past where the toolbar would stick under the header, or at 390 past the toolbar
     // itself: the plot, a short one, still under it. The project's base sheet keeps the toolbar in
     // its place where the header scrolls away, since the header comes back over the window's top.
     const header = await page.locator("header").evaluate((h) => h.getBoundingClientRect().height);
     const bar = await rectOf(view, ".toolbar");
     await page.evaluate((y) => window.scrollBy(0, y), bar.top - (under ? header : 0) + 20);
+    await frames();
     const top = (await rectOf(view, ".toolbar")).top;
     expect(top).toBeCloseTo(under ? await page.locator("header").evaluate((h) => h.getBoundingClientRect().bottom) : -20, 0);
     expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan((await rectOf(view, ".toolbar")).bottom);
