@@ -16,7 +16,7 @@ use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{Palette, Viewer};
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Included, MeasureKind, Pending as Decoded, Time,
+    self, Analysis, Annotation, Checked, Included, MeasureKind, Pending as Decoded, Time,
 };
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::Header;
@@ -984,11 +984,6 @@ impl Document {
         self.notice = None;
         let decoders = matches!(after, After::Decoders);
         match Pending::spawn(ctx, "apply annotations", move || {
-            // The decoders' change says why not in the web's words, the problems on one line.
-            let refused = |why: Vec<String>| match decoders {
-                true => why.join("; "),
-                false => Error::Annotations(why.join("\n")).to_string(),
-            };
             let edited = edit::edit(&hand, &op).map_err(message)?;
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {
@@ -997,7 +992,7 @@ impl Document {
             let hand = edited;
             baseline.check_size(&hand)?;
             let included = baseline.included();
-            let checked = annotations::resolve(&hand, &included, &header, None).map_err(refused)?;
+            let checked = check(&hand, &included, &header, decoders)?;
             let entries = edit::fields(&hand).map_err(message)?;
             let list = List::build(&entries, checked.annotations, &checked.pending, &header);
             let aliases = preview(&viewer, Some((hand.as_str(), included.as_slice())))?;
@@ -1046,15 +1041,14 @@ impl Document {
         let baseline = Arc::clone(&self.baseline);
         let capture = self.capture.clone();
         let viewer = Arc::clone(&self.viewer);
+        let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
         let external = self.external;
         self.problem = None;
         self.notice = None;
         match Pending::spawn(ctx, "write annotations", move || {
             baseline.check_size(&hand)?;
-            viewer
-                .recording(|r| r.check_sidecar(&hand, &baseline.included()))
-                .map_err(message)?;
+            check(&hand, &baseline.included(), &header, false)?;
             match output {
                 Output::Save => {
                     let mut source = std::fs::File::open(&capture).map_err(message)?;
@@ -1946,6 +1940,21 @@ fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// `hand` with its includes resolved against the capture's header, as a change and a write check
+/// it. Its problems come back a line each, in the words the viewer refuses a sidecar with; the
+/// decoders' change gives the web's, on one line.
+fn check(
+    hand: &str,
+    included: &[Included<'_>],
+    header: &Header,
+    decoders: bool,
+) -> Result<Checked, String> {
+    annotations::resolve(hand, included, header, None).map_err(|why| match decoders {
+        true => why.join("; "),
+        false => Error::Annotations(why.join("\n")).to_string(),
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -2190,6 +2199,71 @@ values = {{ evidence = "17" }}
         assert!(saved.contains("\"second\""), "{saved}");
     }
 
+    /// A sidecar opened with problems is refused at a change and at Save, its problems a line
+    /// each in the viewer's words, the decoders' change's on one line in the web's. The text and
+    /// the file are left as they were.
+    #[test]
+    fn a_sidecar_with_problems_is_refused_at_a_change_and_at_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        let path = Sidecar::adjacent(&capture);
+        let hand = format!(
+            r#"format = "tickwave-annotations/1"
+recording_id = "{id}"
+
+[[annotation]]
+id = "nowhere"
+start = 376800000
+channels = ["NOPE"]
+
+[[annotation]]
+id = "backwards"
+start = 376800000
+end = 376700000
+"#
+        );
+        fs::write(&path, &hand).unwrap();
+        let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
+        let mut document = Document::open(capture, viewer, sidecar, Vec::new(), None).unwrap();
+        let words = "annotation 1: no channel \"NOPE\"\nannotation 2: ends before it starts";
+        let fields = Fields {
+            id: Some("fine".into()),
+            start: Some(Time::Ticks(377_100_000)),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 2, fields });
+        settle(&mut document);
+        let refused = format!("the annotations: {words}");
+        assert_eq!(document.problem(), Some(refused.as_str()), "the edit");
+        let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+                   inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+        document.take_recipe(&ctx, Ok(swd.into()));
+        settle(&mut document);
+        let one_line = words.replace('\n', "; ");
+        assert_eq!(
+            document.unwritten(),
+            Some(format!("The decoders' change can't go into the sidecar: {one_line}").as_str()),
+            "the decoders'"
+        );
+        assert_eq!(document.hand, hand, "the text as it was");
+        document.write(&ctx, path.clone(), Output::Save);
+        settle(&mut document);
+        assert_eq!(document.problem(), Some(refused.as_str()), "the save");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            hand,
+            "the file as it was"
+        );
+    }
+
     /// Discarding puts the baseline back in the document and in the viewer.
     #[test]
     fn discarding_puts_the_baseline_back_in_the_viewer() {
@@ -2234,11 +2308,17 @@ values = {{ evidence = "17" }}
     }
 
     pub(crate) fn finish(document: &mut Document) -> Option<Landed> {
+        let landed = settle(document);
+        assert!(document.problem.is_none(), "{:?}", document.problem);
+        landed
+    }
+
+    /// What lands of the change under way, a refused one too.
+    fn settle(document: &mut Document) -> Option<Landed> {
         let ctx = egui::Context::default();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let landed = document.poll(&ctx);
-            assert!(document.problem.is_none(), "{:?}", document.problem);
             if document.pending.is_none() {
                 return landed;
             }
