@@ -345,10 +345,16 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    /// The catalog once it is read; none while it loads or where the read failed.
+    fn catalog(&self) -> Option<&Catalog> {
+        match &self.list {
+            List::Ready(catalog) => Some(catalog),
+            _ => None,
+        }
+    }
+
     pub fn selected_id(&self) -> Option<String> {
-        let List::Ready(catalog) = &self.list else {
-            return None;
-        };
+        let catalog = self.catalog()?;
         Some(catalog.entries.get(self.selected?)?.id.clone())
     }
     pub fn load(&mut self, ctx: &egui::Context, viewer: Arc<Viewer>) {
@@ -421,9 +427,7 @@ impl Navigation {
     /// order, and each alias a decode resolves with its place, as the decode gives it, a pending
     /// one as a point at its anchor. None until the catalog is read.
     pub fn marks(&self) -> Option<Marks> {
-        let List::Ready(catalog) = &self.list else {
-            return None;
-        };
+        let catalog = self.catalog()?;
         let aliases = (catalog.aliases.values())
             .filter_map(|&i| catalog.entries[i].decoded())
             .map(|a| (a.place, Mark::from(&a.annotation)))
@@ -437,24 +441,19 @@ impl Navigation {
     /// The catalog read holds an annotation, on any channel, its aliases of decoded items among
     /// them: what `Notes::Annotated` counts. False until it is read.
     pub fn annotated(&self) -> bool {
-        matches!(&self.list, List::Ready(catalog) if !catalog.entries.is_empty())
+        self.catalog()
+            .is_some_and(|catalog| !catalog.entries.is_empty())
     }
 
     /// The annotations reading the markers left out, each with why; none until the catalog is
     /// read.
     pub fn left_out(&self) -> &[String] {
-        match &self.list {
-            List::Ready(catalog) => &catalog.left_out,
-            _ => &[],
-        }
+        self.catalog().map_or(&[], |catalog| &catalog.left_out)
     }
 
     /// The annotation picked in the panel, shown by the stepper or clicked in the lane.
     pub fn selected(&self) -> Option<Selected<'_>> {
-        let List::Ready(catalog) = &self.list else {
-            return None;
-        };
-        let entry = catalog.entries.get(self.selected?)?;
+        let entry = self.catalog()?.entries.get(self.selected?)?;
         Some(Selected {
             id: &entry.id,
             title: entry.title(),
@@ -467,9 +466,7 @@ impl Navigation {
     /// how it looks and where.
     #[cfg(test)]
     pub fn alias(&self, id: &str) -> Option<(&str, Option<(Look, i64)>)> {
-        let List::Ready(catalog) = &self.list else {
-            return None;
-        };
+        let catalog = self.catalog()?;
         let entry = &catalog.entries[*catalog.aliases.get(id)?];
         let EntryTarget::Alias { citation, decoded } = &entry.target else {
             return None;
@@ -482,10 +479,10 @@ impl Navigation {
 
     /// Selects the annotation `id` in the panel's list, and brings its row into view.
     pub fn select_id(&mut self, id: &str) {
-        let List::Ready(catalog) = &self.list else {
-            return;
-        };
-        if let Some(index) = catalog.entries.iter().position(|e| e.id == id) {
+        let found = self
+            .catalog()
+            .and_then(|c| c.entries.iter().position(|e| e.id == id));
+        if let Some(index) = found {
             self.select(index);
             self.scroll_to = Some(index);
         }
