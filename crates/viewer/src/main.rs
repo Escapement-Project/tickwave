@@ -12,6 +12,8 @@ mod settings;
 mod sidecar;
 mod stepper;
 mod steps;
+#[cfg(test)]
+mod testing;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -631,6 +633,7 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::labelled;
 
     /// A capture read with a sidecar Open annotations chose over the shown one takes its place
     /// where the sidecar opened, and not where it has problems; a capture opened afresh always
@@ -728,22 +731,6 @@ mod tests {
         })
     }
 
-    /// The labelled nodes `output` gave, and where.
-    fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
-        let update = output.platform_output.accesskit_update.as_ref().unwrap();
-        (update.nodes.iter())
-            .filter_map(|(_, n)| {
-                let b = n.bounds()?;
-                let label = n.label().or(n.value())?.to_owned();
-                let rect = egui::Rect::from_min_max(
-                    egui::pos2(b.x0 as f32, b.y0 as f32),
-                    egui::pos2(b.x1 as f32, b.y1 as f32),
-                );
-                Some((label, rect))
-            })
-            .collect()
-    }
-
     fn quiet(app: &mut App, ctx: &Context) -> Vec<(String, egui::Rect)> {
         let out = frame(app, ctx, vec![], false, None);
         let nodes = labelled(&out);
@@ -753,17 +740,7 @@ mod tests {
 
     /// Clicks `at`, a frame for each of the click's events.
     fn click(app: &mut App, ctx: &Context, at: egui::Pos2) {
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        for events in [
-            vec![egui::Event::PointerMoved(at)],
-            vec![button(true)],
-            vec![button(false)],
-        ] {
+        for events in crate::testing::click(at) {
             frame(app, ctx, events, false, None).drop_without_applying_deltas();
         }
     }
@@ -868,22 +845,12 @@ mod tests {
             .unwrap()
             .1
             .center();
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(
-            &mut app,
-            &ctx,
-            vec![egui::Event::PointerMoved(at)],
-            false,
-            None,
-        )
-        .drop_without_applying_deltas();
-        frame(&mut app, &ctx, vec![button(true)], false, None).drop_without_applying_deltas();
-        let out = frame(&mut app, &ctx, vec![button(false)], false, None);
+        let mut events = crate::testing::click(at);
+        let release = events.pop().unwrap();
+        for events in events {
+            frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+        }
+        let out = frame(&mut app, &ctx, release, false, None);
         assert!(commands(out).contains(&egui::ViewportCommand::Close));
         let out = frame(&mut app, &ctx, vec![], true, None);
         assert!(!commands(out).contains(&egui::ViewportCommand::CancelClose));

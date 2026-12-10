@@ -1352,6 +1352,7 @@ fn record_job(said: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::Layou
 mod tests {
     use super::*;
     use crate::lines::WAITING;
+    use crate::testing::{self, Node, click, labelled, nodes_of};
     use escapement_tickwave_egui::Look;
     use escapement_tickwave_egui::Progress;
     use escapement_tickwave_egui::view::readouts::format_value;
@@ -1647,27 +1648,6 @@ channels = ["P", "DIO0", "I", "under_range"]
         let labelled = labelled(&output);
         output.drop_without_applying_deltas();
         labelled
-    }
-
-    /// The AccessKit nodes `output` gave with labels, or a label's text, and their bounds.
-    fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
-        let nodes = output.platform_output.accesskit_update.as_ref();
-        nodes.map_or(vec![], |update| {
-            (update.nodes.iter())
-                .filter_map(|(_, node)| {
-                    let text = (node.role() == egui::accesskit::Role::Label)
-                        .then(|| node.value())
-                        .flatten();
-                    let label = node.label().or(text)?;
-                    let b = node.bounds()?;
-                    let rect = egui::Rect::from_min_max(
-                        egui::pos2(b.x0 as f32, b.y0 as f32),
-                        egui::pos2(b.x1 as f32, b.y1 as f32),
-                    );
-                    Some((label.to_owned(), rect))
-                })
-                .collect()
-        })
     }
 
     /// The View menu's items do what their keys do on the plot: Zoom in zooms the window by 1.6
@@ -2019,11 +1999,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                 if n.role() == egui::accesskit::Role::ComboBox
                     && let (Some(label), Some(value), Some(b)) = (n.label(), n.value(), n.bounds())
                 {
-                    let rect = egui::Rect::from_min_max(
-                        egui::pos2(b.x0 as f32, b.y0 as f32),
-                        egui::pos2(b.x1 as f32, b.y1 as f32),
-                    );
-                    nodes.push((format!("{label}: {value}"), rect));
+                    nodes.push((format!("{label}: {value}"), testing::rect(b)));
                 }
             }
             let focused = (update.nodes.iter())
@@ -2698,34 +2674,6 @@ start = 999999999999
             whole(&mut capture, &ctx, size, vec![]);
             std::thread::sleep(Duration::from_millis(1));
         }
-    }
-
-    /// A node's role, words, whether it is off, and where.
-    struct Node {
-        role: egui::accesskit::Role,
-        label: String,
-        value: String,
-        off: bool,
-        rect: egui::Rect,
-    }
-
-    fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
-        let update = output.platform_output.accesskit_update.as_ref().unwrap();
-        (update.nodes.iter())
-            .filter_map(|(_, n)| {
-                let b = n.bounds()?;
-                Some(Node {
-                    role: n.role(),
-                    label: n.label().unwrap_or_default().replace('\u{a0}', " "),
-                    value: n.value().unwrap_or_default().replace('\u{a0}', " "),
-                    off: n.is_disabled(),
-                    rect: egui::Rect::from_min_max(
-                        egui::pos2(b.x0 as f32, b.y0 as f32),
-                        egui::pos2(b.x1 as f32, b.y1 as f32),
-                    ),
-                })
-            })
-            .collect()
     }
 
     /// A frame's nodes and the text it drew, each with where, the frame's output dropped first:
@@ -5448,20 +5396,6 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         }
-    }
-
-    fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        vec![
-            vec![egui::Event::PointerMoved(at)],
-            vec![button(true)],
-            vec![button(false)],
-        ]
     }
 
     fn pressed(key: egui::Key) -> egui::Event {
