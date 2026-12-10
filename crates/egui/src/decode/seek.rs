@@ -160,8 +160,14 @@ impl Planner {
     }
 }
 
+/// testdata/view/README.md's matching, as the data layer's table runner has it.
+#[cfg(test)]
+#[path = "../../../view/tests/common/table.rs"]
+mod table;
+
 #[cfg(test)]
 mod tests {
+    use super::table::check;
     use super::{Ask, Counted, Planner};
     use crate::decode::Step;
     use serde_json::{Value, json};
@@ -234,46 +240,6 @@ mod tests {
         }
     }
 
-    /// `actual` holds what `expect` states, as testdata/view/README.md matches a result: numbers
-    /// equal to the bit, an object expected of an array naming the indices checked, one expected
-    /// of an object the keys.
-    fn check(actual: &Value, expect: &Value, at: &str, out: &mut Vec<String>) {
-        match (actual, expect) {
-            (Value::Number(a), Value::Number(e)) => {
-                let (a, e) = (a.as_f64().unwrap(), e.as_f64().unwrap());
-                if a.to_bits() != e.to_bits() {
-                    out.push(format!("{at}: {a:?}, expected {e:?}"));
-                }
-            }
-            (Value::Array(a), Value::Array(e)) if a.len() != e.len() => {
-                out.push(format!("{at}: {actual}, expected {expect}"));
-            }
-            (Value::Array(a), Value::Array(e)) => {
-                for (i, (a, e)) in a.iter().zip(e).enumerate() {
-                    check(a, e, &format!("{at}[{i}]"), out);
-                }
-            }
-            (Value::Array(a), Value::Object(e)) => {
-                for (k, e) in e {
-                    match k.parse::<usize>().ok().and_then(|i| a.get(i)) {
-                        Some(a) => check(a, e, &format!("{at}[{k}]"), out),
-                        None => out.push(format!("{at}: no item {k}")),
-                    }
-                }
-            }
-            (Value::Object(a), Value::Object(e)) => {
-                for (k, e) in e {
-                    match a.get(k) {
-                        Some(a) => check(a, e, &format!("{at}.{k}"), out),
-                        None => out.push(format!("{at}: no {k} in {actual}")),
-                    }
-                }
-            }
-            (a, e) if a == e => {}
-            (a, e) => out.push(format!("{at}: {a}, expected {e}")),
-        }
-    }
-
     /// The planner looks where testdata/view/seek.json says, which the web's is held to too.
     #[test]
     fn the_planner_looks_as_the_shared_table_says() {
@@ -286,7 +252,13 @@ mod tests {
                 assert_eq!(row["fn"], "seek", "{name} [{i}]");
                 rows += 1;
                 let at = format!("{name} [{i}]");
-                check(&seek(&row["args"]), &row["expect"], &at, &mut failures);
+                check(
+                    &seek(&row["args"]),
+                    &row["expect"],
+                    None,
+                    &at,
+                    &mut failures,
+                );
             }
         }
         assert!(rows > 0, "no rows");
