@@ -106,14 +106,19 @@ pub fn layout(
             let mut label = None;
             let mut label_x = x;
             if !text.is_empty() {
+                let room = hi - x - 4.0;
                 if p.point || p.anchor.is_some() {
-                    let w = measure(text);
-                    if x + 4.0 + w <= hi {
-                        (label, label_x) = (Some(text.to_owned()), x + 4.0);
-                    } else if x - 4.0 - w >= lo {
-                        (label, label_x) = (Some(text.to_owned()), x - 4.0 - w);
-                    } else if let Some(cut) = elide(text, hi - x - 4.0, &mut measure) {
-                        (label, label_x) = (Some(cut), x + 4.0);
+                    // Where no width fits either side, and no cut fits the right, nothing is
+                    // measured.
+                    if room >= 0.0 || x + 4.0 <= hi || x - 4.0 >= lo {
+                        let w = measure(text);
+                        if x + 4.0 + w <= hi {
+                            (label, label_x) = (Some(text.to_owned()), x + 4.0);
+                        } else if x - 4.0 - w >= lo {
+                            (label, label_x) = (Some(text.to_owned()), x - 4.0 - w);
+                        } else if let Some(cut) = elide(text, room, &mut measure) {
+                            (label, label_x) = (Some(cut), x + 4.0);
+                        }
                     }
                 } else if let Some(cut) = elide(text, hi - lo, &mut measure) {
                     let w = measure(&cut);
@@ -204,6 +209,10 @@ pub(crate) fn place(
 /// `text` whole where it fits `room`, else cut, its end trimmed, with an ellipsis, to the most
 /// characters that fit; None where fewer than six would.
 pub fn elide(text: &str, room: f64, mut measure: impl FnMut(&str) -> f64) -> Option<String> {
+    // No width fits under nothing: nothing need be measured to say so.
+    if room < 0.0 {
+        return None;
+    }
     if measure(text) <= room {
         return Some(text.to_owned());
     }

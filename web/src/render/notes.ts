@@ -84,17 +84,22 @@ export function layoutNotes(
       let labelX = px;
       if (p.n.label) {
         if (p.point || anchored) {
-          // A point's label sits to its right, or to its left where there is no room.
-          const w = measure(p.n.label);
-          if (px + 4 + w <= Math.min(hi, right)) [label, labelX] = [p.n.label, px + 4];
-          else if (px - 4 - w >= Math.max(lo, left)) [label, labelX] = [p.n.label, px - 4 - w];
-          else {
-            const cut = elide(p.n.label, Math.min(hi, right) - px - 4, measure);
-            if (cut) [label, labelX] = [cut, px + 4];
+          // A point's label sits to its right, or to its left where there is no room. Where no
+          // width fits either side, and no cut fits the right, nothing is measured.
+          const room = Math.min(hi, right) - px - 4;
+          if (room >= 0 || px + 4 <= Math.min(hi, right) || px - 4 >= Math.max(lo, left)) {
+            const w = measure(p.n.label);
+            if (px + 4 + w <= Math.min(hi, right)) [label, labelX] = [p.n.label, px + 4];
+            else if (px - 4 - w >= Math.max(lo, left)) [label, labelX] = [p.n.label, px - 4 - w];
+            else {
+              const cut = elide(p.n.label, room, measure);
+              if (cut) [label, labelX] = [cut, px + 4];
+            }
           }
         } else {
           const room = Math.min(hi, right) - Math.max(lo, left);
-          const cut = elide(p.n.label, room, measure);
+          // No cut fits a room under nothing: `elide` would measure it only to say so.
+          const cut = room >= 0 ? elide(p.n.label, room, measure) : null;
           if (cut) {
             const w = measure(cut);
             const centre = (p.x0 + p.x1) / 2;

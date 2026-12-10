@@ -58,7 +58,10 @@
          "note":"240 px holds the whole, 234 px, centred on 120: 3."},
         {"fn":"layout","args":{"notes":[{"start":0,"end":300,"text":"30 MHz asked: 17,201 transfers, 84 WAIT","at":100}],"left":0,"right":220,"lanes":1,"gap":8,"measure_per_char":6},
          "expect":[{"note":0,"lane":0,"x0":0,"x1":220,"label":"30 MHz asked: 17,2…","label_x":104,"left":98,"right":218}],
-         "note":"At an anchor, as an alias takes its label: 116 px from 104 to 220, 19 characters, 18 of it and the ellipsis; its bracket is held to the plot's 220."}
+         "note":"At an anchor, as an alias takes its label: 116 px from 104 to 220, 19 characters, 18 of it and the ellipsis; its bracket is held to the plot's 220."},
+        {"fn":"layout","args":{"notes":[{"start":0,"end":20,"text":"ack"}],"left":0,"right":20,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[{"note":0,"lane":0,"x0":0,"x1":20,"point":false,"label":"ack","label_x":1,"left":0,"right":20}],
+         "note":"A room of 20 px holds \"ack\", 18 px, whole: centred on 10, at 1."}
       ]
     },
     {
@@ -76,7 +79,10 @@
       "rows": [
         {"fn":"layout","args":{"notes":[{"start":480,"text":"end"}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
          "expect":[{"note":0,"lane":0,"x0":480,"x1":480,"point":true,"label":"end","label_x":458,"left":458,"right":482}],
-         "note":"\"end\" is 18 px: right of 480 + 4 it would end at 502, past the plot's 500; left of 480 − 4 it starts at 458."}
+         "note":"\"end\" is 18 px: right of 480 + 4 it would end at 502, past the plot's 500; left of 480 − 4 it starts at 458."},
+        {"fn":"layout","args":{"notes":[{"start":498,"text":"end"}],"left":0,"right":500,"lanes":1,"gap":8,"measure_per_char":6},
+         "expect":[{"note":0,"lane":0,"x0":498,"x1":498,"point":true,"label":"end","label_x":476,"left":476,"right":500}],
+         "note":"Right of 498 + 4 is past the plot's 500, so not even a cut fits there; left of 498 − 4, \"end\" starts at 476."}
       ]
     },
     {
