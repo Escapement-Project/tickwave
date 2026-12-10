@@ -2,6 +2,27 @@
 
 use eframe::egui;
 use egui::accesskit;
+use std::path::PathBuf;
+
+/// `name` in web/fixtures.
+pub fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
+}
+
+/// Whether web/fixtures holds `name`, saying the test skips where it doesn't. Some of its files
+/// `web/scripts/generate.ts` writes rather than commits; CI's web job writes them and runs the
+/// tests that read them.
+pub fn generated(name: &str) -> bool {
+    let path = fixture(name);
+    let there = path.exists();
+    if !there {
+        eprintln!(
+            "skipped: {} is missing; run `npm run generate` in web/ first",
+            path.display()
+        );
+    }
+    there
+}
 
 /// AccessKit's bounds as egui's rectangle.
 pub fn rect(b: accesskit::Rect) -> egui::Rect {

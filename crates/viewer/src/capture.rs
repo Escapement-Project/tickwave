@@ -1355,7 +1355,7 @@ fn record_job(said: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::Layou
 mod tests {
     use super::*;
     use crate::lines::WAITING;
-    use crate::testing::{self, Node, click, labelled, nodes_of};
+    use crate::testing::{self, Node, click, fixture, generated, labelled, nodes_of};
     use escapement_tickwave_egui::Look;
     use escapement_tickwave_egui::Progress;
     use escapement_tickwave_egui::view::readouts::format_value;
@@ -2272,10 +2272,6 @@ channels = ["I", "range", "under_range", "DIO0"]
         }
     }
 
-    fn fixture(name: &str) -> PathBuf {
-        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
-    }
-
     /// The stepper's count in `nodes`, between its ‹ and ›, without the room it holds.
     fn count(nodes: &[(String, egui::Rect)]) -> String {
         let (before, after) = (at(nodes, "\u{2039}"), at(nodes, "\u{203a}"));
@@ -2304,6 +2300,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// its note focused.
     #[test]
     fn the_stepper_starts_on_the_first_kind_and_steps_from_no_place() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let mut capture = Scene::open(
             fixture("identify-swd.tickwave"),
             None,
@@ -2327,6 +2326,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// attach note, the only one of its kind, "1 of 1".
     #[test]
     fn a_notes_click_sets_the_steppers_kind_and_place() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let mut capture = Scene::open(
             fixture("identify-swd.tickwave"),
             None,
@@ -2361,6 +2363,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// Go.
     #[test]
     fn a_pick_in_the_panel_focuses_its_note() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let size = egui::vec2(1600.0, 900.0);
         let mut capture = Scene::open(fixture("identify-swd.tickwave"), None, size);
         capture.catalogued();
@@ -2391,6 +2396,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// it can't take is said, and stays said once the annotation shows, framed as without one.
     #[test]
     fn at_focuses_its_note_and_opens_in_a_given_window() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let open = || Capture::open(&context(false), fixture("identify-swd.tickwave"), None);
         let attach = 376_719_436..377_140_560;
         let mut capture = open().unwrap();
@@ -2413,6 +2421,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// A step by › clears the line saying what the navigation couldn't do before.
     #[test]
     fn a_step_clears_a_stale_problem_line() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let mut capture = Scene::open(
             fixture("identify-swd.tickwave"),
             None,
@@ -2432,6 +2443,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// annotation, first-wait.
     #[test]
     fn a_window_with_no_target_holds_for_no_step() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let mut capture = Scene::open(
             fixture("identify-swd.tickwave"),
             None,
@@ -2452,6 +2466,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// focuses no note: there is none.
     #[test]
     fn a_citation_no_annotation_names_focuses_no_note() {
+        if !generated("decoding.bundle.tickwave") {
+            return;
+        }
         let open = Capture::open(&context(false), fixture("decoding.bundle.tickwave"), None);
         let mut capture = open.unwrap();
         jump(&mut capture, "wire/transfer/377095057", None);
@@ -2482,6 +2499,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// stays where it was, and the first in view stays first.
     #[test]
     fn a_pick_in_the_panel_keeps_its_list_where_it_is() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let size = egui::vec2(1600.0, 900.0);
         let mut capture = Scene::desktop(fixture("identify-swd.tickwave"), None, size);
         capture.catalogued();
@@ -2559,6 +2579,9 @@ channels = ["I", "range", "under_range", "DIO0"]
     /// "1 of 1".
     #[test]
     fn the_stepper_holds_its_places() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let mut capture = Scene::desktop(
             fixture("identify-swd.tickwave"),
             None,
@@ -2667,6 +2690,9 @@ label = "Long"
     /// › twice by its key, then ‹ to the first, where ‹ goes off.
     #[test]
     fn a_step_button_turned_off_hands_its_focus_to_the_dropdown() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let mut capture = Scene::desktop(
             fixture("identify-swd.tickwave"),
             None,
@@ -2730,6 +2756,9 @@ label = "Long"
             ),
         ];
         for (name, line, listed) in cases {
+            if !generated(name) {
+                continue;
+            }
             let mut capture = Scene::open(fixture(name), None, egui::vec2(1600.0, 900.0));
             assert_eq!(capture.left_out_line(), None, "{name} before the catalog");
             capture.catalogued();
@@ -2875,6 +2904,9 @@ start = 999999999999
     /// binds a sidecar's aliases only as it starts.
     #[test]
     fn an_alias_added_binds_the_decode_again() {
+        if !generated("decoding.bundle.tickwave") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("decoding.bundle.tickwave");
         fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
@@ -2917,6 +2949,9 @@ start = 999999999999
     /// catalog read again takes what it said from the one before.
     #[test]
     fn a_resolved_alias_stays_resolved_through_a_reload() {
+        if !generated("decoding.bundle.tickwave") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("decoding.bundle.tickwave");
         fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
@@ -2945,6 +2980,9 @@ start = 999999999999
     /// bound again says where the new one is.
     #[test]
     fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
+        if !generated("decoding.bundle.tickwave") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("decoding.bundle.tickwave");
         fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
@@ -3029,6 +3067,9 @@ start = 999999999999
     /// drawn says the same.
     #[test]
     fn the_editors_list_holds_every_annotation_in_sidecar_order() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3100,6 +3141,9 @@ start = 999999999999
     /// row has neither.
     #[test]
     fn the_arrows_move_a_hand_written_annotation() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3178,6 +3222,9 @@ start = 999999999999
     /// them, then takes the other. With the form as it opened, nothing is asked.
     #[test]
     fn picking_another_annotation_asks_first_where_the_form_has_changes() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3219,6 +3266,9 @@ start = 999999999999
     /// its times in the list's words; the form keeps its height from a span's annotation to an alias.
     #[test]
     fn an_aliass_span_and_channels_are_off_and_the_form_keeps_its_height() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3322,6 +3372,9 @@ start = 999999999999
     /// channels" for several, as the web's; it filters as the reader types.
     #[test]
     fn the_channels_picker_says_every_channel_the_name_or_how_many() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3350,6 +3403,9 @@ start = 999999999999
     /// browser's lists rank theirs: a click takes one, and so does Enter on the one lit.
     #[test]
     fn the_kind_field_offers_the_sidecars_kinds_that_match() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3395,6 +3451,9 @@ start = 999999999999
     /// A row clicked in the list shows its annotation in the plot as a note's click does.
     #[test]
     fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.state.window = Window::At(377_150_000..377_260_000);
@@ -3426,6 +3485,9 @@ start = 999999999999
     /// changed in place, isn't started again by its own tables coming back.
     #[test]
     fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording.clone(), None, egui::vec2(1400.0, 900.0));
         assert!(capture.decode.is_none());
@@ -3478,6 +3540,9 @@ start = 999999999999
     /// hands it on.
     #[test]
     fn decoders_that_cant_be_written_say_why() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         assert!(matches!(capture.editing, Editing::Idle));
@@ -3505,6 +3570,9 @@ start = 999999999999
     /// sidecar's (none here), nothing is unsaved, and nothing is written back.
     #[test]
     fn discarding_a_decoder_change_puts_the_decoders_back() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
         capture.add_swd();
@@ -3529,6 +3597,9 @@ start = 999999999999
     /// after: the annotation added and the decoder's table both land.
     #[test]
     fn a_decoder_change_during_another_goes_in_after_it() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
         capture.edit();
@@ -3617,6 +3688,9 @@ start = 999999999999
     /// started: a change that doesn't start the decode again is in what it opens next.
     #[test]
     fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
+        if !generated("decoding.bundle.tickwave") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("decoding.bundle.tickwave");
         fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
@@ -3640,6 +3714,9 @@ start = 999999999999
     /// without scrolling its list back to it: the list stays turned away from the selected row.
     #[test]
     fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let size = egui::vec2(1600.0, 900.0);
         let mut capture = Scene::desktop(recording, None, size);
@@ -3698,6 +3775,9 @@ start = 999999999999
     /// panel has no Edit annotations… of its own.
     #[test]
     fn edit_opens_and_closes_the_editor_beside_the_plot() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.navigation.open = true;
@@ -3726,6 +3806,9 @@ start = 999999999999
     /// the file stays as it was. Discarding takes it out again.
     #[test]
     fn an_applied_change_shows_in_the_lane_without_a_save() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (dir, recording) = identify_copy(true);
         let sidecar = dir.path().join("identify-swd.annotations.toml");
         let before = fs::read_to_string(&sidecar).unwrap();
@@ -3753,6 +3836,9 @@ start = 999999999999
     /// thread panics in the hold.
     #[test]
     fn annotate_runs_off_the_frame() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3776,6 +3862,9 @@ start = 999999999999
     /// the viewer stay as they are.
     #[test]
     fn save_keeps_the_view_and_reopens_nothing() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (dir, recording) = identify_copy(true);
         let sidecar = dir.path().join("identify-swd.annotations.toml");
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
@@ -3813,6 +3902,9 @@ start = 999999999999
     /// words and no form.
     #[test]
     fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -3995,6 +4087,9 @@ start = 999999999999
     /// line saying what went wrong come into the panel, and the head and the state line stay put.
     #[test]
     fn the_editors_body_scrolls_under_its_head() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let size = egui::vec2(1600.0, 600.0);
         let mut capture = Scene::desktop(recording, None, size);
@@ -4046,6 +4141,9 @@ start = 999999999999
     /// swaps in, the selection kept by id.
     #[test]
     fn the_annotations_panel_keeps_its_catalog_while_it_is_read_again() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.state.window = Window::At(376_990_000..377_110_000);
@@ -4134,6 +4232,9 @@ start = 999999999999
     /// not saved".
     #[test]
     fn the_editors_controls_hold_their_place_as_the_state_line_fills() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -4153,6 +4254,9 @@ start = 999999999999
     /// so the plot beside it doesn't move.
     #[test]
     fn the_plot_holds_its_place_as_the_form_changes() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let (_dir, recording) = identify_copy(true);
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.edit();
@@ -4172,6 +4276,9 @@ start = 999999999999
     /// box away. A sidecar that opens takes the capture's place.
     #[test]
     fn a_sidecar_with_problems_opened_over_a_capture_is_listed_and_not_opened() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let sidecar = dir.path().join("problems.annotations.toml");
         fs::write(
@@ -4246,6 +4353,9 @@ start = 999999999999
     /// site.spec.ts): dpidr-read's rate and line-reset's duration, on identify-swd.
     #[test]
     fn the_panel_shows_the_picked_annotations_text_and_measure() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let size = egui::vec2(1600.0, 900.0);
         let mut capture = Scene::open(fixture("identify-swd.tickwave"), None, size);
         capture.catalogued();
@@ -4379,6 +4489,9 @@ measure = {{ channel = "SWDIO", what = "rate" }}
     /// first-read alias names, the alias's kind chosen in the dropdown.
     #[test]
     fn a_named_item_moves_the_steppers_place() {
+        if !generated("decoding.bundle.tickwave") {
+            return;
+        }
         let mut capture = Scene::open(
             fixture("decoding.bundle.tickwave"),
             None,
@@ -4437,6 +4550,9 @@ measure = {{ channel = "SWDIO", what = "rate" }}
     /// transfer.
     #[test]
     fn a_decoded_items_kind_steps_through_the_decode() {
+        if !generated("decoding.bundle.tickwave") {
+            return;
+        }
         let mut capture = Scene::open(
             fixture("decoding.bundle.tickwave"),
             None,

@@ -633,13 +633,16 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::labelled;
+    use crate::testing::{generated, labelled};
 
     /// A capture read with a sidecar Open annotations chose over the shown one takes its place
     /// where the sidecar opened, and not where it has problems; a capture opened afresh always
     /// does.
     #[test]
     fn a_sidecar_with_problems_opened_over_a_capture_leaves_it_shown() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
         let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
         let recording = fixtures.join("identify-swd.tickwave");
         let dir = tempfile::tempdir().unwrap();
