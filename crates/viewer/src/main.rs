@@ -2556,14 +2556,14 @@ mod tests {
     }
 
     /// The counts for each fixture opened by its address through the app, as a table in
-    /// `TICKWAVE_COUNTS_APP` where it is set: requests and bytes from Open to the first frame
-    /// drawn with its data.
+    /// `TICKWAVE_COUNTS` where it is set: requests and bytes from Open to the first frame drawn
+    /// with its data, then to zoom to its middle tenth, then to pan one window right.
     #[test]
-    fn counts_by_address_through_the_app() {
-        let Some(out) = std::env::var_os("TICKWAVE_COUNTS_APP") else {
+    fn counts_by_address() {
+        let Some(out) = std::env::var_os("TICKWAVE_COUNTS") else {
             return;
         };
-        let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"));
+        let root = crate::testing::fixtures().join("..");
         let mut files: Vec<(String, Vec<u8>)> = ["fixtures", "fixtures-local"]
             .iter()
             .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
@@ -2583,7 +2583,8 @@ mod tests {
             crate::http::tests::written_once().to_vec(),
         ));
         let mut table = String::from(
-            "| recording | size | Open to the first frame with its data |\n| --- | ---: | ---: |\n",
+            "| recording | size | open and first frame | zoom to the middle tenth | pan one window |\n\
+             | --- | ---: | ---: | ---: | ---: |\n",
         );
         for (name, file) in files {
             let size = file.len();
@@ -2593,33 +2594,58 @@ mod tests {
             let ctx = desktop_context();
             let mut app = app(None);
             app.open_address(&ctx, server.url("/r.tickwave"), None, OpenAt::default());
-            let t = std::time::Instant::now();
-            let mut last = (server.counts(), std::time::Instant::now());
-            let cell = loop {
-                quiet(&mut app, &ctx);
-                let input = egui::RawInput::default();
-                ctx.run_ui(input, |ui| {
-                    eframe::App::logic(&mut app, ui.ctx(), &mut eframe::Frame::_new_kittest())
-                })
-                .drop_without_applying_deltas();
-                if server.counts() != last.0 {
-                    last = (server.counts(), std::time::Instant::now());
+            // Frames until the app's data has come and the server has taken no request for 300 ms.
+            let settled = |app: &mut App| {
+                let t = std::time::Instant::now();
+                let mut last = (server.counts(), std::time::Instant::now());
+                loop {
+                    quiet(app, &ctx);
+                    let input = egui::RawInput::default();
+                    ctx.run_ui(input, |ui| {
+                        eframe::App::logic(app, ui.ctx(), &mut eframe::Frame::_new_kittest())
+                    })
+                    .drop_without_applying_deltas();
+                    if server.counts() != last.0 {
+                        last = (server.counts(), std::time::Instant::now());
+                    }
+                    let busy = app.capture.as_ref().is_some_and(|c| c.viewer_busy());
+                    let quiet_for = last.1.elapsed() > std::time::Duration::from_millis(300);
+                    if app.opening.is_none() && !busy && quiet_for {
+                        return last.0;
+                    }
+                    assert!(t.elapsed() < std::time::Duration::from_secs(30), "{name}");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
                 }
-                let settled = app.opening.is_none()
-                    && app.capture.as_ref().is_none_or(|c| !c.viewer_busy())
-                    && last.1.elapsed() > std::time::Duration::from_millis(300);
-                if settled {
-                    let (r, b) = last.0;
-                    break match &app.error {
-                        Some(e) => e.clone(),
-                        None => format!("{r} / {:.1} KiB", b as f64 / 1024.0),
-                    };
-                }
-                assert!(t.elapsed() < std::time::Duration::from_secs(30), "{name}");
-                std::thread::sleep(std::time::Duration::from_millis(5));
             };
+            let cell = |(r, b): (usize, u64)| format!("{r} / {:.1} KiB", b as f64 / 1024.0);
+            let first = settled(&mut app);
+            let Some(extent) = app.capture.as_ref().map(|c| c.extent().unwrap_or(0..1)) else {
+                let words = app.error.clone().unwrap_or_default();
+                table.push_str(&format!(
+                    "| {name} | {:.1} KiB | {words} | | |\n",
+                    size as f64 / 1024.0
+                ));
+                continue;
+            };
+            let window = |app: &mut App, window| {
+                if let Some(capture) = app.capture.as_mut() {
+                    capture.set_window(window);
+                }
+                settled(app)
+            };
+            let tenth = (extent.end - extent.start) / 10;
+            let mid = extent.start + 4 * tenth + tenth / 2;
+            let zoomed = window(&mut app, mid..mid + tenth);
+            let panned = window(&mut app, mid + tenth..mid + 2 * tenth);
+            let delta = |a: (usize, u64), b: (usize, u64)| (b.0 - a.0, b.1 - a.1);
+            let row = format!(
+                "{} | {} | {}",
+                cell(first),
+                cell(delta(first, zoomed)),
+                cell(delta(zoomed, panned))
+            );
             table.push_str(&format!(
-                "| {name} | {:.1} KiB | {cell} |\n",
+                "| {name} | {:.1} KiB | {row} |\n",
                 size as f64 / 1024.0
             ));
         }

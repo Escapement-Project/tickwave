@@ -665,6 +665,18 @@ impl Capture {
         self.source.path()
     }
 
+    /// The recording's extent, for the tests that move the window over it.
+    #[cfg(test)]
+    pub fn extent(&self) -> Option<Range<i64>> {
+        self.viewer.recording(|r| r.extent())
+    }
+
+    /// Shows `window`, as a pan or a zoom does.
+    #[cfg(test)]
+    pub fn set_window(&mut self, window: Range<i64>) {
+        self.state.window = Window::At(window);
+    }
+
     /// Whether the plot's data is on its way.
     #[cfg(test)]
     pub fn viewer_busy(&self) -> bool {
@@ -5525,76 +5537,6 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
             .filter(|a| a.range.as_deref() == Some("bytes=-32768"))
             .count();
         assert_eq!(ends, 1);
-    }
-
-    /// The counts for each fixture by its address, as a table in `TICKWAVE_COUNTS` where it is
-    /// set: requests and bytes to open it and draw its first frame, to zoom to its middle tenth,
-    /// then to pan one window right.
-    #[test]
-    fn counts_by_address() {
-        let Some(out) = std::env::var_os("TICKWAVE_COUNTS") else {
-            return;
-        };
-        let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"));
-        let mut paths: Vec<PathBuf> = ["fixtures", "fixtures-local"]
-            .iter()
-            .filter_map(|d| fs::read_dir(root.join(d)).ok())
-            .flatten()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|e| e == "tickwave"))
-            .collect();
-        paths.sort();
-        let mut table = String::from(
-            "| recording | size | open and first frame | zoom to the middle tenth | pan one window |\n\
-             | --- | ---: | ---: | ---: | ---: |\n",
-        );
-        let row = |name: String, file: Vec<u8>| {
-            let size = file.len();
-            let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let (server, mut scene) = by_address(file, egui::vec2(1600.0, 900.0))?;
-                let first = settled(&mut scene, &server);
-                let extent = scene.viewer.recording(|r| r.extent()).unwrap_or(0..1);
-                let tenth = (extent.end - extent.start) / 10;
-                let mid = extent.start + 4 * tenth + tenth / 2;
-                scene.state.window = Window::At(mid..mid + tenth);
-                scene.drawn(vec![]);
-                let zoomed = settled(&mut scene, &server);
-                scene.state.window = Window::At(mid + tenth..mid + 2 * tenth);
-                scene.drawn(vec![]);
-                let panned = settled(&mut scene, &server);
-                let cell = |(r, b): (usize, u64)| format!("{r} / {:.1} KiB", b as f64 / 1024.0);
-                let delta = |a: (usize, u64), b: (usize, u64)| (b.0 - a.0, b.1 - a.1);
-                Ok::<_, String>([
-                    cell(first),
-                    cell(delta(first, zoomed)),
-                    cell(delta(zoomed, panned)),
-                ])
-            }));
-            let cells = match opened {
-                Ok(Ok(cells)) => cells,
-                Ok(Err(words)) => [words, String::new(), String::new()],
-                Err(_) => ["panicked".to_owned(), String::new(), String::new()],
-            };
-            format!(
-                "| {name} | {:.1} KiB | {} | {} | {} |\n",
-                size as f64 / 1024.0,
-                cells[0],
-                cells[1],
-                cells[2]
-            )
-        };
-        for path in &paths {
-            let name = path.strip_prefix(&root).unwrap().display().to_string();
-            match fs::read(path) {
-                Ok(file) => table.push_str(&row(name, file)),
-                Err(e) => table.push_str(&format!("| {name} | {e} | | | |\n")),
-            }
-        }
-        table.push_str(&row(
-            "written in the test".into(),
-            crate::http::tests::written_once().to_vec(),
-        ));
-        fs::write(out, table).unwrap();
     }
 
     /// Save has a place of its own for a sidecar read from disk and beside a local recording;
