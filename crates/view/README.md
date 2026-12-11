@@ -74,6 +74,9 @@ only the blocks at its ends decoded, and `runs` and `known` where a channel's da
 they take and give is on the recording's time axis. A channel's source keeps its own ticks: `runs`
 states an analog channel's samples in them, its methods place them on the axis, and `mapping` gives
 the source's `m`, origin and the channel's offset, for a readout exact to the source's tick.
+`shaping` gives how a stored channel was moved and where it keeps its source's data, in those ticks,
+as its header states them. `title` and `meta` give the title and metadata the recording states, and
+`sources` the sources it was converted from.
 
 `periods` gives a digital channel's periods over a span, as the web viewer's readout counts them:
 how many, the least, median and most, and the running clock. It reads the span's blocks a group at
@@ -163,7 +166,7 @@ the writer can still add comes before what it has reported.
 
 | Module | Ports | Holds |
 | --- | --- | --- |
-| `readouts` | `web/src/readouts.ts` | intervals, rates, periods, values and counts, with the digits their source carries, in exact arithmetic held to i128, a figure past it reading – as the web's does; `format_code` for an `int` channel's code, exactly |
+| `readouts` | `web/src/readouts.ts` | intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes, with the digits their source carries, in exact arithmetic held to i128, a figure past it reading – as the web's does; `format_code` for an `int` channel's code, exactly |
 | `time` | `web/src/time.ts` | a time written as ticks or as a decimal with a unit, to ticks |
 | `scale` | `web/src/render/scale.ts` | an analog row's value range: its limits, zoom, move, fit and labels |
 | `axis` | `web/src/render/axis.ts` | the time axis's labelled ticks |

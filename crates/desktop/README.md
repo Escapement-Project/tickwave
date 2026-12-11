@@ -48,8 +48,9 @@ does. `install` registers the egui plugin that watches the input for it.
 
 `Pending::spawn` runs a job on a named thread and asks for a frame when the job ends, so poll it
 once a frame. `Pending::cancellable` hands the job a flag that `cancel` sets, and so does dropping
-the `Pending`. `picker::pick_file` and `picker::save_file` show rfd's dialog and wait for the
-answer on a `Pending`, so the window keeps drawing while the dialog is open. Call them on the
+the `Pending`. `picker::pick_file`, `picker::pick_files`, `picker::pick_folder` and
+`picker::save_file` show rfd's dialog and wait for the answer on a `Pending`, so the window keeps
+drawing while the dialog is open. The answer is `None` where the user cancels. Call them on the
 window's thread, as macOS shows a dialog only from there.
 
 ## The fonts

@@ -55,18 +55,21 @@ or fonts.
 
 ## The viewer
 
-`Viewer::open` opens a finished recording at a path. `Viewer::live` opens one that a writer in the
+`Viewer::open` opens a finished recording at a path. `Viewer::open_bytes` opens one from the `Bytes`
+an opener gives, as a recording inside a zip or one read over HTTP needs, with a sidecar in place of
+the bundled annotations where you give one. `Viewer::live` opens a recording that a writer in the
 same process is still writing, from the writer's snapshot, and `Viewer::update` takes each newer
 snapshot. When the writer finishes the file, or a compacted copy replaces it, `Viewer::reopen` opens
-the file at the path again, finished, and the view stays as it was. A `Viewer` is `Send` and `Sync`,
-so you can open it off the UI thread and hand it over, or call it from your file thread.
+it again, finished, from the path or by calling the opener again, and the view stays as it was. A
+`Viewer` is `Send` and `Sync`, so you can open it off the UI thread and hand it over, or call it
+from your file thread.
 
 A viewer keeps decoded data in a cache: index pages, blocks and overview blocks, letting the least
 recently used go first. It holds about 256 MiB unless `ViewerOptions::cache_bytes`, given to
-`Viewer::open_with` or `Viewer::live_with`, says otherwise, and `reopen` keeps that budget. A
-recording followed as it's written fills the cache with the tail's blocks, each decoded as the next
-answer reads it, until it reaches its budget. With the default, that's about 160 seconds into a
-verge capture at 100,000 samples a second.
+`Viewer::open_with`, `Viewer::open_bytes` or `Viewer::live_with`, says otherwise, and `reopen` keeps
+that budget. A recording followed as it's written fills the cache with the tail's blocks, each
+decoded as the next answer reads it, until it reaches its budget. With the default, that's about 160
+seconds into a verge capture at 100,000 samples a second.
 
 A compaction renames a copy over the file, and Windows refuses that while the file is open. So
 `Viewer::release` lets go of the file first. It cancels the query under way and runs none until
@@ -87,21 +90,24 @@ answers the last request again itself, at once, whatever its window: it keeps th
 answer it holds before the first tick the snapshot changed, and reads only from there. A followed
 window ends at the now the graph gave it last.
 
-The graph asks again only when what it asks changes, or when the window has moved past what the
-answer covers; there's no timer. A change of the channels drawn is asked at once. Any other change
-waits only for a request of the graph's own that's under way, so a pan draws its answers as they
-come rather than cancelling each one. Such a change does cancel a snapshot's follow-up, which the
-next snapshot runs again. An answer covers its window and at least a width either side, so a moving
-now alone asks nothing: the graph draws the answer it holds, moved to the window on screen, and the
-trace scrolls every frame. A followed window's columns sit at fixed ticks, so its answer's window
-ends a whole column on, and now scrolls the picture between columns.
+The graph asks again when what it asks changes, or when the window has moved past what the answer
+covers. A change of the channels drawn is asked at once. Any other change waits only for a request
+of the graph's own that's under way, so a pan draws its answers as they come rather than cancelling
+each one. Such a change does cancel a snapshot's follow-up, which the next snapshot runs again. An
+answer covers its window and at least a width either side, so a moving now alone asks nothing: the
+graph draws the answer it holds, moved to the window on screen, and the trace scrolls every frame. A
+followed window's columns sit at fixed ticks, so its answer's window ends a whole column on, and now
+scrolls the picture between columns. A query that failed is asked again three seconds after a frame
+first draws the failure, while nothing else asks, and the graph asks egui for a frame when it's due.
+
 
 `Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
 panel. `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
 answer is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says
-why the last query or snapshot failed. `Viewer::recording` reads the recording itself, for what it
-says of the whole capture: samples lost, gaps, sources and markers.
+why the last query or snapshot failed. A query's failure stays until a query's answer lands, a retry
+under way included, so a host can show it as a notice. `Viewer::recording` reads the recording
+itself, for what it says of the whole capture: samples lost, gaps, sources and markers.
 
 `Viewer::annotate` reads the recording's annotations from a sidecar in place of those it has, or,
 given None, the ones the file bundles. It opens the recording again over the same file and cache:
