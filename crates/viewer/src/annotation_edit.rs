@@ -6,7 +6,7 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
@@ -106,6 +106,10 @@ pub struct Document {
     baseline: Arc<Sidecar>,
     /// The baseline is a file of its own, not the recording's bundle or a new sidecar.
     external: bool,
+    /// The baseline's path is where Save writes: a sidecar read from disk, or the place beside a
+    /// local recording. Otherwise, as for a recording read by its address or from a zip, the
+    /// first Save asks where.
+    placed: bool,
     /// A sidecar started here, saved nowhere yet.
     fresh: bool,
     hand: String,
@@ -191,9 +195,10 @@ impl Editing {
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
+        placed: bool,
     ) -> Self {
         match Pending::spawn(ctx, "load annotations", move || {
-            Document::open(capture, viewer, sidecar, channels, selected_id)
+            Document::open(capture, viewer, sidecar, channels, selected_id, placed)
         }) {
             Ok(pending) => Self::Loading {
                 pending,
@@ -295,6 +300,7 @@ impl Document {
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
+        placed: bool,
     ) -> Result<Self, String> {
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
@@ -342,6 +348,7 @@ impl Document {
             header,
             baseline: Arc::clone(&baseline),
             external,
+            placed,
             fresh,
             hand,
             entries,
@@ -491,7 +498,10 @@ impl Document {
                     )
                     .clicked()
                 {
-                    self.write(ui.ctx(), self.baseline.path.clone(), Output::Save);
+                    match self.placed {
+                        true => self.write(ui.ctx(), self.baseline.path.clone(), Output::Save),
+                        false => self.save_where(ui.ctx(), frame),
+                    }
                 }
                 ui.add_enabled_ui(!dirty, |ui| self.save_a_copy(ui, frame));
                 if ui
@@ -770,7 +780,8 @@ impl Document {
                     if let Some(frame) = frame {
                         dialog = dialog.set_parent(frame);
                     }
-                    if let Some(parent) = source.parent() {
+                    // An address's recording stands nowhere: the dialog starts where it does.
+                    if let Some(parent) = source.parent().filter(|p| p.is_absolute()) {
                         dialog = dialog.set_directory(parent);
                     }
                     match picker::save_file(ui.ctx(), dialog) {
@@ -783,6 +794,26 @@ impl Document {
                 }
             }
         });
+    }
+
+    /// Asks where Save writes the sidecar the first time, where it has no place of its own: a
+    /// file dialog offering `<stem>.annotations.toml` in the Downloads folder.
+    fn save_where(&mut self, ctx: &egui::Context, frame: Option<&eframe::Frame>) {
+        let name = Sidecar::adjacent(Path::new(&self.capture.name()));
+        let mut dialog = AsyncFileDialog::new()
+            .set_title("Save sidecar")
+            .set_file_name(filename(&name))
+            .add_filter("Annotation sidecar", &["toml"]);
+        if let Some(frame) = frame {
+            dialog = dialog.set_parent(frame);
+        }
+        if let Some(downloads) = dirs::download_dir() {
+            dialog = dialog.set_directory(downloads);
+        }
+        match picker::save_file(ctx, dialog) {
+            Ok(picked) => self.dialog = Some((picked, Output::Save)),
+            Err(error) => self.problem = Some(format!("Could not show the file dialog: {error}")),
+        }
     }
 
     fn poll_dialog(&mut self, ctx: &egui::Context) {
@@ -1031,7 +1062,7 @@ impl Document {
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
-        let external = self.external;
+        let replace = self.external && self.placed;
         self.run(ctx, "write annotations", After::Other, move || {
             baseline.check_size(&hand)?;
             check(&hand, &baseline.included(), &header, false)?;
@@ -1045,7 +1076,9 @@ impl Document {
                     if viewer.recording(|r| r.content_id()) != Some(id) {
                         return Err("The capture changed on disk. Reopen it before saving.".into());
                     }
-                    if external {
+                    // A sidecar of its own on disk is replaced; anything else is written new, with
+                    // its includes, where it is to go.
+                    if replace {
                         baseline.replace(&hand)?;
                     } else {
                         baseline.copy_to(&path, &hand)?;
@@ -1142,6 +1175,7 @@ impl Document {
                 self.unwritten = None;
                 self.baseline = Arc::clone(&sidecar);
                 self.external = true;
+                self.placed = true;
                 self.fresh = false;
                 return Some(Landed::Saved(sidecar));
             }
@@ -2093,6 +2127,7 @@ values = {{ evidence = "17" }}
             sidecar,
             Vec::new(),
             Some("on-page".into()),
+            true,
         )
         .unwrap();
         assert_eq!(document.state(), "");
@@ -2203,8 +2238,15 @@ values = {{ evidence = "17" }}
         let capture = folder.join("capture.tickwave");
         crate::annotation_bundle::write(&plain.clone().into(), &capture, id, files).unwrap();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-        let mut document =
-            Document::open(capture.clone(), Arc::clone(&viewer), None, Vec::new(), None).unwrap();
+        let mut document = Document::open(
+            capture.clone(),
+            Arc::clone(&viewer),
+            None,
+            Vec::new(),
+            None,
+            true,
+        )
+        .unwrap();
         let add = |document: &mut Document, name: &str| {
             let fields = Fields {
                 id: Some(name.into()),
@@ -2252,7 +2294,7 @@ values = {{ evidence = "17" }}
         let id = viewer.recording(|r| r.content_id()).unwrap();
         assert!(!source.path().exists(), "{:?}", source.path());
         let mut document =
-            Document::open(source, Arc::clone(&viewer), sidecar, Vec::new(), None).unwrap();
+            Document::open(source, Arc::clone(&viewer), sidecar, Vec::new(), None, true).unwrap();
         let fields = Fields {
             id: Some("added".into()),
             start: Some(Time::Ticks(377_100_000)),
@@ -2275,6 +2317,71 @@ values = {{ evidence = "17" }}
         let saved = fs::read_to_string(&path).unwrap();
         assert!(saved.contains("id = \"from-a-zip\""), "{saved}");
         assert!(saved.contains("id = \"added\""), "{saved}");
+    }
+
+    /// A sidecar with no place of its own, as one read by its address or from a zip, is written
+    /// new where the first Save is pointed, its includes beside it, and replaced there from then
+    /// on; nothing is written where it seemed to stand.
+    #[test]
+    fn the_first_save_of_a_sidecar_with_no_place_writes_it_new_where_it_is_pointed() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"more.jsonl\"]\n"
+        );
+        let generated = format!(
+            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"more\",\"recording_id\":\"{id}\"}}\n"
+        );
+        // As a sidecar by its address reads: its name alone for a path.
+        let sidecar = Arc::new(Sidecar {
+            path: PathBuf::from("capture.annotations.toml"),
+            hand: hand.clone(),
+            files: vec![("more.jsonl".into(), generated.clone())],
+        });
+        let mut document =
+            Document::open(capture, viewer, Some(sidecar), Vec::new(), None, false).unwrap();
+        assert!(!document.placed);
+        let fields = Fields {
+            id: Some("added".into()),
+            start: Some(Time::Ticks(377_100_000)),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        finish(&mut document);
+        let chosen = dir.path().join("chosen").join("mine.annotations.toml");
+        fs::create_dir(chosen.parent().unwrap()).unwrap();
+        document.write(&ctx, chosen.clone(), Output::Save);
+        let Some(Landed::Saved(saved)) = finish(&mut document) else {
+            panic!("saved");
+        };
+        assert_eq!(saved.path, chosen);
+        assert!(document.placed);
+        assert_eq!(fs::read_to_string(&chosen).unwrap(), document.hand);
+        assert_eq!(
+            fs::read_to_string(chosen.with_file_name("more.jsonl")).unwrap(),
+            generated
+        );
+        assert!(!Path::new("capture.annotations.toml").exists());
+        // From then on Save replaces it where it went.
+        let mut fields = document.draft.as_ref().unwrap().fields();
+        fields.label = Some("again".into());
+        document.apply(&ctx, Op::Replace { index: 0, fields });
+        finish(&mut document);
+        document.write(&ctx, document.baseline.path.clone(), Output::Save);
+        assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
+        assert!(
+            fs::read_to_string(&chosen)
+                .unwrap()
+                .contains("label = \"again\"")
+        );
     }
 
     /// A sidecar opened with problems is refused at a change and at Save, its problems a line
@@ -2310,7 +2417,8 @@ end = 376700000
         );
         fs::write(&path, &hand).unwrap();
         let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
-        let mut document = Document::open(capture, viewer, sidecar, Vec::new(), None).unwrap();
+        let mut document =
+            Document::open(capture, viewer, sidecar, Vec::new(), None, true).unwrap();
         let words = "annotation 1: no channel \"NOPE\"\nannotation 2: ends before it starts";
         let fields = Fields {
             id: Some("fine".into()),
@@ -2354,7 +2462,7 @@ end = 376700000
         .unwrap();
         let ctx = egui::Context::default();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-        let mut document = Document::open(capture, viewer, None, Vec::new(), None).unwrap();
+        let mut document = Document::open(capture, viewer, None, Vec::new(), None, true).unwrap();
         let here = |channel: &str| Fields {
             id: Some("here".into()),
             start: Some(Time::Ticks(377_100_000)),
@@ -2389,8 +2497,15 @@ end = 376700000
         .unwrap();
         let ctx = egui::Context::default();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-        let mut document =
-            Document::open(capture.clone(), Arc::clone(&viewer), None, Vec::new(), None).unwrap();
+        let mut document = Document::open(
+            capture.clone(),
+            Arc::clone(&viewer),
+            None,
+            Vec::new(),
+            None,
+            true,
+        )
+        .unwrap();
         assert_eq!(document.state(), "New sidecar, not saved yet");
         let ids = |viewer: &Viewer| {
             viewer.recording(|r| {

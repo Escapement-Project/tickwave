@@ -59,6 +59,11 @@ pub struct Capture {
     /// it, analog and digital interleaved, and the Channels menu lists each kind in it.
     order: Vec<usize>,
     sidecar: Option<Arc<Sidecar>>,
+    /// Save writes the sidecar where it stands: one read from disk, or beside a local recording.
+    /// Otherwise the editor's first Save asks where.
+    placed: bool,
+    /// When the viewer last went busy, in input time, while it stays so.
+    busy_since: Option<f64>,
     /// The sidecar that didn't resolve, the capture shown without it.
     sidecar_problems: Option<SidecarProblems>,
     /// The measure reading of the annotation the Annotations panel shows.
@@ -267,6 +272,7 @@ impl Capture {
                 .map(|(hand, included)| (*hand, included.as_slice()));
             Viewer::open_bytes(ctx, opener.clone(), ViewerOptions::default(), sidecar)
         };
+        let read = matches!(hand, Some(Hand::Read(_)));
         let (problem_path, loaded) = match hand {
             Some(Hand::Read(sidecar)) => (
                 sidecar.path.clone(),
@@ -286,6 +292,8 @@ impl Capture {
                 shown: true,
             })
         };
+        let from_disk = !read && matches!(loaded, Ok(Some(_)));
+        let placed = from_disk || (!read && source.file().is_some());
         let (viewer, sidecar, sidecar_problems) = match loaded {
             Ok(Some(sidecar)) => {
                 match open(Some(&sidecar)) {
@@ -311,7 +319,13 @@ impl Capture {
             Ok(None) => (open(None), None, None),
             Err(error) => (open(None), None, problems(problem_path, vec![error])),
         };
-        let viewer = viewer.map_err(|error| Failure::of_open(&error, &name))?;
+        let viewer = viewer.map_err(|error| match Failure::of_open(&error, &name) {
+            // Only a copy downloaded can be repaired.
+            Failure::Unfinished { name } if matches!(source, Source::Url(_)) => {
+                Failure::UnfinishedAddress { name }
+            }
+            failure => failure,
+        })?;
         let (state, channels, traces, lanes, order) = viewer.recording(|recording| {
             let channels = recording.channels().to_vec();
             let stored = recording.stored_view().ok().flatten();
@@ -376,6 +390,8 @@ impl Capture {
         let mut capture = Self {
             path,
             source,
+            placed,
+            busy_since: None,
             viewer: Arc::new(viewer),
             state,
             cursors: Cursors::default(),
@@ -528,6 +544,7 @@ impl Capture {
             }
             Some(Landed::Saved(sidecar)) => {
                 self.sidecar = Some(sidecar);
+                self.placed = true;
                 *self.viewed() = self.read_sidecar();
             }
             None => {}
@@ -595,6 +612,7 @@ impl Capture {
                 self.sidecar.clone(),
                 self.channels.clone(),
                 selected_id,
+                self.placed,
             );
         }
     }
@@ -663,6 +681,34 @@ impl Capture {
     /// else, with the editor closed (open, it says so itself), the save state while there are
     /// changes not saved or why the decoders' change didn't go into the sidecar, else what
     /// reading the annotations left out.
+    /// Whether the plot's data is on its way.
+    #[cfg(test)]
+    pub fn viewer_busy(&self) -> bool {
+        self.viewer.busy()
+    }
+
+    /// Whether the plot's data has been on its way for `crate::STALL` seconds of input time at
+    /// `now`, by the last frame's account.
+    pub fn stalled(&self, now: f64) -> bool {
+        self.busy_since
+            .is_some_and(|since| now - since >= crate::STALL)
+    }
+
+    /// Notes when the viewer went busy, each frame, and asks for the frame that says it stalled.
+    fn watch_busy(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        self.busy_since = match (self.viewer.busy(), self.busy_since) {
+            (false, _) => None,
+            (true, Some(since)) => Some(since),
+            (true, None) => Some(now),
+        };
+        if let Some(since) = self.busy_since
+            && now - since < crate::STALL
+        {
+            ctx.request_repaint_after_secs((since + crate::STALL - now) as f32);
+        }
+    }
+
     pub fn status_line(&self) -> Option<String> {
         let unsaved = (self.editing.document())
             .filter(|d| !self.editor_open && (d.changed() || d.unwritten().is_some()))
@@ -1023,8 +1069,8 @@ impl Capture {
     }
 
     pub fn failure(&self) -> Option<String> {
-        self.viewer
-            .failure()
+        (self.viewer.failure())
+            .map(|why| format!("Data did not load: {why}"))
             .or_else(|| self.navigation_problem.clone())
             .or_else(|| {
                 self.decode_problem
@@ -1133,6 +1179,7 @@ impl Capture {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        self.watch_busy(ui.ctx());
         let readout_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
@@ -5558,6 +5605,26 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
             crate::http::tests::written_once().to_vec(),
         ));
         fs::write(out, table).unwrap();
+    }
+
+    /// Save has a place of its own for a sidecar read from disk and beside a local recording;
+    /// not for one read from a zip or by an address, or beside either, where it asks first.
+    #[test]
+    fn save_has_a_place_only_on_disk() {
+        let ctx = egui::Context::default();
+        let local = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
+        assert!(local.placed, "beside a local file");
+        let spools = tempfile::tempdir().unwrap();
+        let items = crate::source::unzip(&fixture("zip/deflated.zip"), spools.path()).unwrap();
+        let source = items[0].source().unwrap();
+        let hand = crate::source::hand(&items[1], &[], &source.path());
+        let zipped = Capture::open_source(&ctx, source.clone(), hand).unwrap();
+        assert!(!zipped.placed, "the zip's sidecar");
+        let bare = Capture::open_source(&ctx, source, None).unwrap();
+        assert!(!bare.placed, "beside a zip's file");
+        let file = std::fs::read(fixture("identify-swd.tickwave")).unwrap();
+        let (_server, scene) = by_address(file, egui::vec2(800.0, 600.0)).unwrap();
+        assert!(!scene.placed, "an address");
     }
 
     /// View → Recording details shows the Open page's rows for the recording under the plot

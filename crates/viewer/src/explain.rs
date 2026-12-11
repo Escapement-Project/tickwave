@@ -3,6 +3,8 @@
 
 use escapement_tickwave_egui::view::Error;
 
+use crate::http::HttpError;
+
 /// A failed open, as far as its words need it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -10,6 +12,12 @@ pub enum Failure {
     NotRecording { name: String },
     /// A recording's start with no trailer: cut off, or still being written.
     Unfinished { name: String },
+    /// The same of a recording read by its address, which only a copy downloaded repairs.
+    UnfinishedAddress { name: String },
+    /// No answer from the recording's server.
+    Network { name: String },
+    /// An answer with a status other than the reader's, `status` where the error gives it.
+    Http { url: String, status: Option<String> },
     /// Anything else, in its own words.
     Other { message: String },
 }
@@ -22,8 +30,28 @@ impl Failure {
         match error {
             Error::Decode(_) => Self::NotRecording { name },
             Error::Unfinished => Self::Unfinished { name },
+            Error::Io(io) => match io.get_ref().and_then(|e| e.downcast_ref::<HttpError>()) {
+                Some(http) => Self::of_http(http),
+                None => Self::Other {
+                    message: format!("Could not open {name}: {io}"),
+                },
+            },
             other => Self::Other {
                 message: format!("Could not open {name}: {other}"),
+            },
+        }
+    }
+
+    /// The case of a read over HTTP that failed.
+    pub fn of_http(error: &HttpError) -> Self {
+        match error {
+            HttpError::Network { name, .. } => Self::Network { name: name.clone() },
+            HttpError::Status { url, status } => Self::Http {
+                url: url.clone(),
+                status: Some(status.to_string()),
+            },
+            other => Self::Other {
+                message: other.to_string(),
             },
         }
     }
@@ -39,6 +67,18 @@ impl Failure {
                 "{name} is a tickwave recording cut off before its end, or still being written. \
                  The command tickwave repair finishes it."
             ),
+            Self::UnfinishedAddress { name } => format!(
+                "{name} is a tickwave recording cut off before its end, or still being written. \
+                 Download it, and the command tickwave repair finishes the copy."
+            ),
+            Self::Network { name } => format!("{name} didn't arrive: the server gave no answer."),
+            Self::Http { url, status } if status.as_deref() == Some("404") => {
+                format!("There's no file at {url}: the server answered 404.")
+            }
+            Self::Http { url, status } => format!(
+                "The server answered {} for {url}.",
+                status.as_deref().unwrap_or("with an error")
+            ),
             Self::Other { message } => message.clone(),
         }
     }
@@ -52,10 +92,6 @@ mod tests {
 
     use super::*;
     use crate::capture::Capture;
-
-    /// The cases the table holds that the native viewer doesn't meet yet: a recording by its
-    /// address brings them.
-    const ADDRESSES: [&str; 2] = ["network", "http"];
 
     /// Every row of testdata/view/explain.json that the native viewer meets, in the same words as
     /// site/explain.ts gives.
@@ -75,10 +111,15 @@ mod tests {
                     _ if row["only"] == "web" => continue,
                     "not-recording" => Failure::NotRecording { name: name() },
                     "unfinished" => Failure::Unfinished { name: name() },
+                    "unfinished-address" => Failure::UnfinishedAddress { name: name() },
+                    "network" => Failure::Network { name: name() },
+                    "http" => Failure::Http {
+                        url: a["url"].as_str().unwrap().to_owned(),
+                        status: a["status"].as_str().map(str::to_owned),
+                    },
                     "other" => Failure::Other {
                         message: a["message"].as_str().unwrap().to_owned(),
                     },
-                    _ if ADDRESSES.contains(&case) => continue,
                     other => panic!("[{i}]: explain.json has a case {other} this viewer doesn't"),
                 };
                 if failure.words() != row["expect"] {
@@ -87,7 +128,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 3, "{checked} rows");
+        assert!(checked >= 8, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

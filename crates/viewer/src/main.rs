@@ -8,10 +8,6 @@ mod facts;
 #[cfg(feature = "figures")]
 mod figures;
 mod files;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no control opens an address yet")
-)]
 mod http;
 mod lines;
 mod measurements;
@@ -28,7 +24,7 @@ use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use capture::{Capture, filename};
@@ -40,10 +36,12 @@ use escapement_tickwave_desktop::{
 };
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::Export;
+use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
 use explain::Failure;
 use files::{Set, Taken};
+use http::Http;
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
 use source::{At, Hand, Item, Source};
@@ -67,13 +65,20 @@ const CONVERT_FIRST: &str = "The viewer opens .tickwave recordings. Convert the 
                              with tickwave convert or on the Open page.";
 const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
+/// Open an address…: the desktop's open-location key.
+const ADDRESS: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::L);
+/// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
+/// still loading: the web's `STALL_MS`.
+const STALL: f64 = 5.0;
+const STILL_LOADING: &str = "Still loading after 5 s.";
 
 #[derive(Parser)]
 #[command(version, about = "Open a tickwave capture in the native viewer")]
 struct Args {
-    /// A finished .tickwave capture to open.
+    /// A finished .tickwave capture to open: a file, or an http:// or https:// address.
     capture: Option<PathBuf>,
-    /// Open with this annotation sidecar.
+    /// Open with this annotation sidecar: a file, or an address.
     #[arg(long, requires = "capture")]
     annotations: Option<PathBuf>,
     /// Open at an annotation ID or decoded citation.
@@ -85,10 +90,34 @@ struct Args {
 }
 
 struct Opening {
-    path: PathBuf,
-    source: Source,
+    /// As the toolbar names it.
+    name: String,
+    /// The local file it is, which Repair a copy… repairs where it is cut off.
+    file: Option<PathBuf>,
+    /// Read by its address: it can take a while, and Stop stops it.
+    address: bool,
     replace_annotations: bool,
+    /// When it began, in input time.
+    began: f64,
+    received: Arc<Received>,
     result: Pending<Result<Capture, Failure>>,
+}
+
+/// What has come of a file a server sends whole, and the size it states (`u64::MAX` where it
+/// states none).
+struct Received {
+    got: AtomicU64,
+    of: AtomicU64,
+}
+
+/// Open an address…'s form: the Open page's two fields, and why the last Open was refused.
+#[derive(Default)]
+struct AddressForm {
+    recording: String,
+    sidecar: String,
+    problem: Option<String>,
+    /// The form's first frame has put the keyboard in the recording's field.
+    focused: bool,
 }
 
 /// A repaired copy being written: of the file at `from`, `size` bytes, into `to`, `read` the bytes
@@ -148,6 +177,11 @@ enum Next {
     Dropped(Vec<PathBuf>),
     /// The pick list's recording at this place.
     Member(usize),
+    /// A recording by its address, with its sidecar's: an address or a path.
+    Address {
+        recording: String,
+        sidecar: Option<String>,
+    },
 }
 
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
@@ -192,6 +226,8 @@ struct App {
     unzipping: Option<Unzipping>,
     /// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`.
     spools: PathBuf,
+    /// Open an address…'s form, while it shows.
+    address: Option<AddressForm>,
     /// What waits on the reader's answer to losing the annotations' unsaved changes.
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
@@ -233,21 +269,18 @@ impl App {
             repairing: None,
             unzipping: None,
             spools: spools_folder(),
+            address: None,
             leaving: None,
             closing: false,
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
-        if let Some(path) = args.capture {
-            app.open(
-                ctx,
-                path,
-                args.annotations,
-                OpenAt {
-                    id: args.at,
-                    window: args.window,
-                },
-            );
+        if let Some(capture) = args.capture {
+            let target = OpenAt {
+                id: args.at,
+                window: args.window,
+            };
+            app.open_given(ctx, capture, args.annotations, target);
         }
         app
     }
@@ -265,30 +298,122 @@ impl App {
         self.open_source(ctx, Source::File(path), annotations.map(Hand::Path), target);
     }
 
+    /// Opens what the command line gave: a file or an address, with a sidecar that is either.
+    fn open_given(
+        &mut self,
+        ctx: &Context,
+        capture: PathBuf,
+        annotations: Option<PathBuf>,
+        target: OpenAt,
+    ) {
+        let text = |p: &PathBuf| p.to_string_lossy().into_owned();
+        let sidecar = annotations.as_ref().map(text);
+        match (is_address(&text(&capture)), &sidecar) {
+            (true, _) => self.open_address(ctx, text(&capture), sidecar, target),
+            (false, Some(sidecar)) if is_address(sidecar) => {
+                let (sidecar, options) = (sidecar.clone(), self.reading());
+                let source = Source::File(capture);
+                let name = source.name();
+                let file = source.file().map(Path::to_path_buf);
+                self.begin(ctx, name, file, false, true, move |ctx, _, _| {
+                    let hand = sidecar_at(&sidecar, &options)?;
+                    open_at(ctx, source, Some(hand), target)
+                });
+            }
+            (false, _) => self.open(ctx, capture, annotations, target),
+        }
+    }
+
+    /// How the viewer reads an address: a file sent whole goes where a zip's deflated files do.
+    fn reading(&self) -> http::Options {
+        http::Options {
+            // The tests' servers are on this machine, whatever proxy the environment names.
+            proxies: !cfg!(test),
+            ..http::Options::new(self.spools.clone())
+        }
+    }
+
     /// Opens the recording `source` holds on a worker, with the sidecar `hand` or the one beside
     /// it, at `target`.
     fn open_source(&mut self, ctx: &Context, source: Source, hand: Option<Hand>, target: OpenAt) {
-        let replace_annotations = self.capture.is_some() && hand.is_some();
-        let path = source.path();
-        let worker_source = source.clone();
-        let worker_ctx = ctx.clone();
+        let replace = self.capture.is_some() && hand.is_some();
+        let name = source.name();
+        let file = source.file().map(Path::to_path_buf);
+        self.begin(ctx, name, file, replace, false, move |ctx, _, _| {
+            open_at(ctx, source, hand, target)
+        });
+    }
+
+    /// Opens the recording at the address `url` on a worker, with the sidecar `sidecar` gives,
+    /// an address or a path, at `target`.
+    fn open_address(
+        &mut self,
+        ctx: &Context,
+        url: String,
+        sidecar: Option<String>,
+        target: OpenAt,
+    ) {
+        let replace = self.capture.is_some() && sidecar.is_some();
+        let options = self.reading();
+        let name = http::name_of_address(&url);
+        self.begin(
+            ctx,
+            name,
+            None,
+            replace,
+            true,
+            move |ctx, stop, received| {
+                let mut heard = |got, of: Option<u64>| {
+                    received.got.store(got, Ordering::Relaxed);
+                    received.of.store(of.unwrap_or(u64::MAX), Ordering::Relaxed);
+                    ctx.request_repaint();
+                };
+                let http = Http::open(&url, options.clone(), stop, &mut heard)
+                    .map_err(|e| Failure::of_http(&e))?;
+                let hand = match sidecar {
+                    Some(sidecar) => Some(sidecar_at(&sidecar, &options)?),
+                    None => None,
+                };
+                open_at(ctx, Source::Url(Arc::new(http)), hand, target)
+            },
+        );
+    }
+
+    /// Runs `job` on a worker as the open under way, in place of any other: the one it replaces
+    /// is dropped, which stops it, and what it was reading goes with it, a spool file included.
+    fn begin(
+        &mut self,
+        ctx: &Context,
+        name: String,
+        file: Option<PathBuf>,
+        replace_annotations: bool,
+        address: bool,
+        job: impl FnOnce(&Context, &AtomicBool, &Received) -> Result<Capture, Failure> + Send + 'static,
+    ) {
+        self.opening = None;
         self.error = None;
         self.repairable = None;
-        match Pending::spawn(ctx, "tickwave open", move || {
-            Capture::open_source(&worker_ctx, worker_source, hand).map(|mut capture| {
-                capture.open_at(target);
-                capture
-            })
-        }) {
+        let received = Arc::new(Received {
+            got: AtomicU64::new(0),
+            of: AtomicU64::new(u64::MAX),
+        });
+        let (worker_received, worker_ctx) = (Arc::clone(&received), ctx.clone());
+        let started = Pending::cancellable(ctx, "tickwave open", move |stop| {
+            job(&worker_ctx, stop, &worker_received)
+        });
+        match started {
             Ok(result) => {
                 self.opening = Some(Opening {
-                    path,
-                    source,
+                    name,
+                    file,
+                    address,
                     replace_annotations,
+                    began: ctx.input(|i| i.time),
+                    received,
                     result,
                 });
             }
-            Err(error) => self.error = Some(format!("Could not open {}: {error}", filename(&path))),
+            Err(error) => self.error = Some(format!("Could not open {name}: {error}")),
         }
     }
 
@@ -315,12 +440,13 @@ impl App {
         }
     }
 
-    /// The folder a dialog starts in: the open capture's.
+    /// The folder a dialog starts in: the open capture's, where it is a file's or a zip's.
     fn folder(&self, dialog: AsyncFileDialog) -> AsyncFileDialog {
         match self
             .capture
             .as_ref()
             .and_then(|capture| capture.path.parent())
+            .filter(|parent| parent.is_absolute())
         {
             Some(parent) => dialog.set_directory(parent),
             None => dialog,
@@ -637,7 +763,79 @@ impl App {
             Next::Pick => self.pick(ctx, frame),
             Next::Folder => self.pick_folder(ctx, frame),
             Next::Annotations => self.pick_annotations(ctx, frame),
+            Next::Address { recording, sidecar } => {
+                self.open_address(ctx, recording, sidecar, OpenAt::default())
+            }
         }
+    }
+
+    /// Open an address…'s form while it shows: the recording's address and, optionally, its
+    /// sidecar's, as the Open page's form takes them. Open, or Enter in a field, hands them on
+    /// where each is an address; Cancel, Escape or a click off it puts it away.
+    fn address_form(&mut self, ctx: &Context) -> Option<Next> {
+        let form = self.address.as_mut()?;
+        let mut open = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("open an address")).show(ctx, |ui| {
+            ui.set_width(EMPTY_WIDTH);
+            ui.label(desktop::text(Role::Title, "Open an address"));
+            ui.add_space(8.0);
+            let field = |ui: &mut Ui, label: &str, text: &mut String, hint: &str| {
+                let said = ui.label(label);
+                let edit = ui.add(
+                    egui::TextEdit::singleline(text)
+                        .hint_text(hint)
+                        .desired_width(f32::INFINITY),
+                );
+                let edit = edit.labelled_by(said.id);
+                let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                (edit, entered)
+            };
+            let (first_field, first) = field(
+                ui,
+                "The recording's address",
+                &mut form.recording,
+                "https://example.org/capture.tickwave",
+            );
+            let (_, second) = field(
+                ui,
+                "Its sidecar's address, if it has one",
+                &mut form.sidecar,
+                "https://example.org/capture.annotations.toml",
+            );
+            if !form.focused {
+                first_field.request_focus();
+                form.focused = true;
+            }
+            open = first || second;
+            if let Some(problem) = &form.problem {
+                let text = egui::RichText::new(problem).color(ui.visuals().error_fg_color);
+                let said = ui.label(text);
+                lines::live(ui, said.id);
+            }
+            ui.horizontal(|ui| {
+                open |= ui
+                    .add_enabled(!form.recording.trim().is_empty(), egui::Button::new("Open"))
+                    .clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if cancel || (modal.should_close() && !open) {
+            self.address = None;
+            return None;
+        }
+        if !open {
+            return None;
+        }
+        let recording = form.recording.trim().to_owned();
+        let sidecar = Some(form.sidecar.trim().to_owned()).filter(|s| !s.is_empty());
+        let not_address = |a: &str| !is_address(a);
+        if not_address(&recording) || sidecar.as_deref().is_some_and(not_address) {
+            form.problem = Some(NOT_AN_ADDRESS.into());
+            return None;
+        }
+        self.address = None;
+        Some(Next::Address { recording, sidecar })
     }
 
     /// Asks where to write a repaired copy of the recording at `from`: beside it by default, as
@@ -737,6 +935,37 @@ impl App {
         }
         self.saving = None;
     }
+}
+
+/// Whether `text` is an address the viewer reads: http:// or https://.
+fn is_address(text: &str) -> bool {
+    let lower = text.get(..8).unwrap_or(text).to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// What Open an address… says to a field that holds no address.
+const NOT_AN_ADDRESS: &str = "Give an address starting http:// or https://.";
+
+/// The sidecar `given` names, an address or a path, as a capture opens with it.
+fn sidecar_at(given: &str, options: &http::Options) -> Result<Hand, Failure> {
+    if !is_address(given) {
+        return Ok(Hand::Path(PathBuf::from(given)));
+    }
+    let sidecar = http::sidecar(given, options).map_err(|e| Failure::of_http(&e))?;
+    Ok(Hand::Read(Arc::new(sidecar)))
+}
+
+/// The recording `source` holds, with the sidecar `hand`, opened at `target`.
+fn open_at(
+    ctx: &Context,
+    source: Source,
+    hand: Option<Hand>,
+    target: OpenAt,
+) -> Result<Capture, Failure> {
+    Capture::open_source(ctx, source, hand).map(|mut capture| {
+        capture.open_at(target);
+        capture
+    })
 }
 
 /// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`, or the
@@ -849,12 +1078,16 @@ impl eframe::App for App {
         let Some(opening) = &self.opening else { return };
         let result = match opening.result.poll() {
             Some(Ok(result)) => result,
-            None => return,
+            None => {
+                // The frame that says it is still loading.
+                let waited = ctx.input(|i| i.time) - opening.began;
+                if waited < STALL {
+                    ctx.request_repaint_after_secs((STALL - waited) as f32);
+                }
+                return;
+            }
             Some(Err(Stopped)) => Err(Failure::Other {
-                message: format!(
-                    "Could not open {}: The file reader stopped",
-                    filename(&opening.path)
-                ),
+                message: format!("Could not open {}: The file reader stopped", opening.name),
             }),
         };
         match result {
@@ -877,7 +1110,7 @@ impl eframe::App for App {
             }
             Err(failure) => {
                 if matches!(failure, Failure::Unfinished { .. }) {
-                    self.repairable = opening.source.file().map(Path::to_path_buf);
+                    self.repairable = opening.file.clone();
                 }
                 self.error = Some(failure.words());
             }
@@ -896,14 +1129,16 @@ impl eframe::App for App {
                 .map(|file| file.path().to_owned())
                 .collect()
         });
-        // No other file can open while one is opening, a dialog is open or an ask waits.
-        let idle = self.opening.is_none()
-            && self.dialog.is_none()
+        // No other file can open while a dialog is open or an ask waits; one opening is replaced.
+        let idle = self.dialog.is_none()
+            && self.address.is_none()
             && self.leaving.is_none()
             && self.repairing.is_none()
             && self.unzipping.is_none();
         let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
         let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
+        let address_key = ui.input_mut(|input| input.consume_shortcut(&ADDRESS));
+        let now = ui.input(|i| i.time);
         let ctx = ui.ctx().clone();
         // The window's close asks first where it would lose the annotations' changes.
         if ctx.input(|i| i.viewport().close_requested()) && unsaved && !self.closing {
@@ -913,6 +1148,8 @@ impl eframe::App for App {
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pick = false;
         let mut pick_folder = false;
+        let mut pick_address = address_key;
+        let mut stop = false;
         let mut pick_annotations = false;
         let mut repair = false;
         egui::Panel::top("capture controls")
@@ -933,6 +1170,13 @@ impl eframe::App for App {
                         ui.menu_button("▾", |ui| {
                             if ui.button("Open a folder…").clicked() {
                                 pick_folder = true;
+                            }
+                            let key = ctx.format_shortcut(&ADDRESS);
+                            if ui
+                                .add(egui::Button::new("Open an address…").shortcut_text(key))
+                                .clicked()
+                            {
+                                pick_address = true;
                             }
                         })
                         .response
@@ -987,7 +1231,32 @@ impl eframe::App for App {
                         } else if let Some(unzipping) = &self.unzipping {
                             line(ui, format!("Unzipping {}…", unzipping.names));
                         } else if let Some(opening) = &self.opening {
-                            line(ui, format!("Opening {}", opening.source.name()));
+                            if opening.address && ui.button("Stop").clicked() {
+                                stop = true;
+                            }
+                            let got = opening.received.got.load(Ordering::Relaxed);
+                            let of = opening.received.of.load(Ordering::Relaxed);
+                            let name = &opening.name;
+                            let said = if got > 0 {
+                                line(
+                                    ui,
+                                    match of {
+                                        u64::MAX => {
+                                            format!("Opening {name}: {}", format_bytes(got))
+                                        }
+                                        of => format!(
+                                            "Opening {name}: {} of {}",
+                                            format_bytes(got),
+                                            format_bytes(of)
+                                        ),
+                                    },
+                                )
+                            } else if now - opening.began >= STALL {
+                                line(ui, STILL_LOADING)
+                            } else {
+                                line(ui, format!("Opening {name}"))
+                            };
+                            lines::live(ui, said.id);
                         } else if let Some(error) = self
                             .error
                             .clone()
@@ -998,6 +1267,9 @@ impl eframe::App for App {
                             let said = line(ui, text);
                             lines::live(ui, said.id);
                             said.on_hover_text(error);
+                        } else if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
+                            let said = line(ui, STILL_LOADING);
+                            lines::live(ui, said.id);
                         } else if let Some(status) =
                             self.capture.as_ref().and_then(Capture::status_line)
                         {
@@ -1009,6 +1281,13 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
+        if stop {
+            self.opening = None;
+        }
+        if pick_address && idle {
+            self.address = Some(AddressForm::default());
+        }
+        let addressed = self.address_form(&ctx);
         if let Some(from) = self.repairable.clone().filter(|_| repair) {
             self.pick_repair(&ctx, frame, from);
         }
@@ -1030,9 +1309,12 @@ impl eframe::App for App {
         } else if pick_annotations {
             Some(Next::Annotations)
         } else {
-            None
+            addressed
         };
-        if idle && let Some(next) = next {
+        let addressing = matches!(next, Some(Next::Address { .. }));
+        if (idle || addressing)
+            && let Some(next) = next
+        {
             // Another capture, or annotations in place of these, asks first where it would lose
             // their changes.
             match unsaved {
@@ -1197,6 +1479,7 @@ mod tests {
             repairing: None,
             unzipping: None,
             spools: std::env::temp_dir().join("tickwave-viewer-tests"),
+            address: None,
             leaving: None,
             closing: false,
             #[cfg(feature = "figures")]
@@ -1388,14 +1671,17 @@ mod tests {
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
         press(&mut app, &ctx, "Open without saving");
         assert_eq!(
-            app.opening.as_ref().map(|o| o.path.clone()),
+            app.opening.as_ref().and_then(|o| o.file.clone()),
             Some(other.clone())
         );
 
         let (_dir, ctx, mut app) = shown(false);
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
         assert!(app.leaving.is_none());
-        assert_eq!(app.opening.as_ref().map(|o| o.path.clone()), Some(other));
+        assert_eq!(
+            app.opening.as_ref().and_then(|o| o.file.clone()),
+            Some(other)
+        );
     }
 
     /// A frame of `app` with `paths` dropped on its window together.
@@ -1748,6 +2034,493 @@ mod tests {
             !nodes.iter().any(|(l, _)| l == "Repair a copy…"),
             "{nodes:?}"
         );
+    }
+
+    /// A server for `files`, each at `/f/<name>`, keeping to RFC 9110; anything else is a 404.
+    fn site(files: Vec<(String, Vec<u8>)>) -> crate::http::tests::Server {
+        use crate::http::tests::{Reply, head, ranged, serve};
+        serve(move |asked| {
+            let found = (files.iter()).find(|(name, _)| asked.path == format!("/f/{name}"));
+            match found {
+                Some((_, file)) if asked.range.is_some() => ranged(file, asked, "\"v1\""),
+                Some((_, file)) => Reply::Answer {
+                    head: head("200 OK", &[("Content-Length", file.len().to_string())]),
+                    body: file.clone(),
+                },
+                None => Reply::Answer {
+                    head: head("404 Not Found", &[("Content-Length", "0".into())]),
+                    body: Vec::new(),
+                },
+            }
+        })
+    }
+
+    fn fixture_bytes(name: &str) -> Vec<u8> {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        std::fs::read(fixtures.join(name)).unwrap()
+    }
+
+    /// The toolbar's line, by the labels of the last frame drawn.
+    fn toolbar_says(app: &mut App, ctx: &Context, words: &str) -> bool {
+        quiet(app, ctx).iter().any(|(l, _)| l == words)
+    }
+
+    /// Open an address… opens the recording at the address given with the sidecar at the one
+    /// given, its includes read from beside it; nothing is guessed beside an address without one.
+    #[test]
+    fn an_address_opens_with_the_sidecar_at_its_address() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
+        let names = [
+            "identify-swd.tickwave",
+            "identify-swd.annotations.toml",
+            "identify-swd.swd.jsonl",
+        ];
+        let server = site(names.map(|n| (n.to_owned(), fixture_bytes(n))).into());
+        let ctx = desktop_context();
+        let mut app = app(None);
+        app.address = Some(AddressForm {
+            recording: server.url("/f/identify-swd.tickwave"),
+            sidecar: server.url("/f/identify-swd.annotations.toml"),
+            ..AddressForm::default()
+        });
+        // A modal lays itself out in its first frame and shows from the next.
+        quiet(&mut app, &ctx);
+        press(&mut app, &ctx, "Open");
+        assert!(app.address.is_none(), "the form put away");
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none() && (app.capture.is_some() || app.error.is_some())
+        });
+        assert_eq!(app.error, None);
+        let capture = app.capture.as_ref().unwrap();
+        assert_eq!(capture.source.name(), "identify-swd.tickwave");
+        assert_eq!(capture.annotation_failure(), None, "its includes read");
+        assert_eq!(
+            capture.sidecar_path(),
+            Some(Path::new("identify-swd.annotations.toml"))
+        );
+        let paths: Vec<String> = server.asked().into_iter().map(|a| a.path).collect();
+        assert!(
+            paths.contains(&"/f/identify-swd.swd.jsonl".to_owned()),
+            "{paths:?}"
+        );
+        // Without a sidecar's address, none beside the recording's is asked for.
+        let before = server.asked().len();
+        app.open_given(
+            &ctx,
+            PathBuf::from(server.url("/f/identify-swd.tickwave")),
+            None,
+            OpenAt::default(),
+        );
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none()
+        });
+        assert_eq!(app.capture.as_ref().unwrap().sidecar_path(), None);
+        let asked: Vec<String> = server.asked()[before..]
+            .iter()
+            .map(|a| a.path.clone())
+            .collect();
+        assert!(
+            asked.iter().all(|p| p == "/f/identify-swd.tickwave"),
+            "{asked:?}"
+        );
+    }
+
+    /// The command line takes an address for the recording and for its sidecar, and a local
+    /// recording with its sidecar's address.
+    #[test]
+    fn the_command_line_takes_addresses() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
+        let names = ["identify-swd.annotations.toml", "identify-swd.swd.jsonl"];
+        let server = site(names.map(|n| (n.to_owned(), fixture_bytes(n))).into());
+        let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
+        let ctx = desktop_context();
+        let mut app = app(None);
+        app.open_given(
+            &ctx,
+            dir.path().join("identify-swd.tickwave"),
+            Some(PathBuf::from(
+                server.url("/f/identify-swd.annotations.toml"),
+            )),
+            OpenAt::default(),
+        );
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none()
+        });
+        assert_eq!(app.error, None);
+        let capture = app.capture.as_ref().unwrap();
+        assert_eq!(capture.annotation_failure(), None);
+        assert_eq!(
+            capture.source.file(),
+            Some(dir.path().join("identify-swd.tickwave").as_path())
+        );
+        assert!(is_address("HTTPS://example.org/a.tickwave"));
+        assert!(!is_address("httpx://example.org/a.tickwave"));
+        assert!(!is_address("http:/"));
+    }
+
+    /// Ctrl+L, and ▾ → Open an address…, show the form; an Open with something that isn't an
+    /// address says so and keeps the form; Cancel puts it away.
+    #[test]
+    fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
+        let ctx = desktop_context();
+        let mut app = app(None);
+        let ctrl_l = egui::Event::Key {
+            key: egui::Key::L,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(&mut app, &ctx, vec![ctrl_l], false, None).drop_without_applying_deltas();
+        assert!(app.address.is_some());
+        // The keyboard goes to the recording's field: typing fills it.
+        quiet(&mut app, &ctx);
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Text("https://e.org/x".into())],
+            false,
+            None,
+        )
+        .drop_without_applying_deltas();
+        assert_eq!(app.address.as_ref().unwrap().recording, "https://e.org/x");
+        for (recording, sidecar) in [
+            ("example.org/a.tickwave", ""),
+            ("https://e.org/a.tickwave", "a.toml"),
+        ] {
+            let form = app.address.as_mut().unwrap();
+            form.recording = recording.into();
+            form.sidecar = sidecar.into();
+            press(&mut app, &ctx, "Open");
+            assert!(app.opening.is_none(), "{recording}");
+            assert!(toolbar_says(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
+        }
+        press(&mut app, &ctx, "Cancel");
+        assert!(app.address.is_none());
+        press(&mut app, &ctx, "▾");
+        press(&mut app, &ctx, "Open an address… Ctrl+L");
+        assert!(app.address.is_some());
+    }
+
+    /// An address that doesn't give a recording says why in the Open page's words: a 404, no
+    /// answer; one cut off says to download it, and offers no repair.
+    #[test]
+    fn an_address_that_fails_says_why_in_the_open_pages_words() {
+        let cut = fixture_bytes("swd50-cut.tickwave")[..60_000].to_vec();
+        let server = site(vec![("cut.tickwave".into(), cut)]);
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let ctx = desktop_context();
+        let missing = server.url("/f/missing.tickwave");
+        for (url, says) in [
+            (
+                missing.clone(),
+                format!("There's no file at {missing}: the server answered 404."),
+            ),
+            (
+                format!("http://127.0.0.1:{port}/gone.tickwave"),
+                "gone.tickwave didn't arrive: the server gave no answer.".to_owned(),
+            ),
+            (
+                server.url("/f/cut.tickwave"),
+                "cut.tickwave is a tickwave recording cut off before its end, or still being \
+                 written. Download it, and the command tickwave repair finishes the copy."
+                    .to_owned(),
+            ),
+        ] {
+            let mut app = app(None);
+            app.open_address(&ctx, url.clone(), None, OpenAt::default());
+            run_until(&mut app, &ctx, SIZE, "the open", |app| {
+                app.opening.is_none()
+            });
+            assert_eq!(app.error.as_deref(), Some(says.as_str()), "{url}");
+            assert!(toolbar_says(&mut app, &ctx, &says), "{url}");
+            assert_eq!(app.repairable, None, "{url}");
+        }
+    }
+
+    /// A server that ignores Range dribbling the whole file: the app's open of it, a spool file
+    /// begun, and the spool folder.
+    fn dribbling(ctx: &Context) -> (crate::http::tests::Server, tempfile::TempDir, App) {
+        use crate::http::tests::{Reply, head, serve};
+        let file = fixture_bytes("swd-long.tickwave");
+        let server = serve(move |_| Reply::Dribble {
+            head: head("200 OK", &[("Content-Length", file.len().to_string())]),
+            body: file.clone(),
+        });
+        let spools = tempfile::tempdir().unwrap();
+        let mut app = app(None);
+        app.spools = spools.path().to_owned();
+        app.open_address(
+            ctx,
+            server.url("/f/swd-long.tickwave"),
+            None,
+            OpenAt::default(),
+        );
+        let spooled = |dir: &Path| std::fs::read_dir(dir).map_or(0, |d| d.count());
+        let t = std::time::Instant::now();
+        while app
+            .opening
+            .as_ref()
+            .is_none_or(|o| o.received.got.load(Ordering::Relaxed) == 0)
+            || spooled(spools.path()) == 0
+        {
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(10),
+                "the spool begun"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        (server, spools, app)
+    }
+
+    /// Frames until the folder `dir` holds no file: within 2 s, well inside the 4.7 s the server
+    /// takes to send the whole file, so a stop that isn't heard shows.
+    fn emptied(app: &mut App, ctx: &Context, dir: &Path) {
+        let empty = |dir: &Path| std::fs::read_dir(dir).map_or(true, |mut d| d.next().is_none());
+        let t = std::time::Instant::now();
+        while !empty(dir) {
+            quiet(app, ctx);
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(2),
+                "{dir:?} emptied"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A file a server sends whole says how much has come; another open replaces it, which
+    /// stops it, and its spool file goes.
+    #[test]
+    fn a_new_open_replaces_one_under_way_leaving_no_spool() {
+        let ctx = desktop_context();
+        let (_server, spools, mut app) = dribbling(&ctx);
+        let nodes = quiet(&mut app, &ctx);
+        assert!(
+            nodes
+                .iter()
+                .any(|(l, _)| l.starts_with("Opening swd-long.tickwave: ") && l.contains(" of ")),
+            "{nodes:?}"
+        );
+        // Open… and ▾ stay ready while it opens.
+        let out = frame(&mut app, &ctx, vec![], false, None);
+        let ready = crate::testing::nodes_of(&out);
+        out.drop_without_applying_deltas();
+        for label in ["Open…", "▾"] {
+            let node = ready.iter().find(|n| n.label == label).unwrap();
+            assert!(!node.off, "{label}");
+        }
+        let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
+        app.open(
+            &ctx,
+            dir.path().join("identify-swd.tickwave"),
+            None,
+            OpenAt::default(),
+        );
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none()
+        });
+        assert_eq!(
+            app.capture.as_ref().unwrap().source.name(),
+            "identify-swd.tickwave"
+        );
+        emptied(&mut app, &ctx, spools.path());
+    }
+
+    /// Stop stops an address's open, and its spool file goes.
+    #[test]
+    fn stop_stops_an_address_and_leaves_no_spool() {
+        let ctx = desktop_context();
+        let (_server, spools, mut app) = dribbling(&ctx);
+        press(&mut app, &ctx, "Stop");
+        assert!(app.opening.is_none());
+        emptied(&mut app, &ctx, spools.path());
+        assert!(app.capture.is_none() && app.error.is_none());
+    }
+
+    /// A frame of `app` at input time `time`, its logic run too.
+    fn frame_at(app: &mut App, ctx: &Context, time: f64) -> Vec<(String, egui::Rect)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut eframe = eframe::Frame::_new_kittest();
+        let out = annotation_edit::tests::as_frame(|| {
+            ctx.run_ui(input, |ui| {
+                eframe::App::logic(app, ui.ctx(), &mut eframe);
+                eframe::App::ui(app, ui, &mut eframe)
+            })
+        });
+        let nodes = labelled(&out);
+        out.drop_without_applying_deltas();
+        nodes
+    }
+
+    /// An open that hasn't answered after 5 s of input time says it is still loading, as the
+    /// web's notice does; before that it names what it opens.
+    #[test]
+    fn an_open_slow_to_answer_says_it_is_still_loading_after_five_seconds() {
+        let server = crate::http::tests::serve(|_| crate::http::tests::Reply::Silent);
+        let ctx = desktop_context();
+        let mut app = app(None);
+        frame_at(&mut app, &ctx, 100.0);
+        app.open_address(
+            &ctx,
+            server.url("/f/slow.tickwave"),
+            None,
+            OpenAt::default(),
+        );
+        let said = |nodes: &[(String, egui::Rect)], w: &str| nodes.iter().any(|(l, _)| l == w);
+        let early = frame_at(&mut app, &ctx, 104.9);
+        assert!(said(&early, "Opening slow.tickwave"), "{early:?}");
+        assert!(!said(&early, STILL_LOADING));
+        let late = frame_at(&mut app, &ctx, 105.0);
+        assert!(said(&late, STILL_LOADING), "{late:?}");
+        app.opening = None;
+    }
+
+    /// The plot's data that hasn't come after 5 s of input time says it is still loading, and a
+    /// read that fails says the data did not load.
+    #[test]
+    fn data_slow_or_failing_to_come_says_so_on_the_toolbar() {
+        use crate::http::tests::{Reply, head, ranged, serve, written_once};
+        let file = written_once();
+        let tail = format!("bytes=-{}", 32 << 10);
+        let failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server = {
+            let failing = Arc::clone(&failing);
+            serve(move |asked| {
+                if asked.range.as_deref() == Some(tail.as_str()) {
+                    return ranged(file, asked, "\"v1\"");
+                }
+                if failing.load(Ordering::SeqCst) {
+                    return Reply::Answer {
+                        head: head(
+                            "500 Internal Server Error",
+                            &[("Content-Length", "0".into())],
+                        ),
+                        body: Vec::new(),
+                    };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                ranged(file, asked, "\"v1\"")
+            })
+        };
+        let ctx = desktop_context();
+        let mut app = app(None);
+        app.open_address(&ctx, server.url("/f/r.tickwave"), None, OpenAt::default());
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none()
+        });
+        assert!(app.capture.is_some(), "{:?}", app.error);
+        let said = |nodes: &[(String, egui::Rect)], w: &str| nodes.iter().any(|(l, _)| l == w);
+        let first = frame_at(&mut app, &ctx, 200.0);
+        assert!(
+            app.capture.as_ref().unwrap().viewer_busy(),
+            "the first frame's data on its way"
+        );
+        assert!(!said(&first, STILL_LOADING));
+        frame_at(&mut app, &ctx, 204.9);
+        let late = frame_at(&mut app, &ctx, 205.0);
+        assert!(said(&late, STILL_LOADING), "{late:?}");
+        failing.store(true, Ordering::SeqCst);
+        let t = std::time::Instant::now();
+        let mut time = 205.0;
+        loop {
+            time += 0.016;
+            let nodes = frame_at(&mut app, &ctx, time);
+            if let Some((l, _)) = nodes
+                .iter()
+                .find(|(l, _)| l.starts_with("Data did not load: "))
+            {
+                assert!(l.ends_with("HTTP 500"), "{l}");
+                break;
+            }
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(20),
+                "{nodes:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The counts for each fixture opened by its address through the app, as a table in
+    /// `TICKWAVE_COUNTS_APP` where it is set: requests and bytes from Open to the first frame
+    /// drawn with its data.
+    #[test]
+    fn counts_by_address_through_the_app() {
+        let Some(out) = std::env::var_os("TICKWAVE_COUNTS_APP") else {
+            return;
+        };
+        let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"));
+        let mut files: Vec<(String, Vec<u8>)> = ["fixtures", "fixtures-local"]
+            .iter()
+            .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
+            .flatten()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "tickwave") && p.is_file())
+            .map(|p| {
+                (
+                    p.strip_prefix(&root).unwrap().display().to_string(),
+                    std::fs::read(&p).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files.push((
+            "written in the test".into(),
+            crate::http::tests::written_once().to_vec(),
+        ));
+        let mut table = String::from(
+            "| recording | size | Open to the first frame with its data |\n| --- | ---: | ---: |\n",
+        );
+        for (name, file) in files {
+            let size = file.len();
+            let server = crate::http::tests::serve(move |asked| {
+                crate::http::tests::ranged(&file, asked, "\"v1\"")
+            });
+            let ctx = desktop_context();
+            let mut app = app(None);
+            app.open_address(&ctx, server.url("/r.tickwave"), None, OpenAt::default());
+            let t = std::time::Instant::now();
+            let mut last = (server.counts(), std::time::Instant::now());
+            let cell = loop {
+                quiet(&mut app, &ctx);
+                let input = egui::RawInput::default();
+                ctx.run_ui(input, |ui| {
+                    eframe::App::logic(&mut app, ui.ctx(), &mut eframe::Frame::_new_kittest())
+                })
+                .drop_without_applying_deltas();
+                if server.counts() != last.0 {
+                    last = (server.counts(), std::time::Instant::now());
+                }
+                let settled = app.opening.is_none()
+                    && app.capture.as_ref().is_none_or(|c| !c.viewer_busy())
+                    && last.1.elapsed() > std::time::Duration::from_millis(300);
+                if settled {
+                    let (r, b) = last.0;
+                    break match &app.error {
+                        Some(e) => e.clone(),
+                        None => format!("{r} / {:.1} KiB", b as f64 / 1024.0),
+                    };
+                }
+                assert!(t.elapsed() < std::time::Duration::from_secs(30), "{name}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            table.push_str(&format!(
+                "| {name} | {:.1} KiB | {cell} |\n",
+                size as f64 / 1024.0
+            ));
+        }
+        std::fs::write(out, table).unwrap();
     }
 
     /// A zip the viewer can't take says why on the toolbar, in the Open page's words.

@@ -149,7 +149,7 @@ impl Sidecar {
     }
 }
 
-fn check_name(name: &str) -> Result<(), String> {
+pub fn check_name(name: &str) -> Result<(), String> {
     if name.contains(['/', '\\']) || Path::new(name).file_name() != Some(OsStr::new(name)) {
         return Err(format!(
             "include {name:?} must name a file beside the sidecar"

@@ -18,6 +18,10 @@ use tempfile::NamedTempFile;
 use ureq::http::{Response, Uri, header};
 use ureq::{Body, ResponseExt};
 
+use escapement_tickwave_format::annotations;
+use escapement_tickwave_format::record::MAX_BUNDLE;
+
+use crate::sidecar::{Sidecar, check_name};
 use crate::source::SPOOL_PREFIX;
 
 /// What a `Content-Range` header says: the bytes a 206 answer holds, or a 416's size.
@@ -202,29 +206,11 @@ impl Http {
         })?;
         let host = uri.host().unwrap_or("the server").to_owned();
         let name = name_of(&uri).unwrap_or_else(|| url.to_owned());
-        let mut config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(5)
-            .save_redirect_history(true)
-            .accept_encoding("")
-            .user_agent(concat!("tickwave-viewer/", env!("CARGO_PKG_VERSION")))
-            .timeout_connect(Some(options.connect))
-            .timeout_recv_response(Some(options.answer))
-            .timeout_per_read(Some(options.read))
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .unversioned_rustls_crypto_provider(Arc::new(ring()))
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            );
-        if !options.proxies {
-            config = config.proxy(None);
-        }
         let mut http = Self {
             url: url.to_owned(),
             name,
             host,
-            agent: config.build().into(),
+            agent: agent(&options),
             options,
             size: 0,
             validator: None,
@@ -321,15 +307,9 @@ impl Http {
         if let Some(validator) = &self.validator {
             request = request.header(header::IF_RANGE, validator);
         }
-        let res = request.call().map_err(|e| match e {
-            ureq::Error::Io(_)
-            | ureq::Error::Timeout(_)
-            | ureq::Error::HostNotFound
-            | ureq::Error::ConnectionFailed
-            | ureq::Error::Tls(_)
-            | ureq::Error::Rustls(_) => self.network(e),
-            other => self.refused(&format!("the server's answer can't be read ({other})")),
-        })?;
+        let res = request
+            .call()
+            .map_err(|e| unanswered(e, &self.name, &self.host))?;
         if res.get_redirect_history().is_some_and(downgraded) {
             return Err(self.refused("a redirect took it from https to http"));
         }
@@ -615,6 +595,135 @@ impl Bytes for Http {
     }
 }
 
+/// The reader's agent: timeouts and proxies as `options` say, redirects followed and kept, no
+/// compression asked for, and TLS through rustls over ring with the system's certificates.
+fn agent(options: &Options) -> ureq::Agent {
+    let mut config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(5)
+        .save_redirect_history(true)
+        .accept_encoding("")
+        .user_agent(concat!("tickwave-viewer/", env!("CARGO_PKG_VERSION")))
+        .timeout_connect(Some(options.connect))
+        .timeout_recv_response(Some(options.answer))
+        .timeout_per_read(Some(options.read))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(Arc::new(ring()))
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        );
+    if !options.proxies {
+        config = config.proxy(None);
+    }
+    config.build().into()
+}
+
+/// The sidecar at `url` and the files it includes, each at the same address with its name in
+/// place of the sidecar's: each read whole, together no more than a sidecar holds
+/// (`MAX_BUNDLE`), as a local sidecar's files are read.
+pub fn sidecar(url: &str, options: &Options) -> Result<Sidecar, HttpError> {
+    let uri: Uri = url.parse().map_err(|_| HttpError::Refused {
+        name: url.to_owned(),
+        why: "isn't an address".into(),
+    })?;
+    let name = name_of(&uri).unwrap_or_else(|| url.to_owned());
+    let agent = agent(options);
+    let mut left = MAX_BUNDLE as u64;
+    let mut whole = |url: &str, name: &str| -> Result<String, HttpError> {
+        let refused = |why: String| HttpError::Refused {
+            name: name.to_owned(),
+            why,
+        };
+        let host = uri.host().unwrap_or("the server");
+        let mut res = (agent.get(url).call()).map_err(|e| unanswered(e, name, host))?;
+        if res.get_redirect_history().is_some_and(downgraded) {
+            return Err(refused("a redirect took it from https to http".into()));
+        }
+        let status = res.status().as_u16();
+        if status != 200 {
+            return Err(HttpError::Status {
+                url: url.to_owned(),
+                status,
+            });
+        }
+        let mut bytes = Vec::new();
+        (res.body_mut().as_reader().take(left + 1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| HttpError::Network {
+                name: name.to_owned(),
+                host: uri.host().unwrap_or("the server").to_owned(),
+                why: e.to_string(),
+            })?;
+        if bytes.len() as u64 > left {
+            return Err(refused(format!(
+                "the sidecar and its includes take more than the {} MiB a sidecar holds",
+                MAX_BUNDLE >> 20
+            )));
+        }
+        left -= bytes.len() as u64;
+        String::from_utf8(bytes).map_err(|_| refused("isn't UTF-8 text".into()))
+    };
+    let hand = whole(url, &name)?;
+    let mut files: Vec<(String, String)> = Vec::new();
+    for include in annotations::include_order(&hand).unwrap_or_default() {
+        check_name(&include).map_err(|why| HttpError::Refused {
+            name: name.clone(),
+            why,
+        })?;
+        if files.iter().any(|(n, _)| *n == include) {
+            continue;
+        }
+        let text = whole(&beside(&uri, &include), &include)?;
+        files.push((include, text));
+    }
+    Ok(Sidecar {
+        path: PathBuf::from(&name),
+        hand,
+        files,
+    })
+}
+
+/// A request to the file `name` at `host` that brought no answer it can use: none at all, from
+/// a name not found to a timeout, or one it can't read.
+fn unanswered(error: ureq::Error, name: &str, host: &str) -> HttpError {
+    match error {
+        ureq::Error::Io(_)
+        | ureq::Error::Timeout(_)
+        | ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Tls(_)
+        | ureq::Error::Rustls(_) => HttpError::Network {
+            name: name.to_owned(),
+            host: host.to_owned(),
+            why: error.to_string(),
+        },
+        other => HttpError::Refused {
+            name: name.to_owned(),
+            why: format!("the server's answer can't be read ({other})"),
+        },
+    }
+}
+
+/// The address of the file `name` beside `uri`: its path's last part in place of `uri`'s, its
+/// query and fragment dropped, the name percent-escaped where it has to be.
+fn beside(uri: &Uri, name: &str) -> String {
+    let path = uri.path();
+    let folder = &path[..path.rfind('/').map_or(0, |at| at + 1)];
+    let mut escaped = String::new();
+    for b in name.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                escaped.push(b as char)
+            }
+            other => escaped.push_str(&format!("%{other:02X}")),
+        }
+    }
+    let scheme = uri.scheme_str().unwrap_or("https");
+    let authority = uri.authority().map_or("", |a| a.as_str());
+    format!("{scheme}://{authority}{folder}{escaped}")
+}
+
 /// rustls's cryptography over ring.
 #[expect(
     deprecated,
@@ -640,6 +749,14 @@ fn header_of(res: &Response<Body>, name: header::HeaderName) -> Option<String> {
 fn validator(res: &Response<Body>) -> Option<String> {
     let etag = header_of(res, header::ETAG).filter(|e| !e.starts_with("W/"));
     etag.or_else(|| header_of(res, header::LAST_MODIFIED))
+}
+
+/// The name of the file at `url`, as the viewer says it: its address's last part, its escapes
+/// undone, or the address itself where it has no last part.
+pub fn name_of_address(url: &str) -> String {
+    (url.parse::<Uri>().ok().as_ref())
+        .and_then(name_of)
+        .unwrap_or_else(|| url.to_owned())
 }
 
 /// The last part of `uri`'s path, its percent escapes undone, as the Open page names a file by
@@ -692,6 +809,11 @@ pub(crate) mod tests {
         Silent,
         /// A status line a byte every 300 ms, for 3 s.
         Trickle,
+        /// A head, then a body 4 KiB every 50 ms.
+        Dribble {
+            head: String,
+            body: Vec<u8>,
+        },
     }
 
     /// A server on 127.0.0.1 at a port the system picks, answering each request as `answer`
@@ -768,6 +890,16 @@ pub(crate) mod tests {
                             let _ = stream.flush();
                         }
                         Reply::Silent => std::thread::sleep(Duration::from_secs(3)),
+                        Reply::Dribble { head, body } => {
+                            let _ = stream.write_all(head.as_bytes());
+                            for chunk in body.chunks(4096) {
+                                count.fetch_add(chunk.len() as u64, Ordering::SeqCst);
+                                if stream.write_all(chunk).is_err() {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                        }
                         Reply::Trickle => {
                             for b in b"HTTP/1.1 200 OK" {
                                 if stream.write_all(&[*b]).is_err() {
@@ -1941,6 +2073,57 @@ pub(crate) mod tests {
     pub fn written_once() -> &'static [u8] {
         static WRITTEN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         WRITTEN.get_or_init(written)
+    }
+
+    /// A sidecar by its address is read whole with the files it includes, each at the same
+    /// address with its own name, escaped; an include that names another folder is refused, and
+    /// so is a status other than 200.
+    #[test]
+    fn a_sidecar_by_its_address_reads_its_includes_beside_it() {
+        let hand = "format = \"tickwave-annotations/1\"\ninclude = [\"a b.jsonl\", \"c.jsonl\"]\n";
+        let server = serve(move |asked| {
+            let body = match asked.path.as_str() {
+                "/x/s.annotations.toml?v=2" => hand.as_bytes().to_vec(),
+                "/x/a%20b.jsonl" => b"{\"a\":1}\n".to_vec(),
+                "/x/c.jsonl" => b"{\"c\":1}\n".to_vec(),
+                "/y/bad.toml" => b"include = [\"../c.jsonl\"]\n".to_vec(),
+                _ => {
+                    return Reply::Answer {
+                        head: head("404 Not Found", &[("Content-Length", "0".into())]),
+                        body: Vec::new(),
+                    };
+                }
+            };
+            Reply::Answer {
+                head: head("200 OK", &[("Content-Length", body.len().to_string())]),
+                body,
+            }
+        });
+        let spools = tempfile::tempdir().unwrap();
+        let read = sidecar(
+            &server.url("/x/s.annotations.toml?v=2"),
+            &options(spools.path()),
+        )
+        .unwrap();
+        assert_eq!(read.path, PathBuf::from("s.annotations.toml"));
+        assert_eq!(read.hand, hand);
+        assert_eq!(
+            read.files,
+            [
+                ("a b.jsonl".to_owned(), "{\"a\":1}\n".to_owned()),
+                ("c.jsonl".to_owned(), "{\"c\":1}\n".to_owned())
+            ]
+        );
+        let bad = sidecar(&server.url("/y/bad.toml"), &options(spools.path())).unwrap_err();
+        assert_eq!(
+            bad.to_string(),
+            "bad.toml: include \"../c.jsonl\" must name a file beside the sidecar"
+        );
+        let url = server.url("/z/none.toml");
+        assert!(matches!(
+            sidecar(&url, &options(spools.path())),
+            Err(HttpError::Status { status: 404, .. })
+        ));
     }
 
     /// A file is named by its address's last part, its escapes undone, as the Open page names it.

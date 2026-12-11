@@ -25,10 +25,6 @@ pub enum Source {
     Zipped(Arc<Zipped>),
     /// One reader for the address, which the view, the decode and the editor share, and with it
     /// the pages it keeps.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no control opens an address yet")
-    )]
     Url(Arc<Http>),
 }
 
