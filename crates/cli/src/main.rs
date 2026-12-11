@@ -3961,4 +3961,72 @@ mod tests {
         let (_, _, was) = read_footer(&input).unwrap();
         assert_eq!(head.header.content_id, was.header.content_id);
     }
+
+    /// A Saleae export whose files record two rates, 25 MS/s analog beside 1 GHz digital, as
+    /// version 1 and as version 0, where the digital edges, 8 ns apart, put the inferred rate at
+    /// 125 MHz. Each verifies against its export: a version 0 one at the rate it was made at.
+    #[test]
+    fn an_export_of_two_rates_verifies_against_its_export() {
+        let root = tempfile::tempdir().unwrap();
+        for (version, timebase) in [(1i32, 1_000_000_000), (0, 125_000_000)] {
+            let dir = root.path().join(format!("v{version}"));
+            fs::create_dir(&dir).unwrap();
+            let preamble = |kind: i32| {
+                let mut b = b"<SALEAE>".to_vec();
+                b.extend(version.to_le_bytes());
+                b.extend(kind.to_le_bytes());
+                if version == 1 {
+                    b.extend(1i64.to_le_bytes());
+                }
+                b
+            };
+            let mut digital = preamble(0);
+            digital.extend(0u32.to_le_bytes());
+            if version == 1 {
+                digital.extend(1e9f64.to_le_bytes());
+            }
+            let edges = [8u32, 16, 24, 56, 4_000];
+            // Its begin, its end and its count.
+            digital.extend(0f64.to_le_bytes());
+            digital.extend(10e-6f64.to_le_bytes());
+            digital.extend((edges.len() as u64).to_le_bytes());
+            for k in edges {
+                digital.extend((f64::from(k) * 1e-9).to_le_bytes());
+            }
+            fs::write(dir.join("digital_0.bin"), digital).unwrap();
+            let mut analog = preamble(1);
+            analog.extend(16e-9f64.to_le_bytes());
+            if version == 1 {
+                analog.extend(0f64.to_le_bytes());
+                analog.extend(25e6f64.to_le_bytes());
+            } else {
+                analog.extend(25_000_000u64.to_le_bytes());
+            }
+            analog.extend(1u64.to_le_bytes());
+            analog.extend(300u64.to_le_bytes());
+            for i in 0..300u16 {
+                analog.extend((f32::from(i) * 0.5).to_le_bytes());
+            }
+            fs::write(dir.join("analog_0.bin"), analog).unwrap();
+            let output = root.path().join(format!("v{version}.tickwave"));
+            let cli = Cli::try_parse_from([
+                "tickwave".as_ref(),
+                "convert".as_ref(),
+                "saleae".as_ref(),
+                dir.as_os_str(),
+                "-o".as_ref(),
+                output.as_os_str(),
+                "--channel".as_ref(),
+                "digital_0=D".as_ref(),
+                "--channel".as_ref(),
+                "analog_0=A".as_ref(),
+            ])
+            .unwrap();
+            execute(cli.command, 64 << 20).unwrap();
+            let (_, _, head) = read_footer(&output).unwrap();
+            assert_eq!(head.header.timebase.num(), timebase, "version {version}");
+            verify_file(&output, std::slice::from_ref(&dir), 64 << 20)
+                .unwrap_or_else(|e| panic!("version {version}: {e:#}"));
+        }
+    }
 }
