@@ -5,14 +5,15 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use escapement_tickwave_format::annotations::Annotation;
 use escapement_tickwave_format::annotations::roles::dash_fits;
+use escapement_tickwave_format::annotations::{Annotation, OverlayScale};
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap, Ratio};
 use escapement_tickwave_view::columns::{
     self, AnalogOverview, DigitalOverview, Edges, Grid, SampleRuns, Samples, State,
 };
 use escapement_tickwave_view::notes::{self, NoteIn};
+use escapement_tickwave_view::overlay::{self, RowOf};
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
@@ -997,4 +998,148 @@ fn notes() {
         }
         other => panic!("notes has no {other}"),
     });
+}
+
+fn dash_out(d: &Dash) -> Value {
+    match d {
+        Dash::Solid => json!("solid"),
+        Dash::Pattern(p) => floats_out(p),
+    }
+}
+
+fn dash_in(v: &Value) -> Dash {
+    match v.as_str() {
+        Some("solid") => Dash::Solid,
+        _ => Dash::Pattern(floats(v)),
+    }
+}
+
+fn overlay_scale(v: &Value) -> OverlayScale {
+    match v.as_str() {
+        Some("shared") => OverlayScale::Shared,
+        Some("own") => OverlayScale::Own,
+        other => panic!("no scale {other:?}"),
+    }
+}
+
+fn ranges_in(v: &Value) -> Vec<Option<ValueRange>> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|r| opt(r, range_in))
+        .collect()
+}
+
+fn ranges_out(rs: &[Option<ValueRange>]) -> Value {
+    Value::Array(
+        rs.iter()
+            .map(|r| r.map_or(Value::Null, range_out))
+            .collect(),
+    )
+}
+
+fn limits_out(l: &ScaleLimits) -> Value {
+    json!({"whole": range_out(l.whole), "min_span": num(l.min_span), "max_span": num(l.max_span)})
+}
+
+#[test]
+fn overlay() {
+    let indices = |v: &Value| -> Vec<usize> { ticks(v).into_iter().map(|c| c as usize).collect() };
+    run("overlay", |name, a, _| match name {
+        "rows" => {
+            let members: Vec<Vec<usize>> = a["overlays"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(indices)
+                .collect();
+            let rows = overlay::rows(&indices(&a["order"]), members, &indices(&a["unavailable"]));
+            Value::Array(
+                (rows.iter())
+                    .map(|r| match r {
+                        RowOf::Channel(c) => json!({"channel": c}),
+                        RowOf::Overlay { overlay, traces } => {
+                            json!({"overlay": overlay, "traces": traces})
+                        }
+                    })
+                    .collect(),
+            )
+        }
+        "ranges" => ranges_out(&overlay::ranges(
+            overlay_scale(&a["scale"]),
+            &ranges_in(&a["fits"]),
+        )),
+        "limits" => {
+            let resolutions: Vec<Option<f64>> = a["resolutions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| opt(r, f))
+                .collect();
+            let got = overlay::limits(
+                overlay_scale(&a["scale"]),
+                &ranges_in(&a["wholes"]),
+                &resolutions,
+            );
+            Value::Array(
+                got.iter()
+                    .map(|l| l.as_ref().map_or(Value::Null, limits_out))
+                    .collect(),
+            )
+        }
+        "zoom_each" | "move_each" => {
+            let ranges: Vec<ValueRange> = a["ranges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(range_in)
+                .collect();
+            let lims: Vec<ScaleLimits> =
+                a["limits"].as_array().unwrap().iter().map(limits).collect();
+            let got = match name {
+                "zoom_each" => overlay::zoom_each(&ranges, &lims, f(&a["place"]), f(&a["factor"])),
+                _ => overlay::move_each(&ranges, &lims, f(&a["share"])),
+            };
+            Value::Array(got.into_iter().map(range_out).collect())
+        }
+        "neutral" => overlay::neutral(uint(&a["place"]) as usize).map_or(
+            Value::Null,
+            |n| json!({"token": n.token, "fallback": floats_out(n.fallback)}),
+        ),
+        "dash" => {
+            let given = opt(&a["dash"], floats);
+            let tokens = a["tokens"].as_object().unwrap().clone();
+            dash_out(&overlay::dash(
+                given.as_deref(),
+                uint(&a["place"]) as usize,
+                |name| tokens.get(name).map(floats),
+            ))
+        }
+        "swatch_length" => num(overlay::swatch_length(
+            &dash_in(&a["dash"]),
+            f(&a["line_width"]),
+            f(&a["at_least"]),
+        )),
+        other => panic!("overlay has no {other}"),
+    });
+}
+
+/// The neutral dashes' fallbacks are the values tickwave's copy of the design system's tokens
+/// gives, which the design job holds to the site's: the renderers that read the tokens and those
+/// that can't draw alike.
+#[test]
+fn the_neutral_dashes_fallbacks_are_the_tokens() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../site/tokens.css");
+    let css = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    for n in overlay::NEUTRAL {
+        let at = css
+            .find(&format!("{}:", n.token))
+            .unwrap_or_else(|| panic!("no {}", n.token));
+        let value = css[at + n.token.len() + 1..].split(';').next().unwrap();
+        let numbers: Vec<f64> = value
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
+        assert_eq!(numbers, n.fallback, "{}", n.token);
+    }
 }

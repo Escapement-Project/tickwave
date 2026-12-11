@@ -12,6 +12,7 @@ pub mod cursor;
 mod js;
 mod markers;
 pub mod notes;
+pub mod overlay;
 mod periods;
 pub mod probe;
 mod query;

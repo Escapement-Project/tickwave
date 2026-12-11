@@ -1,0 +1,136 @@
+// Overlaid channels (ANNOTATIONS.md, "Overlays"): which rows a view lays out for the channels it
+// shows, an overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale,
+// and a trace's dash and its key's swatch. A port of crates/view's `overlay`; both are held to
+// testdata/view/overlay.json.
+
+import { dashFits } from "../roles.ts";
+import { moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "./scale.ts";
+
+export type Scale = "shared" | "own";
+
+/** A row a view lays out: a channel in a row of its own, or an overlay, by its index in the
+ * overlays `rows` took, and the places in its list of traces that the row draws, in that order. */
+export type RowOf = { readonly channel: number } | { readonly overlay: number; readonly traces: readonly number[] };
+
+/**
+ * The rows a view lays out for the channels it shows, `order`, each once, in the view's order.
+ * `overlays` gives each overlay's channels in its traces' order, and `unavailable` the channels
+ * this version can't read. An overlay with two or more channels shown that the view can read takes
+ * one row, at the place of the earliest of them in `order`, and they have no row of their own. A
+ * channel the view can't read keeps a row of its own, and one in an overlay with fewer than two
+ * such channels is a channel's row as any other.
+ */
+export function rows(order: readonly number[], overlays: readonly (readonly number[])[], unavailable: readonly number[]): RowOf[] {
+  const drawn = (c: number) => order.includes(c) && !unavailable.includes(c);
+  const places = overlays.map((channels) => channels.map((_, p) => p).filter((p) => drawn(channels[p])));
+  const overlayOf = (c: number) => overlays.findIndex((channels, o) => places[o].length >= 2 && places[o].some((p) => channels[p] === c));
+  const out: RowOf[] = [];
+  const placed = overlays.map(() => false);
+  for (const c of order) {
+    const o = overlayOf(c);
+    if (o < 0) out.push({ channel: c });
+    else if (!placed[o]) {
+      placed[o] = true;
+      out.push({ overlay: o, traces: places[o] });
+    }
+  }
+  return out;
+}
+
+/** The range over every range of `rs` that holds a value; null where none does. */
+function union(rs: readonly (ValueRange | null)[]): ValueRange | null {
+  let out: ValueRange | null = null;
+  for (const r of rs) {
+    if (r === null || !(r.lo <= r.hi)) continue;
+    out = out === null ? r : { lo: r.lo < out.lo ? r.lo : out.lo, hi: r.hi > out.hi ? r.hi : out.hi };
+  }
+  return out;
+}
+
+/** Each trace's range, from `fits`, each trace's own, in the traces' order: under a shared scale
+ * every trace takes the range over all of them, and each its own otherwise. A trace with none yet
+ * shares the row's. A consumer rounds the result as it rounds a channel's. */
+export function ranges(scale: Scale, fits: readonly (ValueRange | null)[]): (ValueRange | null)[] {
+  if (scale !== "shared") return [...fits];
+  const all = union(fits);
+  return fits.map(() => all);
+}
+
+/** Each trace's scale limits, from its whole range and its channel's resolution, as `scaleLimits`
+ * gives a channel's. Under a shared scale every trace takes the same: the whole range over all of
+ * them, zooming in as far as the finest trace allows and out to four times that whole. */
+export function limits(scale: Scale, wholes: readonly (ValueRange | null)[], resolutions: readonly (number | null)[]): (ScaleLimits | null)[] {
+  if (scale !== "shared") return wholes.map((w, i) => (w === null ? null : scaleLimits(w, resolutions[i] ?? null)));
+  const whole = union(wholes);
+  if (whole === null) return wholes.map(() => null);
+  let finest = Infinity;
+  for (const r of resolutions) {
+    const m = scaleLimits(whole, r).minSpan;
+    if (m < finest) finest = m;
+  }
+  const l = scaleLimits(whole, null);
+  const shared = Number.isFinite(finest) ? { ...l, minSpan: finest } : l;
+  return wholes.map(() => shared);
+}
+
+/** Every trace's range zoomed by `factor` (above 1 zooms out) about the value at `place` in it, 0
+ * its low and 1 its high, each within its own limits. A shared scale's traces hold one range and
+ * one set of limits, so they stay one. */
+export function zoomEach(ranges: readonly ValueRange[], limits: readonly ScaleLimits[], place: number, factor: number): ValueRange[] {
+  return ranges.map((r, i) => zoomRange(r, r.lo + place * (r.hi - r.lo), factor, limits[i]));
+}
+
+/** Every trace's range moved by `share` of its own span, up for a positive share, each within its
+ * own limits. */
+export function moveEach(ranges: readonly ValueRange[], limits: readonly ScaleLimits[], share: number): ValueRange[] {
+  return ranges.map((r, i) => moveRange(r, share * (r.hi - r.lo), limits[i]));
+}
+
+/** The line width a token's dash is given at: tokens.css gives its line patterns in px at a 2 px
+ * line, scaled with the line's width. */
+export const TOKEN_LINE = 2;
+
+/** A place's neutral dash: the design token that gives it, and its value where it can't be read,
+ * in px at a `TOKEN_LINE` line. */
+export interface Neutral {
+  readonly token: string;
+  readonly fallback: readonly number[];
+}
+
+/** The dashes of the second to fourth places, which mean nothing but a trace's place in its row. */
+export const NEUTRAL: readonly Neutral[] = [
+  { token: "--dash-overlay-2", fallback: [6, 2, 6, 6] },
+  { token: "--dash-overlay-3", fallback: [6, 2, 2, 2, 2, 2] },
+  { token: "--dash-overlay-4", fallback: [2, 2, 2, 2, 2, 6] },
+];
+
+/** Place `place`'s neutral dash, from 0; null for the first place, which draws solid, and from
+ * the fifth on, which the sidecar gives a dash. */
+export function neutral(place: number): Neutral | null {
+  return place >= 1 ? (NEUTRAL[place - 1] ?? null) : null;
+}
+
+/**
+ * The dash a trace in place `place` draws, in line widths, null for solid: the sidecar's, `given`,
+ * else solid in the first place and the neutral dash in the second to fourth. `token` reads a
+ * design token's numbers from the page (`parseDash` of its value), in px at a `TOKEN_LINE` line; a
+ * token that doesn't read, or makes no dash a sidecar could give, takes the fallback.
+ */
+export function traceDash(given: readonly number[] | null, place: number, token: (name: string) => readonly number[] | null): readonly number[] | null {
+  if (given !== null) return given;
+  const n = neutral(place);
+  if (n === null) return null;
+  const widths = (px: readonly number[]) => px.map((x) => x / TOKEN_LINE);
+  const read = token(n.token);
+  const fromToken = read === null ? null : widths(read);
+  return fromToken !== null && dashFits(fromToken) ? fromToken : widths(n.fallback);
+}
+
+/** A key's swatch length for `dash`, in line widths or null for solid, on a line `lineWidth` wide,
+ * at least `atLeast`: one whole period of the dash, so a part of one pattern can't pass for
+ * another. */
+export function swatchLength(dash: readonly number[] | null, lineWidth: number, atLeast: number): number {
+  if (dash === null) return atLeast;
+  const period = dash.reduce((a, b) => a + b, 0) * lineWidth;
+  return period > atLeast ? period : atLeast;
+}
