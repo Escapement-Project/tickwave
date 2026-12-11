@@ -3,7 +3,8 @@
 Captures shared zipped, as GitHub takes them attached to an issue or a discussion, each written the
 way a tool people use writes it. `make.sh` writes them from the committed recordings and
 `testdata/import/demo-logic.vcd`. `crates/import/tests/zipped.rs` reads them with the zip reader,
-and `e2e/attachments.spec.ts` opens them on the Open page.
+`crates/viewer`'s tests open them in the native viewer, and `e2e/attachments.spec.ts` opens them on
+the Open page.
 
 | File | What it holds, and how it is written |
 | --- | --- |
