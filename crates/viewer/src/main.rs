@@ -8,6 +8,11 @@ mod facts;
 #[cfg(feature = "figures")]
 mod figures;
 mod files;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no control opens an address yet")
+)]
+mod http;
 mod lines;
 mod measurements;
 mod navigation;
