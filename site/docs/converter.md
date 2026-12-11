@@ -58,11 +58,13 @@ It reports the file it wrote, its size, its blocks and its content id:
 identify-swd.tickwave: 0.00 MB, 2 blocks, blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697 in 0.0 s
 ```
 
-Logic 8, Logic Pro 8 and Logic Pro 16 write version 0 of the export, and its digital files don't record the sample rate. If you name an analog channel, the converter takes the rate its file records. Otherwise it infers the rate from the edges of every digital file in the export, named or not: it takes the lowest rate that divides 1 GHz and puts every edge on its grid, each on a tick of its own. With many edges, that's the capture's rate. With only a few, it can come out lower, and the recording then claims coarser timing than the capture had, never finer. An export with no edges has no rate to infer.
+An export's files can record different rates. A Logic MSO writes its analog files at the scope's rate, 25 MS/s say, beside digital files timestamped at 1 GHz. The recording then ticks at the fastest of the rates, and each analog channel's samples sit a whole number of ticks apart: 40 ticks at 25 MS/s. That needs the fastest rate to be a multiple of every other one. Where it isn't, the converter refuses the export and names both files. Convert them separately, then join the two recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
 
-You can give the rate with `--rate`, in hertz with an optional k, M or G, such as `--rate 50M`. The converter refuses a rate that puts an edge off its grid. But it can't catch a rate higher than the capture's, and the recording would then claim finer timing than the capture had. The recording says whether its rate was inferred or given.
+Logic 8, Logic Pro 8 and Logic Pro 16 write version 0 of the export, and its digital files don't record the sample rate. The converter infers the rate from the edges of every digital file in the export, named or not: it takes the lowest rate that divides 1 GHz and puts every edge on its grid, each on a tick of its own. If you name an analog channel, the rate is also a multiple of the rate its file records. With many edges, that's the capture's rate. With only a few, it can come out lower, and the recording then claims coarser timing than the capture had, never finer. An export with no edges has no rate to infer.
 
-So use `--rate` for a version 0 export whose rate you know, and give the rate the capture ran at. It matters most for an export with few edges, whose inferred rate can come out low. If you don't know the rate, leave `--rate` out rather than guess, because a guess that's too high passes the check, and the recording then claims finer timing than the capture had. A version 1 export records its rate, and refuses a `--rate` that differs.
+You can give the rate with `--rate`, in hertz with an optional k, M or G, such as `--rate 50M`. The converter refuses a rate that puts an edge off its grid, and one that isn't a multiple of every rate the export's files record. But it can't catch a rate higher than the capture's, and the recording would then claim finer timing than the capture had. The recording says whether its rate was inferred or given.
+
+So use `--rate` for a version 0 export whose rate you know, and give the rate the capture ran at. It matters most for an export with few edges, whose inferred rate can come out low. If you don't know the rate, leave `--rate` out rather than guess, because a guess that's too high passes the check, and the recording then claims finer timing than the capture had. A version 1 export records its rates, so it needs no `--rate`.
 
 ### From a sigrok session
 
@@ -113,7 +115,7 @@ Every command that reads a recording takes `--max-decoded-mib <n>`, the most it 
 
 ### How times become ticks
 
-Every edge in a recording lies on a whole tick from the capture's start, and one tick is the source's resolution. A Saleae export's times become ticks by `round((t − begin) × rate)`. Rather than move an edge, the converter refuses an export with an edge more than 0.01 of a tick off that grid. An analog file whose begin sits off that grid keeps the offset as its samples' phase, to a thousandth of a sample, so each sample keeps its place between two ticks. The converter refuses an analog file that begins before the digital channels.
+Every edge in a recording lies on a whole tick from the capture's start, and one tick is the source's resolution. A Saleae export's times become ticks by `round((t − begin) × rate)`. Rather than move an edge, the converter refuses an export with an edge more than 0.01 of a tick off that grid. An analog file whose begin sits off that grid keeps the offset as its samples' phase, to a thousandth of a tick, so each sample keeps its place between two ticks. The converter refuses an analog file that begins before the digital channels.
 
 ## Converting in a browser
 
@@ -566,7 +568,8 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 
 - **"no trailer at the end: a tickwave recording cut off or still being written, or not one at all"** A recorder stopped before it finished the file, by a crash, a power cut or a full disk, or is still writing it. Once it has stopped, [`tickwave repair`](#repairing-a-recording) finishes the file.
 - **"no digital_3_9.bin in the export"** A `--channel` names a file the export doesn't hold. Name each channel by its file's name without `.bin`, as the export's folder lists them.
-- **"records a sample rate of … Hz, not the … Hz given"** The export is of version 1, which records its rate, so leave out `--rate`.
+- **"records a sample rate of … Hz, which does not divide the … Hz given"** The file records its rate, and `--rate` isn't a multiple of it. Leave out `--rate` for a version 1 export, and for a version 0 one give the rate the capture ran at.
+- **"records a sample rate of … Hz, which does not divide …'s … Hz"** Two of the export's files record rates, and the faster isn't a multiple of the slower. Convert them separately and join the recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
 - **A Logic 2 `.sal` file.** The converter doesn't read Logic 2's own files, as Saleae doesn't document them. Export the capture from Logic 2 as binary raw data first ([Converting a capture](#converting-a-capture)).
 - **A VCD's signals listed as skipped.** The converter only takes one-bit signals.
 - **`annotations check` lists problems.** Mend each one, in the sidecar's hand-written file or in the program that wrote a generator's file ([Checking a sidecar](#checking-a-sidecar)).

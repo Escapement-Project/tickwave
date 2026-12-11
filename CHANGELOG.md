@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+`tickwave convert saleae` and the Open page convert an export whose files record different rates in
+one go, such as a Logic MSO's analog files at 25 MS/s beside its digital files at 1 GHz. The
+recording ticks at the fastest rate. An export whose rates don't all divide the fastest is refused,
+and the message names both files. A version 0 export whose digital edges are finer than its analog
+files' rate converts at a rate fine enough for both.
+
 A decoded track you drag by its grip shows faded where it will land, and the tracks around it slide
 aside; Escape puts it back. A track with no other track to move among has its grip dimmed, and its
 tooltip says why.
