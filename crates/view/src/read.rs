@@ -357,15 +357,26 @@ impl Recording {
             }
             _ => return Err(Error::NoChannel(channel)),
         }
+        self.edges_between(&r, channel, from, to)
+    }
+
+    /// `edge_count` of digital channel `channel`, within `r`.
+    pub(crate) fn edges_between(
+        &self,
+        r: &Reading,
+        channel: usize,
+        from: i64,
+        to: i64,
+    ) -> Result<u64, Error> {
         let (from, to) = (from.max(0), to.min(self.length));
         if to <= from {
             return Ok(0);
         }
         if self.finished().is_none() {
-            let place = self.place_over(&r, channel, from..to)?;
-            return Ok(self.edges_in(&r, channel, &place, from, to)?.1.len() as u64);
+            let place = self.place_over(r, channel, from..to)?;
+            return Ok(self.edges_in(r, channel, &place, from, to)?.1.len() as u64);
         }
-        Ok(self.edges_before(&r, channel, to)? - self.edges_before(&r, channel, from)?)
+        Ok(self.edges_before(r, channel, to)? - self.edges_before(r, channel, from)?)
     }
 
     /// How many edges digital channel `channel` has in all, from a finished file's header, with

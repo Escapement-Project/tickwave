@@ -18,6 +18,7 @@ mod query;
 mod read;
 pub mod readouts;
 mod recording;
+mod render;
 pub mod roles;
 pub mod runs;
 pub mod scale;
@@ -36,6 +37,7 @@ pub use query::{
     SpanEdges, StripAnswer,
 };
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
+pub use render::Oversample;
 pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
 
 /// The answer and its parts are `non_exhaustive`, so a field added later breaks no host: outside

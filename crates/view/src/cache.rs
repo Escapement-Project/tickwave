@@ -166,6 +166,8 @@ pub(crate) struct Reading<'a> {
     pins: RefCell<HashMap<Key, Entry>>,
     /// Whether the blocks it decodes go into the cache (`Budget::keep`).
     keep: bool,
+    /// Told how many edges or samples each part of a render's read took (`read`).
+    progress: Option<&'a dyn Fn(u64)>,
 }
 
 impl<'a> Reading<'a> {
@@ -174,6 +176,26 @@ impl<'a> Reading<'a> {
             cancel,
             pins: RefCell::new(HashMap::new()),
             keep: true,
+            progress: None,
+        }
+    }
+
+    /// The same, telling `progress` how many items each part of a render's read took.
+    pub fn with_progress(mut self, progress: &'a dyn Fn(u64)) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    /// How many entries it holds.
+    #[cfg(test)]
+    pub fn held(&self) -> usize {
+        self.pins.borrow().len()
+    }
+
+    /// Says that a part of a render's read took `n` edges or samples.
+    pub fn read(&self, n: u64) {
+        if let Some(progress) = self.progress {
+            progress(n);
         }
     }
 
