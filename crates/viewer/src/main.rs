@@ -329,11 +329,14 @@ impl App {
 
     /// How the viewer reads an address: a file sent whole goes where a zip's deflated files do.
     fn reading(&self) -> http::Options {
-        http::Options {
+        let options = http::Options {
             // The tests' servers are on this machine, whatever proxy the environment names.
             proxies: !cfg!(test),
             ..http::Options::new(self.spools.clone())
-        }
+        };
+        #[cfg(test)]
+        let options = tests::READING.with(|tuned| (tuned.borrow())(options));
+        options
     }
 
     /// Opens the recording `source` holds on a worker, with the sidecar `hand` or the one beside
@@ -2654,6 +2657,117 @@ mod tests {
                 "| {name} | {:.1} KiB | {row} |\n",
                 size as f64 / 1024.0
             ));
+        }
+        std::fs::write(out, table).unwrap();
+    }
+
+    thread_local! {
+        /// What a test changes of the reader's options on its thread.
+        pub static READING: std::cell::RefCell<fn(http::Options) -> http::Options> =
+            const { std::cell::RefCell::new(|o| o) };
+        static PAGE: std::cell::Cell<u64> = const { std::cell::Cell::new(64 << 10) };
+    }
+
+    /// Wall-clock time to the first frame with its data, in a table in `TICKWAVE_TIMING` where it
+    /// is set: each recording opened by its path, and by its address with every request answered
+    /// after an added wait (20 or 80 ms: the test server sleeps before it answers, a round trip
+    /// with no limit on bandwidth), at 16, 64 and 256 KiB pages. The median of
+    /// `TICKWAVE_TIMING_RUNS` (5) opens, each in an app of its own; run it with `--release`.
+    #[test]
+    fn time_to_first_frame() {
+        let Some(out) = std::env::var_os("TICKWAVE_TIMING") else {
+            return;
+        };
+        let runs: usize = std::env::var("TICKWAVE_TIMING_RUNS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(5);
+        let mut files: Vec<(String, Vec<u8>)> = ["swd-long.tickwave", "energy.tickwave"]
+            .into_iter()
+            .filter(|f| crate::testing::generated(f))
+            .map(|f| (format!("fixtures/{f}"), crate::testing::fixture_bytes(f)))
+            .collect();
+        files.push((
+            "written in the test".into(),
+            crate::http::tests::written_once().to_vec(),
+        ));
+        files.push((
+            "usual blocks, 6 M noisy samples".into(),
+            crate::http::tests::written_with(1 << 20, 6_000_000, true),
+        ));
+        let ready = |app: &mut App, ctx: &Context, t: std::time::Instant, name: &str| {
+            loop {
+                quiet(app, ctx);
+                let input = egui::RawInput::default();
+                ctx.run_ui(input, |ui| {
+                    eframe::App::logic(app, ui.ctx(), &mut eframe::Frame::_new_kittest())
+                })
+                .drop_without_applying_deltas();
+                let drawn =
+                    (app.capture.as_ref()).is_some_and(|c| c.viewer_answered() && !c.viewer_busy());
+                if app.opening.is_none() && drawn {
+                    return t.elapsed();
+                }
+                assert!(t.elapsed() < std::time::Duration::from_secs(60), "{name}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        let median = |mut times: Vec<std::time::Duration>| {
+            times.sort();
+            format!("{:.0}", times[times.len() / 2].as_secs_f64() * 1000.0)
+        };
+        let mut table = String::from(
+            "| recording | size | by path | by address: wait, page | ms |\n| --- | ---: | ---: | --- | ---: |\n",
+        );
+        for (name, file) in files {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("r.tickwave");
+            std::fs::write(&path, &file).unwrap();
+            let by_path = median(
+                (0..runs)
+                    .map(|_| {
+                        let ctx = desktop_context();
+                        let mut app = app(None);
+                        let t = std::time::Instant::now();
+                        app.open(&ctx, path.clone(), None, OpenAt::default());
+                        ready(&mut app, &ctx, t, &name)
+                    })
+                    .collect(),
+            );
+            let size = format!("{:.1} MiB", file.len() as f64 / (1 << 20) as f64);
+            let file = Arc::new(file);
+            for wait in [20u64, 80] {
+                for page in [16u64, 64, 256] {
+                    PAGE.set(page << 10);
+                    READING.with(|r| {
+                        *r.borrow_mut() = |o| http::Options {
+                            page: PAGE.get(),
+                            ..o
+                        }
+                    });
+                    let file = Arc::clone(&file);
+                    let server = crate::http::tests::serve(move |asked| {
+                        std::thread::sleep(std::time::Duration::from_millis(wait));
+                        crate::http::tests::ranged(&file, asked, "\"v1\"")
+                    });
+                    let ms = median(
+                        (0..runs)
+                            .map(|_| {
+                                let ctx = desktop_context();
+                                let mut app = app(None);
+                                let t = std::time::Instant::now();
+                                let url = server.url("/r.tickwave");
+                                app.open_address(&ctx, url, None, OpenAt::default());
+                                ready(&mut app, &ctx, t, &name)
+                            })
+                            .collect(),
+                    );
+                    table.push_str(&format!(
+                        "| {name} | {size} | {by_path} | {wait} ms, {page} KiB | {ms} |\n"
+                    ));
+                }
+            }
+            READING.with(|r| *r.borrow_mut() = |o| o);
         }
         std::fs::write(out, table).unwrap();
     }

@@ -683,6 +683,12 @@ impl Capture {
         self.viewer.busy()
     }
 
+    /// Whether the plot holds an answer to a query, the first frame's data.
+    #[cfg(test)]
+    pub fn viewer_answered(&self) -> bool {
+        self.viewer.answer().is_some()
+    }
+
     /// Whether the plot's data has been on its way for `crate::STALL` seconds of input time at
     /// `now`, by the last frame's account.
     pub fn stalled(&self, now: f64) -> bool {

@@ -2099,6 +2099,12 @@ pub(crate) mod tests {
     /// A recording of many small blocks, a few MiB: V and I, analog, sampled every 10 ticks, P
     /// their product, and D, digital, an edge every 10 ticks, over 800,000 ticks.
     pub fn written() -> Vec<u8> {
+        written_with(1, 80_000, false)
+    }
+
+    /// The same channels, `n` samples each, blocks closing at `block_bytes`, and V and I at
+    /// random where `noisy`, so that compression leaves them near their size.
+    pub fn written_with(block_bytes: usize, n: u64, noisy: bool) -> Vec<u8> {
         use escapement_tickwave_format::header::{
             AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, IntCoding,
             SourceFormat, SourceHeader,
@@ -2131,26 +2137,32 @@ pub(crate) mod tests {
         .with_derived(vec![Derived::multiply("P", "W", "I", "V")])
         .with_overview_shift(6);
         let options = WriteOptions::default()
-            .with_block_bytes(1)
+            .with_block_bytes(block_bytes)
             .with_promise_with_items(true)
             .with_level(1);
         let mut w = Writer::new(d, options).unwrap();
         let mut file = w.take_output();
         w.run(0, 0, 0).unwrap();
         w.run(1, 0, 0).unwrap();
-        for i in 0..80_000u64 {
-            if i < 70_000 {
+        for i in 0..n {
+            if i < n / 8 * 7 {
                 w.edge(2, 10 * i as i64).unwrap();
             }
-            w.sample(0, 3300 + i % 17).unwrap();
-            w.sample(1, 1_000_000 + (i * 7919) % 100_000).unwrap();
+            if noisy {
+                let r = i.wrapping_mul(6_364_136_223_846_793_005) >> 33;
+                w.sample(0, 3300 + r % 4096).unwrap();
+                w.sample(1, 1_000_000 + (r >> 12) % 100_000).unwrap();
+            } else {
+                w.sample(0, 3300 + i % 17).unwrap();
+                w.sample(1, 1_000_000 + (i * 7919) % 100_000).unwrap();
+            }
             if i % 1000 == 0 {
                 file.extend(w.take_output());
             }
         }
         file.extend(w.take_output());
         file.extend(
-            &w.finish(800_000, &[800_000], Finish::default())
+            &w.finish(10 * n as i64, &[10 * n as i64], Finish::default())
                 .unwrap()
                 .tail,
         );
