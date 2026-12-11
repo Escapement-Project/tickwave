@@ -8,6 +8,7 @@ import { formatBytes, formatSourceInterval } from "../web/src/readouts.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
+import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
@@ -1525,21 +1526,17 @@ function explain(e: unknown, src: string, name: string): string {
   const url = new URL(src, location.href);
   switch (error.name) {
     case "TickwaveNotRecording":
-      return `${name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.`;
+      return explanation({ case: "not-recording", name });
     case "TickwaveUnfinished":
-      return `${name} is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.`;
+      return explanation({ case: "unfinished", name });
     case "TickwaveNoLoader":
-      return `${name} doesn't end in .tickwave. The viewer reads .tickwave files: give the file's own address, or download it and open it from here.`;
+      return explanation({ case: "no-loader", name });
     case "TickwaveNetworkError":
-      return url.origin !== location.origin
-        ? `${url.host} didn't send the recording. Its server may not let other sites read its files: it has to answer with an Access-Control-Allow-Origin header (CORS). Or it may be out of reach.`
-        : `${name} didn't arrive: the server gave no answer.`;
-    case "TickwaveHttpError": {
-      const status = /HTTP (\d+)/.exec(error.message)?.[1];
-      return status === "404" ? `There's no file at ${url.href}: the server answered 404.` : `The server answered ${status ?? "with an error"} for ${url.href}.`;
-    }
+      return explanation({ case: "network", name, host: url.host, crossOrigin: url.origin !== location.origin });
+    case "TickwaveHttpError":
+      return explanation({ case: "http", url: url.href, status: /HTTP (\d+)/.exec(error.message)?.[1] ?? null });
     default:
-      return error.message;
+      return explanation({ case: "other", message: error.message });
   }
 }
 

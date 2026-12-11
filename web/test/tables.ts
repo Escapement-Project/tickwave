@@ -15,6 +15,8 @@ export interface Row {
   readonly view?: string;
   readonly note?: string;
   readonly then?: readonly Row[];
+  /** A case only one side meets; the web's tests leave out the native viewer's. */
+  readonly only?: "web" | "native";
 }
 
 interface Group {
@@ -73,6 +75,7 @@ export function runTable(name: string, calls: Record<string, Call>): void {
         return objects.get(key) as T;
       };
       group.rows.forEach((row, i) => {
+        if (row.only === "native") return;
         const at = `${group.name} [${i}] ${row.fn}`;
         const call = calls[row.fn];
         assert.ok(call, `${name} has no ${row.fn}`);

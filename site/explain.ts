@@ -1,0 +1,29 @@
+// Why a recording didn't open, in plain words, by case. The native viewer says the cases it meets
+// in the same words, both held to testdata/view/explain.json.
+
+/** A failed open, as far as its words need it. */
+export type Failure =
+  | { readonly case: "not-recording" | "unfinished" | "no-loader"; readonly name: string }
+  | { readonly case: "network"; readonly name: string; readonly host: string; readonly crossOrigin: boolean }
+  | { readonly case: "http"; readonly url: string; readonly status: string | null }
+  | { readonly case: "other"; readonly message: string };
+
+/** `f` in plain words. */
+export function explanation(f: Failure): string {
+  switch (f.case) {
+    case "not-recording":
+      return `${f.name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.`;
+    case "unfinished":
+      return `${f.name} is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.`;
+    case "no-loader":
+      return `${f.name} doesn't end in .tickwave. The viewer reads .tickwave files: give the file's own address, or download it and open it from here.`;
+    case "network":
+      return f.crossOrigin
+        ? `${f.host} didn't send the recording. Its server may not let other sites read its files: it has to answer with an Access-Control-Allow-Origin header (CORS). Or it may be out of reach.`
+        : `${f.name} didn't arrive: the server gave no answer.`;
+    case "http":
+      return f.status === "404" ? `There's no file at ${f.url}: the server answered 404.` : `The server answered ${f.status ?? "with an error"} for ${f.url}.`;
+    case "other":
+      return f.message;
+  }
+}
