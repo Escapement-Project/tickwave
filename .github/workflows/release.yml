@@ -112,7 +112,8 @@ jobs:
 
       - run: cargo build --release --locked -p escapement-tickwave-cli --features viewer --target ${{ matrix.target }}
 
-      # The binary, with the licences and the marks' licence, as the viewer carries the marks.
+      # The binary, with the licences, the marks' licence and the fonts' licences: the viewer carries
+      # the marks, and the viewer and `tickwave render` carry the fonts.
       - name: The archive
         shell: bash
         run: |
@@ -120,7 +121,7 @@ jobs:
           exe=tickwave
           [ "$RUNNER_OS" = Windows ] && exe=tickwave.exe
           mkdir -p "archives/$name"
-          cp "target/${{ matrix.target }}/release/$exe" LICENSE-MIT LICENSE-APACHE site/CC-BY-4.0.txt "archives/$name/"
+          cp "target/${{ matrix.target }}/release/$exe" LICENSE-MIT LICENSE-APACHE site/CC-BY-4.0.txt crates/desktop/fonts/*-OFL.txt "archives/$name/"
           cd archives
           if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name"; else tar -czf "$name.tar.gz" "$name"; fi
           rm -r "$name"
