@@ -36,6 +36,17 @@ change. `--at` opens it at an annotation or a decoded item, and `--window` at a 
 set, holds still when the desktop asks for reduced motion, and keeps drawing while a file dialog is
 open.
 
+`tickwave-viewer` takes files as the Open page does: a recording with its sidecar's files, a folder,
+a zip, or several recordings, which it lists for you to open one at a time. Open an address…, or an
+address on the command line, reads a recording from a server as you move through it, with its
+sidecar from an address or a file. The recording shown stays until the next one opens. Where the
+plot's data doesn't load, the viewer asks for it again every three seconds. A recording that won't
+open says why in the Open page's words, and a file cut off before its end offers Repair a copy…,
+which writes a repaired copy where you choose and opens it. View → Recording details lists the
+recording's details as the Open page does, and the window takes the recording's title. A sidecar
+with no file on disk to write to, as one read by its address or from a zip, asks where on its first
+save.
+
 `tickwave-viewer` reads the sidecar beside the recording, or one you open. Where a sidecar has
 problems, it lists them a line each and opens the recording without it. The annotations on the
 channels shown sit in a lane over the first row, as in a web view, and a click on one shows it. The
@@ -50,10 +61,16 @@ and a decoder you add, change or remove goes into the sidecar's `[[decode]]` tab
 recording's decode record doesn't give a decoder's results, a line above the plot says why and how
 far decoding has come.
 
+`tickwave open` takes `--at` and `--window`, which open the page at an annotation or a decoded item
+and over a span. `tickwave open --native` hands them to the app with `--annotations`, and takes a
+recording or a sidecar by its address.
+
 The native renderer draws several analog or derived traces on one time axis with `Graph::traces`,
-each keeping its own scale, and places A and B cursors with `Graph::cursors`. `Viewer::annotate`
-reads a sidecar's annotations into an open viewer in place of those it has, over the same file and
-cache. Its decode view selects a decoded item by citation, and its side panel offers the host its
+each keeping its own scale, and places A and B cursors with `Graph::cursors`. `Viewer::open_bytes`
+opens a finished recording from the bytes an opener gives, such as a file in a zip or one the host
+reads over HTTP, and such a viewer's `reopen` calls the opener again. `Viewer::annotate` reads a
+sidecar's annotations into an open viewer in place of those it has, over the same file and cache.
+Its decode view selects a decoded item by citation, and its side panel offers the host its
 List, Text and selected item to save, each named after its analysis as a view names its downloads.
 `Decode::selected` names the selected item, and `Decode::step` and `Decode::can_step` step from it.
 `DecodeState::add_decoder` opens the decoder dialog from a host's own control, and `panel::pick`
@@ -110,6 +127,9 @@ trace fitting it. The hint and a track grip's tooltip say the arrows in words wh
 lacks them. `Cursors::place_at` places a cursor at a tick, and `Graph::press` takes a key for the
 reader, as `tickwave-viewer`'s new View menu does with Fit the whole capture, Zoom in and Zoom out.
 
+The native renderer's graph asks a failed query again three seconds after it first draws the
+failure. `Viewer::failure` keeps the failure until an answer lands.
+
 A graph with decoded tracks stops drawing once its decoders have finished and nothing moves. Its
 tracks take clicks but not the focus: a click or a drag on them gives the plot the keys, and Tab
 passes over them.
@@ -126,6 +146,7 @@ design tokens and fonts, egui's widgets set in them, a focus ring, following the
 night and its reduced-motion setting, a face the user keeps, and work and file dialogs that leave
 the window drawing. Its fonts draw ← → ↑ ↓ in every role, and its focus ring shows after a key press
 or a screen reader's action, not after a pointer press, though a text field a click focuses has it.
+`picker::pick_files` and `picker::pick_folder` ask for several files or a folder the same way.
 
 The view crate's `Recording::periods` counts a digital channel's periods over a span as the web
 viewer's readouts do, a block at a time in bounded memory, and says which span it read.
@@ -148,6 +169,14 @@ on those channels anywhere in the recording. The crate's `notes` module lays a l
 renderers do (`notes::layout`) and gives the window round a note (`notes::around`). For a sidecar
 given with `Recording::with_sidecar`, `markers_left_out` names what a later version of the format
 holds that this one doesn't know, as it does for a bundled sidecar.
+
+The view crate's `Recording::title` and `Recording::meta` give the title and metadata a recording
+states, and `Recording::shaping` how each stored channel was moved and where it keeps its source's
+data. `readouts::format_source_interval` writes an interval in a source's own ticks, and
+`readouts::format_bytes` a size in bytes, as the web viewer writes them.
+
+The import crate's `repair` module writes a repaired copy of a recording cut off before its end, as
+`tickwave repair` does, with each annotation generator's file beside it.
 
 The decode crate's `Recipe::to_tables` writes a recipe's analyses back as `[[decode]]` tables.
 
