@@ -2,12 +2,13 @@
 // web/scripts/site.ts; "tickwave" is the tickwave.js beside this script. The project's face.js and
 // header.js run the header.
 
-import { previewMerge, recordingInfo, registerFile, type Channel, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
+import { previewMerge, recordingInfo, registerFile, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { parseWindow } from "../web/src/attributes.ts";
-import { formatBytes, formatInterval, formatSourceInterval } from "../web/src/readouts.ts";
-import { axisTick, channelStart, IDENTITY, readingStep, type Ratio } from "../web/src/source.ts";
+import { formatBytes, formatSourceInterval } from "../web/src/readouts.ts";
+import { channelStart, readingStep } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
+import { recordingFacts } from "./facts.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
 import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
@@ -37,42 +38,9 @@ function problems(box: HTMLElement): { say: (lead: string, items?: string[]) => 
   };
 }
 
-/** A channel as the details list it: its name, an analog one's unit, and how it was moved, and
- * where it holds the source's data, where it states them. Its header states both in its source's
- * ticks, `m` of the recording's each: the move as a time, the span where it lies in the view. */
-function channelFacts(c: Channel, tb: Ratio, m: Ratio): string {
-  const notes = c.kind === "analog" ? ["analog", c.unit] : c.kind === "unavailable" ? ["unavailable to this version"] : [];
-  if (c.offset) {
-    const why = c.offset.kind === "delay" ? "for a known delay" : `(${c.offset.kind})`;
-    notes.push(`moved ${formatSourceInterval(Math.abs(c.offset.ticks), tb, m)} ${c.offset.ticks > 0 ? "later" : "earlier"} ${why}`);
-  }
-  // A recording with a channel moved or cut states each channel's span of source data.
-  const at = (k: number) => formatInterval(axisTick((c.kind !== "unavailable" && c.map) || IDENTITY, k), tb, m);
-  if (c.kept) notes.push(`source data from ${at(c.kept.from)} to ${at(c.kept.to)}`);
-  return notes.length > 0 ? `${c.name} (${notes.join(", ")})` : c.name;
-}
-
 /** A recording's facts as a definition list. */
 function showFacts(facts: HTMLElement, info: RecordingInfo, name: string): void {
-  const rows: [string, string][] = [
-    ["Recording", info.title || name],
-    ["Length", formatInterval(info.length, info.timebase, readingStep(info))],
-    // A merged recording's sources tick at their own rates: the finest one's tick.
-    ["One tick", formatSourceInterval(1, info.timebase, readingStep(info))],
-    ["Channels", info.channels.map((c, i) => channelFacts(c, info.timebase, readingStep(info, [i]))).join(", ")],
-  ];
-  if (info.bytes !== undefined) rows.push(["Size", formatBytes(info.bytes)]);
-  for (const source of info.sources ?? []) {
-    rows.push(["From", [source.title, source.format, ...source.files].filter(Boolean).join(", ")]);
-    // A merged recording's source keeps the metadata of the recording it came from.
-    for (const [k, v] of Object.entries(source.meta ?? {})) rows.push([k, v]);
-    if (source.rate === "inferred") rows.push(["Sample rate", "inferred from the edges"]);
-    else if (source.rate === "given") rows.push(["Sample rate", "given when it was converted"]);
-    if (source.converter) rows.push(["Converted by", source.converter]);
-  }
-  for (const [k, v] of Object.entries(info.meta ?? {})) rows.push([k, v]);
-  if (info.contentId) rows.push(["Content id", info.contentId]);
-  facts.replaceChildren(...rows.flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v })]));
+  facts.replaceChildren(...recordingFacts(info, name).flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v })]));
 }
 
 /** The files of a dropped folder, read from its entries; or the dropped files themselves. */
