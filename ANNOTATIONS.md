@@ -196,7 +196,7 @@ traces = [
 | `traces[].channel` | An analog or derived channel of the recording, or one of a kind the reader doesn't know, which it holds to no kind and no unit. A channel is in one overlay at most, and named once in it. |
 | `traces[].series` | Optional: a series name, such as `verge`, which a page's `--series-<name>` colours. Lower-case letters, digits and `_`, starting with a letter, at most 32 bytes. |
 | `traces[].colour` | Optional: `"#rrggbb"` or a `[day, night]` pair, under the page's series colour, as `[view]`'s `colour`. |
-| `traces[].dash` | The trace's dash and gap lengths, as a role's `dash` takes them. Optional for the first four traces: where it is left out, the first draws solid and the second to fourth each take a pattern of their place that means nothing else, `--dash-overlay-2` to `--dash-overlay-4` on a page. Required for a fifth trace and later. |
+| `traces[].dash` | The trace's dash and gap lengths, as a role's `dash` takes them. Optional for the first four traces: where it is left out, the first draws solid and the second to fourth each take a pattern of their place in the list that means nothing else, `--dash-overlay-2` to `--dash-overlay-4` on a page. A trace keeps its pattern in a view that leaves an earlier one out. Required for a fifth trace and later. |
 | `label` | Optional: the row's name, at most 200 bytes. Its traces' channel names, joined by ` / `, where it is left out. |
 
 A table takes no other field, and a trace no other. A reader leaves out an overlay that breaks a
