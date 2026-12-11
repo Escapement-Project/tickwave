@@ -13,18 +13,12 @@ use crate::Pending;
 
 /// The file the user picks in `dialog`, or `None` where they cancel it.
 pub fn pick_file(ctx: &Context, dialog: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
-    let picked = dialog.pick_file();
-    Pending::spawn(ctx, "file dialog", move || {
-        pollster::block_on(picked).map(|file| file.path().to_owned())
-    })
+    answered(ctx, dialog.pick_file(), |file| file.path().to_owned())
 }
 
 /// Where the user saves in `dialog`, or `None` where they cancel it.
 pub fn save_file(ctx: &Context, dialog: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
-    let picked = dialog.save_file();
-    Pending::spawn(ctx, "file dialog", move || {
-        pollster::block_on(picked).map(|file| file.path().to_owned())
-    })
+    answered(ctx, dialog.save_file(), |file| file.path().to_owned())
 }
 
 /// The files the user picks in `dialog`, or `None` where they cancel it.
@@ -32,16 +26,24 @@ pub fn pick_files(
     ctx: &Context,
     dialog: AsyncFileDialog,
 ) -> io::Result<Pending<Option<Vec<PathBuf>>>> {
-    let picked = dialog.pick_files();
-    Pending::spawn(ctx, "file dialog", move || {
-        pollster::block_on(picked).map(|files| files.iter().map(|f| f.path().to_owned()).collect())
+    answered(ctx, dialog.pick_files(), |files| {
+        files.iter().map(|f| f.path().to_owned()).collect()
     })
 }
 
 /// The folder the user picks in `dialog`, or `None` where they cancel it.
 pub fn pick_folder(ctx: &Context, dialog: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
-    let picked = dialog.pick_folder();
+    answered(ctx, dialog.pick_folder(), |folder| folder.path().to_owned())
+}
+
+/// The dialog's answer `picked` gives, waited for on a worker and made into what the caller
+/// takes by `taken`; `None` where the user cancels.
+fn answered<A: Send + 'static, T: Send + 'static>(
+    ctx: &Context,
+    picked: impl Future<Output = Option<A>> + Send + 'static,
+    taken: fn(A) -> T,
+) -> io::Result<Pending<Option<T>>> {
     Pending::spawn(ctx, "file dialog", move || {
-        pollster::block_on(picked).map(|folder| folder.path().to_owned())
+        pollster::block_on(picked).map(taken)
     })
 }
