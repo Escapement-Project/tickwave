@@ -162,6 +162,40 @@
       ]
     },
     {
+      "name": "formatSourceInterval: a source's own ticks, each m of the recording's, to the digit of the source's tick",
+      "rows": [
+        {"fn":"format_source_interval","args":{"ticks":1,"timebase":[1000000000,1],"m":[1,1]},"expect":"1\u00a0ns","note":"One tick of a source that ticks at the recording's rate."},
+        {"fn":"format_source_interval","args":{"ticks":1,"timebase":[1000000000,1],"m":[10,1]},"expect":"10\u00a0ns","note":"A 100 MHz source on a 1 GHz axis: its tick is 10 of the recording's, 10 ns, and its last digit sits there. formatInterval of 1 tick at that step would round 1 ns to 0 ns."},
+        {"fn":"format_source_interval","args":{"ticks":0,"timebase":[1000000000,1],"m":[10,1]},"expect":"0\u00a0ns","note":"Zero takes the unit of the tick's place."},
+        {"fn":"format_source_interval","args":{"ticks":2000,"timebase":[12000000000,1],"m":[1001,8]},"expect":"20.85\u00a0\u00b5s","note":"2,000 ticks of a 96 MHz source stretched 1,000 ppm on a 12 GHz axis: 2000 \u00d7 1001/8 / 12e9 s = 1001/48000000 s = 20.854166\u2026 \u00b5s. Its tick, 125.125/12 ns = 10.43 ns, puts the last digit at 10 ns."},
+        {"fn":"format_source_interval","args":{"ticks":-3,"timebase":[1000000000,1],"m":[1,1]},"expect":"\u22123\u00a0ns","note":"A move earlier is negative, with the minus sign."},
+        {"fn":"format_source_interval","args":{"ticks":1,"timebase":[1000000000,1],"m":[15,1]},"expect":"20\u00a0ns","note":"15 ns at the 10 ns place is a half: away from zero."},
+        {"fn":"format_source_interval","args":{"ticks":-1,"timebase":[1000000000,1],"m":[15,1]},"expect":"\u221220\u00a0ns","note":"The same half below zero, away from zero too."},
+        {"fn":"format_source_interval","args":{"ticks":2,"timebase":[1,9007199254740991],"m":[9007199254740991,1]},"expect":"160000000000000000000000000000000\u00a0s","note":"2 \u00d7 (2^53 \u2212 1)^2 s, held under 2^127 \u2212 1; the tick is (2^53 \u2212 1)^2 s, so the place is 10^31: 16.2259\u2026 rounds to 16."},
+        {"fn":"format_source_interval","args":{"ticks":9007199254740991,"timebase":[1,9007199254740991],"m":[9007199254740991,1]},"expect":"\u2013","note":"(2^53 \u2212 1)^3, the ticks times m's numerator times the timebase's denominator, passes 2^127 \u2212 1."}
+      ]
+    },
+    {
+      "name": "formatBytes: a size in bytes, KiB, MiB or GiB, one decimal under 10",
+      "rows": [
+        {"fn":"format_bytes","args":{"n":0},"expect":"0 bytes","note":"Under 1 KiB, the count as it is, after a plain space; a unit takes a no-break space."},
+        {"fn":"format_bytes","args":{"n":1023},"expect":"1023 bytes","note":"The most that stays in bytes."},
+        {"fn":"format_bytes","args":{"n":1024},"expect":"1.0\u00a0KiB","note":"1 KiB exactly, with one decimal under 10."},
+        {"fn":"format_bytes","args":{"n":4715},"expect":"4.6\u00a0KiB","note":"identify-swd.tickwave: 4715 / 1024 = 4.6045."},
+        {"fn":"format_bytes","args":{"n":1280},"expect":"1.3\u00a0KiB","note":"1.25 KiB exactly: toFixed takes the larger of two equally near, so 1.3. Round-half-to-even would give 1.2."},
+        {"fn":"format_bytes","args":{"n":10188},"expect":"9.9\u00a0KiB","note":"9.949 KiB."},
+        {"fn":"format_bytes","args":{"n":10189},"expect":"10.0\u00a0KiB","note":"9.9502 KiB is under 10, so it keeps a decimal, and rounds to 10.0."},
+        {"fn":"format_bytes","args":{"n":10240},"expect":"10\u00a0KiB","note":"10 KiB exactly is no longer under 10: no decimal."},
+        {"fn":"format_bytes","args":{"n":10752},"expect":"11\u00a0KiB","note":"10.5 KiB: Math.round takes the half up."},
+        {"fn":"format_bytes","args":{"n":381475},"expect":"373\u00a0KiB","note":"372.53 KiB."},
+        {"fn":"format_bytes","args":{"n":1048166},"expect":"1024\u00a0KiB","note":"1023.6 KiB is under 1024, so it stays in KiB, rounded to 1024."},
+        {"fn":"format_bytes","args":{"n":1048576},"expect":"1.0\u00a0MiB","note":"1 MiB exactly."},
+        {"fn":"format_bytes","args":{"n":13261727},"expect":"13\u00a0MiB","note":"12.647 MiB."},
+        {"fn":"format_bytes","args":{"n":5368709120},"expect":"5.0\u00a0GiB","note":"5 GiB exactly."},
+        {"fn":"format_bytes","args":{"n":1125899906842624},"expect":"1048576\u00a0GiB","note":"2^50 bytes: GiB is the largest unit."}
+      ]
+    },
+    {
       "name": "the running clock's count: one period, one of several, a mean of the rest",
       "rows": [
         {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[1000,1039,1079],"timebase":[1000000000,1]},"expect":{"value":"79\u00a0ns","note":"one period"},"note":"A single 79 ns period: \"79 ns, one period\", not \"mean of 1 periods\"."},

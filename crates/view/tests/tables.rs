@@ -181,6 +181,12 @@ fn readouts() {
                 step(a)
             ))
         }
+        "format_source_interval" => json!(readouts::format_source_interval(
+            int(&a["ticks"]),
+            ratio(&a["timebase"]),
+            ratio(&a["m"])
+        )),
+        "format_bytes" => json!(readouts::format_bytes(uint(&a["n"]))),
         "format_rate" => json!(readouts::format_rate(
             uint(&a["periods"]),
             int(&a["span"]),

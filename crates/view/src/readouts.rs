@@ -225,6 +225,40 @@ pub fn format_interval(ticks: i64, timebase: Ratio, step: Ratio) -> String {
     }
 }
 
+/// An interval of `ticks` of a source's own ticks, each `m` of the recording's, to the digit of
+/// the source's tick: a channel's move or kept span, which its header states in its source's
+/// ticks.
+pub fn format_source_interval(ticks: i64, timebase: Ratio, m: Ratio) -> String {
+    let p = tick_place(timebase, m);
+    let n = big(ticks)
+        .checked_mul(big(m.num()))
+        .and_then(|n| n.checked_mul(big(timebase.den())));
+    let d = big(m.den()).checked_mul(big(timebase.num()));
+    match n.zip(d).and_then(|(n, d)| round_at(n, d, p)) {
+        Some(scaled) => format_scaled(scaled, p, TIME_UNITS, None),
+        None => PAST.into(),
+    }
+}
+
+/// A size in bytes, as the web's `formatBytes` writes it: "1023 bytes", "4.6 KiB", "373 KiB",
+/// one decimal under 10 of a unit, GiB the largest. A half rounds up, as the web's `toFixed` and
+/// `Math.round` take it.
+pub fn format_bytes(n: u64) -> String {
+    const UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
+    let n = u128::from(n);
+    let Some(u) = (0..UNITS.len()).rev().find(|&u| n >= 1 << (10 * (u + 1))) else {
+        return format!("{n} bytes");
+    };
+    let unit = 1u128 << (10 * (u + 1));
+    let unit_name = UNITS[u];
+    if n < 10 * unit {
+        let tenths = (20 * n + unit) / (2 * unit);
+        format!("{}.{}{NBSP}{unit_name}", tenths / 10, tenths % 10)
+    } else {
+        format!("{}{NBSP}{unit_name}", (2 * n + unit) / (2 * unit))
+    }
+}
+
 /// An interval of a whole number of ticks as a plain decimal in `unit`, one of `TIME_UNITS`'
 /// names, to the digit `format_interval` writes, in ASCII: for a file a spreadsheet reads as a
 /// number. None for a unit `TIME_UNITS` doesn't name.
