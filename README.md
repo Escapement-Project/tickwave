@@ -17,7 +17,7 @@ reader's computer.
 | Path | What |
 | --- | --- |
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
-| `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, and the conversion the CLI and the browser share |
+| `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, the conversion the CLI and the browser share, and the repair the CLI and the native viewer share |
 | `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, repair and re-cut |
 | `crates/wasm` | the same decoder compiled to WASM, for the browser |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
@@ -114,10 +114,71 @@ cargo build --locked --release -p escapement-tickwave-viewer
 target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
-Start without a path to open a capture from the window. Drop a file onto the window or use Open…
-(Ctrl+O). The window wears day or night as the desktop is set, or as you choose in the toolbar's
-last menu, which it keeps across launches. It holds still when the desktop asks for reduced motion.
-Use Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
+Start without a path, and the window asks for a recording. Press Open… (Ctrl+O) and choose a
+`.tickwave` recording, with its sidecar's `.toml` and `.jsonl` files if it has them, or drop them
+onto the window. The ▾ beside Open… holds Open a folder… and Open an address… (Ctrl+L). The viewer
+takes files as the Open page does. A recording opens with its own sidecar: the one named after it,
+or the only `.toml` file beside the only recording. A folder stands for the files in it, but not
+those in folders inside it. Choose or drop several recordings, and a list under the toolbar names
+them, numbers in order, so you can open one at a time, each with the sidecar named after it. The
+list stays until you close it, or choose or drop other files. A sidecar chosen or dropped on its own
+while a recording is shown is read over it, as Open annotations… does. A capture, such as a sigrok
+`.sr` file, has to be converted first, with `tickwave convert` or on the Open page.
+
+A `.zip` opens just as the files in it would, whatever folders it keeps them in, and the viewer
+refuses one as the Open page does, such as a zip holding two files of one name. The viewer reads a
+file the zip stores as it is straight from the zip, and unzips a deflated one into a file of its own
+in your cache folder's `tickwave` folder, which goes once the viewer is done with it.
+
+Open an address… takes a recording's address, and its sidecar's if it has one, as the Open page's
+form does. Each starts `http://` or `https://`. The viewer reads the recording as you move through
+it, as a page does: its end first, then only the parts the view needs, by HTTP Range requests. A
+server that ignores Range sends the whole file instead. The viewer keeps that in a file of its own,
+up to 1 GiB, and the toolbar shows how much has come. Stop, on the toolbar, gives up an open from an
+address. The sidecar comes whole, with each file it includes read from beside it at the same
+address. No sidecar is looked for beside a recording's address, so give its address too. One whose
+address can't be read doesn't stop the recording: it opens without the sidecar, and the box under
+the toolbar says why.
+
+The recording shown stays while another opens, and stays if that one fails. Meanwhile the toolbar
+says what is opening, and "Still loading after 5 s." once that long has passed. Where the plot's
+data doesn't load, the toolbar says "Data did not load:" and why, and the viewer asks for it again
+three seconds later, until it comes.
+
+On the command line, the recording and `--annotations` each take a path or an address:
+
+```sh
+tickwave-viewer https://example.org/capture.tickwave
+tickwave-viewer --annotations notes.toml capture.tickwave
+tickwave-viewer --at first-read capture.tickwave
+tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
+```
+
+`--at` opens at an annotation's ID or a decoded citation, and `--window` at a span, in ticks or
+times with units. Give both to open the target in that window. With the CLI installed,
+`tickwave open --native capture.tickwave` starts the viewer and hands it `--annotations`, `--at` and
+`--window`. Place `tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI
+build, including builds without embedded browser assets.
+
+If a recording won't open, the toolbar says why in the Open page's words, and so does the empty
+window under its hint: a file that isn't a recording, a recording cut off before its end, a server
+that gave no answer, or one that answered 404 or another status. For a recording file cut off before
+its end, Repair a copy… shows on the toolbar. It asks where to write the copy,
+`<name>-repaired.tickwave` beside the file to start with, then writes it as `tickwave repair` would,
+each annotation generator's file beside it, and opens it. The toolbar counts the repair's progress,
+and Stop repair stops it with nothing written. The file you opened is only read, and the viewer
+won't write the copy over it. A cut-off recording at an address or in a zip has to be downloaded or
+unzipped first, and the toolbar says so.
+
+View → Recording details shows a panel under the plot with the recording's details, as the Open page
+lists them: its title, its length and the time one tick stands for, its channels, its size, what it
+was converted from and by what, whether its sample rate was inferred or given, the metadata it
+states, and its content id. The panel stays shown as you open other recordings. The window takes the
+recording's title, or its file's name where it has none.
+
+The window wears day or night as the desktop is set, or as you choose in the toolbar's last menu,
+which it keeps across launches. It holds still when the desktop asks for reduced motion. Use
+Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
 axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
 to pan. Where the rows run past the window, the wheel over the lanes' and tracks' names scrolls
 them. Each trace's value scale sits beside it. Turn the wheel over the scale to zoom the trace's
@@ -172,13 +233,12 @@ leave them out. A figure still being read shows "…". The panel stays as tall a
 made it until you close the capture, up to almost half the window, and scrolls past that. Copy,
 beside Clear, copies every line the readout shows.
 
-The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the capture,
-including its JSONL files and stored starting view. Use Open annotations… or
-`tickwave-viewer --annotations notes.toml capture.tickwave` to choose another sidecar. A sidecar
-with problems doesn't stop the capture opening: it opens without the sidecar, and a box under the
-toolbar lists each problem on a line of its own until you close it. A sidecar with problems that
-you open over a capture already shown isn't opened: the capture keeps its annotations, and the
-same box lists the problems.
+The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the capture on
+disk, including its JSONL files and stored starting view. Use Open annotations… to choose another
+sidecar. A sidecar with problems doesn't stop the capture opening: it opens without the sidecar, and
+a box under the toolbar lists each problem on a line of its own until you close it. A sidecar with
+problems that you open over a capture already shown isn't opened: the capture keeps its annotations,
+and the same box lists the problems.
 
 The annotations on the channels shown sit in a lane over the first row, as in the web viewer: a
 span as a bracket and a point as a tick, each labelled where its label fits. Where the lane has no
@@ -201,14 +261,6 @@ the end of the recording, one on a channel this version can't read, or a table f
 of the format, is listed at the top of the panel. The toolbar counts it at its end too, when
 nothing else shows there, as "3 left out of the annotations".
 
-```sh
-tickwave-viewer --at first-read capture.tickwave
-tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
-```
-
-The window accepts ticks or times with units. Give both options to open the target in that
-window.
-
 Choose Edit to open the editor beside the plot, where you add, change, move or delete
 hand-written notes; Edit again closes it, and the plot stays in use meanwhile. Its head names the
 sidecar's file and says whether it is saved: "New sidecar, not saved yet", "Changes not saved", or
@@ -221,20 +273,22 @@ read-only there: ⋯ → Name it starts an alias of one, its label, kind and tex
 empty fields until you write your own. If the form has changes you haven't applied when you pick
 another annotation, the editor asks whether to apply them, discard them or keep editing.
 
-New annotation takes the span you selected on the waveform, or a point at cursor A, so select a
-span or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use
-Reference to name a generated annotation or a decoded citation. An alias takes its span and
-channels from what it names, so those fields are off. Channels lists the capture's channels,
-filtered as you type, and says "Every channel", the channel's name or how many. Kind offers the
-kinds the sidecar already uses that match what you type. Each edit you apply shows at once in the
-plot, the stepper and the Annotations panel, before any save. While the editor is open the lane
-stays over the first row, and where no annotation lies on the channels shown anywhere in the
-recording it says "No annotations on the channels shown". Save sidecar writes the active TOML, or
-creates one beside the capture, and the view stays where it is. Discard changes… puts the sidecar
-back as it was last saved, its decoders too. With the editor closed, the toolbar gives the editor's
-words while there are changes not saved. Closing the window, Open…, Open annotations… or dropping a
-file asks first while there are changes not saved. Save a copy can write the sidecar with its
-included files or make a new `.tickwave` capture with the sidecar built in.
+New annotation takes the span you selected on the waveform, or a point at cursor A, so select a span
+or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use Reference
+to name a generated annotation or a decoded citation. An alias takes its span and channels from what
+it names, so those fields are off. Channels lists the capture's channels, filtered as you type, and
+says "Every channel", the channel's name or how many. Kind offers the kinds the sidecar already uses
+that match what you type. Each edit you apply shows at once in the plot, the stepper and the
+Annotations panel, before any save. While the editor is open the lane stays over the first row, and
+where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
+the channels shown". Save sidecar writes the active TOML, or creates one beside the capture, and the
+view stays where it is. A sidecar read by its address or from a zip has no file on disk to write to,
+and nor has a new one for a recording read either way, so the first Save sidecar asks where,
+offering `<name>.annotations.toml` in your Downloads folder. Discard changes… puts the sidecar back
+as it was last saved, its decoders too. With the editor closed, the toolbar gives the editor's words
+while there are changes not saved. Closing the window, or opening anything else, asks first while
+there are changes not saved. Save a copy can write the sidecar with its included files or make a new
+`.tickwave` capture with the sidecar built in.
 
 Decoder settings from the active sidecar open with the capture. To add an analysis, choose
 Decoders, then Add decoder…; with nothing decoded yet, the same press starts decoding. A decoder
@@ -250,10 +304,6 @@ double-click it to zoom to it. Choose A to B in List to see decoded items betwee
 tab's ⋯ menu can save what it copies, in a file named after the analysis: the List's rows as TSV,
 such as `swd.tsv`, the Text's lines as `mem.txt`, and the selected item's details and citation as
 `swd-item.txt`.
-
-With the CLI installed, run `tickwave open --native capture.tickwave`. Place
-`tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI build,
-including builds without embedded browser assets.
 
 On Linux, install the launcher and register `.tickwave` for your account. These commands use
 `desktop-file-utils`, `shared-mime-info` and `xdg-utils`. The file picker uses the desktop portal
