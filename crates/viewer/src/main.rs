@@ -2937,8 +2937,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes.tickwave");
         std::fs::write(&notes, "not a recording\n".repeat(4000)).unwrap();
-        let said = "notes.tickwave isn't a tickwave recording. The viewer reads .tickwave files, \
-                    and converts a capture into one first.";
+        let said = "notes.tickwave isn't a tickwave recording. The viewer opens .tickwave \
+                    recordings: convert a capture into one first, with tickwave convert or on the \
+                    Open page.";
         let ctx = Context::default();
         desktop::install(&ctx);
         ctx.enable_accesskit();

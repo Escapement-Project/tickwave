@@ -216,8 +216,7 @@ pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
     let entries = zipped.entries().to_vec();
     if entries.is_empty() {
         return Err(format!(
-            "{name} holds nothing to open or convert: no .tickwave recording, and no capture (a \
-             Saleae export's .bin files, or a sigrok .sr or .vcd file)."
+            "{name} holds nothing to open: no .tickwave recording."
         ));
     }
     let mut out = Vec::with_capacity(entries.len());
@@ -437,8 +436,7 @@ mod tests {
             ),
             (
                 "nothing.zip",
-                "nothing.zip holds nothing to open or convert: no .tickwave recording, and no \
-                 capture (a Saleae export's .bin files, or a sigrok .sr or .vcd file).",
+                "nothing.zip holds nothing to open: no .tickwave recording.",
             ),
         ] {
             assert_eq!(

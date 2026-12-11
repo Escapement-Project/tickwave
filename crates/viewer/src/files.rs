@@ -6,9 +6,11 @@ use std::cmp::Ordering;
 
 use crate::source::{self, Hand, Item, Source};
 
-pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
-                                recording, or convert a capture: a Saleae export's folder, or a \
-                                sigrok .sr or .vcd file.";
+/// The native viewer's words where the Open page says it would open or convert: it converts
+/// nothing, and says where a capture converts.
+pub const NOTHING_HERE: &str = "There's nothing here to open. The viewer opens .tickwave \
+                                recordings: convert a capture into one first, with tickwave \
+                                convert or on the Open page.";
 pub const SIDECAR_ALONE: &str =
     "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
 

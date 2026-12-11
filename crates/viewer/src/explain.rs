@@ -1,5 +1,6 @@
-//! Why a recording didn't open, in the Open page's words by case (site/explain.ts), both held to
-//! testdata/view/explain.json.
+//! Why a recording didn't open, by case: in the Open page's words (site/explain.ts) where the
+//! viewer does what the page does, in its own where it doesn't (it converts nothing, and repairs
+//! only a file of its own), both held to testdata/view/explain.json.
 
 use escapement_tickwave_egui::view::Error;
 
@@ -62,8 +63,8 @@ impl Failure {
     pub fn words(&self) -> String {
         match self {
             Self::NotRecording { name } => format!(
-                "{name} isn't a tickwave recording. The viewer reads .tickwave files, and \
-                 converts a capture into one first."
+                "{name} isn't a tickwave recording. The viewer opens .tickwave recordings: \
+                 convert a capture into one first, with tickwave convert or on the Open page."
             ),
             Self::Unfinished { name } => format!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
@@ -168,8 +169,8 @@ mod tests {
                 "notes.tickwave",
                 Some("not a recording\n".repeat(4000).as_bytes())
             ),
-            "notes.tickwave isn't a tickwave recording. The viewer reads .tickwave files, and \
-             converts a capture into one first."
+            "notes.tickwave isn't a tickwave recording. The viewer opens .tickwave recordings: \
+             convert a capture into one first, with tickwave convert or on the Open page."
         );
         let missing = open("nothing.tickwave", None);
         assert!(
