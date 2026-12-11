@@ -463,6 +463,18 @@ impl Viewer {
         Self::opened(ctx, file(path), options.cache_bytes, None)
     }
 
+    /// The finished recording the bytes `open` gives hold, read as `options` says, with an
+    /// external sidecar in place of the bundled annotations where `sidecar` is given. `reopen`
+    /// calls `open` again. `Error::Unfinished` for one with no footer.
+    pub fn open_bytes(
+        ctx: &egui::Context,
+        open: impl Fn() -> io::Result<Arc<dyn Bytes>> + Send + Sync + 'static,
+        options: ViewerOptions,
+        sidecar: Option<(&str, &[Included<'_>])>,
+    ) -> Result<Self, Error> {
+        Self::opened(ctx, Box::new(open), options.cache_bytes, sidecar)
+    }
+
     /// Open with an external sidecar in place of the bundled annotations. A later `reopen`
     /// reads the annotations bundled in the new file.
     pub fn open_annotated(
