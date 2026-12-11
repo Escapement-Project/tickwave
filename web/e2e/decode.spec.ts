@@ -457,6 +457,12 @@ test("a local file is read synchronously where nothing was fetched ahead: its pa
 });
 
 test("a window asked ahead of the pass is pushed a lane at a time: SWD's once its own run is ready, while MEM-AP stacked on it still derives, each lane once, then answered whole", async ({ page }) => {
+  // End each worker slice after one host turn. Otherwise all three lanes can finish in 8 ms.
+  await page.route("**/tickwave-decode-worker.js", async (route) => {
+    const response = await route.fetch();
+    const clock = "let elapsed = 0; performance.now = () => (elapsed += 10);";
+    await route.fulfill({ response, body: clock + "\n" + (await response.text()) });
+  });
   await open(page);
   const stack: Analysis[] = [
     ...WIRE,

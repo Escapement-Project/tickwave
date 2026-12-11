@@ -1917,3 +1917,42 @@ fn a_run_after_a_dropped_transfer_may_have_begun_unseen() {
         "a run after a dropped transfer may have begun with it"
     );
 }
+
+#[test]
+fn a_posted_read_holds_the_provisional_memory_frontier_until_its_data_arrives() {
+    let (mut b, starts) = bits(&[
+        dp_write(8, 0),
+        ap_write(0, 0x2300_0012),
+        ap_write(4, 0x2000_0000),
+        ap_read(12, 0),
+        dp_read(12, 0x1234),
+    ]);
+    b.splice(starts[4]..starts[4], std::iter::repeat_n(false, 200));
+    let (mut h, [s, a, m]) = host(wires(&b, P), 50, None);
+    let end = rise(starts[3] + 8, P);
+    let d = h.derive(s, Span { start: 1, end }).unwrap();
+    assert!(d.provisional);
+    let mut pending = false;
+    while !h.window_settled(d.window) {
+        assert!(h.step().unwrap());
+        let adi = h.window_run(d.window, a).unwrap();
+        if let Some(read) = adi
+            .store()
+            .items()
+            .values()
+            .find(|i| i.id.kind == adiv5::AP_READ && i.end.is_none())
+        {
+            let mem = h.window_run(d.window, m).unwrap();
+            assert!(mem.start_frontier() <= read.start);
+            pending |= adi.start_frontier() >= end;
+        }
+    }
+    assert!(pending);
+    let mem = h.window_run(d.window, m).unwrap();
+    assert!(
+        mem.store()
+            .items()
+            .values()
+            .any(|i| i.id.kind == adiv5::MEM_READ && i.end.is_some_and(|t| t > end))
+    );
+}

@@ -3462,6 +3462,37 @@ fn spread_unspaced() -> Vec<u8> {
     (FILE.get_or_init(|| recorded_every(&synthetic(2000, true), SYNTHETIC, 1 << 40))).clone()
 }
 
+#[test]
+fn a_recorded_window_keeps_the_end_of_the_tap_state() {
+    let recipe = include_str!("../../decoders/recipes/cjtag-adi.toml");
+    let bytes = recorded_every(&channels(&["TCKC", "TMSC"], &[4000, 0]), recipe, 512);
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
+    s.window(&window(500_000, 501_000, 970.0)).unwrap();
+    let answer = settled_answer(&mut s);
+    assert_eq!(answer[1]["provisional"], false);
+    let state = &answer[1]["items"][0];
+    assert_eq!(state["end"], 1_000_250.0);
+    assert_eq!(state["open"], false);
+}
+
+#[test]
+fn an_open_tap_state_and_select_context_do_not_delay_the_window() {
+    let (_, held) = served(channels(&["TCKC", "TMSC"], &[4000, 0]));
+    let recipe = include_str!("../../decoders/recipes/cjtag-adi.toml");
+    let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
+    s.window(&window(500_000, 501_000, 970.0)).unwrap();
+    step_until(&mut s, |s| !s.deriving());
+    assert_eq!(s.taken(), json!([0, 1, 2, 3, 4]));
+    let r = s.running();
+    let c = r.chains[0].drawn.as_ref().unwrap();
+    assert!(c.provisional);
+    let run = |k: usize| r.host.window_run(c.id, r.lanes[k].id).unwrap();
+    assert!(run(0).consumed() < r.recording.length(), "read to the end");
+    assert_eq!(run(1).store().earliest_open(), Some(499_000));
+    assert_eq!(run(3).store().earliest_open(), Some(499_000));
+}
+
 /// A setting changed decodes the window on screen at once, provisional until the pass behind it
 /// reaches it (A5): the overview the record gave, which the lane keeps as its estimate, counts a
 /// window inside one of its buckets as the whole bucket, and mustn't skip it. Once the pass has
