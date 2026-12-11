@@ -1,0 +1,40 @@
+{
+  "about": "What a set of chosen or dropped files opens as, by their names, as the Open page takes them; and the order its list of recordings takes, JavaScript's localeCompare with numeric set, at the cases pinned here. A result names files where the code gives their places. `shown` (native only) says a recording is shown.",
+  "source": "site/files.ts",
+  "tests": [
+    {
+      "name": "taken: what a set opens as",
+      "rows": [
+        {"fn":"taken","args":{"names":["a.tickwave"]},"expect":{"take":"open","recording":"a.tickwave","sidecar":[]},"note":"A recording alone."},
+        {"fn":"taken","args":{"names":["capture.tickwave","capture.annotations.toml","capture.swd.jsonl"]},"expect":{"take":"open","recording":"capture.tickwave","sidecar":["capture.annotations.toml","capture.swd.jsonl"]},"note":"Its own sidecar, named after it, first, then every .jsonl file."},
+        {"fn":"taken","args":{"names":["a.tickwave","notes.toml"]},"expect":{"take":"open","recording":"a.tickwave","sidecar":["notes.toml"]},"note":"The only TOML file beside the only recording is its sidecar, whatever its name."},
+        {"fn":"taken","args":{"names":["a.tickwave","a.swd.jsonl"]},"expect":{"take":"open","recording":"a.tickwave","sidecar":[]},"note":"Included files without a hand-written one go unused."},
+        {"fn":"taken","args":{"names":["Capture.TICKWAVE","capture.annotations.toml"]},"expect":{"take":"open","recording":"Capture.TICKWAVE","sidecar":["capture.annotations.toml"]},"note":"Names match in any case."},
+        {"fn":"taken","args":{"names":["rec10.tickwave","rec2.tickwave","rec2.annotations.toml","x.jsonl"]},"expect":{"take":"pick","members":[{"recording":"rec2.tickwave","hand":"rec2.annotations.toml"},{"recording":"rec10.tickwave","hand":null}],"jsonl":["x.jsonl"]},"note":"Several recordings: a list, numbers in order, each with its own sidecar where it has one."},
+        {"fn":"taken","args":{"names":["b.tickwave","a.tickwave","notes.toml"]},"expect":{"take":"pick","members":[{"recording":"a.tickwave","hand":null},{"recording":"b.tickwave","hand":null}],"jsonl":[]},"note":"A TOML file named after neither of two recordings is neither's."},
+        {"fn":"taken","args":{"names":["a.annotations.toml"]},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"A sidecar alone has nothing to draw."},
+        {"fn":"taken","args":{"names":["a.annotations.toml","a.swd.jsonl"]},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"Its included files with it, no more."},
+        {"fn":"taken","args":{"names":["demo.vcd"]},"expect":{"take":"convert"},"note":"A capture converts first."},
+        {"fn":"taken","args":{"names":["a.tickwave","demo.vcd"]},"expect":{"take":"pick","members":[{"recording":"a.tickwave","hand":null},{"recording":"demo.vcd","hand":null}],"jsonl":[]},"note":"With a recording among them, every file that isn't a sidecar's is listed to open, a capture too, as the Open page lists it."},
+        {"fn":"taken","args":{"names":["readme.txt"]},"expect":{"take":"refuse","say":"There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"note":"Nothing a recording or a capture."},
+        {"fn":"taken","args":{"names":[]},"expect":{"take":"refuse","say":"There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"note":"No file at all."},
+        {"fn":"taken","args":{"names":["set.zip","a.tickwave","b.ZIP"]},"expect":{"take":"unzip","zips":["set.zip","b.ZIP"],"rest":["a.tickwave"]},"note":"Zips unzip first, then their files are taken with the rest."},
+        {"fn":"taken","args":{"names":["notes.annotations.toml"],"shown":true},"expect":{"take":"annotate","hand":"notes.annotations.toml"},"note":"With a recording shown, the native viewer reads a sidecar dropped alone over it, as its Open annotations\u2026 does.","only":"native"},
+        {"fn":"taken","args":{"names":["a.toml","b.toml"],"shown":true},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"Two hand-written files: neither is taken over the recording shown.","only":"native"},
+        {"fn":"taken","args":{"names":["a.swd.jsonl"],"shown":true},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"An included file alone isn't a sidecar.","only":"native"},
+        {"fn":"taken","args":{"names":["a.tickwave","notes.toml"],"shown":true},"expect":{"take":"open","recording":"a.tickwave","sidecar":["notes.toml"]},"note":"With a recording among them, a recording shown changes nothing.","only":"native"}
+      ]
+    },
+    {
+      "name": "order: the list's order",
+      "rows": [
+        {"fn":"order","args":{"names":["rec10.tickwave","rec2.tickwave","Rec1.tickwave"]},"expect":["Rec1.tickwave","rec2.tickwave","rec10.tickwave"],"note":"Numbers by their value; letters in either case alike."},
+        {"fn":"order","args":{"names":["B.tickwave","a.tickwave"]},"expect":["a.tickwave","B.tickwave"],"note":"Case doesn't put B before a."},
+        {"fn":"order","args":{"names":["A.tickwave","a.tickwave"]},"expect":["a.tickwave","A.tickwave"],"note":"Where only case differs, lower case first."},
+        {"fn":"order","args":{"names":["x10.tickwave","x9.tickwave","x09.tickwave"]},"expect":["x9.tickwave","x09.tickwave","x10.tickwave"],"note":"9 and 09 are one value, and compare equal: they keep the order they came in."},
+        {"fn":"order","args":{"names":["x10.tickwave","x09.tickwave","x9.tickwave"]},"expect":["x09.tickwave","x9.tickwave","x10.tickwave"],"note":"The same two, come the other way round."},
+        {"fn":"order","args":{"names":["identify-swd.tickwave","identify-jtag.tickwave"]},"expect":["identify-jtag.tickwave","identify-swd.tickwave"],"note":"The fixtures' set.zip order."}
+      ]
+    }
+  ]
+}

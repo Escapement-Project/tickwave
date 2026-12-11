@@ -10,6 +10,7 @@ import { parseTime, toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
+import { CAPTURE, NOTHING_HERE, RECORDING, SIDECAR, ZIP, pickTitle, taken } from "./files.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
 import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
@@ -64,11 +65,6 @@ async function dropped(data: DataTransfer): Promise<{ files: File[]; folder: str
 
 const count = (n: number) => n.toLocaleString("en-GB");
 
-/** A recording, its sidecar's files, and a capture to convert, told apart by name. */
-const RECORDING = /\.tickwave$/i;
-const SIDECAR = /\.(toml|jsonl)$/i;
-const CAPTURE = /\.(sr|vcd|bin)$/i;
-const ZIP = /\.zip$/i;
 /** The most KiB a block aims for, as the command line's `--block-kib` takes. */
 const MAX_BLOCK_KIB = 2048;
 /** The ends of the names the page opens: a zip's files are taken by them. */
@@ -335,8 +331,8 @@ function openPage(): void {
     pick.hidden = true;
     inputs = [];
     merged = null;
-    const zips = list.filter((f) => ZIP.test(f.name));
-    if (zips.length > 0) unpack(zips, list.filter((f) => !zips.includes(f)), folder);
+    const t = taken(list.map((f) => f.name));
+    if (t.take === "unzip") unpack(t.zips.map((i) => list[i]), t.rest.map((i) => list[i]), folder);
     else takeFiles(list, folder);
   }
 
@@ -363,49 +359,40 @@ function openPage(): void {
     });
   }
 
+  /** What a set of files opens as, by `taken`: a recording with its sidecar's files, a list of
+   * recordings to open one at a time, a capture to convert, or words saying there's nothing. */
   function takeFiles(list: File[], folder: string | null): void {
-    if (list.some((f) => RECORDING.test(f.name)) || (list.length > 0 && list.every((f) => SIDECAR.test(f.name)))) openFiles(list);
-    else if (list.some((f) => CAPTURE.test(f.name))) choose(list, folder);
-    else {
-      reset();
-      say("There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file.");
-    }
-  }
-
-  /** A recording and the .toml and .jsonl files of its sidecar; or, when there are several
-   * recordings, a list of them to open one at a time. */
-  function openFiles(all: File[]): void {
-    const sidecar = all.filter((f) => SIDECAR.test(f.name));
-    const recordings = all.filter((f) => !sidecar.includes(f));
-    if (recordings.length === 0) {
-      reset();
-      say("Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.");
-      return;
-    }
-    const tomls = sidecar.filter((f) => /\.toml$/i.test(f.name));
-    const jsonl = sidecar.filter((f) => !tomls.includes(f));
-    /** The recording's own sidecar, named after it; or the only one, beside the only recording. */
-    const handOf = (r: File) =>
-      tomls.find((t) => t.name.toLowerCase() === r.name.replace(RECORDING, ".annotations.toml").toLowerCase()) ?? (recordings.length === 1 && tomls.length === 1 ? tomls[0] : null);
-    const openOne = (r: File) => {
+    const t = taken(list.map((f) => f.name));
+    const openOne = (r: File, sidecar: File[]) => {
       // Another recording: what Save saved last is not this one.
       result = null;
-      const hand = handOf(r);
-      const sidecar = hand ? [hand, ...jsonl] : [];
       onStage = { name: r.name, file: r, sidecar, from: null };
-      void open(registerFile(r, sidecar), null, r.name, false, undefined, null, null, hand);
+      void open(registerFile(r, sidecar), null, r.name, false, undefined, null, null, sidecar[0] ?? null);
     };
-    if (recordings.length === 1) {
-      openOne(recordings[0]);
-      return;
+    switch (t.take) {
+      case "open":
+        openOne(list[t.recording], t.sidecar.map((i) => list[i]));
+        return;
+      case "pick":
+        break;
+      case "convert":
+        choose(list, folder);
+        return;
+      case "refuse":
+      case "unzip":
+        // A zip's files hold no zip: `take` has unzipped every one.
+        reset();
+        say(t.take === "refuse" ? t.say : NOTHING_HERE);
+        return;
     }
     reset();
-    recordings.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     /** The choice shown, which stays chosen if the reader keeps unsaved annotations. */
     let shown: HTMLInputElement | null = null;
-    byId("pick-title").textContent = `There are ${recordings.length} recordings here. Choose one to open:`;
+    byId("pick-title").textContent = pickTitle(t.members.length);
     pickList.replaceChildren(
-      ...recordings.map((r) => {
+      ...t.members.map(({ recording, hand }) => {
+        const r = list[recording];
+        const sidecar = hand === null ? [] : [hand, ...t.jsonl].map((i) => list[i]);
         const input = Object.assign(document.createElement("input"), { type: "radio", name: "pick" });
         input.addEventListener("change", () => {
           if (!input.checked) return;
@@ -414,11 +401,11 @@ function openPage(): void {
             return;
           }
           shown = input;
-          openOne(r);
+          openOne(r, sidecar);
         });
         const label = document.createElement("label");
         label.append(input, ` ${r.name}`);
-        if (handOf(r)) label.append(Object.assign(document.createElement("span"), { className: "quiet", textContent: ", with its annotations" }));
+        if (hand !== null) label.append(Object.assign(document.createElement("span"), { className: "quiet", textContent: ", with its annotations" }));
         return label;
       }),
     );
