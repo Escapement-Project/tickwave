@@ -1,5 +1,5 @@
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -216,13 +216,6 @@ fn measure_word(what: Measure) -> &'static str {
         Measure::Period => "period",
         Measure::Duration => "duration",
     }
-}
-
-pub fn filename(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
 }
 
 impl Capture {
@@ -1161,7 +1154,7 @@ impl Capture {
     }
 
     #[cfg(test)]
-    pub fn sidecar_path(&self) -> Option<&Path> {
+    pub fn sidecar_path(&self) -> Option<&std::path::Path> {
         self.sidecar.as_ref().map(|sidecar| sidecar.path.as_path())
     }
 
@@ -1515,6 +1508,8 @@ fn record_job(said: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::Layou
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::lines::WAITING;
     use crate::testing::{self, Node, click, fixture, generated, labelled, nodes_of};

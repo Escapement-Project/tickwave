@@ -25,11 +25,10 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_present::rank;
 
-use crate::capture::filename;
 use crate::lines::live;
 use crate::navigation::Destination;
 use crate::sidecar::Sidecar;
-use crate::source::Source;
+use crate::source::{Source, filename};
 
 /// The editor's width: the form's fields never change it, so the plot beside it doesn't move.
 pub const EDITOR_WIDTH: f32 = 400.0;

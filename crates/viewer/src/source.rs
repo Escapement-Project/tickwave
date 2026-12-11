@@ -6,7 +6,6 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use escapement_tickwave_egui::view::Bytes;
 use escapement_tickwave_format::record::MAX_BUNDLE;
@@ -14,9 +13,9 @@ use escapement_tickwave_import::input;
 use escapement_tickwave_import::zipped::{Data, Limits, Zipped as ZipFile};
 use tempfile::NamedTempFile;
 
-use crate::capture::filename;
 use crate::http::Http;
 use crate::sidecar::Sidecar;
+use crate::spool;
 
 /// What a recording is opened from.
 #[derive(Clone, Debug)]
@@ -193,11 +192,16 @@ pub fn hand(hand: &Item, jsonl: &[&Item], beside: &Path) -> Option<Hand> {
     }
 }
 
+/// A file's name as the viewer says it: the last part of its path, lossily.
+pub fn filename(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The ends of the names a zip's files are taken by, as the Open page's unzip worker takes them.
 const OPENED: [&str; 6] = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin"];
-
-/// The start of the names of the viewer's spool files, which its start-up clean-up removes.
-pub const SPOOL_PREFIX: &str = "viewer-spool-";
 
 /// The files of the zip at `zip` the viewer takes, out of their folders, as the Open page's
 /// unzip worker takes them: a stored one read in place, a deflated one unzipped into a spool file
@@ -280,11 +284,7 @@ fn spool(
     entry: &escapement_tickwave_import::zipped::Entry,
     spools: &Path,
 ) -> Result<NamedTempFile, String> {
-    std::fs::create_dir_all(spools).map_err(|e| e.to_string())?;
-    let file = tempfile::Builder::new()
-        .prefix(SPOOL_PREFIX)
-        .tempfile_in(spools)
-        .map_err(|e| e.to_string())?;
+    let file = spool::create(spools).map_err(|e| e.to_string())?;
     let mut out = BufWriter::new(file.as_file());
     let mut failed = None;
     let mut written = 0u64;
@@ -308,32 +308,6 @@ fn spool(
         ));
     }
     Ok(file)
-}
-
-/// How long a spool file is kept from another run: one left by a run that stopped without
-/// removing its own.
-pub const SPOOL_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// Removes the spool files in `spools` that the viewer left there and that are older than `age`
-/// at `now`: a run that stopped without removing its own. Other files stay, and so do newer
-/// spools, which a viewer running beside this one may be reading. How many it removed.
-pub fn clean_spools(spools: &Path, age: Duration, now: SystemTime) -> io::Result<usize> {
-    let old = |entry: &std::fs::DirEntry| {
-        let modified = entry.metadata().and_then(|meta| meta.modified());
-        let since = modified.ok().and_then(|t| now.duration_since(t).ok());
-        since.is_some_and(|since| since > age)
-    };
-    let removed = (std::fs::read_dir(spools)?.flatten())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(SPOOL_PREFIX)
-        })
-        .filter(old)
-        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
-        .count();
-    Ok(removed)
 }
 
 #[cfg(test)]
@@ -402,7 +376,10 @@ mod tests {
             assert!(sidecar.contains("id = \"from-a-zip\""), "{name}: {sidecar}");
             let held = spooled(spools.path());
             assert_eq!(held.len(), spools_while_held, "{name}: {held:?}");
-            assert!(held.iter().all(|n| n.starts_with(SPOOL_PREFIX)), "{held:?}");
+            assert!(
+                held.iter().all(|n| n.starts_with(spool::PREFIX)),
+                "{held:?}"
+            );
             drop(items);
             assert_eq!(
                 spooled(spools.path()).len(),
@@ -541,36 +518,6 @@ mod tests {
         let mut two = [0; 2];
         let err = bytes.read_at(size - 1, &mut two).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
-    }
-
-    /// The start-up clean-up removes the viewer's own spool files older than a day, and nothing
-    /// else: not a newer one, which another viewer may be reading, nor someone else's file.
-    #[test]
-    fn the_clean_up_removes_only_the_viewers_spools_older_than_a_day() {
-        let dir = tempfile::tempdir().unwrap();
-        let now = SystemTime::now();
-        let day = Duration::from_secs(24 * 60 * 60);
-        let hour = Duration::from_secs(60 * 60);
-        for (name, age) in [
-            ("viewer-spool-old", day + hour),
-            ("viewer-spool-new", day - hour),
-            ("other-old", day + hour),
-        ] {
-            let path = dir.path().join(name);
-            let file = File::create(&path).unwrap();
-            file.set_modified(now - age).unwrap();
-        }
-        let folder = dir.path().join("viewer-spool-folder");
-        fs::create_dir(&folder).unwrap();
-        File::open(&folder)
-            .unwrap()
-            .set_modified(now - day - hour)
-            .unwrap();
-        assert_eq!(clean_spools(dir.path(), SPOOL_AGE, now).unwrap(), 1);
-        assert_eq!(
-            spooled(dir.path()),
-            ["other-old", "viewer-spool-folder", "viewer-spool-new"]
-        );
     }
 
     /// A recording bundled with a sidecar from a zip, stored or deflated, is the one bundled from

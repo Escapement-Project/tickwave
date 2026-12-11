@@ -15,6 +15,7 @@ mod navigation;
 mod settings;
 mod sidecar;
 mod source;
+mod spool;
 mod stepper;
 mod steps;
 #[cfg(test)]
@@ -27,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use capture::{Capture, filename};
+use capture::Capture;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
@@ -44,7 +45,7 @@ use files::{Set, Taken};
 use http::Http;
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
-use source::{At, Hand, Item, Source};
+use source::{At, Hand, Item, Source, filename};
 use std::ops::Range;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
@@ -244,10 +245,10 @@ impl App {
         desktop::follow_desktop_face(ctx);
         desktop::follow_desktop_motion(ctx);
         // Spool files a run that stopped left behind, off the window's thread.
-        let spools = spools_folder();
+        let spools = spool::folder();
         let _ = std::thread::Builder::new()
             .name("tickwave spools".into())
-            .spawn(move || source::clean_spools(&spools, source::SPOOL_AGE, SystemTime::now()));
+            .spawn(move || spool::clean(&spools, spool::AGE, SystemTime::now()));
         let path = settings_path();
         let (settings, error) = match path.as_deref().map(|p| (p, desktop::kept(p))) {
             Some((_, Ok(settings))) => (settings, None),
@@ -270,7 +271,7 @@ impl App {
             repairable: None,
             repairing: None,
             unzipping: None,
-            spools: spools_folder(),
+            spools: spool::folder(),
             address: None,
             leaving: None,
             closing: false,
@@ -977,14 +978,6 @@ fn open_at(
         capture.open_at(target);
         capture
     })
-}
-
-/// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`, or the
-/// temporary folder's where there is no cache folder.
-fn spools_folder() -> PathBuf {
-    dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("tickwave")
 }
 
 /// The files a dropped or picked folder holds itself, by name: not those in folders inside it,

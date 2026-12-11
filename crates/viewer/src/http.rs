@@ -22,7 +22,7 @@ use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 
 use crate::sidecar::{Sidecar, check_name};
-use crate::source::SPOOL_PREFIX;
+use crate::spool;
 
 /// What a `Content-Range` header says: the bytes a 206 answer holds, or a 416's size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -419,11 +419,7 @@ impl Http {
             return Err(too_large());
         }
         let spool = |e: io::Error| self.refused(&format!("couldn't keep the file it sent: {e}"));
-        std::fs::create_dir_all(&self.options.spools).map_err(spool)?;
-        let file = tempfile::Builder::new()
-            .prefix(SPOOL_PREFIX)
-            .tempfile_in(&self.options.spools)
-            .map_err(spool)?;
+        let file = spool::create(&self.options.spools).map_err(spool)?;
         let mut out = BufWriter::new(file.as_file());
         let mut body = res.body_mut().as_reader().take(limit + 1);
         let mut chunk = vec![0; 1 << 16];
@@ -1443,7 +1439,7 @@ pub(crate) mod tests {
             e.unwrap()
                 .file_name()
                 .to_string_lossy()
-                .starts_with(SPOOL_PREFIX)
+                .starts_with(spool::PREFIX)
         }));
         drop(http);
         assert_eq!(spooled(), 0, "removed with the reader");
