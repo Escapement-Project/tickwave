@@ -321,9 +321,12 @@ impl Capture {
             Err(error) => (open(None), None, problems(problem_path, vec![error])),
         };
         let viewer = viewer.map_err(|error| match Failure::of_open(&error, &name) {
-            // Only a copy downloaded can be repaired.
+            // Only a copy downloaded or unzipped can be repaired.
             Failure::Unfinished { name } if matches!(source, Source::Url(_)) => {
                 Failure::UnfinishedAddress { name }
+            }
+            Failure::Unfinished { name } if matches!(source, Source::Zipped(_)) => {
+                Failure::UnfinishedZipped { name }
             }
             failure => failure,
         })?;

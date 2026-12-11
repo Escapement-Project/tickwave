@@ -2036,11 +2036,9 @@ mod tests {
         let nodes = run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.unzipping.is_none() && app.opening.is_none()
         });
-        let says = Failure::Unfinished {
-            name: "identify-swd.tickwave".into(),
-        }
-        .words();
-        assert_eq!(app.error.as_deref(), Some(says.as_str()));
+        let says = "identify-swd.tickwave is a tickwave recording cut off before its end, or still \
+                    being written. Unzip it, and the command tickwave repair finishes the copy.";
+        assert_eq!(app.error.as_deref(), Some(says));
         assert_eq!(app.repairable, None);
         assert!(
             !nodes.iter().any(|(l, _)| l == "Repair a copy…"),

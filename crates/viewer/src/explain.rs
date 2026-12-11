@@ -14,6 +14,8 @@ pub enum Failure {
     Unfinished { name: String },
     /// The same of a recording read by its address, which only a copy downloaded repairs.
     UnfinishedAddress { name: String },
+    /// The same of a recording in a zip, which only a copy unzipped repairs.
+    UnfinishedZipped { name: String },
     /// No answer from the recording's server.
     Network { name: String },
     /// An answer with a status other than the reader's, `status` where the error gives it.
@@ -67,6 +69,10 @@ impl Failure {
                 "{name} is a tickwave recording cut off before its end, or still being written. \
                  The command tickwave repair finishes it."
             ),
+            Self::UnfinishedZipped { name } => format!(
+                "{name} is a tickwave recording cut off before its end, or still being written. \
+                 Unzip it, and the command tickwave repair finishes the copy."
+            ),
             Self::UnfinishedAddress { name } => format!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
                  Download it, and the command tickwave repair finishes the copy."
@@ -112,6 +118,7 @@ mod tests {
                     "not-recording" => Failure::NotRecording { name: name() },
                     "unfinished" => Failure::Unfinished { name: name() },
                     "unfinished-address" => Failure::UnfinishedAddress { name: name() },
+                    "unfinished-zipped" => Failure::UnfinishedZipped { name: name() },
                     "network" => Failure::Network { name: name() },
                     "http" => Failure::Http {
                         url: a["url"].as_str().unwrap().to_owned(),
