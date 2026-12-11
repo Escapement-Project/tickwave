@@ -139,6 +139,43 @@ pub enum Hand {
     },
 }
 
+/// The sidecar a recording opens with, read, and whether Save has a place of its own for it.
+pub struct Loaded {
+    /// Where the sidecar's problems are said to be.
+    pub path: PathBuf,
+    pub sidecar: Result<Option<Sidecar>, String>,
+    /// Save writes the sidecar where it stands: one read from disk, or none read beside a local
+    /// recording. Otherwise, as for one read from a zip or by an address, the first Save asks
+    /// where.
+    pub placed: bool,
+}
+
+impl Hand {
+    /// The sidecar `hand` gives `source`'s recording; without one, the one on disk beside where
+    /// `source` stands, where it stands anywhere.
+    pub fn load(hand: Option<Hand>, source: &Source) -> Loaded {
+        let read = matches!(hand, Some(Hand::Read(_) | Hand::Unread { .. }));
+        let (path, sidecar) = match hand {
+            Some(Hand::Read(sidecar)) => (
+                sidecar.path.clone(),
+                Ok(Some(Arc::unwrap_or_clone(sidecar))),
+            ),
+            Some(Hand::Path(hand)) => (hand.clone(), Sidecar::load(hand, true)),
+            Some(Hand::Unread { path, why }) => (path, Err(why)),
+            None => match source.beside() {
+                Some(beside) => (beside.clone(), Sidecar::load(beside, false)),
+                None => (source.path(), Ok(None)),
+            },
+        };
+        let placed = !read && (matches!(sidecar, Ok(Some(_))) || source.file().is_some());
+        Loaded {
+            path,
+            sidecar,
+            placed,
+        }
+    }
+}
+
 /// A file of a set: its name, and where it is.
 #[derive(Clone, Debug)]
 pub struct Item {
@@ -518,6 +555,43 @@ mod tests {
         let mut two = [0; 2];
         let err = bytes.read_at(size - 1, &mut two).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    /// Save has a place of its own for a sidecar read from disk and for none read beside a local
+    /// recording; not for one read from a zip or by an address, one that couldn't be read, or
+    /// none beside a zip's file.
+    #[test]
+    fn save_has_a_place_for_a_sidecar_on_disk_or_beside_a_local_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = dir.path().join("r.annotations.toml");
+        fs::write(&toml, "format = \"tickwave-annotations/1\"\n").unwrap();
+        let local = Source::File(dir.path().join("r.tickwave"));
+        let spools = tempfile::tempdir().unwrap();
+        let zipped = unzip(&zip("deflated.zip"), spools.path()).unwrap()[0]
+            .source()
+            .unwrap();
+        let read = || {
+            Hand::Read(Arc::new(Sidecar {
+                path: "r.annotations.toml".into(),
+                hand: String::new(),
+                files: Vec::new(),
+            }))
+        };
+        let unread = || Hand::Unread {
+            path: "https://e.org/r.annotations.toml".into(),
+            why: "gone".into(),
+        };
+        for (hand, source, placed) in [
+            (Some(Hand::Path(toml.clone())), &zipped, true),
+            (None, &local, true),
+            (None, &Source::File(dir.path().join("other.tickwave")), true),
+            (Some(read()), &local, false),
+            (Some(unread()), &local, false),
+            (None, &zipped, false),
+        ] {
+            let what = format!("{hand:?} for {source:?}");
+            assert_eq!(Hand::load(hand, source).placed, placed, "{what}");
+        }
     }
 
     /// A recording bundled with a sidecar from a zip, stored or deflated, is the one bundled from

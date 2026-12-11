@@ -25,7 +25,7 @@ use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
-use crate::source::{Hand, Source};
+use crate::source::{Hand, Loaded, Source};
 use crate::stepper::{self, Go, Stepper};
 
 const STRIP_HEIGHT: f32 = 64.0;
@@ -235,7 +235,6 @@ impl Capture {
         hand: Option<Hand>,
     ) -> Result<Self, Failure> {
         let name = source.name();
-        let path = source.path();
         let other = |why: &dyn std::fmt::Display| Failure::Other {
             message: format!("Could not open {name}: {why}"),
         };
@@ -262,19 +261,11 @@ impl Capture {
                 .map(|(hand, included)| (*hand, included.as_slice()));
             Viewer::open_bytes(ctx, opener.clone(), ViewerOptions::default(), sidecar)
         };
-        let read = matches!(hand, Some(Hand::Read(_) | Hand::Unread { .. }));
-        let (problem_path, loaded) = match hand {
-            Some(Hand::Read(sidecar)) => (
-                sidecar.path.clone(),
-                Ok(Some(Arc::unwrap_or_clone(sidecar))),
-            ),
-            Some(Hand::Path(hand)) => (hand.clone(), Sidecar::load(hand, true)),
-            Some(Hand::Unread { path, why }) => (path, Err(why)),
-            None => match source.beside() {
-                Some(beside) => (beside.clone(), Sidecar::load(beside, false)),
-                None => (path.clone(), Ok(None)),
-            },
-        };
+        let Loaded {
+            path: problem_path,
+            sidecar: loaded,
+            placed,
+        } = Hand::load(hand, &source);
         let problems = |path: PathBuf, lines| {
             Some(SidecarProblems {
                 path,
@@ -283,8 +274,6 @@ impl Capture {
                 shown: true,
             })
         };
-        let from_disk = !read && matches!(loaded, Ok(Some(_)));
-        let placed = from_disk || (!read && source.file().is_some());
         let (viewer, sidecar, sidecar_problems) = match loaded {
             Ok(Some(sidecar)) => {
                 match open(Some(&sidecar)) {
