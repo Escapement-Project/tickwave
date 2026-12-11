@@ -442,11 +442,11 @@ impl App {
 
     /// The folder a dialog starts in: the open capture's, where it is a file's or a zip's.
     fn folder(&self, dialog: AsyncFileDialog) -> AsyncFileDialog {
-        match self
-            .capture
-            .as_ref()
-            .and_then(|capture| capture.path.parent())
-            .filter(|parent| parent.is_absolute())
+        let path = self.capture.as_ref().map(Capture::path);
+        match path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| p.is_absolute())
         {
             Some(parent) => dialog.set_directory(parent),
             None => dialog,
@@ -1904,7 +1904,7 @@ mod tests {
             });
             assert_eq!(app.error, None, "{name}");
             let capture = app.capture.as_ref().expect(name);
-            assert_eq!(capture.path, zip("identify-swd.tickwave"), "{name}");
+            assert_eq!(capture.path(), zip("identify-swd.tickwave"), "{name}");
             assert_eq!(
                 capture.sidecar_path(),
                 Some(zip("identify-swd.annotations.toml").as_path()),

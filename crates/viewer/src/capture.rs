@@ -39,10 +39,7 @@ const VIEW: [(&str, egui::Key, &str); 3] = [
 ];
 
 pub struct Capture {
-    /// Where the recording stands among the files: its file's path, or its name in its zip's
-    /// folder. Its sidecar goes beside it.
-    pub path: PathBuf,
-    /// What its bytes are read from.
+    /// What its bytes are read from, and where it stands among the files.
     pub source: Source,
     viewer: Arc<Viewer>,
     state: ViewState,
@@ -385,7 +382,6 @@ impl Capture {
             (r.length(), timebase, step, steps)
         });
         let mut capture = Self {
-            path,
             source,
             placed,
             busy_since: None,
@@ -674,6 +670,12 @@ impl Capture {
         (!state.is_empty()).then_some(state)
     }
 
+    /// Where the recording stands among the files: its file's path, or its name in its zip's
+    /// folder; an address's name alone. Its sidecar goes beside it.
+    pub fn path(&self) -> PathBuf {
+        self.source.path()
+    }
+
     /// Whether the plot's data is on its way.
     #[cfg(test)]
     pub fn viewer_busy(&self) -> bool {
@@ -823,7 +825,7 @@ impl Capture {
     fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
         let source = self.source.clone();
         #[cfg(test)]
-        let path = self.path.clone();
+        let path = self.path();
         let viewed = Arc::clone(&self.viewed);
         self.recipe = recipe.clone();
         #[cfg(test)]
@@ -1214,7 +1216,7 @@ impl Capture {
         // The graph takes the wheel over its plot for time; over the names column the wheel
         // scrolls the rows (`scroll_names`), and so does the scrollbar.
         egui::ScrollArea::both()
-            .id_salt(&self.path)
+            .id_salt(self.path())
             .max_height(height)
             .auto_shrink([true, false])
             .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
@@ -5438,7 +5440,7 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
             ctx: ctx.clone(),
             size: egui::vec2(1000.0, 600.0),
         };
-        let path = scene.path.clone();
+        let path = scene.path();
         assert!(!path.exists(), "{path:?}");
         let markers = |c: &Capture| {
             c.viewer.recording(|r| {
@@ -5518,7 +5520,7 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     fn an_address_fetches_what_the_first_frame_needs() {
         let file = crate::http::tests::written_once();
         let (server, mut scene) = by_address(file.to_vec(), egui::vec2(1600.0, 900.0)).unwrap();
-        assert_eq!(scene.path, PathBuf::from("r.tickwave"));
+        assert_eq!(scene.path(), PathBuf::from("r.tickwave"));
         assert_eq!(scene.sidecar_path(), None);
         assert_eq!(scene.source.beside(), None);
         let (requests, bytes) = settled(&mut scene, &server);
