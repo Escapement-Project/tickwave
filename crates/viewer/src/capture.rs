@@ -906,6 +906,12 @@ impl Capture {
         }
     }
 
+    /// Takes the view settings `shown` was left with, as it gives this capture its place: View →
+    /// Recording details stays as the reader set it.
+    pub fn carry_view(&mut self, shown: &Capture) {
+        self.details_open = shown.details_open;
+    }
+
     /// The recording's title, or its file's name where it has none: the details' first row.
     pub fn title(&self) -> &str {
         (self.details.first()).map_or("", |(_, title)| title.as_str())

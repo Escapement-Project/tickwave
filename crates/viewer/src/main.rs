@@ -440,6 +440,9 @@ impl eframe::App for App {
                 let title = capture.title();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
                 capture.keep_fitted(self.settings.keep_values_fitted);
+                if let Some(shown) = &self.capture {
+                    capture.carry_view(shown);
+                }
                 self.capture = Some(capture);
             }
             Err(error) => {
@@ -896,6 +899,45 @@ mod tests {
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
         assert!(app.leaving.is_none());
         assert_eq!(app.opening.as_ref().map(|o| o.path.clone()), Some(other));
+    }
+
+    /// View → Recording details stays as the reader set it when another recording opens: the
+    /// panel shows the new recording's details.
+    #[test]
+    fn recording_details_stay_shown_across_an_open() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let ctx = Context::default();
+        desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let shown = Capture::open(&ctx, fixtures.join("identify-swd.tickwave"), None).unwrap();
+        let mut app = app(Some(shown));
+        press(&mut app, &ctx, "View");
+        press(&mut app, &ctx, "Recording details");
+        let said = |app: &mut App, words: &str| quiet(app, &ctx).iter().any(|(l, _)| l == words);
+        assert!(said(&mut app, "identify-swd.tickwave"), "the panel is on");
+        app.open(
+            &ctx,
+            fixtures.join("energy.tickwave"),
+            None,
+            OpenAt::default(),
+        );
+        let t = std::time::Instant::now();
+        while app.opening.is_some() {
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(20),
+                "energy opens"
+            );
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                eframe::App::logic(&mut app, ui.ctx(), &mut eframe::Frame::_new_kittest())
+            })
+            .drop_without_applying_deltas();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(said(&mut app, "Recording details"), "still shown");
+        assert!(
+            said(&mut app, "A synthetic energy capture"),
+            "the new recording's"
+        );
     }
 
     /// The window takes the recording's title once it opens, its file's name where it states
