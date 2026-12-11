@@ -1,5 +1,6 @@
-//! What a recording is opened from: a file, or a file in a zip, read in place where the zip
-//! stores it and from a spool file where it deflates it. And a zip's files, as a set takes them.
+//! What a recording is opened from: a file; a file in a zip, read in place where the zip stores
+//! it and from a spool file where it deflates it; or an address. And a zip's files, as a set
+//! takes them.
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -14,6 +15,7 @@ use escapement_tickwave_import::zipped::{Data, Limits, Zipped as ZipFile};
 use tempfile::NamedTempFile;
 
 use crate::capture::filename;
+use crate::http::Http;
 use crate::sidecar::Sidecar;
 
 /// What a recording is opened from.
@@ -21,6 +23,13 @@ use crate::sidecar::Sidecar;
 pub enum Source {
     File(PathBuf),
     Zipped(Arc<Zipped>),
+    /// One reader for the address, which the view, the decode and the editor share, and with it
+    /// the pages it keeps.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no control opens an address yet")
+    )]
+    Url(Arc<Http>),
 }
 
 /// A file in a zip: by its name out of its folders, and where its bytes are.
@@ -51,23 +60,35 @@ impl Source {
         match self {
             Source::File(path) => filename(path),
             Source::Zipped(z) => z.name.clone(),
+            Source::Url(http) => http.name().to_owned(),
         }
     }
 
     /// Where it stands among the files: a file's path, or a zip's file's name in the zip's
-    /// folder, where its sidecar goes and its dialogs start.
+    /// folder, where its sidecar goes and its dialogs start. An address's name alone, which
+    /// stands nowhere.
     pub fn path(&self) -> PathBuf {
         match self {
             Source::File(path) => path.clone(),
             Source::Zipped(z) => z.zip.with_file_name(&z.name),
+            Source::Url(http) => PathBuf::from(http.name()),
         }
     }
 
-    /// The file on disk it is, which a repair can read: a file's own, none for a zip's file.
+    /// Where a sidecar of its own would be on disk, beside it; none for an address.
+    pub fn beside(&self) -> Option<PathBuf> {
+        match self {
+            Source::Url(_) => None,
+            _ => Some(Sidecar::adjacent(&self.path())),
+        }
+    }
+
+    /// The file on disk it is, which a repair can read: a file's own, none for a zip's file or
+    /// an address.
     pub fn file(&self) -> Option<&Path> {
         match self {
             Source::File(path) => Some(path),
-            Source::Zipped(_) => None,
+            Source::Zipped(_) | Source::Url(_) => None,
         }
     }
 
@@ -83,6 +104,7 @@ impl Source {
                 })),
                 Entry::Spooled(spool) => Ok(Arc::new(spool.reopen()?)),
             },
+            Source::Url(http) => Ok(Arc::clone(http) as Arc<dyn Bytes>),
         }
     }
 }

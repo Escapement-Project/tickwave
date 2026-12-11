@@ -273,10 +273,10 @@ impl Capture {
                 Ok(Some(Arc::unwrap_or_clone(sidecar))),
             ),
             Some(Hand::Path(hand)) => (hand.clone(), Sidecar::load(hand, true)),
-            None => {
-                let beside = Sidecar::adjacent(&path);
-                (beside.clone(), Sidecar::load(beside, false))
-            }
+            None => match source.beside() {
+                Some(beside) => (beside.clone(), Sidecar::load(beside, false)),
+                None => (path.clone(), Ok(None)),
+            },
         };
         let problems = |path: PathBuf, lines| {
             Some(SidecarProblems {
@@ -5427,6 +5427,137 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
             std::thread::sleep(Duration::from_millis(2));
         };
         assert!(text.contains("id = \"from-a-zip\""), "{text}");
+    }
+
+    /// `served` at an address of a server keeping to RFC 9110, opened by it and drawn: the
+    /// server, and the scene.
+    fn by_address(
+        served: Vec<u8>,
+        size: egui::Vec2,
+    ) -> Result<(crate::http::tests::Server, Scene), String> {
+        use crate::http::tests::{open, options, ranged, serve};
+        let server = serve(move |asked| ranged(&served, asked, "\"v1\""));
+        let spools = std::env::temp_dir();
+        let http = open(&server.url("/r.tickwave"), options(&spools)).unwrap();
+        let ctx = context(false);
+        let source = crate::source::Source::Url(Arc::new(http));
+        let capture = Capture::open_source(&ctx, source, None).map_err(|f| f.words())?;
+        Ok((server, Scene { capture, ctx, size }))
+    }
+
+    /// Frames of `scene` until its viewer has answered and the server has taken no request for
+    /// 300 ms: what has been fetched by then, requests and bytes.
+    fn settled(scene: &mut Scene, server: &crate::http::tests::Server) -> (usize, u64) {
+        let t = Instant::now();
+        let mut last = (server.counts(), Instant::now());
+        loop {
+            scene.drawn(vec![]);
+            let now = server.counts();
+            if now != last.0 {
+                last = (now, Instant::now());
+            }
+            let quiet = last.1.elapsed() > Duration::from_millis(300);
+            if quiet && scene.viewer.answer().is_some() && !scene.viewer.busy() {
+                return now;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "settled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A recording opened by its address fetches what its first frame needs, not the file: of a
+    /// recording of many blocks, under a quarter of its bytes. The sidecar beside an address
+    /// isn't guessed at.
+    #[test]
+    fn an_address_fetches_what_the_first_frame_needs() {
+        let file = crate::http::tests::written_once();
+        let (server, mut scene) = by_address(file.to_vec(), egui::vec2(1600.0, 900.0)).unwrap();
+        assert_eq!(scene.path, PathBuf::from("r.tickwave"));
+        assert_eq!(scene.sidecar_path(), None);
+        assert_eq!(scene.source.beside(), None);
+        let (requests, bytes) = settled(&mut scene, &server);
+        assert!(file.len() > 2 << 20, "{} bytes", file.len());
+        assert!(
+            bytes * 4 < file.len() as u64,
+            "{requests} requests, {bytes} of {} bytes",
+            file.len()
+        );
+        assert!(server.asked().iter().all(|a| a.path == "/r.tickwave"));
+        // One reader, which everything that reads the recording shares: its end asked for once.
+        let ends = (server.asked().iter())
+            .filter(|a| a.range.as_deref() == Some("bytes=-32768"))
+            .count();
+        assert_eq!(ends, 1);
+    }
+
+    /// The counts for each fixture by its address, as a table in `TICKWAVE_COUNTS` where it is
+    /// set: requests and bytes to open it and draw its first frame, to zoom to its middle tenth,
+    /// then to pan one window right.
+    #[test]
+    fn counts_by_address() {
+        let Some(out) = std::env::var_os("TICKWAVE_COUNTS") else {
+            return;
+        };
+        let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"));
+        let mut paths: Vec<PathBuf> = ["fixtures", "fixtures-local"]
+            .iter()
+            .filter_map(|d| fs::read_dir(root.join(d)).ok())
+            .flatten()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "tickwave"))
+            .collect();
+        paths.sort();
+        let mut table = String::from(
+            "| recording | size | open and first frame | zoom to the middle tenth | pan one window |\n\
+             | --- | ---: | ---: | ---: | ---: |\n",
+        );
+        let row = |name: String, file: Vec<u8>| {
+            let size = file.len();
+            let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let (server, mut scene) = by_address(file, egui::vec2(1600.0, 900.0))?;
+                let first = settled(&mut scene, &server);
+                let extent = scene.viewer.recording(|r| r.extent()).unwrap_or(0..1);
+                let tenth = (extent.end - extent.start) / 10;
+                let mid = extent.start + 4 * tenth + tenth / 2;
+                scene.state.window = Window::At(mid..mid + tenth);
+                scene.drawn(vec![]);
+                let zoomed = settled(&mut scene, &server);
+                scene.state.window = Window::At(mid + tenth..mid + 2 * tenth);
+                scene.drawn(vec![]);
+                let panned = settled(&mut scene, &server);
+                let cell = |(r, b): (usize, u64)| format!("{r} / {:.1} KiB", b as f64 / 1024.0);
+                let delta = |a: (usize, u64), b: (usize, u64)| (b.0 - a.0, b.1 - a.1);
+                Ok::<_, String>([
+                    cell(first),
+                    cell(delta(first, zoomed)),
+                    cell(delta(zoomed, panned)),
+                ])
+            }));
+            let cells = match opened {
+                Ok(Ok(cells)) => cells,
+                Ok(Err(words)) => [words, String::new(), String::new()],
+                Err(_) => ["panicked".to_owned(), String::new(), String::new()],
+            };
+            format!(
+                "| {name} | {:.1} KiB | {} | {} | {} |\n",
+                size as f64 / 1024.0,
+                cells[0],
+                cells[1],
+                cells[2]
+            )
+        };
+        for path in &paths {
+            let name = path.strip_prefix(&root).unwrap().display().to_string();
+            match fs::read(path) {
+                Ok(file) => table.push_str(&row(name, file)),
+                Err(e) => table.push_str(&format!("| {name} | {e} | | | |\n")),
+            }
+        }
+        table.push_str(&row(
+            "written in the test".into(),
+            crate::http::tests::written_once().to_vec(),
+        ));
+        fs::write(out, table).unwrap();
     }
 
     /// View → Recording details shows the Open page's rows for the recording under the plot
