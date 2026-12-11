@@ -553,10 +553,7 @@ impl App {
 
     /// Takes the zips' files once they are unzipped; where unzipping failed, says why.
     fn poll_unzip(&mut self, ctx: &Context) {
-        let Some(done) = self.unzipping.as_ref().and_then(|u| u.result.poll()) else {
-            return;
-        };
-        let Some(unzipping) = self.unzipping.take() else {
+        let Some((unzipping, done)) = landed(&mut self.unzipping, |u| &u.result) else {
             return;
         };
         match done {
@@ -910,10 +907,7 @@ impl App {
 
     /// Opens the repaired copy once it is written; where the repair failed, says why.
     fn poll_repair(&mut self, ctx: &Context) {
-        let Some(done) = self.repairing.as_ref().and_then(|r| r.result.poll()) else {
-            return;
-        };
-        let Some(repairing) = self.repairing.take() else {
+        let Some((repairing, done)) = landed(&mut self.repairing, |r| &r.result) else {
             return;
         };
         match done {
@@ -930,7 +924,7 @@ impl App {
     }
 
     fn poll_export(&mut self) {
-        let Some(saved) = self.saving.as_ref().and_then(Pending::poll) else {
+        let Some((_, saved)) = landed(&mut self.saving, |saving| saving) else {
             return;
         };
         match saved {
@@ -938,8 +932,16 @@ impl App {
             Ok(Err(problem)) => self.error = Some(problem),
             Err(Stopped) => self.error = Some("The export writer stopped.".into()),
         }
-        self.saving = None;
     }
+}
+
+/// What the job in `slot` gave, once it has, the job taken out of the slot with it.
+fn landed<J, T>(
+    slot: &mut Option<J>,
+    pending: impl Fn(&J) -> &Pending<T>,
+) -> Option<(J, Result<T, Stopped>)> {
+    let done = pending(slot.as_ref()?).poll()?;
+    slot.take().map(|job| (job, done))
 }
 
 /// Whether `text` is an address the viewer reads: http:// or https://.
@@ -1079,21 +1081,21 @@ impl eframe::App for App {
         self.poll_dialog(ctx);
         self.poll_repair(ctx);
         self.poll_unzip(ctx);
-        let Some(opening) = &self.opening else { return };
-        let result = match opening.result.poll() {
-            Some(Ok(result)) => result,
-            None => {
-                // The frame that says it is still loading.
+        let Some((opening, done)) = landed(&mut self.opening, |o| &o.result) else {
+            // The frame that says it is still loading.
+            if let Some(opening) = &self.opening {
                 let waited = ctx.input(|i| i.time) - opening.began;
                 if waited < STALL {
                     ctx.request_repaint_after_secs((STALL - waited) as f32);
                 }
-                return;
             }
-            Some(Err(Stopped)) => Err(Failure::Other {
-                message: format!("Could not open {}: The file reader stopped", opening.name),
-            }),
+            return;
         };
+        let result = done.unwrap_or_else(|Stopped| {
+            Err(Failure::Other {
+                message: format!("Could not open {}: The file reader stopped", opening.name),
+            })
+        });
         match result {
             Ok(mut capture) => {
                 if !takes_place(
@@ -1101,7 +1103,6 @@ impl eframe::App for App {
                     &mut capture,
                     opening.replace_annotations,
                 ) {
-                    self.opening = None;
                     return;
                 }
                 let title = capture.title();
@@ -1114,12 +1115,11 @@ impl eframe::App for App {
             }
             Err(failure) => {
                 if matches!(failure, Failure::Unfinished { .. }) {
-                    self.repairable = opening.file.clone();
+                    self.repairable = opening.file;
                 }
                 self.error = Some(failure.words());
             }
         }
-        self.opening = None;
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
