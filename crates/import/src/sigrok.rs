@@ -78,7 +78,11 @@ pub fn read(path: &Path) -> Result<Import, Error> {
 
 /// Reads a session file held in memory. `file_name` goes into the recording's source.
 pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import, Error> {
-    let data: Arc<[u8]> = bytes.into();
+    read_with(bytes.into(), file_name, Scan::for_unit)
+}
+
+/// `read_bytes`, the logic stream scanned as `scan` picks for its unitsize.
+fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Result<Import, Error> {
     let archive = zipped::directory(&data)?;
     let entries: Vec<_> = archive.entries().cloned().collect();
     consistent(&data, &archive, &entries)?;
@@ -117,7 +121,7 @@ pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import
     let logic_stream = match &meta.logic {
         Some(logic) => {
             let indices = stream_members(&members, &logic.capturefile)?;
-            let mut scan = LogicScan::new(logic);
+            let mut scan = LogicScan::new(logic, scan(logic.unitsize));
             let stream =
                 check_stream(&archive, &indices, logic.unitsize, |bytes| scan.feed(bytes))?;
             used.extend(stream.names.iter().cloned());
@@ -155,7 +159,7 @@ pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import
         let end = ticks(samples)?;
         length = length.max(end);
         let stream = Arc::new(stream);
-        for part in scan.parts {
+        for part in scan.finish() {
             match part {
                 Part::Named {
                     bit,
@@ -576,6 +580,52 @@ impl Part {
 /// probes are; a longer one as one span.
 const SPLIT: usize = 8;
 
+/// How the logic stream is scanned.
+enum Scan {
+    /// A byte of a sample at a time, against the same byte of the sample before: a byte that
+    /// didn't change costs a few instructions. State is kept for every byte of a sample.
+    Bytes {
+        /// The first sample's bytes, as far as the stream holds it.
+        first: Vec<u8>,
+        /// The last sample's bytes.
+        last: Vec<u8>,
+        /// Each byte of every sample ORed, and ANDed.
+        ors: Vec<u8>,
+        ands: Vec<u8>,
+        /// Each bit's changes, by byte of a sample.
+        changes: Vec<[u64; 8]>,
+    },
+    /// By part, for samples too wide to keep state for each of their bytes.
+    Parts {
+        /// The part the bit at `pos * 8` lies in.
+        cursor: usize,
+    },
+}
+
+impl Scan {
+    /// Samples of up to this many bytes are scanned a byte at a time.
+    const BYTEWISE: usize = 64;
+
+    fn for_unit(unit: usize) -> Self {
+        if unit <= Self::BYTEWISE {
+            Self::Bytes {
+                first: Vec::with_capacity(unit),
+                last: Vec::with_capacity(unit),
+                ors: Vec::with_capacity(unit),
+                ands: Vec::with_capacity(unit),
+                changes: Vec::with_capacity(unit),
+            }
+        } else {
+            Self::Parts { cursor: 0 }
+        }
+    }
+
+    #[cfg(test)]
+    fn by_parts(_: usize) -> Self {
+        Self::Parts { cursor: 0 }
+    }
+}
+
 /// The logic stream read once through: each named probe's first level and changes, and which
 /// unnamed bits are ever set or clear.
 struct LogicScan {
@@ -585,12 +635,11 @@ struct LogicScan {
     /// Whether a whole sample has been read.
     past_first: bool,
     parts: Vec<Part>,
-    /// The part the bit at `pos * 8` lies in.
-    cursor: usize,
+    scan: Scan,
 }
 
 impl LogicScan {
-    fn new(logic: &Logic) -> Self {
+    fn new(logic: &Logic, scan: Scan) -> Self {
         let mut parts = Vec::new();
         let span = |parts: &mut Vec<Part>, from: usize, to: usize| {
             let unnamed = |from, to| Part::Unnamed {
@@ -625,58 +674,139 @@ impl LogicScan {
             pos: 0,
             past_first: false,
             parts,
-            cursor: 0,
+            scan,
         }
     }
 
     fn feed(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            let lo = self.pos * 8;
-            while self.parts[self.cursor].end() <= lo {
-                self.cursor += 1;
-            }
-            let mut i = self.cursor;
-            loop {
-                match &mut self.parts[i] {
-                    Part::Named {
-                        bit,
-                        first,
-                        level,
-                        changes,
-                    } => {
-                        let now = b >> (*bit - lo) & 1 == 1;
-                        if !self.past_first {
-                            *first = now;
-                        } else if now != *level {
-                            *changes += 1;
+        match &mut self.scan {
+            Scan::Bytes {
+                first,
+                last,
+                ors,
+                ands,
+                changes,
+            } => {
+                for &b in bytes {
+                    let p = self.pos;
+                    if self.past_first {
+                        let mut changed = b ^ last[p];
+                        while changed != 0 {
+                            changes[p][changed.trailing_zeros() as usize] += 1;
+                            changed &= changed - 1;
                         }
-                        *level = now;
+                        last[p] = b;
+                        ors[p] |= b;
+                        ands[p] &= b;
+                    } else {
+                        first.push(b);
+                        last.push(b);
+                        ors.push(b);
+                        ands.push(b);
+                        changes.push([0; 8]);
                     }
-                    Part::Unnamed {
-                        from,
-                        to,
-                        set,
-                        clear,
-                    } => {
-                        let (a, z) = ((*from).max(lo) - lo, (*to).min(lo + 8) - lo);
-                        let mask = (0xffu16 << a & 0xffu16 >> (8 - z)) as u8;
-                        *set |= b & mask != 0;
-                        *clear |= b & mask != mask;
+                    self.pos += 1;
+                    if self.pos == self.unit {
+                        self.pos = 0;
+                        self.past_first = true;
                     }
                 }
-                if self.parts[i].end() >= lo + 8 {
-                    break;
-                }
-                i += 1;
             }
-            self.cursor = i;
-            self.pos += 1;
-            if self.pos == self.unit {
-                self.pos = 0;
-                self.cursor = 0;
-                self.past_first = true;
+            Scan::Parts { cursor } => {
+                for &b in bytes {
+                    let lo = self.pos * 8;
+                    while self.parts[*cursor].end() <= lo {
+                        *cursor += 1;
+                    }
+                    let mut i = *cursor;
+                    loop {
+                        match &mut self.parts[i] {
+                            Part::Named {
+                                bit,
+                                first,
+                                level,
+                                changes,
+                            } => {
+                                let now = b >> (*bit - lo) & 1 == 1;
+                                if !self.past_first {
+                                    *first = now;
+                                } else if now != *level {
+                                    *changes += 1;
+                                }
+                                *level = now;
+                            }
+                            Part::Unnamed {
+                                from,
+                                to,
+                                set,
+                                clear,
+                            } => {
+                                let (a, z) = ((*from).max(lo) - lo, (*to).min(lo + 8) - lo);
+                                let mask = (0xffu16 << a & 0xffu16 >> (8 - z)) as u8;
+                                *set |= b & mask != 0;
+                                *clear |= b & mask != mask;
+                            }
+                        }
+                        if self.parts[i].end() >= lo + 8 {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    *cursor = i;
+                    self.pos += 1;
+                    if self.pos == self.unit {
+                        self.pos = 0;
+                        *cursor = 0;
+                        self.past_first = true;
+                    }
+                }
             }
         }
+    }
+
+    /// The parts, each with what the stream said of it. A bit the stream never reached keeps
+    /// its part as it was made: first low, no changes, never set or clear.
+    fn finish(self) -> Vec<Part> {
+        let Scan::Bytes {
+            first,
+            last,
+            ors,
+            ands,
+            changes,
+        } = self.scan
+        else {
+            return self.parts;
+        };
+        let read = first.len() * 8;
+        let bit = |bytes: &[u8], i: usize| bytes[i / 8] >> (i % 8) & 1 == 1;
+        let mut parts = self.parts;
+        for part in &mut parts {
+            match part {
+                Part::Named {
+                    bit: i,
+                    first: f,
+                    level,
+                    changes: c,
+                } if *i < read => {
+                    *f = bit(&first, *i);
+                    *level = bit(&last, *i);
+                    *c = changes[*i / 8][*i % 8];
+                }
+                Part::Named { .. } => {}
+                Part::Unnamed {
+                    from,
+                    to,
+                    set,
+                    clear,
+                } => {
+                    for i in *from..(*to).min(read) {
+                        *set |= bit(&ors, i);
+                        *clear |= !bit(&ands, i);
+                    }
+                }
+            }
+        }
+        parts
     }
 }
 
@@ -1107,7 +1237,120 @@ pub fn parse_samplerate(text: &str) -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_samplerate;
+    use std::io::Write;
+
+    use super::*;
+
+    /// What an import holds, every edge and value drained, as text to compare.
+    fn described(import: Import) -> String {
+        let mut out = format!("{:?}\n", import.skipped);
+        let recording = import.recording;
+        out += &format!(
+            "{:?} {} {:?} {:?}\n",
+            recording.timebase, recording.length, recording.derived, recording.sources
+        );
+        for channel in recording.channels {
+            out += &format!(
+                "{} {} {} ",
+                channel.name, channel.source_name, channel.source
+            );
+            match channel.data {
+                ChannelData::Digital(d) => {
+                    out += &format!("digital {} {} {} {:?}: ", d.initial, d.end, d.count, d.gaps);
+                    for edge in d.edges {
+                        out += &format!("{edge},");
+                    }
+                }
+                ChannelData::Analog(a) => {
+                    out += &format!(
+                        "analog {} {} {:?} {:?}: ",
+                        a.unit, a.first, a.period, a.count
+                    );
+                    if let Samples::F32(values) = a.samples {
+                        for value in values {
+                            out += &format!("{},", value.to_bits());
+                        }
+                    }
+                }
+            }
+            out += "\n";
+        }
+        out
+    }
+
+    /// The same file as crates/bench/benches/zip.rs's `large_sr`: six probes, 4 Mi samples in
+    /// four chunks, two analog channels.
+    fn large_sr() -> Vec<u8> {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let member = |zip: &mut zip::ZipWriter<_>, name: &str, bytes: &[u8]| {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        };
+        member(&mut zip, "version", b"2");
+        let meta = "[global]\nsigrok version=0.5.2\n\n[device 1]\ncapturefile=logic-1\n\
+                    total probes=6\nsamplerate=1 MHz\ntotal analog=2\nprobe1=CLK\nprobe2=DATA\n\
+                    probe3=CS\nprobe4=IRQ\nprobe5=A\nprobe6=B\nanalog7=V\nanalog8=mA\nunitsize=1\n";
+        member(&mut zip, "metadata", meta.as_bytes());
+        let (mut data, mut cs, mut slow) = (0u8, 0u8, 0u8);
+        for chunk in 1..=4 {
+            let mut bytes = Vec::with_capacity(1 << 20);
+            for i in 0..1u64 << 20 {
+                let r = next();
+                if r % 37 == 0 {
+                    data ^= 1;
+                }
+                if r % 4099 == 0 {
+                    cs ^= 1;
+                }
+                if r % 65_537 == 0 {
+                    slow ^= 0b1100;
+                }
+                let clock = ((i / 3) & 1) as u8;
+                bytes.push(clock | data << 1 | cs << 2 | slow << 2);
+            }
+            member(&mut zip, &format!("logic-1-{chunk}"), &bytes);
+        }
+        for (n, scale) in [(7, 3.3f32), (8, 120.0)] {
+            let values: Vec<u8> = (0..1u32 << 19)
+                .flat_map(|i| {
+                    let wave = (i as f32 / 4096.0).sin() * scale;
+                    let noise = (next() % 1000) as f32 / 1000.0 * scale / 50.0;
+                    (wave + noise).to_le_bytes()
+                })
+                .collect();
+            member(&mut zip, &format!("analog-1-{n}-1"), &values);
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// The byte-wise scan gives the import the part scan gives, on every sigrok fixture and on
+    /// the bench's large file: the same channels, skipped bits, edges and values.
+    #[test]
+    fn a_bytewise_scan_imports_as_the_part_scan_does() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import");
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "sr"))
+            .map(|p| (p.display().to_string(), std::fs::read(&p).unwrap()))
+            .collect();
+        assert!(files.len() >= 6, "{} fixtures", files.len());
+        files.push(("large.sr".into(), large_sr()));
+        for (name, bytes) in files {
+            let data: Arc<[u8]> = bytes.into();
+            let bytewise = read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap();
+            let by_parts = read_with(data, "f.sr", Scan::by_parts).unwrap();
+            assert_eq!(described(bytewise), described(by_parts), "{name}");
+        }
+    }
 
     #[test]
     fn samplerates() {
