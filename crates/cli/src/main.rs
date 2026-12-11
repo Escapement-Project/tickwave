@@ -2321,10 +2321,9 @@ fn is_address(path: &Path) -> bool {
 
 /// `--window`'s START..END, each end in ticks or with time units as the viewers read them.
 fn parse_window(text: &str) -> std::result::Result<(String, String), String> {
-    let read =
-        |end: &str| escapement_tickwave_view::time::parse_time(end).map(|_| end.trim().to_owned());
-    text.split_once("..")
-        .and_then(|(start, end)| Some((read(start)?, read(end)?)))
+    (escapement_tickwave_view::time::parse_span(text))
+        .and_then(|_| text.split_once(".."))
+        .map(|(start, end)| (start.trim().to_owned(), end.trim().to_owned()))
         .ok_or_else(|| "expected START..END in ticks or with time units, such as 0ms..5ms".into())
 }
 

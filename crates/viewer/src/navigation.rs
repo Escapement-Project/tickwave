@@ -7,7 +7,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::format_count;
-use escapement_tickwave_egui::view::time::{TimeSpec, parse_time, to_ticks};
+use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 
 use crate::steps::Mark;
@@ -19,8 +19,7 @@ pub struct OpenAt {
 }
 
 pub fn parse_window(text: &str) -> Result<Range<TimeSpec>, String> {
-    text.split_once("..")
-        .and_then(|(start, end)| Some(parse_time(start)?..parse_time(end)?))
+    parse_span(text)
         .ok_or_else(|| "expected START..END in ticks or with time units, such as 0ms..5ms".into())
 }
 

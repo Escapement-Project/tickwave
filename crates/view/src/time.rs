@@ -2,6 +2,8 @@
 //! unit (s, ms, us, ns, ps; also µs). Converted to ticks exactly, rounding to the nearest tick. A
 //! port of web/src/time.ts.
 
+use std::ops::Range;
+
 use escapement_tickwave_format::model::Ratio;
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive};
@@ -68,6 +70,13 @@ pub fn parse_time(text: &str) -> Option<TimeSpec> {
     }))
 }
 
+/// Parses a span "START..END", each end as `parse_time` reads it, as both binaries' `--window`
+/// takes one. None where either end is missing or unreadable: `START..` and `..END` are refused.
+pub fn parse_span(text: &str) -> Option<Range<TimeSpec>> {
+    let (start, end) = text.split_once("..")?;
+    Some(parse_time(start)?..parse_time(end)?)
+}
+
 /// Seconds to ticks, rounded to the nearest tick, halves away from zero. None past an i64.
 pub fn seconds_to_ticks(s: &Seconds, timebase: Ratio) -> Option<i64> {
     // mantissa × 10^exp × num / den
@@ -93,4 +102,28 @@ pub fn to_ticks(spec: &TimeSpec, timebase: Ratio) -> Option<i64> {
 /// Seconds as a float, for scales and paddings where a tick's rounding does not matter.
 pub fn seconds_value(s: &Seconds) -> f64 {
     js::bigint_to_f64(&s.mantissa) * 10f64.powf(f64::from(s.exp))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_span_needs_both_its_ends() {
+        let ms = |n: i64| {
+            TimeSpec::Seconds(Seconds {
+                mantissa: n.into(),
+                exp: -3,
+            })
+        };
+        assert_eq!(parse_span("0ms..5ms"), Some(ms(0)..ms(5)));
+        assert_eq!(
+            parse_span(" 10 .. 20 "),
+            Some(TimeSpec::Ticks(10)..TimeSpec::Ticks(20))
+        );
+        assert_eq!(parse_span("0ms.."), None);
+        assert_eq!(parse_span("..5ms"), None);
+        assert_eq!(parse_span("5ms"), None);
+        assert_eq!(parse_span("0..5..9"), None);
+    }
 }
