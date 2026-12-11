@@ -160,15 +160,15 @@ times with units. Give both to open the target in that window. With the CLI inst
 `--window`. Place `tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI
 build, including builds without embedded browser assets.
 
-If a recording won't open, the toolbar says why in the Open page's words, and so does the empty
-window under its hint: a file that isn't a recording, a recording cut off before its end, a server
-that gave no answer, or one that answered 404 or another status. For a recording file cut off before
-its end, Repair a copy… shows on the toolbar. It asks where to write the copy,
-`<name>-repaired.tickwave` beside the file to start with, then writes it as `tickwave repair` would,
-each annotation generator's file beside it, and opens it. The toolbar counts the repair's progress,
-and Stop repair stops it with nothing written. The file you opened is only read, and the viewer
-won't write the copy over it. A cut-off recording at an address or in a zip has to be downloaded or
-unzipped first, and the toolbar says so.
+If a recording won't open, the toolbar says why, in the Open page's words where the viewer does what
+the page does, and so does the empty window under its hint: a file that isn't a recording, a
+recording cut off before its end, a server that gave no answer, or one that answered 404 or another
+status. For a recording file cut off before its end, Repair a copy… shows on the toolbar. It asks
+where to write the copy, `<name>-repaired.tickwave` beside the file to start with, then writes it as
+`tickwave repair` would, each annotation generator's file beside it, and opens it. The toolbar
+counts the repair's progress, and Stop repair stops it with nothing written. The file you opened is
+only read, and the viewer won't write the copy over it. A cut-off recording at an address or in a
+zip has to be downloaded or unzipped first, and the toolbar says so.
 
 View → Recording details shows a panel under the plot with the recording's details, as the Open page
 lists them: its title, its length and the time one tick stands for, its channels, its size, what it
