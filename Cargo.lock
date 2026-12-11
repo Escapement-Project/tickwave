@@ -1554,6 +1554,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-render",
  "escapement-tickwave-view",
  "getrandom 0.4.3",
  "http-body-util",

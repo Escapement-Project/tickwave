@@ -1,0 +1,321 @@
+//! `tickwave render`: a window of a recording drawn as the web view draws it, written as an SVG.
+//! The window is two times, or an annotation's or a decoded item's span with an inset's padding;
+//! the drawing is the render crate's.
+
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use anyhow::{Context, Result, bail};
+use escapement_tickwave_decode::recipe::Registry;
+use escapement_tickwave_format::annotations::Included;
+use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::times::{Time, ticks};
+use escapement_tickwave_render::{Ask, render};
+use escapement_tickwave_view::notes::{Pad, inset_window};
+use escapement_tickwave_view::{Cache, Oversample, Recording};
+use indicatif::ProgressStyle;
+use tracing::span::EnteredSpan;
+use tracing::{info, info_span};
+use tracing_indicatif::span_ext::IndicatifSpanExt;
+
+use crate::{SidecarFiles, check, record};
+
+/// What the decoded blocks may hold, in bytes, as a view's cache.
+const CACHE: usize = 64 << 20;
+
+/// What a render writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Format {
+    Svg,
+    Png,
+}
+
+/// What `tickwave render` was asked.
+pub struct Asked {
+    pub recording: PathBuf,
+    pub window: Option<(String, String)>,
+    pub annotation: Option<String>,
+    pub sidecar: Option<PathBuf>,
+    pub channels: Vec<String>,
+    pub width: f64,
+    pub scale: f64,
+    pub oversample: Oversample,
+    pub format: Option<Format>,
+    pub output: Option<PathBuf>,
+}
+
+/// `--oversample`'s value: a whole number from 1, or `exact`.
+pub fn parse_oversample(s: &str) -> Result<Oversample, String> {
+    if s == "exact" {
+        return Ok(Oversample::Exact);
+    }
+    match s.parse::<std::num::NonZeroU32>() {
+        Ok(k) => Ok(Oversample::By(k)),
+        Err(_) => Err(format!(
+            "{s:?} is neither a whole number from 1 nor `exact`"
+        )),
+    }
+}
+
+/// The format to write: as asked, else `output`'s extension, else SVG.
+fn format_of(asked: Option<Format>, output: Option<&Path>) -> Result<Format> {
+    if let Some(f) = asked {
+        return Ok(f);
+    }
+    let ext = output
+        .and_then(|o| o.extension())
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match ext.as_deref() {
+        None | Some("svg") => Ok(Format::Svg),
+        Some("png") => Ok(Format::Png),
+        Some(other) => bail!("-o ends in .{other}: give --format svg or name the file .svg"),
+    }
+}
+
+/// A time on the recording's axis: a whole number of its ticks, or a decimal with a unit.
+fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Result<i64> {
+    let time = match t.trim().parse::<i64>() {
+        Ok(n) => Time::Ticks(n),
+        Err(_) => Time::Text(t.to_owned()),
+    };
+    ticks(&time, timebase).map_err(|e| anyhow::anyhow!("{t:?}: {e}"))
+}
+
+/// An annotation's span and the channels it names (empty for every one).
+struct Span {
+    start: i64,
+    end: Option<i64>,
+    channels: Vec<String>,
+}
+
+/// `id`'s span: a sidecar annotation's, an alias's item's, or a decoded item's by its citation,
+/// the last two through the decode record where it is current.
+fn span_of(
+    registry: &Registry,
+    path: &Path,
+    file: &mut std::fs::File,
+    footer: &Footer,
+    sidecar: Option<&Path>,
+    id: &str,
+) -> Result<Span> {
+    let (name, files): (PathBuf, SidecarFiles) = match sidecar {
+        Some(s) => (s.to_owned(), crate::read_sidecar(s)?),
+        None => match record::bundled(path, file, footer)? {
+            Some(bundled) => bundled,
+            None => bail!(
+                "{}: bundles no sidecar to find {id} in; give --sidecar",
+                path.display()
+            ),
+        },
+    };
+    let checked = match sidecar {
+        Some(_) => crate::resolve_files(&footer.header, path, &files),
+        None => crate::resolve_bundled(&footer.header, &files),
+    };
+    let checked = crate::reported(&name, checked)?;
+    if let Some(a) = checked.annotations.iter().find(|a| a.id == id) {
+        return Ok(Span {
+            start: a.start,
+            end: a.end,
+            channels: a.channels.clone(),
+        });
+    }
+    // An alias of a decoded item takes its item's span and channels, as the decode resolves every
+    // alias; a citation, its item's span.
+    let alias = checked.pending.iter().any(|(_, p)| p.id == id);
+    let included: Vec<Included<'_>> = files[1..]
+        .iter()
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    let how = check::How {
+        record: true,
+        parts: false,
+    };
+    let cite = match alias {
+        true => Vec::new(),
+        false => vec![id.to_owned()],
+    };
+    let d = check::decode(
+        registry,
+        path,
+        footer,
+        &files[0].1,
+        &included,
+        &checked,
+        &cite,
+        how,
+    )?;
+    if alias && let Some(a) = (d.annotations.iter()).find(|a| a["id"] == id && a["start"].is_i64())
+    {
+        let names = a["channels"].as_array().into_iter().flatten();
+        return Ok(Span {
+            start: a["start"].as_i64().unwrap_or_default(),
+            end: a["end"].as_i64(),
+            channels: names
+                .filter_map(|c| c.as_str().map(str::to_owned))
+                .collect(),
+        });
+    }
+    if let Some(c) = d.cited.iter().find(|c| c.citation == id) {
+        return Ok(Span {
+            start: c.start,
+            end: Some(c.end),
+            channels: Vec::new(),
+        });
+    }
+    let why = (d.problems.iter())
+        .find(|p| p.contains(id))
+        .or(d.problems.first())
+        .map_or_else(String::new, |p| format!(": {p}"));
+    bail!(
+        "{}: no annotation or decoded item {id}{why}",
+        name.display()
+    )
+}
+
+/// Draws each channel's read of every edge as a span with a bar, from its first count on.
+#[derive(Default)]
+struct Bars {
+    spans: RefCell<Vec<Option<EnteredSpan>>>,
+}
+
+impl Bars {
+    fn tell(&self, names: &[String], row: usize, done: u64, total: u64) {
+        let mut spans = self.spans.borrow_mut();
+        if spans.len() <= row {
+            spans.resize_with(row + 1, || None);
+        }
+        let span = spans[row].get_or_insert_with(|| {
+            let span = info_span!("render", channel = %names[row]);
+            span.pb_set_style(
+                &ProgressStyle::with_template(
+                    "{span_name} {span_fields} {wide_bar} {pos}/{len} {eta}",
+                )
+                .expect("a fixed template"),
+            );
+            span.pb_set_length(total);
+            span.entered()
+        });
+        span.pb_set_position(done);
+        if done >= total {
+            spans[row] = None;
+        }
+    }
+}
+
+/// Runs `tickwave render`.
+pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
+    let format = format_of(asked.format, asked.output.as_deref())?;
+    if format == Format::Png {
+        bail!("tickwave render writes SVG only, for now: PNG isn't built yet; write an .svg");
+    }
+    if !(asked.width.is_finite() && asked.width > 0.0) {
+        bail!("--width {}: a width in CSS px above 0", asked.width);
+    }
+    if !(asked.scale.is_finite() && asked.scale >= 0.25) {
+        bail!("--scale {}: device px a CSS px, at least 0.25", asked.scale);
+    }
+    let path = &asked.recording;
+    let (mut file, _, footer) = crate::read_footer(path)?;
+    let rec = Recording::open(Arc::new(file.try_clone()?), Cache::new(CACHE))
+        .with_context(|| format!("reading {}", path.display()))?;
+    let tb = rec.timebase();
+    let (window, named) = match (&asked.window, &asked.annotation) {
+        (Some((from, to)), None) => {
+            let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
+            if from >= to {
+                bail!("--window {from} {to}: it ends before it starts, in ticks");
+            }
+            (from..to, Vec::new())
+        }
+        (None, Some(id)) => {
+            let s = span_of(
+                registry,
+                path,
+                &mut file,
+                &footer,
+                asked.sidecar.as_deref(),
+                id,
+            )?;
+            let window = inset_window(s.start, s.end, rec.length(), Pad::default());
+            (window, s.channels)
+        }
+        _ => bail!("give --window or --annotation, one of the two"),
+    };
+    // The channels asked for, else the annotation's, else every one.
+    let names: Vec<String> = match (&asked.channels[..], &named[..]) {
+        ([], []) => rec.channels().iter().map(|c| c.name.clone()).collect(),
+        ([], named) => named.to_vec(),
+        (asked, _) => asked.to_vec(),
+    };
+    let channels = (names.iter())
+        .map(|n| {
+            rec.channel(n)
+                .with_context(|| format!("{}: no channel {n:?}", path.display()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let ask = Ask::new(window.clone(), channels)
+        .width(asked.width)
+        .scale(asked.scale)
+        .oversample(asked.oversample);
+    // Ctrl-C ends the process, before anything is written: the SVG goes out whole once drawn.
+    let cancel = AtomicBool::new(false);
+    let bars = Bars::default();
+    let scene = render(&rec, &ask, &cancel, &|row, done, total| {
+        bars.tell(&names, row, done, total)
+    })?;
+    drop(bars);
+    let svg = scene.svg()?;
+    match &asked.output {
+        Some(o) => {
+            crate::write_atomically(o, |f| Ok(f.write_all(svg.as_bytes())?))?;
+            info!(
+                "{}: {} to {} ticks, {} channels, {} bytes",
+                o.display(),
+                window.start,
+                window.end,
+                names.len(),
+                svg.len()
+            );
+        }
+        None => std::io::stdout().lock().write_all(svg.as_bytes())?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_format_is_asked_else_the_outputs_extension_else_svg() {
+        assert_eq!(format_of(None, None).unwrap(), Format::Svg);
+        assert_eq!(
+            format_of(None, Some(Path::new("a.SVG"))).unwrap(),
+            Format::Svg
+        );
+        assert_eq!(
+            format_of(None, Some(Path::new("a.png"))).unwrap(),
+            Format::Png
+        );
+        assert_eq!(
+            format_of(Some(Format::Svg), Some(Path::new("a.png"))).unwrap(),
+            Format::Svg
+        );
+        assert!(format_of(None, Some(Path::new("a.jpg"))).is_err());
+    }
+
+    #[test]
+    fn oversampling_is_a_whole_number_from_one_or_exact() {
+        assert_eq!(parse_oversample("exact"), Ok(Oversample::Exact));
+        assert_eq!(
+            parse_oversample("16"),
+            Ok(Oversample::By(std::num::NonZeroU32::new(16).unwrap()))
+        );
+        assert!(parse_oversample("0").is_err());
+        assert!(parse_oversample("1.5").is_err());
+    }
+}

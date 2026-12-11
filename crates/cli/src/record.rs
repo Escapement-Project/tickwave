@@ -67,29 +67,14 @@ pub fn recipe_of(
             return Recipe::parse(&text).with_context(|| format!("reading {}", r.display()));
         }
         Tables::Sidecar(s) => (s.to_owned(), crate::read_sidecar(s)?),
-        Tables::Bundled => {
-            let Some(sidecar) = footer.read_sidecar(fetch(file))? else {
-                bail!(
-                    "{}: bundles no sidecar to take [[decode]] tables from; give --sidecar or \
-                     --recipe",
-                    path.display()
-                );
-            };
-            let names = sidecar.files.keys().map(String::as_str);
-            let hand = match annotations::hand_written(names) {
-                Ok(hand) => hand.to_owned(),
-                Err(n) => bail!(
-                    "{}: its bundled sidecar holds {n} TOML files, not one",
-                    path.display()
-                ),
-            };
-            let mut files = vec![(hand.clone(), sidecar.files[&hand].clone())];
-            files.extend(sidecar.files.into_iter().filter(|(n, _)| *n != hand));
-            (
-                PathBuf::from(format!("{} (bundled {hand})", path.display())),
-                files,
-            )
-        }
+        Tables::Bundled => match bundled(path, file, footer)? {
+            Some(sidecar) => sidecar,
+            None => bail!(
+                "{}: bundles no sidecar to take [[decode]] tables from; give --sidecar or \
+                 --recipe",
+                path.display()
+            ),
+        },
     };
     let checked = match tables {
         Tables::Bundled => crate::resolve_bundled(&footer.header, &files),
@@ -105,6 +90,30 @@ pub fn recipe_of(
         bail!("{}: {p}", name.display());
     }
     Ok(Recipe::from_tables(&tables)?)
+}
+
+/// The sidecar bundled in the recording at `path`, whose footer is `footer`, its hand-written file
+/// first, and the name its problems are reported under; None where it bundles none.
+pub fn bundled(
+    path: &Path,
+    file: &mut fs::File,
+    footer: &Footer,
+) -> Result<Option<(PathBuf, SidecarFiles)>> {
+    let Some(sidecar) = footer.read_sidecar(fetch(file))? else {
+        return Ok(None);
+    };
+    let names = sidecar.files.keys().map(String::as_str);
+    let hand = match annotations::hand_written(names) {
+        Ok(hand) => hand.to_owned(),
+        Err(n) => bail!(
+            "{}: its bundled sidecar holds {n} TOML files, not one",
+            path.display()
+        ),
+    };
+    let mut files = vec![(hand.clone(), sidecar.files[&hand].clone())];
+    files.extend(sidecar.files.into_iter().filter(|(n, _)| *n != hand));
+    let name = PathBuf::from(format!("{} (bundled {hand})", path.display()));
+    Ok(Some((name, files)))
 }
 
 /// The recording at `path`, open for decoding.

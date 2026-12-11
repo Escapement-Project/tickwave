@@ -2,7 +2,7 @@
 // where its notes lie, labels cut to their room, which annotations it takes, their order and
 // text, and the ticks a view shows an annotation over.
 
-import { around, byTime, laneTakes, noteText, type Annotation } from "../src/annotations.ts";
+import { around, byTime, insetWindow, laneTakes, noteText, type Annotation } from "../src/annotations.ts";
 import { elide } from "../src/render/fit.ts";
 import { layoutNotes, type NoteIn } from "../src/render/notes.ts";
 import { runTable } from "./tables.ts";
@@ -53,6 +53,11 @@ runTable("notes", {
   // The web's window is in fractional ticks; the Rust core's, out to whole ones.
   around: (a) => {
     const r = around(a.start, a.end ?? null, a.length, a.closest);
+    return [Math.floor(r.start), Math.ceil(r.end)];
+  },
+  inset_window: (a) => {
+    const pad = a.pad_share !== undefined ? { share: a.pad_share } : a.pad_ticks !== undefined ? { ticks: a.pad_ticks } : { share: 0.06 };
+    const r = insetWindow(a.start, a.end ?? null, a.length, pad);
     return [Math.floor(r.start), Math.ceil(r.end)];
   },
 });

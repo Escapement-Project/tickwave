@@ -9,7 +9,7 @@
 // decodes the recording itself, with its sidecar's own tables, never a view's changed settings,
 // and draws the item's track under its channels, laid out once from what its span holds.
 
-import { citationAlias, citesItem, covers, fromCore, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
+import { citationAlias, citesItem, covers, fromCore, insetWindow, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
 import { decodeTarget, specOf, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
@@ -832,18 +832,14 @@ export class TickwaveInset extends TickwaveElement {
   #window(info: RecordingInfo, a = this.#annotation): { start: number; end: number } | null {
     const layout = this.#plot.layout;
     if (!a || !layout) return null;
-    const span = (a.end ?? a.start) - a.start;
     const pad = parsePad(this.getAttribute("pad"));
-    let padTicks = "fraction" in pad ? pad.fraction * span : toTicks(pad.time, info.timebase);
-    // A point has no span to take a fraction of.
-    if (span === 0 && "fraction" in pad) padTicks = Math.max(1000, info.length / 2000);
+    const padded = insetWindow(a.start, a.end, info.length, "fraction" in pad ? { share: pad.fraction } : { ticks: toTicks(pad.time, info.timebase) });
     const scale = parseScale(this.getAttribute("scale"));
-    const start = a.start - padTicks;
     if (scale) {
       const perPx = (secondsValue(scale) * info.timebase.num) / info.timebase.den;
-      return { start, end: start + (layout.plotRight - layout.plotLeft) * perPx };
+      return { start: padded.start, end: padded.start + (layout.plotRight - layout.plotLeft) * perPx };
     }
-    return { start, end: Math.max(start + 1, (a.end ?? a.start) + padTicks) };
+    return padded;
   }
 
   // Zoom ------------------------------------------------------------------------------------------

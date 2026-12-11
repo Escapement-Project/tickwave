@@ -377,6 +377,19 @@ export function around(start: number, end: number | null, length: number, closes
   return { start: start - pad, end: (end ?? start) + pad };
 }
 
+/** An inset's pad either side of its annotation's span: a share of the span, or a number of ticks. */
+export type InsetPad = { readonly share: number } | { readonly ticks: number };
+
+/** The ticks an inset shows an annotation over: its span with `pad` either side. A share of a
+ * point, or of a span of no length, is the larger of 1,000 ticks and a two-thousandth of `length`,
+ * the recording's, either side. At least one tick wide. */
+export function insetWindow(start: number, end: number | null, length: number, pad: InsetPad): { start: number; end: number } {
+  const span = (end ?? start) - start;
+  const ticks = "share" in pad ? (span === 0 ? Math.max(1000, length / 2000) : pad.share * span) : pad.ticks;
+  const from = start - ticks;
+  return { start: from, end: Math.max(from + 1, (end ?? start) + ticks) };
+}
+
 /** The annotations of one kind, in time order, to step through. */
 export function ofKind(r: Resolved, kind: string): Annotation[] {
   return r.byTime.filter((a) => a.kind === kind && !r.named.has(a.id));

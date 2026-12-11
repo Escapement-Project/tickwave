@@ -985,6 +985,16 @@ fn notes() {
             );
             json!([r.start, r.end])
         }
+        "inset_window" => {
+            let pad = match (a["pad_share"].as_f64(), a["pad_ticks"].as_i64()) {
+                (Some(share), _) => notes::Pad::Share(share),
+                (None, Some(ticks)) => notes::Pad::Ticks(ticks),
+                (None, None) => notes::Pad::default(),
+            };
+            let r =
+                notes::inset_window(int(&a["start"]), a["end"].as_i64(), int(&a["length"]), pad);
+            json!([r.start, r.end])
+        }
         other => panic!("notes has no {other}"),
     });
 }

@@ -6,6 +6,7 @@ mod check;
 mod decode;
 mod open;
 mod record;
+mod render;
 
 use std::cell::RefCell;
 use std::fs;
@@ -227,6 +228,52 @@ enum Command {
         /// record's, exiting with status 4 where the versions match and the results differ.
         #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
         full: bool,
+    },
+    /// Draw a window of a recording as the web view draws it, as an SVG: its digital channels in
+    /// lanes with their names, on one time axis, for a page, a README or anything that takes an
+    /// image. Colours follow the reader's day or night face, and the page's design tokens where
+    /// the SVG sits in one; text stays text, in a subset of the project's fonts carried in the
+    /// file. A busy channel is read finer than a view reads it (--oversample).
+    Render {
+        recording: PathBuf,
+        /// The window: two times on the recording's axis, each a whole number of its ticks or a
+        /// decimal with a unit, such as 1.5ms.
+        #[arg(long, num_args = 2, value_names = ["FROM", "TO"], conflicts_with = "annotation", required_unless_present = "annotation")]
+        window: Option<Vec<String>>,
+        /// The window an inset shows an annotation over: its span with 6 % of it either side, or
+        /// a point with a two-thousandth of the recording, at least 1,000 ticks, either side. An
+        /// annotation's ID, or a decoded item's citation such as swd/transfer/389495033, found
+        /// through the recording's decode record where it is current.
+        #[arg(long, value_name = "ID")]
+        annotation: Option<String>,
+        /// The sidecar's hand-written TOML file that --annotation looks in. Its includes are read
+        /// from beside it, and it is checked against the recording first. Without it, the
+        /// sidecar bundled in the recording.
+        #[arg(long, requires = "annotation")]
+        sidecar: Option<PathBuf>,
+        /// A channel to draw, by name. Give it once for each, in the order drawn. Without it, the
+        /// channels the annotation names, or else every channel.
+        #[arg(long = "channel", value_name = "NAME")]
+        channels: Vec<String>,
+        /// The width the image is shown at, in CSS px: names, axis labels and how crowded a
+        /// channel reads are decided at it.
+        #[arg(long, default_value_t = 960.0)]
+        width: f64,
+        /// Device pixels a CSS px, at least 0.25: a trace is drawn a column a device pixel.
+        #[arg(long, default_value_t = 2.0)]
+        scale: f64,
+        /// How finely a channel is read. A channel whose window holds at most 64 × K edges a
+        /// device pixel is read from every edge; a busier one from an overview with at least K
+        /// buckets a pixel. `exact` reads every edge, however many, and shows a bar as it goes.
+        #[arg(long, default_value = "64", value_name = "K|exact", value_parser = render::parse_oversample)]
+        oversample: escapement_tickwave_view::Oversample,
+        /// What to write: svg. Taken from -o's extension where not given; SVG to standard output.
+        /// PNG isn't built yet.
+        #[arg(long, value_enum)]
+        format: Option<render::Format>,
+        /// The file to write; standard output without it.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
     /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
     /// copy with every whole record and a footer for them. Each annotation generator's file goes
@@ -779,6 +826,36 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
                 decode::decode(&registry, &recording, recipe, &asked, &mut out)
             }
+        }
+        Command::Render {
+            recording,
+            window,
+            annotation,
+            sidecar,
+            channels,
+            width,
+            scale,
+            oversample,
+            format,
+            output,
+        } => {
+            let registry = escapement_tickwave_decoders::recipe::registry();
+            let window = window.map(|w| (w[0].clone(), w[1].clone()));
+            render::run(
+                &registry,
+                render::Asked {
+                    recording,
+                    window,
+                    annotation,
+                    sidecar,
+                    channels,
+                    width,
+                    scale,
+                    oversample,
+                    format,
+                    output,
+                },
+            )
         }
         Command::Repair {
             file,
