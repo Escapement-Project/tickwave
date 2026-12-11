@@ -387,6 +387,18 @@ fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) ->
     !(over && shown.is_some_and(|shown| shown.refuse_sidecar(opened)))
 }
 
+/// `text` in the room left on the toolbar's row, cut to fit, the whole of it on hover: a line
+/// never starts a row of its own, so the toolbar keeps its height as lines come and go.
+fn rest_of_row(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let room = egui::vec2(
+        ui.available_size_before_wrap().x.max(0.0),
+        ui.spacing().interact_size.y,
+    );
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let label = |ui: &mut Ui| ui.add(egui::Label::new(text).truncate());
+    ui.allocate_ui_with_layout(room, layout, label).inner
+}
+
 fn write_export(path: &Path, text: &str) -> io::Result<()> {
     stage(path, text)?.persist(path)?;
     Ok(())
@@ -522,27 +534,20 @@ impl eframe::App for App {
                     self.face_choice(ui);
 
                     if let Some(opening) = &self.opening {
-                        ui.add(
-                            egui::Label::new(format!("Opening {}", filename(&opening.path)))
-                                .truncate(),
-                        );
+                        rest_of_row(ui, format!("Opening {}", filename(&opening.path)));
                     } else if let Some(error) = self
                         .error
                         .clone()
                         .or_else(|| self.capture.as_ref().and_then(Capture::failure))
                     {
-                        let said = ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&error).color(ui.visuals().error_fg_color),
-                            )
-                            .truncate(),
-                        );
+                        let text = egui::RichText::new(&error).color(ui.visuals().error_fg_color);
+                        let said = rest_of_row(ui, text);
                         lines::live(ui, said.id);
                         said.on_hover_text(error);
                     } else if let Some(status) =
                         self.capture.as_ref().and_then(Capture::status_line)
                     {
-                        ui.add(egui::Label::new(status).truncate());
+                        rest_of_row(ui, status);
                     }
                 });
             });
@@ -913,6 +918,69 @@ mod tests {
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
         assert!(app.leaving.is_none());
         assert_eq!(app.opening.as_ref().map(|o| o.path.clone()), Some(other));
+    }
+
+    /// A line on the toolbar takes the room left on the controls' row, cut to fit: with a
+    /// capture shown in a window too narrow for the words, a failed open of another file leaves
+    /// the toolbar one row high and the plot where it was.
+    #[test]
+    fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let ctx = Context::default();
+        desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let shown = Capture::open(&ctx, fixtures.join("energy.tickwave"), None).unwrap();
+        let mut app = app(Some(shown));
+        let size = egui::vec2(1400.0, 700.0);
+        let drawn = |app: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut eframe = eframe::Frame::_new_kittest();
+            let out = annotation_edit::tests::as_frame(|| {
+                ctx.run_ui(input, |ui| {
+                    eframe::App::logic(app, ui.ctx(), &mut eframe);
+                    eframe::App::ui(app, ui, &mut eframe)
+                })
+            });
+            let nodes = labelled(&out);
+            out.drop_without_applying_deltas();
+            nodes
+        };
+        let at = |nodes: &[(String, egui::Rect)], label: &str| {
+            (nodes.iter())
+                .find(|(l, _)| l.starts_with(label))
+                .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
+                .1
+        };
+        for _ in 0..5 {
+            drawn(&mut app);
+        }
+        let before = drawn(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir
+            .path()
+            .join("a-recording-whose-name-is-long-enough-not-to-fit.tickwave");
+        app.open(&ctx, missing, None, OpenAt::default());
+        let t = std::time::Instant::now();
+        let after = loop {
+            let nodes = drawn(&mut app);
+            if app.opening.is_none() {
+                break drawn(&mut app);
+            }
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(20),
+                "{nodes:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let error = app.error.clone().expect("the open failed");
+        let line = at(&after, &error);
+        let open = at(&after, "Open…");
+        assert_eq!(line.center().y, open.center().y, "on the controls' row");
+        assert!(line.right() <= size.x, "cut to the window: {line:?}");
+        assert_eq!(at(&after, "Plot."), at(&before, "Plot."), "the plot stays");
     }
 
     /// An open that fails says why in the Open page's words: on the toolbar's line, read out as
