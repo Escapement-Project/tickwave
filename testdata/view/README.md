@@ -21,8 +21,8 @@ core's `crates/view/tests/tables.rs` reads the files of its modules, egui's deco
 | `seek.json` | the look past the window for a selected decoded item's previous or next of its kind: where it looks, how far, and the item it finds or the window it goes back to | `web/src/decode/seek.ts`; `seek.test.ts` | egui's decode view's planner, `crates/egui/src/decode/seek.rs`; its tests |
 | `steps.json` | the stepper's rules: the kinds to choose from, one kind's annotations in the order it steps through them, where ‹ and › go, the annotation that names a selected decoded item, and the count | `web/src/annotations.ts`; `steps.test.ts` | the native viewer's `steps`, `crates/viewer/src/steps.rs`; its tests |
 | `facts.json` | a recording's details as the Open page lists them: from a description of the recording as the page reads it, and from fixtures each side opens with its own reader | `site/facts.ts`; `facts.test.ts` | the native viewer's `facts`, `crates/viewer/src/facts.rs`; its tests |
-| `explain.json` | why a recording didn't open, in the Open page's words, by case, those only one side meets marked `only`: a cross-origin read and an address that doesn't end in `.tickwave` for the web, a cut-off recording read by its address for the native viewer | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
-| `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not; and, in rows marked `only`, what the native viewer takes while a recording is shown (`shown`), where a sidecar dropped alone is read over it | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
+| `explain.json` | why a recording didn't open, in the Open page's words, by case, those only one side meets marked `only`: a cross-origin read and an address that doesn't end in `.tickwave` for the web, a cut-off recording read by its address or in a zip for the native viewer; and a file that isn't a recording, a row for each side | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
+| `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not; and, in rows marked `only`, what the native viewer takes while a recording is shown (`shown`), where a sidecar dropped alone is read over it, and where there's nothing to open, a row for each side | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 
@@ -37,8 +37,8 @@ A file holds `tests`, each a named group of rows that runs as one test. A row gi
   range's `hi − lo` and where `args.at` sits in it, from 0 to 1.
 - `then`, optionally: rows called on the result, as a `stats` argument.
 - `note`: why the expected value is what it is.
-- `only`, optionally: `"web"` or `"native"`, for a case one side alone meets. The other side's
-  tests leave the row out.
+- `only`, optionally: `"web"` or `"native"`, for a case one side alone meets, or one the two say
+  in different words. The other side's tests leave the row out.
 
 Expected values are worked by hand from the inputs, never copied from what the code gives.
 `make-shade.py` writes `shade.json`: it works the edge counts a density stands for from FORMAT.md's
