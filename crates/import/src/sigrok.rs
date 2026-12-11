@@ -189,6 +189,8 @@ fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Resul
                                 at: 0,
                                 len: 0,
                                 next: (bit / 8) as u64,
+                                #[cfg(test)]
+                                per_sample: PER_SAMPLE.get(),
                             }),
                         }),
                         shaping: Default::default(),
@@ -893,12 +895,76 @@ struct BitEdges {
     len: usize,
     /// The stream offset of the next sample's byte.
     next: u64,
+    #[cfg(test)]
+    per_sample: bool,
 }
 
 impl Iterator for BitEdges {
     type Item = i64;
 
     fn next(&mut self) -> Option<i64> {
+        #[cfg(test)]
+        if self.per_sample {
+            return self.next_per_sample();
+        }
+        while self.remaining > 0 {
+            while self.next >= self.at + self.len as u64 {
+                self.at += self.len as u64;
+                let n = (self.buf.len() as u64).min(self.left) as usize;
+                self.reader.read_exact(&mut self.buf[..n]).expect(VALIDATED);
+                self.left -= n as u64;
+                self.len = n;
+            }
+            // The samples whose byte is in the buffer, looked at together.
+            let from = (self.next - self.at) as usize;
+            let held = ((self.len - from - 1) as u64 / self.unit + 1).min(self.remaining);
+            let bytes = &self.buf[from..self.len];
+            let found = first_change(bytes, self.unit as usize, self.mask, self.level, held);
+            let looked = found.map_or(held, |k| k + 1);
+            let tick = self.tick + found.unwrap_or(0) as i64;
+            self.next += looked * self.unit;
+            self.tick += looked as i64;
+            self.remaining -= looked;
+            if found.is_some() {
+                self.level = !self.level;
+                return Some(tick);
+            }
+        }
+        None
+    }
+}
+
+/// Of the first `n` samples in `bytes`, one every `unit` bytes, the first whose bit `mask`
+/// isn't `level`. A sample a byte wide is looked at eight at a time.
+fn first_change(bytes: &[u8], unit: usize, mask: u8, level: bool, n: u64) -> Option<u64> {
+    let n = n as usize;
+    let mut k = 0;
+    if unit == 1 {
+        let wide = u64::from_ne_bytes([mask; 8]);
+        let same = if level { wide } else { 0 };
+        while k + 8 <= n {
+            let word = u64::from_ne_bytes(bytes[k..k + 8].try_into().unwrap());
+            let changed = (word & wide) ^ same;
+            if changed != 0 {
+                let byte = if cfg!(target_endian = "little") {
+                    changed.trailing_zeros()
+                } else {
+                    changed.leading_zeros()
+                } / 8;
+                return Some((k + byte as usize) as u64);
+            }
+            k += 8;
+        }
+    }
+    (k..n)
+        .find(|&i| (bytes[i * unit] & mask != 0) != level)
+        .map(|i| i as u64)
+}
+
+#[cfg(test)]
+impl BitEdges {
+    /// `next`, a sample at a time, as it was before `first_change`: the tests' reference.
+    fn next_per_sample(&mut self) -> Option<i64> {
         while self.remaining > 0 {
             while self.next >= self.at + self.len as u64 {
                 self.at += self.len as u64;
@@ -919,6 +985,12 @@ impl Iterator for BitEdges {
         }
         None
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether the bit iterators made on this thread go a sample at a time.
+    static PER_SAMPLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct Values {
@@ -1331,8 +1403,42 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
-    /// The byte-wise scan gives the import the part scan gives, on every sigrok fixture and on
-    /// the bench's large file: the same channels, skipped bits, edges and values.
+    /// A session of 10,000 samples `unit` bytes wide, the `probes` named, every bit toggling at
+    /// random: a sample's bytes fall across the iterators' 4 KiB reads.
+    fn wide(unit: usize, probes: &[u32]) -> Vec<u8> {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut sample = vec![0u8; unit];
+        let mut stream = Vec::new();
+        for _ in 0..10_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let byte = (seed % unit as u64) as usize;
+            sample[byte] ^= 1 << ((seed >> 32) % 8);
+            stream.extend_from_slice(&sample);
+        }
+        let names: String = probes.iter().map(|p| format!("probe{p}=P{p}\n")).collect();
+        let meta = format!(
+            "[global]\nsigrok version=0.5.2\n\n[device 1]\ncapturefile=logic-1\n\
+             total probes={}\nsamplerate=1 MHz\n{names}unitsize={unit}\n",
+            unit * 8
+        );
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in [
+            ("version", b"2".to_vec()),
+            ("metadata", meta.into_bytes()),
+            ("logic-1", stream),
+        ] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(&bytes).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// The byte-wise scan and the edges found eight samples at a time give the import the part
+    /// scan and the edges found a sample at a time give, on every sigrok fixture and on the
+    /// bench's large file: the same channels, skipped bits, edges and values.
     #[test]
     fn a_bytewise_scan_imports_as_the_part_scan_does() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import");
@@ -1344,11 +1450,15 @@ mod tests {
             .collect();
         assert!(files.len() >= 6, "{} fixtures", files.len());
         files.push(("large.sr".into(), large_sr()));
+        files.push(("3 bytes a sample".into(), wide(3, &[1, 9, 17, 24])));
+        files.push(("65 bytes a sample".into(), wide(65, &[1, 8, 300, 513, 520])));
         for (name, bytes) in files {
             let data: Arc<[u8]> = bytes.into();
-            let bytewise = read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap();
-            let by_parts = read_with(data, "f.sr", Scan::by_parts).unwrap();
-            assert_eq!(described(bytewise), described(by_parts), "{name}");
+            let bytewise = described(read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap());
+            PER_SAMPLE.set(true);
+            let reference = described(read_with(data, "f.sr", Scan::by_parts).unwrap());
+            PER_SAMPLE.set(false);
+            assert!(bytewise == reference, "{name} imports otherwise");
         }
     }
 
