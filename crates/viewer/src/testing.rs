@@ -4,9 +4,19 @@ use eframe::egui;
 use egui::accesskit;
 use std::path::PathBuf;
 
+/// web/fixtures.
+pub fn fixtures() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"))
+}
+
 /// `name` in web/fixtures.
 pub fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures")).join(name)
+    fixtures().join(name)
+}
+
+/// The bytes of `name` in web/fixtures.
+pub fn fixture_bytes(name: &str) -> Vec<u8> {
+    std::fs::read(fixture(name)).unwrap()
 }
 
 /// Whether web/fixtures holds `name`, saying the test skips where it doesn't. Some of its files

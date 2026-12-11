@@ -2024,7 +2024,8 @@ pub(crate) mod tests {
     #[test]
     fn every_fixture_by_its_address_answers_as_by_its_path() {
         let spools = tempfile::tempdir().unwrap();
-        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let dir = crate::testing::fixtures();
+        let dir = dir.as_path();
         let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().path())

@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn an_open_says_why_it_failed() {
         let dir = tempfile::tempdir().unwrap();
-        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+        let fixtures = crate::testing::fixtures();
         let cut = std::fs::read(fixtures.join("swd50-cut.tickwave")).unwrap();
         let ctx = egui::Context::default();
         let open = |name: &str, bytes: Option<&[u8]>| {

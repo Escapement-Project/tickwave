@@ -1484,7 +1484,7 @@ mod tests {
         if !generated("identify-swd.swd.jsonl") {
             return;
         }
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let recording = fixtures.join("identify-swd.tickwave");
         let dir = tempfile::tempdir().unwrap();
         let problems = dir.path().join("problems.annotations.toml");
@@ -1618,7 +1618,7 @@ mod tests {
     /// The app showing a copy of identify-swd, a capture with no sidecar, with one annotation
     /// added in the editor and not saved, or none where not `changed`.
     fn shown(changed: bool) -> (tempfile::TempDir, Context, App) {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("identify-swd.tickwave");
         std::fs::copy(fixtures.join("identify-swd.tickwave"), &recording).unwrap();
@@ -1716,7 +1716,7 @@ mod tests {
     /// nothing unsaved, a drop opens at once. No file dialog is opened.
     #[test]
     fn opening_another_with_unsaved_changes_asks_first() {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let other = fixtures.join("energy.tickwave");
         let (_dir, ctx, mut app) = shown(true);
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
@@ -1772,7 +1772,7 @@ mod tests {
 
     /// Copies of fixtures `names` in a folder of their own, each under the name it is given.
     fn copies(names: &[(&str, &str)]) -> tempfile::TempDir {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let dir = tempfile::tempdir().unwrap();
         for (from, to) in names {
             std::fs::copy(fixtures.join(from), dir.path().join(to)).unwrap();
@@ -1936,11 +1936,7 @@ mod tests {
     }
 
     fn zip(name: &str) -> PathBuf {
-        PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../web/fixtures/zip"
-        ))
-        .join(name)
+        crate::testing::fixture("zip").join(name)
     }
 
     /// A zip opens as its files would, whichever tool wrote it: its recording with the sidecar
@@ -1976,7 +1972,7 @@ mod tests {
     /// list, each recording with its own sidecar from the zip.
     #[test]
     fn a_zip_of_several_recordings_makes_the_list() {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let ctx = desktop_context();
         for (drop, names) in [
             (
@@ -2025,7 +2021,7 @@ mod tests {
         if !generated("identify-swd.swd.jsonl") {
             return;
         }
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         // The recordings in a folder of their own, without the sidecar's files.
         let dir = copies(&[
             ("identify-swd.tickwave", "identify-swd.tickwave"),
@@ -2115,11 +2111,6 @@ mod tests {
         })
     }
 
-    fn fixture_bytes(name: &str) -> Vec<u8> {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
-        std::fs::read(fixtures.join(name)).unwrap()
-    }
-
     /// The toolbar's line, by the labels of the last frame drawn.
     fn toolbar_says(app: &mut App, ctx: &Context, words: &str) -> bool {
         quiet(app, ctx).iter().any(|(l, _)| l == words)
@@ -2137,7 +2128,11 @@ mod tests {
             "identify-swd.annotations.toml",
             "identify-swd.swd.jsonl",
         ];
-        let server = site(names.map(|n| (n.to_owned(), fixture_bytes(n))).into());
+        let server = site(
+            names
+                .map(|n| (n.to_owned(), crate::testing::fixture_bytes(n)))
+                .into(),
+        );
         let ctx = desktop_context();
         let mut app = app(None);
         app.address = Some(AddressForm {
@@ -2194,7 +2189,7 @@ mod tests {
     fn a_sidecar_address_that_fails_leaves_the_recording_opened() {
         let server = site(vec![(
             "identify-swd.tickwave".into(),
-            fixture_bytes("identify-swd.tickwave"),
+            crate::testing::fixture_bytes("identify-swd.tickwave"),
         )]);
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -2239,7 +2234,11 @@ mod tests {
             return;
         }
         let names = ["identify-swd.annotations.toml", "identify-swd.swd.jsonl"];
-        let server = site(names.map(|n| (n.to_owned(), fixture_bytes(n))).into());
+        let server = site(
+            names
+                .map(|n| (n.to_owned(), crate::testing::fixture_bytes(n)))
+                .into(),
+        );
         let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
         let ctx = desktop_context();
         let mut app = app(None);
@@ -2314,7 +2313,7 @@ mod tests {
     /// answer; one cut off says to download it, and offers no repair.
     #[test]
     fn an_address_that_fails_says_why_in_the_open_pages_words() {
-        let cut = fixture_bytes("swd50-cut.tickwave")[..60_000].to_vec();
+        let cut = crate::testing::fixture_bytes("swd50-cut.tickwave")[..60_000].to_vec();
         let server = site(vec![("cut.tickwave".into(), cut)]);
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -2354,7 +2353,7 @@ mod tests {
     /// begun, and the spool folder.
     fn dribbling(ctx: &Context) -> (crate::http::tests::Server, tempfile::TempDir, App) {
         use crate::http::tests::{Reply, head, serve};
-        let file = fixture_bytes("swd-long.tickwave");
+        let file = crate::testing::fixture_bytes("swd-long.tickwave");
         let server = serve(move |_| Reply::Dribble {
             head: head("200 OK", &[("Content-Length", file.len().to_string())]),
             body: file.clone(),
@@ -2713,7 +2712,7 @@ mod tests {
     #[test]
     fn choosing_from_the_list_with_unsaved_changes_asks_first() {
         let (_dir, ctx, mut app) = shown(true);
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let paths = [
             fixtures.join("energy.tickwave"),
             fixtures.join("phased.tickwave"),
@@ -2732,7 +2731,7 @@ mod tests {
     /// the toolbar one row high and the plot where it was.
     #[test]
     fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let ctx = Context::default();
         desktop::install(&ctx);
         ctx.enable_accesskit();
@@ -2830,7 +2829,7 @@ mod tests {
     /// written opens, and the file repaired keeps its bytes.
     #[test]
     fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let dir = tempfile::tempdir().unwrap();
         let cut = dir.path().join("cut.tickwave");
         let bytes = std::fs::read(fixtures.join("swd50-cut.tickwave")).unwrap()[..60_000].to_vec();
@@ -2894,7 +2893,7 @@ mod tests {
     /// runs: the file stays as it is.
     #[test]
     fn a_repair_never_writes_over_the_file_it_repairs() {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let dir = tempfile::tempdir().unwrap();
         let cut = dir.path().join("cut.tickwave");
         let bytes = std::fs::read(fixtures.join("swd50-cut.tickwave")).unwrap()[..60_000].to_vec();
@@ -2950,7 +2949,7 @@ mod tests {
             .unwrap()
             .1;
         // Nothing else opens meanwhile: the copy opens once it is written.
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         frame(
             &mut app,
             &ctx,
@@ -3071,7 +3070,7 @@ mod tests {
     /// panel shows the new recording's details.
     #[test]
     fn recording_details_stay_shown_across_an_open() {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         let ctx = Context::default();
         desktop::install(&ctx);
         ctx.enable_accesskit();
@@ -3110,7 +3109,7 @@ mod tests {
     /// none.
     #[test]
     fn the_window_is_titled_by_the_recording() {
-        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let fixtures = crate::testing::fixtures();
         for (name, title) in [
             ("energy.tickwave", "A synthetic energy capture · tickwave"),
             ("identify-swd.tickwave", "identify-swd.tickwave · tickwave"),

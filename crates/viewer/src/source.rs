@@ -353,10 +353,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-
-    fn fixtures() -> PathBuf {
-        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"))
-    }
+    use crate::testing::fixtures;
 
     fn zip(name: &str) -> PathBuf {
         fixtures().join("zip").join(name)

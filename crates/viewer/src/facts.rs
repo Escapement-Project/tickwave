@@ -231,6 +231,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::testing::fixture;
 
     fn ratio(v: &Value) -> Ratio {
         Ratio::new(v[0].as_u64().unwrap(), v[1].as_u64().unwrap()).unwrap()
@@ -315,12 +316,6 @@ mod tests {
             meta: map_of(&a["meta"]),
             content_id: text(&a["content_id"]),
         }
-    }
-
-    fn fixture(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../web/fixtures")
-            .join(name)
     }
 
     /// The fixture's details as the viewer reads it: opened from its file, its size the file's.
