@@ -108,6 +108,7 @@ mod tests {
             Capture::open(&ctx, path, None)
                 .err()
                 .expect("a failed open")
+                .words()
         };
         assert_eq!(
             open("cut.tickwave", Some(&cut[..60_000])),

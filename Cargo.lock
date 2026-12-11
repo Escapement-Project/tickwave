@@ -1683,6 +1683,7 @@ dependencies = [
  "escapement-tickwave-desktop",
  "escapement-tickwave-egui",
  "escapement-tickwave-format",
+ "escapement-tickwave-import",
  "escapement-tickwave-present",
  "rustix 1.1.6",
  "serde",

@@ -218,17 +218,19 @@ pub fn filename(path: &Path) -> String {
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
-    /// didn't open, in words to show as they are.
+    /// didn't open.
     pub fn open(
         ctx: &egui::Context,
         path: PathBuf,
         annotations: Option<PathBuf>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Failure> {
         let name = filename(&path);
-        let metadata =
-            (path.metadata()).map_err(|error| format!("Could not open {name}: {error}"))?;
+        let other = |why: &dyn std::fmt::Display| Failure::Other {
+            message: format!("Could not open {name}: {why}"),
+        };
+        let metadata = path.metadata().map_err(|error| other(&error))?;
         if !metadata.is_file() {
-            return Err(format!("Could not open {name}: Choose a capture file"));
+            return Err(other(&"Choose a capture file"));
         }
         let required = annotations.is_some();
         let sidecar = annotations.unwrap_or_else(|| Sidecar::adjacent(&path));
@@ -269,7 +271,7 @@ impl Capture {
                 problems(sidecar, vec![error]),
             ),
         };
-        let viewer = viewer.map_err(|error| Failure::of_open(&error, &name).words())?;
+        let viewer = viewer.map_err(|error| Failure::of_open(&error, &name))?;
         let (state, channels, traces, lanes, order) = viewer.recording(|recording| {
             let channels = recording.channels().to_vec();
             let stored = recording.stored_view().ok().flatten();

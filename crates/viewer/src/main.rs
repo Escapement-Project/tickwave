@@ -18,7 +18,10 @@ mod steps;
 mod testing;
 
 use std::io::{self, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use capture::{Capture, filename};
 use clap::Parser;
@@ -30,6 +33,8 @@ use escapement_tickwave_desktop::{
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::time::TimeSpec;
+use escapement_tickwave_import::repair;
+use explain::Failure;
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
 use std::ops::Range;
@@ -60,8 +65,22 @@ struct Args {
 struct Opening {
     path: PathBuf,
     replace_annotations: bool,
-    result: Pending<Result<Capture, String>>,
+    result: Pending<Result<Capture, Failure>>,
 }
+
+/// A repaired copy being written: of the file at `from`, `size` bytes, into `to`, `read` the bytes
+/// of `from` read so far in the pass under way.
+struct Repairing {
+    from: PathBuf,
+    to: PathBuf,
+    size: u64,
+    read: Arc<AtomicU64>,
+    /// The words to show where it fails.
+    result: Pending<Result<(), String>>,
+}
+
+/// The zstd level for what a repair writes, as `tickwave repair` takes by default.
+const REPAIR_LEVEL: i32 = 19;
 
 /// A file dialog that is open, and what its answer is for.
 enum Dialog {
@@ -72,6 +91,11 @@ enum Dialog {
     },
     Export {
         export: Export,
+        picked: Pending<Option<PathBuf>>,
+    },
+    /// Where to write a repaired copy of the recording at `from`.
+    Repair {
+        from: PathBuf,
         picked: Pending<Option<PathBuf>>,
     },
 }
@@ -102,7 +126,8 @@ impl Dialog {
         match self {
             Dialog::Open(picked)
             | Dialog::Annotations { picked, .. }
-            | Dialog::Export { picked, .. } => picked,
+            | Dialog::Export { picked, .. }
+            | Dialog::Repair { picked, .. } => picked,
         }
     }
 }
@@ -118,6 +143,9 @@ struct App {
     dialog: Option<Dialog>,
     saving: Option<Pending<Result<(), String>>>,
     error: Option<String>,
+    /// The local file the last open found cut off, which Repair a copy… repairs.
+    repairable: Option<PathBuf>,
+    repairing: Option<Repairing>,
     /// What waits on the reader's answer to losing the annotations' unsaved changes.
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
@@ -149,6 +177,8 @@ impl App {
             dialog: None,
             saving: None,
             error,
+            repairable: None,
+            repairing: None,
             leaving: None,
             closing: false,
             #[cfg(feature = "figures")]
@@ -182,6 +212,7 @@ impl App {
         let worker_path = path.clone();
         let worker_ctx = ctx.clone();
         self.error = None;
+        self.repairable = None;
         match Pending::spawn(ctx, "tickwave open", move || {
             Capture::open(&worker_ctx, worker_path, annotations).map(|mut capture| {
                 capture.open_at(target);
@@ -297,6 +328,7 @@ impl App {
                 self.open(ctx, capture, Some(path), OpenAt::default())
             }
             Dialog::Export { export, .. } => self.export(ctx, path, export),
+            Dialog::Repair { from, .. } => self.repair(ctx, from, path),
         }
     }
 
@@ -367,6 +399,92 @@ impl App {
         }
     }
 
+    /// Asks where to write a repaired copy of the recording at `from`: beside it by default, as
+    /// `<stem>-repaired.tickwave`.
+    fn pick_repair(&mut self, ctx: &Context, frame: &eframe::Frame, from: PathBuf) {
+        let stem = from.file_stem().unwrap_or_default().to_string_lossy();
+        let mut dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title("Save a repaired copy")
+            .set_file_name(format!("{stem}-repaired.tickwave"))
+            .add_filter("tickwave recording", &["tickwave"]);
+        if let Some(folder) = from.parent() {
+            dialog = dialog.set_directory(folder);
+        }
+        let picked = picker::save_file(ctx, dialog);
+        self.ask(picked.map(|picked| Dialog::Repair { from, picked }));
+    }
+
+    /// Writes a repaired copy of the recording at `from` to `to` on a worker, then opens the copy.
+    /// `from` is only read: a `to` that names it is refused.
+    fn repair(&mut self, ctx: &Context, from: PathBuf, to: PathBuf) {
+        let name = filename(&from);
+        if same_file(&from, &to) {
+            self.error = Some(format!(
+                "Choose another file for the copy: {name} stays as it is."
+            ));
+            return;
+        }
+        let size = std::fs::metadata(&from).map_or(0, |m| m.len());
+        let read = Arc::new(AtomicU64::new(0));
+        let (worker_from, worker_to) = (from.clone(), to.clone());
+        let (worker_read, worker_ctx) = (Arc::clone(&read), ctx.clone());
+        let started = Pending::cancellable(ctx, "tickwave repair", move |stop| {
+            let mut progress = |n| {
+                worker_read.store(n, Ordering::Relaxed);
+                worker_ctx.request_repaint();
+                match stop.load(Ordering::Relaxed) {
+                    true => ControlFlow::Break(()),
+                    false => ControlFlow::Continue(()),
+                }
+            };
+            match repair::repair_file(&worker_from, &worker_to, REPAIR_LEVEL, &mut progress) {
+                Ok(_) => Ok(()),
+                Err(e @ (repair::Error::Shaped | repair::Error::Damaged { .. })) => {
+                    Err(format!("{name} {e}"))
+                }
+                Err(repair::Error::Stopped) => {
+                    Err(format!("The repair of {name} stopped, and wrote nothing."))
+                }
+                Err(e) => Err(format!("Could not repair {name}: {e}")),
+            }
+        });
+        match started {
+            Ok(result) => {
+                self.error = None;
+                self.repairing = Some(Repairing {
+                    from,
+                    to,
+                    size,
+                    read,
+                    result,
+                });
+            }
+            Err(why) => self.error = Some(format!("Could not start the repair: {why}")),
+        }
+    }
+
+    /// Opens the repaired copy once it is written; where the repair failed, says why.
+    fn poll_repair(&mut self, ctx: &Context) {
+        let Some(done) = self.repairing.as_ref().and_then(|r| r.result.poll()) else {
+            return;
+        };
+        let Some(repairing) = self.repairing.take() else {
+            return;
+        };
+        match done {
+            Ok(Ok(())) => {
+                self.repairable = None;
+                self.open(ctx, repairing.to, None, OpenAt::default());
+            }
+            Ok(Err(words)) => self.error = Some(words),
+            Err(Stopped) => {
+                let name = filename(&repairing.from);
+                self.error = Some(format!("The repair of {name} stopped without an answer."));
+            }
+        }
+    }
+
     fn poll_export(&mut self) {
         let Some(saved) = self.saving.as_ref().and_then(Pending::poll) else {
             return;
@@ -380,6 +498,18 @@ impl App {
     }
 }
 
+/// Whether `a` and `b` name one file, `b` perhaps not there yet: a link or another spelling of the
+/// path included.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| {
+        std::fs::canonicalize(p).ok().or_else(|| {
+            let folder = std::fs::canonicalize(p.parent()?).ok()?;
+            Some(folder.join(p.file_name()?))
+        })
+    };
+    a == b || real(a).is_some_and(|a| Some(a) == real(b))
+}
+
 /// Whether a capture that finished opening takes the shown one's place. One read `over` the
 /// shown capture with a sidecar Open annotations chose doesn't where the sidecar has problems:
 /// the shown capture keeps its annotations and lists them (`Capture::refuse_sidecar`).
@@ -387,16 +517,22 @@ fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) ->
     !(over && shown.is_some_and(|shown| shown.refuse_sidecar(opened)))
 }
 
-/// `text` in the room left on the toolbar's row, cut to fit, the whole of it on hover: a line
-/// never starts a row of its own, so the toolbar keeps its height as lines come and go.
-fn rest_of_row(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+/// What `add` lays out, in the room left on the toolbar's row, left to right: a line and what
+/// comes and goes with it never start a row of their own, so the toolbar keeps its height. A
+/// line in it is cut to what is left (`line`).
+fn rest_of_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // As tall as the row's controls so far, so what comes in it lines up with them.
     let room = egui::vec2(
         ui.available_size_before_wrap().x.max(0.0),
-        ui.spacing().interact_size.y,
+        ui.min_rect().height().max(ui.spacing().interact_size.y),
     );
     let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let label = |ui: &mut Ui| ui.add(egui::Label::new(text).truncate());
-    ui.allocate_ui_with_layout(room, layout, label).inner
+    ui.allocate_ui_with_layout(room, layout, add).inner
+}
+
+/// `text` cut to the room left, the whole of it on hover.
+fn line(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Label::new(text).truncate())
 }
 
 fn write_export(path: &Path, text: &str) -> io::Result<()> {
@@ -436,14 +572,17 @@ impl eframe::App for App {
         self.face.wear(ctx);
         self.poll_export();
         self.poll_dialog(ctx);
+        self.poll_repair(ctx);
         let Some(opening) = &self.opening else { return };
         let result = match opening.result.poll() {
             Some(Ok(result)) => result,
             None => return,
-            Some(Err(Stopped)) => Err(format!(
-                "Could not open {}: The file reader stopped",
-                filename(&opening.path)
-            )),
+            Some(Err(Stopped)) => Err(Failure::Other {
+                message: format!(
+                    "Could not open {}: The file reader stopped",
+                    filename(&opening.path)
+                ),
+            }),
         };
         match result {
             Ok(mut capture) => {
@@ -463,7 +602,12 @@ impl eframe::App for App {
                 }
                 self.capture = Some(capture);
             }
-            Err(error) => self.error = Some(error),
+            Err(failure) => {
+                if matches!(failure, Failure::Unfinished { .. }) {
+                    self.repairable = Some(opening.path.clone());
+                }
+                self.error = Some(failure.words());
+            }
         }
         self.opening = None;
     }
@@ -482,7 +626,10 @@ impl eframe::App for App {
                 .map(|file| file.path().to_owned())
         });
         // No other file can open while one is opening, a dialog is open or an ask waits.
-        let idle = self.opening.is_none() && self.dialog.is_none() && self.leaving.is_none();
+        let idle = self.opening.is_none()
+            && self.dialog.is_none()
+            && self.leaving.is_none()
+            && self.repairing.is_none();
         let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
         let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
@@ -494,6 +641,7 @@ impl eframe::App for App {
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pick = false;
         let mut pick_annotations = false;
+        let mut repair = false;
         egui::Panel::top("capture controls")
             .frame(
                 egui::Frame::new()
@@ -533,26 +681,51 @@ impl eframe::App for App {
                     ui.separator();
                     self.face_choice(ui);
 
-                    if let Some(opening) = &self.opening {
-                        rest_of_row(ui, format!("Opening {}", filename(&opening.path)));
-                    } else if let Some(error) = self
-                        .error
-                        .clone()
-                        .or_else(|| self.capture.as_ref().and_then(Capture::failure))
-                    {
-                        let text = egui::RichText::new(&error).color(ui.visuals().error_fg_color);
-                        let said = rest_of_row(ui, text);
-                        lines::live(ui, said.id);
-                        said.on_hover_text(error);
-                    } else if let Some(status) =
-                        self.capture.as_ref().and_then(Capture::status_line)
-                    {
-                        rest_of_row(ui, status);
-                    }
+                    rest_of_row(ui, |ui| {
+                        // One place: Repair a copy… after an open finds the file cut off, and
+                        // Stop repair while the copy is written.
+                        if let Some(repairing) = &self.repairing {
+                            if ui.button("Stop repair").clicked() {
+                                repairing.result.cancel();
+                            }
+                        } else if self.repairable.is_some() {
+                            repair = ui
+                                .add_enabled(idle, egui::Button::new("Repair a copy…"))
+                                .on_hover_text(
+                                    "Writes a repaired copy where you choose, then opens it",
+                                )
+                                .clicked();
+                        }
+                        if let Some(repairing) = &self.repairing {
+                            let read = repairing.read.load(Ordering::Relaxed);
+                            let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
+                            let name = filename(&repairing.from);
+                            line(ui, format!("Repairing {name}: {share} %"));
+                        } else if let Some(opening) = &self.opening {
+                            line(ui, format!("Opening {}", filename(&opening.path)));
+                        } else if let Some(error) = self
+                            .error
+                            .clone()
+                            .or_else(|| self.capture.as_ref().and_then(Capture::failure))
+                        {
+                            let text =
+                                egui::RichText::new(&error).color(ui.visuals().error_fg_color);
+                            let said = line(ui, text);
+                            lines::live(ui, said.id);
+                            said.on_hover_text(error);
+                        } else if let Some(status) =
+                            self.capture.as_ref().and_then(Capture::status_line)
+                        {
+                            line(ui, status);
+                        }
+                    });
                 });
             });
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
+        }
+        if let Some(from) = self.repairable.clone().filter(|_| repair) {
+            self.pick_repair(&ctx, frame, from);
         }
         let next = if let Some(path) = dropped {
             Some(Next::Dropped(path))
@@ -719,6 +892,8 @@ mod tests {
             dialog: None,
             saving: None,
             error: None,
+            repairable: None,
+            repairing: None,
             leaving: None,
             closing: false,
             #[cfg(feature = "figures")]
@@ -981,6 +1156,196 @@ mod tests {
         assert_eq!(line.center().y, open.center().y, "on the controls' row");
         assert!(line.right() <= size.x, "cut to the window: {line:?}");
         assert_eq!(at(&after, "Plot."), at(&before, "Plot."), "the plot stays");
+    }
+
+    /// Frames of `app` in a window `size` points, the app's logic run in each, until `done`.
+    /// Returns the last frame's labelled nodes.
+    fn run_until(
+        app: &mut App,
+        ctx: &Context,
+        size: egui::Vec2,
+        what: &str,
+        done: impl Fn(&App) -> bool,
+    ) -> Vec<(String, egui::Rect)> {
+        let t = std::time::Instant::now();
+        loop {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut eframe = eframe::Frame::_new_kittest();
+            let out = annotation_edit::tests::as_frame(|| {
+                ctx.run_ui(input, |ui| {
+                    eframe::App::logic(app, ui.ctx(), &mut eframe);
+                    eframe::App::ui(app, ui, &mut eframe)
+                })
+            });
+            let nodes = labelled(&out);
+            out.drop_without_applying_deltas();
+            if done(app) {
+                return nodes;
+            }
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(20),
+                "{what}: {nodes:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// An open that finds a local file cut off offers Repair a copy… on the toolbar's row,
+    /// leaving the toolbar and the plot where they were; another failure offers nothing. The copy
+    /// written opens, and the file repaired keeps its bytes.
+    #[test]
+    fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let dir = tempfile::tempdir().unwrap();
+        let cut = dir.path().join("cut.tickwave");
+        let bytes = std::fs::read(fixtures.join("swd50-cut.tickwave")).unwrap()[..60_000].to_vec();
+        std::fs::write(&cut, &bytes).unwrap();
+        let notes = dir.path().join("notes.tickwave");
+        std::fs::write(&notes, "not a recording\n".repeat(4000)).unwrap();
+        let ctx = Context::default();
+        desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let shown = Capture::open(&ctx, fixtures.join("energy.tickwave"), None).unwrap();
+        let mut app = app(Some(shown));
+        let size = egui::vec2(1400.0, 700.0);
+        let at = |nodes: &[(String, egui::Rect)], label: &str| {
+            (nodes.iter())
+                .find(|(l, _)| l.starts_with(label))
+                .map(|(_, r)| *r)
+        };
+        let before = run_until(&mut app, &ctx, size, "drawn", |_| true);
+        app.open(&ctx, cut.clone(), None, OpenAt::default());
+        run_until(&mut app, &ctx, size, "the open", |app| {
+            app.opening.is_none()
+        });
+        let offered = run_until(&mut app, &ctx, size, "drawn", |_| true);
+        let button = at(&offered, "Repair a copy…").expect("offered");
+        assert_eq!(button.center().y, at(&offered, "Open…").unwrap().center().y);
+        assert_eq!(
+            at(&offered, "Plot."),
+            at(&before, "Plot."),
+            "the plot stays"
+        );
+        app.open(&ctx, notes, None, OpenAt::default());
+        run_until(&mut app, &ctx, size, "the open", |app| {
+            app.opening.is_none()
+        });
+        let refused = run_until(&mut app, &ctx, size, "drawn", |_| true);
+        assert_eq!(
+            at(&refused, "Repair a copy…"),
+            None,
+            "not for a file that isn't one"
+        );
+        let copy = dir.path().join("cut-repaired.tickwave");
+        app.repair(&ctx, cut.clone(), copy.clone());
+        run_until(
+            &mut app,
+            &ctx,
+            size,
+            "the repair and the copy's open",
+            |app| app.repairing.is_none() && app.opening.is_none(),
+        );
+        assert_eq!(app.error, None);
+        let title = app.capture.as_ref().map(|c| c.title().to_owned());
+        assert_eq!(title.as_deref(), Some("cut-repaired.tickwave"));
+        assert_eq!(
+            std::fs::read(&cut).unwrap(),
+            bytes,
+            "the file repaired is read only"
+        );
+    }
+
+    /// A copy named as the file repaired, however the path spells it, is refused before anything
+    /// runs: the file stays as it is.
+    #[test]
+    fn a_repair_never_writes_over_the_file_it_repairs() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let dir = tempfile::tempdir().unwrap();
+        let cut = dir.path().join("cut.tickwave");
+        let bytes = std::fs::read(fixtures.join("swd50-cut.tickwave")).unwrap()[..60_000].to_vec();
+        std::fs::write(&cut, &bytes).unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let ctx = Context::default();
+        let mut app = app(None);
+        let around = dir.path().join("sub").join("..").join("cut.tickwave");
+        assert_ne!(around, cut, "another spelling");
+        for to in [cut.clone(), around] {
+            app.repair(&ctx, cut.clone(), to);
+            assert!(app.repairing.is_none(), "nothing runs");
+            assert_eq!(
+                app.error.as_deref(),
+                Some("Choose another file for the copy: cut.tickwave stays as it is.")
+            );
+        }
+        assert_eq!(std::fs::read(&cut).unwrap(), bytes);
+    }
+
+    /// While a copy is written, Stop repair stands where Repair a copy… was, and stops it: its
+    /// words come to the toolbar's line.
+    #[test]
+    fn stop_repair_stops_the_copy() {
+        let ctx = Context::default();
+        desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let mut app = app(None);
+        let from = PathBuf::from("cut.tickwave");
+        app.repairable = Some(from.clone());
+        let offered = quiet(&mut app, &ctx);
+        let place = (offered.iter())
+            .find(|(l, _)| l == "Repair a copy…")
+            .unwrap()
+            .1;
+        let result = Pending::cancellable(&ctx, "held repair", |stop| {
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Err("The repair of cut.tickwave stopped, and wrote nothing.".to_owned())
+        })
+        .unwrap();
+        app.repairing = Some(Repairing {
+            from,
+            to: PathBuf::from("copy.tickwave"),
+            size: 100,
+            read: Arc::new(AtomicU64::new(40)),
+            result,
+        });
+        let running = quiet(&mut app, &ctx);
+        let stop = (running.iter())
+            .find(|(l, _)| l == "Stop repair")
+            .unwrap()
+            .1;
+        // Nothing else opens meanwhile: the copy opens once it is written.
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        frame(
+            &mut app,
+            &ctx,
+            vec![],
+            false,
+            Some(&fixtures.join("energy.tickwave")),
+        )
+        .drop_without_applying_deltas();
+        assert!(
+            app.opening.is_none(),
+            "a drop opens nothing while the copy is written"
+        );
+        assert_eq!(stop.min, place.min, "in Repair a copy…'s place");
+        assert!(
+            running
+                .iter()
+                .any(|(l, _)| l == "Repairing cut.tickwave: 40 %"),
+            "{running:?}"
+        );
+        press(&mut app, &ctx, "Stop repair");
+        run_until(&mut app, &ctx, SIZE, "the stop", |app| {
+            app.repairing.is_none()
+        });
+        assert_eq!(
+            app.error.as_deref(),
+            Some("The repair of cut.tickwave stopped, and wrote nothing.")
+        );
     }
 
     /// An open that fails says why in the Open page's words: on the toolbar's line, read out as
