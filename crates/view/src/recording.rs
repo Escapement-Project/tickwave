@@ -16,7 +16,7 @@ use escapement_tickwave_format::decode::{
     BlockRef, DecodeError, FIRST_READ, Footer, List, lost_after_end, lost_before_start,
 };
 use escapement_tickwave_format::header::{
-    AnalogCoding, ChannelKind as HeaderKind, Exact, MAGIC, PREAMBLE_LEN, SourceHeader,
+    AnalogCoding, ChannelKind as HeaderKind, Exact, MAGIC, PREAMBLE_LEN, Shaping, SourceHeader,
 };
 use escapement_tickwave_format::index::{Located, TableIndex};
 use escapement_tickwave_format::mapping::Mapping;
@@ -1010,6 +1010,11 @@ pub struct Recording {
     /// finished file's bundle's, read when first asked for.
     pub(crate) declared: OnceLock<crate::markers::Declared>,
     pub(crate) sources: Vec<SourceHeader>,
+    /// The header's title and metadata, or a writer's declaration's.
+    title: Option<String>,
+    meta: BTreeMap<String, String>,
+    /// Each stored channel's move and kept span, as the header or the declaration states them.
+    shaping: Vec<Shaping>,
     /// Each derived channel's operands and rule; None for one this version can't compute.
     pub(crate) products: Vec<Option<(usize, usize, Product)>>,
     /// The data's extent, markers aside: worked out when first asked for, since a finished
@@ -1579,6 +1584,9 @@ impl Recording {
             timebase: h.timebase,
             length: h.length,
             sources: h.sources.clone(),
+            title: h.title.clone(),
+            meta: h.meta.clone(),
+            shaping: h.channels.iter().map(|c| c.shaping.clone()).collect(),
             products,
             bytes,
             cache,
@@ -1725,6 +1733,9 @@ impl Recording {
             timebase: d.timebase,
             length: 0,
             sources: d.sources.clone(),
+            title: d.title.clone(),
+            meta: d.meta.clone(),
+            shaping: d.channels.iter().map(|c| c.shaping.clone()).collect(),
             products: products.into_iter().map(Some).collect(),
             bytes,
             cache,
@@ -1974,6 +1985,23 @@ impl Recording {
     /// The sources with their `extra`: the declaration's while live, the footer's once finished.
     pub fn sources(&self) -> &[SourceHeader] {
         &self.sources
+    }
+
+    /// The title the recording states, if any.
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// The metadata the recording states, by key.
+    pub fn meta(&self) -> &BTreeMap<String, String> {
+        &self.meta
+    }
+
+    /// How stored channel `channel` was moved and where it keeps its source's data, in its
+    /// source's ticks (FORMAT.md, "Moved and trimmed channels"); None for a derived channel or one
+    /// past the last.
+    pub fn shaping(&self, channel: usize) -> Option<&Shaping> {
+        self.shaping.get(channel)
     }
 
     /// Where channel `channel`'s source ticks lie on the axis (FORMAT.md, "Times"): its source's
