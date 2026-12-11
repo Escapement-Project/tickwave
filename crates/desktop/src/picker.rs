@@ -26,3 +26,22 @@ pub fn save_file(ctx: &Context, dialog: AsyncFileDialog) -> io::Result<Pending<O
         pollster::block_on(picked).map(|file| file.path().to_owned())
     })
 }
+
+/// The files the user picks in `dialog`, or `None` where they cancel it.
+pub fn pick_files(
+    ctx: &Context,
+    dialog: AsyncFileDialog,
+) -> io::Result<Pending<Option<Vec<PathBuf>>>> {
+    let picked = dialog.pick_files();
+    Pending::spawn(ctx, "file dialog", move || {
+        pollster::block_on(picked).map(|files| files.iter().map(|f| f.path().to_owned()).collect())
+    })
+}
+
+/// The folder the user picks in `dialog`, or `None` where they cancel it.
+pub fn pick_folder(ctx: &Context, dialog: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
+    let picked = dialog.pick_folder();
+    Pending::spawn(ctx, "file dialog", move || {
+        pollster::block_on(picked).map(|folder| folder.path().to_owned())
+    })
+}
