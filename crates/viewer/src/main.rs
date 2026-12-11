@@ -2403,6 +2403,9 @@ mod tests {
     /// stops it, and its spool file goes.
     #[test]
     fn a_new_open_replaces_one_under_way_leaving_no_spool() {
+        if !generated("swd-long.tickwave") {
+            return;
+        }
         let ctx = desktop_context();
         let (_server, spools, mut app) = dribbling(&ctx);
         let nodes = quiet(&mut app, &ctx);
@@ -2440,6 +2443,9 @@ mod tests {
     /// Stop stops an address's open, and its spool file goes.
     #[test]
     fn stop_stops_an_address_and_leaves_no_spool() {
+        if !generated("swd-long.tickwave") {
+            return;
+        }
         let ctx = desktop_context();
         let (_server, spools, mut app) = dribbling(&ctx);
         press(&mut app, &ctx, "Stop");
