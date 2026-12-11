@@ -54,7 +54,7 @@ else {
     // The sidecar, and the file it includes, beside each other where nothing is committed.
     const later = mkdtempSync(resolve(tmpdir(), "tickwave-later-"));
     try {
-      const toml = readFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.2"');
+      const toml = readFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.3"');
       writeFileSync(resolve(later, "identify-swd.annotations.toml"), `${toml}\n[[chart]]\nid = "swd"\n`);
       copyFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), resolve(later, "identify-swd.swd.jsonl"));
       run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later.bundle.tickwave"]);
@@ -63,13 +63,13 @@ else {
         .split("\n")
         .filter((l) => l.trim() !== "")
         .map((l) => JSON.parse(l) as Record<string, unknown>);
-      const jsonl = [{ ...head, format: "tickwave-annotations/1.2" }, ...lines.map((l) => ({ ...l, confidence: "0.9" }))];
+      const jsonl = [{ ...head, format: "tickwave-annotations/1.3" }, ...lines.map((l) => ({ ...l, confidence: "0.9" }))];
       copyFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), resolve(later, "identify-swd.annotations.toml"));
       writeFileSync(resolve(later, "identify-swd.swd.jsonl"), jsonl.map((l) => `${JSON.stringify(l)}\n`).join(""));
       run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later-lines.bundle.tickwave"]);
       console.log("fixtures/later-lines.bundle.tickwave");
       const decoding =
-        toml.replace('format = "tickwave-annotations/1.2"', 'format = "tickwave-annotations/1.1"') +
+        toml.replace('format = "tickwave-annotations/1.3"', 'format = "tickwave-annotations/1.1"') +
         '\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n' +
         '\n[[annotation]]\nid = "first-read"\nref = "wire/transfer/377095057"\nlabel = "The first read"\n';
       writeFileSync(resolve(later, "identify-swd.annotations.toml"), decoding);

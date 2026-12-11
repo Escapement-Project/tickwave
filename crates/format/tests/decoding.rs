@@ -440,14 +440,14 @@ fn decode_in_a_file_of_minor_version_0_is_a_problem() {
 #[test]
 fn a_later_minor_versions_decode_field_is_left_out_and_noted() {
     let later = DECODE.replace("label = \"SWD\"", "label = \"SWD\"\nwindow = \"100 us\"");
-    let text = hand(".2", &later);
+    let text = hand(".3", &later);
     let (got, problems) = analyses(&text, &included(GENERATED), &header());
     assert_eq!(problems, Vec::<String>::new());
     assert_eq!(got, tables(DECODE).0);
     assert_eq!(
         notes(&text, &included(GENERATED)),
         [
-            "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
+            "the TOML file: \"tickwave-annotations/1.3\" is newer than this reader, which leaves out \
              decode.window"
         ]
     );

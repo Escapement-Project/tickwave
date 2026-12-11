@@ -13,7 +13,7 @@ use std::ops::ControlFlow;
 
 #[cfg(feature = "annotations")]
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Included, Pending, Role, View,
+    self, Analysis, Annotation, Included, Overlay, Pending, Role, View,
 };
 use escapement_tickwave_format::decode::{
     self, BlockChannel, BlockRef, DecodeError, Footer, Index, LevelRef, List,
@@ -360,6 +360,7 @@ impl Recording {
             notes: annotations::notes_json(hand, &included),
             roles: annotations::roles_json(hand, &included).0,
             view: annotations::view_json(hand, header).ok().flatten(),
+            overlays: annotations::overlays_json(hand, header).0,
         };
         Ok(serde_json::to_string(&out).expect("annotations serialise"))
     }
@@ -1079,6 +1080,7 @@ impl Recording {
             notes: annotations::notes_json(hand, &included),
             roles,
             view,
+            overlays: annotations::overlays_json(hand, header).0,
         };
         Ok(serde_json::to_string(&out).expect("annotations serialise"))
     }
@@ -1167,6 +1169,8 @@ struct Apart<'a> {
     notes: Vec<String>,
     roles: Vec<Role>,
     view: Option<View>,
+    /// The overlays that hold to the rules (ANNOTATIONS.md, "Overlays").
+    overlays: Vec<Overlay>,
 }
 
 /// A sidecar resolved whole: its annotations, and what it declares beside them.
@@ -1181,6 +1185,8 @@ struct Sidecar<'a> {
     notes: Vec<String>,
     roles: Vec<Role>,
     view: Option<View>,
+    /// The overlays that hold to the rules (ANNOTATIONS.md, "Overlays").
+    overlays: Vec<Overlay>,
 }
 
 #[cfg(feature = "annotations")]
