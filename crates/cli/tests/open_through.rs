@@ -3,6 +3,8 @@
 
 use std::process::Command;
 
+mod common;
+
 /// `--native` hands tickwave-viewer `--annotations`, `--at` and `--window`, then `--` and the
 /// recording, an address as it is.
 #[cfg(unix)]
@@ -56,22 +58,13 @@ fn native_passes_the_sidecar_place_and_window_on() {
         ),
     ] {
         let _ = fs::remove_file(dir.path().join("done"));
-        // Another test's child may hold a copy's file open for a moment as it forks: the
-        // system then refuses to run it ("Text file busy").
-        let output = loop {
-            let run = Command::new(&cli)
+        let output = common::output(
+            Command::new(&cli)
                 .args(["open", "--native"])
                 .args(&given)
                 .current_dir(dir.path())
-                .env("PATH", "")
-                .output();
-            match run {
-                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                    std::thread::sleep(Duration::from_millis(20))
-                }
-                run => break run.unwrap(),
-            }
-        };
+                .env("PATH", ""),
+        );
         assert!(
             output.status.success(),
             "{}",

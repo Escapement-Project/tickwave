@@ -1,5 +1,7 @@
 use std::process::Command;
 
+mod common;
+
 #[test]
 fn native_rejects_browser_options() {
     for (flag, value) in [("--port", Some("0")), ("--no-browser", None)] {
@@ -35,13 +37,13 @@ fn native_looks_beside_cli_then_on_path_and_forwards_the_os_path() {
 
     let recording = OsStr::from_bytes(b"-capture \xce\xa9 \xff.tickwave");
     let run = || {
-        Command::new(&cli)
-            .args(["open", "--native", "--"])
-            .arg(recording)
-            .current_dir(dir.path())
-            .env("PATH", &bin)
-            .output()
-            .unwrap()
+        common::output(
+            Command::new(&cli)
+                .args(["open", "--native", "--"])
+                .arg(recording)
+                .current_dir(dir.path())
+                .env("PATH", &bin),
+        )
     };
     let missing = run();
     assert_eq!(missing.status.code(), Some(1));
