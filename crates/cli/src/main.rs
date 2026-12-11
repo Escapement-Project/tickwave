@@ -24,14 +24,14 @@ use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Header, MAGIC, Op, TRAILER_LEN,
 };
 use escapement_tickwave_format::model::{RateOrigin, Recording, SourceFormat};
-use escapement_tickwave_format::recut::{RecutError, Recutter};
+use escapement_tickwave_format::recut::Recutter;
 #[cfg(test)]
 use escapement_tickwave_format::repair::RepairError;
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_format::verify::verify_limited;
 #[cfg(test)]
 use escapement_tickwave_format::writer::generator_file;
-use escapement_tickwave_format::writer::{Bundle, Compression, Finished, MAX_TARGET, WriteOptions};
+use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::convert::{
     self, Keep, Pass, Progress, Settings, Step, counted, select, set_units,
 };
@@ -2252,70 +2252,34 @@ fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> 
         .with_context(|| format!("reading {}", input.display()))?
         .len();
     let started = Instant::now();
-    let (finished, lines) = recut_into(input, output, options)?;
-    lines.report();
+    let recut = match repair::recut_file(input, output, options, &mut |_| ControlFlow::Continue(()))
+    {
+        Ok(recut) => recut,
+        Err(repair::Error::Shaped) => bail!(
+            "{} is cut off, and it states the spans its channels keep, as a moved, trimmed or \
+             merged recording does, so it isn't finished: make it again from its sources",
+            input.display()
+        ),
+        Err(repair::Error::Recut(e)) => {
+            return Err(e).with_context(|| format!("re-cutting {}", input.display()));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    Lines {
+        left_out: recut.left_out,
+        carried: recut.carried,
+    }
+    .report();
     info!(
         "{}: {:.2} MB from {:.2} MB, {} blocks, {} in {:.1} s",
         output.display(),
         fs::metadata(output)?.len() as f64 / 1e6,
         len as f64 / 1e6,
-        blocks(&finished.header),
-        finished.header.content_id,
+        blocks(&recut.header),
+        recut.header.content_id,
         started.elapsed().as_secs_f64()
     );
     Ok(())
-}
-
-/// `input` re-cut into `output`, and read back: what it finished at, and what it says of the
-/// annotation lines it wrote again.
-fn recut_into(input: &Path, output: &Path, options: WriteOptions) -> Result<(Finished, Lines)> {
-    let mut opened =
-        fs::File::open(input).with_context(|| format!("reading {}", input.display()))?;
-    let mut recutter = Recutter::new(options);
-    recutter.bundle(Bundle::generated(stem_of(output)));
-    let (finished, lines) = write_atomically(output, |out| {
-        let mut chunk = vec![0; 1 << 20];
-        loop {
-            let n = opened.read(&mut chunk)?;
-            if n == 0 {
-                break;
-            }
-            recutter
-                .feed(&chunk[..n])
-                .with_context(|| format!("reading {}", input.display()))?;
-            out.write_all(recutter.output())?;
-            let written = recutter.output().len();
-            recutter.consume(written);
-        }
-        // What the last `consume` compressed waits in the output, and the finish's tail holds it.
-        let lines = Lines {
-            left_out: recutter.left_out().to_vec(),
-            carried: recutter.carried(),
-        };
-        let finished = match recutter.finish() {
-            Ok(finished) => finished,
-            Err(RecutError::Shaped(_)) => bail!(
-                "{} is cut off, and it states the spans its channels keep, as a moved, trimmed or \
-                 merged recording does, so it isn't finished: make it again from its sources",
-                input.display()
-            ),
-            Err(e) => return Err(e).with_context(|| format!("re-cutting {}", input.display())),
-        };
-        out.write_all(&finished.tail)?;
-        Ok((finished, lines))
-    })?;
-    let check = match read_footer(output) {
-        Ok((_, _, check)) => check,
-        Err(e) => {
-            let _ = fs::remove_file(output);
-            return Err(e.context("the copy does not read back"));
-        }
-    };
-    if check.header.content_id != finished.header.content_id {
-        let _ = fs::remove_file(output);
-        bail!("the copy does not read back with its content id");
-    }
-    Ok((finished, lines))
 }
 
 /// A file's name, as the viewer is given it.

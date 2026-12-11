@@ -1,13 +1,12 @@
 //! `tickwave merge` and `tickwave verify` run as a user runs them, on the committed fixtures.
 
+mod common;
+
 use std::path::PathBuf;
 use std::process::Command;
 
 fn tickwave(args: &[&std::ffi::OsStr]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
-        .args(args)
-        .output()
-        .unwrap();
+    let out = common::output(Command::new(env!("CARGO_BIN_EXE_tickwave")).args(args));
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -121,4 +120,41 @@ fn two_fixtures_merge_verify_and_describe_their_sources() {
         merged.as_ref(),
     ]);
     assert!(!ok && err.contains("2 values required"), "{err}");
+}
+
+/// A merged recording states the spans its channels keep, so one cut off isn't re-cut: `recut`
+/// says so in its own words, which differ from repair's.
+#[test]
+fn a_merged_recording_cut_off_is_not_re_cut() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+    let dir = tempfile::tempdir().unwrap();
+    let merged = dir.path().join("merged.tickwave");
+    let (ok, _, err) = tickwave(&[
+        "merge".as_ref(),
+        fixtures.join("identify-swd.tickwave").as_ref(),
+        fixtures.join("identify-jtag.tickwave").as_ref(),
+        "-o".as_ref(),
+        merged.as_ref(),
+        "--level".as_ref(),
+        "3".as_ref(),
+    ]);
+    assert!(ok, "{err}");
+    let bytes = std::fs::read(&merged).unwrap();
+    let cut = dir.path().join("cut.tickwave");
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    let recut = dir.path().join("recut.tickwave");
+    let (ok, _, err) = tickwave(&[
+        "recut".as_ref(),
+        cut.as_ref(),
+        "-o".as_ref(),
+        recut.as_ref(),
+    ]);
+    assert!(!ok);
+    let said = format!(
+        "{} is cut off, and it states the spans its channels keep, as a moved, trimmed or merged \
+         recording does, so it isn't finished: make it again from its sources",
+        cut.display()
+    );
+    assert!(err.contains(&said), "{err}");
+    assert!(!recut.exists());
 }

@@ -1,12 +1,14 @@
 //! A repaired copy of a recording cut off before its footer, written to a file: the bytes the
 //! format's own repair gives in memory, or a re-cut where a record before the cut can't stay,
-//! the file repaired left as it was, and nothing left behind by a run that stops.
+//! the file repaired left as it was, and nothing left behind by a run that stops. A re-cut on
+//! its own, of a finished file and of one cut off.
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_import::repair::{Error, Made, repair_file};
+use escapement_tickwave_format::writer::WriteOptions;
+use escapement_tickwave_import::repair::{Error, Made, recut_file, repair_file};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
@@ -214,4 +216,33 @@ fn a_stopped_run_leaves_nothing() {
     let got = repair_file(&input, &output, 3, &mut |_| ControlFlow::Break(()));
     assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
     assert_eq!(names(&dir), ["cut.tickwave"]);
+}
+
+/// A finished file re-cuts to a copy with its content, and a cut-off one to a copy that reads; a
+/// stopped re-cut leaves nothing.
+#[test]
+fn a_recut_keeps_a_finished_files_content_and_a_stopped_one_leaves_nothing() {
+    let dir = folder("recut-file");
+    let swd = fixture("identify-swd.tickwave");
+    let input = dir.join("swd.tickwave");
+    std::fs::write(&input, &swd).unwrap();
+    let output = dir.join("rec.tickwave");
+    let go = &mut |_| ControlFlow::Continue(());
+    let recut = recut_file(&input, &output, WriteOptions::default(), go).unwrap();
+    let id = |bytes: &[u8]| Footer::parse_file(bytes).unwrap().header.content_id;
+    assert_eq!(recut.header.content_id, id(&swd));
+    assert_eq!(id(&std::fs::read(&output).unwrap()), id(&swd));
+
+    let cut = dir.join("cut.tickwave");
+    std::fs::write(&cut, &fixture("swd50-cut.tickwave")[..60_000]).unwrap();
+    let copy = dir.join("cut-rec.tickwave");
+    let recut = recut_file(&cut, &copy, WriteOptions::default(), go).unwrap();
+    assert_eq!(id(&std::fs::read(&copy).unwrap()), recut.header.content_id);
+
+    let stopped = dir.join("stopped.tickwave");
+    let got = recut_file(&cut, &stopped, WriteOptions::default(), &mut |_| {
+        ControlFlow::Break(())
+    });
+    assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
+    assert!(!stopped.exists() && !dir.join("stopped.tickwave.partial").exists());
 }

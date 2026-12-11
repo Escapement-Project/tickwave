@@ -12,9 +12,7 @@ use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::recut::{RecutError, Recutter};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
-use escapement_tickwave_format::writer::{
-    Bundle, Compression, Finished, WriteOptions, generator_file,
-};
+use escapement_tickwave_format::writer::{Bundle, Compression, WriteOptions, generator_file};
 
 /// What `repair_file` wrote.
 #[derive(Debug)]
@@ -29,6 +27,18 @@ pub struct Repaired {
     pub carried: Vec<String>,
     /// Each generator's file written beside the copy.
     pub generated: Vec<Generated>,
+}
+
+/// What `recut_file` wrote.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Recut {
+    /// The copy's header.
+    pub header: Header,
+    /// Each annotation line left out, as it would not resolve, and why.
+    pub left_out: Vec<String>,
+    /// By generator, what was carried that this version doesn't know.
+    pub carried: Vec<String>,
 }
 
 /// How the copy was made.
@@ -131,13 +141,13 @@ pub fn repair_file(
             let options = WriteOptions::default()
                 .with_level(level)
                 .with_compression(Compression::Offload);
-            let (finished, left_out, carried) = recut_into(file, output, options, progress)?;
+            let recut = recut_file(file, output, options, progress)?;
             let generated = generated_beside(output)?;
             return Ok(Repaired {
-                header: finished.header,
+                header: recut.header,
                 made: Made::Recut { why },
-                left_out,
-                carried,
+                left_out: recut.left_out,
+                carried: recut.carried,
                 generated,
             });
         }
@@ -252,14 +262,18 @@ fn copy_then(from: &mut fs::File, keep: u64, tail: &[u8], to: &mut fs::File) -> 
     Ok(())
 }
 
-/// `input` re-cut into `output`, and read back: what it finished at, and the annotation lines it
-/// left out and carried.
-fn recut_into(
+/// Writes the recording `input` again into `output` with blocks of the usual size, as `tickwave
+/// recut` does, cut off or finished, then reads the copy back and checks its content id. Each
+/// channel keeps the overview shift `input` declares. `progress` gets the bytes of `input` read
+/// so far, and stops the run with `Break`. `input` is only read, and nothing is left at `output`
+/// on an error. Its `Error::Shaped` says "isn't repaired": a caller re-cutting has words of its
+/// own.
+pub fn recut_file(
     input: &Path,
     output: &Path,
     options: WriteOptions,
     progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
-) -> Result<(Finished, Vec<String>, Vec<String>), Error> {
+) -> Result<Recut, Error> {
     let mut opened = fs::File::open(input).map_err(|e| about(e, "reading", input))?;
     let mut recutter = Recutter::new(options);
     recutter.bundle(Bundle::generated(stem_of(output)));
@@ -289,7 +303,11 @@ fn recut_into(
             Err(e) => return Err(Error::Recut(e)),
         };
         out.write_all(&finished.tail)?;
-        Ok((finished, left_out, carried))
+        Ok(Recut {
+            header: finished.header,
+            left_out,
+            carried,
+        })
     })?;
     let check = match read_footer(output) {
         Ok((_, check)) => check,
@@ -300,7 +318,7 @@ fn recut_into(
             );
         }
     };
-    if check.header.content_id != recut.0.header.content_id {
+    if check.header.content_id != recut.header.content_id {
         let _ = fs::remove_file(output);
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
