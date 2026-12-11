@@ -1972,8 +1972,17 @@ impl Graph<'_> {
     /// window at the now it is given every frame. A change of the channels drawn asks at once;
     /// anything else waits for a request under way, so a pan draws its answers as they come
     /// rather than cancelling each one, and cancels a snapshot's follow-up, which the next
-    /// snapshot runs again. `held` and `asking` are what `Viewer::held_asking` read together.
-    fn ask(&self, wanted: Request, window: &Range<i64>, held: Option<&Held>, asking: bool) {
+    /// snapshot runs again. A query that failed is asked again once `RETRY` seconds of input
+    /// time have passed since a frame first saw it failed, while nothing else asks; a repaint is
+    /// asked for then. `held` and `asking` are what `Viewer::held_asking` read together.
+    fn ask(
+        &self,
+        ui: &Ui,
+        wanted: Request,
+        window: &Range<i64>,
+        held: Option<&Held>,
+        asking: bool,
+    ) {
         #[cfg(feature = "live")]
         self.viewer.set_now(wanted.now);
         let sent = self.viewer.sent();
@@ -1993,7 +2002,16 @@ impl Graph<'_> {
             && held.is_some_and(|h| {
                 window.start < h.answer.around.start || window.end > h.answer.around.end
             });
-        if structural || (!asking && (changed || left)) {
+        let due = !(structural || asking || changed || left)
+            && match self.viewer.retry_in(ui.input(|i| i.time)) {
+                Some(wait) if wait > 0.0 => {
+                    ui.ctx().request_repaint_after_secs(wait as f32);
+                    false
+                }
+                Some(_) => true,
+                None => false,
+            };
+        if structural || (!asking && (changed || left || due)) {
             self.viewer.request(wanted);
         }
     }
@@ -2158,7 +2176,7 @@ impl Widget for Graph<'_> {
                 .max(1.0) as u32;
             let notes = layout.notes.map(|_| (&names[..], lane_width));
             let wanted = self.request(columns, &facts, notes);
-            self.ask(wanted, &view.window, held.as_ref(), asking);
+            self.ask(ui, wanted, &view.window, held.as_ref(), asking);
         }
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
         let declared = (self.decoded.paints.iter()).flat_map(|p| p.roles);

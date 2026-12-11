@@ -636,6 +636,53 @@ fn a_failed_query_is_asked_once() {
     assert_eq!(viewer(&h).failure(), None);
 }
 
+/// A failed query is asked again 3 s of input time after a frame first saw it failed, counted
+/// in frames of 1/60 s, not sooner; the failure stays while the retry is in flight, and goes when
+/// it lands an answer.
+#[test]
+fn a_failed_query_is_asked_again_after_three_seconds_keeping_its_failure_until_one_lands() {
+    let (mut h, gate) = showing(fixture().write(), at(2 * SECOND..4 * SECOND), false);
+    let _opens = Opens(Arc::clone(&gate));
+    wait(&mut h);
+    gate.fail(true);
+    h.state_mut().state.window = Window::At(3 * SECOND..5 * SECOND);
+    // Frames until one sees the query failed, which starts the clock.
+    let mut tries = 0;
+    loop {
+        let failed = viewer(&h).failure().is_some() && !viewer(&h).busy();
+        h.step();
+        if failed {
+            break;
+        }
+        tries += 1;
+        assert!(tries < 2000, "no failure");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let (runs, seen) = (viewer(&h).runs(), h.ctx.input(|i| i.time));
+    gate.fail(false);
+    gate.close();
+    let mut frames = 0;
+    while !viewer(&h).busy() {
+        h.step();
+        frames += 1;
+        assert!(frames <= 200, "no retry in {frames} frames");
+    }
+    let waited = h.ctx.input(|i| i.time) - seen;
+    assert!(
+        (3.0..3.0 + 1.5 / 60.0).contains(&waited),
+        "asked after {waited} s, {frames} frames"
+    );
+    assert_eq!(viewer(&h).runs(), runs, "nothing ran meanwhile");
+    assert_eq!(
+        viewer(&h).failure().as_deref(),
+        Some("unreadable"),
+        "kept while in flight"
+    );
+    gate.open();
+    answered(&mut h, 3 * SECOND..5 * SECOND);
+    assert_eq!(viewer(&h).failure(), None);
+}
+
 #[test]
 fn trace_rows_keep_separate_value_scales_and_share_time() {
     let (mut h, _) = showing(fixture().write(), at(5 * SECOND..10 * SECOND), true);

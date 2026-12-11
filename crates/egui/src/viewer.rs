@@ -26,6 +26,9 @@ use crate::state::Window;
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
 /// `around` decodes about 80 MB.
 const CACHE_BYTES: usize = 256 << 20;
+/// Seconds of egui's input time after a frame first draws a failed query before the graph asks
+/// it again, as the web's tracks wait `RETRY_MS`.
+const RETRY: f64 = 3.0;
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
 ///
@@ -222,6 +225,8 @@ struct Slot {
     /// recording's coarsest levels.
     sketch: Option<Held>,
     query_failure: Option<String>,
+    /// The input time of the first frame to see the query failed, since it was last sent.
+    failure_seen: Option<f64>,
     update_failure: Option<String>,
     #[cfg(feature = "live")]
     snapshot: Option<Snapshot>,
@@ -568,6 +573,7 @@ impl Viewer {
                 held: None,
                 sketch: None,
                 query_failure: None,
+                failure_seen: None,
                 update_failure: None,
                 #[cfg(feature = "live")]
                 snapshot: None,
@@ -767,6 +773,8 @@ impl Viewer {
         }
         let request = Arc::new(request);
         slot.sent = Some(Arc::clone(&request));
+        // The failure stays until an answer lands: only its clock starts again.
+        slot.failure_seen = None;
         slot.pending = Some(Job {
             generation: slot.issued,
             request,
@@ -777,6 +785,18 @@ impl Viewer {
         drop(slot);
         self.shared.wake.notify_all();
         generation
+    }
+
+    /// How long, in seconds of egui's input time `now`, until the failed query is due to be
+    /// asked again: `RETRY` after the first frame that saw it failed, which this notes. None
+    /// while no query has failed, or one is waiting or runs.
+    pub(crate) fn retry_in(&self, now: f64) -> Option<f64> {
+        let mut slot = self.shared.slot();
+        if slot.query_failure.is_none() || slot.pending.is_some() || slot.running.is_some() {
+            return None;
+        }
+        let seen = *slot.failure_seen.get_or_insert(now);
+        Some(seen + RETRY - now)
     }
 
     /// `annotate` calls that have asked for their recording, which then wait for it to be put in.
@@ -1348,6 +1368,7 @@ mod tests {
             held,
             sketch: None,
             query_failure: None,
+            failure_seen: None,
             update_failure: None,
             #[cfg(feature = "live")]
             snapshot: None,
