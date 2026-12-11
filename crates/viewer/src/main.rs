@@ -3,6 +3,7 @@
 mod annotation_bundle;
 mod annotation_edit;
 mod capture;
+mod explain;
 mod facts;
 #[cfg(feature = "figures")]
 mod figures;
@@ -35,6 +36,8 @@ use std::ops::Range;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
+/// The most an error in the empty window takes across.
+const EMPTY_WIDTH: f32 = 560.0;
 const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 
@@ -425,7 +428,10 @@ impl eframe::App for App {
         let result = match opening.result.poll() {
             Some(Ok(result)) => result,
             None => return,
-            Some(Err(Stopped)) => Err("The file reader stopped".into()),
+            Some(Err(Stopped)) => Err(format!(
+                "Could not open {}: The file reader stopped",
+                filename(&opening.path)
+            )),
         };
         match result {
             Ok(mut capture) => {
@@ -445,12 +451,7 @@ impl eframe::App for App {
                 }
                 self.capture = Some(capture);
             }
-            Err(error) => {
-                self.error = Some(format!(
-                    "Could not open {}: {error}",
-                    filename(&opening.path)
-                ))
-            }
+            Err(error) => self.error = Some(error),
         }
         self.opening = None;
     }
@@ -530,13 +531,14 @@ impl eframe::App for App {
                         .clone()
                         .or_else(|| self.capture.as_ref().and_then(Capture::failure))
                     {
-                        ui.add(
+                        let said = ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&error).color(ui.visuals().error_fg_color),
                             )
                             .truncate(),
-                        )
-                        .on_hover_text(error);
+                        );
+                        lines::live(ui, said.id);
+                        said.on_hover_text(error);
                     } else if let Some(status) =
                         self.capture.as_ref().and_then(Capture::status_line)
                     {
@@ -586,6 +588,18 @@ impl eframe::App for App {
                         if self.opening.is_none() {
                             ui.label(desktop::text(Role::Title, "Open a capture"));
                             ui.label("Drop a .tickwave file here or choose Open.");
+                            // In full, under what the window says, which keeps its place; the
+                            // toolbar's line is the one read out.
+                            if let Some(error) = &self.error {
+                                ui.add_space(12.0);
+                                let text =
+                                    egui::RichText::new(error).color(ui.visuals().error_fg_color);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(EMPTY_WIDTH, 0.0),
+                                    egui::Layout::top_down(egui::Align::Center),
+                                    |ui| ui.add(egui::Label::new(text).wrap()),
+                                );
+                            }
                         }
                     });
                 }
@@ -899,6 +913,71 @@ mod tests {
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
         assert!(app.leaving.is_none());
         assert_eq!(app.opening.as_ref().map(|o| o.path.clone()), Some(other));
+    }
+
+    /// An open that fails says why in the Open page's words: on the toolbar's line, read out as
+    /// it changes, and with nothing shown, in full in the empty window too, under what it says,
+    /// which keeps its place.
+    #[test]
+    fn a_failed_open_says_why_on_the_toolbar_and_in_the_empty_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.tickwave");
+        std::fs::write(&notes, "not a recording\n".repeat(4000)).unwrap();
+        let said = "notes.tickwave isn't a tickwave recording. The viewer reads .tickwave files, \
+                    and converts a capture into one first.";
+        let ctx = Context::default();
+        desktop::install(&ctx);
+        ctx.enable_accesskit();
+        let mut app = app(None);
+        let hint = "Drop a .tickwave file here or choose Open.";
+        let place = |app: &mut App| {
+            let nodes = quiet(app, &ctx);
+            (nodes.iter()).find(|(l, _)| l == hint).unwrap().1
+        };
+        let before = place(&mut app);
+        app.open(&ctx, notes, None, OpenAt::default());
+        let t = std::time::Instant::now();
+        while app.opening.is_some() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "the open");
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                eframe::App::logic(&mut app, ui.ctx(), &mut eframe::Frame::_new_kittest())
+            })
+            .drop_without_applying_deltas();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(app.error.as_deref(), Some(said));
+        let out = frame(&mut app, &ctx, vec![], false, None);
+        let update = out.platform_output.accesskit_update.as_ref().unwrap();
+        let shown: Vec<(String, bool)> = (update.nodes.iter())
+            .filter(|(_, n)| n.role() == egui::accesskit::Role::Label)
+            .filter_map(|(_, n)| {
+                let text = n.label().or(n.value())?;
+                (text == said).then(|| {
+                    (
+                        text.to_owned(),
+                        n.live() == Some(egui::accesskit::Live::Polite),
+                    )
+                })
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        assert_eq!(
+            shown.iter().filter(|(_, live)| *live).count(),
+            1,
+            "the toolbar's line, read out: {shown:?}"
+        );
+        assert_eq!(shown.len(), 2, "and in the window: {shown:?}");
+        let nodes = quiet(&mut app, &ctx);
+        let widest = (nodes.iter())
+            .filter(|(l, _)| l == said)
+            .map(|(_, r)| r.width())
+            .fold(f32::INFINITY, f32::min);
+        assert!(widest <= EMPTY_WIDTH, "the window's, wrapped: {widest}");
+        assert_eq!(
+            place(&mut app),
+            before,
+            "what the window says keeps its place"
+        );
     }
 
     /// View → Recording details stays as the reader set it when another recording opens: the

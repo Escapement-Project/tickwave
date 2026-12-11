@@ -20,6 +20,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
+use crate::explain::Failure;
 use crate::facts;
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
@@ -216,14 +217,18 @@ pub fn filename(path: &Path) -> String {
 }
 
 impl Capture {
+    /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
+    /// didn't open, in words to show as they are.
     pub fn open(
         ctx: &egui::Context,
         path: PathBuf,
         annotations: Option<PathBuf>,
     ) -> Result<Self, String> {
-        let metadata = path.metadata().map_err(|error| error.to_string())?;
+        let name = filename(&path);
+        let metadata =
+            (path.metadata()).map_err(|error| format!("Could not open {name}: {error}"))?;
         if !metadata.is_file() {
-            return Err("Choose a capture file".into());
+            return Err(format!("Could not open {name}: Choose a capture file"));
         }
         let required = annotations.is_some();
         let sidecar = annotations.unwrap_or_else(|| Sidecar::adjacent(&path));
@@ -264,7 +269,7 @@ impl Capture {
                 problems(sidecar, vec![error]),
             ),
         };
-        let viewer = viewer.map_err(|error| error.to_string())?;
+        let viewer = viewer.map_err(|error| Failure::of_open(&error, &name).words())?;
         let (state, channels, traces, lanes, order) = viewer.recording(|recording| {
             let channels = recording.channels().to_vec();
             let stored = recording.stored_view().ok().flatten();
@@ -309,9 +314,8 @@ impl Capture {
             }
             Err(error) => (Recipe::default(), Some(error.to_string())),
         });
-        let details = viewer.recording(|r| {
-            facts::rows(&facts::describe(r, &filename(&path), Some(metadata.len())))
-        });
+        let details =
+            viewer.recording(|r| facts::rows(&facts::describe(r, &name, Some(metadata.len()))));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
             let steps = (0..r.channels().len())
