@@ -42,11 +42,13 @@ address on the command line, reads a recording from a server as you move through
 sidecar from an address or a file. While you pan or zoom steadily along it, each request also
 fetches the parts just ahead. The recording shown stays until the next one opens. Where the plot's
 data doesn't load, the viewer asks for it again every three seconds. A recording that won't open
-says why, in the Open page's words where the viewer does what the page does, and a file cut off
-before its end offers Repair a copy…, which writes a repaired copy where you choose and opens it.
-View → Recording details lists the recording's details as the Open page does, and the window takes
-the recording's title. A sidecar with no file on disk to write to, as one read by its address or
-from a zip, asks where on its first save.
+says why, in the Open page's words. As the viewer converts nothing, it sends a capture to `tickwave
+convert` or the Open page. A file cut off before its end offers Repair a copy…, which writes a
+repaired copy where you choose and opens it. One read by its address or from a zip says to download
+or unzip it first, then finish it with `tickwave repair`. View → Recording details lists the
+recording's details as the Open page does, and the window takes the recording's title. A sidecar
+with no file on disk to write to, as one read by its address or from a zip, asks where on its first
+save.
 
 `tickwave-viewer` reads the sidecar beside the recording, or one you open. Where a sidecar has
 problems, it lists them a line each and opens the recording without it. The annotations on the
@@ -128,8 +130,9 @@ trace fitting it. The hint and a track grip's tooltip say the arrows in words wh
 lacks them. `Cursors::place_at` places a cursor at a tick, and `Graph::press` takes a key for the
 reader, as `tickwave-viewer`'s new View menu does with Fit the whole capture, Zoom in and Zoom out.
 
-The native renderer's graph asks a failed query again three seconds after it first draws the
-failure. `Viewer::failure` keeps the failure until an answer lands.
+The native renderer's graph asks a failed query again three seconds after it draws the failure,
+and every three seconds after that until an answer lands. `Viewer::failure` keeps the failure until
+then.
 
 A graph with decoded tracks stops drawing once its decoders have finished and nothing moves. Its
 tracks take clicks but not the focus: a click or a drag on them gives the plot the keys, and Tab
