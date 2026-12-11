@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+After a decoder settings change, `settled()` waits for the tracks to redraw.
+
 Views and insets stay sharp when you zoom the page or move it to another display.
 
 A renamed channel's trim handles use its shown name for screen readers.

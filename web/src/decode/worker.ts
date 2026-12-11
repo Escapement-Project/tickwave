@@ -191,6 +191,7 @@ interface Open extends Fetching {
   window: AbortController | null;
   /** The generation last answered, whose changes are pushed. */
   answered: number;
+  refresh: boolean;
   /** The generation whose window the session has taken, while it derives it unanswered. */
   asked: number;
   /** The analyses, by place, whose answer to that window has been pushed. */
@@ -415,6 +416,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     gen: -Infinity,
     window: null,
     answered: -Infinity,
+    refresh: false,
     asked: -Infinity,
     sent: new Set(),
     stepping: false,
@@ -458,7 +460,8 @@ function push(o: Open, changed: boolean, now: boolean): void {
       o.pushed.analyses = analyses;
     }
   }
-  if ((changed || moved) && o.answered === o.gen && !o.session.deriving()) {
+  if ((changed || moved || o.refresh) && o.answered === o.gen && !o.session.deriving()) {
+    o.refresh = false;
     post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answer()) as LaneAnswer[] });
   } else if (changed && o.asked === o.gen && o.answered !== o.gen) {
     // The lanes that have taken the window being derived, their own runs ready before those
@@ -616,6 +619,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       } catch (e) {
         throw stop.signal.aborted ? superseded(m.gen) : e;
       }
+      o.refresh = false;
       o.answered = m.gen;
       const answer = JSON.parse(o.session.answer()) as LaneAnswer[];
       const t2 = performance.now();
@@ -709,6 +713,8 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         // it out with the change, not a push later, so nothing moves after the view settles.
         o.pushedAt = performance.now();
         pushProgress(o);
+        // A change can leave both progress and the window contents identical.
+        o.refresh = true;
       } finally {
         // Made, or refused part way through a recipe: the steps push the window answered last
         // once it is derived again, and the analyses where the answer won't carry them. They

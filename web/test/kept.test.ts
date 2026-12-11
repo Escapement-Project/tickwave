@@ -175,6 +175,7 @@ test("a window the worker pushes again after a change is decoded as the analyses
   const { d, key } = await bound();
   const { gen } = await answered(d, at(0));
   await changed(d);
+  assert.equal(d.settled(at(0)), false);
   await push({ push: "window", key, gen, lanes: lanes(at(0)) });
   await answered(d, at(1));
   assert.deepEqual(windows(d), [at(0)]);

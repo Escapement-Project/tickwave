@@ -251,3 +251,36 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
   // are cut into several runs with gaps between them.
   expect(frames[provisional][5], JSON.stringify([frames[provisional], last])).toBeGreaterThan(2 * last[4]);
 });
+
+test("settled waits for the same window decoded with the new settings", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { hold: boolean; release?: () => void };
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", (e) => {
+          if (!w.hold || e.data.push !== "window") return;
+          e.stopImmediatePropagation();
+          w.release = () => {
+            w.hold = false;
+            this.dispatchEvent(new MessageEvent("message", { data: e.data }));
+          };
+        });
+      }
+    };
+  });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const text = withTurnaround(await recipe(view), 2);
+  await view.evaluate((v, text) => {
+    const w = window as unknown as { hold: boolean; done: boolean };
+    const el = v as unknown as { recipe: string; settled(): Promise<void> };
+    w.hold = true;
+    el.recipe = text;
+    void el.settled().then(() => (w.done = true));
+  }, text);
+  await page.waitForFunction(() => "release" in window);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => "done" in window)).toBe(false);
+  await page.evaluate(() => (window as unknown as { release(): void }).release());
+  await page.waitForFunction(() => "done" in window);
+});

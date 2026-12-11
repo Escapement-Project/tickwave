@@ -89,6 +89,8 @@ export class ViewDecode {
   /** Each change of the analyses, their bindings or their settings counts one: answers asked for
    * before the last change, and those the decode held then, stand for a decode that is gone. */
   #epoch = 0;
+  #changes = 0;
+  #awaitingRedraw = false;
   /** The count `#answers` were asked at. */
   #answersEpoch = 0;
   /** The window last answered, and the one asked for and not yet answered. */
@@ -267,6 +269,7 @@ export class ViewDecode {
       this.#hooks.changed();
       return;
     }
+    this.#awaitingRedraw = false;
     for (const w of [...this.#decoded]) {
       if (!w.at(asked, lanes)) continue;
       this.#decoded.delete(w);
@@ -340,7 +343,9 @@ export class ViewDecode {
   settled(window: { start: number; end: number }): boolean {
     if (!this.#decoding) return true;
     const a = this.#answered;
-    if (this.#asking || !a) return false;
+    if (this.#changes) return false;
+    if (!this.#analyses?.analyses.length) return true;
+    if (this.#awaitingRedraw || this.#asking || !a) return false;
     if (Math.floor(window.start) !== Math.floor(a.window.start) || Math.ceil(window.end) !== Math.ceil(a.window.end)) return false;
     return this.#answers.every((x) => x === null || !x.lane.deriving);
   }
@@ -388,34 +393,40 @@ export class ViewDecode {
    * otherwise; rejects with why not, the decode as it was. */
   async setRecipe(text: string): Promise<void> {
     if (!this.#decoding) return;
-    this.#askedAgain = null;
-    this.#setAnalyses(await this.#decoding.setRecipe(text));
-    this.#hooks.decoders?.();
+    await this.#changed(this.#decoding.setRecipe(text));
   }
 
   /** Alias `alias`'s chain on the recording's settings, or back on the reader's. */
   async useRecording(alias: string, on: boolean): Promise<void> {
     if (!this.#decoding) return;
-    this.#askedAgain = null;
-    this.#setAnalyses(await this.#decoding.useRecording(alias, on));
-    this.#hooks.decoders?.();
+    await this.#changed(this.#decoding.useRecording(alias, on));
   }
 
   /** Every analysis on the recording's settings, as the tables bound it, or back on the
    * reader's. */
   async useRecordingAll(on: boolean): Promise<void> {
     if (!this.#decoding) return;
-    this.#askedAgain = null;
-    this.#setAnalyses(await this.#decoding.useRecordingAll(on));
-    this.#hooks.decoders?.();
+    await this.#changed(this.#decoding.useRecordingAll(on));
   }
 
   /** A reader's change: made, or refused with why in the analyses' `refused`. */
   async change(change: Change): Promise<void> {
     if (!this.#decoding) return;
+    await this.#changed(this.#decoding.change(change));
+  }
+
+  async #changed(reply: Promise<Analyses>): Promise<void> {
     this.#askedAgain = null;
-    this.#setAnalyses(await this.#decoding.change(change));
-    this.#hooks.decoders?.();
+    this.#changes++;
+    try {
+      this.#setAnalyses(await reply);
+      // The settings arrive before the worker pushes the window it decoded with them.
+      this.#awaitingRedraw = true;
+      this.#hooks.decoders?.();
+    } finally {
+      this.#changes--;
+      this.#hooks.changed();
+    }
   }
 
   /** The analyses as now bound: where they are others than before, added, left out or bound
