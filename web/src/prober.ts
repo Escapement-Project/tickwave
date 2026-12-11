@@ -29,6 +29,7 @@ import {
   rebased,
   sampleAtOrBefore,
   spanned,
+  type AnalogChannel,
   type DigitalOverview,
   type RecordingInfo,
   type Source,
@@ -43,6 +44,8 @@ export const ZOOM_IN = "zoom in to measure";
 export const UNMEASURED = "unmeasured";
 /** The reading in a gap of a digital channel's lost edges. */
 export const EDGES_LOST = "edges lost";
+/** An overlaid row's reading of a trace that holds no value at the pointer. */
+export const NONE_READ = "–";
 
 /** Bucket `k`'s level where it holds one throughout, as far as its duty says: 0 or 1, or null for
  * one that holds an edge, changes level, or lies outside the channel's kept span. */
@@ -53,8 +56,15 @@ function quietLevel(o: DigitalOverview, k: number): 0 | 1 | null {
 
 export type Probed =
   /** An analog value or range, marked at the point read, a level while its pulse is measured, or a
-   * request to zoom in. */
-  | { readonly kind: "text"; readonly row: number; readonly lines: readonly string[]; readonly point?: PointMark }
+   * request to zoom in. On an overlaid row, a line each trace it shows, in their order, each
+   * trace's name and look in `traces`, and a mark on each trace read. */
+  | {
+      readonly kind: "text";
+      readonly row: number;
+      readonly lines: readonly string[];
+      readonly points?: readonly PointMark[];
+      readonly traces?: readonly { readonly name: string; readonly colour: string; readonly dash: readonly number[] | null }[];
+    }
   /** A whole pulse, marked on the trace; `on` says which of its figures sit on their spans, and
    * `lost` whether a gap of lost edges bounds it where it has no edge, before it and after it. */
   | {
@@ -109,7 +119,7 @@ export class Prober {
    * anywhere within both, and not across a gap of lost edges. */
   #measured: { source: Source; index: number; pulse: Pulse; known: Known } | null = null;
   /** What it last read from: a draw that changes none of it leaves the reading be. */
-  #from: { x: number; y: number; start: number; end: number; tile: unknown } | null = null;
+  #from: { x: number; y: number; start: number; end: number; tiles: unknown[] } | null = null;
 
   /**
    * `show` gets each reading, and null when there is none. While `held` says so, as in a drag, it
@@ -144,8 +154,14 @@ export class Prober {
     const f = this.#from;
     if (!p || !f) return;
     const row = this.#plot.hit(p.x, p.y);
-    const tile = row.area === "row" ? this.#plot.trackOf(row.row)?.tile : null;
-    if (f.x !== p.x || f.y !== p.y || f.start !== this.#plot.view.start || f.end !== this.#plot.view.end || f.tile !== tile) this.probe();
+    const tiles = row.area === "row" ? this.#tiles(row.row) : [];
+    if (f.x !== p.x || f.y !== p.y || f.start !== this.#plot.view.start || f.end !== this.#plot.view.end || f.tiles.length !== tiles.length || f.tiles.some((t, k) => t !== tiles[k])) this.probe();
+  }
+
+  /** The tiles row `row` reads from: its channel's, or each of an overlaid row's traces'. */
+  #tiles(row: number): unknown[] {
+    const r = this.#plot.layout?.rows[row];
+    return r ? (r.overlay ? r.overlay.traces.map((t) => t.track.tile) : [r.track.tile]) : [];
   }
 
   hide(): void {
@@ -169,8 +185,30 @@ export class Prober {
       this.#plot.pulseMark = m;
       this.#plot.invalidate();
     }
-    this.#plot.pointMark = (r?.kind === "text" && r.point) || null;
+    this.#plot.pointMarks = (r?.kind === "text" && r.points) || [];
     this.#show(r);
+  }
+
+  /**
+   * Analog channel `c`'s reading at `tick`, from `tile`, over the pointer's column `col`, ticks
+   * `t0` to `t1`: a value, or the range the column draws, and where it is marked: at the column, or
+   * on a sample's value on the sample itself, where the line through the samples runs. Null where
+   * the tile holds none.
+   */
+  #analog(c: AnalogChannel, tile: Tile, t0: number, t1: number, col: number, tick: number): { line: string; tick: number; lo: number; hi: number } | null {
+    const at = tile.kind === "samples" ? analogFromSamples(c, tile.data, t0, t1, tick) : tile.kind === "analog-overview" ? analogFromOverview(tile.data, t0, t1) : null;
+    const v = (x: number) => formatValue(x, c.resolution, c.unit, c.significant);
+    const middle = this.#plot.tickAt(col + 0.5);
+    if (at?.kind === "value") {
+      const i = tile.kind === "samples" ? sampleAtOrBefore(c, Math.floor(tick)) : null;
+      return { line: v(at.value), tick: i === null ? middle : channelSampleTick(c, i), lo: at.value, hi: at.value };
+    }
+    if (at?.kind !== "range") return null;
+    // Ends that read alike to the channel's digits read as one value: the digits can't tell them
+    // apart.
+    const [lo, hi] = [v(at.min), v(at.max)];
+    const mid = (at.min + at.max) / 2;
+    return lo === hi ? { line: lo, tick: middle, lo: mid, hi: mid } : { line: `${lo} to ${hi}`, tick: middle, lo: at.min, hi: at.max };
   }
 
   /** True while it waits on a measurement of the pulse at the pointer. */
@@ -185,14 +223,34 @@ export class Prober {
       return false;
     }
     const row = hit.row;
-    // An overlaid row reads its first trace.
     const track = l.rows[row].track;
     const tile = track.tile;
-    this.#from = { x: p.x, y: p.y, start: this.#plot.view.start, end: this.#plot.view.end, tile };
+    this.#from = { x: p.x, y: p.y, start: this.#plot.view.start, end: this.#plot.view.end, tiles: this.#tiles(row) };
     const col = Math.floor(p.x - l.plotLeft) + l.plotLeft;
     const t0 = this.#plot.tickAt(col);
     const t1 = this.#plot.tickAt(col + 1);
     const tick = Math.floor(this.#plot.tickAt(p.x));
+    const o = l.rows[row].overlay;
+    if (o) {
+      // Every trace the row shows, in its order: its value or range, or a dash where it holds none.
+      const read = o.traces.map((t, k) => {
+        const tl = t.track.tile;
+        const cc = spanned(t.track.channel, tl?.data.listed);
+        if (!tl || tick < tl.start || tick >= tl.end || cc.kind !== "analog") return { line: NONE_READ, point: null };
+        if (lostIn(t.track.channel, t.track.layers()).some((g) => g.from <= tick && tick < g.to)) return { line: UNMEASURED, point: null };
+        if (!inChannel(cc, tick)) return { line: NONE_READ, point: null };
+        const at = this.#analog(cc, tl, t0, t1, col, tick);
+        return at ? { line: at.line, point: { row, tick: at.tick, lo: at.lo, hi: at.hi, trace: k } } : { line: NONE_READ, point: null };
+      });
+      this.#set({
+        kind: "text",
+        row,
+        lines: read.map((r) => r.line),
+        points: read.flatMap((r) => (r.point ? [r.point] : [])),
+        traces: o.traces.map((t) => ({ name: this.#plot.shownName(t.track.channel), ...this.#plot.traceLook(o.overlay, t.place) })),
+      });
+      return false;
+    }
     // A channel whose list is in pages, as the tile's span sees it.
     const c = spanned(track.channel, tile?.data.listed);
     const text = (lines: string[]) => this.#set({ kind: "text", row, lines });
@@ -210,23 +268,8 @@ export class Prober {
       return false;
     }
     if (c.kind === "analog") {
-      const at = tile.kind === "samples" ? analogFromSamples(c, tile.data, t0, t1, tick) : tile.kind === "analog-overview" ? analogFromOverview(tile.data, t0, t1) : null;
-      const v = (x: number) => formatValue(x, c.resolution, c.unit, c.significant);
-      // Marked at the pointer's column, or on a sample's value on the sample itself, where the line
-      // through the samples runs.
-      const middle = this.#plot.tickAt(col + 0.5);
-      const marked = (line: string, lo: number, hi: number, on = middle) => this.#set({ kind: "text", row, lines: [line], point: { row, tick: on, lo, hi } });
-      if (at?.kind === "value") {
-        const i = tile.kind === "samples" ? sampleAtOrBefore(c, Math.floor(tick)) : null;
-        marked(v(at.value), at.value, at.value, i === null ? middle : channelSampleTick(c, i));
-      } else if (at?.kind === "range") {
-        // Ends that read alike to the channel's digits read as one value: the digits can't tell
-        // them apart.
-        const [lo, hi] = [v(at.min), v(at.max)];
-        const mid = (at.min + at.max) / 2;
-        if (lo === hi) marked(lo, mid, mid);
-        else marked(`${lo} to ${hi}`, at.min, at.max);
-      } else this.#set(null);
+      const at = this.#analog(c, tile, t0, t1, col, tick);
+      this.#set(at ? { kind: "text", row, lines: [at.line], points: [{ row, tick: at.tick, lo: at.lo, hi: at.hi }] } : null);
       return false;
     }
     let pulse: Pulse | null = null;

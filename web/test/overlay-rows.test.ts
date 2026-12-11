@@ -7,97 +7,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemorySource } from "../src/memory-source.ts";
-import { dashClip, Plot } from "../src/render/plot.ts";
+import { dashClip } from "../src/render/plot.ts";
 import { formatMarks } from "../src/readouts.ts";
 import type { Overlay } from "../src/render/overlay.ts";
-import type { Palette } from "../src/palette.ts";
-import { browser, context, frames, type Drawn } from "./plot-stub.ts";
-
-const TRACE = "#111111";
-const INK2 = "#222222";
-const VERGE = "#ff0000";
-
-const palette: Palette = {
-  ink: "#000000",
-  hair: "#000000",
-  rule: "#000000",
-  page: "#ffffff",
-  wash: "#333333",
-  attention: "#000000",
-  trace: TRACE,
-  ink2: INK2,
-  night: false,
-  fontText: "sans-serif",
-  fontFigures: "monospace",
-  lineWeight: 1.5,
-  roleTokens: () => ({ colour: null, weight: null, dash: null }),
-  seriesColour: (name: string) => (name === "verge" ? VERGE : null),
-  dashToken: () => null,
-};
-
-/** An analog channel in `unit` of samples every 10 ticks to tick 400, alternating between `a`
- * and `b`, the first at `first`. */
-const analog = (name: string, unit: string, a: number, b: number, first = 0) => ({
-  kind: "analog" as const,
-  name,
-  end: 400,
-  unit,
-  first,
-  period: { num: 10, den: 1 },
-  resolution: null,
-  values: Float64Array.from({ length: (400 - first) / 10 }, (_, i) => (i % 2 === 0 ? a : b)),
-});
-
-/** V5, V3 and V1 in volts, I in amps and T in degrees: Rails overlays the three rails on one
- * scale, and the other overlays I, whose series is verge, and T, dashed 2 1, each on its own. V5
- * lost the 3 samples before its first, at tick 30, and V3 the 2 before its first, at 20. */
-const source = () =>
-  new MemorySource(
-    {
-      title: "rails",
-      timebase: { num: 1e6, den: 1 },
-      length: 400,
-      channels: [analog("V5", "V", 4.9, 5.1, 30), analog("V3", "V", 3.2, 3.4, 20), analog("V1", "V", 1.7, 1.9), analog("I", "A", 0.01, 0.12), analog("T", "°C", 20, 30)],
-    },
-    { levels: [16, 256] },
-  );
-
-const trace = (channel: number, more: Partial<Overlay["traces"][number]> = {}) => ({ channel, series: null, colour: null, dash: null, ...more });
-const OVERLAYS: Overlay[] = [
-  { label: "Rails", scale: "shared", traces: [trace(0), trace(1), trace(2)] },
-  { label: null, scale: "own", traces: [trace(3, { series: "verge" }), trace(4, { dash: [2, 1] })] },
-];
-
-/** A plot showing `shown`, laid out 800 px wide and drawn once every row's base is in. */
-async function drawn(t: { after: (f: () => void) => void }, shown: number[], set?: (p: Plot) => void, overlays = OVERLAYS, s = source()): Promise<{ plot: Plot; d: Drawn }> {
-  const { frame } = browser(t);
-  const d: Drawn = { texts: [], strokes: [], rects: [], clips: [] };
-  const plot = new Plot({ getContext: () => context(d), style: {}, width: 0, height: 0 } as unknown as HTMLCanvasElement, {
-    axis: false,
-    lanes: 0,
-    rowHeight: 26,
-    analogHeight: 56,
-    noteRules: false,
-    labelPx: 11,
-  });
-  plot.palette = palette;
-  // The samples V5 and V3 lost before their first, as a recording's header says.
-  const read = await s.info();
-  const info = { ...read, channels: read.channels.map((c, i) => (c.kind === "analog" && i < 2 ? { ...c, lostBefore: 3 - i } : c)) };
-  plot.setRecording(s, info, shown);
-  plot.overlays = overlays;
-  set?.(plot);
-  plot.view = { start: 0, end: info.length };
-  plot.onRange = () => plot.resize(800, null);
-  plot.resize(800, null);
-  await frames(frame, 40);
-  d.texts.length = 0;
-  d.strokes.length = 0;
-  d.rects!.length = 0;
-  d.clips!.length = 0;
-  plot.drawNow();
-  return { plot, d };
-}
+import type { Drawn } from "./plot-stub.ts";
+import { analog, drawn, INK2, OVERLAYS, trace, TRACE, VERGE } from "./overlay-fixture.ts";
 
 test("an overlay takes one row, at the earliest of its channels the view shows, its traces in the overlay's order", async (t) => {
   const { plot } = await drawn(t, [4, 0, 1, 2, 3]);

@@ -1209,6 +1209,11 @@ export class TickwaveInset extends TickwaveElement {
       return;
     }
     const name: Item = [["what", track.channel.name]];
+    if (r.kind === "text" && r.traces) {
+      // An overlaid row's every trace, its name and its value.
+      this.#read(r.traces.map((t, k): Item => [["what", t.name], ["", " "], ["", r.lines[k]]]));
+      return;
+    }
     if (r.kind === "text") {
       // The ask to zoom in says how, in one item after the figures, where the line has room.
       const lines = r.lines.filter((t) => t !== ZOOM_IN);

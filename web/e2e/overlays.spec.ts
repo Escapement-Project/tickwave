@@ -152,3 +152,127 @@ test("an inset lays out the same rows, and showing only the second and third rai
   await ready(inset);
   expect(await count(inset, RED, { x0: 0.45, x1: 0.97, y0: 0, y1: 1 })).toBeGreaterThan(20);
 });
+
+/** The scale over the row whose name starts `name`, and its words, less the keys it takes. */
+const scaleOf = (view: Locator, name: string) => view.locator(`.scale[aria-label^="Scale of ${name},"]`);
+const says = async (scale: Locator) =>
+  ((await scale.getAttribute("aria-label")) ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\.( Up and down.*)?$/, "");
+
+test("the probe on an overlaid row reads every trace it shows, a line each with its swatch and name, and marks each in ink; a channel's row reads as ever", async ({ page }) => {
+  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&series=trace&style=${STYLE}`);
+  const view = page.locator("#v");
+  await ready(view);
+  const [rails] = await rows(view);
+  const canvas = (await view.locator("canvas").boundingBox())!;
+  await page.mouse.move(canvas.x + canvas.width * 0.6, canvas.y + (rails.top + rails.bottom) / 2);
+  const reading = view.locator(".reading");
+  await expect(reading).toBeVisible();
+  await expect(reading.locator(":scope > div")).toHaveCount(3);
+  await expect(reading.locator(":scope > div")).toHaveText([/^V5 \S/, /^V3 \S/, /^V1 \S/]);
+  await expect(reading.locator("svg.swatch")).toHaveCount(3);
+  await expect(view.locator(".point:visible")).toHaveCount(3);
+  // Pointer feedback is hue-free: every mark in ink, whichever trace it marks.
+  expect(await view.locator(".point:visible").evaluateAll((ps) => ps.map((p) => getComputedStyle(p).backgroundColor))).toEqual(["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)"]);
+  // EN, a channel's row: its level, and no mark of a value.
+  const en = (await rows(view))[2];
+  await page.mouse.move(canvas.x + canvas.width * 0.6, canvas.y + (en.top + en.bottom) / 2);
+  await expect(reading.locator("svg.swatch")).toHaveCount(0);
+  await expect(view.locator(".point:visible")).toHaveCount(0);
+});
+
+test("a shared scale moves its traces as one and an own scale each by the same share of its span; Home and a double click undo and fit each", async ({ page }) => {
+  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}`);
+  const view = page.locator("#v");
+  await ready(view);
+  const rails = scaleOf(view, "Rails");
+  const load = scaleOf(view, "I / P");
+  const [railsWhole, loadWhole] = [await says(rails), await says(load)];
+  expect(railsWhole).toBe("Scale of Rails, 1 V to 6 V");
+  expect(loadWhole).toMatch(/^Scale of I \/ P, I .+ to .+, P .+ to .+$/);
+  // Down an eighth of each span: Rails 1.625 V to 6.625 V, labelled at its half volts inside, to
+  // the tenth.
+  await rails.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => says(rails)).toBe("Scale of Rails, 2.0 V to 6.5 V");
+  // Each trace of the other moves, both of its labels.
+  await load.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => says(load)).not.toBe(loadWhole);
+  const [, i0, p0] = /^Scale of I \/ P, (I .+), (P .+)$/.exec(loadWhole)!;
+  const [, i1, p1] = /^Scale of I \/ P, (I .+), (P .+)$/.exec(await says(load))!;
+  expect([i1 === i0, p1 === p0]).toEqual([false, false]);
+  await page.keyboard.press("Home");
+  await expect.poll(() => says(load)).toBe(loadWhole);
+  // A double click fits each trace to what it draws: other words than the whole's.
+  await load.dblclick();
+  await expect.poll(() => says(load)).not.toBe(loadWhole);
+  await rails.focus();
+  await page.keyboard.press("Home");
+  await expect.poll(() => says(rails)).toBe(railsWhole);
+});
+
+test("a range and a height the reader sets on an overlaid row survive a view of other channels of the overlay; its handle goes no lower than its names column needs", async ({ page }) => {
+  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}`);
+  const view = page.locator("#v");
+  await ready(view);
+  const handle = view.locator('[part="row-handle"]').first();
+  // Three traces on one scale at 12 px labels: four key lines of 15 px, 60, and 12 more.
+  await expect(handle).toHaveAttribute("aria-valuemin", "72");
+  await expect(view.locator('[part="row-handle"]').nth(1)).toHaveAttribute("aria-valuemin", "64");
+  await handle.focus();
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(handle).toHaveAttribute("aria-valuenow", "88");
+  await scaleOf(view, "Rails").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => says(scaleOf(view, "Rails"))).toBe("Scale of Rails, 2.0 V to 6.5 V");
+  // V3 and V1 only: still Rails' row, at its height and its range.
+  await view.evaluate((v) => v.setAttribute("channels", "V3 V1 EN"));
+  await expect(view.locator('[part="row-handle"]')).toHaveCount(2);
+  await expect(handle).toHaveAttribute("aria-label", "Height of Rails");
+  await expect(handle).toHaveAttribute("aria-valuenow", "88");
+  await expect.poll(() => says(scaleOf(view, "Rails"))).toBe("Scale of Rails, 2.0 V to 6.5 V");
+  // Home takes it to its least: two traces need 15 px less.
+  await handle.focus();
+  await page.keyboard.press("Home");
+  await expect(handle).toHaveAttribute("aria-valuenow", "57");
+});
+
+test("values=\"fit\" fits each trace of an overlaid row to what it draws", async ({ page }) => {
+  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&values=fit`);
+  const view = page.locator("#v");
+  await ready(view);
+  // The rails fitted together, about 1.8 V to 5 V, not the whole range's 1 V to 6 V; the load's
+  // each to its own.
+  await expect.poll(() => says(scaleOf(view, "Rails"))).not.toBe("Scale of Rails, 1 V to 6 V");
+  await expect.poll(() => says(scaleOf(view, "Rails"))).toMatch(/^Scale of Rails, [12]\.\d+ V to [45]\.\d+ V$/);
+});
+
+test("a reading of one line is written only when its words change, though placement measures its one-line form at every move", async ({ page }) => {
+  // One short row, I's: the reading goes over the time axis on one line, and placement measures
+  // that form at every move.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __writes: number };
+    w.__writes = 0;
+    const replace = Element.prototype.replaceChildren;
+    Element.prototype.replaceChildren = function (this: Element, ...a: (Node | string)[]) {
+      if (this.classList.contains("reading")) w.__writes++;
+      return replace.apply(this, a);
+    };
+  });
+  await page.goto(`/e2e/pages/view.html?open&src=fixtures/overlaid.tickwave&channels=I&window=${encodeURIComponent("10000 20000")}`);
+  const view = page.locator("#v");
+  await ready(view);
+  const [row] = await rows(view);
+  const canvas = (await view.locator("canvas").boundingBox())!;
+  const x = Math.round(canvas.x + canvas.width * 0.5);
+  const y = canvas.y + (row.top + row.bottom) / 2;
+  await page.mouse.move(x, y);
+  await expect(view.locator(".reading")).toBeVisible();
+  // Moves of a third of a pixel keep to one column: the same words, so no write.
+  await page.evaluate(() => ((window as unknown as { __writes: number }).__writes = 0));
+  for (let i = 1; i <= 12; i++) await page.mouse.move(x + (i % 3) / 3, y);
+  await expect(view.locator(".reading")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __writes: number }).__writes)).toBe(0);
+});

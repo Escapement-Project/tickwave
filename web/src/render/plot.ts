@@ -6,8 +6,8 @@ import { covers, laneAnnotations, noteText, type Annotation, type Resolved } fro
 import { rgba, type Palette } from "../palette.ts";
 import { formatMarks, MINUS, NBSP, niceStep } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
-import { rangeMarks, type ValueRange } from "./scale.ts";
-import { ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
+import { clampRange, fitRange, rangeMarks, scaleLimits, type ScaleLimits, type ValueRange } from "./scale.ts";
+import { limits as overlayLimits, ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
 import {
   axisPeriod,
   channelExtent,
@@ -274,7 +274,7 @@ const LINE_SEGMENTS = 256;
 /** The device-pixel columns of each path of a digital row's line (`Lines`). */
 const LINE_COLUMNS = 256;
 /** An overlaid row's key: a swatch at least this long, in CSS pixels, then the channel's name. */
-const KEY_SWATCH = 18;
+export const KEY_SWATCH = 18;
 /** Between a key's or a mark's swatch and its text, and between an overlaid row's key and its
  * marks, in CSS pixels. */
 const KEY_GAP = 4;
@@ -360,6 +360,8 @@ export interface PointMark {
   readonly tick: number;
   readonly lo: number;
   readonly hi: number;
+  /** On an overlaid row, the trace read, by its place among the row's traces: over its range. */
+  readonly trace?: number;
 }
 
 /** A point mark's dot's radius, a bar's width and its least half height. Under placement.ts's GAP,
@@ -432,9 +434,10 @@ export class Plot {
   tallRow: number | null = null;
   hoverNote: string | null = null;
   pulseMark: PulseMark | null = null;
-  #pointMark: PointMark | null = null;
-  /** The point mark, an element beside the canvas, so a pointer's move redraws nothing. */
-  #pointEl: HTMLElement | null = null;
+  #pointMarks: readonly PointMark[] = [];
+  /** The point marks, elements beside the canvas, so a pointer's move redraws nothing: one a mark,
+   * and one kept hidden where there is none. */
+  #pointEls: HTMLElement[] = [];
   /** A decode's tracks, one an analysis, as it bound them: their rows are laid out under the
    * channel rows. */
   tracksShown: readonly TrackSpec[] = [];
@@ -483,6 +486,9 @@ export class Plot {
   #boxes: Box[] = [];
   /** Row heights the reader set, by channel index; the others take the config's. */
   heights = new Map<number, number>();
+  /** Overlaid rows' heights the reader set, by the overlay's index: whichever of its channels a
+   * view shows, the row keeps it. */
+  overlayHeights = new Map<number, number>();
   /** Value ranges the reader set for analog rows, by channel index; the others show the whole. An
    * overlaid row's traces each have theirs, the same under a shared scale. */
   ranges = new Map<number, ValueRange>();
@@ -703,9 +709,7 @@ export class Plot {
     if (shared) {
       const set = this.ranges.get(traces[0].index);
       if (set) return traces.map(() => ({ lo: set.lo, hi: set.hi, marks: rangeMarks(set) }));
-      const raw = overlayRanges("shared", traces.map((t) => (t.channel.kind === "analog" ? t.wholeRange() : null)))[0];
-      const resolutions = traces.flatMap((t) => (t.channel.kind === "analog" && t.channel.resolution ? [t.channel.resolution] : []));
-      const whole = raw && rounded(raw, resolutions.length > 0 ? Math.min(...resolutions) : null);
+      const whole = this.#sharedWhole(traces);
       return traces.map(() => (whole ? { lo: whole.lo, hi: whole.hi, marks: { top: whole.hi, bottom: whole.lo, place: whole.place } } : undefined));
     }
     return traces.map((t) => {
@@ -717,22 +721,109 @@ export class Plot {
     });
   }
 
+  /** A shared scale's whole range over `traces`: their least and greatest values, out to round
+   * steps by the finest resolution among them, as `wholeRange` gives a channel's. */
+  #sharedWhole(traces: readonly Track[]): { lo: number; hi: number; place: number } | null {
+    const raw = overlayRanges("shared", traces.map((t) => (t.channel.kind === "analog" ? t.wholeRange() : null)))[0];
+    return raw && rounded(raw, this.#finest(traces));
+  }
+
+  /** The finest resolution among `traces`' channels; null where none has one. */
+  #finest(traces: readonly Track[]): number | null {
+    const resolutions = traces.flatMap((t) => (t.channel.kind === "analog" && t.channel.resolution ? [t.channel.resolution] : []));
+    return resolutions.length > 0 ? Math.min(...resolutions) : null;
+  }
+
+  /**
+   * Analog row `row`'s traces as its scale moves them: each one's channel, the range it shows and
+   * its limits. A channel's row has one. An overlaid row has a trace for each channel it shows:
+   * under a shared scale every one has the row's range and the same limits (overlay.ts `limits`,
+   * over the row's whole range); each its own, its own. Null before the row has its ranges.
+   */
+  rowTraces(row: number): { readonly index: number; readonly range: ValueRange; readonly limits: ScaleLimits }[] | null {
+    const r = this.layout?.rows[row];
+    if (!r) return null;
+    const o = r.overlay;
+    if (!o) {
+      const c = r.track.channel;
+      const whole = this.wholeRange(r.track);
+      return r.range && whole && c.kind === "analog" ? [{ index: r.track.index, range: r.range, limits: scaleLimits(whole, c.resolution) }] : null;
+    }
+    const tracks = o.traces.map((t) => t.track);
+    const resolutions = tracks.map((t) => (t.channel.kind === "analog" ? t.channel.resolution : null));
+    const shared = o.overlay.scale === "shared";
+    const whole = shared ? this.#sharedWhole(tracks) : null;
+    const wholes = shared ? tracks.map(() => whole) : tracks.map((t) => this.wholeRange(t));
+    const limits = overlayLimits(shared ? "shared" : "own", wholes, resolutions);
+    const out = o.traces.map((t, k) => (t.range && limits[k] ? { index: t.track.index, range: { lo: t.range.lo, hi: t.range.hi }, limits: limits[k]! } : null));
+    return out.every((t) => t !== null) ? out : null;
+  }
+
+  /**
+   * Sets analog row `row`'s traces' ranges, `ranges` in `rowTraces`'s order, each within its
+   * limits; null shows each its whole range. Under a shared scale the first range is the row's:
+   * every channel of the overlay takes it, shown or not, so another subset of its channels keeps
+   * it. The caller lays the plot out again.
+   */
+  setRowRanges(row: number, ranges: readonly ValueRange[] | null): void {
+    const traces = this.rowTraces(row);
+    const o = this.layout?.rows[row]?.overlay;
+    if (!traces) return;
+    if (o?.overlay.scale === "shared") {
+      const to = ranges && clampRange(ranges[0], traces[0].limits);
+      for (const t of o.overlay.traces) {
+        if (to) this.ranges.set(t.channel, to);
+        else this.ranges.delete(t.channel);
+      }
+      return;
+    }
+    traces.forEach((t, k) => {
+      if (ranges) this.ranges.set(t.index, clampRange(ranges[k], t.limits));
+      else this.ranges.delete(t.index);
+    });
+  }
+
+  /**
+   * The ranges that fit what analog row `row`'s traces drew last, in `rowTraces`'s order: each
+   * channel's least to greatest value within its limits; under a shared scale, every trace's over
+   * all of them. A trace that drew nothing keeps its range. Null before the row has its ranges.
+   */
+  fitRanges(row: number): ValueRange[] | null {
+    const traces = this.rowTraces(row);
+    if (!traces) return null;
+    const shown = traces.map((t) => this.shownRange(t.index));
+    if (this.layout!.rows[row].overlay?.overlay.scale === "shared") {
+      const all = overlayRanges("shared", shown)[0];
+      const to = all && fitRange(all.lo, all.hi, traces[0].limits);
+      return traces.map((t) => to ?? t.range);
+    }
+    return traces.map((t, k) => (shown[k] && fitRange(shown[k]!.lo, shown[k]!.hi, t.limits)) || t.range);
+  }
+
+  /** Row `row`'s least height, where it has one beyond its kind's: an overlaid row's, which its
+   * names column needs. */
+  rowLeast(row: number): number | null {
+    const o = this.layout?.rows[row]?.overlay;
+    return o ? this.#overlayLeast(o, o.overlay.scale === "shared") : null;
+  }
+
   /** The least and greatest values row `index`'s channel drew last, or null if it drew none. */
   shownRange(index: number): ValueRange | null {
     return this.#shown.get(index) ?? null;
   }
 
-  /** Where value `v` sits in row `r`, in CSS pixels: its range spans the row less 6 px each end. */
-  valueY(r: Row, v: number): number {
-    const range = r.range!;
+  /** Where value `v` sits in row `r`, in CSS pixels: its range spans the row less 6 px each end. On
+   * an overlaid row, over trace `trace`'s range, by its place among the row's traces. */
+  valueY(r: Row, v: number, trace?: number): number {
+    const range = trace === undefined ? r.range! : r.overlay!.traces[trace].range!;
     const top = r.top + 6;
     const bottom = r.top + r.height - 6;
     return bottom - ((v - range.lo) / (range.hi - range.lo)) * (bottom - top);
   }
 
   /** The value at `y` in row `r`, the inverse of valueY. */
-  valueAt(r: Row, y: number): number {
-    const range = r.range!;
+  valueAt(r: Row, y: number, trace?: number): number {
+    const range = trace === undefined ? r.range! : r.overlay!.traces[trace].range!;
     const top = r.top + 6;
     const bottom = r.top + r.height - 6;
     return range.lo + ((bottom - y) / (bottom - top)) * (range.hi - range.lo);
@@ -749,7 +840,7 @@ export class Plot {
 
   /** How trace `place` of overlay `o` draws: its colour and its dash, in line widths, null for a
    * solid line (`traceColour`, `traceDash`). */
-  #traceLook(o: Overlay, place: number): { colour: string; dash: readonly number[] | null } {
+  traceLook(o: Overlay, place: number): { colour: string; dash: readonly number[] | null } {
     const p = this.palette;
     const t = o.traces[place];
     return {
@@ -781,7 +872,7 @@ export class Plot {
     const keyFont = this.#font(this.config.labelPx);
     const axisFont = this.#font(AXIS_PX);
     const overlay = this.overlays[o.index];
-    const swatch = (place: number) => swatchLength(this.#traceLook(overlay, place).dash, this.palette?.lineWeight ?? 1.5, KEY_SWATCH);
+    const swatch = (place: number) => swatchLength(this.traceLook(overlay, place).dash, this.palette?.lineWeight ?? 1.5, KEY_SWATCH);
     let left = this.measure(this.#overlayLabel(o), nameFont);
     for (const t of o.traces) left = Math.max(left, swatch(t.place) + KEY_GAP + this.measure(this.shownName(t.track.channel), keyFont));
     let right = 0;
@@ -809,7 +900,7 @@ export class Plot {
   /** An overlaid row's least height, so its names column's lines don't meet: the label and the key,
    * a line a trace, and its marks, a line each under a shared scale, two a trace under each its own,
    * stacked at its top and bottom. */
-  #overlayLeast(o: NonNullable<Planned["overlay"]>, shared: boolean): number {
+  #overlayLeast(o: { readonly traces: readonly unknown[] }, shared: boolean): number {
     const n = o.traces.length;
     const key = (n + 1) * (this.config.labelPx + 3);
     const marks = (shared ? 2 : 2 * n) * (AXIS_PX + 2);
@@ -817,7 +908,7 @@ export class Plot {
   }
 
   #height(plan: Planned): number {
-    const own = this.heights.get(plan.track.index);
+    const own = plan.overlay ? this.overlayHeights.get(plan.overlay.index) : this.heights.get(plan.track.index);
     if (!plan.overlay) return own ?? this.defaultHeight(plan.track);
     const shared = this.overlays[plan.overlay.index].scale === "shared";
     return Math.max(own ?? this.config.analogHeight, this.#overlayLeast(plan.overlay, shared));
@@ -1252,7 +1343,7 @@ export class Plot {
         : [];
 
     this.#drawPulseMark();
-    this.#placePointMark();
+    this.#placePointMarks();
     this.#drawLane(revealX);
     if (this.config.axis) this.#drawAxis();
     this.#drawMarks();
@@ -1375,7 +1466,7 @@ export class Plot {
     const ctx = this.#ctx;
     const overlay = o.overlay;
     const shared = overlay.scale === "shared";
-    const looks = o.traces.map((t) => this.#traceLook(overlay, t.place));
+    const looks = o.traces.map((t) => this.traceLook(overlay, t.place));
     const swatches = looks.map((look) => swatchLength(look.dash, p.lineWeight, KEY_SWATCH));
     const swatch = (k: number, x: number, y: number) => {
       ctx.save();
@@ -1975,12 +2066,16 @@ export class Plot {
       const grid: Grid = { x0: this.tickAt(from), per: this.perPx, count: Math.max(1, Math.ceil(hi) - from) };
       const [t0, t1] = [this.tickAt(lo), this.tickAt(hi)];
       const [yH, yL] = [r.top + 6, r.top + r.height - 6];
-      for (const { tile, start, end } of r.track.layers()) {
-        const c = spanned(r.track.channel, tile.data.listed);
-        for (const [a, b] of knownSpans(c, start, end)) {
-          if (b <= t0 || a >= t1) continue;
-          if (c.kind === "analog" && r.range) this.#analogSpans(spans, r, c, tile, a, b, grid, lo, hi);
-          else if (c.kind === "digital") this.#digitalSpans(spans, c, tile, a, b, grid, yH, yL);
+      // An overlaid row's every trace, each over its range.
+      const traces = r.overlay ? r.overlay.traces.map((t, k) => ({ track: t.track, trace: k as number | undefined, range: t.range })) : [{ track: r.track, trace: undefined, range: r.range }];
+      for (const { track, trace, range } of traces) {
+        for (const { tile, start, end } of track.layers()) {
+          const c = spanned(track.channel, tile.data.listed);
+          for (const [a, b] of knownSpans(c, start, end)) {
+            if (b <= t0 || a >= t1) continue;
+            if (c.kind === "analog" && range) this.#analogSpans(spans, r, trace, c, tile, a, b, grid, lo, hi);
+            else if (c.kind === "digital") this.#digitalSpans(spans, c, tile, a, b, grid, yH, yL);
+          }
         }
       }
     }
@@ -1994,11 +2089,11 @@ export class Plot {
     return spans;
   }
 
-  /** `traceSpans` of analog row `r` over lo..hi, from channel `c`'s `tile` over ticks a..b: a line
-   * through its samples, or each column's least to greatest value. */
-  #analogSpans(spans: [number, number][], r: Row, c: AnalogChannel, tile: Tile, a: number, b: number, grid: Grid, lo: number, hi: number): void {
+  /** `traceSpans` of analog row `r`, or its trace `trace`, over lo..hi, from channel `c`'s `tile`
+   * over ticks a..b: a line through its samples, or each column's least to greatest value. */
+  #analogSpans(spans: [number, number][], r: Row, trace: number | undefined, c: AnalogChannel, tile: Tile, a: number, b: number, grid: Grid, lo: number, hi: number): void {
     const meets = (a: number, b: number) => a <= hi && b >= lo;
-    const y = (v: number) => this.valueY(r, v);
+    const y = (v: number) => this.valueY(r, v, trace);
     if (tile.kind === "samples" && this.perPx / this.#dpr < axisPeriod(c)) {
       // A line through the samples: each segment's part over lo..hi.
       const s = tile.data;
@@ -2042,43 +2137,50 @@ export class Plot {
     }
   }
 
-  get pointMark(): PointMark | null {
-    return this.#pointMark;
+  get pointMarks(): readonly PointMark[] {
+    return this.#pointMarks;
   }
 
-  /** Marks the point read, or none, at once: it moves with the window at each draw. */
-  set pointMark(m: PointMark | null) {
-    this.#pointMark = m;
-    this.#placePointMark();
+  /** Marks the points read, or none, at once: they move with the window at each draw. */
+  set pointMarks(m: readonly PointMark[]) {
+    this.#pointMarks = m;
+    this.#placePointMarks();
   }
 
-  #placePointMark(): void {
-    const m = this.#pointMark;
+  #placePointMarks(): void {
+    const marks = this.#pointMarks;
+    // As many elements as marks, one at least, the others gone: a reading of a channel's row has
+    // one mark, of an overlaid row one a trace.
+    while (this.#pointEls.length > Math.max(1, marks.length)) this.#pointEls.pop()!.remove();
+    while (this.#pointEls.length < marks.length) {
+      const el = Object.assign(document.createElement("div"), { className: "point" });
+      el.setAttribute("aria-hidden", "true");
+      // A layer of its own, moved by its transform: a move repaints nothing under it.
+      el.style.cssText = "position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform";
+      (this.#pointEls.at(-1) ?? this.canvas).after(el);
+      this.#pointEls.push(el);
+    }
+    this.#pointEls.forEach((el, k) => (el.hidden = !this.#placePointMark(el, marks[k])));
+  }
+
+  /** Puts `el` on mark `m`: false where the mark is none, or off the plot. */
+  #placePointMark(el: HTMLElement, m: PointMark | undefined): boolean {
     const l = this.layout;
     const r = m && l?.rows[m.row];
     const x = r ? this.xAt(m.tick) : NaN;
-    if (!m || !l || !r?.range || !this.palette || !(x >= l.plotLeft && x <= l.plotRight)) {
-      if (this.#pointEl) this.#pointEl.hidden = true;
-      return;
-    }
-    if (!this.#pointEl) {
-      this.#pointEl = Object.assign(document.createElement("div"), { className: "point" });
-      this.#pointEl.setAttribute("aria-hidden", "true");
-      // A layer of its own, moved by its transform: a move repaints nothing under it.
-      this.#pointEl.style.cssText = "position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform";
-      this.canvas.after(this.#pointEl);
-    }
-    const [top, bottom] = [this.valueY(r, m.hi), this.valueY(r, m.lo)];
+    const range = m?.trace === undefined ? r?.range : r?.overlay?.traces[m.trace]?.range;
+    if (!m || !l || !r || !range || !this.palette || !(x >= l.plotLeft && x <= l.plotRight)) return false;
+    const [top, bottom] = [this.valueY(r, m.hi, m.trace), this.valueY(r, m.lo, m.trace)];
     const dot = m.lo === m.hi;
     const [w, h] = dot ? [2 * POINT, 2 * POINT] : [POINT, Math.max(2 * POINT, bottom - top)];
-    Object.assign(this.#pointEl.style, {
+    Object.assign(el.style, {
       transform: `translate(${this.canvas.offsetLeft + x - w / 2}px, ${this.canvas.offsetTop + (top + bottom) / 2 - h / 2}px)`,
       width: `${w}px`,
       height: `${h}px`,
       borderRadius: dot ? "50%" : "0",
       background: this.palette.ink,
     });
-    this.#pointEl.hidden = false;
+    return true;
   }
 
   /** Which of a mark's figures sit on their spans: the others are the caller's to show. */
