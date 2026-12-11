@@ -41,11 +41,11 @@ a zip, or several recordings, which it lists for you to open one at a time. Open
 address on the command line, reads a recording from a server as you move through it, with its
 sidecar from an address or a file. The recording shown stays until the next one opens. Where the
 plot's data doesn't load, the viewer asks for it again every three seconds. A recording that won't
-open says why in the Open page's words, and a file cut off before its end offers Repair a copy…,
-which writes a repaired copy where you choose and opens it. View → Recording details lists the
-recording's details as the Open page does, and the window takes the recording's title. A sidecar
-with no file on disk to write to, as one read by its address or from a zip, asks where on its first
-save.
+open says why, in the Open page's words where the viewer does what the page does, and a file cut off
+before its end offers Repair a copy…, which writes a repaired copy where you choose and opens it.
+View → Recording details lists the recording's details as the Open page does, and the window takes
+the recording's title. A sidecar with no file on disk to write to, as one read by its address or
+from a zip, asks where on its first save.
 
 `tickwave-viewer` reads the sidecar beside the recording, or one you open. Where a sidecar has
 problems, it lists them a line each and opens the recording without it. The annotations on the
@@ -173,10 +173,16 @@ holds that this one doesn't know, as it does for a bundled sidecar.
 The view crate's `Recording::title` and `Recording::meta` give the title and metadata a recording
 states, and `Recording::shaping` how each stored channel was moved and where it keeps its source's
 data. `readouts::format_source_interval` writes an interval in a source's own ticks, and
-`readouts::format_bytes` a size in bytes, as the web viewer writes them.
+`readouts::format_bytes` a size in bytes, as the web viewer writes them. `time::parse_span` reads a
+span `START..END` as both binaries' `--window` takes one, refusing a span with either end missing.
 
 The import crate's `repair` module writes a repaired copy of a recording cut off before its end, as
-`tickwave repair` does, with each annotation generator's file beside it.
+`tickwave repair` does, with each annotation generator's file beside it. Its `recut_file` writes a
+recording again with blocks of the usual size, as `tickwave recut` does, and its `Recut` says what
+that wrote.
+
+Where a zip can't be read, the reason given after "it isn't a zip archive tickwave can read:" reads
+differently, as does a sigrok `.sr` file's after "not a readable zip archive:".
 
 The decode crate's `Recipe::to_tables` writes a recipe's analyses back as `[[decode]]` tables.
 
