@@ -641,23 +641,25 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   await tdo.fill("100 ns");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await line.waitFor();
-  // The window on screen decodes ahead of the pass, and the selection goes with the frame: the
-  // panel says so once the window's tracks draw what it gives.
-  const gone = "The decoders' change leaves no such item here.";
-  await page.waitForFunction(([p, gone]) => (p as HTMLElement).innerText.includes(gone as string), [await panel.elementHandle(), gone] as const, { timeout: 60_000, polling: 100 });
-  if ((await selected()) !== null) fail(`the change leaves ${await selected()} selected`);
+  await settled(view);
+  const checkFrame = async () => {
+    if ((await selected()) !== "cjtag/frame/28412491163" || !(await panel.innerText()).includes("3 packets")) {
+      fail("the panel lost the selected frame");
+    }
+  };
+  await checkFrame();
   await page.waitForTimeout(300);
   const decoding = await line.innerText();
   if (!/^cJTAG: decoding from the start, \d+ %, as the decode record was made for other settings$/.test(decoding)) fail(`the line over the plot reads "${decoding}"`);
   await still(page, page.locator("#view"), f("pending"));
 
-  // Use the recording's settings: from the record again, and the selection stays gone.
+  // The same frame stays selected when the view returns to the record.
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
   await view.locator('[part~="toolbar-menu-button"]').click();
   await view.getByRole("menuitem", { name: "Use the recording's settings" }).click();
   await line.waitFor({ state: "hidden" });
   await settled(view);
-  if ((await selected()) !== null || !(await panel.innerText()).includes(gone)) fail(`the recording's settings select ${await selected()} again`);
+  await checkFrame();
   // The whole view in the window, its ⋯ menu open over it.
   const foot = await page.locator("#view").evaluate((e) => e.getBoundingClientRect().bottom + scrollY);
   await page.setViewportSize({ width: VIEWPORT.width, height: Math.max(VIEWPORT.height, Math.ceil(foot) + 16) });
