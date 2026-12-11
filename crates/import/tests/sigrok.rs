@@ -623,3 +623,87 @@ fn a_long_run_of_unnamed_bits_is_one_note() {
         ]
     );
 }
+
+/// `zip` with each central directory entry passed to `edit` with the zip, as the entry's offset.
+fn each_entry(mut zip: Vec<u8>, mut edit: impl FnMut(&mut Vec<u8>, usize)) -> Vec<u8> {
+    let u16_at = |z: &[u8], at: usize| u16::from_le_bytes([z[at], z[at + 1]]) as usize;
+    let u32_at = |z: &[u8], at: usize| u32::from_le_bytes(z[at..at + 4].try_into().unwrap());
+    let end = (0..zip.len() - 21)
+        .rev()
+        .find(|&i| zip[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
+        .unwrap();
+    let mut at = u32_at(&zip, end + 16) as usize;
+    for _ in 0..u16_at(&zip, end + 10) {
+        edit(&mut zip, at);
+        at += 46 + u16_at(&zip, at + 28) + u16_at(&zip, at + 30) + u16_at(&zip, at + 32);
+    }
+    zip
+}
+
+/// An archive another reader could read otherwise is refused, as the zip crate's header
+/// consistency check refused it: two members named alike, a member its local header names
+/// otherwise, two entries sharing a member's bytes, a member running into the directory, and a
+/// local header its directory leaves out.
+/// The same archive, untouched, reads.
+#[test]
+fn an_archive_readers_could_read_otherwise_is_refused() {
+    let zip = archive(&[
+        ("version", b"2"),
+        ("metadata", META.as_bytes()),
+        ("logic-1-1", &[1, 0, 1, 0]),
+        ("analog-1-4-1", &floats(&[1.0])),
+        ("abcdefgh", b"x"),
+        ("ijklmnop", b"y"),
+    ]);
+    assert!(sigrok::read_bytes(zip.clone(), "test.sr").is_ok());
+    let refused = |zip: Vec<u8>, says: &str| match sigrok::read_bytes(zip, "test.sr") {
+        Ok(_) => panic!("accepted; expected {says:?}"),
+        Err(e) => assert_eq!(e.to_string(), format!("not a readable zip archive: {says}")),
+    };
+    let name = |zip: &[u8], at: usize| zip[at + 46..at + 54].to_vec();
+    let same_name = each_entry(zip.clone(), |zip, at| {
+        if name(zip, at) == b"ijklmnop" {
+            zip[at + 46..at + 54].copy_from_slice(b"abcdefgh");
+        }
+    });
+    refused(same_name, "two members share a name");
+    let renamed = each_entry(zip.clone(), |zip, at| {
+        if name(zip, at) == b"ijklmnop" {
+            zip[at + 46..at + 54].copy_from_slice(b"qrstuvwx");
+        }
+    });
+    refused(renamed, "a member's local header names it otherwise");
+    let mut first = None;
+    let shared = each_entry(zip.clone(), |zip, at| {
+        if name(zip, at) == b"abcdefgh" {
+            first = Some(zip[at + 42..at + 46].to_vec());
+        } else if name(zip, at) == b"ijklmnop" {
+            zip[at + 42..at + 46].copy_from_slice(first.as_ref().unwrap());
+        }
+    });
+    refused(shared, "a member's local header names it otherwise");
+    let mut first = None;
+    let twin = each_entry(zip.clone(), |zip, at| {
+        if name(zip, at) == b"abcdefgh" {
+            first = Some(zip[at + 42..at + 46].to_vec());
+        } else if name(zip, at) == b"ijklmnop" {
+            zip[at + 42..at + 46].copy_from_slice(first.as_ref().unwrap());
+            zip[at + 46..at + 54].copy_from_slice(b"abcdefgh");
+        }
+    });
+    refused(twin, "two members share a name");
+    let into_directory = each_entry(zip.clone(), |zip, at| {
+        if name(zip, at) == b"ijklmnop" {
+            let size = u32::from_le_bytes(zip[at + 20..at + 24].try_into().unwrap()) + 40;
+            zip[at + 20..at + 24].copy_from_slice(&size.to_le_bytes());
+        }
+    });
+    refused(into_directory, "members overlap");
+    let mut unlisted = b"PK\x03\x04".to_vec();
+    unlisted.extend([0; 26]);
+    unlisted.extend(&zip);
+    refused(
+        unlisted,
+        "it holds a local file header its directory leaves out",
+    );
+}

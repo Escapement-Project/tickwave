@@ -13,16 +13,18 @@
 //! decompressed again by each channel's iterator.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, Cursor, Read};
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 
 use escapement_tickwave_format::model::{
     Analog, Channel, ChannelData, Digital, Ratio, Recording, Samples, Source, SourceFormat,
 };
-use flate2::read::DeflateDecoder;
 use ini::{Ini, ParseOption};
-use zip::{CompressionMethod, ZipArchive};
+use rc_zip::parse::{Archive, Method};
+
+use crate::input::Input;
+use crate::zipped::{self, Unzipping};
 
 /// A recording read from a source, and what the reader left out of it.
 pub struct Import {
@@ -42,7 +44,7 @@ pub enum Error {
     #[error("{0}")]
     Io(#[from] io::Error),
     #[error("not a readable zip archive: {0}")]
-    Zip(#[from] zip::result::ZipError),
+    Zip(#[from] rc_zip::error::Error),
     #[error("member `{member}`: {source}")]
     Member { member: String, source: io::Error },
     #[error("{0}")]
@@ -77,21 +79,22 @@ pub fn read(path: &Path) -> Result<Import, Error> {
 /// Reads a session file held in memory. `file_name` goes into the recording's source.
 pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import, Error> {
     let data: Arc<[u8]> = bytes.into();
-    let mut archive = ZipArchive::new(Cursor::new(Arc::clone(&data)))?;
-    // Refuses repeated names, overlapping members and local headers missing from the directory.
-    archive.validate_header_consistency()?;
+    let archive = zipped::directory(&data)?;
+    let entries: Vec<_> = archive.entries().cloned().collect();
+    consistent(&data, &archive, &entries)?;
 
     let mut members = HashMap::new();
-    for index in 0..archive.len() {
-        let name = archive
-            .name_for_index(index)
-            .ok_or_else(|| invalid(format!("zip entry {index} has no name")))??
-            .into_owned();
-        members.insert(name, index);
+    for (index, entry) in entries.iter().enumerate() {
+        members.insert(entry.name.clone(), index);
     }
+    let input: Arc<dyn Input> = Arc::new(Arc::clone(&data));
+    let archive = Members {
+        input: &input,
+        entries: &entries,
+    };
     let mut used = HashSet::new();
 
-    let version = small_member(&mut archive, &members, "version")?;
+    let version = small_member(&archive, &members, "version")?;
     used.insert("version".to_owned());
     let version = String::from_utf8_lossy(&version);
     if !matches!(version.trim(), "1" | "2") {
@@ -101,7 +104,7 @@ pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import
         )));
     }
 
-    let metadata = small_member(&mut archive, &members, "metadata")?;
+    let metadata = small_member(&archive, &members, "metadata")?;
     used.insert("metadata".to_owned());
     let metadata = String::from_utf8(metadata)
         .map_err(|_| invalid("metadata is not UTF-8, which libsigrok's GKeyFile requires"))?;
@@ -115,9 +118,8 @@ pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import
         Some(logic) => {
             let indices = stream_members(&members, &logic.capturefile)?;
             let mut scan = LogicScan::new(logic);
-            let stream = check_stream(&mut archive, &indices, logic.unitsize, |bytes| {
-                scan.feed(bytes)
-            })?;
+            let stream =
+                check_stream(&archive, &indices, logic.unitsize, |bytes| scan.feed(bytes))?;
             used.extend(stream.names.iter().cloned());
             Some((stream, scan))
         }
@@ -127,7 +129,7 @@ pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import
     for channel in &meta.analog {
         let base = format!("analog-1-{}", channel.index);
         let indices = stream_members(&members, &base)?;
-        let stream = check_stream(&mut archive, &indices, 4, |_| {})?;
+        let stream = check_stream(&archive, &indices, 4, |_| {})?;
         used.extend(stream.names.iter().cloned());
         analog.push(stream);
     }
@@ -140,7 +142,7 @@ pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import
         .collect();
     unread.sort();
     for name in unread {
-        let size = archive.by_index_raw(members[&name])?.size();
+        let size = entries[members[&name]].uncompressed_size;
         extra.insert(format!("member {name}"), format!("{size} bytes, not read"));
     }
 
@@ -309,16 +311,75 @@ fn ticks(samples: u64) -> Result<i64, Error> {
     i64::try_from(samples).map_err(|_| invalid(format!("{samples} samples is too many")))
 }
 
+/// The archive's members, unzipped through rc-zip from the session file held in `input`.
+struct Members<'a> {
+    input: &'a Arc<dyn Input>,
+    entries: &'a [rc_zip::Entry],
+}
+
+impl Members<'_> {
+    fn unzip(&self, index: usize) -> Unzipping {
+        Unzipping::new(Arc::clone(self.input), &self.entries[index])
+    }
+}
+
+/// Refuses an archive that another reader could read otherwise, as the zip crate's
+/// `validate_header_consistency` did: repeated names, a member without its local header or
+/// whose local header names it otherwise, members that overlap each other or the directory, and
+/// local headers the directory leaves out.
+fn consistent(data: &[u8], archive: &Archive, entries: &[rc_zip::Entry]) -> Result<(), Error> {
+    let header = |what: &str| invalid(format!("not a readable zip archive: {what}"));
+    let mut names = HashSet::new();
+    if !entries.iter().all(|e| names.insert(&e.name)) {
+        return Err(header("two members share a name"));
+    }
+    let mut ranges = Vec::with_capacity(entries.len());
+    let utf8 = archive.encoding() == rc_zip::encoding::Encoding::Utf8;
+    for entry in entries {
+        let start = zipped::data_start(&data, entry)?;
+        let at = entry.header_offset as usize;
+        let length = u16::from_le_bytes([data[at + 26], data[at + 27]]) as usize;
+        let local = data.get(at + 30..at + 30 + length);
+        // A name in another encoding is compared as the directory's bytes only where it is ASCII.
+        let comparable = utf8 || entry.name.is_ascii();
+        if comparable && local != Some(entry.name.as_bytes()) {
+            return Err(header("a member's local header names it otherwise"));
+        }
+        let end = (start.checked_add(entry.compressed_size))
+            .ok_or_else(|| header("a member's data runs past the end"))?;
+        ranges.push(entry.header_offset..end);
+    }
+    ranges.sort_unstable_by_key(|r| (r.start, r.end));
+    let directory = zipped::directory_start(data, archive);
+    if ranges.iter().any(|r| r.end > directory) || ranges.windows(2).any(|w| w[0].end > w[1].start)
+    {
+        return Err(header("members overlap"));
+    }
+    let mut from = 0;
+    for range in ranges.iter().chain([&(directory..directory)]) {
+        if range.start > from
+            && zipped::holds_local_header(&data[from as usize..range.start as usize])
+        {
+            return Err(header(
+                "it holds a local file header its directory leaves out",
+            ));
+        }
+        from = from.max(range.end);
+    }
+    Ok(())
+}
+
 fn small_member(
-    archive: &mut ZipArchive<Cursor<Arc<[u8]>>>,
+    archive: &Members,
     members: &HashMap<String, usize>,
     name: &str,
 ) -> Result<Vec<u8>, Error> {
     let index = *members
         .get(name)
         .ok_or_else(|| invalid(format!("no `{name}` member: not a sigrok session file")))?;
-    let file = archive.by_index(index)?;
-    let mut bytes = Vec::new();
+    let file = archive.unzip(index);
+    let stated = archive.entries[index].uncompressed_size.min(SMALL + 1);
+    let mut bytes = Vec::with_capacity(stated as usize);
     // Deflate can make a few bytes many: what it holds is read only as far as the bound.
     file.take(SMALL + 1)
         .read_to_end(&mut bytes)
@@ -372,12 +433,13 @@ fn stream_members(members: &HashMap<String, usize>, base: &str) -> Result<Vec<us
     Ok(indices)
 }
 
-/// Where a member's stored bytes sit in the archive.
-#[derive(Clone, Copy)]
-struct Member {
-    start: usize,
-    compressed: usize,
-    deflated: bool,
+/// Where a member's bytes sit in the archive.
+#[derive(Clone)]
+enum Member {
+    /// Stored, at `start..start + size` in the session file.
+    Stored { start: usize, size: usize },
+    /// Deflated: unzipped again through rc-zip.
+    Deflated(rc_zip::Entry),
 }
 
 struct Stream {
@@ -390,7 +452,7 @@ struct Stream {
 /// Reads every member of a stream once: each must be stored or deflated, decompress with a
 /// matching CRC, and hold whole units of `unit` bytes.
 fn check_stream(
-    archive: &mut ZipArchive<Cursor<Arc<[u8]>>>,
+    archive: &Members,
     indices: &[usize],
     unit: usize,
     mut visit: impl FnMut(&[u8]),
@@ -402,39 +464,54 @@ fn check_stream(
     };
     let mut buf = vec![0; 1 << 16];
     for &index in indices {
-        let mut file = archive.by_index(index)?;
-        let name = file.name()?.into_owned();
+        let entry = &archive.entries[index];
+        let name = entry.name.clone();
         let fail = |message: String| invalid(format!("member `{name}`: {message}"));
-        if file.encrypted() {
+        if entry.flags & 1 != 0 {
             return Err(fail("encrypted".to_owned()));
         }
-        let deflated = match file.compression() {
-            CompressionMethod::Stored => false,
-            CompressionMethod::Deflated => true,
-            other => return Err(fail(format!("compression {other} is not supported"))),
-        };
-        if file.size() % unit as u64 != 0 {
+        let expected = entry.uncompressed_size;
+        if !expected.is_multiple_of(unit as u64) {
             return Err(fail(format!(
-                "{} bytes is not a whole number of {unit}-byte samples",
-                file.size()
+                "{expected} bytes is not a whole number of {unit}-byte samples"
             )));
         }
-        let start = file
-            .data_start()
-            .ok_or_else(|| fail("data offset unknown".to_owned()))?;
-        let member = Member {
-            start: usize::try_from(start).map_err(|_| fail("offset too large".to_owned()))?,
-            compressed: usize::try_from(file.compressed_size())
-                .map_err(|_| fail("too large".to_owned()))?,
-            deflated,
+        let member = match entry.method {
+            Method::Store => {
+                let start = zipped::data_start(&**archive.input, entry)?;
+                Member::Stored {
+                    start: usize::try_from(start)
+                        .map_err(|_| fail("offset too large".to_owned()))?,
+                    size: usize::try_from(entry.compressed_size)
+                        .map_err(|_| fail("too large".to_owned()))?,
+                }
+            }
+            Method::Deflate => Member::Deflated(entry.clone()),
+            other => {
+                let method = zipped::method_name(other);
+                return Err(fail(format!("compression {method} is not supported")));
+            }
         };
-        let expected = file.size();
+        let mut file = archive.unzip(index);
         let mut read = 0u64;
         loop {
-            let n = file.read(&mut buf).map_err(|source| Error::Member {
-                member: name.clone(),
-                source,
-            })?;
+            let n = match file.read(&mut buf) {
+                Ok(n) => n,
+                // rc-zip checks the size the archive states; its words are these.
+                Err(e) => match wrong_size(&e) {
+                    Some((expected, got)) => {
+                        return Err(fail(format!(
+                            "decompressed to {got} bytes, but the archive says {expected}"
+                        )));
+                    }
+                    None => {
+                        return Err(Error::Member {
+                            member: name.clone(),
+                            source: e,
+                        });
+                    }
+                },
+            };
             if n == 0 {
                 break;
             }
@@ -451,6 +528,18 @@ fn check_stream(
         stream.members.push(member);
     }
     Ok(stream)
+}
+
+/// The sizes stated and read, where `e` is rc-zip's refusal of a member that doesn't unzip to
+/// the size its archive states.
+fn wrong_size(e: &io::Error) -> Option<(u64, u64)> {
+    match e.get_ref()?.downcast_ref::<rc_zip::error::Error>()? {
+        rc_zip::error::Error::Format(rc_zip::error::FormatError::WrongSize {
+            expected,
+            actual,
+        }) => Some((*expected, *actual)),
+        _ => None,
+    }
 }
 
 /// A sample's bits, in order, as the logic scan keeps them: a probe the metadata names, or a span
@@ -640,15 +729,16 @@ impl Read for StreamReader {
                 return Ok(0);
             };
             self.next += 1;
-            let raw = Raw {
-                data: Arc::clone(&self.data),
-                pos: member.start,
-                end: member.start + member.compressed,
-            };
-            self.current = Some(if member.deflated {
-                Box::new(DeflateDecoder::new(raw))
-            } else {
-                Box::new(raw)
+            self.current = Some(match member {
+                Member::Stored { start, size } => Box::new(Raw {
+                    data: Arc::clone(&self.data),
+                    pos: *start,
+                    end: start + size,
+                }),
+                Member::Deflated(entry) => {
+                    let input: Arc<dyn Input> = Arc::new(Arc::clone(&self.data));
+                    Box::new(Unzipping::new(input, entry))
+                }
             });
         }
     }

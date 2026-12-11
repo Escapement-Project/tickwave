@@ -8,16 +8,16 @@ publish.workspace = true
 
 [dependencies]
 escapement-tickwave-format = { version = "0.2.0", path = "../format" }
-flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 memmap2 = "0.9.12"
+rc-zip = { version = "5.4.1", default-features = false, features = ["deflate"] }
 rust-ini = "0.21.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 vcd = "0.7.0"
-zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 csv = "1.4.0"
 indicatif = "0.18.6"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
