@@ -132,7 +132,7 @@ pub fn repair_file(
                 .with_level(level)
                 .with_compression(Compression::Offload);
             let (finished, left_out, carried) = recut_into(file, output, options, progress)?;
-            let generated = write_generated(output)?;
+            let generated = generated_beside(output)?;
             return Ok(Repaired {
                 header: finished.header,
                 made: Made::Recut { why },
@@ -145,7 +145,7 @@ pub fn repair_file(
     write_atomically(output, |out| {
         copy_then(&mut opened, repaired.keep, &repaired.tail, out)
     })?;
-    let generated = write_generated(output)?;
+    let generated = generated_beside(output)?;
     Ok(Repaired {
         header: repaired.header,
         made: Made::Kept {
@@ -309,6 +309,14 @@ fn recut_into(
         .into());
     }
     Ok(recut)
+}
+
+/// The generator files beside the copy at `output`, as `write_generated` writes them; where that
+/// fails, the copy goes too, so nothing is left at `output`.
+fn generated_beside(output: &Path) -> Result<Vec<Generated>, Error> {
+    write_generated(output).inspect_err(|_| {
+        let _ = fs::remove_file(output);
+    })
 }
 
 /// A failure while the generator files are written: the copy's parts not reading, or a write.

@@ -148,6 +148,61 @@ fn a_damaged_file_is_refused_and_said_to_read_at_random() {
     assert_eq!(names(&dir), ["damaged.tickwave"]);
 }
 
+/// A copy whose generator file can't be written, a folder standing at its name, is removed: the
+/// run fails and leaves nothing at the output, whether the copy kept the file's bytes or was
+/// written again.
+#[test]
+fn a_copy_whose_generator_file_fails_is_removed() {
+    use escapement_tickwave_format::record::{self, Kind};
+    let energy = fixture("energy.tickwave");
+    let at = Footer::parse_file(&energy).unwrap().trailer.footer_offset as usize / 2;
+    let recut = energy[..at].to_vec();
+    // swd50-cut cut off before its footer, then a generator's line: kept, in rec.x.jsonl.
+    let swd = fixture("swd50-cut.tickwave");
+    let footer = Footer::parse_file(&swd).unwrap().trailer.footer_offset as usize;
+    let mut kept = swd[..footer].to_vec();
+    let line = record::Annotation {
+        source: "x".into(),
+        line: r#"{"id":"m","start":1}"#.into(),
+    };
+    record::write(&mut kept, Kind::Annotation, &[&line.to_payload()]);
+    for (case, cut, source, made) in [
+        ("recut", recut, "verge", "Recut"),
+        ("kept", kept, "x", "Kept"),
+    ] {
+        let dir = folder(&format!("generator-{case}"));
+        let input = dir.join("cut.tickwave");
+        std::fs::write(&input, &cut).unwrap();
+        let output = dir.join("rec.tickwave");
+        // How the copy is made, where nothing stands in the way.
+        let whole = repair_file(&input, &output, 3, &mut |_| ControlFlow::Continue(())).unwrap();
+        assert!(
+            format!("{:?}", whole.made).starts_with(made),
+            "{case}: {:?}",
+            whole.made
+        );
+        let generated = dir.join(format!("rec.{source}.jsonl"));
+        assert!(generated.is_file(), "{case}");
+        std::fs::remove_file(&output).unwrap();
+        std::fs::remove_file(&generated).unwrap();
+        std::fs::create_dir(&generated).unwrap();
+        let got = repair_file(&input, &output, 3, &mut |_| ControlFlow::Continue(()));
+        let Err(Error::Io(e)) = &got else {
+            panic!("{case}: {got:?}");
+        };
+        assert!(
+            e.to_string().contains(&format!("rec.{source}.jsonl")),
+            "{case}: {e}"
+        );
+        assert_eq!(
+            names(&dir),
+            ["cut.tickwave".to_owned(), format!("rec.{source}.jsonl")],
+            "{case}: no copy, no partial file"
+        );
+        assert_eq!(std::fs::read(&input).unwrap(), cut, "{case}");
+    }
+}
+
 /// A run `progress` stops leaves nothing at the output: no copy, no partial file.
 #[test]
 fn a_stopped_run_leaves_nothing() {
