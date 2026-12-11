@@ -736,6 +736,11 @@ export class TickwaveView extends TickwaveElement {
     return this.#loaded?.annotations.declared.view?.colour ?? null;
   }
 
+  protected override pixelRatioChanged(): void {
+    this.#layout(true);
+    if (this.#prober.pointer) this.#prober.probe();
+  }
+
   protected paletteChanged(): void {
     this.#plot.palette = this.palette;
     this.#renderKey();

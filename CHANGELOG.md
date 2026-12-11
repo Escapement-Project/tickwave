@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Views and insets stay sharp when you zoom the page or move it to another display.
+
 A renamed channel's trim handles use its shown name for screen readers.
 
 `tickwave convert saleae` and the Open page convert an export whose files record different rates in

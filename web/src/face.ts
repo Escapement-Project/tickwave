@@ -3,6 +3,7 @@
 
 const faceListeners = new Set<() => void>();
 const fontListeners = new Set<() => void>();
+const ratioListeners = new Set<() => void>();
 let installed = false;
 let queued = false;
 
@@ -33,9 +34,23 @@ function fire(): void {
   });
 }
 
+function watchRatio(): void {
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => {
+    watchRatio();
+    for (const f of ratioListeners) f();
+  }, { once: true });
+}
+
+export function onPixelRatioChange(f: () => void): () => void {
+  install();
+  ratioListeners.add(f);
+  return () => ratioListeners.delete(f);
+}
+
 function install(): void {
   if (installed) return;
   installed = true;
+  watchRatio();
   face = currentFace();
   new MutationObserver(fire).observe(document.documentElement, {
     attributes: true,

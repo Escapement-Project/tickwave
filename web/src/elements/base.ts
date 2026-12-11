@@ -1,6 +1,6 @@
 import { indexAnnotations, NO_DECODE, NONE_DECLARED, placedAmong, readable, type Annotation, type Decode, type Declared, type Resolved, type Sidecar } from "../annotations.ts";
 import { parseSeries } from "../attributes.ts";
-import { onFaceChange, onFontsLoaded } from "../face.ts";
+import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor } from "../registry.ts";
@@ -149,6 +149,7 @@ export abstract class TickwaveElement extends HTMLElement {
       this.#unsubscribe.push(
         onFaceChange(() => this.faceTurned()),
         onFontsLoaded(() => this.fontsChanged()),
+        onPixelRatioChange(() => this.pixelRatioChanged()),
       );
     }
     this.refreshPalette();
@@ -216,6 +217,10 @@ export abstract class TickwaveElement extends HTMLElement {
   /** The page's face has turned (face.ts): the colours are read again. */
   protected faceTurned(): void {
     this.refreshPalette();
+  }
+
+  protected pixelRatioChanged(): void {
+    this.paletteChanged();
   }
 
   protected fontsChanged(): void {

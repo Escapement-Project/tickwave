@@ -751,3 +751,44 @@ test("an inset's measure across a gap counts no period across it", async ({ page
   await page.goto("/e2e/pages/inset.html?src=fixtures/middle-gap.tickwave&annotations=fixtures/middle-gap.annotations.toml&annotation=across");
   await expect(page.locator("#i .measure")).toHaveText("A 10.000 µs mean of 2 periods", { timeout: 10_000 });
 });
+
+test("the view and inset follow pixel ratio changes at the same CSS size", async ({ page, browserName }) => {
+  if (browserName === "firefox") await page.addInitScript(() => {
+    const media = window.matchMedia.bind(window);
+    const queries = new Map<string, MediaQueryList>();
+    window.matchMedia = (q) => {
+      if (!queries.has(q)) queries.set(q, media(q));
+      return queries.get(q)!;
+    };
+  });
+  await page.goto(`${VIEW}?open&src=fixtures/identify-swd.tickwave`);
+  await page.evaluate(() => (document.body.style.width = "1100px"));
+  await drawn(page.locator("#v"));
+  await page.evaluate(() => {
+    const inset = document.createElement("tickwave-inset");
+    inset.id = "ratio";
+    inset.setAttribute("src", "../../fixtures/identify-swd.tickwave");
+    inset.setAttribute("annotations", "../../fixtures/identify-swd.annotations.toml");
+    inset.setAttribute("annotation", "dpidr-read");
+    document.body.prepend(inset);
+  });
+  const canvases = page.locator("tickwave-view canvas, #ratio canvas");
+  const sizes = () => canvases.evaluateAll((cs) => cs.map((c) => {
+    const { width, height } = c as HTMLCanvasElement;
+    return [width, height];
+  }));
+  await drawn(page.locator("#ratio"));
+  const initial = await sizes();
+  expect(initial).toHaveLength(2);
+  // CDP changes the ratio silently until a viewport change makes Chromium evaluate media queries.
+  const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
+  for (const ratio of [1.5, 1, 2]) {
+    if (cdp) await cdp.send("Emulation.setDeviceMetricsOverride", { width: ratio === 1 ? 1280 : 1279, height: 720, deviceScaleFactor: ratio, mobile: false });
+    else await page.evaluate((ratio) => {
+      const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+      Object.defineProperty(window, "devicePixelRatio", { value: ratio, configurable: true });
+      query.dispatchEvent(new Event("change"));
+    }, ratio);
+    await expect.poll(sizes).toEqual(initial.map((size) => size.map((n) => Math.round(n * ratio / 2))));
+  }
+});
