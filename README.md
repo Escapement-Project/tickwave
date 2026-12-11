@@ -29,7 +29,7 @@ reader's computer.
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, and a clock's sessions and bursts on any channel |
 | `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items and a reader's changes. `crates/egui` draws from it, and it builds for wasm32 |
-| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding and the native renderer's frames |
+| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, and reading zips and sigrok files |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
 | `bench` | the decode benchmark: the WASM decoder against JavaScript ones, on real recordings |
@@ -132,13 +132,14 @@ in your cache folder's `tickwave` folder, which goes once the viewer is done wit
 
 Open an address… takes a recording's address, and its sidecar's if it has one, as the Open page's
 form does. Each starts `http://` or `https://`. The viewer reads the recording as you move through
-it, as a page does: its end first, then only the parts the view needs, by HTTP Range requests. A
-server that ignores Range sends the whole file instead. The viewer keeps that in a file of its own,
-up to 1 GiB, and the toolbar shows how much has come. Stop, on the toolbar, gives up an open from an
-address. The sidecar comes whole, with each file it includes read from beside it at the same
-address. No sidecar is looked for beside a recording's address, so give its address too. One whose
-address can't be read doesn't stop the recording: it opens without the sidecar, and the box under
-the toolbar says why.
+it, as a page does: its end first, then the parts the view needs, by HTTP Range requests. While you
+pan or zoom steadily along it, each request also takes the parts just ahead, more of them the longer
+you keep going. A server that ignores Range sends the whole file instead. The viewer keeps that in a
+file of its own, up to 1 GiB, and the toolbar shows how much has come. Stop, on the toolbar, gives
+up an open from an address. The sidecar comes whole, with each file it includes read from beside it
+at the same address. No sidecar is looked for beside a recording's address, so give its address too.
+One whose address can't be read doesn't stop the recording: it opens without the sidecar, and the
+box under the toolbar says why.
 
 The recording shown stays while another opens, and stays if that one fails. Meanwhile the toolbar
 says what is opening, and "Still loading after 5 s." once that long has passed. Where the plot's
