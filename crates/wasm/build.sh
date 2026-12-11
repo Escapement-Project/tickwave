@@ -3,6 +3,7 @@
 # libzstd for wasm32 with clang, so clang must have the wasm32 target.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. crates/wasm/paths.sh
 cargo build -p escapement-tickwave-wasm --target wasm32-unknown-unknown --profile wasm
 wasm-bindgen --target web --out-dir crates/wasm/pkg target/wasm32-unknown-unknown/wasm/escapement_tickwave_wasm.wasm
 # zstd-sys's wasm shim gives libzstd its libc as #[no_mangle] functions, which the module would
