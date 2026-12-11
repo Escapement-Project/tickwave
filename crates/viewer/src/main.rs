@@ -13,6 +13,7 @@ mod measurements;
 mod navigation;
 mod settings;
 mod sidecar;
+mod source;
 mod stepper;
 mod steps;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use capture::{Capture, filename};
 use clap::Parser;
@@ -39,6 +41,7 @@ use explain::Failure;
 use files::{Set, Taken};
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
+use source::{At, Hand, Item, Source};
 use std::ops::Range;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
@@ -52,8 +55,6 @@ const PICKED: [&str; 4] = ["tickwave", "toml", "jsonl", "zip"];
 /// What a capture dropped or picked says: the Open page converts one, the viewer doesn't.
 const CONVERT_FIRST: &str = "The viewer opens .tickwave recordings. Convert the capture first, \
                              with tickwave convert or on the Open page.";
-/// What a zip says until the viewer opens one.
-const UNZIP_FIRST: &str = "Unzip it first, then open the .tickwave files inside.";
 const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 
@@ -75,6 +76,7 @@ struct Args {
 
 struct Opening {
     path: PathBuf,
+    source: Source,
     replace_annotations: bool,
     result: Pending<Result<Capture, Failure>>,
 }
@@ -90,6 +92,12 @@ struct Repairing {
     result: Pending<Result<(), String>>,
 }
 
+/// Zips being unzipped, `names` theirs, before their files are taken with the rest of a set.
+struct Unzipping {
+    names: String,
+    result: Pending<Result<Vec<Item>, String>>,
+}
+
 /// The zstd level for what a repair writes, as `tickwave repair` takes by default.
 const REPAIR_LEVEL: i32 = 19;
 
@@ -100,7 +108,7 @@ enum Dialog {
     /// A folder whose own files to open.
     Folder(Pending<Option<PathBuf>>),
     Annotations {
-        capture: PathBuf,
+        capture: Source,
         picked: Pending<Option<PathBuf>>,
     },
     Export {
@@ -171,6 +179,9 @@ struct App {
     /// The local file the last open found cut off, which Repair a copy… repairs.
     repairable: Option<PathBuf>,
     repairing: Option<Repairing>,
+    unzipping: Option<Unzipping>,
+    /// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`.
+    spools: PathBuf,
     /// What waits on the reader's answer to losing the annotations' unsaved changes.
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
@@ -184,6 +195,11 @@ impl App {
         desktop::install(ctx);
         desktop::follow_desktop_face(ctx);
         desktop::follow_desktop_motion(ctx);
+        // Spool files a run that stopped left behind, off the window's thread.
+        let spools = spools_folder();
+        let _ = std::thread::Builder::new()
+            .name("tickwave spools".into())
+            .spawn(move || source::clean_spools(&spools, source::SPOOL_AGE, SystemTime::now()));
         let path = settings_path();
         let (settings, error) = match path.as_deref().map(|p| (p, desktop::kept(p))) {
             Some((_, Ok(settings))) => (settings, None),
@@ -205,6 +221,8 @@ impl App {
             set: None,
             repairable: None,
             repairing: None,
+            unzipping: None,
+            spools: spools_folder(),
             leaving: None,
             closing: false,
             #[cfg(feature = "figures")]
@@ -234,13 +252,20 @@ impl App {
     }
 
     fn open(&mut self, ctx: &Context, path: PathBuf, annotations: Option<PathBuf>, target: OpenAt) {
-        let replace_annotations = self.capture.is_some() && annotations.is_some();
-        let worker_path = path.clone();
+        self.open_source(ctx, Source::File(path), annotations.map(Hand::Path), target);
+    }
+
+    /// Opens the recording `source` holds on a worker, with the sidecar `hand` or the one beside
+    /// it, at `target`.
+    fn open_source(&mut self, ctx: &Context, source: Source, hand: Option<Hand>, target: OpenAt) {
+        let replace_annotations = self.capture.is_some() && hand.is_some();
+        let path = source.path();
+        let worker_source = source.clone();
         let worker_ctx = ctx.clone();
         self.error = None;
         self.repairable = None;
         match Pending::spawn(ctx, "tickwave open", move || {
-            Capture::open(&worker_ctx, worker_path, annotations).map(|mut capture| {
+            Capture::open_source(&worker_ctx, worker_source, hand).map(|mut capture| {
                 capture.open_at(target);
                 capture
             })
@@ -248,6 +273,7 @@ impl App {
             Ok(result) => {
                 self.opening = Some(Opening {
                     path,
+                    source,
                     replace_annotations,
                     result,
                 });
@@ -321,26 +347,89 @@ impl App {
     /// recording with its sidecar, the pick list for several, a sidecar over the recording shown;
     /// or says why not. A new set puts the last one's list away.
     fn take(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
+        self.take_items(ctx, paths.into_iter().map(Item::path).collect());
+    }
+
+    /// `take` over a set's files, files from a zip among them.
+    fn take_items(&mut self, ctx: &Context, items: Vec<Item>) {
         self.set = None;
-        let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
-        let shown = self.capture.as_ref().map(|c| c.path.clone());
+        let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+        let shown = self.capture.as_ref().map(|c| c.source.clone());
         match files::taken(&names, shown.is_some()) {
             Taken::Open { recording, sidecar } => {
-                let hand = sidecar.first().map(|&h| paths[h].clone());
-                self.open(ctx, paths[recording].clone(), hand, OpenAt::default());
+                let Some(source) = items[recording].source() else {
+                    return;
+                };
+                let jsonl: Vec<&Item> = sidecar.iter().skip(1).map(|&j| &items[j]).collect();
+                let hand = (sidecar.first())
+                    .and_then(|&h| source::hand(&items[h], &jsonl, &source.path()));
+                self.open_source(ctx, source, hand, OpenAt::default());
             }
-            Taken::Pick { members, .. } => {
+            Taken::Pick { members, jsonl } => {
                 self.error = None;
-                self.set = Some(Set::of(&members, &paths));
+                self.set = Some(Set::of(&members, &jsonl, &items));
             }
             Taken::Annotate { hand } => {
                 if let Some(shown) = shown {
-                    self.open(ctx, shown, Some(paths[hand].clone()), OpenAt::default());
+                    let hand = source::hand(&items[hand], &[], &shown.path());
+                    self.open_source(ctx, shown, hand, OpenAt::default());
                 }
             }
             Taken::Convert => self.error = Some(CONVERT_FIRST.into()),
-            Taken::Unzip { .. } => self.error = Some(UNZIP_FIRST.into()),
+            Taken::Unzip { zips, rest } => {
+                let zips = (zips.iter())
+                    .filter_map(|&z| match &items[z].at {
+                        At::Path(path) => Some(path.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let rest = rest.iter().map(|&r| items[r].clone()).collect();
+                self.unzip(ctx, zips, rest);
+            }
             Taken::Refuse(say) => self.error = Some(say.into()),
+        }
+    }
+
+    /// Unzips `zips` on a worker, their deflated files into spool files; their files are then
+    /// taken with `rest`, as the Open page's unzip worker hands them on.
+    fn unzip(&mut self, ctx: &Context, zips: Vec<PathBuf>, rest: Vec<Item>) {
+        let names = zips
+            .iter()
+            .map(|z| filename(z))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let spools = self.spools.clone();
+        let started = Pending::spawn(ctx, "tickwave unzip", move || {
+            let mut items = rest;
+            for zip in &zips {
+                items.extend(source::unzip(zip, &spools)?);
+            }
+            Ok(items)
+        });
+        match started {
+            Ok(result) => {
+                self.error = None;
+                self.unzipping = Some(Unzipping { names, result });
+            }
+            Err(why) => self.error = Some(format!("Could not start unzipping {names}: {why}")),
+        }
+    }
+
+    /// Takes the zips' files once they are unzipped; where unzipping failed, says why.
+    fn poll_unzip(&mut self, ctx: &Context) {
+        let Some(done) = self.unzipping.as_ref().and_then(|u| u.result.poll()) else {
+            return;
+        };
+        let Some(unzipping) = self.unzipping.take() else {
+            return;
+        };
+        match done {
+            Ok(Ok(items)) => self.take_items(ctx, items),
+            Ok(Err(words)) => self.error = Some(words),
+            Err(Stopped) => {
+                let names = unzipping.names;
+                self.error = Some(format!("Unzipping {names} stopped without an answer."));
+            }
         }
     }
 
@@ -400,13 +489,11 @@ impl App {
             return;
         };
         set.chosen = Some(place);
-        match member.source {
-            files::Source::File(path) => self.open(ctx, path, member.hand, OpenAt::default()),
-        }
+        self.open_source(ctx, member.source, member.hand, OpenAt::default());
     }
 
     fn pick_annotations(&mut self, ctx: &Context, frame: &eframe::Frame) {
-        let Some(capture) = self.capture.as_ref().map(|capture| capture.path.clone()) else {
+        let Some(capture) = self.capture.as_ref().map(|capture| capture.source.clone()) else {
             return;
         };
         let dialog = AsyncFileDialog::new()
@@ -464,7 +551,7 @@ impl App {
         match dialog {
             Dialog::Open(_) | Dialog::Folder(_) => {}
             Dialog::Annotations { capture, .. } => {
-                self.open(ctx, capture, Some(path), OpenAt::default())
+                self.open_source(ctx, capture, Some(Hand::Path(path)), OpenAt::default())
             }
             Dialog::Export { export, .. } => self.export(ctx, path, export),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
@@ -639,6 +726,14 @@ impl App {
     }
 }
 
+/// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`, or the
+/// temporary folder's where there is no cache folder.
+fn spools_folder() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("tickwave")
+}
+
 /// The files a dropped or picked folder holds itself, by name: not those in folders inside it,
 /// as the Open page takes a folder.
 fn own_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
@@ -737,6 +832,7 @@ impl eframe::App for App {
         self.poll_export();
         self.poll_dialog(ctx);
         self.poll_repair(ctx);
+        self.poll_unzip(ctx);
         let Some(opening) = &self.opening else { return };
         let result = match opening.result.poll() {
             Some(Ok(result)) => result,
@@ -768,7 +864,7 @@ impl eframe::App for App {
             }
             Err(failure) => {
                 if matches!(failure, Failure::Unfinished { .. }) {
-                    self.repairable = Some(opening.path.clone());
+                    self.repairable = opening.source.file().map(Path::to_path_buf);
                 }
                 self.error = Some(failure.words());
             }
@@ -791,7 +887,8 @@ impl eframe::App for App {
         let idle = self.opening.is_none()
             && self.dialog.is_none()
             && self.leaving.is_none()
-            && self.repairing.is_none();
+            && self.repairing.is_none()
+            && self.unzipping.is_none();
         let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
         let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
         let ctx = ui.ctx().clone();
@@ -874,8 +971,10 @@ impl eframe::App for App {
                             let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
                             let name = filename(&repairing.from);
                             line(ui, format!("Repairing {name}: {share} %"));
+                        } else if let Some(unzipping) = &self.unzipping {
+                            line(ui, format!("Unzipping {}…", unzipping.names));
                         } else if let Some(opening) = &self.opening {
-                            line(ui, format!("Opening {}", filename(&opening.path)));
+                            line(ui, format!("Opening {}", opening.source.name()));
                         } else if let Some(error) = self
                             .error
                             .clone()
@@ -1079,6 +1178,8 @@ mod tests {
             set: None,
             repairable: None,
             repairing: None,
+            unzipping: None,
+            spools: std::env::temp_dir().join("tickwave-viewer-tests"),
             leaving: None,
             closing: false,
             #[cfg(feature = "figures")]
@@ -1420,6 +1521,185 @@ mod tests {
         }
     }
 
+    fn zip(name: &str) -> PathBuf {
+        PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/fixtures/zip"
+        ))
+        .join(name)
+    }
+
+    /// A zip opens as its files would, whichever tool wrote it: its recording with the sidecar
+    /// beside it in the zip, said to stand beside the zip. The toolbar says it is unzipping
+    /// meanwhile.
+    #[test]
+    fn a_zip_opens_as_its_files_would_whichever_tool_wrote_it() {
+        let ctx = desktop_context();
+        for name in ["stored.zip", "deflated.zip", "streamed.zip", "macos.zip"] {
+            let mut app = app(None);
+            dropping(&mut app, &ctx, &[zip(name)]);
+            assert!(app.unzipping.is_some(), "{name}");
+            let nodes = quiet(&mut app, &ctx);
+            let said = format!("Unzipping {name}…");
+            assert!(nodes.iter().any(|(l, _)| *l == said), "{name}: {nodes:?}");
+            run_until(&mut app, &ctx, SIZE, name, |app| {
+                app.unzipping.is_none() && app.opening.is_none()
+            });
+            assert_eq!(app.error, None, "{name}");
+            let capture = app.capture.as_ref().expect(name);
+            assert_eq!(capture.path, zip("identify-swd.tickwave"), "{name}");
+            assert_eq!(
+                capture.sidecar_path(),
+                Some(zip("identify-swd.annotations.toml").as_path()),
+                "{name}: the zip's"
+            );
+            assert_eq!(capture.annotation_failure(), None, "{name}");
+            assert_eq!(app.repairable, None, "{name}");
+        }
+    }
+
+    /// A zip of several recordings, or one dropped with a recording beside it, makes the pick
+    /// list, each recording with its own sidecar from the zip.
+    #[test]
+    fn a_zip_of_several_recordings_makes_the_list() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let ctx = desktop_context();
+        for (drop, names) in [
+            (
+                vec![zip("set.zip")],
+                ["identify-jtag.tickwave", "identify-swd.tickwave"],
+            ),
+            (
+                vec![zip("deflated.zip"), fixtures.join("energy.tickwave")],
+                ["energy.tickwave", "identify-swd.tickwave"],
+            ),
+        ] {
+            let mut app = app(None);
+            dropping(&mut app, &ctx, &drop);
+            run_until(&mut app, &ctx, SIZE, "the unzip", |app| {
+                app.unzipping.is_none()
+            });
+            let set = app
+                .set
+                .as_ref()
+                .unwrap_or_else(|| panic!("{drop:?}: {:?}", app.error));
+            let listed: Vec<String> = set.members.iter().map(|m| m.source.name()).collect();
+            assert_eq!(listed, names, "{drop:?}");
+            let hands: Vec<bool> = set.members.iter().map(|m| m.hand.is_some()).collect();
+            assert_eq!(hands, [false, true], "{drop:?}");
+            press(&mut app, &ctx, "identify-swd.tickwave");
+            run_until(&mut app, &ctx, SIZE, "the open", |app| {
+                app.opening.is_none() && app.capture.is_some()
+            });
+            let sidecar = app.capture.as_ref().and_then(|c| c.sidecar_path());
+            assert_eq!(
+                sidecar,
+                Some(
+                    drop[0]
+                        .with_file_name("identify-swd.annotations.toml")
+                        .as_path()
+                ),
+                "{drop:?}"
+            );
+        }
+    }
+
+    /// A sidecar from a zip reads the files it includes from the zip too, not from beside where
+    /// its recording stands, whether the recording opens alone or from the list.
+    #[test]
+    fn a_zips_sidecar_reads_its_includes_from_the_zip() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        // The recordings in a folder of their own, without the sidecar's files.
+        let dir = copies(&[
+            ("identify-swd.tickwave", "identify-swd.tickwave"),
+            ("identify-jtag.tickwave", "identify-jtag.tickwave"),
+        ]);
+        let d = dir.path();
+        let read = |name: &str| Item {
+            name: name.into(),
+            at: At::Text(std::fs::read_to_string(fixtures.join(name)).unwrap()),
+        };
+        let sidecar = [
+            read("identify-swd.annotations.toml"),
+            read("identify-swd.swd.jsonl"),
+        ];
+        let ctx = desktop_context();
+        for recordings in [
+            vec!["identify-swd.tickwave"],
+            vec!["identify-swd.tickwave", "identify-jtag.tickwave"],
+        ] {
+            let mut items: Vec<Item> = recordings.iter().map(|r| Item::path(d.join(r))).collect();
+            items.extend(sidecar.iter().cloned());
+            let mut app = app(None);
+            app.take_items(&ctx, items);
+            if app.set.is_some() {
+                press(&mut app, &ctx, "identify-swd.tickwave");
+            }
+            run_until(&mut app, &ctx, SIZE, "the open", |app| {
+                app.opening.is_none() && app.capture.is_some()
+            });
+            let capture = app.capture.as_ref().unwrap();
+            assert_eq!(capture.annotation_failure(), None, "{recordings:?}");
+            assert_eq!(
+                capture.sidecar_path(),
+                Some(d.join("identify-swd.annotations.toml").as_path()),
+                "{recordings:?}"
+            );
+        }
+    }
+
+    /// A recording cut off inside a zip says so, and offers no Repair a copy…: there is no file
+    /// of its own to repair.
+    #[test]
+    fn a_cut_off_recording_in_a_zip_offers_no_repair() {
+        let mut bytes = std::fs::read(zip("stored.zip")).unwrap();
+        let central = (0..bytes.len() - 4)
+            .find(|&i| bytes[i..i + 4] == *b"PK\x01\x02")
+            .unwrap();
+        // The stored recording's sizes, both of them, cut to its first 3000 bytes.
+        for field in [20, 24] {
+            bytes[central + field..central + field + 4].copy_from_slice(&3000u32.to_le_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let cut = dir.path().join("cut.zip");
+        std::fs::write(&cut, bytes).unwrap();
+        let ctx = desktop_context();
+        let mut app = app(None);
+        dropping(&mut app, &ctx, &[cut]);
+        let nodes = run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.unzipping.is_none() && app.opening.is_none()
+        });
+        let says = Failure::Unfinished {
+            name: "identify-swd.tickwave".into(),
+        }
+        .words();
+        assert_eq!(app.error.as_deref(), Some(says.as_str()));
+        assert_eq!(app.repairable, None);
+        assert!(
+            !nodes.iter().any(|(l, _)| l == "Repair a copy…"),
+            "{nodes:?}"
+        );
+    }
+
+    /// A zip the viewer can't take says why on the toolbar, in the Open page's words.
+    #[test]
+    fn a_zip_it_cannot_take_says_why() {
+        let ctx = desktop_context();
+        let mut app = app(None);
+        dropping(&mut app, &ctx, &[zip("duplicate.zip")]);
+        let nodes = run_until(&mut app, &ctx, SIZE, "the unzip", |app| {
+            app.unzipping.is_none()
+        });
+        let says = "duplicate.zip couldn't be unzipped: a/identify-swd.tickwave and \
+                    b/identify-swd.tickwave share a name, so either could be the one meant.";
+        assert_eq!(app.error.as_deref(), Some(says));
+        assert!(nodes.iter().any(|(l, _)| l == says), "{nodes:?}");
+        assert!(app.capture.is_none() && app.set.is_none());
+    }
+
     /// A sidecar dropped alone is read over the recording shown, as Open annotations… reads one;
     /// with nothing shown it says, in the Open page's words, that it has nothing to draw. A capture
     /// says to convert it first.
@@ -1473,7 +1753,8 @@ mod tests {
             fixtures.join("energy.tickwave"),
             fixtures.join("phased.tickwave"),
         ];
-        app.set = Some(Set::of(&[(0, None), (1, None)], &paths));
+        let items: Vec<Item> = paths.into_iter().map(Item::path).collect();
+        app.set = Some(Set::of(&[(0, None), (1, None)], &[], &items));
         press(&mut app, &ctx, "phased.tickwave");
         assert!(matches!(app.leaving, Some(Leave::Open(Next::Member(1)))));
         assert!(app.opening.is_none());

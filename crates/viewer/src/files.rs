@@ -1,9 +1,10 @@
 //! What a set of chosen or dropped files opens as, told apart by their names, as the Open page
-//! takes them (site/files.ts), both held to testdata/view/files.json; and what a recording is
-//! opened from.
+//! takes them (site/files.ts), both held to testdata/view/files.json; and the list of a set's
+//! recordings to choose from.
 
 use std::cmp::Ordering;
-use std::path::PathBuf;
+
+use crate::source::{self, Hand, Item, Source};
 
 pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
                                 recording, or convert a capture: a Saleae export's folder, or a \
@@ -180,44 +181,32 @@ pub fn order(a: &str, b: &str) -> Ordering {
         .then_with(|| unequal(ra.iter().zip(&rb).map(|(x, y)| case(x, y))))
 }
 
-/// What a recording is opened from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Source {
-    File(PathBuf),
-}
-
-impl Source {
-    /// Its name as the viewer says it: a file's name.
-    pub fn name(&self) -> String {
-        match self {
-            Source::File(path) => crate::capture::filename(path),
-        }
-    }
-}
-
 /// A recording of a set, to open with its sidecar's hand-written file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Member {
     pub source: Source,
-    pub hand: Option<PathBuf>,
+    pub hand: Option<Hand>,
 }
 
 /// The recordings of a set to choose from, in the list's order: what the pick list shows, and
 /// which one it opened last.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Set {
     pub members: Vec<Member>,
     pub chosen: Option<usize>,
 }
 
 impl Set {
-    /// The set's list from `taken`'s members, `paths` the set's files by place.
-    pub fn of(members: &[(usize, Option<usize>)], paths: &[PathBuf]) -> Self {
+    /// The set's list from `taken`'s members and the included files beside them, `items` the
+    /// set's files by place.
+    pub fn of(members: &[(usize, Option<usize>)], jsonl: &[usize], items: &[Item]) -> Self {
+        let jsonl: Vec<&Item> = jsonl.iter().map(|&j| &items[j]).collect();
         Self {
             members: (members.iter())
-                .map(|&(r, hand)| Member {
-                    source: Source::File(paths[r].clone()),
-                    hand: hand.map(|h| paths[h].clone()),
+                .filter_map(|&(r, h)| {
+                    let source = items[r].source()?;
+                    let hand = h.and_then(|h| source::hand(&items[h], &jsonl, &source.path()));
+                    Some(Member { source, hand })
                 })
                 .collect(),
             chosen: None,

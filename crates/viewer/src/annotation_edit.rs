@@ -29,6 +29,7 @@ use crate::capture::filename;
 use crate::lines::live;
 use crate::navigation::Destination;
 use crate::sidecar::Sidecar;
+use crate::source::Source;
 
 /// The editor's width: the form's fields never change it, so the plot beside it doesn't move.
 pub const EDITOR_WIDTH: f32 = 400.0;
@@ -96,7 +97,7 @@ pub struct Show {
 }
 
 pub struct Document {
-    capture: PathBuf,
+    capture: Source,
     viewer: Arc<Viewer>,
     /// The capture's header, read once: what a change's check and the list resolve the sidecar
     /// against.
@@ -185,7 +186,7 @@ impl Editing {
     /// the one the recording bundles, else a new one beside the capture.
     pub fn open(
         ctx: &egui::Context,
-        capture: PathBuf,
+        capture: Source,
         viewer: Arc<Viewer>,
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
@@ -289,15 +290,16 @@ impl Editing {
 
 impl Document {
     fn open(
-        capture: PathBuf,
+        capture: impl Into<Source>,
         viewer: Arc<Viewer>,
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
     ) -> Result<Self, String> {
-        let mut file = std::fs::File::open(&capture).map_err(message)?;
+        let capture = capture.into();
+        let bytes = capture.bytes().map_err(message)?;
         let header = Arc::new(
-            crate::annotation_bundle::footer(&mut file)
+            crate::annotation_bundle::footer(&*bytes)
                 .map_err(message)?
                 .header,
         );
@@ -306,7 +308,7 @@ impl Document {
         let baseline = match sidecar {
             Some(sidecar) => sidecar,
             None => Arc::new(viewer.recording(|r| {
-                let path = Sidecar::adjacent(&capture);
+                let path = Sidecar::adjacent(&capture.path());
                 if let Some(bundled) = r.bundled_sidecar(MAX_BUNDLE).map_err(message)? {
                     return Sidecar::from_bundle(path, bundled.files);
                 }
@@ -314,7 +316,7 @@ impl Document {
                 let hand = edit::edit(
                     "",
                     &Op::Start {
-                        recording: filename(&capture),
+                        recording: capture.name(),
                         recording_id: r
                             .content_id()
                             .ok_or("Finish the capture before editing annotations.")?
@@ -749,7 +751,7 @@ impl Document {
                 (
                     "Capture with sidecar…",
                     Output::Bundle,
-                    self.capture.clone(),
+                    self.capture.path(),
                     "tickwave",
                 ),
             ] {
@@ -1035,8 +1037,8 @@ impl Document {
             check(&hand, &baseline.included(), &header, false)?;
             match output {
                 Output::Save => {
-                    let mut source = std::fs::File::open(&capture).map_err(message)?;
-                    let id = crate::annotation_bundle::footer(&mut source)
+                    let source = capture.bytes().map_err(message)?;
+                    let id = crate::annotation_bundle::footer(&*source)
                         .map_err(message)?
                         .header
                         .content_id;
@@ -2199,7 +2201,7 @@ values = {{ evidence = "17" }}
         let folder = dir.path().join("bundled");
         fs::create_dir(&folder).unwrap();
         let capture = folder.join("capture.tickwave");
-        crate::annotation_bundle::write(&plain, &capture, id, files).unwrap();
+        crate::annotation_bundle::write(&plain.clone().into(), &capture, id, files).unwrap();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
         let mut document =
             Document::open(capture.clone(), Arc::clone(&viewer), None, Vec::new(), None).unwrap();
@@ -2219,6 +2221,60 @@ values = {{ evidence = "17" }}
         add(&mut document, "second");
         let saved = fs::read_to_string(Sidecar::adjacent(&capture)).unwrap();
         assert!(saved.contains("\"second\""), "{saved}");
+    }
+
+    /// A recording from a zip, deflated there, is edited through its bytes: Capture with
+    /// sidecar… copies it, and Save checks it before replacing the sidecar beside the zip.
+    #[test]
+    fn a_zipped_recording_bundles_and_saves_through_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("shared.zip");
+        fs::write(
+            &zip,
+            include_bytes!("../../../web/fixtures/zip/deflated.zip"),
+        )
+        .unwrap();
+        let items = crate::source::unzip(&zip, &dir.path().join("spools")).unwrap();
+        let source = items[0].source().unwrap();
+        let crate::source::At::Text(text) = &items[1].at else {
+            panic!("the zip's sidecar, read")
+        };
+        let path = dir.path().join("identify-swd.annotations.toml");
+        fs::write(&path, text).unwrap();
+        let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
+        let ctx = egui::Context::default();
+        let opener = {
+            let source = source.clone();
+            move || source.bytes()
+        };
+        let viewer = Viewer::open_bytes(&ctx, opener, Default::default(), None).unwrap();
+        let viewer = Arc::new(viewer);
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        assert!(!source.path().exists(), "{:?}", source.path());
+        let mut document =
+            Document::open(source, Arc::clone(&viewer), sidecar, Vec::new(), None).unwrap();
+        let fields = Fields {
+            id: Some("added".into()),
+            start: Some(Time::Ticks(377_100_000)),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 1, fields });
+        finish(&mut document);
+        let dest = dir.path().join("share.tickwave");
+        document.write(&ctx, dest.clone(), Output::Bundle);
+        assert!(finish(&mut document).is_none());
+        Viewer::open(&ctx, &dest).unwrap().recording(|r| {
+            assert_eq!(r.content_id(), Some(id));
+            let files = r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files;
+            assert_eq!(files["annotations.toml"], document.hand);
+        });
+        document.write(&ctx, path.clone(), Output::Save);
+        let Some(Landed::Saved(_)) = finish(&mut document) else {
+            panic!("saved");
+        };
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("id = \"from-a-zip\""), "{saved}");
+        assert!(saved.contains("id = \"added\""), "{saved}");
     }
 
     /// A sidecar opened with problems is refused at a change and at Save, its problems a line

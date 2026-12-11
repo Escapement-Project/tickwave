@@ -9,6 +9,7 @@ use escapement_tickwave_egui::view::format::{
     record::MAX_BUNDLE,
 };
 
+#[derive(Clone, Debug)]
 pub struct Sidecar {
     pub path: PathBuf,
     pub hand: String,

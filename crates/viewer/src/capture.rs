@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -16,7 +15,7 @@ use escapement_tickwave_egui::view::readouts::{
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Graph, Notes, Palette, Place, Shown, Step, Strip,
-    TraceState, UNDER, ViewState, Viewer, Window, Y,
+    TraceState, UNDER, ViewState, Viewer, ViewerOptions, Window, Y,
 };
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
@@ -26,6 +25,7 @@ use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::sidecar::Sidecar;
+use crate::source::{Hand, Source};
 use crate::stepper::{self, Go, Stepper};
 
 const STRIP_HEIGHT: f32 = 64.0;
@@ -39,7 +39,11 @@ const VIEW: [(&str, egui::Key, &str); 3] = [
 ];
 
 pub struct Capture {
+    /// Where the recording stands among the files: its file's path, or its name in its zip's
+    /// folder. Its sidecar goes beside it.
     pub path: PathBuf,
+    /// What its bytes are read from.
+    pub source: Source,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -219,21 +223,61 @@ pub fn filename(path: &Path) -> String {
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
     /// didn't open.
+    #[cfg(test)]
     pub fn open(
         ctx: &egui::Context,
         path: PathBuf,
         annotations: Option<PathBuf>,
     ) -> Result<Self, Failure> {
-        let name = filename(&path);
+        Self::open_source(ctx, Source::File(path), annotations.map(Hand::Path))
+    }
+
+    /// The recording `source` holds, with the sidecar `hand` or, without one, the one on disk
+    /// beside where it stands; or why it didn't open.
+    pub fn open_source(
+        ctx: &egui::Context,
+        source: Source,
+        hand: Option<Hand>,
+    ) -> Result<Self, Failure> {
+        let name = source.name();
+        let path = source.path();
         let other = |why: &dyn std::fmt::Display| Failure::Other {
             message: format!("Could not open {name}: {why}"),
         };
-        let metadata = path.metadata().map_err(|error| other(&error))?;
-        if !metadata.is_file() {
-            return Err(other(&"Choose a capture file"));
-        }
-        let required = annotations.is_some();
-        let sidecar = annotations.unwrap_or_else(|| Sidecar::adjacent(&path));
+        let size = match source.file() {
+            Some(file) => {
+                let metadata = file.metadata().map_err(|error| other(&error))?;
+                if !metadata.is_file() {
+                    return Err(other(&"Choose a capture file"));
+                }
+                metadata.len()
+            }
+            None => (source.bytes())
+                .and_then(|bytes| bytes.size())
+                .map_err(|error| other(&error))?,
+        };
+        let opener = {
+            let source = source.clone();
+            move || source.bytes()
+        };
+        let open = |sidecar: Option<&Sidecar>| {
+            let sidecar = sidecar.map(|s| (s.hand.as_str(), s.included()));
+            let sidecar = sidecar
+                .as_ref()
+                .map(|(hand, included)| (*hand, included.as_slice()));
+            Viewer::open_bytes(ctx, opener.clone(), ViewerOptions::default(), sidecar)
+        };
+        let (problem_path, loaded) = match hand {
+            Some(Hand::Read(sidecar)) => (
+                sidecar.path.clone(),
+                Ok(Some(Arc::unwrap_or_clone(sidecar))),
+            ),
+            Some(Hand::Path(hand)) => (hand.clone(), Sidecar::load(hand, true)),
+            None => {
+                let beside = Sidecar::adjacent(&path);
+                (beside.clone(), Sidecar::load(beside, false))
+            }
+        };
         let problems = |path: PathBuf, lines| {
             Some(SidecarProblems {
                 path,
@@ -242,12 +286,12 @@ impl Capture {
                 shown: true,
             })
         };
-        let (viewer, sidecar, sidecar_problems) = match Sidecar::load(sidecar.clone(), required) {
+        let (viewer, sidecar, sidecar_problems) = match loaded {
             Ok(Some(sidecar)) => {
-                match Viewer::open_annotated(ctx, &path, &sidecar.hand, &sidecar.included()) {
+                match open(Some(&sidecar)) {
                     Ok(viewer) => (Ok(viewer), Some(Arc::new(sidecar)), None),
                     Err(Error::Annotations(problem)) => {
-                        let viewer = Viewer::open(ctx, &path);
+                        let viewer = open(None);
                         // `open_annotated` joins the problems on one line; `check_sidecar` gives
                         // one a line.
                         let check = (viewer.as_ref().ok()).map(|v| {
@@ -264,12 +308,8 @@ impl Capture {
                     Err(error) => (Err(error), None, None),
                 }
             }
-            Ok(None) => (Viewer::open(ctx, &path), None, None),
-            Err(error) => (
-                Viewer::open(ctx, &path),
-                None,
-                problems(sidecar, vec![error]),
-            ),
+            Ok(None) => (open(None), None, None),
+            Err(error) => (open(None), None, problems(problem_path, vec![error])),
         };
         let viewer = viewer.map_err(|error| Failure::of_open(&error, &name))?;
         let (state, channels, traces, lanes, order) = viewer.recording(|recording| {
@@ -316,8 +356,7 @@ impl Capture {
             }
             Err(error) => (Recipe::default(), Some(error.to_string())),
         });
-        let details =
-            viewer.recording(|r| facts::rows(&facts::describe(r, &name, Some(metadata.len()))));
+        let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, Some(size))));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
             let steps = (0..r.channels().len())
@@ -336,6 +375,7 @@ impl Capture {
         });
         let mut capture = Self {
             path,
+            source,
             viewer: Arc::new(viewer),
             state,
             cursors: Cursors::default(),
@@ -550,7 +590,7 @@ impl Capture {
         if matches!(self.editing, Editing::Idle | Editing::Failed(_)) {
             self.editing = Editing::open(
                 ctx,
-                self.path.clone(),
+                self.source.clone(),
                 Arc::clone(&self.viewer),
                 self.sidecar.clone(),
                 self.channels.clone(),
@@ -738,6 +778,8 @@ impl Capture {
     }
 
     fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
+        let source = self.source.clone();
+        #[cfg(test)]
         let path = self.path.clone();
         let viewed = Arc::clone(&self.viewed);
         self.recipe = recipe.clone();
@@ -751,8 +793,7 @@ impl Capture {
             registry(),
             recipe,
             move || {
-                let file = File::open(&path)?;
-                let recording = Recording::open(Arc::new(file), Cache::new(DECODE_CACHE_BYTES))?;
+                let recording = Recording::open(source.bytes()?, Cache::new(DECODE_CACHE_BYTES))?;
                 // The sidecar the viewer reads as the decode opens, not as it started.
                 let sidecar = viewed.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 #[cfg(test)]
@@ -5333,6 +5374,59 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
         // A decode with no analyses has no line, and the last decode's row goes with it.
         capture.start_decode(&ctx, Recipe::default());
         assert_eq!(foot(&capture.drawn(vec![])), unrecorded);
+    }
+
+    /// A recording opened from a zip, deflated there and so read from a spool file, opens with
+    /// the zip's sidecar, and its decode and its editor read it through its bytes: where it stands
+    /// beside the zip there is no file.
+    #[test]
+    fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
+        let spools = tempfile::tempdir().unwrap();
+        let items = crate::source::unzip(&fixture("zip/deflated.zip"), spools.path()).unwrap();
+        let source = items[0].source().unwrap();
+        let hand = crate::source::hand(&items[1], &[], &source.path());
+        let ctx = egui::Context::default();
+        let capture = Capture::open_source(&ctx, source, hand).unwrap();
+        let mut scene = Scene {
+            capture,
+            ctx: ctx.clone(),
+            size: egui::vec2(1000.0, 600.0),
+        };
+        let path = scene.path.clone();
+        assert!(!path.exists(), "{path:?}");
+        let markers = |c: &Capture| {
+            c.viewer.recording(|r| {
+                r.load_markers().unwrap();
+                r.marker_count()
+            })
+        };
+        let plain = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
+        assert_ne!(markers(&plain), 1, "the file's own sidecar");
+        assert_eq!(markers(&scene), 1, "the zip's");
+        scene.start_decode(&ctx, Recipe::default());
+        let t = Instant::now();
+        while opened_with(&path).is_empty() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the decode's open");
+            scene.drawn(vec![]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let hand = opened_with(&path).remove(0).unwrap_or_default();
+        assert!(hand.contains("from-a-zip"), "{hand}");
+        scene.open_document(&ctx, None);
+        let text = loop {
+            scene.whole(vec![]);
+            if let Some(doc) = scene.editing.document() {
+                break doc.text().to_owned();
+            }
+            assert!(
+                matches!(scene.editing, Editing::Loading { .. }),
+                "{}",
+                scene.annotation_failure().unwrap_or_default()
+            );
+            assert!(t.elapsed() < Duration::from_secs(20), "the document");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert!(text.contains("id = \"from-a-zip\""), "{text}");
     }
 
     /// View → Recording details shows the Open page's rows for the recording under the plot

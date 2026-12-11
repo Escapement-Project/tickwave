@@ -1,0 +1,579 @@
+//! What a recording is opened from: a file, or a file in a zip, read in place where the zip
+//! stores it and from a spool file where it deflates it. And a zip's files, as a set takes them.
+
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use escapement_tickwave_egui::view::Bytes;
+use escapement_tickwave_format::record::MAX_BUNDLE;
+use escapement_tickwave_import::input;
+use escapement_tickwave_import::zipped::{Data, Limits, Zipped as ZipFile};
+use tempfile::NamedTempFile;
+
+use crate::capture::filename;
+use crate::sidecar::Sidecar;
+
+/// What a recording is opened from.
+#[derive(Clone, Debug)]
+pub enum Source {
+    File(PathBuf),
+    Zipped(Arc<Zipped>),
+}
+
+/// A file in a zip: by its name out of its folders, and where its bytes are.
+#[derive(Debug)]
+pub struct Zipped {
+    zip: PathBuf,
+    name: String,
+    data: Entry,
+}
+
+#[derive(Debug)]
+enum Entry {
+    /// As the zip stores it, `size` bytes from `start` of the zip file.
+    Stored { start: u64, size: u64 },
+    /// Deflated, unzipped into a spool file, removed when the last source holding it goes.
+    Spooled(NamedTempFile),
+}
+
+impl From<PathBuf> for Source {
+    fn from(path: PathBuf) -> Self {
+        Source::File(path)
+    }
+}
+
+impl Source {
+    /// Its name as the viewer says it: a file's name, or a zip's file's.
+    pub fn name(&self) -> String {
+        match self {
+            Source::File(path) => filename(path),
+            Source::Zipped(z) => z.name.clone(),
+        }
+    }
+
+    /// Where it stands among the files: a file's path, or a zip's file's name in the zip's
+    /// folder, where its sidecar goes and its dialogs start.
+    pub fn path(&self) -> PathBuf {
+        match self {
+            Source::File(path) => path.clone(),
+            Source::Zipped(z) => z.zip.with_file_name(&z.name),
+        }
+    }
+
+    /// The file on disk it is, which a repair can read: a file's own, none for a zip's file.
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Source::File(path) => Some(path),
+            Source::Zipped(_) => None,
+        }
+    }
+
+    /// Its bytes, opened afresh: a file's, or a zip's file's, in place or from its spool.
+    pub fn bytes(&self) -> io::Result<Arc<dyn Bytes>> {
+        match self {
+            Source::File(path) => Ok(Arc::new(File::open(path)?)),
+            Source::Zipped(z) => match &z.data {
+                Entry::Stored { start, size } => Ok(Arc::new(Slice {
+                    file: File::open(&z.zip)?,
+                    start: *start,
+                    size: *size,
+                })),
+                Entry::Spooled(spool) => Ok(Arc::new(spool.reopen()?)),
+            },
+        }
+    }
+}
+
+/// `size` bytes of a file from `start`: a file a zip stores as it is.
+struct Slice {
+    file: File,
+    start: u64,
+    size: u64,
+}
+
+impl Bytes for Slice {
+    fn size(&self) -> io::Result<u64> {
+        Ok(self.size)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let end = offset.checked_add(buf.len() as u64);
+        if end.is_none_or(|end| end > self.size) {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Bytes::read_at(&self.file, self.start + offset, buf)
+    }
+}
+
+/// A sidecar's hand-written file: one on disk, its includes beside it, or one read from a zip
+/// with its includes.
+#[derive(Clone, Debug)]
+pub enum Hand {
+    Path(PathBuf),
+    Read(Arc<Sidecar>),
+}
+
+/// A file of a set: its name, and where it is.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub name: String,
+    pub at: At,
+}
+
+#[derive(Clone, Debug)]
+pub enum At {
+    Path(PathBuf),
+    /// A zip's file other than a sidecar's: what opens as a recording.
+    Zipped(Source),
+    /// A zip's sidecar file, read.
+    Text(String),
+}
+
+impl Item {
+    pub fn path(path: PathBuf) -> Self {
+        Self {
+            name: filename(&path),
+            at: At::Path(path),
+        }
+    }
+
+    /// What it opens as a recording from.
+    pub fn source(&self) -> Option<Source> {
+        match &self.at {
+            At::Path(path) => Some(Source::File(path.clone())),
+            At::Zipped(source) => Some(source.clone()),
+            At::Text(_) => None,
+        }
+    }
+}
+
+/// `hand` and `jsonl`, items of one set, as a sidecar's hand-written file: one on disk, which
+/// reads its includes from beside itself, or one a zip held, with the zip's included files.
+pub fn hand(hand: &Item, jsonl: &[&Item], beside: &Path) -> Option<Hand> {
+    match &hand.at {
+        At::Path(path) => Some(Hand::Path(path.clone())),
+        At::Text(text) => Some(Hand::Read(Arc::new(Sidecar {
+            path: beside.with_file_name(&hand.name),
+            hand: text.clone(),
+            files: (jsonl.iter())
+                .filter_map(|j| match &j.at {
+                    At::Text(text) => Some((j.name.clone(), text.clone())),
+                    _ => None,
+                })
+                .collect(),
+        }))),
+        At::Zipped(_) => None,
+    }
+}
+
+/// The ends of the names a zip's files are taken by, as the Open page's unzip worker takes them.
+const OPENED: [&str; 6] = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin"];
+
+/// The start of the names of the viewer's spool files, which its start-up clean-up removes.
+pub const SPOOL_PREFIX: &str = "viewer-spool-";
+
+/// The files of the zip at `zip` the viewer takes, out of their folders, as the Open page's
+/// unzip worker takes them: a stored one read in place, a deflated one unzipped into a spool file
+/// in `spools`, a sidecar's read. Refused, in the page's words, where import's zip reader refuses
+/// it, past its `Limits` included, or where it holds nothing to take.
+pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
+    let name = filename(zip);
+    let refused = |why: &dyn std::fmt::Display| format!("{name} couldn't be unzipped: {why}.");
+    let input = input::map(zip).map_err(|e| refused(&e))?;
+    let wanted = |n: &str| {
+        let n = n.to_ascii_lowercase();
+        OPENED.iter().any(|end| n.ends_with(end))
+    };
+    let mut zipped =
+        ZipFile::open(Arc::clone(&input), &wanted, Limits::default()).map_err(|e| refused(&e))?;
+    let entries = zipped.entries().to_vec();
+    if entries.is_empty() {
+        return Err(format!(
+            "{name} holds nothing to open or convert: no .tickwave recording, and no capture (a \
+             Saleae export's .bin files, or a sigrok .sr or .vcd file)."
+        ));
+    }
+    let mut out = Vec::with_capacity(entries.len());
+    let mut texts = 0u64;
+    for e in &entries {
+        let sidecar = [".toml", ".jsonl"]
+            .iter()
+            .any(|end| e.name.to_ascii_lowercase().ends_with(end));
+        let at = if sidecar {
+            texts = texts.saturating_add(e.size);
+            if texts > MAX_BUNDLE as u64 {
+                return Err(refused(&format!(
+                    "its sidecar files take more than the {} MiB a sidecar holds",
+                    MAX_BUNDLE >> 20
+                )));
+            }
+            let bytes = match e.data {
+                Data::Stored { start } => {
+                    let mut bytes = vec![0; e.size as usize];
+                    input.read_at(start, &mut bytes);
+                    bytes
+                }
+                Data::Deflated => {
+                    let mut bytes = Vec::with_capacity(e.size as usize);
+                    zipped
+                        .inflate(e, &mut |chunk| bytes.extend_from_slice(chunk))
+                        .map_err(|why| refused(&why))?;
+                    bytes
+                }
+            };
+            let text = String::from_utf8(bytes)
+                .map_err(|_| refused(&format!("{} isn't UTF-8 text", e.name)))?;
+            At::Text(text)
+        } else {
+            let data = match e.data {
+                Data::Stored { start } => Entry::Stored {
+                    start,
+                    size: e.size,
+                },
+                Data::Deflated => {
+                    Entry::Spooled(spool(&mut zipped, e, spools).map_err(|why| refused(&why))?)
+                }
+            };
+            At::Zipped(Source::Zipped(Arc::new(Zipped {
+                zip: zip.to_owned(),
+                name: e.name.clone(),
+                data,
+            })))
+        };
+        out.push(Item {
+            name: e.name.clone(),
+            at,
+        });
+    }
+    Ok(out)
+}
+
+/// A deflated file of a zip unzipped into a spool file of its own in `spools`.
+fn spool(
+    zipped: &mut ZipFile,
+    entry: &escapement_tickwave_import::zipped::Entry,
+    spools: &Path,
+) -> Result<NamedTempFile, String> {
+    std::fs::create_dir_all(spools).map_err(|e| e.to_string())?;
+    let file = tempfile::Builder::new()
+        .prefix(SPOOL_PREFIX)
+        .tempfile_in(spools)
+        .map_err(|e| e.to_string())?;
+    let mut out = BufWriter::new(file.as_file());
+    let mut failed = None;
+    let mut written = 0u64;
+    zipped
+        .inflate(entry, &mut |chunk| {
+            if failed.is_none() {
+                written += chunk.len() as u64;
+                failed = out.write_all(chunk).err();
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    if let Some(e) = failed {
+        return Err(e.to_string());
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    drop(out);
+    if written != entry.size {
+        return Err(format!(
+            "{} unzipped to {written} bytes, not the {} the zip states",
+            entry.name, entry.size
+        ));
+    }
+    Ok(file)
+}
+
+/// How long a spool file is kept from another run: one left by a run that stopped without
+/// removing its own.
+pub const SPOOL_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Removes the spool files in `spools` that the viewer left there and that are older than `age`
+/// at `now`: a run that stopped without removing its own. Other files stay, and so do newer
+/// spools, which a viewer running beside this one may be reading. How many it removed.
+pub fn clean_spools(spools: &Path, age: Duration, now: SystemTime) -> io::Result<usize> {
+    let old = |entry: &std::fs::DirEntry| {
+        let modified = entry.metadata().and_then(|meta| meta.modified());
+        let since = modified.ok().and_then(|t| now.duration_since(t).ok());
+        since.is_some_and(|since| since > age)
+    };
+    let removed = (std::fs::read_dir(spools)?.flatten())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(SPOOL_PREFIX)
+        })
+        .filter(old)
+        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
+        .count();
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    use super::*;
+
+    fn fixtures() -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"))
+    }
+
+    fn zip(name: &str) -> PathBuf {
+        fixtures().join("zip").join(name)
+    }
+
+    fn all(source: &Source) -> Vec<u8> {
+        let bytes = source.bytes().unwrap();
+        let mut out = vec![0; bytes.size().unwrap() as usize];
+        bytes.read_at(0, &mut out).unwrap();
+        out
+    }
+
+    /// The files in `spools`, by name.
+    fn spooled(spools: &Path) -> Vec<String> {
+        let Ok(read) = fs::read_dir(spools) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = read
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// From every writer's zip, the recording's bytes come out as they went in, read in place
+    /// where the zip stores it and from a spool file of the viewer's where it deflates it, which
+    /// goes with the last source holding it; the sidecar comes out read. The recording stands
+    /// beside the zip.
+    #[test]
+    fn every_writers_zip_gives_the_recording_and_its_sidecar() {
+        let recording = fs::read(fixtures().join("identify-swd.tickwave")).unwrap();
+        for (name, spools_while_held) in [
+            ("stored.zip", 0),
+            ("deflated.zip", 1),
+            ("streamed.zip", 0),
+            ("macos.zip", 1),
+        ] {
+            let spools = tempfile::tempdir().unwrap();
+            let items = unzip(&zip(name), spools.path()).unwrap();
+            let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+            assert_eq!(
+                names,
+                ["identify-swd.tickwave", "identify-swd.annotations.toml"],
+                "{name}"
+            );
+            let source = items[0].source().unwrap();
+            assert!(all(&source) == recording, "{name}: the recording's bytes");
+            assert_eq!(source.name(), "identify-swd.tickwave");
+            assert_eq!(source.path(), zip("identify-swd.tickwave"), "{name}");
+            assert_eq!(source.file(), None, "{name}: nothing to repair");
+            let At::Text(sidecar) = &items[1].at else {
+                panic!("{name}: {:?}", items[1].at)
+            };
+            assert!(sidecar.contains("id = \"from-a-zip\""), "{name}: {sidecar}");
+            let held = spooled(spools.path());
+            assert_eq!(held.len(), spools_while_held, "{name}: {held:?}");
+            assert!(held.iter().all(|n| n.starts_with(SPOOL_PREFIX)), "{held:?}");
+            drop(items);
+            assert_eq!(
+                spooled(spools.path()).len(),
+                spools_while_held,
+                "held by `source`"
+            );
+            drop(source);
+            assert_eq!(spooled(spools.path()), Vec::<String>::new(), "{name}");
+        }
+    }
+
+    /// A zip the viewer can't take says why in the Open page's words (e2e/attachments.spec.ts),
+    /// leaving no spool file.
+    #[test]
+    fn a_zip_it_cannot_take_says_why_in_the_pages_words() {
+        let spools = tempfile::tempdir().unwrap();
+        for (name, says) in [
+            (
+                "encrypted.zip",
+                "encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted.",
+            ),
+            (
+                "bzip2.zip",
+                "bzip2.zip couldn't be unzipped: demo-logic.vcd is compressed with Bzip2, and \
+                 tickwave reads only stored and deflated files.",
+            ),
+            (
+                "duplicate.zip",
+                "duplicate.zip couldn't be unzipped: a/identify-swd.tickwave and \
+                 b/identify-swd.tickwave share a name, so either could be the one meant.",
+            ),
+            (
+                "nothing.zip",
+                "nothing.zip holds nothing to open or convert: no .tickwave recording, and no \
+                 capture (a Saleae export's .bin files, or a sigrok .sr or .vcd file).",
+            ),
+        ] {
+            assert_eq!(
+                unzip(&zip(name), spools.path()).err().as_deref(),
+                Some(says)
+            );
+        }
+        let notes = spools.path().join("notes.zip");
+        fs::write(&notes, "not a zip").unwrap();
+        let said = unzip(&notes, spools.path()).unwrap_err();
+        assert!(
+            said.starts_with(
+                "notes.zip couldn't be unzipped: it isn't a zip archive tickwave can read: "
+            ),
+            "{said}"
+        );
+        assert_eq!(spooled(spools.path()), ["notes.zip"]);
+    }
+
+    /// A zip whose files state more than `Limits` lets unzip, a bomb, is refused before anything
+    /// is unzipped: no spool file is made.
+    #[test]
+    fn a_zip_bomb_is_refused_before_anything_is_unzipped() {
+        // The recording's stated size: 4 GiB less 64 KiB, which with the sidecar's 252 bytes is
+        // what the zip states it unzips to.
+        let (dir, bomb) = stating(0, 0xffff_0000, "bomb.zip");
+        let spools = dir.path().join("spools");
+        assert_eq!(
+            unzip(&bomb, &spools).err().as_deref(),
+            Some(
+                "bomb.zip couldn't be unzipped: its files would take 4294902012 bytes unzipped, \
+                 more than the 1073741824 tickwave unzips."
+            )
+        );
+        assert!(!spools.exists(), "{:?}", spooled(&spools));
+    }
+
+    /// `deflated.zip` with the stated size of its file at `index` set to `size`, as `name` in a
+    /// folder of its own.
+    fn stating(index: usize, size: u32, name: &str) -> (tempfile::TempDir, PathBuf) {
+        let mut bytes = fs::read(zip("deflated.zip")).unwrap();
+        let central = (0..bytes.len() - 4)
+            .filter(|&i| bytes[i..i + 4] == *b"PK\x01\x02")
+            .nth(index)
+            .unwrap();
+        bytes[central + 24..central + 28].copy_from_slice(&size.to_le_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        (dir, path)
+    }
+
+    /// A deflated recording that unzips to less than the zip states is refused, as the Open
+    /// page's unzip worker refuses it, and leaves no spool file.
+    #[test]
+    fn a_recording_that_unzips_short_is_refused() {
+        let size = fs::metadata(fixtures().join("identify-swd.tickwave"))
+            .unwrap()
+            .len() as u32;
+        let (dir, path) = stating(0, size + 1000, "short.zip");
+        let spools = dir.path().join("spools");
+        let said = format!(
+            "short.zip couldn't be unzipped: identify-swd.tickwave unzipped to {size} bytes, not \
+             the {} the zip states.",
+            size + 1000
+        );
+        assert_eq!(unzip(&path, &spools).err(), Some(said));
+        assert_eq!(spooled(&spools), Vec::<String>::new());
+    }
+
+    /// A zip's sidecar files are read into memory only up to what a sidecar holds, from the
+    /// sizes the zip states, before any is unzipped.
+    #[test]
+    fn a_zips_sidecar_past_what_a_sidecar_holds_is_refused() {
+        let (dir, path) = stating(1, MAX_BUNDLE as u32 + 1, "big.zip");
+        assert_eq!(
+            unzip(&path, &dir.path().join("spools")).err().as_deref(),
+            Some(
+                "big.zip couldn't be unzipped: its sidecar files take more than the 64 MiB a sidecar holds."
+            )
+        );
+    }
+
+    /// A stored file's bytes are its own: a read past its end is refused, not taken from the zip's
+    /// next file.
+    #[test]
+    fn a_stored_file_reads_only_its_own_bytes() {
+        let spools = tempfile::tempdir().unwrap();
+        let items = unzip(&zip("stored.zip"), spools.path()).unwrap();
+        let bytes = items[0].source().unwrap().bytes().unwrap();
+        let size = bytes.size().unwrap();
+        assert_eq!(
+            size,
+            fs::metadata(fixtures().join("identify-swd.tickwave"))
+                .unwrap()
+                .len()
+        );
+        let mut one = [0];
+        bytes.read_at(size - 1, &mut one).unwrap();
+        let err = bytes.read_at(size, &mut one).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        let mut two = [0; 2];
+        let err = bytes.read_at(size - 1, &mut two).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    /// The start-up clean-up removes the viewer's own spool files older than a day, and nothing
+    /// else: not a newer one, which another viewer may be reading, nor someone else's file.
+    #[test]
+    fn the_clean_up_removes_only_the_viewers_spools_older_than_a_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let day = Duration::from_secs(24 * 60 * 60);
+        let hour = Duration::from_secs(60 * 60);
+        for (name, age) in [
+            ("viewer-spool-old", day + hour),
+            ("viewer-spool-new", day - hour),
+            ("other-old", day + hour),
+        ] {
+            let path = dir.path().join(name);
+            let file = File::create(&path).unwrap();
+            file.set_modified(now - age).unwrap();
+        }
+        let folder = dir.path().join("viewer-spool-folder");
+        fs::create_dir(&folder).unwrap();
+        File::open(&folder)
+            .unwrap()
+            .set_modified(now - day - hour)
+            .unwrap();
+        assert_eq!(clean_spools(dir.path(), SPOOL_AGE, now).unwrap(), 1);
+        assert_eq!(
+            spooled(dir.path()),
+            ["other-old", "viewer-spool-folder", "viewer-spool-new"]
+        );
+    }
+
+    /// A recording bundled with a sidecar from a zip, stored or deflated, is the one bundled from
+    /// the file the zip was made from.
+    #[test]
+    fn a_zipped_recording_bundles_as_its_file_does() {
+        let file = Source::File(fixtures().join("identify-swd.tickwave"));
+        let id = crate::annotation_bundle::footer(&*file.bytes().unwrap())
+            .unwrap()
+            .header
+            .content_id;
+        let files = BTreeMap::from([(
+            "annotations.toml".to_owned(),
+            format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n"),
+        )]);
+        let dir = tempfile::tempdir().unwrap();
+        let from_file = dir.path().join("file.tickwave");
+        crate::annotation_bundle::write(&file, &from_file, id, files.clone()).unwrap();
+        let bundled = fs::read(&from_file).unwrap();
+        for name in ["stored.zip", "deflated.zip"] {
+            let items = unzip(&zip(name), dir.path()).unwrap();
+            let out = dir.path().join(name).with_extension("tickwave");
+            let source = items[0].source().unwrap();
+            crate::annotation_bundle::write(&source, &out, id, files.clone()).unwrap();
+            assert!(fs::read(&out).unwrap() == bundled, "{name}");
+        }
+    }
+}

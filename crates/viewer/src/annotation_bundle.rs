@@ -1,19 +1,23 @@
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs;
+use std::io::{self, Write};
 use std::path::Path;
 
-use escapement_tickwave_egui::view::Error;
+use escapement_tickwave_egui::view::{Bytes, Error};
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::ContentId;
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 
+use crate::source::Source;
 use crate::temporary_at;
 
+/// Bytes read at a time from the recording copied.
+const CHUNK: usize = 1 << 20;
+
 pub fn write(
-    capture: &Path,
+    capture: &Source,
     path: &Path,
     expected: ContentId,
     files: BTreeMap<String, String>,
@@ -29,53 +33,43 @@ pub fn write(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let mut source = File::open(capture)?;
-    let head = footer(&mut source)?;
+    let source = capture.bytes()?;
+    let source = &*source;
+    let head = footer(source)?;
     if head.header.content_id != expected {
         return Err(
             io::Error::other("The capture changed on disk. Reopen it before bundling.").into(),
         );
     }
-    let footer_record = read(
-        &mut source,
-        head.trailer.footer_offset,
-        head.trailer.footer_len,
-    )?;
+    let footer_record = read(source, head.trailer.footer_offset, head.trailer.footer_len)?;
     let options = WriteOptions::default();
     let tail = bundled_tail(&footer_record, &head, files, options.level, |at, len| {
-        read(&mut source, at, len)
+        read(source, at, len)
     })?;
     let mut out = temporary_at(path)?;
-    source.rewind()?;
     match tail {
         Tail::Append { keep, tail } => {
-            if io::copy(&mut source.take(keep), &mut out)? != keep {
-                return Err(io::Error::other("The capture changed while it was read.").into());
-            }
+            chunks(source, keep, &mut |chunk| Ok(out.write_all(chunk)?))?;
             out.write_all(&tail)?;
         }
         Tail::Recut(files) => {
             let mut cut = Recutter::new(options);
             cut.sidecar(files);
-            let mut chunk = vec![0; 1 << 20];
-            loop {
-                let read = source.read(&mut chunk)?;
-                if read == 0 {
-                    break;
-                }
-                cut.feed(&chunk[..read]).map_err(io::Error::other)?;
+            chunks(source, source.size()?, &mut |chunk| {
+                cut.feed(chunk).map_err(io::Error::other)?;
                 out.write_all(cut.output())?;
                 cut.consume(cut.output().len());
-            }
+                Ok(())
+            })?;
             out.write_all(&cut.finish().map_err(io::Error::other)?.tail)?;
         }
     }
-    let check = footer(out.as_file_mut())?;
+    let check = footer(out.as_file())?;
     if check.header.content_id != expected {
         return Err(io::Error::other("Bundling changed the capture's content ID.").into());
     }
     if check
-        .read_bundle(|offset, len| read(out.as_file_mut(), offset, len))?
+        .read_bundle(|offset, len| read(out.as_file(), offset, len))?
         .is_none()
     {
         return Err(io::Error::other("The saved capture has no annotation bundle.").into());
@@ -85,12 +79,37 @@ pub fn write(
     Ok(())
 }
 
-pub fn footer(file: &mut File) -> Result<Footer, Error> {
-    let size = file.metadata()?.len();
+/// The first `end` bytes of `source`, through `take` a chunk at a time.
+fn chunks(
+    source: &dyn Bytes,
+    end: u64,
+    take: &mut dyn FnMut(&[u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut chunk = vec![0; CHUNK];
+    let mut at = 0;
+    while at < end {
+        let n = (end - at).min(CHUNK as u64) as usize;
+        source
+            .read_at(at, &mut chunk[..n])
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::UnexpectedEof => {
+                    io::Error::other("The capture changed while it was read.")
+                }
+                _ => e,
+            })?;
+        take(&chunk[..n])?;
+        at += n as u64;
+    }
+    Ok(())
+}
+
+/// The footer of the recording `bytes` hold, read from its end.
+pub fn footer(bytes: &dyn Bytes) -> Result<Footer, Error> {
+    let size = bytes.size()?;
     let mut from = size.saturating_sub(FIRST_READ as u64);
     loop {
         let count = u32::try_from(size - from).map_err(io::Error::other)?;
-        match Footer::parse(&read(file, from, count)?, size) {
+        match Footer::parse(&read(bytes, from, count)?, size) {
             Ok(footer) => return Ok(footer),
             Err(DecodeError::NeedFrom(at)) if at < from => from = at,
             Err(error) => return Err(error.into()),
@@ -98,9 +117,8 @@ pub fn footer(file: &mut File) -> Result<Footer, Error> {
     }
 }
 
-fn read(file: &mut File, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
-    file.seek(SeekFrom::Start(offset))?;
+fn read(from: &dyn Bytes, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
     let mut bytes = vec![0; length as usize];
-    file.read_exact(&mut bytes)?;
+    from.read_at(offset, &mut bytes)?;
     Ok(bytes)
 }
