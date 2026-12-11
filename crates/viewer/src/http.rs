@@ -482,7 +482,8 @@ impl Http {
 
     /// The pages `[first, last]` into `buf`, which starts at `offset`: each from the pages kept,
     /// or waited for while another read fetches it, or fetched, the missing ones that follow it
-    /// in one request.
+    /// in one request. A run stops at the end kept as it is when the run is asked for, which may
+    /// be below where `buf` stops; `read_at` fills what lies past it from the end.
     fn paged(&self, offset: u64, buf: &mut [u8], first: u64, last: u64) -> io::Result<()> {
         let page = self.options.page;
         let copy = |buf: &mut [u8], at: u64, bytes: &[u8]| {
@@ -515,21 +516,24 @@ impl Http {
             {
                 q += 1;
             }
-            kept.fetching.extend(p..=q);
-            // A page that runs into the end kept stops where it starts.
-            let to = ((q + 1) * page).min(self.size).min(kept.end_from);
-            drop(kept);
+            // A page that runs into the end kept stops where it starts, and a run that starts in
+            // it isn't fetched.
             let from = p * page;
+            let to = ((q + 1) * page).min(self.size).min(kept.end_from);
+            if to <= from {
+                p = q + 1;
+                continue;
+            }
+            kept.fetching.extend(p..=q);
+            drop(kept);
             let fetched = self.fetch(from, to);
             kept = self.kept();
             kept.fetching.retain(|f| !(p..=q).contains(f));
             self.landed.notify_all();
             let (bytes, _) = fetched?;
             copy(buf, from, &bytes);
-            for n in p..=q {
-                let start = ((n - p) * page) as usize;
-                let end = (start + page as usize).min(bytes.len());
-                kept.pages.insert(n, (bytes[start..end].into(), now));
+            for (n, bytes) in (p..).zip(bytes.chunks(page as usize)) {
+                kept.pages.insert(n, (bytes.into(), now));
             }
             let most = (self.options.pages / page).max(1) as usize;
             while kept.pages.len() > most {
@@ -590,19 +594,22 @@ impl Bytes for Http {
             return Ok(());
         }
         drop(kept);
-        // Below the end kept by pages, and the rest from the end.
-        let (below, above) = buf.split_at_mut((end.min(end_from) - offset) as usize);
+        // Below the end kept, by pages. Another read may join the end meanwhile, and the pages
+        // then stop lower: every byte at or past the end as it is at the last comes from it.
+        let below = (end.min(end_from) - offset) as usize;
         let page = self.options.page;
         self.paged(
             offset,
-            below,
+            &mut buf[..below],
             offset / page,
-            (offset + below.len() as u64 - 1) / page,
+            (offset + below as u64 - 1) / page,
         )?;
-        if !above.is_empty() {
-            let kept = self.kept();
-            let at = (end_from - kept.end_from) as usize;
-            above.copy_from_slice(&kept.end[at..at + above.len()]);
+        let kept = self.kept();
+        if end > kept.end_from {
+            let cut = offset.max(kept.end_from);
+            let at = (cut - kept.end_from) as usize;
+            let rest = &mut buf[(cut - offset) as usize..];
+            rest.copy_from_slice(&kept.end[at..at + rest.len()]);
         }
         Ok(())
     }
@@ -1086,6 +1093,111 @@ pub(crate) mod tests {
             assert!(got == file[from..from + got.len()], "{from}");
         }
         assert!(read(&http, len as u64 - 35_000, 35_000).unwrap() == file[len - 35_000..]);
+    }
+
+    /// `file` served honestly, each request whose range starts with one of `slow`'s keys held
+    /// that many milliseconds first.
+    fn delayed(file: Vec<u8>, slow: Vec<(String, u64)>) -> Server {
+        serve(move |asked| {
+            let range = asked.range.as_deref().unwrap_or_default();
+            if let Some((_, wait)) = slow.iter().find(|(key, _)| range.starts_with(key.as_str())) {
+                std::thread::sleep(Duration::from_millis(*wait));
+            }
+            ranged(&file, asked, TAG)
+        })
+    }
+
+    /// `options`, but waiting 5 s for an answer and for each read: longer than `delayed`'s
+    /// servers hold one.
+    fn patient(spools: &std::path::Path) -> Options {
+        Options {
+            answer: Duration::from_secs(5),
+            read: Duration::from_secs(5),
+            ..options(spools)
+        }
+    }
+
+    /// `read`s of `http` started `after` milliseconds from now, each on a thread of its own, and
+    /// what each gave, in order.
+    fn at_once(http: &Arc<Http>, reads: &[(u64, u64, usize)]) -> Vec<io::Result<Vec<u8>>> {
+        let threads: Vec<_> = (reads.iter())
+            .map(|&(after, from, n)| {
+                let http = Arc::clone(http);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(after));
+                    read(&http, from, n)
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    }
+
+    /// A paged read that reaches into the end, split where the end started when it began, gets
+    /// every byte though another read joins the end while it waits on a page: the pages it then
+    /// fetches stop at the new end, and the rest comes from the end.
+    #[test]
+    fn a_paged_read_gets_every_byte_though_a_join_lands_meanwhile() {
+        let file = noise(300_000);
+        let len = file.len() as u64;
+        let e1 = len - 32_768;
+        // D fetches page 2 slowly; B joins from 245,000, landing while A waits on page 2.
+        let server = delayed(
+            file.clone(),
+            vec![
+                ("bytes=131072-".into(), 1000),
+                ("bytes=245000-".into(), 300),
+            ],
+        );
+        let spools = tempfile::tempdir().unwrap();
+        let options = Options {
+            end: 64 << 10,
+            ..patient(spools.path())
+        };
+        let http = Arc::new(open(&server.url("/f.tickwave"), options).unwrap());
+        let (a, n) = (150_000, 125_000);
+        assert!(a + n as u64 > e1, "A reaches into the end");
+        let got = at_once(
+            &http,
+            &[(0, 140_000, 10), (0, 245_000, 25_000), (100, a, n)],
+        );
+        for ((from, n), got) in [(140_000, 10), (245_000, 25_000), (a, n)]
+            .into_iter()
+            .zip(got)
+        {
+            assert!(
+                got.unwrap() == file[from as usize..from as usize + n],
+                "{from} + {n}"
+            );
+        }
+        assert!(read(&http, 196_608, 100).unwrap() == file[196_608..196_708]);
+    }
+
+    /// The same where the join reaches the file's start: a page run whose start is at or past
+    /// the end's is fetched not at all, and its bytes come from the end.
+    #[test]
+    fn a_page_run_past_an_end_joined_to_the_start_is_not_fetched() {
+        let file = noise(100_000);
+        let server = delayed(
+            file.clone(),
+            vec![
+                ("bytes=0-65535".into(), 1000),
+                ("bytes=0-67231".into(), 300),
+            ],
+        );
+        let spools = tempfile::tempdir().unwrap();
+        let http = Arc::new(open(&server.url("/f.tickwave"), patient(spools.path())).unwrap());
+        let got = at_once(&http, &[(0, 10, 10), (0, 0, 70_000), (100, 60_000, 6_000)]);
+        for ((from, n), got) in [(10, 10), (0, 70_000), (60_000, 6_000)]
+            .into_iter()
+            .zip(got)
+        {
+            assert!(got.unwrap() == file[from..from + n], "{from} + {n}");
+        }
+        let asked = ranges(&server);
+        assert!(
+            !asked.iter().any(|r| r.starts_with("bytes=65536-")),
+            "{asked:?}"
+        );
     }
 
     /// The missing pages a read needs, in a row, are one request; a page kept breaks the row.

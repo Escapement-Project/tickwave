@@ -40,6 +40,9 @@ jobs:
 
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The viewer trusts the system's certificates; no CDLA root list reaches a native build.
+      - run: .github/scripts/webpki-check.sh
+
       # Features unify across the workspace, so the builds that leave one out are linted on their own.
       - run: |
           cargo clippy -p escapement-tickwave-view --no-default-features -- -D warnings

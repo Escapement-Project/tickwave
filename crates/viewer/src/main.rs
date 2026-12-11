@@ -53,8 +53,8 @@ const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
-/// What the empty window says opens: the Open page's words for files, but for captures, which
-/// convert on the page.
+/// What the empty window says opens: the Open page's words, less its sentence on captures,
+/// since only the page converts them.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. A folder or a .zip of any of these \
                     opens too.";
