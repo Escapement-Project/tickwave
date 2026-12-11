@@ -29,7 +29,12 @@ round of measurement on full-size captures:
   notes crowded, and over all of them;
 - a span's periods: a counter's two passes over a clock's edges and over many distinct periods, and
   a span over many blocks, its blocks held for the second pass where they are few enough, and read
-  again where they aren't.
+  again where they aren't;
+- the files of a zip unzipped, and a sigrok `.sr`, itself a zip, read;
+- a synthetic `.sr` of a few MiB, with six lines and two analog channels, read, and read with
+  every channel drained;
+- a file of 10,000 markers cut at 60 %, repaired and re-cut through the import crate as `tickwave
+  repair` and `tickwave recut` do, from a file to a copy.
 
 All of them run in about seven minutes. From run to run a count moves by up to 0.2 % in egui's
 frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of

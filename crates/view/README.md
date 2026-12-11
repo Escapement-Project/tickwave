@@ -167,7 +167,7 @@ the writer can still add comes before what it has reported.
 | Module | Ports | Holds |
 | --- | --- | --- |
 | `readouts` | `web/src/readouts.ts` | intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes, with the digits their source carries, in exact arithmetic held to i128, a figure past it reading – as the web's does; `format_code` for an `int` channel's code, exactly |
-| `time` | `web/src/time.ts` | a time written as ticks or as a decimal with a unit, to ticks |
+| `time` | `web/src/time.ts` | a time written as ticks or as a decimal with a unit, to ticks; `parse_span` for a span `START..END`, both ends required |
 | `scale` | `web/src/render/scale.ts` | an analog row's value range: its limits, zoom, move, fit and labels |
 | `axis` | `web/src/render/axis.ts` | the time axis's labelled ticks |
 | `columns` | `web/src/render/columns.ts` | what each pixel column of a row shows, from edges, samples or overview buckets, and a digital column's edges and time high |
