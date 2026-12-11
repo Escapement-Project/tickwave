@@ -1,9 +1,10 @@
 // Overlaid channels (ANNOTATIONS.md, "Overlays"): which rows a view lays out for the channels it
 // shows, an overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale,
-// and a trace's dash and its key's swatch. A port of crates/view's `overlay`; both are held to
-// testdata/view/overlay.json.
+// and a trace's colour, its dash and its key's swatch. A port of crates/view's `overlay`; both are
+// held to testdata/view/overlay.json.
 
-import { dashFits } from "../roles.ts";
+import type { Palette } from "../palette.ts";
+import { dashFits, type Colour } from "../roles.ts";
 import { moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "./scale.ts";
 
 export type Scale = "shared" | "own";
@@ -84,6 +85,17 @@ export function zoomEach(ranges: readonly ValueRange[], limits: readonly ScaleLi
  * own limits. */
 export function moveEach(ranges: readonly ValueRange[], limits: readonly ScaleLimits[], share: number): ValueRange[] {
   return ranges.map((r, i) => moveRange(r, share * (r.hi - r.lo), limits[i]));
+}
+
+/**
+ * The colour a trace in place `place` draws in, from the first that gives one: `series`, the page's
+ * colour for the trace's series (`--series-<name>`) where it names one and the page sets it;
+ * `colour`, the trace's own, on the page's face; then its place in the overlay's list, as with the
+ * dash. The first place takes the trace's colour (`p.trace`) and every later one the second ink,
+ * whatever traces a row shows.
+ */
+export function traceColour(p: Palette, series: string | null, colour: Colour | null, place: number): string {
+  return series ?? (colour ? (p.night ? colour.night : colour.day) : null) ?? (place === 0 ? p.trace : p.ink2);
 }
 
 /** The line width a token's dash is given at: tokens.css gives its line patterns in px at a 2 px

@@ -1,8 +1,8 @@
 //! Overlaid channels (ANNOTATIONS.md, "Overlays"): which rows a view lays out for the channels it
 //! shows, an overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale,
-//! and a trace's dash and its key's swatch. Ported by `web/src/render/overlay.ts`, and both are held
-//! to `testdata/view/overlay.json`, so the web view, egui and render lay out and draw an overlay
-//! alike.
+//! and a trace's colour, its dash and its key's swatch. Ported by `web/src/render/overlay.ts`, and
+//! both are held to `testdata/view/overlay.json`, so the web view, egui and render lay out and draw
+//! an overlay alike.
 //!
 //! An overlay comes from the recording's sidecar, through `Recording::overlays`, and has no
 //! public constructor: a host chooses among the declared overlays, all of them, some or none, and
@@ -10,7 +10,7 @@
 
 use escapement_tickwave_format::annotations::{self, Colour, OverlayScale, roles::dash_fits};
 
-use crate::roles::Dash;
+use crate::roles::{Dash, rgb};
 use crate::scale::{ScaleLimits, ValueRange, move_range, scale_limits, zoom_range};
 
 /// One channel of an overlay and how it looks.
@@ -227,6 +227,39 @@ pub fn move_each(ranges: &[ValueRange], limits: &[ScaleLimits], share: f64) -> V
     (ranges.iter().zip(limits))
         .map(|(r, l)| move_range(*r, share * (r.hi - r.lo), l))
         .collect()
+}
+
+/// Where a trace's colour comes from, `C` the host's colour type.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TraceColour<C> {
+    /// The host's colour for the trace's series: `--series-<name>` on a page.
+    Series(C),
+    /// The trace's own colour on the host's face: red, green, blue.
+    Stored([u8; 3]),
+    /// The trace's colour as a channel's row takes it: the first place's.
+    Trace,
+    /// The second ink, `--ink-2` on a page: every later place's.
+    Ink2,
+}
+
+/// The colour a trace in place `place` draws in, from the first that gives one: `series`, the
+/// host's colour for the trace's series where it names one and the host sets it; `own`, the
+/// trace's colour, on the host's face, night or day; then its place in the overlay's list, as with
+/// the dash. The first place takes the trace's colour and every later one the second ink, whatever
+/// traces a row shows.
+pub fn colour<C>(
+    series: Option<C>,
+    own: Option<&Colour>,
+    place: usize,
+    night: bool,
+) -> TraceColour<C> {
+    let stored = own.and_then(|c| rgb(if night { &c.night } else { &c.day }));
+    match (series, stored) {
+        (Some(c), _) => TraceColour::Series(c),
+        (None, Some(c)) => TraceColour::Stored(c),
+        (None, None) if place == 0 => TraceColour::Trace,
+        (None, None) => TraceColour::Ink2,
+    }
 }
 
 /// The line width a token's dash is given at: tokens.css gives its line patterns in px at a 2 px

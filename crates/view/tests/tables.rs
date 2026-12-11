@@ -6,14 +6,14 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use escapement_tickwave_format::annotations::roles::dash_fits;
-use escapement_tickwave_format::annotations::{Annotation, OverlayScale};
+use escapement_tickwave_format::annotations::{Annotation, Colour, OverlayScale};
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap, Ratio};
 use escapement_tickwave_view::columns::{
     self, AnalogOverview, DigitalOverview, Edges, Grid, SampleRuns, Samples, State,
 };
 use escapement_tickwave_view::notes::{self, NoteIn};
-use escapement_tickwave_view::overlay::{self, RowOf};
+use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
@@ -1114,6 +1114,23 @@ fn overlay() {
                 uint(&a["place"]) as usize,
                 |name| tokens.get(name).map(floats),
             ))
+        }
+        "colour" => {
+            let own = opt(&a["colour"], |c| Colour {
+                day: c["day"].as_str().unwrap().into(),
+                night: c["night"].as_str().unwrap().into(),
+            });
+            match overlay::colour(
+                a["series"].as_str().map(str::to_owned),
+                own.as_ref(),
+                uint(&a["place"]) as usize,
+                bit(&a["night"]),
+            ) {
+                TraceColour::Series(c) => json!(c),
+                TraceColour::Stored([r, g, b]) => json!(format!("#{r:02x}{g:02x}{b:02x}")),
+                TraceColour::Trace => json!("trace"),
+                TraceColour::Ink2 => json!("ink2"),
+            }
         }
         "swatch_length" => num(overlay::swatch_length(
             &dash_in(&a["dash"]),
