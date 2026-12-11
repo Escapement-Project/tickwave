@@ -177,6 +177,8 @@ enum Next {
     Dropped(Vec<PathBuf>),
     /// The pick list's recording at this place.
     Member(usize),
+    /// Repair a copy… of the file the last open found cut off, which then opens.
+    Repair,
     /// A recording by its address, with its sidecar's: an address or a path.
     Address {
         recording: String,
@@ -760,6 +762,11 @@ impl App {
             Next::Pick => self.pick(ctx, frame),
             Next::Folder => self.pick_folder(ctx, frame),
             Next::Annotations => self.pick_annotations(ctx, frame),
+            Next::Repair => {
+                if let Some(from) = self.repairable.clone() {
+                    self.pick_repair(ctx, frame, from);
+                }
+            }
             Next::Address { recording, sidecar } => {
                 self.open_address(ctx, recording, sidecar, OpenAt::default())
             }
@@ -1292,9 +1299,6 @@ impl eframe::App for App {
             self.address = Some(AddressForm::default());
         }
         let addressed = self.address_form(&ctx);
-        if let Some(from) = self.repairable.clone().filter(|_| repair) {
-            self.pick_repair(&ctx, frame, from);
-        }
         let member = self.pick_list(ui, idle);
         let next = if !dropped.is_empty() {
             match dropped_set(dropped) {
@@ -1312,6 +1316,10 @@ impl eframe::App for App {
             Some(Next::Folder)
         } else if pick_annotations {
             Some(Next::Annotations)
+        } else if repair && self.repairable.is_some() {
+            // The copy opens in place of what is shown: the ask comes now, at the press, as for
+            // every other open, so a declined repair writes nothing.
+            Some(Next::Repair)
         } else {
             addressed
         };
@@ -2900,6 +2908,27 @@ mod tests {
             app.error.as_deref(),
             Some("The repair of cut.tickwave stopped, and wrote nothing.")
         );
+    }
+
+    /// Repair a copy… opens the copy in place of the recording shown, so where the annotations
+    /// have changes not saved it asks first, as every other open does, before anything is
+    /// written; Keep editing leaves both as they were.
+    #[test]
+    fn repair_a_copy_asks_first_where_changes_arent_saved() {
+        let (dir, ctx, mut app) = shown(true);
+        let cut = dir.path().join("cut.tickwave");
+        let bytes = std::fs::read(crate::testing::fixture("swd50-cut.tickwave")).unwrap();
+        std::fs::write(&cut, &bytes[..60_000]).unwrap();
+        app.repairable = Some(cut);
+        press(&mut app, &ctx, "Repair a copy…");
+        assert!(matches!(app.leaving, Some(Leave::Open(Next::Repair))));
+        assert!(app.dialog.is_none(), "no file dialog before the answer");
+        let said = quiet(&mut app, &ctx);
+        assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
+        press(&mut app, &ctx, "Keep editing");
+        assert!(app.leaving.is_none() && app.dialog.is_none());
+        assert!(app.repairable.is_some(), "still offered");
+        assert!(app.capture.as_ref().is_some_and(Capture::unsaved));
     }
 
     /// An open that fails says why in the Open page's words: on the toolbar's line, read out as
