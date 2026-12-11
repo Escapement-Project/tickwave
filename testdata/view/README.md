@@ -8,7 +8,7 @@ one set of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
-| `readouts.json` | readouts with the digits their source supports: intervals, rates, periods, values and counts | `web/src/readouts.ts`; `readouts.test.ts` | `readouts`; `tables.rs` |
+| `readouts.json` | readouts with the digits their source supports: intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes | `web/src/readouts.ts`; `readouts.test.ts` | `readouts`; `tables.rs` |
 | `periods.json` | a span's periods as `PeriodCounter` counts them in its two passes, gaps included | `web/src/readouts.ts`; `periods.test.ts` | `readouts` (`PeriodCounter`); `tables.rs` |
 | `time.json` | times as attributes and annotations write them, to ticks | `web/src/time.ts`; `time.test.ts` | `time`; `tables.rs` |
 | `scale.json` | an analog row's value range as the reader zooms and moves it | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
