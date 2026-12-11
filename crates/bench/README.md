@@ -1,6 +1,7 @@
 # escapement-tickwave-bench
 
-These are instruction-count benches for the writer, repair and the view, run under Callgrind by
+These are instruction-count benches for the writer, repair and re-cutting, the view, decoding, the
+native renderer's frames, and reading zips and sigrok files, run under Callgrind by
 [gungraun](https://github.com/gungraun/gungraun). Each bench covers one pattern that has cost a
 round of measurement on full-size captures:
 
@@ -36,10 +37,10 @@ round of measurement on full-size captures:
 - a file of 10,000 markers cut at 60 %, repaired and re-cut through the import crate as `tickwave
   repair` and `tickwave recut` do, from a file to a copy.
 
-All of them run in about seven minutes. From run to run a count moves by up to 0.2 % in egui's
-frames and 0.1 % in repair, and by a few hundredths of a percent or less in the rest, so a change of
-a percent shows in every one. Confirm a change on full-size captures before you trust it: counts
-don't model the page cache, the other threads or the 2 ms bound on a writer's call.
+Once they're built, all of them run in about seven minutes. From run to run a count moves by up to
+0.2 % in egui's frames and 0.1 % in repair, and by a few hundredths of a percent or less in the
+rest, so a change of a percent shows in every one. Confirm a change on full-size captures before you
+trust it: counts don't model the page cache, the other threads or the 2 ms bound on a writer's call.
 
 The browser's benchmark is a separate thing, in `bench/` at the repository's root.
 
