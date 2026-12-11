@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::net::{Ipv4Addr, TcpListener};
@@ -70,13 +71,39 @@ pub fn viewer() -> Result<Box<dyn Site>> {
     )
 }
 
-pub fn launch_native(recording: &Path) -> Result<()> {
+/// Where the viewer opens a recording: at an annotation or a decoded citation, over a window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct At {
+    pub annotation: Option<String>,
+    /// The window's start and end, each in ticks or with time units, as given.
+    pub window: Option<(String, String)>,
+}
+
+/// tickwave-viewer's arguments for `recording`, a file or an address, with the sidecar
+/// `annotations`, a file or an address, at `at`: the options, then `--` and the recording, so
+/// a recording named like an option stays a recording.
+pub fn native_args(recording: &OsStr, annotations: Option<&OsStr>, at: &At) -> Vec<OsString> {
+    let mut args = Vec::new();
+    if let Some(annotations) = annotations {
+        args.extend(["--annotations".into(), annotations.to_owned()]);
+    }
+    if let Some(annotation) = &at.annotation {
+        args.extend(["--at".into(), annotation.into()]);
+    }
+    if let Some((start, end)) = &at.window {
+        args.extend(["--window".into(), format!("{start}..{end}").into()]);
+    }
+    args.extend(["--".into(), recording.to_owned()]);
+    args
+}
+
+/// Starts tickwave-viewer, from beside this program or else from PATH, with `args`.
+pub fn launch_native(args: &[OsString]) -> Result<()> {
     let executable = format!("tickwave-viewer{}", std::env::consts::EXE_SUFFIX);
     let spawn = |program: &Path| {
         let mut command = Command::new(program);
         command
-            .arg("--")
-            .arg(recording)
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         // A GUI holding a redirected pipe open would keep a caller waiting after we exit.
@@ -243,6 +270,24 @@ impl Served {
             launched: AtomicBool::new(false),
             page,
         })
+    }
+}
+
+impl Served {
+    /// The page opens at `at`: its `annotation` and its `window`, the Open page's names for
+    /// them, the window's ends as the page reads them, a space between.
+    fn open_at(&mut self, at: &At) {
+        let mut query = String::new();
+        if let Some(annotation) = &at.annotation {
+            query += &format!("&annotation={}", utf8_percent_encode(annotation, SEGMENT));
+        }
+        if let Some((start, end)) = &at.window {
+            let window = format!("{start} {end}");
+            query += &format!("&window={}", utf8_percent_encode(&window, SEGMENT));
+        }
+        // Before `&local`, which the page reads by its presence.
+        let at = self.page.rfind("&local").unwrap_or(self.page.len());
+        self.page.insert_str(at, &query);
     }
 }
 
@@ -576,14 +621,15 @@ fn router(served: Served) -> Router {
 
 /// Serves `files` and the viewer on 127.0.0.1 at `port` (0 lets the system choose) until the
 /// process is stopped, and opens the viewer in the default browser if `browser`.
-pub fn serve(site: Box<dyn Site>, files: Files, port: u16, browser: bool) -> Result<()> {
+pub fn serve(site: Box<dyn Site>, files: Files, at: &At, port: u16, browser: bool) -> Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|e| anyhow!("listening on 127.0.0.1:{port}: {e}"))?;
     listener.set_nonblocking(true)?;
     let bound = listener.local_addr()?;
     let origin = format!("http://{bound}");
     let launch = format!("/{}", random()?);
-    let served = Served::new(site, &random()?, launch.clone(), files, bound.port())?;
+    let mut served = Served::new(site, &random()?, launch.clone(), files, bound.port())?;
+    served.open_at(at);
     println!("{origin}{}", served.page);
     info!("serving the viewer until Ctrl-C");
     if browser {
@@ -896,6 +942,77 @@ mod tests {
             assert_eq!(headers[header::ETAG], quoted_hash("hand").as_str());
             assert_eq!(headers[header::CACHE_CONTROL], "no-store");
         });
+    }
+
+    /// The page opens at `--at` and over `--window` by the Open page's own names for them,
+    /// `annotation` and `window`, a window's ends a space apart as the page reads them, escaped.
+    #[test]
+    fn the_page_opens_at_the_annotation_and_window_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = || Files {
+            recording: write(dir.path(), "rec 1.tickwave", b"rec"),
+            sidecar: None,
+        };
+        let page = |at: &At| {
+            let mut served =
+                Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files(), PORT).unwrap();
+            served.open_at(at);
+            served.page
+        };
+        // The recording's address is escaped twice, as a path in a query value.
+        let plain = format!("/open.html?src={TOKEN}/rec%25201.tickwave&local");
+        assert_eq!(page(&At::default()), plain);
+        let at = At {
+            annotation: Some("swd/read/377094557".into()),
+            window: Some(("377.1 ms".into(), "378ms".into())),
+        };
+        assert_eq!(
+            page(&at),
+            format!(
+                "/open.html?src={TOKEN}/rec%25201.tickwave&annotation=swd%2Fread%2F377094557\
+                 &window=377.1%20ms%20378ms&local"
+            )
+        );
+        let only_window = At {
+            window: Some(("1000".into(), "2000".into())),
+            ..At::default()
+        };
+        assert_eq!(
+            page(&only_window),
+            format!("/open.html?src={TOKEN}/rec%25201.tickwave&window=1000%202000&local")
+        );
+    }
+
+    /// tickwave-viewer's command line: each option given, then `--` and the recording, which may
+    /// be an address.
+    #[test]
+    fn the_native_viewer_is_given_every_option() {
+        let os = |s: &str| OsString::from(s);
+        assert_eq!(
+            native_args(OsStr::new("rec.tickwave"), None, &At::default()),
+            [os("--"), os("rec.tickwave")]
+        );
+        let at = At {
+            annotation: Some("first-wait".into()),
+            window: Some(("1ms".into(), "2ms".into())),
+        };
+        assert_eq!(
+            native_args(
+                OsStr::new("https://e.org/r.tickwave"),
+                Some(OsStr::new("https://e.org/r.annotations.toml")),
+                &at
+            ),
+            [
+                os("--annotations"),
+                os("https://e.org/r.annotations.toml"),
+                os("--at"),
+                os("first-wait"),
+                os("--window"),
+                os("1ms..2ms"),
+                os("--"),
+                os("https://e.org/r.tickwave"),
+            ]
+        );
     }
 
     #[test]

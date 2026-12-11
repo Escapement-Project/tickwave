@@ -2,11 +2,7 @@ use std::process::Command;
 
 #[test]
 fn native_rejects_browser_options() {
-    for (flag, value) in [
-        ("--annotations", Some("notes.toml")),
-        ("--port", Some("0")),
-        ("--no-browser", None),
-    ] {
+    for (flag, value) in [("--port", Some("0")), ("--no-browser", None)] {
         let output = Command::new(env!("CARGO_BIN_EXE_tickwave"))
             .args(["open", "--native", "capture.tickwave", flag])
             .args(value)

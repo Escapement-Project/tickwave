@@ -260,14 +260,21 @@ enum Command {
     /// Open a recording in the browser or the native viewer. In the browser, the viewer and the
     /// files are served on 127.0.0.1 until Ctrl-C. The page can save annotations to the sidecar.
     Open {
+        /// The recording: a file, or with --native an http:// or https:// address.
         recording: PathBuf,
         /// Start the installed tickwave-viewer app.
-        #[arg(long, conflicts_with_all = ["annotations", "port", "no_browser"])]
+        #[arg(long, conflicts_with_all = ["port", "no_browser"])]
         native: bool,
-        /// Browser: the sidecar's hand-written TOML file. Defaults to
-        /// `<name>.annotations.toml` beside the recording if it exists.
+        /// The sidecar's hand-written TOML file; with --native, a file or an address. Defaults
+        /// to `<name>.annotations.toml` beside the recording if it exists.
         #[arg(long)]
         annotations: Option<PathBuf>,
+        /// Open at an annotation's ID or a decoded citation, such as swd/read/377094557.
+        #[arg(long, value_name = "ID")]
+        at: Option<String>,
+        /// Open over START..END, in ticks or with time units, such as 377ms..378ms.
+        #[arg(long, value_name = "START..END", value_parser = parse_window)]
+        window: Option<(String, String)>,
         #[command(flatten)]
         serve: Serve,
     },
@@ -311,6 +318,7 @@ impl AndOpen {
                 site,
                 recording,
                 None,
+                &open::At::default(),
                 self.port.unwrap_or(0),
                 !self.no_browser,
             ),
@@ -794,15 +802,29 @@ fn execute(command: Command, max: usize) -> Result<()> {
             recording,
             native,
             annotations,
+            at,
+            window,
             serve,
         } => {
+            let at = open::At {
+                annotation: at,
+                window,
+            };
             if native {
-                open::launch_native(&recording)
+                let annotations = annotations.as_deref().map(Path::as_os_str);
+                open::launch_native(&open::native_args(recording.as_os_str(), annotations, &at))
+            } else if is_address(&recording) {
+                bail!(
+                    "tickwave open serves recordings from this computer: open {} on the Open \
+                     page, or with --native",
+                    recording.display()
+                )
             } else {
                 open_file(
                     open::viewer()?,
                     &recording,
                     annotations.as_deref(),
+                    &at,
                     serve.port,
                     !serve.no_browser,
                 )
@@ -2311,6 +2333,7 @@ fn open_file(
     site: Box<dyn open::Site>,
     recording: &Path,
     sidecar: Option<&Path>,
+    at: &open::At,
     port: u16,
     browser: bool,
 ) -> Result<()> {
@@ -2322,7 +2345,23 @@ fn open_file(
         },
         sidecar: sidecar_for(&head.header, recording, sidecar)?,
     };
-    open::serve(site, files, port, browser)
+    open::serve(site, files, at, port, browser)
+}
+
+/// Whether `path` is an address: http:// or https://, as the viewer takes one.
+fn is_address(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let scheme = text.get(..8).unwrap_or(&text).to_ascii_lowercase();
+    scheme.starts_with("http://") || scheme.starts_with("https://")
+}
+
+/// `--window`'s START..END, each end in ticks or with time units as the viewers read them.
+fn parse_window(text: &str) -> std::result::Result<(String, String), String> {
+    let read =
+        |end: &str| escapement_tickwave_view::time::parse_time(end).map(|_| end.trim().to_owned());
+    text.split_once("..")
+        .and_then(|(start, end)| Some((read(start)?, read(end)?)))
+        .ok_or_else(|| "expected START..END in ticks or with time units, such as 0ms..5ms".into())
 }
 
 /// The sidecar `open` serves with `recording`: the one `given`, or `<stem>.annotations.toml`
