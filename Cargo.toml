@@ -15,3 +15,7 @@ publish = false
 inherits = "release"
 lto = true
 codegen-units = 1
+
+# rc-zip with its name-encoding detection behind a default feature, which import leaves off.
+[patch.crates-io]
+rc-zip = { git = "https://github.com/CordlessCoder/rc-zip", rev = "ab4f462cd290a7aea2a4c0262bf13d710aec188b" }
