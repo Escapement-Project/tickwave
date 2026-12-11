@@ -311,11 +311,21 @@ fn v1_to_v0(v1: &[u8]) -> Vec<u8> {
 /// A Saleae export's files, as the saleae target's input holds them, after its rate byte; in
 /// version 0 where `v0`.
 fn export(dir: &Path, v0: bool) -> Vec<u8> {
-    let bins = files(dir, "bin");
-    let mut out = vec![bins.len() as u8];
-    for p in bins {
-        let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        let bytes = fs::read(&p).unwrap();
+    let files = files(dir, "bin")
+        .into_iter()
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read(&p).unwrap())
+        })
+        .collect();
+    pack(files, v0)
+}
+
+/// Named version 1 files as the saleae target's input holds them, after its rate byte; in version
+/// 0 where `v0`.
+fn pack(files: Vec<(String, Vec<u8>)>, v0: bool) -> Vec<u8> {
+    let mut out = vec![files.len() as u8];
+    for (name, bytes) in files {
         let bytes = if v0 { v1_to_v0(&bytes) } else { bytes };
         out.push(name.len() as u8);
         out.extend_from_slice(name.as_bytes());
@@ -323,6 +333,49 @@ fn export(dir: &Path, v0: bool) -> Vec<u8> {
         out.extend_from_slice(&bytes);
     }
     out
+}
+
+/// A Logic MSO export whose files record two rates: two analog files at 25 MS/s, beginning 16 ns
+/// after a digital file timestamped at 1 GHz, as import/tests/saleae.rs's `mso` writes it. In
+/// version 0, the digital edges' 1 GHz grid is faster than the analog rate, so it is inferred.
+fn mixed_rates(v0: bool) -> Vec<u8> {
+    let begin = -0.007f64;
+    let header = |kind: i32| {
+        let mut b = b"<SALEAE>".to_vec();
+        b.extend(1i32.to_le_bytes());
+        b.extend(kind.to_le_bytes());
+        b.extend(1i64.to_le_bytes());
+        b
+    };
+    let edges = [100u32, 517, 4_000, 4_001, 19_999];
+    let mut digital = header(0);
+    digital.extend(0u32.to_le_bytes());
+    digital.extend(1e9f64.to_le_bytes());
+    digital.extend(begin.to_le_bytes());
+    digital.extend((begin + 20e-6).to_le_bytes());
+    digital.extend((edges.len() as i64).to_le_bytes());
+    for k in edges {
+        digital.extend((begin + f64::from(k) * 1e-9).to_le_bytes());
+    }
+    let analog = |channel: u8| {
+        let mut b = header(1);
+        // Its begin, trigger, rate, downsample and count.
+        b.extend((-0.006999984f64).to_le_bytes());
+        b.extend(0f64.to_le_bytes());
+        b.extend(25e6f64.to_le_bytes());
+        b.extend(1u64.to_le_bytes());
+        b.extend(64u64.to_le_bytes());
+        for i in 0..64u8 {
+            b.extend((f32::from(i) * 0.25 - f32::from(channel)).to_le_bytes());
+        }
+        b
+    };
+    let files = vec![
+        ("analog_0.bin".to_owned(), analog(0)),
+        ("analog_1.bin".to_owned(), analog(1)),
+        ("digital_3_0.bin".to_owned(), digital),
+    ];
+    pack(files, v0)
 }
 
 #[derive(Parser)]
@@ -639,6 +692,12 @@ fn main() {
             c.put("saleae", &name, &[&[0u8][..], &e].concat());
             c.put("convert", &name, &[&[0u8, 0, 0][..], &e].concat());
         }
+    }
+    for v0 in [false, true] {
+        let e = mixed_rates(v0);
+        let name = if v0 { "mixed-rates-v0" } else { "mixed-rates" };
+        c.put("saleae", name, &[&[0u8][..], &e].concat());
+        c.put("convert", name, &[&[0u8, 0, 0][..], &e].concat());
     }
     for (target, n) in &c.count {
         println!("{target}: {n} seeds");
