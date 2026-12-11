@@ -4,6 +4,7 @@ pub mod drift;
 pub mod input;
 pub mod merge;
 pub mod recording;
+pub mod repair;
 pub mod saleae;
 pub mod shape;
 pub mod sigrok;

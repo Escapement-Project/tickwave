@@ -25,12 +25,13 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::{RateOrigin, Recording, SourceFormat};
 use escapement_tickwave_format::recut::{RecutError, Recutter};
-use escapement_tickwave_format::repair::{RepairError, Repairer};
+#[cfg(test)]
+use escapement_tickwave_format::repair::RepairError;
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_format::verify::verify_limited;
-use escapement_tickwave_format::writer::{
-    Bundle, Compression, Finished, MAX_TARGET, WriteOptions, generator_file,
-};
+#[cfg(test)]
+use escapement_tickwave_format::writer::generator_file;
+use escapement_tickwave_format::writer::{Bundle, Compression, Finished, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::convert::{
     self, Keep, Pass, Progress, Settings, Step, counted, select, set_units,
 };
@@ -38,7 +39,7 @@ use escapement_tickwave_import::input::map;
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::{Plan, check_time};
 use escapement_tickwave_import::sigrok::Skipped;
-use escapement_tickwave_import::{drift, merge};
+use escapement_tickwave_import::{drift, merge, repair};
 use escapement_tickwave_import::{saleae, sigrok, vcd};
 use indicatif::ProgressStyle;
 use tracing::span::EnteredSpan;
@@ -2160,95 +2161,50 @@ impl<'a> Form<'a> {
 }
 
 fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
-    let mut opened = fs::File::open(file).with_context(|| format!("reading {}", file.display()))?;
-    let len = opened.metadata()?.len();
-    let mut repairer = Repairer::new(level);
-    repairer.bundle(Bundle::generated(stem_of(output)));
-    let mut chunk = vec![0; 1 << 20];
-    loop {
-        let n = opened.read(&mut chunk)?;
-        if n == 0 {
-            break;
-        }
-        repairer.feed(&chunk[..n])?;
+    let len = fs::metadata(file)
+        .with_context(|| format!("reading {}", file.display()))?
+        .len();
+    let repaired =
+        match repair::repair_file(file, output, level, &mut |_| ControlFlow::Continue(())) {
+            Ok(repaired) => repaired,
+            Err(e @ (repair::Error::Shaped | repair::Error::Damaged { .. })) => {
+                bail!("{} {e}", file.display())
+            }
+            Err(repair::Error::Repair(e)) => {
+                return Err(e).with_context(|| format!("repairing {}", file.display()));
+            }
+            Err(repair::Error::Recut(e)) => {
+                return Err(e).with_context(|| format!("re-cutting {}", file.display()));
+            }
+            Err(e) => return Err(e.into()),
+        };
+    for g in &repaired.generated {
+        info!("{}: {}", g.path.display(), annotations(g.lines));
     }
-    let repaired = match repairer.finish() {
-        Ok(repaired) => repaired,
-        Err(RepairError::Shaped(_)) => bail!(
-            "{} states the spans its channels keep, as a moved, trimmed or merged recording does, \
-             so it isn't repaired: make it again from its sources",
-            file.display()
-        ),
-        Err(RepairError::Damaged { at }) => {
-            let random = match read_footer(file) {
-                Ok(_) => "It reads at random, as `tickwave info` and the viewer read it",
-                Err(_) => "It doesn't read at random either",
-            };
-            bail!(
-                "{} is finished, its footer and trailer whole, but its records stop at byte {at}: \
-                 it is damaged, not cut off, so it isn't repaired. {random}",
-                file.display()
-            )
-        }
-        Err(e) if let Some(why) = recut_instead(&e) => {
-            // Repair keeps the bytes before the cut; a re-cut writes them again without the
-            // record.
-            let (finished, lines) = recut_into(
-                file,
-                output,
-                WriteOptions::default()
-                    .with_level(level)
-                    .with_compression(Compression::Offload),
-            )?;
-            write_generated(output)?;
-            lines.report();
-            info!(
-                "{}: re-cut, as {why}; {} blocks to {}, {}",
-                output.display(),
-                blocks(&finished.header),
-                seconds(finished.header.length, &finished.header),
-                finished.header.content_id
-            );
-            return Ok(());
-        }
-        Err(e) => return Err(e).with_context(|| format!("repairing {}", file.display())),
-    };
-    write_atomically(output, |out| {
-        copy_then(&mut opened, repaired.keep, &repaired.tail, out)
-    })?;
-    write_generated(output)?;
     Lines {
         left_out: repaired.left_out,
         carried: repaired.carried,
     }
     .report();
-    info!(
-        "{}: {} of {} bytes kept, {} blocks to {}, {}",
-        output.display(),
-        repaired.keep,
-        len,
-        blocks(&repaired.header),
-        seconds(repaired.header.length, &repaired.header),
-        repaired.header.content_id
-    );
-    Ok(())
-}
-
-/// Why repair can't keep the bytes before the cut, which a re-cut writes again: a record there
-/// that a copy can't hold. None for any other refusal.
-fn recut_instead(e: &RepairError) -> Option<String> {
-    match e {
-        RepairError::GapRecordKept {
-            channel, from, to, ..
-        } => Some(format!(
-            "the record of channel {channel}'s gap from {from} to {to} lies before the cut and \
-             the header can't leave the gap out"
-        )),
-        RepairError::AuxiliaryKept { kind, .. } => Some(format!(
-            "an auxiliary record, of kind {kind}, lies before the cut, and a copy holds none"
-        )),
-        _ => None,
+    let h = &repaired.header;
+    match repaired.made {
+        repair::Made::Kept { bytes } => info!(
+            "{}: {bytes} of {len} bytes kept, {} blocks to {}, {}",
+            output.display(),
+            blocks(h),
+            seconds(h.length, h),
+            h.content_id
+        ),
+        repair::Made::Recut { why } => info!(
+            "{}: re-cut, as {why}; {} blocks to {}, {}",
+            output.display(),
+            blocks(h),
+            seconds(h.length, h),
+            h.content_id
+        ),
+        _ => {}
     }
+    Ok(())
 }
 
 /// What repair or a re-cut says of the annotation lines it wrote again: each it left out, as it
@@ -2267,86 +2223,6 @@ impl Lines {
             info!("{what}");
         }
     }
-}
-
-/// Each annotation generator's file beside `output`, as `<stem>.<source>.jsonl`, from the parts
-/// of the recording there, a part at a time. Each is written as `<name>.partial` and renamed once
-/// every file has every line. An error leaves no `.partial` file; a failed rename leaves the files
-/// renamed before it.
-fn write_generated(output: &Path) -> Result<()> {
-    let (mut file, _, footer) = read_footer(output)?;
-    let stem = stem_of(output);
-    let dir = output.parent().unwrap_or(Path::new(""));
-    let mut files: Vec<Generated> = Vec::new();
-    let written = footer
-        .each_generated_line(
-            |offset, len| -> Result<Vec<u8>> {
-                let mut bytes = vec![0; len as usize];
-                file.seek(SeekFrom::Start(offset))?;
-                file.read_exact(&mut bytes)?;
-                Ok(bytes)
-            },
-            |source, line| {
-                let g = match files.iter().position(|g| g.source == source) {
-                    Some(g) => g,
-                    None => {
-                        let path = dir.join(format!("{stem}.{source}.jsonl"));
-                        let mut partial = path.as_os_str().to_owned();
-                        partial.push(".partial");
-                        let partial = PathBuf::from(partial);
-                        let out = fs::File::create(&partial)
-                            .with_context(|| format!("creating {}", partial.display()))?;
-                        files.push(Generated {
-                            source: source.to_owned(),
-                            path,
-                            partial,
-                            out: std::io::BufWriter::new(out),
-                            lines: 0,
-                        });
-                        let g = files.len() - 1;
-                        let head = generator_file(source, None, footer.header.content_id, &[]);
-                        files[g].out.write_all(head.as_bytes())?;
-                        g
-                    }
-                };
-                writeln!(files[g].out, "{line}")?;
-                files[g].lines += 1;
-                Ok(())
-            },
-        )
-        .and_then(|()| {
-            for g in &mut files {
-                g.out.flush()?;
-                g.out.get_ref().sync_all()?;
-            }
-            Ok(())
-        })
-        .with_context(|| format!("writing the generator files beside {}", output.display()));
-    if let Err(e) = written {
-        for g in &files {
-            let _ = fs::remove_file(&g.partial);
-        }
-        return Err(e);
-    }
-    for (i, g) in files.iter().enumerate() {
-        if let Err(e) = fs::rename(&g.partial, &g.path) {
-            for g in &files[i..] {
-                let _ = fs::remove_file(&g.partial);
-            }
-            return Err(e).with_context(|| format!("renaming to {}", g.path.display()));
-        }
-        info!("{}: {}", g.path.display(), annotations(g.lines));
-    }
-    Ok(())
-}
-
-/// A generator's file beside a repaired copy, while its lines go in.
-struct Generated {
-    source: String,
-    path: PathBuf,
-    partial: PathBuf,
-    out: std::io::BufWriter<fs::File>,
-    lines: u64,
 }
 
 fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> {
