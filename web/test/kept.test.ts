@@ -218,3 +218,14 @@ test("an older window's answer that comes while a newer one is out is drawn unti
   assert.equal(d.settled(at(4)), true);
   d.close();
 });
+
+test("nested zooms keep the widest answer until a newer one covers the drawn window", async () => {
+  const { d } = await bound();
+  const zoom = (i: number) => ({ start: i, end: 100 - i });
+  for (let i = 0; i <= 6; i++) await answered(d, zoom(i));
+  assert.equal(windows(d).length, KEPT_AT_MOST);
+  assert.deepEqual(windows(d).at(-1), zoom(0));
+  d.prune(zoom(6));
+  assert.equal(d.kept, null);
+  d.close();
+});

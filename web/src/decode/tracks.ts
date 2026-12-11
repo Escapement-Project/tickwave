@@ -255,7 +255,15 @@ export class ViewDecode {
     // What was drawn for another window is kept under this one, unless the analyses changed since
     // it was asked for.
     if (was && (was.start !== asked.window.start || was.end !== asked.window.end) && this.#answersEpoch === this.#epoch && this.#answers.some((a) => a !== null)) {
-      this.#kept = [{ window: was, answers: this.#answers }, ...this.#kept].slice(0, KEPT_AT_MOST);
+      this.#kept = [{ window: was, answers: this.#answers }, ...this.#kept];
+      if (this.#kept.length > KEPT_AT_MOST) {
+        // During successive zooms only the widest answer may still cover the edges: the oldest that
+        // another covers goes, else the oldest.
+        const covered = this.#kept.findLastIndex(({ window: w }, i) =>
+          this.#kept.some(({ window: other }, j) => i !== j && other.start <= w.start && other.end >= w.end),
+        );
+        this.#kept.splice(covered < 0 ? this.#kept.length - 1 : covered, 1);
+      }
     }
     this.#answersEpoch = epoch;
     this.#answered = asked;

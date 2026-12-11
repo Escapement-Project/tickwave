@@ -1000,3 +1000,22 @@ test("an inset's arrow keys glide along its span from where it is drawn, never o
   expect(starts.every((s) => at(s, before.start) || at(s, to.start))).toBe(true);
   expect(at(starts[starts.length - 1], to.start)).toBe(true);
 });
+
+test("successive zoom answers keep the edges still on screen after more than four steps", async ({ page }) => {
+  const view = await ready(page, DECODED);
+  const before = await win(view);
+  const first = await (await recordTrack(view, 0))();
+  // Hold the ease at its first frame while the worker answers each narrower window.
+  await page.evaluate(() => {
+    const now = performance.now();
+    performance.now = () => now;
+  });
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press("+");
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  const last = await (await recordTrack(view, 0))();
+  const plot = plotOf(first[0], before);
+  const seen = shares([...first, ...last], plot, [[before.start, before.end]]);
+  expect(seen[0].share).toBeGreaterThan(0.95);
+});

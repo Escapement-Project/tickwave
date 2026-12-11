@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Decoded items stay visible at the edges as you zoom in several steps in a row.
+
 After a decoder settings change, `settled()` waits for the tracks to redraw.
 
 Views and insets stay sharp when you zoom the page or move it to another display.
