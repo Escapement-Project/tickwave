@@ -1,11 +1,15 @@
 //! Repair of a file of 10,000 markers cut at 60 %, and reading its generator lines back from the
-//! copy, as instructions and estimated cycles under Callgrind.
+//! copy; and the same file repaired and re-cut as `tickwave repair` and `tickwave recut` do, a
+//! file in and a copy out, as instructions and estimated cycles under Callgrind.
 use std::hint::black_box;
+use std::ops::ControlFlow;
+use std::path::PathBuf;
 
 use escapement_tickwave_bench::Capture;
 use escapement_tickwave_format::decode::{DecodeError, Footer, from_memory};
 use escapement_tickwave_format::repair::Repairer;
-use escapement_tickwave_format::writer::Bundle;
+use escapement_tickwave_format::writer::{Bundle, WriteOptions};
+use escapement_tickwave_import::repair::{recut_file, repair_file};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
 
@@ -47,7 +51,36 @@ fn generated_lines(file: Vec<u8>) {
     black_box(n);
 }
 
-library_benchmark_group!(name = repair_group, benchmarks = [repair, generated_lines]);
+/// The cut file, and where its copy goes, in a folder of the bench's own.
+fn files((capture, name): (Capture, &str)) -> (PathBuf, PathBuf) {
+    let dir = std::path::Path::new(DIR).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("cut.tickwave");
+    std::fs::copy(capture.path(DIR), &input).unwrap();
+    (input, dir.join("copy.tickwave"))
+}
+
+// As `tickwave repair`: the copy written, the generator files beside it, the copy read back.
+#[library_benchmark]
+#[bench::cut_markers(args = ((Capture::CutMarkers, "repair-file"),), setup = files)]
+fn file_repaired((input, output): (PathBuf, PathBuf)) {
+    let go = &mut |_| ControlFlow::Continue(());
+    black_box(repair_file(&input, &output, 3, go).unwrap());
+}
+
+// As `tickwave recut`: the file written again, the copy read back.
+#[library_benchmark]
+#[bench::cut_markers(args = ((Capture::CutMarkers, "recut-file"),), setup = files)]
+fn file_recut((input, output): (PathBuf, PathBuf)) {
+    let go = &mut |_| ControlFlow::Continue(());
+    black_box(recut_file(&input, &output, WriteOptions::default(), go).unwrap());
+}
+
+library_benchmark_group!(
+    name = repair_group,
+    benchmarks = [repair, generated_lines, file_repaired, file_recut]
+);
 
 // A flamegraph of each bench beside its Callgrind output, under target/gungraun/.
 main!(
