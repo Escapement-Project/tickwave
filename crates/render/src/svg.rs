@@ -1,0 +1,337 @@
+//! The drawing list as an SVG that stands alone: shown at the scene's CSS size, its coordinates
+//! device pixels. Each colour is a page's token with the design system's value after it, by day,
+//! and by night where the reader's system is, so the image follows the reader's face and, set
+//! inline in a page of the project, that page's tokens. The faces it uses are subsets in data URIs,
+//! so text stays text and loads nothing.
+
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+use crate::Error;
+use crate::scene::{Item, Paint, Scene, Trace};
+use crate::text::font_face;
+use crate::tokens;
+
+/// A number as SVG takes it: to a thousandth of a device pixel, no trailing zeros.
+fn num(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    match s {
+        "-0" | "" => "0".to_owned(),
+        s => s.to_owned(),
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whether a paint fills or strokes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Use {
+    Fill,
+    Stroke,
+}
+
+impl Use {
+    fn property(self) -> &'static str {
+        match self {
+            Use::Fill => "fill",
+            Use::Stroke => "stroke",
+        }
+    }
+}
+
+/// The class a paint takes for a use: `f-ink-2`, `s-trace`.
+fn class(paint: Paint, use_: Use) -> String {
+    let p = match use_ {
+        Use::Fill => 'f',
+        Use::Stroke => 's',
+    };
+    match paint {
+        Paint::Role(name) => format!("{p}-{name}"),
+        Paint::Trace => format!("{p}-trace"),
+    }
+}
+
+/// A role's value: the page's token, else the design system's value on the face.
+fn role(name: &str, night: bool) -> String {
+    debug_assert!(
+        crate::scene::ROLES.contains(&name),
+        "{name} is not in ROLES"
+    );
+    let pair = tokens::role(name).unwrap_or_else(|| panic!("a role tokens.css gives: {name}"));
+    let value = if night { &pair.night } else { &pair.day };
+    format!("var(--{name},{value})")
+}
+
+/// The trace's value on a face, as web/src/palette.ts resolves it: the page's series, else the
+/// stored colour, else ink.
+fn trace(t: &Trace, night: bool) -> String {
+    let own = match &t.stored {
+        Some((day, n)) => (if night { n } else { day }).clone(),
+        None => role("ink", night),
+    };
+    match &t.series {
+        Some(series) => format!("var(--series-{series},{own})"),
+        None => own,
+    }
+}
+
+fn value(paint: Paint, t: &Trace, night: bool) -> String {
+    match paint {
+        Paint::Role(name) => role(name, night),
+        Paint::Trace => trace(t, night),
+    }
+}
+
+/// Each paint the items use, and how.
+fn uses(items: &[Item], out: &mut BTreeSet<(Paint, Use)>) {
+    for item in items {
+        match item {
+            Item::Rect { paint, .. } | Item::Text { paint, .. } | Item::Strip { paint, .. } => {
+                out.insert((*paint, Use::Fill));
+            }
+            Item::Path { paint, .. } => {
+                out.insert((*paint, Use::Stroke));
+            }
+            Item::Clip { items, .. } => uses(items, out),
+        }
+    }
+}
+
+fn style(scene: &Scene) -> Result<String, Error> {
+    let mut used = BTreeSet::new();
+    uses(&scene.items, &mut used);
+    let mut css = String::new();
+    for (face, chars) in &scene.drawn {
+        css.push_str(&font_face(*face, chars)?);
+        css.push('\n');
+    }
+    for (face, _) in &scene.drawn {
+        let _ = writeln!(
+            css,
+            ".t{}{{font-family:\"{}\",{};font-weight:{}}}",
+            face.weight(),
+            face.family(),
+            face.fallback(),
+            face.weight()
+        );
+    }
+    let rules = |night: bool| {
+        (used.iter())
+            .map(|&(paint, use_)| {
+                let v = value(paint, &scene.trace, night);
+                format!(".{}{{{}:{v}}}", class(paint, use_), use_.property())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    css.push_str(&rules(false));
+    let _ = write!(
+        css,
+        "\n@media (prefers-color-scheme: dark) {{\n{}\n}}",
+        rules(true)
+    );
+    Ok(css)
+}
+
+fn items(out: &mut String, items: &[Item], clips: &mut usize) {
+    for item in items {
+        match item {
+            Item::Rect {
+                x,
+                y,
+                w,
+                h,
+                paint,
+                alpha,
+            } => {
+                let _ = write!(
+                    out,
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"{}\"",
+                    num(*x),
+                    num(*y),
+                    num(*w),
+                    num(*h),
+                    class(*paint, Use::Fill)
+                );
+                if *alpha < 1.0 {
+                    let _ = write!(out, " fill-opacity=\"{}\"", num(*alpha));
+                }
+                out.push_str("/>\n");
+            }
+            Item::Strip {
+                left,
+                y,
+                depth,
+                alpha,
+                paint,
+            } => {
+                // A path an opacity, each run of columns at it a rect: an opacity's runs share
+                // a path, so the file follows the shades drawn, not the columns.
+                let mut by: std::collections::BTreeMap<u8, String> = Default::default();
+                let mut c = 0;
+                while c < alpha.len() {
+                    let (a, start) = (alpha[c], c);
+                    while c < alpha.len() && alpha[c] == a {
+                        c += 1;
+                    }
+                    if a > 0 {
+                        let w = (c - start) as f64;
+                        let _ = write!(
+                            by.entry(a).or_default(),
+                            "M{} {}h{}v{}h-{}z",
+                            num(left + start as f64),
+                            num(*y),
+                            num(w),
+                            num(*depth),
+                            num(w)
+                        );
+                    }
+                }
+                for (a, d) in by {
+                    let _ = write!(
+                        out,
+                        "<path d=\"{d}\" class=\"{}\"",
+                        class(*paint, Use::Fill)
+                    );
+                    if a < 255 {
+                        let _ = write!(out, " fill-opacity=\"{}\"", num(f64::from(a) / 255.0));
+                    }
+                    out.push_str("/>\n");
+                }
+            }
+            Item::Path { runs, width, paint } => {
+                let mut d = String::new();
+                for run in runs.iter().filter(|r| r.len() > 1) {
+                    for (k, (x, y)) in run.iter().enumerate() {
+                        let op = if k == 0 { 'M' } else { 'L' };
+                        let _ = write!(d, "{op}{} {}", num(*x), num(*y));
+                    }
+                }
+                if d.is_empty() {
+                    continue;
+                }
+                let _ = writeln!(
+                    out,
+                    "<path d=\"{d}\" class=\"{}\" fill=\"none\" stroke-width=\"{}\" stroke-miterlimit=\"10\"/>",
+                    class(*paint, Use::Stroke),
+                    num(*width)
+                );
+            }
+            Item::Text {
+                x,
+                y,
+                face,
+                size,
+                paint,
+                text,
+                squeeze,
+            } => {
+                let _ = write!(
+                    out,
+                    "<text x=\"{}\" y=\"{}\" class=\"{} t{}\" font-size=\"{}\"",
+                    num(*x),
+                    num(*y),
+                    class(*paint, Use::Fill),
+                    face.weight(),
+                    num(*size)
+                );
+                if let Some(w) = squeeze {
+                    let _ = write!(
+                        out,
+                        " textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\"",
+                        num(*w)
+                    );
+                }
+                let _ = writeln!(out, ">{}</text>", escape(text));
+            }
+            Item::Clip {
+                rects,
+                items: inner,
+            } => {
+                *clips += 1;
+                let id = *clips;
+                let _ = write!(out, "<clipPath id=\"c{id}\">");
+                for (x, y, w, h) in rects {
+                    let _ = write!(
+                        out,
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+                        num(*x),
+                        num(*y),
+                        num(*w),
+                        num(*h)
+                    );
+                }
+                let _ = writeln!(out, "</clipPath>\n<g clip-path=\"url(#c{id})\">");
+                self::items(out, inner, clips);
+                out.push_str("</g>\n");
+            }
+        }
+    }
+}
+
+impl Scene {
+    /// The scene as a standalone SVG document. Its text is laid out at its font size, unhinted
+    /// (`geometricPrecision`): a browser that hints it instead, at the size the image is shown
+    /// at, rounds each glyph's advance, and a name comes out wider than the room it was fitted
+    /// to.
+    pub fn svg(&self) -> Result<String, Error> {
+        let mut out = String::new();
+        let s = self.scale;
+        let _ = writeln!(
+            out,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" text-rendering=\"geometricPrecision\">",
+            num(self.width),
+            num(self.height),
+            num(self.width * s),
+            num(self.height * s)
+        );
+        let _ = writeln!(out, "<style>\n{}\n</style>", self.style()?);
+        items(&mut out, &self.items, &mut 0);
+        out.push_str("</svg>\n");
+        Ok(out)
+    }
+
+    fn style(&self) -> Result<String, Error> {
+        style(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_short_and_never_negative_zero() {
+        assert_eq!(num(1.0), "1");
+        assert_eq!(num(1.25), "1.25");
+        assert_eq!(num(-0.0001), "0");
+        assert_eq!(num(2.0004), "2");
+        assert_eq!(num(1234.5678), "1234.568");
+    }
+
+    #[test]
+    fn a_trace_takes_the_series_then_the_stored_colour_then_ink() {
+        let both = Trace {
+            series: Some("verge".into()),
+            stored: Some(("#d9480f".into(), "#ff8a50".into())),
+        };
+        assert_eq!(trace(&both, false), "var(--series-verge,#d9480f)");
+        assert_eq!(trace(&both, true), "var(--series-verge,#ff8a50)");
+        let none = Trace::default();
+        assert_eq!(trace(&none, false), "var(--ink,#11171d)");
+        assert_eq!(trace(&none, true), "var(--ink,#e6ebee)");
+    }
+}

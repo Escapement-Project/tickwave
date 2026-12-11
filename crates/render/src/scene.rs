@@ -1,0 +1,97 @@
+//! What a render draws, as a list both writers take: rects, stroked paths and text, in device
+//! pixels, each in a colour role and an opacity, some under a clip.
+
+use std::collections::BTreeSet;
+
+use crate::text::Face;
+
+/// A colour: one of the design system's roles, or the trace's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Paint {
+    /// A role of site/tokens.css by its name, `ink-2` say.
+    Role(&'static str),
+    /// The trace's: the page's series where the ask names one, else the stored view's colour,
+    /// else ink (web/src/palette.ts, `resolvePalette`).
+    Trace,
+}
+
+/// The roles a render draws with: none of them may be one the reader's contrast setting changes
+/// (tokens.rs holds it to that).
+pub(crate) const ROLES: [&str; 4] = ["surface", "ink", "ink-2", "hair"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Item {
+    Rect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        paint: Paint,
+        alpha: f64,
+    },
+    /// Columns a device px wide from `left`, each filled `depth` deep from `y` at its opacity out
+    /// of 255: a layer of a trace's fills, as a canvas draws a strip of one-pixel columns
+    /// stretched to the layer's depth.
+    Strip {
+        left: f64,
+        y: f64,
+        depth: f64,
+        alpha: Vec<u8>,
+        paint: Paint,
+    },
+    /// Stroked, not filled: each run a move then lines, `width` wide, butt ends and mitred joins
+    /// as a canvas strokes.
+    Path {
+        runs: Vec<Vec<(f64, f64)>>,
+        width: f64,
+        paint: Paint,
+    },
+    /// Its baseline's start at (x, y). Where it is wider than `squeeze`, it is drawn squeezed into
+    /// that width, as a canvas's `fillText` with a `maxWidth` draws it.
+    Text {
+        x: f64,
+        y: f64,
+        face: Face,
+        size: f64,
+        paint: Paint,
+        text: String,
+        squeeze: Option<f64>,
+    },
+    /// `items` drawn inside `rects` alone.
+    Clip {
+        rects: Vec<(f64, f64, f64, f64)>,
+        items: Vec<Item>,
+    },
+}
+
+/// The trace's colour as a render knows it: the series the ask names, and the stored view's
+/// colour, day and night.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Trace {
+    pub series: Option<String>,
+    pub stored: Option<(String, String)>,
+}
+
+/// A window of a recording drawn: its size in CSS pixels, how many device pixels each takes, the
+/// drawing list, and the text it holds by face.
+#[derive(Clone, Debug)]
+pub struct Scene {
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) scale: f64,
+    pub(crate) items: Vec<Item>,
+    pub(crate) trace: Trace,
+    pub(crate) drawn: Vec<(Face, BTreeSet<char>)>,
+}
+
+impl Scene {
+    /// Its width in CSS pixels: what an image of it is shown at.
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+
+    /// Its height in CSS pixels.
+    pub fn height(&self) -> f64 {
+        self.height
+    }
+}

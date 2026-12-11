@@ -1,0 +1,22 @@
+[package]
+name = "escapement-tickwave-render"
+version = "0.2.0"
+edition.workspace = true
+# The fonts it carries (crates/desktop/fonts) are under the SIL Open Font License, each family's
+# text beside its files.
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+escapement-tickwave-view = { version = "0.2.0", path = "../view", default-features = false }
+harfrust = "0.16.2"
+read-fonts = "0.47.0"
+skera = "0.10.0"
+skrifa = "0.50.0"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+escapement-tickwave-bench = { path = "../bench" }
+roxmltree = "0.21.3"
