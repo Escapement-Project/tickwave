@@ -2,7 +2,9 @@
 // Rust view core's tests read too. Expected values are worked by hand.
 
 import type { Palette } from "../src/palette.ts";
-import { limits, moveEach, neutral, ranges, rows, swatchLength, traceColour, traceDash, zoomEach, type Scale } from "../src/render/overlay.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { limits, moveEach, neutral, overlaysIn, ranges, rows, swatchLength, traceColour, traceDash, zoomEach, type Scale } from "../src/render/overlay.ts";
 import { scaleLimits, type ValueRange } from "../src/render/scale.ts";
 import { runTable } from "./tables.ts";
 
@@ -24,6 +26,8 @@ const palette = (night: boolean): Palette => ({
   fontFigures: "",
   lineWeight: 1.5,
   roleTokens: () => ({ colour: null, weight: null, dash: null }),
+  seriesColour: () => null,
+  dashToken: () => null,
 });
 
 const dashOut = (d: readonly number[] | null) => d ?? "solid";
@@ -40,4 +44,18 @@ runTable("overlay", {
   dash: (a) => dashOut(traceDash(a.dash, a.place, (name) => a.tokens[name] ?? null)),
   colour: (a) => traceColour(palette(a.night), a.series, a.colour, a.place),
   swatch_length: (a) => swatchLength(dashIn(a.dash), a.line_width, a.at_least),
+});
+
+test("overlaysIn: each trace's channel by its index, and an overlay naming a channel the recording lacks left out", () => {
+  const trace = (channel: string) => ({ channel, series: null, colour: null, dash: null });
+  const index = (name: string) => ({ V: 2, I: 0 })[name] ?? null;
+  const got = overlaysIn(
+    [
+      { label: "Supply", scale: "own", traces: [trace("V"), { ...trace("I"), series: "verge", dash: [2, 1] }] },
+      { label: null, scale: "shared", traces: [trace("V"), trace("X")] },
+    ],
+    index,
+  );
+  const at = (channel: number) => ({ channel, series: null, colour: null, dash: null });
+  assert.deepEqual(got, [{ label: "Supply", scale: "own", traces: [at(2), { ...at(0), series: "verge", dash: [2, 1] }] }]);
 });

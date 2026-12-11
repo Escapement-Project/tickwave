@@ -35,16 +35,19 @@ function plot(window: [number, number], src: Source) {
   let tile: Tile | null = null;
   void src.edges(0, start, end).then((data) => (tile = { kind: "edges", start, end, data }));
   const track = { channel, index: 0, failed: false, get tile() { return tile; }, layers: () => (tile ? [{ tile, start, end }] : []) };
-  return {
-    layout: { plotLeft: 0, plotRight: 10_000, rows: [{ top: 0, height: 20 }] },
+  // The row reads the plot's track, which a test swaps for another's.
+  const p = {
+    layout: { plotLeft: 0, plotRight: 10_000, rows: [{ top: 0, height: 20, get track() { return p.tracks[0]; } }] },
     view: { start: 0, end: 10_000 },
     tracks: [track],
+    trackOf: () => p.tracks[0],
     pulseMark: null,
     hit: () => ({ area: "row", row: 0 }),
     tickAt: (x: number) => x,
     markFits: () => ({ width: false, period: false }),
     invalidate: () => {},
   };
+  return p;
 }
 
 /** A prober over `p`, and the readings it has given, in order. */

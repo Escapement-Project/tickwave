@@ -16,13 +16,28 @@ export interface StoredView {
   readonly colour: Colour | null;
 }
 
+/** An overlay a sidecar declares (ANNOTATIONS.md, "Overlays"): its traces' channels by name, as
+ * the Rust reader gives them, those that hold to the rules. */
+export interface DeclaredOverlay {
+  readonly label: string | null;
+  readonly scale: "shared" | "own";
+  readonly traces: readonly {
+    readonly channel: string;
+    readonly series: string | null;
+    readonly colour: Colour | null;
+    /** (dash, gap) pairs in line widths. */
+    readonly dash: readonly number[] | null;
+  }[];
+}
+
 /** What a sidecar declares beside its annotations. */
 export interface Declared {
   readonly roles: readonly Role[];
   readonly view: StoredView | null;
+  readonly overlays: readonly DeclaredOverlay[];
 }
 
-export const NONE_DECLARED: Declared = { roles: [], view: null };
+export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [] };
 
 /** A sidecar's annotations as a reader resolves them, and what it declares. */
 export interface Sidecar extends Declared {
@@ -152,8 +167,8 @@ export interface Resolved {
   /** A bundled sidecar read a range at a time, with some of its annotations still to read: a
    * hand-written `ref`, and the bundle's own problems, wait for every one. */
   readonly partial: boolean;
-  /** The roles the sidecar declares, in order, and the stored view: a bundle's whole before any
-   * of its parts is read. */
+  /** The roles the sidecar declares, in order, the stored view and the overlays: a bundle's whole
+   * before any of its parts is read. */
   readonly declared: Declared;
   /** Its `[[decode]]` tables and its aliases of decoded items: a bundle's whole before any of its
    * parts is read. */
@@ -224,8 +239,8 @@ export function byTime(a: Annotation, b: Annotation): number {
 }
 
 /** What the Rust resolver says a sidecar declares, as the page holds it. */
-export function declaredFromCore(roles: readonly Role[] | undefined, view: StoredView | null | undefined): Declared {
-  return { roles: roles ?? [], view: view ?? null };
+export function declaredFromCore(roles: readonly Role[] | undefined, view: StoredView | null | undefined, overlays: readonly DeclaredOverlay[] | undefined): Declared {
+  return { roles: roles ?? [], view: view ?? null, overlays: overlays ?? [] };
 }
 
 /** One annotation as the Rust resolver serialises it. */

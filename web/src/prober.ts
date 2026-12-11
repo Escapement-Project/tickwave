@@ -144,7 +144,7 @@ export class Prober {
     const f = this.#from;
     if (!p || !f) return;
     const row = this.#plot.hit(p.x, p.y);
-    const tile = row.area === "row" ? this.#plot.tracks[row.row]?.tile : null;
+    const tile = row.area === "row" ? this.#plot.trackOf(row.row)?.tile : null;
     if (f.x !== p.x || f.y !== p.y || f.start !== this.#plot.view.start || f.end !== this.#plot.view.end || f.tile !== tile) this.probe();
   }
 
@@ -185,8 +185,9 @@ export class Prober {
       return false;
     }
     const row = hit.row;
-    const track = this.#plot.tracks[row];
-    const tile = track?.tile ?? null;
+    // An overlaid row reads its first trace.
+    const track = l.rows[row].track;
+    const tile = track.tile;
     this.#from = { x: p.x, y: p.y, start: this.#plot.view.start, end: this.#plot.view.end, tile };
     const col = Math.floor(p.x - l.plotLeft) + l.plotLeft;
     const t0 = this.#plot.tickAt(col);

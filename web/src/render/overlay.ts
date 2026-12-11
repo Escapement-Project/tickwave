@@ -3,11 +3,35 @@
 // and a trace's colour, its dash and its key's swatch. A port of crates/view's `overlay`; both are
 // held to testdata/view/overlay.json.
 
+import type { DeclaredOverlay } from "../annotations.ts";
 import type { Palette } from "../palette.ts";
 import { dashFits, type Colour } from "../roles.ts";
 import { moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "./scale.ts";
 
 export type Scale = "shared" | "own";
+
+/** An overlay a sidecar declares, its traces' channels by index: `overlaysIn` gives them. */
+export interface Overlay {
+  readonly label: string | null;
+  readonly scale: Scale;
+  /** In the sidecar's order, the order they draw in: the later over the earlier. A trace's place
+   * here sets the colour and dash it falls back on. */
+  readonly traces: readonly {
+    readonly channel: number;
+    readonly series: string | null;
+    readonly colour: Colour | null;
+    readonly dash: readonly number[] | null;
+  }[];
+}
+
+/** The overlays `declared` gives, each trace's channel by its index (`index`, null for none). One
+ * naming a channel the recording doesn't have, which a checked sidecar doesn't, is left out. */
+export function overlaysIn(declared: readonly DeclaredOverlay[], index: (name: string) => number | null): Overlay[] {
+  return declared.flatMap((o) => {
+    const traces = o.traces.map((t) => ({ ...t, channel: index(t.channel) }));
+    return traces.every((t) => t.channel !== null) ? [{ label: o.label, scale: o.scale, traces: traces as Overlay["traces"] }] : [];
+  });
+}
 
 /** A row a view lays out: a channel in a row of its own, or an overlay, by its index in the
  * overlays `rows` took, and the places in its list of traces that the row draws, in that order. */

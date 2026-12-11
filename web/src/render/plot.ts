@@ -7,6 +7,7 @@ import { rgba, type Palette } from "../palette.ts";
 import { formatMarks, MINUS, NBSP, niceStep } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { rangeMarks, type ValueRange } from "./scale.ts";
+import { ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
 import {
   axisPeriod,
   channelExtent,
@@ -52,6 +53,31 @@ interface Shapes {
   readonly lines: readonly Line[];
   readonly fill: Path2D;
   readonly fills?: Strips;
+  /** An analog band's device-pixel columns, `[from, to)`, whose band is taller than two line widths:
+   * steep, as an edge or a spike is, which a dash may not clip away (`dashClip`). */
+  readonly steep?: readonly (readonly [number, number])[];
+}
+
+/**
+ * Where a dashed band's fill draws from device-pixel column `a` to `b`: each dash of `pattern`, in
+ * device pixels, from `a`, as a dashed line's phase runs from its stretch's start; and each of the
+ * `steep` runs whole, so an edge or a spike in a gap of the dash still draws. In order, the runs
+ * that meet joined.
+ */
+export function dashClip(a: number, b: number, pattern: readonly number[], steep: readonly (readonly [number, number])[]): [number, number][] {
+  const runs: [number, number][] = [];
+  for (let x = a, k = 0; x < b; x += pattern[k], k = (k + 1) % pattern.length) {
+    if (k % 2 === 0 && pattern[k] > 0) runs.push([x, Math.min(x + pattern[k], b)]);
+  }
+  for (const [from, to] of steep) if (to > a && from < b) runs.push([Math.max(from, a), Math.min(to, b)]);
+  runs.sort((p, q) => p[0] - q[0]);
+  const out: [number, number][] = [];
+  for (const r of runs) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out;
 }
 
 /** A path of a row's line, and the device-pixel columns its stroke can paint, `x0` to `x1`. */
@@ -176,11 +202,30 @@ export interface PlotConfig {
 }
 
 export interface Row {
+  /** The channel's; an overlaid row's first trace's. */
   readonly track: Track;
   readonly top: number;
   readonly height: number;
-  /** For an analog row, the values at its bottom and top, and the two values its scale labels. */
+  /** For an analog row, the values at its bottom and top, and the two values its scale labels; an
+   * overlaid row's first trace's. */
   readonly range?: RowRange;
+  /** An overlaid row's overlay and the traces it draws. */
+  readonly overlay?: OverlayRow;
+}
+
+/** The overlay an overlaid row draws (ANNOTATIONS.md, "Overlays"): its index in `Plot.overlays`,
+ * and the traces the view shows, in the overlay's order, each with its place in the overlay's list
+ * and its range. Under a shared scale every trace's range is the same. */
+export interface OverlayRow {
+  readonly index: number;
+  readonly overlay: Overlay;
+  readonly traces: readonly { readonly track: Track; readonly place: number; readonly range?: RowRange }[];
+}
+
+/** A row the layout gives a top and a height: a channel's track, or an overlay's traces. */
+interface Planned {
+  readonly track: Track;
+  readonly overlay?: { readonly index: number; readonly traces: readonly { readonly track: Track; readonly place: number }[] };
 }
 
 export interface RowRange extends ValueRange {
@@ -228,6 +273,12 @@ const UNRESOLVED_ALPHA = 0.35;
 const LINE_SEGMENTS = 256;
 /** The device-pixel columns of each path of a digital row's line (`Lines`). */
 const LINE_COLUMNS = 256;
+/** An overlaid row's key: a swatch at least this long, in CSS pixels, then the channel's name. */
+const KEY_SWATCH = 18;
+/** Between a key's or a mark's swatch and its text, and between an overlaid row's key and its
+ * marks, in CSS pixels. */
+const KEY_GAP = 4;
+const MARKS_GAP = 10;
 /** What the row of a channel this version can't read says. */
 export const UNAVAILABLE = "unavailable to this version";
 /** The fills strips a plot keeps: more than the pieces and colours a row's stretches take turns
@@ -247,6 +298,16 @@ function notLoaded(e: unknown): Error {
   const out = named(e instanceof Error ? e.name : "Error", `Data did not load: ${e instanceof Error ? e.message : String(e)}`);
   out.cause = e;
   return out;
+}
+
+/** Values `r`, from its least to its greatest, out to round steps: an analog row's whole range.
+ * A range holding no value reads as 0, and one of no width takes a step by `resolution`. */
+function rounded(r: ValueRange, resolution: number | null): { lo: number; hi: number; place: number } {
+  const lo0 = Number.isFinite(r.lo) ? r.lo : 0;
+  const hi0 = Number.isFinite(r.hi) ? Math.max(r.hi, lo0) : lo0;
+  const spread = hi0 > lo0 ? hi0 - lo0 : Math.max(resolution ?? 0, Math.abs(hi0) * 1e-3, 1e-12);
+  const { step, place } = niceStep(spread / 4);
+  return { lo: Math.floor(lo0 / step) * step, hi: Math.max(Math.ceil(hi0 / step) * step, Math.floor(lo0 / step) * step + step), place };
 }
 
 /** The columns a track counts `window` in across `width` CSS pixels of plot: a pixel's width
@@ -422,8 +483,12 @@ export class Plot {
   #boxes: Box[] = [];
   /** Row heights the reader set, by channel index; the others take the config's. */
   heights = new Map<number, number>();
-  /** Value ranges the reader set for analog rows, by channel index; the others show the whole. */
+  /** Value ranges the reader set for analog rows, by channel index; the others show the whole. An
+   * overlaid row's traces each have theirs, the same under a shared scale. */
   ranges = new Map<number, ValueRange>();
+  /** The overlays the sidecar declares, their channels by index: those with two or more channels
+   * the plot shows and can read draw in one row (`rows`, overlay.ts). */
+  overlays: readonly Overlay[] = [];
   /** Each analog row's labels take, in the names column, the room of the widest label their unit
    * can take, so the column holds still as the labels change. */
   widestLabels = false;
@@ -615,12 +680,7 @@ export class Plot {
   wholeRange(t: Track): { lo: number; hi: number; place: number } | null {
     const r = t.wholeRange();
     if (!r || t.channel.kind !== "analog") return null;
-    const c = t.channel;
-    const lo0 = Number.isFinite(r.lo) ? r.lo : 0;
-    const hi0 = Number.isFinite(r.hi) ? Math.max(r.hi, lo0) : lo0;
-    const spread = hi0 > lo0 ? hi0 - lo0 : Math.max(c.resolution ?? 0, Math.abs(hi0) * 1e-3, 1e-12);
-    const { step, place } = niceStep(spread / 4);
-    return { lo: Math.floor(lo0 / step) * step, hi: Math.max(Math.ceil(hi0 / step) * step, Math.floor(lo0 / step) * step + step), place };
+    return rounded(r, t.channel.resolution);
   }
 
   #rowRange(t: Track): RowRange | undefined {
@@ -631,6 +691,30 @@ export class Plot {
     const whole = this.wholeRange(t);
     if (!whole) return undefined;
     return { lo: whole.lo, hi: whole.hi, marks: { top: whole.hi, bottom: whole.lo, place: whole.place } };
+  }
+
+  /** Each trace's range in overlaid row `o`. Under a shared scale every trace takes one range: the
+   * one the reader set, else the whole over all the traces' values, out to round steps by the
+   * finest resolution among them. Each its own takes its own, as a channel's row does, but its
+   * marks are the values at its range's top and bottom, which its labels stack beside: its labels
+   * can't sit at their values, as the traces' differ. */
+  #overlayRanges(o: NonNullable<Planned["overlay"]>, shared: boolean): (RowRange | undefined)[] {
+    const traces = o.traces.map((t) => t.track);
+    if (shared) {
+      const set = this.ranges.get(traces[0].index);
+      if (set) return traces.map(() => ({ lo: set.lo, hi: set.hi, marks: rangeMarks(set) }));
+      const raw = overlayRanges("shared", traces.map((t) => (t.channel.kind === "analog" ? t.wholeRange() : null)))[0];
+      const resolutions = traces.flatMap((t) => (t.channel.kind === "analog" && t.channel.resolution ? [t.channel.resolution] : []));
+      const whole = raw && rounded(raw, resolutions.length > 0 ? Math.min(...resolutions) : null);
+      return traces.map(() => (whole ? { lo: whole.lo, hi: whole.hi, marks: { top: whole.hi, bottom: whole.lo, place: whole.place } } : undefined));
+    }
+    return traces.map((t) => {
+      const r = this.#rowRange(t);
+      if (!r) return undefined;
+      // Unzoomed, its edges are its whole's round steps; zoomed, a place finer than its marks'.
+      const place = this.ranges.has(t.index) ? r.marks.place - 1 : r.marks.place;
+      return { lo: r.lo, hi: r.hi, marks: { top: r.hi, bottom: r.lo, place } };
+    });
   }
 
   /** The least and greatest values row `index`'s channel drew last, or null if it drew none. */
@@ -658,24 +742,105 @@ export class Plot {
     return t.channel.kind === "analog" ? this.config.analogHeight : this.config.rowHeight;
   }
 
-  /** Whether the row at position `i` starts a group, and so has a head band above it. */
-  #headed(i: number): boolean {
-    const g = this.groups.get(this.tracks[i].index);
-    return g !== undefined && (i === 0 || this.groups.get(this.tracks[i - 1].index) !== g);
+  /** The track row `row` reads: its channel's, an overlaid row's first trace's. */
+  trackOf(row: number): Track | undefined {
+    return this.layout?.rows[row]?.track;
+  }
+
+  /** How trace `place` of overlay `o` draws: its colour and its dash, in line widths, null for a
+   * solid line (`traceColour`, `traceDash`). */
+  #traceLook(o: Overlay, place: number): { colour: string; dash: readonly number[] | null } {
+    const p = this.palette;
+    const t = o.traces[place];
+    return {
+      colour: p ? traceColour(p, t.series ? p.seriesColour(t.series) : null, t.colour, place) : "",
+      dash: traceDash(t.dash, place, (name) => p?.dashToken(name) ?? null),
+    };
+  }
+
+  /** The name row `r` shows under: its channel's, or its overlay's label. */
+  rowName(r: Row): string {
+    return r.overlay ? this.#overlayLabel(r.overlay) : this.shownName(r.track.channel);
+  }
+
+  /** An overlaid row's label: its own, else its shown traces' channel names joined by " / ". */
+  #overlayLabel(o: OverlayRow | NonNullable<Planned["overlay"]>): string {
+    const own = this.overlays[o.index].label;
+    return own ?? o.traces.map((t) => this.shownName(t.track.channel)).join(" / ");
+  }
+
+  /** The width an overlaid row's names column takes: its label and key at the left, and its marks
+   * at the right, apart, so neither runs over the other. Each own scale's mark has its trace's
+   * swatch before it. */
+  #overlayGutter(
+    o: NonNullable<Planned["overlay"]>,
+    ranges: readonly (RowRange | undefined)[],
+    markLabels: (t: Track, m: RowRange["marks"] | undefined) => string[],
+  ): number {
+    const nameFont = this.#font(this.config.labelPx, 500);
+    const keyFont = this.#font(this.config.labelPx);
+    const axisFont = this.#font(AXIS_PX);
+    const overlay = this.overlays[o.index];
+    const swatch = (place: number) => swatchLength(this.#traceLook(overlay, place).dash, this.palette?.lineWeight ?? 1.5, KEY_SWATCH);
+    let left = this.measure(this.#overlayLabel(o), nameFont);
+    for (const t of o.traces) left = Math.max(left, swatch(t.place) + KEY_GAP + this.measure(this.shownName(t.track.channel), keyFont));
+    let right = 0;
+    o.traces.forEach((t, k) => {
+      if (overlay.scale === "shared" && k > 0) return;
+      const widest = Math.max(0, ...markLabels(t.track, ranges[k]?.marks).map((label) => this.measure(label, axisFont)));
+      right = Math.max(right, widest + (overlay.scale === "shared" ? 0 : swatch(t.place) + KEY_GAP));
+    });
+    return left + MARKS_GAP + right;
+  }
+
+  /** The rows the plot lays out, in its tracks' order: each track's own, but for the overlays'
+   * (`rows`, overlay.ts). A channel this version can't read keeps a row of its own. */
+  #planned(): Planned[] {
+    const byIndex = new Map(this.tracks.map((t) => [t.index, t]));
+    const unavailable = this.tracks.filter((t) => t.channel.kind === "unavailable").map((t) => t.index);
+    const channels = this.overlays.map((o) => o.traces.map((t) => t.channel));
+    return overlayRows([...byIndex.keys()], channels, unavailable).map((r): Planned => {
+      if ("channel" in r) return { track: byIndex.get(r.channel)! };
+      const traces = r.traces.map((place) => ({ track: byIndex.get(channels[r.overlay][place])!, place }));
+      return { track: traces[0].track, overlay: { index: r.overlay, traces } };
+    });
+  }
+
+  /** An overlaid row's least height, so its names column's lines don't meet: the label and the key,
+   * a line a trace, and its marks, a line each under a shared scale, two a trace under each its own,
+   * stacked at its top and bottom. */
+  #overlayLeast(o: NonNullable<Planned["overlay"]>, shared: boolean): number {
+    const n = o.traces.length;
+    const key = (n + 1) * (this.config.labelPx + 3);
+    const marks = (shared ? 2 : 2 * n) * (AXIS_PX + 2);
+    return Math.ceil(Math.max(key, marks) + 12);
+  }
+
+  #height(plan: Planned): number {
+    const own = this.heights.get(plan.track.index);
+    if (!plan.overlay) return own ?? this.defaultHeight(plan.track);
+    const shared = this.overlays[plan.overlay.index].scale === "shared";
+    return Math.max(own ?? this.config.analogHeight, this.#overlayLeast(plan.overlay, shared));
+  }
+
+  /** Whether the row at position `i` of `plans` starts a group, and so has a head band above it. */
+  #headed(plans: readonly Planned[], i: number): boolean {
+    const g = this.groups.get(plans[i].track.index);
+    return g !== undefined && (i === 0 || this.groups.get(plans[i - 1].track.index) !== g);
   }
 
   /** The space above the row at position `i`: a head band, or an analog row's room for its top label. */
-  #above(i: number): number {
-    if (this.#headed(i)) return HEAD_PX;
-    return i > 0 && this.tracks[i].channel.kind === "analog" ? 8 : 0;
+  #above(plans: readonly Planned[], i: number): number {
+    if (this.#headed(plans, i)) return HEAD_PX;
+    return i > 0 && plans[i].track.channel.kind === "analog" ? 8 : 0;
   }
 
   /** The lane, the rows at their own heights and the axis: what the plot stacks, with no height given. */
-  #stack(): { laneHeight: number; top: number; natural: number[]; fixed: number } {
+  #stack(plans: readonly Planned[]): { laneHeight: number; top: number; natural: number[]; fixed: number } {
     const laneHeight = this.config.lanes > 0 && (this.keepLane || this.laneNotes().length > 0) ? this.config.lanes * LANE_ROW + 4 : 0;
     const top = 2 + laneHeight + (laneHeight > 0 ? 2 : 4);
-    const natural = this.tracks.map((t) => this.heights.get(t.index) ?? this.defaultHeight(t));
-    const gaps = this.tracks.reduce((sum, _, i) => sum + this.#above(i), 0);
+    const natural = plans.map((p) => this.#height(p));
+    const gaps = plans.reduce((sum, _, i) => sum + this.#above(plans, i), 0);
     const fixed = top + gaps + natural.reduce((a, b) => a + b, 0) + this.#tracksHeight() + (this.config.axis ? AXIS_HEIGHT + 2 : 4);
     return { laneHeight, top, natural, fixed };
   }
@@ -689,37 +854,55 @@ export class Plot {
   /** Lays the plot out at `width` CSS pixels; `height` above the natural one goes to the rows. */
   resize(width: number, height: number | null): Layout {
     const font = this.#font(this.config.labelPx, 500);
+    const axisFont = this.#font(AXIS_PX);
     let gutter = 0;
-    const ranges = this.tracks.map((t) => this.#rowRange(t));
-    this.tracks.forEach((t, i) => {
-      gutter = Math.max(gutter, this.measure(this.shownName(t.channel), font));
-      const m = ranges[i]?.marks;
+    const plans = this.#planned();
+    const traceRanges = plans.map((p) =>
+      p.overlay ? this.#overlayRanges(p.overlay, this.overlays[p.overlay.index].scale === "shared") : [this.#rowRange(p.track)],
+    );
+    const ranges = traceRanges.map((r) => r[0]);
+    /** The labels an analog trace's marks take in the names column: the widest its unit can take
+     * where the column holds for every value. */
+    const markLabels = (t: Track, m: RowRange["marks"] | undefined): string[] => {
       const c = t.channel;
-      if (c.kind === "analog" && (m || this.widestLabels)) {
-        const axisFont = this.#font(AXIS_PX);
-        const labels = this.widestLabels || !m ? [`${MINUS}888.888${NBSP}M${c.unit}`] : formatMarks(m.top, m.bottom, m.place, c.unit);
-        for (const label of labels) gutter = Math.max(gutter, this.measure(label, axisFont));
+      if (c.kind !== "analog" || !(m || this.widestLabels)) return [];
+      return this.widestLabels || !m ? [`${MINUS}888.888${NBSP}M${c.unit}`] : formatMarks(m.top, m.bottom, m.place, c.unit);
+    };
+    plans.forEach((plan, i) => {
+      if (plan.overlay) {
+        gutter = Math.max(gutter, this.#overlayGutter(plan.overlay, traceRanges[i], markLabels));
+        return;
       }
+      const t = plan.track;
+      gutter = Math.max(gutter, this.measure(this.shownName(t.channel), font));
+      for (const label of markLabels(t, ranges[i]?.marks)) gutter = Math.max(gutter, this.measure(label, axisFont));
     });
     for (const t of this.tracksShown) gutter = Math.max(gutter, trackGutter(t, (text) => this.measure(text, font)));
     const plotLeft = Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3))) + this.grip;
     const laneTop = 2;
-    const { laneHeight, top: rowsTop, natural, fixed } = this.#stack();
+    const { laneHeight, top: rowsTop, natural, fixed } = this.#stack(plans);
     let top = rowsTop;
     const extra = height !== null ? Math.max(0, height - fixed) : 0;
-    const analogs = this.tracks.filter((t) => t.channel.kind === "analog").length;
+    const analogs = plans.filter((p) => p.track.channel.kind === "analog").length;
     const heads: Head[] = [];
-    const rows: Row[] = this.tracks.map((track, i) => {
+    const rows: Row[] = plans.map((plan, i) => {
+      const track = plan.track;
       // An analog row's scale labels sit at its top and bottom edges; keep them off the row above.
       // A head band does that too.
-      const above = this.#above(i);
-      if (this.#headed(i)) heads.push({ group: this.groups.get(track.index)!, index: track.index, top, height: above });
+      const above = this.#above(plans, i);
+      if (this.#headed(plans, i)) heads.push({ group: this.groups.get(track.index)!, index: track.index, top, height: above });
       top += above;
       let h = natural[i];
       if (extra > 0) {
-        h += analogs > 0 ? (track.channel.kind === "analog" ? extra / analogs : 0) : Math.min(this.config.rowHeight, extra / this.tracks.length);
+        h += analogs > 0 ? (track.channel.kind === "analog" ? extra / analogs : 0) : Math.min(this.config.rowHeight, extra / plans.length);
       }
-      const row: Row = { track, top, height: h, ...(ranges[i] && { range: ranges[i] }) };
+      const o = plan.overlay;
+      const overlay: OverlayRow | undefined = o && {
+        index: o.index,
+        overlay: this.overlays[o.index],
+        traces: o.traces.map((t, k) => ({ ...t, ...(traceRanges[i][k] && { range: traceRanges[i][k] }) })),
+      };
+      const row: Row = { track, top, height: h, ...(ranges[i] && { range: ranges[i] }), ...(overlay && { overlay }) };
       top += h;
       return row;
     });
@@ -1130,10 +1313,13 @@ export class Plot {
   }
 
   #drawRow(r: Row, grid: Grid, revealX: number): void {
+    if (r.overlay) {
+      this.#drawOverlay(r, r.overlay, grid, revealX);
+      return;
+    }
     const l = this.layout!;
     const p = this.palette!;
     const ctx = this.#ctx;
-    const dpr = this.#dpr;
     const c = r.track.channel;
 
     // The name, and an analog row's scale.
@@ -1175,6 +1361,142 @@ export class Plot {
       ctx.fillText(UNAVAILABLE, l.plotLeft + 6, r.top + r.height / 2 + 4, l.plotRight - l.plotLeft - 12);
       return;
     }
+    this.#drawTrace(r, r.track, r.range, null, grid, revealX);
+  }
+
+  /**
+   * Overlaid row `r`: its label and a key in the names column, a swatch and name a trace, and its
+   * marks beside them; then its traces, the later over the earlier, each in its look and over its
+   * range; and where any of them lost data, shaded once for the row.
+   */
+  #drawOverlay(r: Row, o: OverlayRow, grid: Grid, revealX: number): void {
+    const l = this.layout!;
+    const p = this.palette!;
+    const ctx = this.#ctx;
+    const overlay = o.overlay;
+    const shared = overlay.scale === "shared";
+    const looks = o.traces.map((t) => this.#traceLook(overlay, t.place));
+    const swatches = looks.map((look) => swatchLength(look.dash, p.lineWeight, KEY_SWATCH));
+    const swatch = (k: number, x: number, y: number) => {
+      ctx.save();
+      ctx.strokeStyle = looks[k].colour;
+      ctx.lineWidth = p.lineWeight;
+      ctx.setLineDash(looks[k].dash ? looks[k].dash!.map((d) => d * p.lineWeight) : []);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + swatches[k], y);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // The marks, at the right of the names column: under a shared scale as a channel's row has
+    // them, at their values; each its own, each trace's two stacked in the traces' order, the first
+    // trace's outermost, its swatch before each.
+    const axisFont = this.#font(AXIS_PX);
+    ctx.font = axisFont;
+    ctx.textAlign = "right";
+    ctx.fillStyle = p.ink2;
+    const marked = o.traces.flatMap((t, k) => {
+      const c = t.track.channel;
+      return t.range && c.kind === "analog" ? [{ k, range: t.range, labels: formatMarks(t.range.marks.top, t.range.marks.bottom, t.range.marks.place, c.unit) }] : [];
+    });
+    const rules: number[] = [];
+    let marksWidth = 0;
+    if (shared && marked.length > 0) {
+      const { range, labels } = marked[0];
+      const top = this.valueY(r, range.marks.top);
+      const bottom = this.valueY(r, range.marks.bottom);
+      ctx.fillText(labels[0], l.plotLeft - 6, top + 7);
+      ctx.fillText(labels[1], l.plotLeft - 6, bottom + 2);
+      rules.push(Math.round(top + 0.5) + 0.5, Math.round(bottom - 0.5) + 0.5);
+      marksWidth = Math.max(...labels.map((t) => this.measure(t, axisFont)));
+    } else if (marked.length > 0) {
+      const widest = Math.max(...marked.flatMap((m) => m.labels.map((t) => this.measure(t, axisFont))));
+      const step = AXIS_PX + 2;
+      marked.forEach(({ k, labels }, line) => {
+        const top = r.top + 13 + line * step;
+        const bottom = r.top + r.height - 4 - line * step;
+        ctx.fillText(labels[0], l.plotLeft - 6, top);
+        ctx.fillText(labels[1], l.plotLeft - 6, bottom);
+        const x = l.plotLeft - 6 - widest - KEY_GAP - swatches[k];
+        swatch(k, x, top - 4);
+        swatch(k, x, bottom - 4);
+      });
+      marksWidth = widest + KEY_GAP + Math.max(...marked.map((m) => swatches[m.k]));
+      rules.push(Math.round(r.top + 6.5) + 0.5, Math.round(r.top + r.height - 6.5) + 0.5);
+    }
+    if (rules.length > 0) {
+      ctx.strokeStyle = p.hair;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const y of rules) {
+        ctx.moveTo(l.plotLeft, y);
+        ctx.lineTo(l.plotRight, y);
+      }
+      ctx.stroke();
+    }
+
+    // The label and the key, at the left, in the middle of the row.
+    const room = l.plotLeft - 10 - this.grip - (marksWidth > 0 ? marksWidth + MARKS_GAP : 0);
+    const lineH = this.config.labelPx + 3;
+    const y0 = r.top + (r.height - (o.traces.length + 1) * lineH) / 2;
+    const x = 6 + this.grip;
+    const nameFont = this.#font(this.config.labelPx, 500);
+    const keyFont = this.#font(this.config.labelPx);
+    ctx.textAlign = "left";
+    ctx.fillStyle = this.hoverRow !== null && l.rows[this.hoverRow] === r ? p.ink : p.ink2;
+    ctx.font = nameFont;
+    const label = fitName(this.#overlayLabel(o), room, (t) => this.measure(t, nameFont));
+    if (label) ctx.fillText(label, x, y0 + lineH - 3, room);
+    ctx.font = keyFont;
+    o.traces.forEach((t, k) => {
+      const base = y0 + (k + 2) * lineH - 3;
+      swatch(k, x, base - 4);
+      const nameRoom = room - swatches[k] - KEY_GAP;
+      const name = fitName(this.shownName(t.track.channel), nameRoom, (s) => this.measure(s, keyFont));
+      ctx.fillStyle = p.ink2;
+      if (name) ctx.fillText(name, x + swatches[k] + KEY_GAP, base, nameRoom);
+    });
+
+    for (const [k, t] of o.traces.entries()) if (t.range) this.#drawTrace(r, t.track, t.range, looks[k], grid, revealX);
+
+    // Where any trace lost data, once: the spans meet, so no shade lies over another.
+    const spans: [number, number][] = [];
+    for (const t of o.traces) {
+      const c = t.track.channel;
+      const extent = channelExtent(c);
+      const lx0 = Math.max(l.plotLeft, this.xAt(extent.start));
+      const lx1 = Math.min(l.plotRight, this.xAt(extent.end), revealX);
+      for (const g of lostIn(c, t.track.layers())) {
+        const a = Math.max(lx0, this.xAt(g.from));
+        const b = Math.min(lx1, this.xAt(g.to));
+        if (b > a) spans.push([a, Math.max(b, a + 1)]);
+      }
+    }
+    spans.sort((a, b) => a[0] - b[0]);
+    ctx.fillStyle = p.wash;
+    let at: [number, number] | null = null;
+    for (const span of [...spans, null]) {
+      if (at && span && span[0] <= at[1]) {
+        at[1] = Math.max(at[1], span[1]);
+        continue;
+      }
+      if (at) ctx.fillRect(at[0], r.top, at[1] - at[0], r.height);
+      at = span && [span[0], span[1]];
+    }
+  }
+
+  /**
+   * Track `track`'s trace in row `r`, over `range` where it is analog, in `look` where it is an
+   * overlay's trace, else as its channel's row draws it, roles' paint and all; and where its
+   * channel lost data, unless `look` is given: an overlaid row shades its losses once.
+   */
+  #drawTrace(r: Row, track: Track, range: RowRange | undefined, look: { colour: string; dash: readonly number[] | null } | null, grid: Grid, revealX: number): void {
+    const l = this.layout!;
+    const p = this.palette!;
+    const ctx = this.#ctx;
+    const dpr = this.#dpr;
+    const c = track.channel;
 
     // Nothing before the channel's data, at or past its end, or right of the sweep; the samples an
     // analog channel lost before its first and after its last are pale out to the extent.
@@ -1193,7 +1515,7 @@ export class Plot {
     const shown = { lo: Infinity, hi: -Infinity };
     // Off the plot, the trace leaves only the losses at either end to draw.
     const traced = x1 > x0;
-    const stretches = traced ? this.#stretches(c.name, Math.round(x0 * dpr), Math.round(x1 * dpr)) : [];
+    const stretches = traced ? this.#stretches(c.name, Math.round(x0 * dpr), Math.round(x1 * dpr), look) : [];
     // A digital row in several stretches takes its line in paths of `LINE_COLUMNS`, each stretch
     // stroking those it meets; in one, a path.
     const columns = stretches.length > 1 ? LINE_COLUMNS : Infinity;
@@ -1204,14 +1526,14 @@ export class Plot {
       if (pieces) return pieces;
       // One piece a span of the channel's data, so nothing joins across a gap or a break. A channel
       // whose list is in pages takes each tile's.
-      pieces = r.track.layers().flatMap(({ tile, start, end }) => {
+      pieces = track.layers().flatMap(({ tile, start, end }) => {
         const cc = spanned(c, tile.data.listed);
         return knownSpans(cc, start, end).flatMap(([from, to]) => {
           const px0 = Math.round(Math.max(x0, this.xAt(from)) * dpr);
           const px1 = Math.round(Math.min(x1, this.xAt(to)) * dpr);
           if (px1 <= px0) return [];
           let shapes;
-          if (cc.kind === "analog") shapes = this.#analogShapes(r, cc, grid, tile, from, to, lw, shown, dashed);
+          if (cc.kind === "analog") shapes = this.#analogShapes(r, range!, cc, grid, tile, from, to, lw, shown, dashed);
           else if (tile.kind === "edges") {
             // Past a gap in the tile the level is the gap's, not the one its edges carry to there.
             const at = rebased(cc, tile.start, tile.data, from);
@@ -1224,7 +1546,7 @@ export class Plot {
       return pieces;
     };
     if (traced && piecesAt(width(p.lineWeight)).length === 0) return;
-    if (shown.lo <= shown.hi) this.#shown.set(r.track.index, { lo: shown.lo, hi: shown.hi });
+    if (shown.lo <= shown.hi) this.#shown.set(track.index, { lo: shown.lo, hi: shown.hi });
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1278,7 +1600,17 @@ export class Plot {
         ctx.fillStyle = colour;
         if (shapes.fills) this.#drawFills(shapes.fills, colour);
         ctx.globalAlpha = (coarse ? UNRESOLVED_ALPHA : 1) * alpha;
-        ctx.fill(shapes.fill);
+        if (dash && shapes.lines.length === 0) {
+          // An analog trace drawn as columns' bands has no line to dash: its fill takes the dash
+          // along the row instead, from the stretch's start, but for its steep columns.
+          ctx.save();
+          ctx.beginPath();
+          const pattern = dash.map((d) => d * lw);
+          for (const [x0, x1] of dashClip(spans[0][0], spans[spans.length - 1][1], pattern, shapes.steep ?? [])) ctx.rect(x0, r.top * dpr, x1 - x0, r.height * dpr);
+          ctx.clip();
+          ctx.fill(shapes.fill);
+          ctx.restore();
+        } else ctx.fill(shapes.fill);
         ctx.restore();
       }
     }
@@ -1286,7 +1618,7 @@ export class Plot {
 
     // Where the instrument lost data: a digital channel's gaps, an analog channel's lost samples. A
     // pause only breaks the trace.
-    const lost = lostIn(c, r.track.layers());
+    const lost = look ? [] : lostIn(c, track.layers());
     if (lost.length > 0) {
       ctx.save();
       ctx.fillStyle = p.wash;
@@ -1299,7 +1631,7 @@ export class Plot {
     }
 
     // What a trim leaves out, faded under the page's colour: still there to trim back to.
-    const kept = this.kept.get(r.track.index);
+    const kept = this.kept.get(track.index);
     if (kept) {
       ctx.save();
       ctx.globalAlpha = 0.7;
@@ -1324,9 +1656,10 @@ export class Plot {
   /**
    * The device-pixel stretches of a channel's row between px0 and px1, each in the colour, line
    * weight and dash that draw it: the look (`roleLook`) of the role of the last annotation in the
-   * list that paints the channel there with a declared role, else the trace's (`paintStretches`).
+   * list that paints the channel there with a declared role, else the trace's (`paintStretches`):
+   * `own`, an overlay's trace's, where given.
    */
-  #stretches(channel: string, px0: number, px1: number): Stretch[] {
+  #stretches(channel: string, px0: number, px1: number, own: { colour: string; dash: readonly number[] | null } | null = null): Stretch[] {
     const p = this.palette!;
     const dpr = this.#dpr;
     const spans: PaintSpan[] = [];
@@ -1352,7 +1685,7 @@ export class Plot {
     const cut = mark ? [...roles, ...roles.map((r) => ({ ...r, name: r.name + mark }))] : roles;
     const lookOf = new Map<string, Look>();
     return paintStretches(spans, cut, px0, px1).map(({ px0, px1, role }) => {
-      if (role === null) return { px0, px1, colour: p.trace, weight: p.lineWeight, dash: null, alpha: 1 };
+      if (role === null) return { px0, px1, colour: own?.colour ?? p.trace, weight: p.lineWeight, dash: own?.dash ?? null, alpha: 1 };
       const provisional = mark !== "" && role.endsWith(mark);
       const name = provisional ? role.slice(0, -mark.length) : role;
       let look = lookOf.get(name);
@@ -1451,6 +1784,7 @@ export class Plot {
 
   #analogShapes(
     r: Row,
+    range: ValueRange,
     c: AnalogChannel,
     grid: Grid,
     tile: Tile,
@@ -1462,7 +1796,6 @@ export class Plot {
   ): Shapes {
     const l = this.layout!;
     const dpr = this.#dpr;
-    const range = r.range!;
     const top = (r.top + 6) * dpr;
     const bottom = (r.top + r.height - 6) * dpr;
     const y = (v: number) => bottom - ((v - range.lo) / (range.hi - range.lo)) * (bottom - top);
@@ -1546,6 +1879,7 @@ export class Plot {
     // bottoms, with a corner only where a band's end moves: the pixels of a rectangle a column,
     // which Firefox fills far slower.
     const x0 = Math.round(left);
+    const steep: [number, number][] = [];
     for (let k = 0; k < grid.count; ) {
       if (cols.min[k] > cols.max[k]) {
         k++;
@@ -1557,6 +1891,12 @@ export class Plot {
       for (; j < grid.count && cols.min[j] <= cols.max[j]; j++) {
         shown.lo = Math.min(shown.lo, cols.min[j]);
         shown.hi = Math.max(shown.hi, cols.max[j]);
+        // The band is the values' span and a line width: taller than two line widths, steep.
+        if (dashed && y(cols.min[j]) - y(cols.max[j]) > lw) {
+          const last = steep[steep.length - 1];
+          if (last && last[1] === x0 + j) last[1]++;
+          else steep.push([x0 + j, x0 + j + 1]);
+        }
         const t = y(cols.max[j]) - lw / 2;
         if (t !== top) {
           fill.lineTo(x0 + j, top);
@@ -1579,7 +1919,7 @@ export class Plot {
       fill.closePath();
       k = j;
     }
-    return { lines, fill };
+    return { lines, fill, steep };
   }
 
   // The pulse under the pointer ----------------------------------------------------------------
@@ -1976,6 +2316,12 @@ export class Plot {
       ctx.fillText(f.name, f.x + 4, l.axisTop + 14);
     }
   }
+}
+
+/** Channel `name`'s index in `info`; null where it has none. */
+export function channelIndex(info: RecordingInfo, name: string): number | null {
+  const i = info.channels.findIndex((c: Channel) => c.name === name);
+  return i < 0 ? null : i;
 }
 
 export function channelIndices(info: RecordingInfo, names: readonly string[] | null): { indices: number[]; missing: string[] } {

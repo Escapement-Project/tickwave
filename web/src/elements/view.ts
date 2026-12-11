@@ -9,7 +9,8 @@ import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } fr
 import { formatInterval, formatMarks } from "../readouts.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
-import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
+import { channelIndex, channelIndices, EASE_MS, Plot } from "../render/plot.ts";
+import { overlaysIn } from "../render/overlay.ts";
 import { clampRange, fitRange, moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { named, readingStep, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
@@ -1046,6 +1047,7 @@ export class TickwaveView extends TickwaveElement {
     }
     this.#renderKinds();
     this.#decoding.decodeFor(l);
+    if (fresh || annotated) this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));
     this.#layout(fresh || annotated);
     this.#describeLane();
     const w = this.getAttribute("window");
@@ -1233,7 +1235,7 @@ export class TickwaveView extends TickwaveElement {
       const [min, max] = ROW_LIMITS[r.track.channel.kind];
       h.style.top = `${r.top + r.height}px`;
       h.style.width = `${l.plotLeft}px`;
-      h.setAttribute("aria-label", `Height of ${this.#plot.shownName(r.track.channel)}`);
+      h.setAttribute("aria-label", `Height of ${this.#plot.rowName(r)}`);
       h.setAttribute("aria-valuenow", String(Math.round(r.height)));
       h.setAttribute("aria-valuemin", String(min));
       h.setAttribute("aria-valuemax", String(max));
@@ -1297,7 +1299,7 @@ export class TickwaveView extends TickwaveElement {
 
   /** Gives row `row` a height, within its kind's limits, or its default for null. */
   #setHeight(row: number, height: number | null): void {
-    const t = this.#plot.tracks[row];
+    const t = this.#plot.trackOf(row);
     if (!t) return;
     const [min, max] = ROW_LIMITS[t.channel.kind];
     if (height === null) this.#plot.heights.delete(t.index);
@@ -1313,7 +1315,7 @@ export class TickwaveView extends TickwaveElement {
     l.rows.forEach((r, i) => {
       let s = this.#scales[i] ?? null;
       const c = r.track.channel;
-      if (c.kind !== "analog" || !r.range) {
+      if (c.kind !== "analog" || !r.range || r.overlay) {
         s?.remove();
         this.#scales[i] = null;
         return;
@@ -1455,14 +1457,14 @@ export class TickwaveView extends TickwaveElement {
 
   /** Analog row `row`'s scale's limits; null before its whole range is known. */
   #limits(row: number): ScaleLimits | null {
-    const t = this.#plot.tracks[row];
+    const t = this.#plot.trackOf(row);
     const whole = t && this.#plot.wholeRange(t);
     return whole && t.channel.kind === "analog" ? scaleLimits(whole, t.channel.resolution) : null;
   }
 
   /** Gives analog row `row` a range of values, within its limits, or its whole range for null. */
   #setRange(row: number, range: ValueRange | null): void {
-    const t = this.#plot.tracks[row];
+    const t = this.#plot.trackOf(row);
     const lim = this.#limits(row);
     if (!t || !lim) return;
     if (range === null) this.#plot.ranges.delete(t.index);
@@ -1489,7 +1491,9 @@ export class TickwaveView extends TickwaveElement {
   #followFit(): void {
     if (!this.#valuesFit) return;
     let moved = false;
-    this.#plot.tracks.forEach((t, row) => {
+    this.#plot.layout?.rows.forEach((r, row) => {
+      if (r.overlay) return;
+      const t = r.track;
       const lim = this.#limits(row);
       const shown = this.#plot.shownRange(t.index);
       const to = lim && shown ? fitRange(shown.lo, shown.hi, lim) : null;
@@ -1504,7 +1508,7 @@ export class TickwaveView extends TickwaveElement {
 
   /** Fits analog row `row`'s range to the least and greatest values it drew last. */
   #fitScale(row: number): void {
-    const t = this.#plot.tracks[row];
+    const t = this.#plot.trackOf(row);
     const lim = this.#limits(row);
     const shown = t ? this.#plot.shownRange(t.index) : null;
     const to = lim && shown ? fitRange(shown.lo, shown.hi, lim) : null;
@@ -2121,7 +2125,7 @@ export class TickwaveView extends TickwaveElement {
   /** The tick at `x`, or the nearest edge of row `row` within a few pixels of it. */
   #snapped(x: number, row: number): number {
     let tick = Math.round(this.#plot.tickAt(x));
-    const tile = this.#plot.tracks[row]?.tile;
+    const tile = this.#plot.trackOf(row)?.tile;
     if (tile?.kind === "edges") {
       const t = tile.data.ticks;
       const i = lowerBound(t, this.#plot.tickAt(x));

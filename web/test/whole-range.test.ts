@@ -11,48 +11,11 @@ import { MemorySource } from "../src/memory-source.ts";
 import { Plot } from "../src/render/plot.ts";
 import { formatMarks } from "../src/readouts.ts";
 import type { Palette } from "../src/palette.ts";
-
-/** A 2D context that takes every call, and records the text it draws. */
-function context(texts: string[]): CanvasRenderingContext2D {
-  const fns: Record<string, unknown> = {
-    measureText: (s: string) => ({ width: 7 * s.length }),
-    fillText: (s: string) => void texts.push(s),
-  };
-  return new Proxy({} as Record<string | symbol, unknown>, {
-    get: (o, k) => (k in o ? o[k] : typeof k === "string" && k in fns ? fns[k] : () => undefined),
-    set: (o, k, v) => ((o[k] = v), true),
-  }) as unknown as CanvasRenderingContext2D;
-}
-
-/** Stand-ins for the browser's frames and paths: `frame` runs the frame the plot asked for, if
- * it asked, and says whether it did. */
-function browser(t: { after: (f: () => void) => void }): { frame: () => boolean } {
-  const g = globalThis as { requestAnimationFrame?: unknown; Path2D?: unknown };
-  let asked: (() => void) | null = null;
-  g.requestAnimationFrame = (f: () => void) => {
-    asked = f;
-    return 1;
-  };
-  g.Path2D = function () {
-    return new Proxy({}, { get: () => () => undefined });
-  };
-  t.after(() => {
-    delete g.requestAnimationFrame;
-    delete g.Path2D;
-  });
-  return {
-    frame: () => {
-      const f = asked;
-      asked = null;
-      f?.();
-      return f !== null;
-    },
-  };
-}
+import { browser, context, frames } from "./plot-stub.ts";
 
 /** A plot over `source`'s channels `shown`, its view the whole recording. */
 async function plotOf(source: MemorySource, shown: number[], texts: string[]): Promise<Plot> {
-  const plot = new Plot({ getContext: () => context(texts), style: {}, width: 0, height: 0 } as unknown as HTMLCanvasElement, {
+  const plot = new Plot({ getContext: () => context({ texts, strokes: [] }), style: {}, width: 0, height: 0 } as unknown as HTMLCanvasElement, {
     axis: false,
     lanes: 0,
     rowHeight: 26,
@@ -101,15 +64,6 @@ function laidOut(plot: Plot): { said: () => number; drawn: number[] } {
   return { said: () => said, drawn };
 }
 
-/** Runs the frames the plot asks for, while `ms` pass. */
-async function frames(frame: () => boolean, ms: number): Promise<void> {
-  const end = performance.now() + ms;
-  while (performance.now() < end) {
-    frame();
-    await new Promise((r) => setTimeout(r, 1));
-  }
-  while (frame());
-}
 test("until an analog row's base is in, nothing is drawn and the canvas keeps its size; then the plot says so once, and the first frame it draws has the row's whole range", async (t) => {
   const { frame } = browser(t);
   const source = new MemorySource(

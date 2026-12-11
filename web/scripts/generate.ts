@@ -5,12 +5,13 @@
 // - fixtures/identify-swd.swd.jsonl: the SWD decoder's annotations of the committed recording,
 //   carrying its recording_id, which the committed TOML sidecar includes.
 // - fixtures/identify-swd.bundle.tickwave: the recording with its sidecar bundled in,
-//   fixtures/roles.bundle.tickwave with roles.annotations.toml's, fixtures/later.bundle.tickwave
-//   with its sidecar as a later minor version would write it, a table this version doesn't know
-//   added, and fixtures/later-lines.bundle.tickwave with its generator's file as one would write
-//   it, a key this version doesn't know in every line, and fixtures/decoding.bundle.tickwave with
-//   a 1.1 sidecar of a `[[decode]]` table and an alias of a decoded item, where the converter
-//   (target/release/tickwave) has been built.
+//   fixtures/roles.bundle.tickwave with roles.annotations.toml's, fixtures/overlaid.bundle.tickwave,
+//   the synthetic rails of fixtures/overlaid.tickwave with overlaid.annotations.toml's overlays,
+//   fixtures/later.bundle.tickwave with its sidecar as a later minor version would write it, a
+//   table this version doesn't know added, and fixtures/later-lines.bundle.tickwave with its
+//   generator's file as one would write it, a key this version doesn't know in every line, and
+//   fixtures/decoding.bundle.tickwave with a 1.1 sidecar of a `[[decode]]` table and an alias of a
+//   decoded item, where the converter (target/release/tickwave) has been built.
 // - fixtures/swd-long.tickwave: 48 ms of synthetic SWD at 4 MHz, 2,000 pairs of MEM-AP reads
 //   through DRW, in blocks of 4 KiB decoded: a recording whose blocks lie past the 32 KiB a
 //   reader reads first, written by the converter from a VCD; fixtures/swd-long.bundle.tickwave,
@@ -38,7 +39,7 @@ run(process.execPath, ["scripts/swd-annotations.ts", "fixtures/identify-swd.tick
 console.log("fixtures/identify-swd.swd.jsonl");
 
 const cli = resolve(web, "../target/release/tickwave");
-for (const f of ["identify-swd", "roles", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
+for (const f of ["identify-swd", "roles", "overlaid", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
 for (const f of ["decoding", "swd-long", "swd-long-aliases", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
 rmSync(resolve(web, "fixtures/swd-long.tickwave"), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
@@ -51,6 +52,8 @@ else {
     // A third role, stored looks and a stored view, as a downloaded copy carries them.
     run(cli, ["bundle", "fixtures/identify-swd.tickwave", "fixtures/roles.annotations.toml", "-o", "fixtures/roles.bundle.tickwave"]);
     console.log("fixtures/roles.bundle.tickwave");
+    run(cli, ["bundle", "fixtures/overlaid.tickwave", "fixtures/overlaid.annotations.toml", "-o", "fixtures/overlaid.bundle.tickwave"]);
+    console.log("fixtures/overlaid.bundle.tickwave");
     // The sidecar, and the file it includes, beside each other where nothing is committed.
     const later = mkdtempSync(resolve(tmpdir(), "tickwave-later-"));
     try {

@@ -19,7 +19,8 @@ import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
 import { formatInterval, measureReading, type GapEnd } from "../readouts.ts";
 import { laidOut, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
-import { channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
+import { channelIndex, channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
+import { overlaysIn } from "../render/overlay.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import { edgesWithGaps, isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
 import { secondsValue, toTicks } from "../time.ts";
@@ -163,6 +164,8 @@ export class TickwaveInset extends TickwaveElement {
   #loadKey = "";
   #annotation: Annotation | null = null;
   #recordingKey = "";
+  /** The recording and channels the plot's overlays were read for. */
+  #overlaysKey = "";
   #layoutKey = "";
   #width = 0;
   #visible = false;
@@ -541,6 +544,10 @@ export class TickwaveInset extends TickwaveElement {
       this.#zoomed = null;
       this.#plot.setRecording(l.source, l.info, indices);
       this.#layoutKey = "";
+    }
+    if (this.#plot.annotations !== l.annotations || recordingKey !== this.#overlaysKey) {
+      this.#overlaysKey = recordingKey;
+      this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));
     }
     this.#plot.annotations = l.annotations;
     this.storedColourChanged();
@@ -1196,7 +1203,7 @@ export class TickwaveInset extends TickwaveElement {
   /** What the prober reads at the pointer, in the line. */
   #probed(r: Probed | null): void {
     const l = this.#loaded;
-    const track = r ? this.#plot.tracks[r.row] : undefined;
+    const track = r ? this.#plot.trackOf(r.row) : undefined;
     if (!r || !l || !track) {
       if (this.#lit === null) this.#read(null);
       return;
