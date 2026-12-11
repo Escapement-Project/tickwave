@@ -551,11 +551,32 @@ impl Bytes for Http {
             return Ok(());
         }
         // The rest of a footer the first request didn't hold, or a read that reaches into the
-        // end: it joins what is kept of the end, within its bound.
+        // end: it joins what is kept of the end, within its bound. What the pages kept hold of
+        // it, from `offset` on, comes from them, and only the rest is fetched.
         let end_from = kept.end_from;
         if end >= end_from && kept.end.len() as u64 + (end_from - offset) <= self.options.end {
+            let page = self.options.page;
+            let mut bytes = Vec::new();
+            let mut at = offset;
+            while let Some((held, _)) = (at < end_from)
+                .then(|| kept.pages.get(&(at / page)))
+                .flatten()
+            {
+                let start = (at % page) as usize;
+                let take = held
+                    .len()
+                    .saturating_sub(start)
+                    .min((end_from - at) as usize);
+                if take == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&held[start..start + take]);
+                at += take as u64;
+            }
             drop(kept);
-            let (bytes, _) = self.fetch(offset, end_from)?;
+            if at < end_from {
+                bytes.extend(self.fetch(at, end_from)?.0);
+            }
             let mut kept = self.kept();
             let (head, rest) = buf.split_at_mut(bytes.len());
             head.copy_from_slice(&bytes);
@@ -1186,6 +1207,37 @@ pub(crate) mod tests {
         assert!(read(&http, from, n).unwrap() == file[from as usize..(from as usize + n)]);
         // Pages 3 and 4, up to the end kept, from which the rest comes.
         assert_eq!(ranges(&server)[2], "bytes=196608-259999");
+    }
+
+    /// A read that joins the end takes what the pages kept hold of it from them: a cut-off file
+    /// whose first page reaches past where its last records start fetches only the bytes from
+    /// that page's end, and one whose first page holds them all fetches nothing more.
+    #[test]
+    fn a_join_takes_the_bytes_the_pages_kept_hold() {
+        for (len, from, asked) in [
+            (123_982u64, 54_148u64, Some("bytes=65536-91213")),
+            (74_766, 36_553, None),
+        ] {
+            let file = noise(len as usize);
+            let server = honest(file.clone());
+            let spools = tempfile::tempdir().unwrap();
+            let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+            read(&http, 0, 8).unwrap();
+            let before = server.asked().len();
+            let n = (len - from) as usize;
+            assert!(
+                read(&http, from, n).unwrap() == file[from as usize..],
+                "{len}"
+            );
+            let after = ranges(&server)[before..].to_vec();
+            assert_eq!(after, asked.into_iter().collect::<Vec<_>>(), "{len}");
+            let counts = server.counts();
+            assert!(
+                read(&http, from, n).unwrap() == file[from as usize..],
+                "{len}"
+            );
+            assert_eq!(server.counts(), counts, "{len}: joined");
+        }
     }
 
     /// Two reads that reach into the end at once each get their bytes, whichever lands first;
