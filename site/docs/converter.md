@@ -115,7 +115,7 @@ Every command that reads a recording takes `--max-decoded-mib <n>`, the most it 
 
 ### How times become ticks
 
-Every edge in a recording lies on a whole tick from the capture's start, and one tick is the source's resolution. A Saleae export's times become ticks by `round((t − begin) × rate)`. Rather than move an edge, the converter refuses an export with an edge more than 0.01 of a tick off that grid. An analog file whose begin sits off that grid keeps the offset as its samples' phase, to a thousandth of a tick, so each sample keeps its place between two ticks. The converter refuses an analog file that begins before the digital channels.
+Every edge in a recording lies on a whole tick from the capture's start, and one tick is the source's resolution. A Saleae export's times become ticks by `round((t − begin) × rate)`. Rather than move an edge, the converter refuses an export with an edge more than 0.01 of a tick off that grid. An analog file whose begin sits off that grid keeps the offset as its samples' phase, to a thousandth of a tick, so each sample keeps its place between two ticks. An analog file can begin before the digital channels. The recording then starts the fewest whole ticks earlier that put its first sample at or after tick 0, and every edge moves later by those ticks, exactly. Until a digital file begins, its channel's level is unknown, and the recording says so.
 
 ## Converting in a browser
 
