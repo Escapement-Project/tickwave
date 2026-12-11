@@ -1,9 +1,12 @@
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use escapement_tickwave_format::model::{ChannelData, RateOrigin, Ratio, Samples, SourceFormat};
+use escapement_tickwave_format::model::{
+    ChannelData, RateOrigin, Ratio, Sample, Samples, SourceFormat,
+};
 use escapement_tickwave_import::saleae::{self, Error, SampleRate};
 
 fn rate(hz: u64) -> SampleRate {
@@ -788,6 +791,476 @@ fn an_edge_at_the_end_time_lies_outside_the_capture() {
                 ..
             }
         ),
+        "{err}"
+    );
+}
+
+/// An empty directory for one test's export.
+fn fresh(test: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A version 1 digital file, as the Logic MSO writes it: an edge at each of `ticks` and its end at
+/// `end`, all at `rate` from `begin`.
+fn write_v1_digital(path: &Path, rate: f64, begin: f64, end: i64, ticks: &[i64]) {
+    let mut b = b"<SALEAE>".to_vec();
+    b.extend(1i32.to_le_bytes());
+    b.extend(0i32.to_le_bytes());
+    b.extend(1i64.to_le_bytes());
+    b.extend(0u32.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend(begin.to_le_bytes());
+    b.extend((begin + end as f64 / rate).to_le_bytes());
+    b.extend((ticks.len() as i64).to_le_bytes());
+    for &k in ticks {
+        b.extend((begin + k as f64 / rate).to_le_bytes());
+    }
+    fs::write(path, b).unwrap();
+}
+
+/// A version 1 analog file: `samples` at `rate` from `begin`, triggered at 0.
+fn write_v1_analog(path: &Path, rate: f64, begin: f64, samples: &[f32]) {
+    let mut b = b"<SALEAE>".to_vec();
+    b.extend(1i32.to_le_bytes());
+    b.extend(1i32.to_le_bytes());
+    b.extend(1i64.to_le_bytes());
+    b.extend(begin.to_le_bytes());
+    b.extend(0f64.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend(1u64.to_le_bytes());
+    b.extend((samples.len() as u64).to_le_bytes());
+    for s in samples {
+        b.extend(s.to_le_bytes());
+    }
+    fs::write(path, b).unwrap();
+}
+
+/// Rewrites every file in `dir` as version 0.
+fn to_v0(dir: &Path) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let v1 = fs::read(&path).unwrap();
+        fs::write(&path, v1_to_v0(&v1)).unwrap();
+    }
+}
+
+fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(s, n)| (s.to_string(), n.to_string()))
+        .collect()
+}
+
+/// The Logic MSO export that was refused: two analog files at 25 MS/s, beginning 16 ns after a
+/// digital file timestamped at 1 GHz begins. The digital file's edges are 1 GHz ticks, and its end
+/// 20 us on; each analog file holds 600 samples, 24 us, so the analog channels end last.
+const MSO_BEGIN: f64 = -0.007;
+const MSO_ANALOG_BEGIN: f64 = -0.006999984;
+const MSO_EDGES: [i64; 5] = [100, 517, 4_000, 4_001, 19_999];
+const MSO_END: i64 = 20_000;
+
+fn mso_samples(channel: u8) -> Vec<f32> {
+    (0..600u16)
+        .map(|i| f32::from(i) * 0.25 - f32::from(channel))
+        .collect()
+}
+
+/// Writes the MSO export's digital file, its analog files, or both, into a fresh directory.
+fn mso(test: &str, digital: bool, analog: bool) -> PathBuf {
+    let dir = fresh(test);
+    if digital {
+        write_v1_digital(
+            &dir.join("digital_3_0.bin"),
+            1e9,
+            MSO_BEGIN,
+            MSO_END,
+            &MSO_EDGES,
+        );
+    }
+    if analog {
+        for c in 0..2 {
+            write_v1_analog(
+                &dir.join(format!("analog_{c}.bin")),
+                25e6,
+                MSO_ANALOG_BEGIN,
+                &mso_samples(c),
+            );
+        }
+    }
+    dir
+}
+
+fn mso_names() -> Vec<(String, String)> {
+    named(&[("digital_3_0", "D"), ("analog_0", "A0"), ("analog_1", "A1")])
+}
+
+struct Quiet;
+
+impl escapement_tickwave_import::convert::Progress for Quiet {
+    fn start(
+        &self,
+        _: escapement_tickwave_import::convert::Pass<'_>,
+        _: u64,
+    ) -> escapement_tickwave_import::convert::Step {
+        std::sync::Arc::new(|_| {})
+    }
+}
+
+/// The .tickwave the export in `dir` converts to.
+fn converted(dir: &Path, names: &[(String, String)]) -> Vec<u8> {
+    use escapement_tickwave_import::convert::{self, Settings};
+    let mut out = std::io::Cursor::new(Vec::new());
+    convert::convert(
+        &|| Ok(saleae::read(dir, names, None)?),
+        &Settings::default(),
+        &Quiet,
+        &mut out,
+    )
+    .unwrap();
+    out.into_inner()
+}
+
+/// A recording's rate, its length, and each channel's items on its axis, by name: its edges, or
+/// its samples' ticks and values.
+type Places = (Ratio, i64, BTreeMap<String, (Vec<i64>, Vec<(i64, Sample)>)>);
+
+fn places(file: &[u8]) -> Places {
+    use escapement_tickwave_format::decode::{BlockChannel, Index};
+    let index = Index::of_file(file).unwrap();
+    let head = &index.footer;
+    let mut by_name = BTreeMap::new();
+    for (c, channel) in head.header.channels.iter().enumerate() {
+        let (mut edges, mut samples) = (Vec::new(), Vec::new());
+        for block in index.channel_blocks(file, c).unwrap() {
+            match block.data {
+                BlockChannel::Digital { edges: e, .. } => edges.extend(e),
+                BlockChannel::Analog {
+                    first_index,
+                    values,
+                } => {
+                    samples.extend(values.iter().enumerate().map(|(k, v)| {
+                        (head.sample_axis_tick(c, first_index + k as u64).unwrap(), v)
+                    }))
+                }
+            }
+        }
+        by_name.insert(channel.name.clone(), (edges, samples));
+    }
+    (head.header.timebase, head.header.length, by_name)
+}
+
+/// The Logic MSO export converts in one go: 1 GHz ticks, the analog samples 40 ticks apart from
+/// tick 16, and every edge and sample where the export put it.
+#[test]
+fn an_export_whose_files_record_two_rates_converts_at_the_fastest() {
+    let dir = mso("mso_one_go", true, true);
+    let rec = saleae::read(&dir, &mso_names(), None).unwrap();
+    assert_eq!(rec.timebase, Ratio::integer(1_000_000_000).unwrap());
+    assert_eq!(rate_from(&rec), None, "a file records the rate");
+    assert_eq!(rec.sources[0].begin_s, Some(MSO_BEGIN));
+    // The analog channels' last sample, 599, lasts 40 ticks from 16 + 599 * 40.
+    assert_eq!(rec.length, 16 + 600 * 40);
+    for (c, channel) in rec.channels.into_iter().enumerate() {
+        match channel.data {
+            ChannelData::Digital(d) => {
+                assert_eq!(c, 0);
+                assert_eq!(d.end, MSO_END);
+                assert_eq!(d.edges.collect::<Vec<_>>(), MSO_EDGES);
+            }
+            ChannelData::Analog(a) => {
+                assert_eq!(
+                    (a.first, a.phase, a.period),
+                    (16, None, Ratio::integer(40).unwrap()),
+                    "{}",
+                    channel.name
+                );
+                let Samples::F32(s) = a.samples else {
+                    panic!("f32 samples")
+                };
+                assert_eq!(s.collect::<Vec<_>>(), mso_samples(c as u8 - 1));
+            }
+        }
+    }
+    let file = converted(&dir, &mso_names());
+    let (timebase, length, items) = places(&file);
+    assert_eq!((timebase.num(), length), (1_000_000_000, 24_016));
+    assert_eq!(items["D"].0, MSO_EDGES);
+    for (name, c) in [("A0", 0), ("A1", 1)] {
+        let ticks: Vec<i64> = items[name].1.iter().map(|&(t, _)| t).collect();
+        let want: Vec<i64> = (0..600).map(|i| 16 + 40 * i).collect();
+        assert_eq!(ticks, want, "{name}");
+        let values: Vec<Sample> = mso_samples(c).into_iter().map(Into::into).collect();
+        let got: Vec<_> = items[name].1.iter().map(|&(_, v)| v).collect();
+        assert_eq!(got, values, "{name}");
+    }
+}
+
+/// The route around the refusal, the digital and analog files converted apart and merged with the
+/// analog one moved 16 ns, gives the same channels with every item at the same place.
+#[test]
+fn an_export_of_two_rates_puts_its_items_where_converting_apart_and_merging_does() {
+    use escapement_tickwave_import::merge::{self, Input, InputSettings, Settings};
+    let whole = converted(&mso("mso_whole", true, true), &mso_names());
+    let digital = converted(
+        &mso("mso_digital", true, false),
+        &named(&[("digital_3_0", "D")]),
+    );
+    let analog = converted(
+        &mso("mso_analog", false, true),
+        &named(&[("analog_0", "A0"), ("analog_1", "A1")]),
+    );
+    let open = || -> Result<Vec<Input>, merge::Error> {
+        Ok(vec![
+            Input::read(std::sync::Arc::new(digital.clone()), "d")?,
+            Input::read(std::sync::Arc::new(analog.clone()), "a")?,
+        ])
+    };
+    let settings = Settings {
+        inputs: vec![
+            InputSettings::default(),
+            InputSettings {
+                align: Some("16ns".into()),
+                ..InputSettings::default()
+            },
+        ],
+        ..Settings::default()
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    merge::merge(&open, &settings, &Quiet, &mut out).unwrap();
+    let merged = places(&out.into_inner());
+    let one_go = places(&whole);
+    assert_eq!(one_go.0, merged.0, "the rate");
+    assert_eq!(one_go.1, merged.1, "the length");
+    assert_eq!(
+        one_go.2.keys().collect::<Vec<_>>(),
+        merged.2.keys().collect::<Vec<_>>()
+    );
+    for (name, (edges, samples)) in &one_go.2 {
+        let (merged_edges, merged_samples) = &merged.2[name];
+        assert_eq!(edges, merged_edges, "{name}");
+        assert_eq!(samples.len(), merged_samples.len(), "{name}");
+        if let Some(i) = (0..samples.len()).find(|&i| samples[i] != merged_samples[i]) {
+            panic!(
+                "{name}: sample {i}, as (tick, value), is {:?} in one go and {:?} merged",
+                samples[i], merged_samples[i]
+            );
+        }
+    }
+}
+
+/// An analog rate faster than the digital one sets the tick rate, and the digital file's edges,
+/// at a rate that divides it, sit on its grid.
+#[test]
+fn an_analog_rate_faster_than_the_digital_one_sets_the_tick_rate() {
+    let dir = fresh("analog_faster");
+    write_v1_digital(
+        &dir.join("digital_0.bin"),
+        50e6,
+        0.0,
+        1_000,
+        &[3, 10, 25, 999],
+    );
+    write_v1_analog(&dir.join("analog_0.bin"), 200e6, 0.0, &[0.5; 4_000]);
+    // 40 MS/s, 5 ticks of 200 MHz apart, from 15 ns: tick 3.
+    write_v1_analog(&dir.join("analog_1.bin"), 40e6, 15e-9, &[1.5; 10]);
+    let names = named(&[("digital_0", "D"), ("analog_0", "A"), ("analog_1", "B")]);
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    assert_eq!(rec.timebase, Ratio::integer(200_000_000).unwrap());
+    assert_eq!(rec.length, 4_000);
+    let mut channels = rec.channels.into_iter();
+    let ChannelData::Digital(d) = channels.next().unwrap().data else {
+        panic!("D is digital")
+    };
+    assert_eq!(d.end, 4_000);
+    assert_eq!(d.edges.collect::<Vec<_>>(), [12, 40, 100, 3_996]);
+    let periods: Vec<_> = channels
+        .map(|c| match c.data {
+            ChannelData::Analog(a) => (a.first, a.phase, a.period.num()),
+            ChannelData::Digital(_) => panic!("{} is analog", c.name),
+        })
+        .collect();
+    assert_eq!(periods, [(0, None, 1), (3, None, 5)]);
+    // From 15.5 ns, tick 3.1: a phase beside the period, and each sample in the tick its place
+    // 3.1 + 5i falls in.
+    write_v1_analog(&dir.join("analog_1.bin"), 40e6, 15.5e-9, &[1.5; 10]);
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    let ChannelData::Analog(b) = &rec.channels[2].data else {
+        panic!("B is analog")
+    };
+    assert_eq!(
+        (b.first, b.phase, b.period.num()),
+        (3, Ratio::new(1, 10), 5)
+    );
+    let (_, _, items) = places(&converted(&dir, &names));
+    let ticks: Vec<i64> = items["B"].1.iter().map(|&(t, _)| t).collect();
+    assert_eq!(ticks, (0..10).map(|i| 3 + 5 * i).collect::<Vec<_>>());
+}
+
+/// Two rates, the faster no multiple of the slower, are refused, naming both files, whichever is
+/// named first.
+#[test]
+fn refuses_two_rates_that_do_not_divide_naming_both_files() {
+    let dir = fresh("rates_apart");
+    write_v1_digital(
+        &dir.join("digital_3_0.bin"),
+        1e9,
+        MSO_BEGIN,
+        MSO_END,
+        &MSO_EDGES,
+    );
+    write_v1_analog(&dir.join("analog_0.bin"), 3e6, MSO_BEGIN, &[0.0; 10]);
+    for names in [
+        named(&[("digital_3_0", "D"), ("analog_0", "A")]),
+        named(&[("analog_0", "A"), ("digital_3_0", "D")]),
+    ] {
+        let err = saleae::read(&dir, &names, None).unwrap_err();
+        let Error::RatesApart {
+            path,
+            rate,
+            fastest,
+            fastest_rate,
+        } = &err
+        else {
+            panic!("{err}")
+        };
+        assert_eq!(path.file_name().unwrap(), "analog_0.bin", "{err}");
+        assert_eq!(fastest.file_name().unwrap(), "digital_3_0.bin", "{err}");
+        assert_eq!((rate.hz(), fastest_rate.hz()), (3_000_000, 1_000_000_000));
+        assert!(
+            err.to_string().ends_with("`tickwave merge --align`"),
+            "{err}"
+        );
+    }
+}
+
+/// A version 0 export's digital files record no rate. Beside an analog file, the rate inferred is
+/// the lowest the analog rate divides and the edges fit, whatever lower rate the edges alone fit.
+#[test]
+fn v0_beside_analog_infers_the_lowest_rate_the_analog_rate_divides_and_the_edges_fit() {
+    let names = named(&[("digital_0", "D"), ("analog_0", "A")]);
+    // Edges as 1 GHz ticks, the analog file at 25 MS/s from 40 ns.
+    for (test, edges, want, origin) in [
+        // On 40 ns, the analog file's own grid: its rate.
+        ("v0_mixed_40", &[40i64, 80, 120, 280][..], 25_000_000, None),
+        // On 100 ns, which 10 MHz fits but 25 MHz doesn't: 50 MHz.
+        (
+            "v0_mixed_100",
+            &[100, 200, 300, 700],
+            50_000_000,
+            Some(RateOrigin::Inferred),
+        ),
+        // On 8 ns: 125 MHz.
+        (
+            "v0_mixed_8",
+            &[8, 16, 24, 56],
+            125_000_000,
+            Some(RateOrigin::Inferred),
+        ),
+    ] {
+        let dir = fresh(test);
+        write_v1_digital(&dir.join("digital_0.bin"), 1e9, 0.0, 10_000, edges);
+        write_v1_analog(&dir.join("analog_0.bin"), 25e6, 40e-9, &[0.5; 100]);
+        to_v0(&dir);
+        let rec = saleae::read(&dir, &names, None).unwrap();
+        assert_eq!(rec.timebase, Ratio::integer(want).unwrap(), "{test}");
+        assert_eq!(rate_from(&rec), origin, "{test}");
+        let scale = 1_000_000_000 / want as i64;
+        let mut channels = rec.channels.into_iter();
+        let ChannelData::Digital(d) = channels.next().unwrap().data else {
+            panic!("D is digital")
+        };
+        let expect: Vec<i64> = edges.iter().map(|k| k / scale).collect();
+        assert_eq!(d.edges.collect::<Vec<_>>(), expect, "{test}");
+        let ChannelData::Analog(a) = channels.next().unwrap().data else {
+            panic!("A is analog")
+        };
+        let period = want / 25_000_000;
+        assert_eq!(
+            (a.first, a.period.num()),
+            (period as i64, period),
+            "{test}: 40 ns is one sample"
+        );
+    }
+}
+
+/// A rate given must be one every rate the files record divides: the file whose rate doesn't is
+/// named. One that every rate divides is the tick rate.
+#[test]
+fn a_given_rate_is_one_every_recorded_rate_divides() {
+    let dir = mso("mso_given", true, true);
+    let err = saleae::read(&dir, &mso_names(), Some(rate(1_500_000_000))).unwrap_err();
+    assert!(
+        matches!(&err, Error::RateDiffers { path, recorded, .. }
+            if path.file_name().unwrap() == "digital_3_0.bin" && recorded.hz() == 1_000_000_000),
+        "{err}"
+    );
+    let rec = saleae::read(&dir, &mso_names(), Some(rate(2_000_000_000))).unwrap();
+    assert_eq!(rec.timebase, Ratio::integer(2_000_000_000).unwrap());
+    assert_eq!(rate_from(&rec), Some(RateOrigin::Given));
+    assert_eq!(rec.length, 2 * 24_016);
+    let ChannelData::Analog(a) = &rec.channels[1].data else {
+        panic!("A0 is analog")
+    };
+    assert_eq!((a.first, a.phase, a.period.num()), (32, None, 80));
+    // A given rate settles two recorded rates that don't divide each other, where both divide it;
+    // one that only the faster divides names the slower's file.
+    let dir = fresh("given_apart");
+    write_v1_digital(
+        &dir.join("digital_3_0.bin"),
+        1e9,
+        MSO_BEGIN,
+        MSO_END,
+        &MSO_EDGES,
+    );
+    write_v1_analog(&dir.join("analog_0.bin"), 3e6, MSO_BEGIN, &[0.0; 10]);
+    let names = named(&[("digital_3_0", "D"), ("analog_0", "A")]);
+    let rec = saleae::read(&dir, &names, Some(rate(3_000_000_000))).unwrap();
+    assert_eq!(rec.timebase, Ratio::integer(3_000_000_000).unwrap());
+    let err = saleae::read(&dir, &names, Some(rate(2_000_000_000))).unwrap_err();
+    assert!(
+        matches!(&err, Error::RateDiffers { path, .. }
+            if path.file_name().unwrap() == "analog_0.bin"),
+        "{err}"
+    );
+}
+
+/// The export version is held to the first file named, the begin time to the first digital file:
+/// each mismatch names the file it is held to beside the one that differs.
+#[test]
+fn a_mismatch_names_the_file_it_differs_from() {
+    let dir = mso("mismatch_version", true, true);
+    let path = dir.join("digital_3_0.bin");
+    let v1 = fs::read(&path).unwrap();
+    fs::write(&path, v1_to_v0(&v1)).unwrap();
+    let names = named(&[("analog_0", "A0"), ("digital_3_0", "D")]);
+    let err = saleae::read(&dir, &names, None).unwrap_err();
+    assert!(
+        matches!(&err, Error::Mismatch { path, first, what: "export version" }
+            if path.file_name().unwrap() == "digital_3_0.bin"
+                && first.file_name().unwrap() == "analog_0.bin"),
+        "{err}"
+    );
+    let dir = mso("mismatch_begin", true, true);
+    write_v1_digital(
+        &dir.join("digital_3_1.bin"),
+        1e9,
+        MSO_BEGIN + 1e-9,
+        MSO_END,
+        &[],
+    );
+    let names = named(&[
+        ("analog_0", "A0"),
+        ("digital_3_0", "D"),
+        ("digital_3_1", "E"),
+    ]);
+    let err = saleae::read(&dir, &names, None).unwrap_err();
+    assert!(
+        matches!(&err, Error::Mismatch { path, first, what: "begin time" }
+            if path.file_name().unwrap() == "digital_3_1.bin"
+                && first.file_name().unwrap() == "digital_3_0.bin"),
         "{err}"
     );
 }

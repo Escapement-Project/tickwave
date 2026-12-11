@@ -31,11 +31,11 @@ const MAGIC: &[u8; 8] = b"<SALEAE>";
 /// The longest header, read whole before the version is known.
 const LONGEST_HEADER: usize = 64;
 
-/// How far an edge may sit from the sample grid, in samples, before the source is refused. The
+/// How far an edge may sit from the tick grid, in ticks, before the source is refused. The
 /// recordings measured so far sit within 6.4e-4.
 pub const GRID_TOLERANCE: f64 = 0.01;
 
-/// An analog file's begin, off the digital channels' grid, is stated to a thousandth of a sample.
+/// An analog file's begin, off the digital channels' grid, is stated to a thousandth of a tick.
 const PHASE_DEN: i64 = 1000;
 
 /// The highest sample rate a version 0 export's rate is inferred as, in hertz.
@@ -64,11 +64,21 @@ pub enum Error {
     },
     #[error("{path}: sample rate {rate} is not a whole number of hertz")]
     Rate { path: PathBuf, rate: f64 },
-    #[error("{path}: records a sample rate of {recorded}, not the {given} given")]
+    #[error("{path}: records a sample rate of {recorded}, which does not divide the {given} given")]
     RateDiffers {
         path: PathBuf,
         recorded: SampleRate,
         given: SampleRate,
+    },
+    #[error(
+        "{path}: records a sample rate of {rate}, which does not divide {fastest}'s \
+         {fastest_rate}: convert them separately and join them with `tickwave merge --align`"
+    )]
+    RatesApart {
+        path: PathBuf,
+        rate: SampleRate,
+        fastest: PathBuf,
+        fastest_rate: SampleRate,
     },
     #[error(
         "the export's digital files don't record their sample rate, and {0}: give the rate the \
@@ -552,21 +562,27 @@ fn fits(times: impl Iterator<Item = f64>, begin: f64, rate: SampleRate) -> bool 
 /// The lowest divisor of 1 GHz on whose grid every edge of `pool` sits, from `begin`. A rate
 /// below the capture's puts some edge off its grid or two edges on one tick, and one above it
 /// fits as well as the capture's own, so the lowest that fits is the capture's rate or a divisor
-/// of it. `step` hears of each run of edges read in full passes.
+/// of it. With a `floor`, the rate the export's analog files record, only it and the divisors of
+/// 1 GHz it divides are tried, so the analog samples stay a whole number of ticks apart. `step`
+/// hears of each run of edges read in full passes.
 fn infer_rate(
     pool: &[&DigitalFile],
     begin: f64,
+    floor: Option<SampleRate>,
     step: &mut dyn FnMut(u64),
 ) -> Result<SampleRate, Error> {
     if pool.iter().all(|d| d.count == 0) {
-        return Err(Error::NoRate("the export has no edges to infer it from"));
+        return floor.ok_or(Error::NoRate("the export has no edges to infer it from"));
     }
     let mut candidates: Vec<SampleRate> = (0..10)
         .flat_map(|a| (0..10).map(move |b| 2u64.pow(a) * 5u64.pow(b)))
         .filter(|&r| r <= MOST_INFERRED)
         .filter_map(SampleRate::new)
+        .chain(floor)
+        .filter(|r| floor.is_none_or(|f| r.hz() % f.hz() == 0))
         .collect();
     candidates.sort_unstable_by_key(|r| r.hz());
+    candidates.dedup();
     // A wrong rate fails within the first few edges, so each is tried on the first edges of
     // every file before it is tried on all of them.
     let probes: Vec<Vec<f64>> = pool
@@ -601,9 +617,13 @@ fn infer_rate(
             return Ok(rate);
         }
     }
-    Err(Error::NoRate(
-        "its edges sit on no grid whose rate divides 1 GHz",
-    ))
+    Err(Error::NoRate(match floor {
+        None => "its edges sit on no grid whose rate divides 1 GHz",
+        Some(_) => {
+            "its edges sit on no grid whose rate divides 1 GHz and is a multiple of the analog \
+             files' rate"
+        }
+    }))
 }
 
 /// What one file of an export holds, from its header.
@@ -641,7 +661,7 @@ pub fn file_name(stem: &str) -> String {
 }
 
 /// Reads the named channels of the export in `dir`. Each entry is the file's stem
-/// (`digital_3_0`, `analog_0`) and the name to give the channel. `rate` is the sample rate in
+/// (`digital_3_0`, `analog_0`) and the name to give the channel. `rate` is the tick rate in
 /// hertz, if given (see [`Headers::read`]). Every file is checked whole before this returns, so
 /// the iterators cannot fail.
 pub fn read(
@@ -704,8 +724,10 @@ pub struct Headers {
     /// rate is inferred.
     others: Vec<DigitalFile>,
     version: Version,
-    /// Known unless it is to be inferred.
+    /// The tick rate, known unless it is to be inferred.
     rate: Option<SampleRate>,
+    /// The fastest rate a named file records, which an inferred rate is a multiple of.
+    fastest: Option<SampleRate>,
     from: RateFrom,
     begin: f64,
 }
@@ -713,13 +735,16 @@ pub struct Headers {
 impl Headers {
     /// Opens the named channels' files among `files`, every `.bin` file of the export, opened as
     /// for `read_files`. Tick 0 is the digital channels' `begin`, or the first analog channel's
-    /// when there are no digital ones. Analog channels sample at the same rate, at or after tick
-    /// 0, each at its own offset from that grid: its phase, to a thousandth of a sample.
+    /// when there are no digital ones. Each analog channel samples a whole number of ticks apart,
+    /// at or after tick 0, at its own offset from the tick grid: its phase, to a thousandth of a
+    /// tick.
     ///
-    /// The sample rate is `rate`, if given, which every file that records one must match. Without
-    /// it, it is the rate a named file records. A version 0 digital file records none, so where
-    /// every named file is one, `check` infers it from the edges of every version 0 digital file
-    /// in the export: the lowest divisor of 1 GHz on whose grid they all sit.
+    /// The tick rate is `rate`, if given, which every rate a file records must divide. Without
+    /// it, it is the fastest rate a named file records, which every other must divide. A version
+    /// 0 digital file records none, so where a named file is one, `check` infers it from the
+    /// edges of every version 0 digital file in the export: the lowest divisor of 1 GHz on whose
+    /// grid they all sit, and, with analog files named, the lowest of those and their rate that
+    /// their rate divides.
     pub fn read(
         files: Vec<ExportFile>,
         channels: &[(String, String)],
@@ -753,42 +778,62 @@ impl Headers {
                 (a.begin, &a.file.path)
             }
         };
-        let mismatch = |path: &PathBuf, what| Error::Mismatch {
+        let mismatch = |path: &PathBuf, first: &PathBuf, what| Error::Mismatch {
             path: path.clone(),
-            first: reference.clone(),
+            first: first.clone(),
             what,
         };
-        let recorded = files.iter().find_map(Opened::rate);
+        let mut fastest: Option<(SampleRate, &PathBuf)> = None;
         for f in &files {
             if f.version() != version {
-                return Err(mismatch(&f.file().path, "export version"));
-            }
-            if let (Some(r), Some(first)) = (f.rate(), recorded)
-                && r != first
-            {
-                return Err(mismatch(&f.file().path, "sample rate"));
+                return Err(mismatch(
+                    &f.file().path,
+                    &files[0].file().path,
+                    "export version",
+                ));
             }
             if let Opened::Digital(d) = f
                 && d.begin.to_bits() != begin.to_bits()
             {
-                return Err(mismatch(&d.file.path, "begin time"));
+                return Err(mismatch(&d.file.path, reference, "begin time"));
+            }
+            if let Some(r) = f.rate()
+                && fastest.is_none_or(|(most, _)| r.hz() > most.hz())
+            {
+                fastest = Some((r, &f.file().path));
             }
         }
-        let (rate, from) = match (rate, recorded) {
-            (Some(given), _) => {
-                if let (Some(r), Some(f)) = (recorded, files.iter().find(|f| f.rate().is_some()))
-                    && r != given
-                {
+        // Every rate a file records is a whole number of ticks: of the given rate, or else of
+        // the fastest recorded.
+        for f in &files {
+            let Some(r) = f.rate() else { continue };
+            match (rate, fastest) {
+                (Some(given), _) if given.hz() % r.hz() != 0 => {
                     return Err(Error::RateDiffers {
                         path: f.file().path.clone(),
                         recorded: r,
                         given,
                     });
                 }
-                (Some(given), RateFrom::Given)
+                (None, Some((most, path))) if most.hz() % r.hz() != 0 => {
+                    return Err(Error::RatesApart {
+                        path: f.file().path.clone(),
+                        rate: r,
+                        fastest: path.clone(),
+                        fastest_rate: most,
+                    });
+                }
+                _ => {}
             }
-            (None, Some(r)) => (Some(r), RateFrom::File),
-            (None, None) => (None, RateFrom::Inferred),
+        }
+        let fastest = fastest.map(|(r, _)| r);
+        // Only a version 0 digital file records no rate.
+        let infer = files.iter().any(|f| f.rate().is_none());
+        let (rate, from) = match (rate, fastest) {
+            (Some(given), _) => (Some(given), RateFrom::Given),
+            (None, Some(r)) if !infer => (Some(r), RateFrom::File),
+            // Settled in `check`, by whether the edges need a rate faster than the files record.
+            (None, _) => (None, RateFrom::Inferred),
         };
         // Only a rate to infer reads the rest of the export: its version 0 digital files from the
         // same begin. Any other file, Saleae's or not, is no channel of this recording.
@@ -812,6 +857,7 @@ impl Headers {
             others,
             version,
             rate,
+            fastest,
             from,
             begin,
         })
@@ -834,40 +880,53 @@ impl Headers {
         }
     }
 
-    /// Infers the sample rate if no file records it and none was given, then reads and checks
+    /// Infers the tick rate if no file records it and none was given, then reads and checks
     /// every edge. `step` hears of each run of edges read.
     pub fn check(self, step: &mut dyn FnMut(u64)) -> Result<Export, Error> {
-        let rate = match self.rate {
-            Some(rate) => rate,
+        let (rate, from) = match self.rate {
+            Some(rate) => (rate, self.from),
             None => {
                 let pool: Vec<&DigitalFile> = self.digital().chain(&self.others).collect();
-                infer_rate(&pool, self.begin, step)?
+                let rate = infer_rate(&pool, self.begin, self.fastest, step)?;
+                // The edges fit the rate an analog file records: the rate is that file's.
+                match self.fastest {
+                    Some(r) if r == rate => (rate, RateFrom::File),
+                    _ => (rate, RateFrom::Inferred),
+                }
             }
         };
         let mut length = 0;
-        let mut firsts: Vec<(i64, Option<Ratio>)> = Vec::with_capacity(self.files.len());
+        let mut places: Vec<Place> = Vec::with_capacity(self.files.len());
         let mut trigger: Option<(f64, &PathBuf)> = None;
         for opened in &self.files {
             match opened {
                 Opened::Digital(d) => {
                     length = length.max(d.end(rate));
-                    firsts.push((0, None));
+                    places.push(Place {
+                        first: 0,
+                        phase: None,
+                        period: Ratio::ONE,
+                    });
                 }
                 Opened::Analog(a) => {
                     // Its offset from the digital channels' grid is its phase (FORMAT.md, "Times"),
-                    // to the nearest thousandth of a sample.
+                    // to the nearest thousandth of a tick.
                     if !a.begin.is_finite() {
                         return Err(Error::AnalogNoBegin {
                             path: a.file.path.clone(),
                             begin: a.begin,
                         });
                     }
+                    // Whole: `read` and `infer_rate` hold every rate a file records to dividing
+                    // the tick rate.
+                    let period = rate.hz() / a.rate.hz();
                     let exact = tick_of(a.begin, self.begin, rate);
+                    let samples = exact / period as f64;
                     let thousandths = (exact * PHASE_DEN as f64).round();
                     if thousandths < 0.0 {
                         return Err(Error::AnalogBefore {
                             path: a.file.path.clone(),
-                            samples: -exact,
+                            samples: -samples,
                         });
                     }
                     if let Some(t) = a.trigger {
@@ -887,7 +946,7 @@ impl Headers {
                     // samples' end does.
                     let far = || {
                         a.file.unsupported(format!(
-                            "an analog file beginning {exact:e} samples from the export's start"
+                            "an analog file beginning {samples:e} samples from the export's start"
                         ))
                     };
                     // Past an i64, or no number where the digital channels' begin is none.
@@ -899,16 +958,19 @@ impl Headers {
                         thousandths.div_euclid(PHASE_DEN),
                         thousandths.rem_euclid(PHASE_DEN) as u64,
                     );
-                    // Past the last sample's time: the count after the first sample's tick, and
-                    // one more where its phase puts it past that tick.
-                    let end = (first + i64::from(phase > 0))
-                        .checked_add(a.count as i64)
+                    // Past the last sample's time: the count's periods after the first sample's
+                    // tick, and one more tick where its phase puts it past that tick.
+                    let end = (a.count as i64)
+                        .checked_mul(period as i64)
+                        .and_then(|span| span.checked_add(first + i64::from(phase > 0)))
                         .ok_or_else(far)?;
                     length = length.max(end);
-                    firsts.push((
+                    places.push(Place {
                         first,
-                        Ratio::new(phase, PHASE_DEN as u64).map(Ratio::lowest),
-                    ));
+                        phase: Ratio::new(phase, PHASE_DEN as u64).map(Ratio::lowest),
+                        period: Ratio::integer(period)
+                            .expect("a rate divides one at least as fast"),
+                    });
                 }
             }
         }
@@ -917,13 +979,21 @@ impl Headers {
             d.check(rate, step)?;
         }
         Ok(Export {
-            headers: self,
+            headers: Headers { from, ..self },
             rate,
-            firsts,
+            places,
             trigger,
             length: length.max(1),
         })
     }
+}
+
+/// Where a file's samples sit, in ticks: an analog file's first sample's tick, its phase and the
+/// ticks from one sample to the next. A digital file's are 0, none and 1.
+struct Place {
+    first: i64,
+    phase: Option<Ratio>,
+    period: Ratio,
 }
 
 /// An export whose every edge has been checked, so the iterators of the recordings it gives
@@ -931,8 +1001,7 @@ impl Headers {
 pub struct Export {
     headers: Headers,
     rate: SampleRate,
-    /// Each file's first tick and phase: an analog file's first sample's, 0 for a digital file.
-    firsts: Vec<(i64, Option<Ratio>)>,
+    places: Vec<Place>,
     trigger: Option<f64>,
     length: i64,
 }
@@ -945,8 +1014,8 @@ impl Export {
             .files
             .iter()
             .zip(&h.channels)
-            .zip(&self.firsts)
-            .map(|((opened, (stem, name)), &(first, phase))| Channel {
+            .zip(&self.places)
+            .map(|((opened, (stem, name)), place)| Channel {
                 name: name.clone(),
                 source_name: stem.clone(),
                 source: 0,
@@ -960,9 +1029,9 @@ impl Export {
                     }),
                     Opened::Analog(a) => ChannelData::Analog(Analog {
                         unit: "V".into(),
-                        first,
-                        phase,
-                        period: Ratio::ONE,
+                        first: place.first,
+                        phase: place.phase,
+                        period: place.period,
                         count: a.count,
                         breaks: Vec::new(),
                         significant: None,
