@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use escapement_tickwave_format::model::{
-    ChannelData, RateOrigin, Ratio, Sample, Samples, SourceFormat,
+    ChannelData, Gap, RateOrigin, Ratio, Sample, Samples, SourceFormat,
 };
 use escapement_tickwave_import::saleae::{self, Error, SampleRate};
 
@@ -372,18 +372,59 @@ fn a_phased_analog_file_converts_with_its_places() {
     }
 }
 
-/// An analog file that begins before the digital channels, or at no time, is refused.
+/// Each analog channel's first tick and phase.
+fn analog_firsts(rec: &escapement_tickwave_format::model::Recording) -> Vec<(i64, Option<Ratio>)> {
+    rec.channels
+        .iter()
+        .filter_map(|c| match &c.data {
+            ChannelData::Analog(a) => Some((a.first, a.phase)),
+            ChannelData::Digital(_) => None,
+        })
+        .collect()
+}
+
+/// An analog file that begins a quarter of a tick before the digital channels moves tick 0 back
+/// one whole tick: the digital channel's end with it, its level unknown until its file begins,
+/// SWCLK's first sample 3/4 of a tick in, and SWDIO's, on the digital grid, at tick 1.
 #[test]
-fn refuses_analog_before_the_digital_channels_or_at_no_time() {
+fn an_analog_file_before_the_digital_channels_moves_tick_0_back() {
     let dir = broken_from(SWD50, "analog_before", "analog_0.bin", |b| {
         let begin = f64::from_le_bytes(b[24..32].try_into().unwrap());
         b[24..32].copy_from_slice(&(begin - 0.25e-9).to_le_bytes());
     });
-    let err = saleae::read(&dir, &swd50_names(), None).unwrap_err();
-    assert!(
-        matches!(err, Error::AnalogBefore { samples, .. } if (samples - 0.25).abs() < 1e-3),
-        "{err}"
+    let rec = saleae::read(&dir, &swd50_names(), None).unwrap();
+    assert_eq!(rec.length, 11031887);
+    assert_eq!(rec.sources[0].begin_s, Some(-1.9995944403895518e-06 - 1e-9));
+    let ChannelData::Digital(nrst) = &rec.channels[0].data else {
+        panic!("NRST is digital")
+    };
+    assert_eq!(nrst.end, 11031887);
+    // NRST is high from its file's begin; before it, nothing is known.
+    assert_eq!(
+        (nrst.initial, &nrst.gaps[..]),
+        (false, &[Gap::from((0, 1, true))][..])
     );
+    let firsts = analog_firsts(&rec);
+    assert_eq!(firsts, [(0, Ratio::new(3, 4)), (1, None)]);
+    // SWDIO 1.5 ticks early as well: the later-named, earlier file sets the two ticks back.
+    let dir = broken_from(SWD50, "analog_before_both", "analog_0.bin", |b| {
+        let begin = f64::from_le_bytes(b[24..32].try_into().unwrap());
+        b[24..32].copy_from_slice(&(begin - 0.25e-9).to_le_bytes());
+    });
+    let path = dir.join("analog_1.bin");
+    let mut b = fs::read(&path).unwrap();
+    let begin = f64::from_le_bytes(b[24..32].try_into().unwrap());
+    b[24..32].copy_from_slice(&(begin - 1.5e-9).to_le_bytes());
+    fs::write(&path, b).unwrap();
+    let rec = saleae::read(&dir, &swd50_names(), None).unwrap();
+    assert_eq!(rec.sources[0].begin_s, Some(-1.9995944403895518e-06 - 2e-9));
+    let firsts = analog_firsts(&rec);
+    assert_eq!(firsts, [(1, Ratio::new(3, 4)), (0, Ratio::new(1, 2))]);
+}
+
+/// An analog file at no time is refused.
+#[test]
+fn refuses_analog_at_no_time() {
     for (test, begin, shown) in [
         ("analog_nan", f64::NAN, "NaN"),
         ("analog_inf", f64::INFINITY, "inf"),
@@ -398,18 +439,20 @@ fn refuses_analog_before_the_digital_channels_or_at_no_time() {
     }
 }
 
-/// An analog file that begins so far from the digital ones that its first sample's tick passes
-/// what an i64 holds: refused, not added past i64::MAX.
+/// An analog file that begins so far from the digital ones, after or before them, that its
+/// first sample's tick passes what an i64 holds: refused, not added past i64::MAX.
 #[test]
 fn refuses_analog_beginning_past_what_a_tick_holds() {
-    let dir = broken_from(SWD50, "analog_far", "analog_0.bin", |b| {
-        b[24..32].copy_from_slice(&1e15f64.to_le_bytes());
-    });
-    let err = saleae::read(&dir, &swd50_names(), None).unwrap_err();
-    assert!(
-        matches!(&err, Error::Unsupported { what, .. } if what.starts_with("an analog file beginning")),
-        "{err}"
-    );
+    for (test, begin) in [("analog_far", 1e15f64), ("analog_far_before", -1e15)] {
+        let dir = broken_from(SWD50, test, "analog_0.bin", |b| {
+            b[24..32].copy_from_slice(&begin.to_le_bytes());
+        });
+        let err = saleae::read(&dir, &swd50_names(), None).unwrap_err();
+        assert!(
+            matches!(&err, Error::Unsupported { what, .. } if what.starts_with("an analog file beginning")),
+            "{test}: {err}"
+        );
+    }
 }
 
 #[test]
@@ -870,6 +913,11 @@ fn mso_samples(channel: u8) -> Vec<f32> {
 
 /// Writes the MSO export's digital file, its analog files, or both, into a fresh directory.
 fn mso(test: &str, digital: bool, analog: bool) -> PathBuf {
+    mso_from(test, digital, analog, MSO_ANALOG_BEGIN)
+}
+
+/// `mso`, the analog files beginning at `analog_begin`.
+fn mso_from(test: &str, digital: bool, analog: bool, analog_begin: f64) -> PathBuf {
     let dir = fresh(test);
     if digital {
         write_v1_digital(
@@ -885,7 +933,7 @@ fn mso(test: &str, digital: bool, analog: bool) -> PathBuf {
             write_v1_analog(
                 &dir.join(format!("analog_{c}.bin")),
                 25e6,
-                MSO_ANALOG_BEGIN,
+                analog_begin,
                 &mso_samples(c),
             );
         }
@@ -1263,4 +1311,204 @@ fn a_mismatch_names_the_file_it_differs_from() {
                 && first.file_name().unwrap() == "digital_3_0.bin"),
         "{err}"
     );
+}
+
+/// A Logic MSO export whose analog files begin 10.0005 ns before its digital file, stored to the
+/// float's precision.
+const EARLY_ANALOG_BEGIN: f64 = MSO_BEGIN - 10.0005e-9;
+
+/// The analog files begin 10.0005 ns before the digital file, so tick 0 moves back 11 ticks: the
+/// edges and the end move 11 later, exactly, and each analog sample sits at its stored time, to
+/// the thousandth of a tick its phase holds.
+#[test]
+fn an_export_whose_analog_files_begin_first_starts_with_them() {
+    let dir = mso_from("mso_early", true, true, EARLY_ANALOG_BEGIN);
+    let rec = saleae::read(&dir, &mso_names(), None).unwrap();
+    assert_eq!(rec.sources[0].begin_s, Some(MSO_BEGIN - 11e-9));
+    // The analog channels' last sample lasts until 0.999 + 600 * 40, in tick 24,000.
+    assert_eq!(rec.length, 24_001);
+    let ChannelData::Digital(d) = &rec.channels[0].data else {
+        panic!("D is digital")
+    };
+    assert_eq!(d.end, MSO_END + 11);
+    // The level is unknown until the digital file begins, 11 ticks in, and is low from there.
+    assert_eq!(
+        (d.initial, &d.gaps[..]),
+        (false, &[Gap::from((0, 11, false))][..])
+    );
+    for c in &rec.channels[1..] {
+        let ChannelData::Analog(a) = &c.data else {
+            panic!("{} is analog", c.name)
+        };
+        assert_eq!(
+            (a.first, a.phase, a.period.num()),
+            (0, Ratio::new(999, 1000), 40),
+            "{}",
+            c.name
+        );
+    }
+    let ChannelData::Digital(d) = rec.channels.into_iter().next().unwrap().data else {
+        panic!("D is digital")
+    };
+    let shifted: Vec<i64> = MSO_EDGES.iter().map(|e| e + 11).collect();
+    let edges: Vec<i64> = d.edges.collect();
+    assert_eq!(edges, shifted);
+    // No edge in the gap or at its end (FORMAT.md, "Gaps").
+    assert!(edges.iter().all(|&e| e > 11), "{edges:?}");
+    // Converted, sample i's place from the new tick 0 is its stored time from it, within half a
+    // thousandth of a tick.
+    let file = converted(&dir, &mso_names());
+    let footer = escapement_tickwave_format::decode::Index::of_file(&file)
+        .unwrap()
+        .footer;
+    let begin = MSO_BEGIN - 11e-9;
+    for c in [1, 2] {
+        assert_eq!(footer.grid(c).unwrap().d(), 1000);
+        for i in [0u64, 1, 300, 599] {
+            let place = footer.sample_place(c, i).unwrap() as f64 / 1000.0;
+            let stored = (EARLY_ANALOG_BEGIN + i as f64 / 25e6 - begin) * 1e9;
+            assert!(
+                (place - stored).abs() <= 0.0005 + 1e-6,
+                "channel {c}, sample {i}: placed at {place} ticks, stored at {stored}"
+            );
+        }
+    }
+}
+
+/// Each channel's items as exact places from the digital file's tick 0, in thousandths of a tick:
+/// edges, then samples. `base` is the axis tick the digital file's tick 0 lies at.
+fn exact(file: &[u8], base: i64) -> BTreeMap<String, (Vec<i128>, Vec<i128>)> {
+    use escapement_tickwave_format::decode::{BlockChannel, Index};
+    let index = Index::of_file(file).unwrap();
+    let footer = &index.footer;
+    let mut by_name = BTreeMap::new();
+    for (c, channel) in footer.header.channels.iter().enumerate() {
+        let (mut edges, mut samples) = (Vec::new(), Vec::new());
+        for block in index.channel_blocks(file, c).unwrap() {
+            match block.data {
+                BlockChannel::Digital { edges: e, .. } => {
+                    edges.extend(e.iter().map(|&t| i128::from(t - base) * 1000))
+                }
+                BlockChannel::Analog {
+                    first_index,
+                    values,
+                } => {
+                    let map = footer.mapping(c).unwrap();
+                    let d = footer.grid(c).unwrap().d();
+                    let per = i128::from(d) * i128::from(map.m().den());
+                    samples.extend((0..values.len() as u64).map(|k| {
+                        let units = footer.sample_place(c, first_index + k).unwrap();
+                        let time = map.axis_time(units, d).unwrap() * 1000;
+                        assert_eq!(time % per, 0, "{}: a place finer than 1/1000", channel.name);
+                        time / per - i128::from(base) * 1000
+                    }))
+                }
+            }
+        }
+        by_name.insert(channel.name.clone(), (edges, samples));
+    }
+    by_name
+}
+
+/// The route around the refusal, the files converted apart and merged with the analog ones moved
+/// 10.0005 ns earlier, puts the edges at the same places from the digital file's start. The merge
+/// moves an input whole ticks, 10, so its analog samples sit a thousandth of a tick later than the
+/// one-go conversion's, whose phase keeps 10.001.
+#[test]
+fn an_export_whose_analog_files_begin_first_places_its_items_as_the_merge_route_does() {
+    use escapement_tickwave_import::merge::{self, Input, InputSettings, Settings};
+    let whole = converted(
+        &mso_from("mso_early_whole", true, true, EARLY_ANALOG_BEGIN),
+        &mso_names(),
+    );
+    let digital = converted(
+        &mso_from("mso_early_digital", true, false, EARLY_ANALOG_BEGIN),
+        &named(&[("digital_3_0", "D")]),
+    );
+    let analog = converted(
+        &mso_from("mso_early_analog", false, true, EARLY_ANALOG_BEGIN),
+        &named(&[("analog_0", "A0"), ("analog_1", "A1")]),
+    );
+    let open = || -> Result<Vec<Input>, merge::Error> {
+        Ok(vec![
+            Input::read(std::sync::Arc::new(digital.clone()), "d")?,
+            Input::read(std::sync::Arc::new(analog.clone()), "a")?,
+        ])
+    };
+    let settings = Settings {
+        inputs: vec![
+            InputSettings::default(),
+            InputSettings {
+                align: Some("-10.0005ns".into()),
+                ..InputSettings::default()
+            },
+        ],
+        ..Settings::default()
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    merge::merge(&open, &settings, &Quiet, &mut out).unwrap();
+    let merged = out.into_inner();
+    let footer = escapement_tickwave_format::decode::Index::of_file(&merged)
+        .unwrap()
+        .footer;
+    let d = footer
+        .header
+        .channels
+        .iter()
+        .position(|c| c.name == "D")
+        .unwrap();
+    let merged_base = footer.mapping(d).unwrap().origin();
+    assert_eq!(
+        merged_base, 10,
+        "the merge moves the analog input 10 whole ticks"
+    );
+    let (one_go, merged) = (exact(&whole, 11), exact(&merged, merged_base));
+    assert_eq!(
+        one_go.keys().collect::<Vec<_>>(),
+        merged.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(one_go["D"], merged["D"]);
+    for name in ["A0", "A1"] {
+        let (a, b) = (&one_go[name].1, &merged[name].1);
+        assert_eq!(a.len(), 600, "{name}");
+        assert_eq!(a.len(), b.len(), "{name}");
+        for i in 0..a.len() {
+            assert_eq!(
+                (a[i], b[i]),
+                (-10_001 + 40_000 * i as i128, -10_000 + 40_000 * i as i128),
+                "{name}, sample {i}"
+            );
+        }
+    }
+}
+
+/// An analog-only export whose second file begins before the first: tick 0 moves back from the
+/// first file's begin to put the second's first sample at or after it.
+#[test]
+fn an_analog_only_export_starts_with_its_earliest_file() {
+    let dir = broken_from(SWD50, "analog_only_early", "analog_0.bin", |b| {
+        let begin = f64::from_le_bytes(b[24..32].try_into().unwrap());
+        b[24..32].copy_from_slice(&(begin - 0.4e-9).to_le_bytes());
+    });
+    let names = named(&[("analog_1", "SWDIO"), ("analog_0", "SWCLK")]);
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    assert_eq!(rec.sources[0].begin_s, Some(-1.999594440162178e-06 - 1e-9));
+    let firsts = analog_firsts(&rec);
+    assert_eq!(firsts, [(1, None), (0, Ratio::new(3, 5))]);
+    // SWDIO's last sample, at tick 50,000, ends the recording.
+    assert_eq!(rec.length, 50_001);
+}
+
+/// A digital file that ends where it begins, beside analog files that begin first: its level is
+/// never known, so it ends at tick 0 with no gap (FORMAT.md, "Header"), and the export converts.
+#[test]
+fn a_digital_file_that_ends_at_its_begin_is_never_known_when_tick_0_moves() {
+    let dir = mso_from("mso_early_empty", false, true, EARLY_ANALOG_BEGIN);
+    write_v1_digital(&dir.join("digital_3_0.bin"), 1e9, MSO_BEGIN, 0, &[]);
+    let rec = saleae::read(&dir, &mso_names(), None).unwrap();
+    let ChannelData::Digital(d) = &rec.channels[0].data else {
+        panic!("D is digital")
+    };
+    assert_eq!((d.initial, d.end, d.gaps.len()), (false, 0, 0));
+    converted(&dir, &mso_names());
 }

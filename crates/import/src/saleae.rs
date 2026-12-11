@@ -20,7 +20,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use escapement_tickwave_format::model::{
-    Analog, Channel, ChannelData, Digital, RateOrigin, Ratio, Recording, Samples, Source,
+    Analog, Channel, ChannelData, Digital, Gap, RateOrigin, Ratio, Recording, Samples, Source,
     SourceFormat,
 };
 use serde::Deserialize;
@@ -87,8 +87,6 @@ pub enum Error {
     NoRate(&'static str),
     #[error("{path}: its begin, {begin}, is no time")]
     AnalogNoBegin { path: PathBuf, begin: f64 },
-    #[error("{path}: begins {samples:.3} samples before the digital channels do")]
-    AnalogBefore { path: PathBuf, samples: f64 },
     #[error("{path}: edge {index} lies {residual:.3} samples off the sample grid")]
     OffGrid {
         path: PathBuf,
@@ -489,6 +487,26 @@ impl DigitalFile {
         tick_of(self.end, self.begin, rate).round() as i64
     }
 
+    /// The channel's initial level, its end and its gaps with tick 0 `shift` ticks before the
+    /// file's begin, or None where the end passes what a tick holds. Its level is not known before
+    /// the file begins: a gap to its begin, or, where the file ends there, never (FORMAT.md,
+    /// "Header").
+    fn known(&self, rate: SampleRate, shift: i64) -> Option<(bool, i64, Vec<Gap>)> {
+        let end = self.end(rate);
+        Some(if shift == 0 {
+            (self.initial, end, Vec::new())
+        } else if end >= 1 {
+            let gap = Gap {
+                from: 0,
+                to: shift,
+                level: self.initial,
+            };
+            (false, end.checked_add(shift)?, vec![gap])
+        } else {
+            (false, 0, Vec::new())
+        })
+    }
+
     fn times(&self) -> impl Iterator<Item = f64> + Send + use<> {
         self.file
             .items::<8>(self.header, self.count)
@@ -734,10 +752,10 @@ pub struct Headers {
 
 impl Headers {
     /// Opens the named channels' files among `files`, every `.bin` file of the export, opened as
-    /// for `read_files`. Tick 0 is the digital channels' `begin`, or the first analog channel's
-    /// when there are no digital ones. Each analog channel samples a whole number of ticks apart,
-    /// at or after tick 0, at its own offset from the tick grid: its phase, to a thousandth of a
-    /// tick.
+    /// for `read_files`. The tick grid runs from the digital channels' `begin`, or the first
+    /// analog channel's when there are no digital ones. Tick 0 is the latest tick of that grid at
+    /// or before every analog channel's first sample. Each analog channel samples a whole number
+    /// of ticks apart, at its own offset from the tick grid: its phase, to a thousandth of a tick.
     ///
     /// The tick rate is `rate`, if given, which every rate a file records must divide. Without
     /// it, it is the fastest rate a named file records, which every other must divide. A version
@@ -880,6 +898,28 @@ impl Headers {
         }
     }
 
+    /// Where analog file `a`'s first sample sits from the tick grid's start, in thousandths of a
+    /// tick (its phase, FORMAT.md, "Times"), with its period in ticks and its begin in its own
+    /// samples.
+    fn start(&self, a: &AnalogFile, rate: SampleRate) -> Result<(i64, u64, f64), Error> {
+        if !a.begin.is_finite() {
+            return Err(Error::AnalogNoBegin {
+                path: a.file.path.clone(),
+                begin: a.begin,
+            });
+        }
+        // Whole: `read` and `infer_rate` hold every rate a file records to dividing the tick rate.
+        let period = rate.hz() / a.rate.hz();
+        let exact = tick_of(a.begin, self.begin, rate);
+        let samples = exact / period as f64;
+        let thousandths = (exact * PHASE_DEN as f64).round();
+        // Past an i64 either way, or no number where the digital channels' begin is none.
+        if thousandths.is_nan() || thousandths.abs() >= i64::MAX as f64 {
+            return Err(far(a, samples));
+        }
+        Ok((thousandths as i64, period, samples))
+    }
+
     /// Infers the tick rate if no file records it and none was given, then reads and checks
     /// every edge. `step` hears of each run of edges read.
     pub fn check(self, step: &mut dyn FnMut(u64)) -> Result<Export, Error> {
@@ -895,13 +935,31 @@ impl Headers {
                 }
             }
         };
+        // Tick 0 moves back the fewest whole ticks that put every analog file's first sample at
+        // or after it.
+        let mut shift = 0;
+        for opened in &self.files {
+            if let Opened::Analog(a) = opened {
+                let (thousandths, ..) = self.start(a, rate)?;
+                if thousandths < 0 {
+                    let back = thousandths.unsigned_abs().div_ceil(PHASE_DEN as u64) as i64;
+                    shift = shift.max(back);
+                }
+            }
+        }
         let mut length = 0;
         let mut places: Vec<Place> = Vec::with_capacity(self.files.len());
         let mut trigger: Option<(f64, &PathBuf)> = None;
         for opened in &self.files {
             match opened {
                 Opened::Digital(d) => {
-                    length = length.max(d.end(rate));
+                    let (_, end, _) = d.known(rate, shift).ok_or_else(|| {
+                        d.file.unsupported(format!(
+                            "an end past what a tick holds, {shift} ticks after the analog \
+                             channels' start"
+                        ))
+                    })?;
+                    length = length.max(end);
                     places.push(Place {
                         first: 0,
                         phase: None,
@@ -909,26 +967,7 @@ impl Headers {
                     });
                 }
                 Opened::Analog(a) => {
-                    // Its offset from the digital channels' grid is its phase (FORMAT.md, "Times"),
-                    // to the nearest thousandth of a tick.
-                    if !a.begin.is_finite() {
-                        return Err(Error::AnalogNoBegin {
-                            path: a.file.path.clone(),
-                            begin: a.begin,
-                        });
-                    }
-                    // Whole: `read` and `infer_rate` hold every rate a file records to dividing
-                    // the tick rate.
-                    let period = rate.hz() / a.rate.hz();
-                    let exact = tick_of(a.begin, self.begin, rate);
-                    let samples = exact / period as f64;
-                    let thousandths = (exact * PHASE_DEN as f64).round();
-                    if thousandths < 0.0 {
-                        return Err(Error::AnalogBefore {
-                            path: a.file.path.clone(),
-                            samples: -samples,
-                        });
-                    }
+                    let (thousandths, period, samples) = self.start(a, rate)?;
                     if let Some(t) = a.trigger {
                         match trigger {
                             Some((first, path)) if first.to_bits() != t.to_bits() => {
@@ -942,18 +981,11 @@ impl Headers {
                             None => trigger = Some((t, &a.file.path)),
                         }
                     }
-                    // A begin far from the digital channels' passes what a tick holds, or the
-                    // samples' end does.
-                    let far = || {
-                        a.file.unsupported(format!(
-                            "an analog file beginning {samples:e} samples from the export's start"
-                        ))
-                    };
-                    // Past an i64, or no number where the digital channels' begin is none.
-                    if thousandths.is_nan() || thousandths >= i64::MAX as f64 {
-                        return Err(far());
-                    }
-                    let thousandths = thousandths as i64;
+                    let far = || far(a, samples);
+                    let thousandths = shift
+                        .checked_mul(PHASE_DEN)
+                        .and_then(|s| thousandths.checked_add(s))
+                        .ok_or_else(far)?;
                     let (first, phase) = (
                         thousandths.div_euclid(PHASE_DEN),
                         thousandths.rem_euclid(PHASE_DEN) as u64,
@@ -981,11 +1013,20 @@ impl Headers {
         Ok(Export {
             headers: Headers { from, ..self },
             rate,
+            shift,
             places,
             trigger,
             length: length.max(1),
         })
     }
+}
+
+/// An analog file that begins so far from the digital channels that its first sample's tick, or
+/// its samples' end, passes what a tick holds.
+fn far(a: &AnalogFile, samples: f64) -> Error {
+    a.file.unsupported(format!(
+        "an analog file beginning {samples:e} samples from the export's start"
+    ))
 }
 
 /// Where a file's samples sit, in ticks: an analog file's first sample's tick, its phase and the
@@ -1001,6 +1042,8 @@ struct Place {
 pub struct Export {
     headers: Headers,
     rate: SampleRate,
+    /// Ticks from tick 0 to the digital channels' begin: the tick grid's start.
+    shift: i64,
     places: Vec<Place>,
     trigger: Option<f64>,
     length: i64,
@@ -1009,7 +1052,7 @@ pub struct Export {
 impl Export {
     pub fn recording(&self) -> Recording {
         let h = &self.headers;
-        let rate = self.rate;
+        let (rate, shift) = (self.rate, self.shift);
         let channels = h
             .files
             .iter()
@@ -1020,13 +1063,18 @@ impl Export {
                 source_name: stem.clone(),
                 source: 0,
                 data: match opened {
-                    Opened::Digital(d) => ChannelData::Digital(Digital {
-                        initial: d.initial,
-                        end: d.end(rate),
-                        edges: Box::new(d.edges(rate)),
-                        count: d.count,
-                        gaps: Vec::new(),
-                    }),
+                    Opened::Digital(d) => {
+                        let (initial, end, gaps) = d
+                            .known(rate, shift)
+                            .expect("`check` held the end to an i64");
+                        ChannelData::Digital(Digital {
+                            initial,
+                            end,
+                            edges: Box::new(d.edges(rate).map(move |e| e + shift)),
+                            count: d.count,
+                            gaps,
+                        })
+                    }
                     Opened::Analog(a) => ChannelData::Analog(Analog {
                         unit: "V".into(),
                         first: place.first,
@@ -1056,7 +1104,11 @@ impl Export {
                 .filter_map(|f| f.file().path.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .collect(),
-            begin_s: Some(h.begin),
+            begin_s: Some(if shift == 0 {
+                h.begin
+            } else {
+                h.begin - shift as f64 / rate.hz() as f64
+            }),
             trigger_s: self.trigger,
             rate: match h.from {
                 RateFrom::File => None,
