@@ -1,7 +1,9 @@
 //! Sidecars: the hand-written file and its included files, resolved against a fixture's header as
-//! TOML and as JSON, leniently, their roles, their stored view and their analyses, each alias of a
-//! decoded item joined with an annotation the sidecar gives as its item, the hand-written file read
-//! as a recipe, and the helpers that read one file alone.
+//! TOML and as JSON, leniently, their roles, their stored view, their analyses and their overlays,
+//! each alias of a decoded item joined with an annotation the sidecar gives as its item, the
+//! hand-written file read as a recipe, and the helpers that read one file alone. Overlays are read
+//! against unavailable's header too, whose analog and derived channels an overlay may name, some
+//! of them in one unit.
 #![no_main]
 
 use std::sync::LazyLock;
@@ -13,6 +15,12 @@ use libfuzzer_sys::fuzz_target;
 
 static HEADER: LazyLock<Header> = LazyLock::new(|| {
     Footer::parse_file(include_bytes!("../../web/fixtures/identify-swd.tickwave"))
+        .unwrap()
+        .header
+});
+
+static ANALOG: LazyLock<Header> = LazyLock::new(|| {
+    Footer::parse_file(include_bytes!("../../web/fixtures/unavailable.tickwave"))
         .unwrap()
         .header
 });
@@ -49,6 +57,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = annotations::roles_json(hand, &included);
     let _ = annotations::view(hand, &HEADER);
     let _ = annotations::view_json(hand, &HEADER);
+    let _ = annotations::overlays(hand, &ANALOG);
+    let _ = annotations::overlays_json(hand, &ANALOG);
     let _ = annotations::resolve(hand, &included, &HEADER, Some("identify-swd.tickwave"));
     let _ = annotations::resolve_json(hand, &included, &HEADER, None);
     let _ = annotations::hand_written_count(hand);
