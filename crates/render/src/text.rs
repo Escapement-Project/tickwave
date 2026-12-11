@@ -127,6 +127,9 @@ fn advance(face: Face, text: &str) -> f32 {
 
 /// A subset of `face` holding `chars`, its cmap and the layout tables a browser shapes it with,
 /// as hb-subset's defaults keep them, unhinted: a browser shapes it as `advance` shapes the face.
+/// Its names keep hb-subset's (0 to 6, the copyright among them) and the licence's description
+/// and address (13 and 14), so the embedded face carries its copyright and licence, as the OFL's
+/// second condition asks of a font distributed in a document.
 pub(crate) fn subset(face: Face, chars: &BTreeSet<char>) -> Result<Vec<u8>, Error> {
     let f = read_fonts::FontRef::new(face.bytes()).expect("a carried face reads");
     let unicodes: IntSet<u32> = chars.iter().map(|&c| c as u32).collect();
@@ -135,6 +138,7 @@ pub(crate) fn subset(face: Face, chars: &BTreeSet<char>) -> Result<Vec<u8>, Erro
     let features: IntSet<Tag> = skera::DEFAULT_LAYOUT_FEATURES.iter().copied().collect();
     let mut names = IntSet::empty();
     names.insert_range(NameId::from(0)..=NameId::from(6));
+    names.insert_range(NameId::from(13)..=NameId::from(14));
     let mut languages = IntSet::empty();
     languages.insert(0x0409u16);
     let plan = skera::Plan::new(
@@ -250,6 +254,26 @@ mod tests {
                     .map(|p| p.x_advance)
                     .collect::<Vec<_>>()
             };
+            // The copyright and the licence's description and address, as the face has them.
+            use read_fonts::TableProvider;
+            let name_of = |font: &read_fonts::FontRef, id: u16| {
+                let n = font.name().unwrap();
+                (n.name_record().iter())
+                    .find(|r| r.name_id() == NameId::new(id))
+                    .map(|r| {
+                        r.string(n.string_data())
+                            .unwrap()
+                            .chars()
+                            .collect::<String>()
+                    })
+            };
+            let whole = read_fonts::FontRef::new(face.bytes()).unwrap();
+            for id in [0, 13, 14] {
+                let kept = name_of(&f, id);
+                assert!(kept.is_some(), "{face:?}: name {id} left out");
+                assert_eq!(kept, name_of(&whole, id), "{face:?}: name {id}");
+            }
+            assert!(name_of(&f, 13).unwrap().contains("Open Font License"));
             let sub_font = harfrust::Font::new(sub, 0).unwrap();
             assert_eq!(shaped(&font(face)), shaped(&sub_font), "{face:?}");
         }

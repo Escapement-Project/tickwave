@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="88" viewBox="0 0 960 176" text-rendering="geometricPrecision">
 <style>
-@font-face{font-family:"tickwave-text-400";font-weight:400;src:url(data:font/ttf;base64,…4360 bytes…) format("truetype")}
-@font-face{font-family:"tickwave-text-500";font-weight:500;src:url(data:font/ttf;base64,…2120 bytes…) format("truetype")}
+@font-face{font-family:"tickwave-text-400";font-weight:400;src:url(data:font/ttf;base64,…4848 bytes…) format("truetype")}
+@font-face{font-family:"tickwave-text-500";font-weight:500;src:url(data:font/ttf;base64,…2608 bytes…) format("truetype")}
 .t400{font-family:"tickwave-text-400","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:400}
 .t500{font-family:"tickwave-text-500","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:500}
 .s-hair{stroke:var(--hair,#bccbd3)}
