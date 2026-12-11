@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufWriter, Read, Write};
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -64,6 +65,11 @@ pub struct Options {
     pub page: u64,
     /// The pages kept, in bytes, the least recently read going first.
     pub pages: u64,
+    /// Read-ahead, in pages: a fetch that carries on from where one of the last few ended, for
+    /// the second time or more in a row, also fetches the pages after it, `ahead.start()` of them
+    /// at first and twice as many each time after, up to `ahead.end()`. `0..=0` reads only what
+    /// is asked.
+    pub ahead: RangeInclusive<u64>,
     /// The file's end is kept up to this: the first request's, and the rest of a footer longer
     /// than it read after.
     pub end: u64,
@@ -81,14 +87,15 @@ pub struct Options {
 }
 
 impl Options {
-    /// The reader's own: a 32 KiB tail, 64 KiB pages kept to 32 MiB, the end kept to 1 MiB, a
-    /// file sent whole to 1 GiB as a zip's files are, and the timeouts 10 s to connect, 30 s to
-    /// an answer and 30 s for each read.
+    /// The reader's own: a 32 KiB tail, 64 KiB pages kept to 32 MiB, read-ahead of 4 pages
+    /// growing to 32, the end kept to 1 MiB, a file sent whole to 1 GiB as a zip's files are, and
+    /// the timeouts 10 s to connect, 30 s to an answer and 30 s for each read.
     pub fn new(spools: PathBuf) -> Self {
         Self {
             tail: 32 << 10,
             page: 64 << 10,
             pages: 32 << 20,
+            ahead: 4..=32,
             end: 1 << 20,
             whole: Limits::default().inflated,
             spools,
@@ -188,6 +195,44 @@ struct Kept {
     /// Pages a request is under way for.
     fetching: Vec<u64>,
     reads: u64,
+    /// The last few fetches, the most recent last: the page after each, the read-ahead it
+    /// took, and how many fetches in a row it carried on.
+    runs: std::collections::VecDeque<Run>,
+}
+
+/// A fetch, as read-ahead remembers it.
+#[derive(Clone, Copy)]
+struct Run {
+    after: u64,
+    ahead: u64,
+    in_a_row: u32,
+}
+
+impl Kept {
+    /// How many fetches read-ahead remembers: reads of several channels' blocks interleave.
+    const RUNS: usize = 8;
+
+    /// For a fetch that starts at page `first`: the pages to fetch past those asked, as `ahead`
+    /// says, and how many fetches in a row it carries on.
+    fn read_ahead(&mut self, first: u64, ahead: &RangeInclusive<u64>) -> (u64, u32) {
+        let found = self.runs.iter().position(|r| r.after == first);
+        let Some(run) = found.and_then(|i| self.runs.remove(i)) else {
+            return (0, 0);
+        };
+        let in_a_row = run.in_a_row + 1;
+        if in_a_row < 2 {
+            return (0, in_a_row);
+        }
+        let pages = (run.ahead * 2).max(*ahead.start()).min(*ahead.end());
+        (pages, in_a_row)
+    }
+
+    fn ran(&mut self, run: Run) {
+        if self.runs.len() == Self::RUNS {
+            self.runs.pop_front();
+        }
+        self.runs.push_back(run);
+    }
 }
 
 impl Http {
@@ -485,26 +530,37 @@ impl Http {
                 kept = self.landed.wait(kept).unwrap_or_else(|e| e.into_inner());
                 continue;
             }
+            let free =
+                |kept: &Kept, n: u64| !kept.pages.contains_key(&n) && !kept.fetching.contains(&n);
             let mut q = p;
-            while q < last
-                && !kept.pages.contains_key(&(q + 1))
-                && !kept.fetching.contains(&(q + 1))
-            {
+            while q < last && free(&kept, q + 1) {
                 q += 1;
+            }
+            // Read-ahead goes on to pages nothing holds, short of the end kept.
+            let (ahead, in_a_row) = kept.read_ahead(p, &self.options.ahead);
+            let stop = (self.size.min(kept.end_from)).div_ceil(page);
+            let mut r = q;
+            while r < q + ahead && r + 1 < stop && free(&kept, r + 1) {
+                r += 1;
             }
             // A page that runs into the end kept stops where it starts, and a run that starts in
             // it isn't fetched.
             let from = p * page;
-            let to = ((q + 1) * page).min(self.size).min(kept.end_from);
+            let to = ((r + 1) * page).min(self.size).min(kept.end_from);
             if to <= from {
                 p = q + 1;
                 continue;
             }
-            kept.fetching.extend(p..=q);
+            kept.ran(Run {
+                after: r + 1,
+                ahead,
+                in_a_row,
+            });
+            kept.fetching.extend(p..=r);
             drop(kept);
             let fetched = self.fetch(from, to);
             kept = self.kept();
-            kept.fetching.retain(|f| !(p..=q).contains(f));
+            kept.fetching.retain(|f| !(p..=r).contains(f));
             self.landed.notify_all();
             let (bytes, _) = fetched?;
             copy(buf, from, &bytes);
@@ -1396,6 +1452,49 @@ pub(crate) mod tests {
         );
     }
 
+    /// Reads that carry on one from another read ahead from the second that does, 4 pages and
+    /// then 8, short of the end kept; reads scattered over the file, or carrying on only once,
+    /// fetch only their pages.
+    #[test]
+    fn only_reads_that_carry_on_read_ahead() {
+        let file = noise(4 << 20);
+        let server = honest(file);
+        let spools = tempfile::tempdir().unwrap();
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        let page = |n: u64| read(&http, n * 65_536, 1).unwrap();
+        let fetched = |server: &Server, from: usize| ranges(server)[from..].to_vec();
+        for n in [40, 3, 21, 9, 30, 14, 4, 50] {
+            page(n);
+        }
+        let pages = |list: &[u64]| {
+            (list.iter())
+                .map(|n| format!("bytes={}-{}", n * 65_536, n * 65_536 + 65_535))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fetched(&server, 1),
+            pages(&[40, 3, 21, 9, 30, 14, 4, 50]),
+            "scattered"
+        );
+        let before = server.asked().len();
+        for n in 51..=60 {
+            page(n);
+        }
+        let span = |a: u64, b: u64| format!("bytes={}-{}", a * 65_536, (b + 1) * 65_536 - 1);
+        // 51 carries on from 50 once, and reads only itself; 52 carries on a second time and
+        // reads 4 more; 57 reads 8 more, up to where the end kept starts.
+        let end_from = (4 << 20) - 32_768;
+        assert_eq!(
+            fetched(&server, before),
+            [
+                span(51, 51),
+                span(52, 56),
+                format!("bytes={}-{}", 57 * 65_536, end_from - 1)
+            ],
+            "carrying on"
+        );
+    }
+
     /// Pages are kept to their bound, the least recently read going first.
     #[test]
     fn pages_are_kept_to_their_bound_the_least_recently_read_going_first() {
@@ -1404,6 +1503,7 @@ pub(crate) mod tests {
         let spools = tempfile::tempdir().unwrap();
         let options = Options {
             pages: 2 * 65_536,
+            ahead: 0..=0,
             ..options(spools.path())
         };
         let http = open(&server.url("/f.tickwave"), options).unwrap();
