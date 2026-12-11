@@ -39,9 +39,10 @@ open.
 `tickwave-viewer` takes files as the Open page does: a recording with its sidecar's files, a folder,
 a zip, or several recordings, which it lists for you to open one at a time. Open an address…, or an
 address on the command line, reads a recording from a server as you move through it, with its
-sidecar from an address or a file. The recording shown stays until the next one opens. Where the
-plot's data doesn't load, the viewer asks for it again every three seconds. A recording that won't
-open says why, in the Open page's words where the viewer does what the page does, and a file cut off
+sidecar from an address or a file. While you pan or zoom steadily along it, each request also
+fetches the parts just ahead. The recording shown stays until the next one opens. Where the plot's
+data doesn't load, the viewer asks for it again every three seconds. A recording that won't open
+says why, in the Open page's words where the viewer does what the page does, and a file cut off
 before its end offers Repair a copy…, which writes a repaired copy where you choose and opens it.
 View → Recording details lists the recording's details as the Open page does, and the window takes
 the recording's title. A sidecar with no file on disk to write to, as one read by its address or
@@ -192,6 +193,12 @@ it.
 
 `tickwave repair` finishes a recording cut off just before one of its index's pages, where the copy
 it wrote didn't read.
+
+`tickwave convert`, `tickwave verify --against` and the Open page read a long sigrok `.sr` file much
+faster.
+
+The browser's WASM modules build to the same bytes from the same sources and tools, wherever the
+checkout and Cargo's caches are.
 
 ## v0.2.0
 
