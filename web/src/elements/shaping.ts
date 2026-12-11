@@ -424,7 +424,11 @@ export class ShapingEditor {
       const d = this.#own(i);
       const tb = this.#host.loaded()!.info.timebase;
       const where = d === 0 ? "where it was recorded" : `${formatInterval(Math.abs(d), tb, readingStep(this.#host.loaded()!.info, [i]))} ${d > 0 ? "later" : "earlier"} than recorded`;
-      g.setAttribute("aria-label", `Move ${this.#host.plot.shownName(r.track.channel)}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`);
+      const name = this.#host.plot.shownName(r.track.channel);
+      const [start, end] = this.#trims.get(i)!;
+      start.setAttribute("aria-label", `Start of what is kept of ${name}`);
+      end.setAttribute("aria-label", `End of what is kept of ${name}`);
+      g.setAttribute("aria-label", `Move ${name}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`);
     }
     // A group's grip on its head band, the first where the group heads more than one.
     const heads = this.#on && l ? l.heads.filter((h, k) => l.heads.findIndex((o) => o.group === h.group) === k) : [];
@@ -662,8 +666,6 @@ export class ShapingEditor {
     h.setAttribute("part", "trim");
     h.setAttribute("role", "slider");
     h.setAttribute("aria-orientation", "horizontal");
-    const name = () => this.#asLoaded?.info.channels[i].name ?? "";
-    h.setAttribute("aria-label", `${side === "start" ? "Start" : "End"} of what is kept of ${name()}`);
     /** Sets this end at `tick`, in the channel's own ticks. */
     const set = (tick: number) => {
       const c = this.#asLoaded?.info.channels[i];

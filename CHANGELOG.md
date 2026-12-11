@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+A renamed channel's trim handles use its shown name for screen readers.
+
 `tickwave convert saleae` and the Open page convert an export whose files record different rates in
 one go, such as a Logic MSO's analog files at 25 MS/s beside its digital files at 1 GHz. The
 recording ticks at the fastest rate. An export whose rates don't all divide the fastest is refused,

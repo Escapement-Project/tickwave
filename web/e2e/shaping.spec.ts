@@ -109,6 +109,8 @@ test("names shows a channel under the page's name in the names column, the reado
   await expect(view.locator(".readout")).toContainText("the clock");
   await expect(view.locator(".readout select option").first()).toHaveText("the clock");
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move the clock,/);
+  await expect(view.locator(".trim").nth(0)).toHaveAccessibleName("Start of what is kept of the clock");
+  await expect(view.locator(".trim").nth(1)).toHaveAccessibleName("End of what is kept of the clock");
   await expect(view.locator('[part="row-handle"]').first()).toHaveAttribute("aria-label", "Height of the clock");
   // The selection's event and the shape keep the recorded names; no shape fired.
   const selects = () => page.evaluate(() => (window as unknown as { selects: { edges: Record<string, number>; periods: { channel: string } }[] }).selects);
