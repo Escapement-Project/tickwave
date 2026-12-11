@@ -46,8 +46,13 @@ use std::ops::Range;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
-/// The most an error in the empty window takes across.
+/// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
+/// What the empty window says opens: the Open page's words for files, but for captures, which
+/// convert on the page.
+const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
+                    .toml and .jsonl files if it has them. A folder or a .zip of any of these \
+                    opens too.";
 /// The most the pick list takes of the window's height; past it, it scrolls.
 const PICK_HEIGHT: f32 = 160.0;
 /// The names Open… offers: a recording, its sidecar's files, and a zip of them.
@@ -457,6 +462,9 @@ impl App {
                 egui::ScrollArea::vertical()
                     .id_salt("pick list")
                     .max_height(PICK_HEIGHT)
+                    // Past the 64 points it takes by default, which in a panel sized to its last
+                    // frame is all the room it gets: the rows that fit would scroll.
+                    .min_scrolled_height(PICK_HEIGHT)
                     .show(ui, |ui| {
                         for (place, member) in set.members.iter().enumerate() {
                             ui.horizontal(|ui| {
@@ -1048,7 +1056,11 @@ impl eframe::App for App {
                         ui.add_space((ui.available_height() - 50.0).max(0.0) / 2.0);
                         if self.opening.is_none() {
                             ui.label(desktop::text(Role::Title, "Open a capture"));
-                            ui.label("Drop a .tickwave file here or choose Open.");
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(EMPTY_WIDTH, 0.0),
+                                egui::Layout::top_down(egui::Align::Center),
+                                |ui| ui.add(egui::Label::new(HINT).wrap()),
+                            );
                             // In full, under what the window says, which keeps its place; the
                             // toolbar's line is the one read out.
                             if let Some(error) = &self.error {
@@ -1480,6 +1492,55 @@ mod tests {
         );
         press(&mut app, &ctx, "Close");
         assert!(app.set.is_none());
+    }
+
+    /// The pick list holds its rows whole: with a few, every row shows in full and the list
+    /// doesn't scroll, so nothing is cut at the panel's edge and no scroll bar shows; with more
+    /// than its height holds, it scrolls.
+    #[test]
+    fn the_pick_list_shows_its_rows_whole_and_scrolls_past_its_height() {
+        let ctx = desktop_context();
+        for (count, scrolls) in [(2, false), (12, true)] {
+            let mut app = app(None);
+            let items: Vec<Item> = (0..count)
+                .map(|i| Item::path(PathBuf::from(format!("/nowhere/r{i}.tickwave"))))
+                .collect();
+            let members: Vec<_> = (0..count).map(|i| (i, None)).collect();
+            let mut set = Set::of(&members, &[], &items);
+            set.chosen = Some(count - 1);
+            app.set = Some(set);
+            let row = |app: &mut App| {
+                let nodes = quiet(app, &ctx);
+                (nodes.iter())
+                    .find(|(l, _)| l == "r0.tickwave")
+                    .unwrap_or_else(|| panic!("{nodes:?}"))
+                    .1
+            };
+            for _ in 0..3 {
+                row(&mut app);
+            }
+            let before = row(&mut app);
+            let wheel = vec![
+                egui::Event::PointerMoved(before.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -200.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            frame(&mut app, &ctx, wheel, false, None).drop_without_applying_deltas();
+            for _ in 0..30 {
+                row(&mut app);
+            }
+            let after = row(&mut app);
+            assert_eq!(
+                after != before,
+                scrolls,
+                "{count} rows: {before:?} then {after:?}"
+            );
+        }
     }
 
     /// A recording dropped with the only sidecar beside it opens with that sidecar, whatever its
@@ -2029,7 +2090,7 @@ mod tests {
         desktop::install(&ctx);
         ctx.enable_accesskit();
         let mut app = app(None);
-        let hint = "Drop a .tickwave file here or choose Open.";
+        let hint = HINT;
         let place = |app: &mut App| {
             let nodes = quiet(app, &ctx);
             (nodes.iter()).find(|(l, _)| l == hint).unwrap().1
