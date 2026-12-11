@@ -905,6 +905,171 @@ impl App {
         }
     }
 
+    /// The toolbar: the ways to open, the capture's controls, the face, and what is under way at
+    /// input time `now`. What was pressed.
+    fn toolbar(&mut self, ui: &mut Ui, idle: bool, now: f64, theme: usize) -> Pressed {
+        let mut pressed = Pressed::default();
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("capture controls")
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    pressed.pick = ui
+                        .add_enabled(idle, egui::Button::new("Open…"))
+                        .on_hover_text(ctx.format_shortcut(&OPEN))
+                        .clicked();
+                    // The web's split control, "Choose files ▾": the other ways to open.
+                    ui.add_enabled_ui(idle, |ui| {
+                        ui.menu_button("▾", |ui| {
+                            pressed.folder = ui.button("Open a folder…").clicked();
+                            let key = ctx.format_shortcut(&ADDRESS);
+                            let address = egui::Button::new("Open an address…").shortcut_text(key);
+                            pressed.address = ui.add(address).clicked();
+                        })
+                        .response
+                        .on_hover_text("More ways to open");
+                    });
+                    pressed.annotations = ui
+                        .add_enabled(
+                            self.capture.is_some() && idle,
+                            egui::Button::new("Open annotations…"),
+                        )
+                        .clicked();
+                    ui.separator();
+                    if let Some(capture) = &mut self.capture {
+                        capture.controls(ui, &self.palettes[theme]);
+                        if capture.fitted() != self.settings.keep_values_fitted {
+                            self.settings.keep_values_fitted = capture.fitted();
+                            self.keep_settings();
+                        }
+                    } else {
+                        ui.add_enabled_ui(false, |ui| {
+                            let _ = ui.button("Channels");
+                            let _ = ui.button("Decoders");
+                            let _ = ui.button("Annotations");
+                            let _ = ui.button("Select");
+                            let _ = ui.button("View");
+                        });
+                    }
+                    ui.separator();
+                    self.face_choice(ui);
+                    rest_of_row(ui, |ui| {
+                        (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
+                        if let Some(said) = self.toolbar_says(now) {
+                            said.draw(ui);
+                        }
+                    });
+                });
+            });
+        pressed
+    }
+
+    /// What the reader asked to open this frame, the first of: the files `dropped`, the pick
+    /// list's `member`, then what was `pressed`: Open… or its key, ▾'s folder, Open
+    /// annotations…, Repair a copy…; else the address form's `addressed`.
+    fn next(
+        &mut self,
+        dropped: Vec<PathBuf>,
+        member: Option<usize>,
+        pressed: &Pressed,
+        addressed: Option<Next>,
+    ) -> Option<Next> {
+        if !dropped.is_empty() {
+            return match dropped_set(dropped) {
+                Ok(paths) => Some(Next::Dropped(paths)),
+                Err(why) => {
+                    self.error = Some(format!("Could not read the folder dropped: {why}"));
+                    None
+                }
+            };
+        }
+        if let Some(place) = member {
+            return Some(Next::Member(place));
+        }
+        if pressed.pick {
+            return Some(Next::Pick);
+        }
+        if pressed.folder {
+            return Some(Next::Folder);
+        }
+        if pressed.annotations {
+            return Some(Next::Annotations);
+        }
+        // The copy opens in place of what is shown: the ask comes at the press, as for every
+        // other open, so a declined repair writes nothing.
+        if pressed.repair && self.repairable.is_some() {
+            return Some(Next::Repair);
+        }
+        addressed
+    }
+
+    /// The toolbar's buttons for what is under way, in one place on its row: Stop repair while a
+    /// copy is written, else Repair a copy… after an open finds a local file cut off; and Stop
+    /// while an address opens. Whether Repair a copy… and Stop were pressed.
+    fn toolbar_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
+        let mut repair = false;
+        if let Some(repairing) = &self.repairing {
+            if ui.button("Stop repair").clicked() {
+                repairing.result.cancel();
+            }
+        } else if self.repairable.is_some() {
+            repair = ui
+                .add_enabled(idle, egui::Button::new("Repair a copy…"))
+                .on_hover_text("Writes a repaired copy where you choose, then opens it")
+                .clicked();
+        }
+        let address = (self.opening.as_ref()).filter(|o| o.address);
+        let stop = self.repairing.is_none()
+            && self.unzipping.is_none()
+            && address.is_some()
+            && ui.button("Stop").clicked();
+        (repair, stop)
+    }
+
+    /// What the toolbar's line says at input time `now`, the first of: a repair's progress, an
+    /// unzip, an open (what has come of a file sent whole, or that it is still loading after
+    /// `STALL`), a problem, the plot's data still loading, the capture's status.
+    fn toolbar_says(&self, now: f64) -> Option<Said> {
+        if let Some(repairing) = &self.repairing {
+            let read = repairing.read.load(Ordering::Relaxed);
+            let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
+            let name = filename(&repairing.from);
+            return Some(Said::Plain(format!("Repairing {name}: {share} %")));
+        }
+        if let Some(unzipping) = &self.unzipping {
+            return Some(Said::Plain(format!("Unzipping {}…", unzipping.names)));
+        }
+        if let Some(opening) = &self.opening {
+            let got = opening.received.got.load(Ordering::Relaxed);
+            let of = opening.received.of.load(Ordering::Relaxed);
+            let name = &opening.name;
+            return Some(Said::Live(match (got, of) {
+                (0, _) if now - opening.began >= STALL => STILL_LOADING.into(),
+                (0, _) => format!("Opening {name}"),
+                (got, u64::MAX) => format!("Opening {name}: {}", format_bytes(got)),
+                (got, of) => format!(
+                    "Opening {name}: {} of {}",
+                    format_bytes(got),
+                    format_bytes(of)
+                ),
+            }));
+        }
+        let failure = || self.capture.as_ref().and_then(Capture::failure);
+        if let Some(problem) = self.error.clone().or_else(failure) {
+            return Some(Said::Problem(problem));
+        }
+        if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
+            return Some(Said::Live(STILL_LOADING.into()));
+        }
+        (self.capture.as_ref())
+            .and_then(Capture::status_line)
+            .map(Said::Plain)
+    }
+
     /// Opens the repaired copy once it is written; where the repair failed, says why.
     fn poll_repair(&mut self, ctx: &Context) {
         let Some((repairing, done)) = landed(&mut self.repairing, |r| &r.result) else {
@@ -931,6 +1096,49 @@ impl App {
             Ok(Ok(())) => {}
             Ok(Err(problem)) => self.error = Some(problem),
             Err(Stopped) => self.error = Some("The export writer stopped.".into()),
+        }
+    }
+}
+
+/// What the toolbar was pressed for this frame.
+#[derive(Default)]
+struct Pressed {
+    /// Open…, or its key.
+    pick: bool,
+    folder: bool,
+    /// Open an address…, or its key.
+    address: bool,
+    annotations: bool,
+    repair: bool,
+    /// Stop, while an address opens.
+    stop: bool,
+}
+
+/// What the toolbar's line says, and how.
+enum Said {
+    Plain(String),
+    /// Read out as it changes.
+    Live(String),
+    /// A problem: in the error's colour, read out, and in full on hover.
+    Problem(String),
+}
+
+impl Said {
+    fn draw(self, ui: &mut Ui) {
+        match self {
+            Said::Plain(text) => {
+                line(ui, text);
+            }
+            Said::Live(text) => {
+                let said = line(ui, text);
+                lines::live(ui, said.id);
+            }
+            Said::Problem(text) => {
+                let colored = egui::RichText::new(&text).color(ui.visuals().error_fg_color);
+                let said = line(ui, colored);
+                lines::live(ui, said.id);
+                said.on_hover_text(text);
+            }
         }
     }
 }
@@ -1150,172 +1358,21 @@ impl eframe::App for App {
             self.leaving = Some(Leave::Close);
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
-        let mut pick = false;
-        let mut pick_folder = false;
-        let mut pick_address = address_key;
-        let mut stop = false;
-        let mut pick_annotations = false;
-        let mut repair = false;
-        egui::Panel::top("capture controls")
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let shortcut_text = ctx.format_shortcut(&OPEN);
-                    pick = ui
-                        .add_enabled(idle, egui::Button::new("Open…"))
-                        .on_hover_text(shortcut_text)
-                        .clicked();
-                    // The web's split control, "Choose files ▾": the other ways to open.
-                    ui.add_enabled_ui(idle, |ui| {
-                        ui.menu_button("▾", |ui| {
-                            if ui.button("Open a folder…").clicked() {
-                                pick_folder = true;
-                            }
-                            let key = ctx.format_shortcut(&ADDRESS);
-                            if ui
-                                .add(egui::Button::new("Open an address…").shortcut_text(key))
-                                .clicked()
-                            {
-                                pick_address = true;
-                            }
-                        })
-                        .response
-                        .on_hover_text("More ways to open");
-                    });
-                    pick_annotations = ui
-                        .add_enabled(
-                            self.capture.is_some() && idle,
-                            egui::Button::new("Open annotations…"),
-                        )
-                        .clicked();
-                    ui.separator();
-                    if let Some(capture) = &mut self.capture {
-                        capture.controls(ui, &self.palettes[theme]);
-                        if capture.fitted() != self.settings.keep_values_fitted {
-                            self.settings.keep_values_fitted = capture.fitted();
-                            self.keep_settings();
-                        }
-                    } else {
-                        ui.add_enabled_ui(false, |ui| {
-                            let _ = ui.button("Channels");
-                            let _ = ui.button("Decoders");
-                            let _ = ui.button("Annotations");
-                            let _ = ui.button("Select");
-                            let _ = ui.button("View");
-                        });
-                    }
-
-                    ui.separator();
-                    self.face_choice(ui);
-
-                    rest_of_row(ui, |ui| {
-                        // One place: Repair a copy… after an open finds the file cut off, and
-                        // Stop repair while the copy is written.
-                        if let Some(repairing) = &self.repairing {
-                            if ui.button("Stop repair").clicked() {
-                                repairing.result.cancel();
-                            }
-                        } else if self.repairable.is_some() {
-                            repair = ui
-                                .add_enabled(idle, egui::Button::new("Repair a copy…"))
-                                .on_hover_text(
-                                    "Writes a repaired copy where you choose, then opens it",
-                                )
-                                .clicked();
-                        }
-                        if let Some(repairing) = &self.repairing {
-                            let read = repairing.read.load(Ordering::Relaxed);
-                            let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
-                            let name = filename(&repairing.from);
-                            line(ui, format!("Repairing {name}: {share} %"));
-                        } else if let Some(unzipping) = &self.unzipping {
-                            line(ui, format!("Unzipping {}…", unzipping.names));
-                        } else if let Some(opening) = &self.opening {
-                            if opening.address && ui.button("Stop").clicked() {
-                                stop = true;
-                            }
-                            let got = opening.received.got.load(Ordering::Relaxed);
-                            let of = opening.received.of.load(Ordering::Relaxed);
-                            let name = &opening.name;
-                            let said = if got > 0 {
-                                line(
-                                    ui,
-                                    match of {
-                                        u64::MAX => {
-                                            format!("Opening {name}: {}", format_bytes(got))
-                                        }
-                                        of => format!(
-                                            "Opening {name}: {} of {}",
-                                            format_bytes(got),
-                                            format_bytes(of)
-                                        ),
-                                    },
-                                )
-                            } else if now - opening.began >= STALL {
-                                line(ui, STILL_LOADING)
-                            } else {
-                                line(ui, format!("Opening {name}"))
-                            };
-                            lines::live(ui, said.id);
-                        } else if let Some(error) = self
-                            .error
-                            .clone()
-                            .or_else(|| self.capture.as_ref().and_then(Capture::failure))
-                        {
-                            let text =
-                                egui::RichText::new(&error).color(ui.visuals().error_fg_color);
-                            let said = line(ui, text);
-                            lines::live(ui, said.id);
-                            said.on_hover_text(error);
-                        } else if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
-                            let said = line(ui, STILL_LOADING);
-                            lines::live(ui, said.id);
-                        } else if let Some(status) =
-                            self.capture.as_ref().and_then(Capture::status_line)
-                        {
-                            line(ui, status);
-                        }
-                    });
-                });
-            });
+        let mut pressed = self.toolbar(ui, idle, now, theme);
+        pressed.pick |= shortcut;
+        pressed.address |= address_key;
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
-        if stop {
+        if pressed.stop {
             self.opening = None;
         }
-        if pick_address && idle {
+        if pressed.address && idle {
             self.address = Some(AddressForm::default());
         }
         let addressed = self.address_form(&ctx);
         let member = self.pick_list(ui, idle);
-        let next = if !dropped.is_empty() {
-            match dropped_set(dropped) {
-                Ok(paths) => Some(Next::Dropped(paths)),
-                Err(why) => {
-                    self.error = Some(format!("Could not read the folder dropped: {why}"));
-                    None
-                }
-            }
-        } else if let Some(place) = member {
-            Some(Next::Member(place))
-        } else if pick || shortcut {
-            Some(Next::Pick)
-        } else if pick_folder {
-            Some(Next::Folder)
-        } else if pick_annotations {
-            Some(Next::Annotations)
-        } else if repair && self.repairable.is_some() {
-            // The copy opens in place of what is shown: the ask comes now, at the press, as for
-            // every other open, so a declined repair writes nothing.
-            Some(Next::Repair)
-        } else {
-            addressed
-        };
+        let next = self.next(dropped, member, &pressed, addressed);
         let addressing = matches!(next, Some(Next::Address { .. }));
         if (idle || addressing)
             && let Some(next) = next
@@ -1328,7 +1385,7 @@ impl eframe::App for App {
             }
         }
         self.ask_to_leave(&ctx, frame);
-        let idle = self.opening.is_none() && self.dialog.is_none();
+        let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
 
         if let Some(capture) = &mut self.capture {
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
@@ -1340,7 +1397,7 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
             .show(ui, |ui| {
                 if let Some(capture) = &mut self.capture {
-                    capture.enable_export(self.saving.is_none() && idle);
+                    capture.enable_export(can_export);
                     capture.show(ui, palette);
                     capture.home(&ctx);
                 } else {
@@ -2568,6 +2625,28 @@ mod tests {
             ));
         }
         std::fs::write(out, table).unwrap();
+    }
+
+    /// The toolbar's line says what is under way before a problem, and a problem before the
+    /// capture's status.
+    #[test]
+    fn the_toolbar_line_says_what_is_under_way_before_a_problem() {
+        let ctx = desktop_context();
+        let mut app = app(None);
+        assert!(app.toolbar_says(0.0).is_none());
+        app.error = Some("broken".into());
+        assert!(matches!(app.toolbar_says(0.0), Some(Said::Problem(p)) if p == "broken"));
+        let server = crate::http::tests::serve(|_| crate::http::tests::Reply::Silent);
+        app.open_address(
+            &ctx,
+            server.url("/f/slow.tickwave"),
+            None,
+            OpenAt::default(),
+        );
+        app.error = Some("broken".into());
+        let said = app.toolbar_says(0.0);
+        assert!(matches!(said, Some(Said::Live(l)) if l == "Opening slow.tickwave"));
+        app.opening = None;
     }
 
     /// A zip the viewer can't take says why on the toolbar, in the Open page's words.
