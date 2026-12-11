@@ -19,6 +19,7 @@ escapement-tickwave-import = { path = "../import" }
 escapement-tickwave-present = { path = "../present" }
 escapement-tickwave-view = { path = "../view" }
 gungraun = "0.20.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bench]]
 name = "view"
