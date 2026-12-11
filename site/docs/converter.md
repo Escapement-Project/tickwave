@@ -260,8 +260,9 @@ Install the separate `tickwave-viewer` executable beside `tickwave` or on PATH. 
 command returns once it starts the app. `--annotations`, `--at` and `--window` go to the app
 as they go to the page, and the recording and its sidecar can each be a file or an address,
 such as `https://example.org/capture.tickwave`. Without `--annotations`, the app reads the
-annotations and decoder settings bundled in the capture or in the sidecar beside it. `--port`
-and `--no-browser` are the browser's alone.
+annotations and decoder settings bundled in the capture or, for a file, in the sidecar beside it.
+It looks for no sidecar beside an address: name one with `--annotations`. `--port` and
+`--no-browser` are the browser's alone.
 
 ## Checking a recording against its capture
 
