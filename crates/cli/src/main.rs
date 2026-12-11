@@ -3964,12 +3964,21 @@ mod tests {
 
     /// A Saleae export whose files record two rates, 25 MS/s analog beside 1 GHz digital, as
     /// version 1 and as version 0, where the digital edges, 8 ns apart, put the inferred rate at
-    /// 125 MHz. Each verifies against its export: a version 0 one at the rate it was made at.
+    /// 125 MHz. The analog file begins 16 ns after the digital one, or 10.0005 ns before it,
+    /// which moves tick 0 back. Each verifies against its export: a version 0 one at the rate it
+    /// was made at.
     #[test]
     fn an_export_of_two_rates_verifies_against_its_export() {
         let root = tempfile::tempdir().unwrap();
-        for (version, timebase) in [(1i32, 1_000_000_000), (0, 125_000_000)] {
-            let dir = root.path().join(format!("v{version}"));
+        // Each with the time of its tick 0: 11 ticks of 1 ns, or 2 of 8 ns, back.
+        for (version, analog_begin, timebase, begin) in [
+            (1i32, 16e-9f64, 1_000_000_000, 0.0),
+            (0, 16e-9, 125_000_000, 0.0),
+            (1, -10.0005e-9, 1_000_000_000, -11e-9),
+            (0, -10.0005e-9, 125_000_000, -16e-9),
+        ] {
+            let case = format!("v{version} from {analog_begin:e} s");
+            let dir = root.path().join(&case);
             fs::create_dir(&dir).unwrap();
             let preamble = |kind: i32| {
                 let mut b = b"<SALEAE>".to_vec();
@@ -3995,7 +4004,7 @@ mod tests {
             }
             fs::write(dir.join("digital_0.bin"), digital).unwrap();
             let mut analog = preamble(1);
-            analog.extend(16e-9f64.to_le_bytes());
+            analog.extend(analog_begin.to_le_bytes());
             if version == 1 {
                 analog.extend(0f64.to_le_bytes());
                 analog.extend(25e6f64.to_le_bytes());
@@ -4008,7 +4017,7 @@ mod tests {
                 analog.extend((f32::from(i) * 0.5).to_le_bytes());
             }
             fs::write(dir.join("analog_0.bin"), analog).unwrap();
-            let output = root.path().join(format!("v{version}.tickwave"));
+            let output = root.path().join(format!("{case}.tickwave"));
             let cli = Cli::try_parse_from([
                 "tickwave".as_ref(),
                 "convert".as_ref(),
@@ -4024,9 +4033,10 @@ mod tests {
             .unwrap();
             execute(cli.command, 64 << 20).unwrap();
             let (_, _, head) = read_footer(&output).unwrap();
-            assert_eq!(head.header.timebase.num(), timebase, "version {version}");
+            assert_eq!(head.header.timebase.num(), timebase, "{case}");
+            assert_eq!(head.header.sources[0].begin_s, Some(begin), "{case}");
             verify_file(&output, std::slice::from_ref(&dir), 64 << 20)
-                .unwrap_or_else(|e| panic!("version {version}: {e:#}"));
+                .unwrap_or_else(|e| panic!("{case}: {e:#}"));
         }
     }
 }
