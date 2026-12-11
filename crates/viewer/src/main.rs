@@ -316,7 +316,7 @@ impl App {
                 let name = source.name();
                 let file = source.file().map(Path::to_path_buf);
                 self.begin(ctx, name, file, false, true, move |ctx, _, _| {
-                    let hand = sidecar_at(&sidecar, &options)?;
+                    let hand = sidecar_at(&sidecar, &options);
                     open_at(ctx, source, Some(hand), target)
                 });
             }
@@ -370,10 +370,7 @@ impl App {
                 };
                 let http = Http::open(&url, options.clone(), stop, &mut heard)
                     .map_err(|e| Failure::of_http(&e))?;
-                let hand = match sidecar {
-                    Some(sidecar) => Some(sidecar_at(&sidecar, &options)?),
-                    None => None,
-                };
+                let hand = sidecar.map(|sidecar| sidecar_at(&sidecar, &options));
                 open_at(ctx, Source::Url(Arc::new(http)), hand, target)
             },
         );
@@ -946,13 +943,20 @@ fn is_address(text: &str) -> bool {
 /// What Open an address… says to a field that holds no address.
 const NOT_AN_ADDRESS: &str = "Give an address starting http:// or https://.";
 
-/// The sidecar `given` names, an address or a path, as a capture opens with it.
-fn sidecar_at(given: &str, options: &http::Options) -> Result<Hand, Failure> {
+/// The sidecar `given` names, an address or a path, as a capture opens with it. One by its
+/// address that can't be read is said why in the Open page's words, and the recording opens
+/// without it.
+fn sidecar_at(given: &str, options: &http::Options) -> Hand {
     if !is_address(given) {
-        return Ok(Hand::Path(PathBuf::from(given)));
+        return Hand::Path(PathBuf::from(given));
     }
-    let sidecar = http::sidecar(given, options).map_err(|e| Failure::of_http(&e))?;
-    Ok(Hand::Read(Arc::new(sidecar)))
+    match http::sidecar(given, options) {
+        Ok(sidecar) => Hand::Read(Arc::new(sidecar)),
+        Err(e) => Hand::Unread {
+            path: PathBuf::from(given),
+            why: Failure::of_http(&e).words(),
+        },
+    }
 }
 
 /// The recording `source` holds, with the sidecar `hand`, opened at `target`.
@@ -2125,6 +2129,50 @@ mod tests {
             asked.iter().all(|p| p == "/f/identify-swd.tickwave"),
             "{asked:?}"
         );
+    }
+
+    /// A sidecar's address that gives nothing, a 404 or no answer, doesn't stop the recording
+    /// opening: it opens without the sidecar, and the problems panel says why in the Open page's
+    /// words.
+    #[test]
+    fn a_sidecar_address_that_fails_leaves_the_recording_opened() {
+        let server = site(vec![(
+            "identify-swd.tickwave".into(),
+            fixture_bytes("identify-swd.tickwave"),
+        )]);
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let missing = server.url("/f/missing.annotations.toml");
+        let gone = format!("http://127.0.0.1:{port}/gone.annotations.toml");
+        let ctx = desktop_context();
+        for (sidecar, says) in [
+            (
+                missing.clone(),
+                format!("There's no file at {missing}: the server answered 404."),
+            ),
+            (
+                gone.clone(),
+                "gone.annotations.toml didn't arrive: the server gave no answer.".into(),
+            ),
+        ] {
+            let mut app = app(None);
+            let recording = server.url("/f/identify-swd.tickwave");
+            app.open_address(&ctx, recording, Some(sidecar.clone()), OpenAt::default());
+            run_until(&mut app, &ctx, SIZE, "the open", |app| {
+                app.opening.is_none()
+            });
+            assert_eq!(app.error, None, "{sidecar}");
+            let capture = app.capture.as_ref().expect("opened");
+            assert_eq!(
+                capture.annotation_failure(),
+                Some(format!("Could not load annotations from {sidecar}: {says}")),
+            );
+            let nodes = quiet(&mut app, &ctx);
+            assert!(nodes.iter().any(|(l, _)| *l == says), "{nodes:?}");
+        }
     }
 
     /// The command line takes an address for the recording and for its sidecar, and a local

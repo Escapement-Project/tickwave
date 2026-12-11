@@ -272,13 +272,14 @@ impl Capture {
                 .map(|(hand, included)| (*hand, included.as_slice()));
             Viewer::open_bytes(ctx, opener.clone(), ViewerOptions::default(), sidecar)
         };
-        let read = matches!(hand, Some(Hand::Read(_)));
+        let read = matches!(hand, Some(Hand::Read(_) | Hand::Unread { .. }));
         let (problem_path, loaded) = match hand {
             Some(Hand::Read(sidecar)) => (
                 sidecar.path.clone(),
                 Ok(Some(Arc::unwrap_or_clone(sidecar))),
             ),
             Some(Hand::Path(hand)) => (hand.clone(), Sidecar::load(hand, true)),
+            Some(Hand::Unread { path, why }) => (path, Err(why)),
             None => match source.beside() {
                 Some(beside) => (beside.clone(), Sidecar::load(beside, false)),
                 None => (path.clone(), Ok(None)),
@@ -677,10 +678,6 @@ impl Capture {
         (!state.is_empty()).then_some(state)
     }
 
-    /// The toolbar's status line where no problem shows: what the navigation is under way with,
-    /// else, with the editor closed (open, it says so itself), the save state while there are
-    /// changes not saved or why the decoders' change didn't go into the sidecar, else what
-    /// reading the annotations left out.
     /// Whether the plot's data is on its way.
     #[cfg(test)]
     pub fn viewer_busy(&self) -> bool {
@@ -709,6 +706,10 @@ impl Capture {
         }
     }
 
+    /// The toolbar's status line where no problem shows: what the navigation is under way with,
+    /// else, with the editor closed (open, it says so itself), the save state while there are
+    /// changes not saved or why the decoders' change didn't go into the sidecar, else what
+    /// reading the annotations left out.
     pub fn status_line(&self) -> Option<String> {
         let unsaved = (self.editing.document())
             .filter(|d| !self.editor_open && (d.changed() || d.unwritten().is_some()))

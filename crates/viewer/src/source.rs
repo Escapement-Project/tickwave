@@ -132,6 +132,12 @@ impl Bytes for Slice {
 pub enum Hand {
     Path(PathBuf),
     Read(Arc<Sidecar>),
+    /// One that couldn't be read, at `path`, for the reason `why` gives in words: the recording
+    /// opens without it, and the problems panel says why.
+    Unread {
+        path: PathBuf,
+        why: String,
+    },
 }
 
 /// A file of a set: its name, and where it is.
