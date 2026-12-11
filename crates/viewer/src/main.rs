@@ -3,6 +3,7 @@
 mod annotation_bundle;
 mod annotation_edit;
 mod capture;
+mod facts;
 #[cfg(feature = "figures")]
 mod figures;
 mod lines;
@@ -436,8 +437,8 @@ impl eframe::App for App {
                     self.opening = None;
                     return;
                 }
-                let name = filename(&capture.path);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} · {TITLE}")));
+                let title = capture.title();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
                 capture.keep_fitted(self.settings.keep_values_fitted);
                 self.capture = Some(capture);
             }
@@ -566,6 +567,7 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.capture {
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
+            capture.details_panel(ui, &self.palettes[theme]);
         }
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
@@ -894,6 +896,34 @@ mod tests {
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
         assert!(app.leaving.is_none());
         assert_eq!(app.opening.as_ref().map(|o| o.path.clone()), Some(other));
+    }
+
+    /// The window takes the recording's title once it opens, its file's name where it states
+    /// none.
+    #[test]
+    fn the_window_is_titled_by_the_recording() {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        for (name, title) in [
+            ("energy.tickwave", "A synthetic energy capture · tickwave"),
+            ("identify-swd.tickwave", "identify-swd.tickwave · tickwave"),
+        ] {
+            let ctx = Context::default();
+            let mut app = app(None);
+            app.open(&ctx, fixtures.join(name), None, OpenAt::default());
+            let t = std::time::Instant::now();
+            loop {
+                let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    eframe::App::logic(&mut app, ui.ctx(), &mut eframe::Frame::_new_kittest())
+                });
+                let titled = commands(out).contains(&egui::ViewportCommand::Title(title.into()));
+                if titled {
+                    break;
+                }
+                assert!(app.opening.is_some(), "{name} opened without the title");
+                assert!(t.elapsed() < std::time::Duration::from_secs(20), "{name}");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
     }
 
     #[test]

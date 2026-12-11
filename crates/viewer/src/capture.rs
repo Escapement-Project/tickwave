@@ -20,6 +20,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
+use crate::facts;
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
@@ -91,6 +92,10 @@ pub struct Capture {
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
+    /// The recording's details, a label and a value a row, worked out as it opened.
+    details: Vec<(String, String)>,
+    /// View → Recording details: the details' panel is shown.
+    details_open: bool,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
     /// where the plot lies.
     #[cfg(feature = "figures")]
@@ -125,6 +130,18 @@ fn scroll_names(ui: &egui::Ui, shown: &Shown) {
     let dy = ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
     if dy != 0.0 {
         ui.scroll_with_delta_animation(egui::vec2(0.0, dy), egui::style::ScrollAnimation::none());
+    }
+}
+
+/// The details' rows whose values are figures alone, set in the figures font.
+const FIGURES: [&str; 4] = ["Length", "One tick", "Size", "Content id"];
+
+/// A details row's value, in the figures font where it is figures alone.
+fn detail(label: &str, value: &str, palette: &Palette) -> egui::RichText {
+    let text = egui::RichText::new(value);
+    match FIGURES.contains(&label) {
+        true => text.font(palette.figures.clone()),
+        false => text,
     }
 }
 
@@ -292,6 +309,9 @@ impl Capture {
             }
             Err(error) => (Recipe::default(), Some(error.to_string())),
         });
+        let details = viewer.recording(|r| {
+            facts::rows(&facts::describe(r, &filename(&path), Some(metadata.len())))
+        });
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
             let steps = (0..r.channels().len())
@@ -342,6 +362,8 @@ impl Capture {
             length,
             press: None,
             fitted: false,
+            details,
+            details_open: false,
             #[cfg(feature = "figures")]
             drawn: String::new(),
             #[cfg(feature = "figures")]
@@ -837,6 +859,7 @@ impl Capture {
             if ui.checkbox(&mut fitted, "Keep values fitted").clicked() {
                 self.keep_fitted(fitted);
             }
+            ui.checkbox(&mut self.details_open, "Recording details");
         });
         let decoded = match &self.decode {
             Some((decode, state)) if state.panel.selected.is_some() => stepper::Decoded {
@@ -881,6 +904,41 @@ impl Capture {
             Some((waiting, lines)) => format!("{} ; {waiting} {lines}", self.drawn),
             None => self.drawn.clone(),
         }
+    }
+
+    /// The recording's title, or its file's name where it has none: the details' first row.
+    pub fn title(&self) -> &str {
+        (self.details.first()).map_or("", |(_, title)| title.as_str())
+    }
+
+    /// The recording's details under the plot while View → Recording details is on: a label and
+    /// a value a row, the figures in the figures font.
+    pub fn details_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        if !self.details_open {
+            return;
+        }
+        egui::Panel::bottom("recording details")
+            .default_size(220.0)
+            .resizable(true)
+            .size_range(96.0..=(ui.available_height() - 120.0).max(96.0))
+            .show(ui, |ui| {
+                ui.label(egui::RichText::new("Recording details").strong());
+                egui::ScrollArea::vertical()
+                    .id_salt("recording details")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        egui::Grid::new("recording details")
+                            .num_columns(2)
+                            .spacing([16.0, 4.0])
+                            .show(ui, |ui| {
+                                for (label, value) in &self.details {
+                                    ui.label(egui::RichText::new(label).weak());
+                                    ui.add(egui::Label::new(detail(label, value, palette)).wrap());
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
     }
 
     /// Whether every trace keeps its values fitted (View → Keep values fitted).
@@ -1734,6 +1792,7 @@ channels = ["P", "DIO0", "I", "under_range"]
                     capture.sidecar_problems(ui);
                     capture.editor_panel(ui, None, &palette);
                     capture.annotation_panel(ui, &palette);
+                    capture.details_panel(ui, &palette);
                     capture.show(ui, &palette);
                 })
             })
@@ -5262,6 +5321,78 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
         // A decode with no analyses has no line, and the last decode's row goes with it.
         capture.start_decode(&ctx, Recipe::default());
         assert_eq!(foot(&capture.drawn(vec![])), unrecorded);
+    }
+
+    /// View → Recording details shows the Open page's rows for the recording under the plot
+    /// (testdata/view/facts.json holds them to site/facts.ts), and pressed again, hides them.
+    #[test]
+    fn view_recording_details_shows_the_open_pages_rows_and_hides_them_again() {
+        let mut capture = Scene::open(
+            fixture("identify-swd.tickwave"),
+            None,
+            egui::vec2(1000.0, 600.0),
+        );
+        let rows = |nodes: &[(String, egui::Rect)]| {
+            [
+                "Recording details",
+                "Length",
+                "523.583100\u{a0}ms",
+                "Size",
+                "4.6\u{a0}KiB",
+            ]
+            .iter()
+            .filter(|said| nodes.iter().any(|(l, _)| l == *said))
+            .count()
+        };
+        assert_eq!(rows(&capture.whole(vec![])), 0, "closed at first");
+        capture.view_item("Recording details");
+        let nodes = capture.whole(vec![]);
+        assert_eq!(rows(&nodes), 5, "{nodes:?}");
+        // Below the plot, which keeps the rest of the window.
+        let plot = (nodes.iter())
+            .find(|(l, _)| l.starts_with("Plot."))
+            .unwrap()
+            .1;
+        assert!(at(&nodes, "Length").top() > plot.bottom(), "{nodes:?}");
+        capture.view_item("Recording details");
+        assert_eq!(rows(&capture.whole(vec![])), 0, "closed again");
+    }
+
+    /// The details' figures are set in the figures font, their words in the body's.
+    #[test]
+    fn the_details_figures_are_in_figures() {
+        let ctx = egui::Context::default();
+        let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
+        let figures = |label| {
+            let mut font = None;
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let job = egui::WidgetText::from(detail(label, "1\u{a0}ns", &palette))
+                    .into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::LEFT);
+                font = Some(job.sections[0].format.font_id.clone());
+            })
+            .drop_without_applying_deltas();
+            font == Some(palette.figures.clone())
+        };
+        for label in ["Length", "One tick", "Size", "Content id"] {
+            assert!(figures(label), "{label}");
+        }
+        for label in ["Recording", "Channels", "From", "Converted by"] {
+            assert!(!figures(label), "{label}");
+        }
+    }
+
+    /// The capture's title is the recording's, or its file's name where it states none.
+    #[test]
+    fn a_capture_is_titled_by_its_recording() {
+        let ctx = egui::Context::default();
+        let title = |name| {
+            Capture::open(&ctx, fixture(name), None)
+                .unwrap()
+                .title()
+                .to_owned()
+        };
+        assert_eq!(title("energy.tickwave"), "A synthetic energy capture");
+        assert_eq!(title("identify-swd.tickwave"), "identify-swd.tickwave");
     }
 
     /// The record line's share decoded is set in the figures font, and the rest in words.
