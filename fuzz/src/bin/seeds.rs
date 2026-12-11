@@ -335,10 +335,11 @@ fn pack(files: Vec<(String, Vec<u8>)>, v0: bool) -> Vec<u8> {
     out
 }
 
-/// A Logic MSO export whose files record two rates: two analog files at 25 MS/s, beginning 16 ns
-/// after a digital file timestamped at 1 GHz, as import/tests/saleae.rs's `mso` writes it. In
-/// version 0, the digital edges' 1 GHz grid is faster than the analog rate, so it is inferred.
-fn mixed_rates(v0: bool) -> Vec<u8> {
+/// A Logic MSO export whose files record two rates: two analog files at 25 MS/s, beginning at
+/// `analog_begin`, beside a digital file timestamped at 1 GHz from −7 ms, as
+/// import/tests/saleae.rs's `mso_from` writes it. In version 0, the digital edges' 1 GHz grid is
+/// faster than the analog rate, so it is inferred.
+fn mixed_rates(v0: bool, analog_begin: f64) -> Vec<u8> {
     let begin = -0.007f64;
     let header = |kind: i32| {
         let mut b = b"<SALEAE>".to_vec();
@@ -360,7 +361,7 @@ fn mixed_rates(v0: bool) -> Vec<u8> {
     let analog = |channel: u8| {
         let mut b = header(1);
         // Its begin, trigger, rate, downsample and count.
-        b.extend((-0.006999984f64).to_le_bytes());
+        b.extend(analog_begin.to_le_bytes());
         b.extend(0f64.to_le_bytes());
         b.extend(25e6f64.to_le_bytes());
         b.extend(1u64.to_le_bytes());
@@ -693,11 +694,21 @@ fn main() {
             c.put("convert", &name, &[&[0u8, 0, 0][..], &e].concat());
         }
     }
-    for v0 in [false, true] {
-        let e = mixed_rates(v0);
-        let name = if v0 { "mixed-rates-v0" } else { "mixed-rates" };
-        c.put("saleae", name, &[&[0u8][..], &e].concat());
-        c.put("convert", name, &[&[0u8, 0, 0][..], &e].concat());
+    // The analog files 16 ns after the digital file, and 10.0005 ns before it.
+    for (name, analog_begin) in [
+        ("mixed-rates", -0.006999984),
+        ("analog-first", -0.0070000100005),
+    ] {
+        for v0 in [false, true] {
+            let e = mixed_rates(v0, analog_begin);
+            let name = if v0 {
+                format!("{name}-v0")
+            } else {
+                name.to_owned()
+            };
+            c.put("saleae", &name, &[&[0u8][..], &e].concat());
+            c.put("convert", &name, &[&[0u8, 0, 0][..], &e].concat());
+        }
     }
     for (target, n) in &c.count {
         println!("{target}: {n} seeds");
