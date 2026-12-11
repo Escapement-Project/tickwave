@@ -3,8 +3,8 @@
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
 does the same work. The web's unit tests in `web/test/` read every file. On the Rust side, the view
 core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode view reads
-`seek.json`, and the native viewer reads `steps.json`, `facts.json` and `explain.json`. So each
-pair of implementations is held to one set of cases.
+`seek.json`, and the native viewer reads `steps.json`, `facts.json`, `explain.json` and
+`files.json`. So each pair of implementations is held to one set of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
@@ -22,6 +22,7 @@ pair of implementations is held to one set of cases.
 | `steps.json` | the stepper's rules: the kinds to choose from, one kind's annotations in the order it steps through them, where ‹ and › go, the annotation that names a selected decoded item, and the count | `web/src/annotations.ts`; `steps.test.ts` | the native viewer's `steps`, `crates/viewer/src/steps.rs`; its tests |
 | `facts.json` | a recording's details as the Open page lists them: from a description of the recording as the page reads it, and from fixtures each side opens with its own reader | `site/facts.ts`; `facts.test.ts` | the native viewer's `facts`, `crates/viewer/src/facts.rs`; its tests |
 | `explain.json` | why a recording didn't open, in the Open page's words, by case | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
+| `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 

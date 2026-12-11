@@ -7,6 +7,7 @@ mod explain;
 mod facts;
 #[cfg(feature = "figures")]
 mod figures;
+mod files;
 mod lines;
 mod measurements;
 mod navigation;
@@ -35,6 +36,7 @@ use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
 use explain::Failure;
+use files::{Set, Taken};
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
 use std::ops::Range;
@@ -43,6 +45,15 @@ const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most an error in the empty window takes across.
 const EMPTY_WIDTH: f32 = 560.0;
+/// The most the pick list takes of the window's height; past it, it scrolls.
+const PICK_HEIGHT: f32 = 160.0;
+/// The names Open… offers: a recording, its sidecar's files, and a zip of them.
+const PICKED: [&str; 4] = ["tickwave", "toml", "jsonl", "zip"];
+/// What a capture dropped or picked says: the Open page converts one, the viewer doesn't.
+const CONVERT_FIRST: &str = "The viewer opens .tickwave recordings. Convert the capture first, \
+                             with tickwave convert or on the Open page.";
+/// What a zip says until the viewer opens one.
+const UNZIP_FIRST: &str = "Unzip it first, then open the .tickwave files inside.";
 const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 
@@ -84,7 +95,10 @@ const REPAIR_LEVEL: i32 = 19;
 
 /// A file dialog that is open, and what its answer is for.
 enum Dialog {
-    Open(Pending<Option<PathBuf>>),
+    /// Files to open, as many as the reader picks.
+    Open(Pending<Option<Vec<PathBuf>>>),
+    /// A folder whose own files to open.
+    Folder(Pending<Option<PathBuf>>),
     Annotations {
         capture: PathBuf,
         picked: Pending<Option<PathBuf>>,
@@ -110,8 +124,12 @@ enum Leave {
 
 enum Next {
     Pick,
+    Folder,
     Annotations,
-    Dropped(PathBuf),
+    /// The files dropped, a dropped folder's own files in its place.
+    Dropped(Vec<PathBuf>),
+    /// The pick list's recording at this place.
+    Member(usize),
 }
 
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
@@ -122,12 +140,17 @@ const LOSE_ON_OPEN: &str =
     "The annotations have changes that aren't saved. Open another recording and lose them?";
 
 impl Dialog {
-    fn picked(&self) -> &Pending<Option<PathBuf>> {
+    /// What the reader picked once the dialog has closed: none where they cancelled it.
+    fn picked(&self) -> Option<Result<Option<Vec<PathBuf>>, Stopped>> {
+        let one = |picked: &Pending<Option<PathBuf>>| {
+            (picked.poll()).map(|answer| answer.map(|path| path.map(|p| vec![p])))
+        };
         match self {
-            Dialog::Open(picked)
+            Dialog::Open(picked) => picked.poll(),
+            Dialog::Folder(picked)
             | Dialog::Annotations { picked, .. }
             | Dialog::Export { picked, .. }
-            | Dialog::Repair { picked, .. } => picked,
+            | Dialog::Repair { picked, .. } => one(picked),
         }
     }
 }
@@ -143,6 +166,8 @@ struct App {
     dialog: Option<Dialog>,
     saving: Option<Pending<Result<(), String>>>,
     error: Option<String>,
+    /// The recordings of the last set taken that held several, which the pick list shows.
+    set: Option<Set>,
     /// The local file the last open found cut off, which Repair a copy… repairs.
     repairable: Option<PathBuf>,
     repairing: Option<Repairing>,
@@ -177,6 +202,7 @@ impl App {
             dialog: None,
             saving: None,
             error,
+            set: None,
             repairable: None,
             repairing: None,
             leaving: None,
@@ -272,13 +298,111 @@ impl App {
         }
     }
 
+    /// Files to open: a recording with its sidecar's files, or several recordings to choose from.
     fn pick(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let dialog = AsyncFileDialog::new()
             .set_parent(frame)
-            .set_title("Open a tickwave capture")
-            .add_filter("tickwave capture", &["tickwave"]);
-        let picked = picker::pick_file(ctx, self.folder(dialog));
+            .set_title("Open tickwave recordings")
+            .add_filter("tickwave recording, sidecar or zip", &PICKED);
+        let picked = picker::pick_files(ctx, self.folder(dialog));
         self.ask(picked.map(Dialog::Open));
+    }
+
+    /// A folder whose own files to open.
+    fn pick_folder(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title("Open a folder of tickwave recordings");
+        let picked = picker::pick_folder(ctx, self.folder(dialog));
+        self.ask(picked.map(Dialog::Folder));
+    }
+
+    /// Opens what the files at `paths` take, as the Open page takes a set (`files::taken`): a
+    /// recording with its sidecar, the pick list for several, a sidecar over the recording shown;
+    /// or says why not. A new set puts the last one's list away.
+    fn take(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
+        self.set = None;
+        let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
+        let shown = self.capture.as_ref().map(|c| c.path.clone());
+        match files::taken(&names, shown.is_some()) {
+            Taken::Open { recording, sidecar } => {
+                let hand = sidecar.first().map(|&h| paths[h].clone());
+                self.open(ctx, paths[recording].clone(), hand, OpenAt::default());
+            }
+            Taken::Pick { members, .. } => {
+                self.error = None;
+                self.set = Some(Set::of(&members, &paths));
+            }
+            Taken::Annotate { hand } => {
+                if let Some(shown) = shown {
+                    self.open(ctx, shown, Some(paths[hand].clone()), OpenAt::default());
+                }
+            }
+            Taken::Convert => self.error = Some(CONVERT_FIRST.into()),
+            Taken::Unzip { .. } => self.error = Some(UNZIP_FIRST.into()),
+            Taken::Refuse(say) => self.error = Some(say.into()),
+        }
+    }
+
+    /// The pick list under the toolbar while a set of several recordings is taken: the web's
+    /// lead, a row a recording, ", with its annotations" where it has its own sidecar, and Close.
+    /// It stays while recordings open from it. The place of the recording chosen this frame.
+    fn pick_list(&mut self, ui: &mut Ui, idle: bool) -> Option<usize> {
+        let set = self.set.as_ref()?;
+        let mut chosen = None;
+        let mut close = false;
+        egui::Panel::top("pick list")
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(set.title());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = ui.button("Close").clicked();
+                    });
+                });
+                egui::ScrollArea::vertical()
+                    .id_salt("pick list")
+                    .max_height(PICK_HEIGHT)
+                    .show(ui, |ui| {
+                        for (place, member) in set.members.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                // The note reads on from the name, as the web's label does.
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                let row = egui::Button::selectable(
+                                    set.chosen == Some(place),
+                                    member.source.name(),
+                                );
+                                if ui.add_enabled(idle, row).clicked() {
+                                    chosen = Some(place);
+                                }
+                                if member.hand.is_some() {
+                                    ui.weak(", with its annotations");
+                                }
+                            });
+                        }
+                    });
+            });
+        if close {
+            self.set = None;
+        }
+        chosen
+    }
+
+    /// Opens the pick list's recording at `place`, which the list marks as chosen.
+    fn open_member(&mut self, ctx: &Context, place: usize) {
+        let Some(set) = &mut self.set else { return };
+        let Some(member) = set.members.get(place).cloned() else {
+            return;
+        };
+        set.chosen = Some(place);
+        match member.source {
+            files::Source::File(path) => self.open(ctx, path, member.hand, OpenAt::default()),
+        }
     }
 
     fn pick_annotations(&mut self, ctx: &Context, frame: &eframe::Frame) {
@@ -308,22 +432,37 @@ impl App {
     }
 
     fn poll_dialog(&mut self, ctx: &Context) {
-        let Some(picked) = self.dialog.as_ref().and_then(|d| d.picked().poll()) else {
+        let Some(picked) = self.dialog.as_ref().and_then(Dialog::picked) else {
             return;
         };
         let Some(dialog) = self.dialog.take() else {
             return;
         };
-        let path = match picked {
-            Ok(Some(path)) => path,
+        let mut paths = match picked {
+            Ok(Some(paths)) => paths,
             Ok(None) => return,
             Err(Stopped) => {
                 self.error = Some("The file dialog stopped.".into());
                 return;
             }
         };
+        if let Dialog::Open(_) = dialog {
+            self.take(ctx, paths);
+            return;
+        }
+        if let Dialog::Folder(_) = dialog {
+            let folder = paths.pop().unwrap_or_default();
+            match own_files(&folder) {
+                Ok(paths) => self.take(ctx, paths),
+                Err(why) => {
+                    self.error = Some(format!("Could not read {}: {why}", folder.display()))
+                }
+            }
+            return;
+        }
+        let Some(path) = paths.pop() else { return };
         match dialog {
-            Dialog::Open(_) => self.open(ctx, path, None, OpenAt::default()),
+            Dialog::Open(_) | Dialog::Folder(_) => {}
             Dialog::Annotations { capture, .. } => {
                 self.open(ctx, capture, Some(path), OpenAt::default())
             }
@@ -393,8 +532,10 @@ impl App {
     /// annotations.
     fn go(&mut self, ctx: &Context, frame: &eframe::Frame, next: Next) {
         match next {
-            Next::Dropped(path) => self.open(ctx, path, None, OpenAt::default()),
+            Next::Dropped(paths) => self.take(ctx, paths),
+            Next::Member(place) => self.open_member(ctx, place),
             Next::Pick => self.pick(ctx, frame),
+            Next::Folder => self.pick_folder(ctx, frame),
             Next::Annotations => self.pick_annotations(ctx, frame),
         }
     }
@@ -495,6 +636,29 @@ impl App {
             Err(Stopped) => self.error = Some("The export writer stopped.".into()),
         }
         self.saving = None;
+    }
+}
+
+/// The files a dropped or picked folder holds itself, by name: not those in folders inside it,
+/// as the Open page takes a folder.
+fn own_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The files dropped, as a set to take: a folder dropped alone stands for its own files, as the
+/// Open page takes one; with other things, a folder is left out.
+fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<Vec<PathBuf>> {
+    match dropped.as_slice() {
+        [one] if one.is_dir() => own_files(one),
+        _ => Ok(dropped.into_iter().filter(|p| !p.is_dir()).collect()),
     }
 }
 
@@ -618,12 +782,10 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.capture {
             capture.poll_navigation();
         }
-        let dropped = ui.input(|input| {
-            input
-                .raw
-                .dropped_files
-                .first()
+        let dropped: Vec<PathBuf> = ui.input(|input| {
+            (input.raw.dropped_files.iter())
                 .map(|file| file.path().to_owned())
+                .collect()
         });
         // No other file can open while one is opening, a dialog is open or an ask waits.
         let idle = self.opening.is_none()
@@ -640,6 +802,7 @@ impl eframe::App for App {
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pick = false;
+        let mut pick_folder = false;
         let mut pick_annotations = false;
         let mut repair = false;
         egui::Panel::top("capture controls")
@@ -655,6 +818,16 @@ impl eframe::App for App {
                         .add_enabled(idle, egui::Button::new("Open…"))
                         .on_hover_text(shortcut_text)
                         .clicked();
+                    // The web's split control, "Choose files ▾": the other ways to open.
+                    ui.add_enabled_ui(idle, |ui| {
+                        ui.menu_button("▾", |ui| {
+                            if ui.button("Open a folder…").clicked() {
+                                pick_folder = true;
+                            }
+                        })
+                        .response
+                        .on_hover_text("More ways to open");
+                    });
                     pick_annotations = ui
                         .add_enabled(
                             self.capture.is_some() && idle,
@@ -727,10 +900,21 @@ impl eframe::App for App {
         if let Some(from) = self.repairable.clone().filter(|_| repair) {
             self.pick_repair(&ctx, frame, from);
         }
-        let next = if let Some(path) = dropped {
-            Some(Next::Dropped(path))
+        let member = self.pick_list(ui, idle);
+        let next = if !dropped.is_empty() {
+            match dropped_set(dropped) {
+                Ok(paths) => Some(Next::Dropped(paths)),
+                Err(why) => {
+                    self.error = Some(format!("Could not read the folder dropped: {why}"));
+                    None
+                }
+            }
+        } else if let Some(place) = member {
+            Some(Next::Member(place))
         } else if pick || shortcut {
             Some(Next::Pick)
+        } else if pick_folder {
+            Some(Next::Folder)
         } else if pick_annotations {
             Some(Next::Annotations)
         } else {
@@ -892,6 +1076,7 @@ mod tests {
             dialog: None,
             saving: None,
             error: None,
+            set: None,
             repairable: None,
             repairing: None,
             leaving: None,
@@ -1093,6 +1278,207 @@ mod tests {
         frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
         assert!(app.leaving.is_none());
         assert_eq!(app.opening.as_ref().map(|o| o.path.clone()), Some(other));
+    }
+
+    /// A frame of `app` with `paths` dropped on its window together.
+    fn dropping(app: &mut App, ctx: &Context, paths: &[PathBuf]) {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+            ..Default::default()
+        };
+        for path in paths {
+            (input.dropped_files).push(std::sync::Arc::new(Dropped(path.clone())));
+        }
+        let mut eframe = eframe::Frame::_new_kittest();
+        annotation_edit::tests::as_frame(|| {
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe))
+        })
+        .drop_without_applying_deltas();
+    }
+
+    /// A context with AccessKit on, in the desktop face.
+    fn desktop_context() -> Context {
+        let ctx = Context::default();
+        desktop::install(&ctx);
+        ctx.enable_accesskit();
+        ctx
+    }
+
+    /// Copies of fixtures `names` in a folder of their own, each under the name it is given.
+    fn copies(names: &[(&str, &str)]) -> tempfile::TempDir {
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let dir = tempfile::tempdir().unwrap();
+        for (from, to) in names {
+            std::fs::copy(fixtures.join(from), dir.path().join(to)).unwrap();
+        }
+        dir
+    }
+
+    /// Two recordings dropped with one's sidecar make the pick list: the web's lead, the
+    /// recordings in order, ", with its annotations" by the one that has its sidecar. Choosing one
+    /// opens it with that sidecar, and the list stays, marking it; Close puts the list away.
+    #[test]
+    fn several_recordings_dropped_make_a_list_each_opens_from() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
+        let dir = copies(&[
+            ("identify-swd.tickwave", "identify-swd.tickwave"),
+            (
+                "identify-swd.annotations.toml",
+                "identify-swd.annotations.toml",
+            ),
+            ("identify-swd.swd.jsonl", "identify-swd.swd.jsonl"),
+            ("identify-jtag.tickwave", "identify-jtag.tickwave"),
+        ]);
+        let d = dir.path();
+        let ctx = desktop_context();
+        let mut app = app(None);
+        let names = [
+            "identify-swd.tickwave",
+            "identify-swd.annotations.toml",
+            "identify-jtag.tickwave",
+        ];
+        dropping(&mut app, &ctx, &names.map(|n| d.join(n)));
+        let nodes = quiet(&mut app, &ctx);
+        let said: Vec<&str> = nodes.iter().map(|(l, _)| l.as_str()).collect();
+        let at = |l: &str| {
+            said.iter()
+                .position(|s| *s == l)
+                .unwrap_or_else(|| panic!("{l} in {said:?}"))
+        };
+        at("There are 2 recordings here. Choose one to open:");
+        let (jtag, swd) = (at("identify-jtag.tickwave"), at("identify-swd.tickwave"));
+        let row = |l: &str| nodes.iter().find(|(s, _)| s == l).unwrap().1;
+        assert!(
+            row("identify-jtag.tickwave").top() < row("identify-swd.tickwave").top(),
+            "{jtag} {swd}"
+        );
+        assert_eq!(
+            said.iter()
+                .filter(|s| **s == ", with its annotations")
+                .count(),
+            1
+        );
+        assert!(
+            row(", with its annotations").center().y == row("identify-swd.tickwave").center().y
+        );
+        press(&mut app, &ctx, "identify-swd.tickwave");
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none() && app.capture.is_some()
+        });
+        let sidecar = app
+            .capture
+            .as_ref()
+            .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
+        assert_eq!(sidecar, Some(d.join("identify-swd.annotations.toml")));
+        assert_eq!(
+            app.set.as_ref().and_then(|s| s.chosen),
+            Some(1),
+            "marked, and still shown"
+        );
+        press(&mut app, &ctx, "Close");
+        assert!(app.set.is_none());
+    }
+
+    /// A recording dropped with the only sidecar beside it opens with that sidecar, whatever its
+    /// name; a folder dropped alone opens as its own files would, those in folders inside it left
+    /// out.
+    #[test]
+    fn a_recording_opens_with_the_sidecar_dropped_with_it_and_a_folder_as_its_files() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
+        let dir = copies(&[
+            ("identify-swd.tickwave", "capture.tickwave"),
+            ("identify-swd.annotations.toml", "notes.toml"),
+            ("identify-swd.swd.jsonl", "identify-swd.swd.jsonl"),
+        ]);
+        let d = dir.path();
+        std::fs::create_dir(d.join("inside")).unwrap();
+        std::fs::copy(
+            d.join("capture.tickwave"),
+            d.join("inside").join("other.tickwave"),
+        )
+        .unwrap();
+        let ctx = desktop_context();
+        for drop in [
+            vec![d.join("capture.tickwave"), d.join("notes.toml")],
+            vec![d.to_path_buf()],
+        ] {
+            let mut app = app(None);
+            dropping(&mut app, &ctx, &drop);
+            assert!(app.set.is_none(), "{drop:?}: one recording, no list");
+            run_until(&mut app, &ctx, SIZE, "the open", |app| {
+                app.opening.is_none()
+            });
+            let sidecar = app
+                .capture
+                .as_ref()
+                .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
+            assert_eq!(sidecar, Some(d.join("notes.toml")), "{drop:?}");
+        }
+    }
+
+    /// A sidecar dropped alone is read over the recording shown, as Open annotations… reads one;
+    /// with nothing shown it says, in the Open page's words, that it has nothing to draw. A capture
+    /// says to convert it first.
+    #[test]
+    fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
+        if !generated("identify-swd.swd.jsonl") {
+            return;
+        }
+        let dir = copies(&[
+            ("identify-swd.tickwave", "identify-swd.tickwave"),
+            ("identify-swd.annotations.toml", "notes.annotations.toml"),
+            ("identify-swd.swd.jsonl", "identify-swd.swd.jsonl"),
+        ]);
+        let d = dir.path();
+        let ctx = desktop_context();
+        let mut nothing = app(None);
+        dropping(&mut nothing, &ctx, &[d.join("notes.annotations.toml")]);
+        assert_eq!(nothing.error.as_deref(), Some(files::SIDECAR_ALONE));
+        assert!(nothing.opening.is_none());
+        let shown = Capture::open(&ctx, d.join("identify-swd.tickwave"), None).unwrap();
+        assert_eq!(shown.sidecar_path(), None);
+        let mut app = app(Some(shown));
+        dropping(&mut app, &ctx, &[d.join("notes.annotations.toml")]);
+        assert!(
+            app.opening.as_ref().is_some_and(|o| o.replace_annotations),
+            "read over it"
+        );
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none()
+        });
+        let sidecar = app
+            .capture
+            .as_ref()
+            .and_then(|c| c.sidecar_path().map(Path::to_path_buf));
+        assert_eq!(sidecar, Some(d.join("notes.annotations.toml")));
+        let vcd = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/import/demo-logic.vcd"
+        ));
+        dropping(&mut app, &ctx, &[vcd]);
+        assert_eq!(app.error.as_deref(), Some(CONVERT_FIRST));
+    }
+
+    /// Choosing from the list with the annotations' changes not saved asks first, in the web's
+    /// words, as another recording dropped does.
+    #[test]
+    fn choosing_from_the_list_with_unsaved_changes_asks_first() {
+        let (_dir, ctx, mut app) = shown(true);
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"));
+        let paths = [
+            fixtures.join("energy.tickwave"),
+            fixtures.join("phased.tickwave"),
+        ];
+        app.set = Some(Set::of(&[(0, None), (1, None)], &paths));
+        press(&mut app, &ctx, "phased.tickwave");
+        assert!(matches!(app.leaving, Some(Leave::Open(Next::Member(1)))));
+        assert!(app.opening.is_none());
+        let said = quiet(&mut app, &ctx);
+        assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
     }
 
     /// A line on the toolbar takes the room left on the controls' row, cut to fit: with a

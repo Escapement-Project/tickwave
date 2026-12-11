@@ -1,0 +1,301 @@
+//! What a set of chosen or dropped files opens as, told apart by their names, as the Open page
+//! takes them (site/files.ts), both held to testdata/view/files.json; and what a recording is
+//! opened from.
+
+use std::cmp::Ordering;
+use std::path::PathBuf;
+
+pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
+                                recording, or convert a capture: a Saleae export's folder, or a \
+                                sigrok .sr or .vcd file.";
+pub const SIDECAR_ALONE: &str =
+    "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
+
+/// What a set takes, its files by their places in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// Unzip `zips` first, then take their files with `rest`.
+    Unzip {
+        zips: Vec<usize>,
+        rest: Vec<usize>,
+    },
+    /// Open one recording, with its sidecar's files where it has a hand-written one: the hand
+    /// first.
+    Open {
+        recording: usize,
+        sidecar: Vec<usize>,
+    },
+    /// Choose one of several recordings, in this order; each opens with its hand and `jsonl`.
+    Pick {
+        members: Vec<(usize, Option<usize>)>,
+        jsonl: Vec<usize>,
+    },
+    Convert,
+    /// Read the hand-written file `hand` over the recording shown, as Open annotations… does: a
+    /// sidecar dropped alone while one is shown. The Open page has no recording shown to read it
+    /// over, and refuses it.
+    Annotate {
+        hand: usize,
+    },
+    Refuse(&'static str),
+}
+
+fn ends(name: &str, ends: &[&str]) -> bool {
+    let name = name.to_ascii_lowercase();
+    ends.iter().any(|end| name.ends_with(end))
+}
+
+fn recording(name: &str) -> bool {
+    ends(name, &[".tickwave"])
+}
+
+fn sidecar(name: &str) -> bool {
+    ends(name, &[".toml", ".jsonl"])
+}
+
+fn toml(name: &str) -> bool {
+    ends(name, &[".toml"])
+}
+
+/// What the files named `names` open as, `shown` whether a recording is shown already.
+pub fn taken(names: &[String], shown: bool) -> Taken {
+    let at = |test: &dyn Fn(&str) -> bool| -> Vec<usize> {
+        (0..names.len()).filter(|&i| test(&names[i])).collect()
+    };
+    let zips = at(&|n| ends(n, &[".zip"]));
+    if !zips.is_empty() {
+        let rest = at(&|n| !ends(n, &[".zip"]));
+        return Taken::Unzip { zips, rest };
+    }
+    let sidecars = at(&sidecar);
+    let alone = !names.is_empty() && sidecars.len() == names.len();
+    if !(names.iter().any(|n| recording(n)) || alone) {
+        if names.iter().any(|n| ends(n, &[".sr", ".vcd", ".bin"])) {
+            return Taken::Convert;
+        }
+        return Taken::Refuse(NOTHING_HERE);
+    }
+    let recordings = at(&|n| !sidecar(n));
+    let tomls: Vec<usize> = (sidecars.iter().copied())
+        .filter(|&i| toml(&names[i]))
+        .collect();
+    if recordings.is_empty() {
+        return match (shown, tomls.as_slice()) {
+            (true, &[hand]) => Taken::Annotate { hand },
+            _ => Taken::Refuse(SIDECAR_ALONE),
+        };
+    }
+    let jsonl: Vec<usize> = (sidecars.iter().copied())
+        .filter(|i| !tomls.contains(i))
+        .collect();
+    // The recording's own sidecar, named after it; or the only one, beside the only recording.
+    let hand_of = |r: usize| {
+        let own = own_sidecar(&names[r]);
+        (tomls.iter().copied())
+            .find(|&t| names[t].to_lowercase() == own)
+            .or((recordings.len() == 1 && tomls.len() == 1).then(|| tomls[0]))
+    };
+    if let &[r] = recordings.as_slice() {
+        let sidecar = match hand_of(r) {
+            Some(hand) => [vec![hand], jsonl].concat(),
+            None => Vec::new(),
+        };
+        return Taken::Open {
+            recording: r,
+            sidecar,
+        };
+    }
+    let mut ordered = recordings.clone();
+    ordered.sort_by(|&a, &b| order(&names[a], &names[b]));
+    Taken::Pick {
+        members: ordered.into_iter().map(|r| (r, hand_of(r))).collect(),
+        jsonl,
+    }
+}
+
+/// `<stem>.annotations.toml` for a recording named `name`, in lower case: the web's
+/// `name.replace(/\.tickwave$/i, ".annotations.toml")`, which leaves a name that doesn't end in
+/// .tickwave as it is.
+fn own_sidecar(name: &str) -> String {
+    let lower = name.to_lowercase();
+    match lower.strip_suffix(".tickwave") {
+        Some(stem) => format!("{stem}.annotations.toml"),
+        None => lower,
+    }
+}
+
+/// A name's runs: digits as their value, anything else as its characters.
+fn runs(name: &str) -> Vec<Result<String, Vec<char>>> {
+    let mut out: Vec<Result<String, Vec<char>>> = Vec::new();
+    for c in name.chars() {
+        match (out.last_mut(), c.is_ascii_digit()) {
+            (Some(Ok(digits)), true) => digits.push(c),
+            (Some(Err(chars)), false) => chars.push(c),
+            (_, true) => out.push(Ok(c.to_string())),
+            (_, false) => out.push(Err(vec![c])),
+        }
+    }
+    out
+}
+
+/// A run of digits by its value, leading zeros aside.
+fn value(digits: &str) -> &str {
+    let trimmed = digits.trim_start_matches('0');
+    if trimmed.is_empty() { "0" } else { trimmed }
+}
+
+/// The first of `orderings` that isn't Equal.
+fn unequal(mut orderings: impl Iterator<Item = Ordering>) -> Ordering {
+    orderings.find(|o| o.is_ne()).unwrap_or(Ordering::Equal)
+}
+
+/// Two names in the order JavaScript's `localeCompare(…, { numeric: true })` gives them, as far as
+/// testdata/view/files.json pins it: numbers by their value, letters alike in either case, and
+/// where only case differs, lower case first. Full locale collation (punctuation, accents) isn't
+/// followed.
+pub fn order(a: &str, b: &str) -> Ordering {
+    let (ra, rb) = (runs(a), runs(b));
+    let primary = |x: &Result<String, Vec<char>>, y: &Result<String, Vec<char>>| match (x, y) {
+        (Ok(p), Ok(q)) => {
+            let (p, q) = (value(p), value(q));
+            p.len().cmp(&q.len()).then_with(|| p.cmp(q))
+        }
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        (Err(p), Err(q)) => {
+            let lower = |cs: &[char]| cs.iter().flat_map(|c| c.to_lowercase()).collect::<String>();
+            lower(p).cmp(&lower(q))
+        }
+    };
+    let first = unequal(ra.iter().zip(&rb).map(|(x, y)| primary(x, y)));
+    let case = |x: &Result<String, Vec<char>>, y: &Result<String, Vec<char>>| match (x, y) {
+        (Err(p), Err(q)) => {
+            let upper = |cs: &[char]| cs.iter().map(|c| c.is_uppercase()).collect::<Vec<_>>();
+            upper(p).cmp(&upper(q))
+        }
+        _ => Ordering::Equal,
+    };
+    first
+        .then_with(|| ra.len().cmp(&rb.len()))
+        .then_with(|| unequal(ra.iter().zip(&rb).map(|(x, y)| case(x, y))))
+}
+
+/// What a recording is opened from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    File(PathBuf),
+}
+
+impl Source {
+    /// Its name as the viewer says it: a file's name.
+    pub fn name(&self) -> String {
+        match self {
+            Source::File(path) => crate::capture::filename(path),
+        }
+    }
+}
+
+/// A recording of a set, to open with its sidecar's hand-written file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub source: Source,
+    pub hand: Option<PathBuf>,
+}
+
+/// The recordings of a set to choose from, in the list's order: what the pick list shows, and
+/// which one it opened last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Set {
+    pub members: Vec<Member>,
+    pub chosen: Option<usize>,
+}
+
+impl Set {
+    /// The set's list from `taken`'s members, `paths` the set's files by place.
+    pub fn of(members: &[(usize, Option<usize>)], paths: &[PathBuf]) -> Self {
+        Self {
+            members: (members.iter())
+                .map(|&(r, hand)| Member {
+                    source: Source::File(paths[r].clone()),
+                    hand: hand.map(|h| paths[h].clone()),
+                })
+                .collect(),
+            chosen: None,
+        }
+    }
+
+    /// The list's lead: the web's `pickTitle`.
+    pub fn title(&self) -> String {
+        format!(
+            "There are {} recordings here. Choose one to open:",
+            self.members.len()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// `t` with each place given as the name there, as files.json names them.
+    fn named(t: &Taken, names: &[String]) -> Value {
+        let n = |i: usize| json!(names[i]);
+        let all = |is: &[usize]| Value::Array(is.iter().map(|&i| n(i)).collect());
+        match t {
+            Taken::Unzip { zips, rest } => {
+                json!({"take": "unzip", "zips": all(zips), "rest": all(rest)})
+            }
+            Taken::Open { recording, sidecar } => {
+                json!({"take": "open", "recording": n(*recording), "sidecar": all(sidecar)})
+            }
+            Taken::Pick { members, jsonl } => json!({
+                "take": "pick",
+                "members": members.iter().map(|&(r, h)| json!({"recording": n(r), "hand": h.map(n)})).collect::<Vec<_>>(),
+                "jsonl": all(jsonl),
+            }),
+            Taken::Convert => json!({"take": "convert"}),
+            Taken::Annotate { hand } => json!({"take": "annotate", "hand": n(*hand)}),
+            Taken::Refuse(say) => json!({"take": "refuse", "say": say}),
+        }
+    }
+
+    /// Every row of testdata/view/files.json, which site/files.ts is held to too, those the web
+    /// alone meets aside.
+    #[test]
+    fn a_set_opens_as_the_open_page_takes_it() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/view/files.json");
+        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let (mut checked, mut failures) = (0, Vec::new());
+        for group in table["tests"].as_array().unwrap() {
+            for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+                if row["only"] == "web" {
+                    continue;
+                }
+                let a = &row["args"];
+                let names: Vec<String> = (a["names"].as_array().unwrap().iter())
+                    .map(|n| n.as_str().unwrap().to_owned())
+                    .collect();
+                let t = taken(&names, a["shown"].as_bool().unwrap_or(false));
+                let got = match row["fn"].as_str().unwrap() {
+                    "taken" => named(&t, &names),
+                    "order" => match &t {
+                        Taken::Pick { members, .. } => {
+                            Value::Array(members.iter().map(|&(r, _)| json!(names[r])).collect())
+                        }
+                        other => panic!("{names:?} make no list: {other:?}"),
+                    },
+                    other => panic!("files.json has no {other}"),
+                };
+                if got != row["expect"] {
+                    failures.push(format!("{} [{i}]: {got}", group["name"]));
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 20, "{checked} rows");
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}
