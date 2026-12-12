@@ -236,12 +236,14 @@ enum Command {
     /// night face, and the page's design tokens where the SVG sits in one; text stays text, in a
     /// subset of the project's fonts carried in the file. A busy channel is read finer than a view
     /// reads it (--oversample). An analog row shows its channel's whole range, or with --values fit
-    /// the values in the window.
+    /// the values in the window. Where neither a window nor channels are asked for, the recording's
+    /// stored view gives them, as a viewer opens at it.
     Render {
         recording: PathBuf,
         /// The window: two times on the recording's axis, each a whole number of its ticks or a
-        /// decimal with a unit, such as 1.5ms.
-        #[arg(long, num_args = 2, value_names = ["FROM", "TO"], conflicts_with = "annotation", required_unless_present = "annotation")]
+        /// decimal with a unit, such as 1.5ms. Without it or --annotation, the span the
+        /// recording's stored view starts at (its sidecar's `[view]`), else the whole recording.
+        #[arg(long, num_args = 2, value_names = ["FROM", "TO"], conflicts_with = "annotation")]
         window: Option<Vec<String>>,
         /// The window an inset shows an annotation over: its span with 6 % of it either side, or
         /// a point with a two-thousandth of the recording, at least 1,000 ticks, either side. An
@@ -250,13 +252,13 @@ enum Command {
         #[arg(long, value_name = "ID")]
         annotation: Option<String>,
         /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
-        /// bundles, as a viewer takes one: its overlays and its stored view's colour apply, and
+        /// bundles, as a viewer takes one: its overlays and its stored view apply, and
         /// --annotation looks in it. Its includes are read from beside it, and it is checked
         /// against the recording first.
         #[arg(long)]
         sidecar: Option<PathBuf>,
         /// A channel to draw, by name. Give it once for each, in the order drawn. Without it, the
-        /// channels the annotation names, or else every channel.
+        /// channels the annotation names, else those the stored view shows, else every channel.
         #[arg(long = "channel", value_name = "NAME")]
         channels: Vec<String>,
         /// The width the image is shown at, in CSS px: names, axis labels and how crowded a

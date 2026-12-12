@@ -1349,3 +1349,30 @@ fn fitted_marks_keep_to_the_channels_digits_one_where_its_steps_leave_one_inside
         [nb("1.004 V"), nb("1.000 V"), nb("2.006 V"), nb("2.000 V")]
     );
 }
+
+#[test]
+fn a_bundled_sidecar_that_doesnt_read_draws_every_channel_in_a_row_of_its_own() {
+    use escapement_tickwave_view::format::bundle::bundle;
+    use escapement_tickwave_view::format::decode::Footer;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+    let plain = std::fs::read(path.join("overlaid.tickwave")).unwrap();
+    let text = std::fs::read_to_string(path.join("overlaid.annotations.toml")).unwrap();
+    let files = BTreeMap::from([("overlaid.annotations.toml".to_owned(), text)]);
+    let bundled = bundle(&plain, &Footer::parse_file(&plain).unwrap(), files, 3).unwrap();
+    let open = |b: &[u8]| Recording::open(Arc::new(b.to_vec()), Cache::new(64 << 20)).unwrap();
+    let every = |rec: &Recording| Ask::new(0..rec.length(), (0..rec.channels().len()).collect());
+    // Read, the bundle overlays the rails in one row.
+    let good = open(&bundled);
+    assert!(svg(&good, &every(&good)).contains(">Rails<"));
+    // Its bundle record broken in the middle: the recording opens, its sidecar doesn't read.
+    let (at, len) = Footer::parse_file(&bundled).unwrap().bundle.unwrap();
+    let mut broken = bundled;
+    for b in &mut broken[at as usize + len as usize / 2..][..8] {
+        *b ^= 0xff;
+    }
+    let bad = open(&broken);
+    assert!(bad.overlays().is_err());
+    // Every channel in a row of its own, drawn without failing, as the plain recording draws them.
+    let plain = open(&plain);
+    assert_eq!(svg(&bad, &every(&bad)), svg(&plain, &every(&plain)));
+}

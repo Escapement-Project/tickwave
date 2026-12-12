@@ -281,7 +281,10 @@ fn what_render_refuses_it_says() {
             "a whole number from 1",
         ),
         (vec!["--window", "0", "1000", "--width", "0"], "--width"),
-        (vec![], "--window"),
+        (
+            vec!["--window", "0", "1000", "--annotation", "span"],
+            "cannot be used with",
+        ),
     ] {
         let mut all = vec!["render", rec];
         all.extend(&args);
@@ -458,4 +461,100 @@ fn values_fit_draws_each_analog_row_over_the_values_in_the_window() {
     // `whole` is the default.
     let whole = render_all(&path, rec.length(), &["--values", "whole"]).unwrap();
     same(whole, &drawn(&rec, &every(&rec)));
+}
+
+/// The rails' sidecar with a stored view of `view`'s fields, written in `dir`.
+fn rails_viewing(dir: &Path, view: &str) -> PathBuf {
+    let fixtures = root().join("web/fixtures");
+    let text = std::fs::read_to_string(fixtures.join("overlaid.annotations.toml")).unwrap();
+    let sidecar = dir.join("overlaid.annotations.toml");
+    std::fs::write(&sidecar, format!("{text}\n[view]\n{view}")).unwrap();
+    sidecar
+}
+
+/// `tickwave render` of `rec` with `args` alone, no window asked; its SVG, or its error.
+fn render_bare(rec: &Path, args: &[&str]) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.svg");
+    let mut all = vec!["render", rec.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    all.extend(args);
+    let (ok, _, err) = tickwave(&all);
+    match ok {
+        true => Ok(std::fs::read_to_string(&out).unwrap()),
+        false => Err(err),
+    }
+}
+
+#[test]
+fn without_a_window_or_channels_the_stored_view_gives_them_else_the_whole_and_every_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = root().join("web/fixtures/overlaid.tickwave");
+    // The stored view: I, then V5, from 5 ms to 20 ms, the fixture's ticks being microseconds.
+    let sidecar = rails_viewing(
+        dir.path(),
+        "channels = [\"I\", \"V5\"]\nstart = \"5 ms\"\nend = \"20 ms\"\n",
+    );
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    let rec = open(&path).with_sidecar(&text, &[]).unwrap();
+    let ch =
+        |names: &[&str]| -> Vec<usize> { names.iter().map(|n| rec.channel(n).unwrap()).collect() };
+    let s = sidecar.to_str().unwrap();
+    // Neither given: the stored span and channels.
+    let want = drawn(&rec, &Ask::new(5_000..20_000, ch(&["I", "V5"])));
+    same(render_bare(&path, &["--sidecar", s]).unwrap(), &want);
+    // Channels given: the stored span still, with those channels.
+    let want = drawn(&rec, &Ask::new(5_000..20_000, ch(&["EN"])));
+    same(
+        render_bare(&path, &["--sidecar", s, "--channel", "EN"]).unwrap(),
+        &want,
+    );
+    // A window given: the stored channels over it.
+    let want = drawn(&rec, &Ask::new(0..1_000, ch(&["I", "V5"])));
+    same(
+        render_bare(&path, &["--sidecar", s, "--window", "0", "1000"]).unwrap(),
+        &want,
+    );
+    // No stored view: the whole recording and every channel.
+    let plain = open(&path);
+    let want = drawn(&plain, &every(&plain));
+    same(render_bare(&path, &[]).unwrap(), &want);
+}
+
+#[test]
+fn a_bundled_sidecar_that_doesnt_read_draws_every_channel_in_a_row_of_its_own() {
+    use escapement_tickwave_format::bundle::bundle;
+    use escapement_tickwave_format::decode::Footer;
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = root().join("web/fixtures");
+    let plain = std::fs::read(fixtures.join("overlaid.tickwave")).unwrap();
+    let text = std::fs::read_to_string(rails_viewing(
+        dir.path(),
+        "channels = [\"I\"]\nstart = \"5 ms\"\nend = \"20 ms\"\n",
+    ))
+    .unwrap();
+    let files = [("overlaid.annotations.toml".to_owned(), text)].into();
+    let bundled = bundle(&plain, &Footer::parse_file(&plain).unwrap(), files, 3).unwrap();
+    // Read, the bundle gives the stored view: I alone, 5 ms to 20 ms.
+    let good = dir.path().join("good.tickwave");
+    std::fs::write(&good, &bundled).unwrap();
+    let rec = open(&good);
+    let want = drawn(
+        &rec,
+        &Ask::new(5_000..20_000, vec![rec.channel("I").unwrap()]),
+    );
+    same(render_bare(&good, &[]).unwrap(), &want);
+    // Its bundle record broken in the middle: the recording still opens, its sidecar doesn't read.
+    let (at, len) = Footer::parse_file(&bundled).unwrap().bundle.unwrap();
+    let mut broken = bundled;
+    for b in &mut broken[at as usize + len as usize / 2..][..8] {
+        *b ^= 0xff;
+    }
+    let bad = dir.path().join("bad.tickwave");
+    std::fs::write(&bad, &broken).unwrap();
+    let rec = open(&bad);
+    assert!(rec.stored_view().is_err() && rec.overlays().is_err());
+    // The whole recording, every channel in a row of its own, and no failure.
+    let got = render_bare(&bad, &[]).unwrap();
+    same(got.clone(), &drawn(&rec, &every(&rec)));
+    assert!(!got.contains("Rails") && !got.contains("I / P"));
 }

@@ -1,7 +1,8 @@
 //! `tickwave render`: a window of a recording drawn as the web view draws it, written as an SVG.
-//! The window is two times, or an annotation's or a decoded item's span with an inset's padding;
-//! the channels the recording's sidecar overlays share a row unless asked otherwise. A sidecar
-//! given draws the recording in place of the bundled one. The drawing is the render crate's.
+//! The window is two times, or an annotation's or a decoded item's span with an inset's padding,
+//! else the stored view's span, else the whole recording; the channels the recording's sidecar
+//! overlays share a row unless asked otherwise. A sidecar given draws the recording in place of
+//! the bundled one. The drawing is the render crate's.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -252,6 +253,8 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         None => rec,
     };
     let tb = rec.timebase();
+    // A sidecar that doesn't read stores no view: the whole recording and every channel.
+    let stored = rec.stored_view().ok().flatten();
     let (window, named) = match (&asked.window, &asked.annotation) {
         (Some((from, to)), None) => {
             let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
@@ -272,13 +275,25 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
             let window = inset_window(s.start, s.end, rec.length(), Pad::default());
             (window, s.channels)
         }
-        _ => bail!("give --window or --annotation, one of the two"),
+        (None, None) => {
+            // The stored view's span, as a viewer opens at it where the host gives no window.
+            let view = stored.as_ref();
+            let start = view.and_then(|v| v.start).unwrap_or(0);
+            let end = view.and_then(|v| v.end).unwrap_or(rec.length());
+            if start >= end {
+                bail!("{}: holds no span to draw; give --window", path.display());
+            }
+            (start..end, Vec::new())
+        }
+        (Some(_), Some(_)) => bail!("give --window or --annotation, one of the two"),
     };
-    // The channels asked for, else the annotation's, else every one.
-    let names: Vec<String> = match (&asked.channels[..], &named[..]) {
-        ([], []) => rec.channels().iter().map(|c| c.name.clone()).collect(),
-        ([], named) => named.to_vec(),
-        (asked, _) => asked.to_vec(),
+    // The channels asked for, else the annotation's, else the stored view's, else every one.
+    let shown = stored.and_then(|v| v.channels);
+    let names: Vec<String> = match (&asked.channels[..], &named[..], shown) {
+        ([], [], None) => rec.channels().iter().map(|c| c.name.clone()).collect(),
+        ([], [], Some(shown)) => shown,
+        ([], named, _) => named.to_vec(),
+        (asked, _, _) => asked.to_vec(),
     };
     let channels = (names.iter())
         .map(|n| {
