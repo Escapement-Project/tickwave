@@ -424,6 +424,8 @@ pub fn palette() -> Palette {
         trace: Some(Color32::from_rgb(200, 30, 30)),
         dark: false,
         roles: BTreeMap::new(),
+        series: BTreeMap::new(),
+        dashes: BTreeMap::new(),
         surface: Color32::from_rgb(250, 250, 250),
         hair: Color32::from_rgb(220, 220, 220),
         ink: Color32::from_rgb(10, 10, 10),
