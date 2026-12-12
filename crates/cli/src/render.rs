@@ -265,7 +265,12 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let (window, inset) = match (&asked.window, &asked.annotation) {
         (Some((from, to)), None) => {
             let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
-            if from >= to {
+            if from == to {
+                bail!(
+                    "--window {from} {to}: the window holds no time, both its ends at tick {from}"
+                );
+            }
+            if from > to {
                 bail!("--window {from} {to}: it ends before it starts, in ticks");
             }
             (from..to, None)

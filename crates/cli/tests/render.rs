@@ -403,6 +403,8 @@ fn what_render_refuses_it_says() {
             "--face is a PNG's",
         ),
         (vec!["--window", "2000", "1000"], "ends before it starts"),
+        (vec!["--window", "5", "5"], "holds no time"),
+        (vec!["--window", "5", "5ns"], "holds no time"),
         (
             vec!["--window", "0", "1000", "--channel", "NOPE"],
             "no channel \"NOPE\"",
