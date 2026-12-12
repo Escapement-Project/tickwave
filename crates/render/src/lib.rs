@@ -82,6 +82,7 @@ pub struct Ask {
     overlays: Option<Vec<Overlay>>,
     values: Values,
     decoders: Option<Registry>,
+    inset: Option<notes::Inset>,
 }
 
 impl Ask {
@@ -98,6 +99,7 @@ impl Ask {
             overlays: None,
             values: Values::Whole,
             decoders: None,
+            inset: None,
         }
     }
 
@@ -155,6 +157,23 @@ impl Ask {
         self.decoders = Some(registry);
         self
     }
+
+    /// Draws the lane an inset over an annotation draws, in place of a view's: one sub-lane of
+    /// the annotations whose spans lie wholly inside the annotation's, `start` to `end`, but those
+    /// named in `own` (the annotation and the one it refers to); no lane where there are none,
+    /// and none for a point.
+    #[must_use]
+    pub fn inset(mut self, start: i64, end: Option<i64>, own: Vec<String>) -> Self {
+        self.inset = Some(notes::Inset { start, end, own });
+        self
+    }
+}
+
+/// The lane of notes a render draws: none, a view's, or an inset's of the annotations it takes.
+enum Lane {
+    None,
+    View,
+    Inset(Vec<escapement_tickwave_view::format::annotations::Annotation>),
 }
 
 /// Where channel `c` is in the ask: a row reports its read under that place.
@@ -458,14 +477,30 @@ pub fn render(
         })
         .collect();
     let heights: Vec<f64> = specs.iter().map(decoded::Spec::height).collect();
-    // The lane of notes where the recording has annotations, or aliases of decoded items, as a
-    // view's lane takes room for them.
+    let shown: Vec<String> = (ask.channels.iter())
+        .filter_map(|&c| infos.get(c).map(|i| i.name.clone()))
+        .collect();
+    // A view's lane of notes where the recording has annotations, or aliases of decoded items, as
+    // a view's lane takes room for them; an inset's where any lies inside its annotation.
     let aliases = decode
         .as_ref()
         .map(decoded::Decode::aliases)
         .unwrap_or_default();
-    let lane = rec.has_markers() || rec.decoded_aliases().is_ok_and(|a| !a.is_empty());
-    let lane_height = if lane { notes::HEIGHT } else { 0.0 };
+    let lane = match &ask.inset {
+        Some(inset) => match notes::inside(rec, &shown, inset) {
+            taken if taken.is_empty() => Lane::None,
+            taken => Lane::Inset(taken),
+        },
+        None if rec.has_markers() || rec.decoded_aliases().is_ok_and(|a| !a.is_empty()) => {
+            Lane::View
+        }
+        None => Lane::None,
+    };
+    let lane_height = match &lane {
+        Lane::None => 0.0,
+        Lane::View => notes::HEIGHT,
+        Lane::Inset(_) => notes::INSET_HEIGHT,
+    };
     let l = layout(width, gutter, lane_height, &sizes, &heights);
     let v = View {
         layout: &l,
@@ -625,11 +660,14 @@ pub fn render(
             decoded::draw(&text, &v, rect, spec, answer, &driver, tb, s, &mut items);
         }
     }
-    if lane {
-        let shown: Vec<String> = (ask.channels.iter())
-            .filter_map(|&c| infos.get(c).map(|i| i.name.clone()))
-            .collect();
-        let laid = notes::lay_out(rec, &shown, &window, &l, &aliases, &text, cancel)?;
+    let laid = match &lane {
+        Lane::None => None,
+        Lane::View => Some(notes::lay_out(
+            rec, &shown, &window, &l, &aliases, &text, cancel,
+        )?),
+        Lane::Inset(taken) => Some(notes::lay_out_inset(taken, &window, &l, &text)),
+    };
+    if let Some(laid) = laid {
         notes::draw(&text, &l, 2.0, &laid, s, &mut items);
     }
     plot::axis(&text, &v, rec.timebase(), s, &mut items);

@@ -74,6 +74,23 @@ fn expected_of(
     drawn(rec, &Ask::new(window, channels).oversample(over))
 }
 
+/// `expected_of`, with the lane an inset over the annotation from `span.0` to `span.1` draws,
+/// leaving out `own`.
+fn inset_of(
+    rec: &Arc<Recording>,
+    window: std::ops::Range<i64>,
+    channels: &[&str],
+    span: (i64, i64),
+    own: &[&str],
+) -> String {
+    let channels = channels.iter().map(|n| rec.channel(n).unwrap()).collect();
+    let own = own.iter().map(|s| (*s).to_owned()).collect();
+    drawn(
+        rec,
+        &Ask::new(window, channels).inset(span.0, Some(span.1), own),
+    )
+}
+
 /// Fails where two SVGs differ, naming the first line that does.
 fn same(got: String, want: &str) {
     if got != want {
@@ -209,8 +226,10 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
     // The sidecar given draws its decode's track too.
     let given = f.with(&f.sidecar);
     // 100,000 to 200,000: 6,000 either side. The annotation names SWDIO, but its channels aren't
-    // the view's, as an inset doesn't take them: every channel.
-    let want = expected_of(&given, 94_000..206_000, &ALL, Oversample::default());
+    // the view's, as an inset doesn't take them: every channel. The inset's lane, of the
+    // annotations inside this one, holds none.
+    let span = (100_000, 200_000);
+    let want = inset_of(&given, 94_000..206_000, &ALL, span, &["span"]);
     same(
         f.render(&["--annotation", "span", "--sidecar", f.sidecar()]),
         &want,
@@ -220,11 +239,12 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
     let viewing = f.dir.path().join("viewing.annotations.toml");
     let view = "[view]\nchannels = [\"EXTRA\", \"SWCLK\"]\n";
     std::fs::write(&viewing, format!("{text}\n{view}")).unwrap();
-    let stored = expected_of(
+    let stored = inset_of(
         &given,
         94_000..206_000,
         &["EXTRA", "SWCLK"],
-        Oversample::default(),
+        span,
+        &["span"],
     );
     let viewing = viewing.to_str().unwrap();
     same(
@@ -232,11 +252,12 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
         &stored,
     );
     // --channel says which channels, whatever the stored view shows.
-    let both = expected_of(
+    let both = inset_of(
         &given,
         94_000..206_000,
         &["SWCLK", "SWDIO"],
-        Oversample::default(),
+        span,
+        &["span"],
     );
     let asked = [
         "--annotation",
@@ -262,16 +283,69 @@ fn a_citation_and_an_alias_of_it_are_shown_over_the_items_span() {
     // 46,000 long: 2,760 either side.
     assert_eq!((end - start) * 6 / 100, 2_760);
     let window = start - 2_760..end + 2_760;
-    // A citation names no channel: every one.
-    let all = expected_of(&given, window.clone(), &ALL, Oversample::default());
+    // A citation names no channel: every one. No annotation lies inside the transfer.
+    let all = inset_of(&given, window.clone(), &ALL, TRANSFER_SPAN, &[TRANSFER]);
     same(
         f.render(&["--annotation", TRANSFER, "--sidecar", f.sidecar()]),
         &all,
     );
     // The alias takes the item's span, and not its channels, the two wires: every channel too.
+    let alias = inset_of(&given, window, &ALL, TRANSFER_SPAN, &["second", TRANSFER]);
     same(
         f.render(&["--annotation", "second", "--sidecar", f.sidecar()]),
-        &all,
+        &alias,
+    );
+}
+
+#[test]
+fn an_annotations_lane_holds_the_spans_inside_it_in_one_row_as_an_insets_does() {
+    let f = fixture();
+    let text = std::fs::read_to_string(&f.sidecar).unwrap();
+    let span =
+        "[[annotation]]\nid = \"span\"\nstart = 100000\nend = 200000\nchannels = [\"SWDIO\"]\n";
+    assert!(text.contains(span));
+    // The span labelled, a span inside it, one across its end, a point inside it clear of the
+    // others, a span inside it on EXTRA, and one inside it over the first.
+    let nested = text.replace(span, &format!("{span}label = \"The span\"\n"))
+        + concat!(
+            "\n[[annotation]]\nid = \"inner\"\nstart = 120000\nend = 150000\nlabel = \"Inner\"\n",
+            "\n[[annotation]]\nid = \"across\"\nstart = 150000\nend = 250000\nlabel = \"Across\"\n",
+            "\n[[annotation]]\nid = \"dot\"\nstart = 196000\nlabel = \"Dot\"\n",
+            "\n[[annotation]]\nid = \"extra\"\nstart = 160000\nend = 190000\nchannels = [\"EXTRA\"]\nlabel = \"On EXTRA\"\n",
+            "\n[[annotation]]\nid = \"over\"\nstart = 125000\nend = 145000\nlabel = \"Over\"\n",
+        );
+    let path = f.dir.path().join("nested.annotations.toml");
+    std::fs::write(&path, nested).unwrap();
+    let sidecar = path.to_str().unwrap();
+    let labels = |svg: &str| {
+        let words = ["The span", "Inner", "Across", "Dot", "On EXTRA", "Over"];
+        words.map(|w| svg.contains(&format!(">{w}</text>")))
+    };
+    // The inset's lane: the spans inside alone, in one row of 18 px with 2 over and under it, so
+    // the one over the first has no label; the rows under it from 26 px, SWCLK's name 18 px down
+    // its lane, at 2 device px a px.
+    let inset = f.render(&["--annotation", "span", "--sidecar", sidecar]);
+    assert_eq!(labels(&inset), [false, true, false, false, true, false]);
+    assert!(
+        inset.contains("y=\"88\" class=\"f-ink-2 t500\" font-size=\"24\">SWCLK<"),
+        "{inset}"
+    );
+    let given = f.with(&path);
+    let want = inset_of(&given, 94_000..206_000, &ALL, (100_000, 200_000), &["span"]);
+    same(inset, &want);
+    // EXTRA not shown: its span is left out.
+    let mut args = vec!["--annotation", "span", "--sidecar", sidecar];
+    args.extend(["--channel", "SWCLK", "--channel", "SWDIO"]);
+    assert_eq!(
+        labels(&f.render(&args)),
+        [false, true, false, false, false, false]
+    );
+    // A view over the same window: its lane takes each of them, the rows from 62 px.
+    let view = f.render(&["--window", "94000", "206000", "--sidecar", sidecar]);
+    assert_eq!(labels(&view), [true, true, true, true, true, true]);
+    assert!(
+        view.contains("y=\"160\" class=\"f-ink-2 t500\" font-size=\"24\">SWCLK<"),
+        "{view}"
     );
 }
 
@@ -287,7 +361,13 @@ fn a_bundled_sidecar_answers_for_its_annotations() {
         bundled.to_str().unwrap(),
     ]);
     assert!(ok, "{err}");
-    let want = expected(&bundled, 94_000..206_000, &ALL, Oversample::default());
+    let want = inset_of(
+        &open(&bundled),
+        94_000..206_000,
+        &ALL,
+        (100_000, 200_000),
+        &["span"],
+    );
     let out = f.dir.path().join("b.svg");
     let (ok, _, err) = tickwave(&[
         "render",

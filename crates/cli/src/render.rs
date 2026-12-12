@@ -96,10 +96,12 @@ fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Res
     ticks(&time, timebase).map_err(|e| anyhow::anyhow!("{t:?}: {e}"))
 }
 
-/// An annotation's span: a point where it has no end.
+/// An annotation's span, a point where it has no end, and its id and the one it refers to, which
+/// an inset's lane leaves out.
 struct Span {
     start: i64,
     end: Option<i64>,
+    own: Vec<String>,
 }
 
 /// `id`'s span: a sidecar annotation's, an alias's item's, or a decoded item's by its citation,
@@ -127,10 +129,13 @@ fn span_of(
         None => crate::resolve_bundled(&footer.header, &files),
     };
     let checked = crate::reported(&name, checked)?;
+    let own =
+        |target: Option<&String>| [Some(id.to_owned()), target.cloned()].into_iter().flatten();
     if let Some(a) = checked.annotations.iter().find(|a| a.id == id) {
         return Ok(Span {
             start: a.start,
             end: a.end,
+            own: own(a.target.as_ref()).collect(),
         });
     }
     // An alias of a decoded item takes its item's span, as the decode resolves every alias; a
@@ -160,15 +165,18 @@ fn span_of(
     )?;
     if alias && let Some(a) = (d.annotations.iter()).find(|a| a["id"] == id && a["start"].is_i64())
     {
+        let cited = checked.pending.iter().find(|(_, p)| p.id == id);
         return Ok(Span {
             start: a["start"].as_i64().unwrap_or_default(),
             end: a["end"].as_i64(),
+            own: own(cited.map(|(_, p)| &p.citation)).collect(),
         });
     }
     if let Some(c) = d.cited.iter().find(|c| c.citation == id) {
         return Ok(Span {
             start: c.start,
             end: Some(c.end),
+            own: own(None).collect(),
         });
     }
     let why = (d.problems.iter())
@@ -249,13 +257,13 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
     let stored = rec.stored_view().ok().flatten();
-    let window = match (&asked.window, &asked.annotation) {
+    let (window, inset) = match (&asked.window, &asked.annotation) {
         (Some((from, to)), None) => {
             let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
             if from >= to {
                 bail!("--window {from} {to}: it ends before it starts, in ticks");
             }
-            from..to
+            (from..to, None)
         }
         (None, Some(id)) => {
             let s = span_of(
@@ -266,7 +274,8 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
                 sidecar.as_ref().map(|(s, files)| (*s, files)),
                 id,
             )?;
-            inset_window(s.start, s.end, rec.length(), Pad::default())
+            let window = inset_window(s.start, s.end, rec.length(), Pad::default());
+            (window, Some(s))
         }
         (None, None) => {
             // The stored view's span, as a viewer opens at it where the host gives no window.
@@ -276,7 +285,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
             if start >= end {
                 bail!("{}: holds no span to draw; give --window", path.display());
             }
-            start..end
+            (start..end, None)
         }
         (Some(_), Some(_)) => bail!("give --window or --annotation, one of the two"),
     };
@@ -303,6 +312,11 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
             Values::Fit => escapement_tickwave_render::Values::Fit,
         })
         .decoders(registry.clone());
+    // An inset's lane: the annotations inside this one.
+    let ask = match inset {
+        Some(s) => ask.inset(s.start, s.end, s.own),
+        None => ask,
+    };
     // Ctrl-C ends the process, before anything is written: the SVG goes out whole once drawn.
     let cancel = AtomicBool::new(false);
     let bars = Bars::default();

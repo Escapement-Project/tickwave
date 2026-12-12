@@ -250,7 +250,9 @@ enum Command {
         /// The window an inset shows an annotation over: its span with 6 % of it either side, or
         /// a point with a two-thousandth of the recording, at least 1,000 ticks, either side. An
         /// annotation's ID, or a decoded item's citation such as swd/transfer/389495033, found
-        /// through the recording's decode record where it is current.
+        /// through the recording's decode record where it is current. Its lane of notes is the
+        /// inset's: one row of the annotations inside this one's span, and none where there are
+        /// none.
         #[arg(long, value_name = "ID")]
         annotation: Option<String>,
         /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
