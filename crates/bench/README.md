@@ -1,9 +1,9 @@
 # escapement-tickwave-bench
 
 These are instruction-count benches for the writer, repair and re-cutting, the view, decoding, the
-native renderer's frames, and reading zips and sigrok files, run under Callgrind by
-[gungraun](https://github.com/gungraun/gungraun). Each bench covers one pattern that has cost a
-round of measurement on full-size captures:
+native renderer's frames, `tickwave render`'s drawing, and reading zips and sigrok files, run under
+Callgrind by [gungraun](https://github.com/gungraun/gungraun). Each bench covers one pattern that
+has cost a round of measurement on full-size captures:
 
 - the per-item path;
 - a block whose edge step shrinks late;
@@ -28,6 +28,10 @@ round of measurement on full-size captures:
 - the probe's reading with the pointer resting or moved;
 - a frame of the graph over a second that holds 1,000 of a recording's 36,000 markers, its lane of
   notes crowded, and over all of them;
+- a window drawn as `tickwave render` draws it: every edge of a short one, a wide one's columns
+  from an overview's buckets or from each of a million edges, analog rows and an overlaid one over
+  a second, and a decode's tracks over one SWD read and over 4,000; and the SVG and PNG writers
+  apart from the reading;
 - a span's periods: a counter's two passes over a clock's edges and over many distinct periods, and
   a span over many blocks, its blocks held for the second pass where they are few enough, and read
   again where they aren't;
@@ -54,8 +58,10 @@ You need Valgrind, and `gungraun-runner` at the version in `Cargo.lock`
 They are built static against musl (`rustup target add x86_64-unknown-linux-musl`, and `musl-gcc`
 for zstd's C code), so no system library runs under Valgrind. A dynamic loader built with AVX-512,
 as some distributions build glibc, stops Valgrind at its first instruction. Don't build them with
-`-C target-cpu=native` either. musl's allocator counts differently from glibc's, so compare counts
-with counts from this target only.
+`-C target-cpu=native` either, or incrementally: `CARGO_INCREMENTAL=0` overrides a cargo config's
+`build.incremental`, whose different split of the code moved the render bench's counts by up to a
+quarter. musl's allocator counts differently from glibc's, so compare counts with counts from this
+target only.
 
 Each run compares with the last. To keep a reference across several changes:
 
