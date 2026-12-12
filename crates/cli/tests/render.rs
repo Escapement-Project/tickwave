@@ -202,11 +202,13 @@ impl Fixture {
 }
 
 #[test]
-fn a_window_is_two_times_in_ticks_or_with_units() {
+fn a_window_is_start_to_end_in_ticks_or_with_units() {
     let f = fixture();
     let want = expected(&f.rec, 100_000..300_000, &ALL, Oversample::default());
-    same(f.render(&["--window", "100000", "300000"]), &want);
-    same(f.render(&["--window", "100us", "0.3 ms"]), &want);
+    same(f.render(&["--window", "100000..300000"]), &want);
+    same(f.render(&["--window", "100us..0.3 ms"]), &want);
+    // As the viewers read a time: a micro sign or a Greek mu.
+    same(f.render(&["--window", "100\u{3bc}s..300000"]), &want);
     // A tick further is another window: the test tells them apart.
     let later = expected(&f.rec, 100_000..300_001, &ALL, Oversample::default());
     assert_ne!(later, want);
@@ -333,7 +335,7 @@ fn an_annotations_lane_holds_the_spans_inside_it_in_one_row_as_an_insets_does() 
         [false, true, false, false, false, false]
     );
     // A view over the same window: its lane takes each of them, the rows from 62 px.
-    let view = f.render(&["--window", "94000", "206000", "--sidecar", sidecar]);
+    let view = f.render(&["--window", "94000..206000", "--sidecar", sidecar]);
     assert_eq!(labels(&view), [true, true, true, true, true, true]);
     assert!(
         view.contains("y=\"160\" class=\"f-ink-2 t500\" font-size=\"24\">SWCLK<"),
@@ -381,18 +383,17 @@ fn what_render_refuses_it_says() {
     let jpg = f.dir.path().join("a.jpg");
     for (args, says) in [
         (
-            vec!["--window", "0", "1000", "-o", jpg.to_str().unwrap()],
+            vec!["--window", "0..1000", "-o", jpg.to_str().unwrap()],
             "name the file .svg or .png",
         ),
         (
-            vec!["--window", "0", "1000", "--face", "night"],
+            vec!["--window", "0..1000", "--face", "night"],
             "--face is a PNG's",
         ),
         (
             vec![
                 "--window",
-                "0",
-                "1000",
+                "0..1000",
                 "--face",
                 "day",
                 "-o",
@@ -402,11 +403,13 @@ fn what_render_refuses_it_says() {
             ],
             "--face is a PNG's",
         ),
-        (vec!["--window", "2000", "1000"], "ends before it starts"),
-        (vec!["--window", "5", "5"], "holds no time"),
-        (vec!["--window", "5", "5ns"], "holds no time"),
+        (vec!["--window", "2000..1000"], "ends before it starts"),
+        (vec!["--window", "5..5"], "holds no time"),
+        (vec!["--window", "5..5ns"], "holds no time"),
+        (vec!["--window", "0", "1000"], "unexpected argument '1000'"),
+        (vec!["--window", "0ms"], "expected START..END"),
         (
-            vec!["--window", "0", "1000", "--channel", "NOPE"],
+            vec!["--window", "0..1000", "--channel", "NOPE"],
             "no channel \"NOPE\"",
         ),
         (
@@ -415,12 +418,12 @@ fn what_render_refuses_it_says() {
         ),
         (vec!["--annotation", "span"], "bundles no sidecar"),
         (
-            vec!["--window", "0", "1000", "--oversample", "0"],
+            vec!["--window", "0..1000", "--oversample", "0"],
             "a whole number from 1",
         ),
-        (vec!["--window", "0", "1000", "--width", "0"], "--width"),
+        (vec!["--window", "0..1000", "--width", "0"], "--width"),
         (
-            vec!["--window", "0", "1000", "--annotation", "span"],
+            vec!["--window", "0..1000", "--annotation", "span"],
             "cannot be used with",
         ),
     ] {
@@ -436,7 +439,7 @@ fn what_render_refuses_it_says() {
 #[test]
 fn a_time_render_cant_read_is_named_once_beside_its_flag() {
     let f = fixture();
-    let (ok, _, err) = tickwave(&["render", f.rec.to_str().unwrap(), "--window", "1.5e3", "2"]);
+    let (ok, _, err) = tickwave(&["render", f.rec.to_str().unwrap(), "--window", "1.5e3..2"]);
     assert!(!ok);
     assert!(err.contains("--window"), "{err}");
     assert_eq!(err.matches("1.5e3").count(), 1, "{err}");
@@ -454,7 +457,7 @@ fn a_png_is_the_render_crates_by_the_outputs_extension_or_as_asked_on_either_fac
         scene.png(Colours::Night).unwrap(),
     );
     assert!(day.starts_with(b"\x89PNG\r\n\x1a\n") && day != night);
-    let window = ["--window", "100000", "300000"];
+    let window = ["--window", "100000..300000"];
     let png = f.dir.path().join("a.png");
     let written = |extra: &[&str]| {
         let mut all = vec![
@@ -488,7 +491,12 @@ fn a_busy_channel_is_read_from_its_edges_up_to_its_budget_and_from_an_overview_p
     let f = fixture();
     let window = 0..open(&f.rec).length();
     let whole = [
-        "--window", "0", "1040010", "--width", "160", "--scale", "0.25",
+        "--window",
+        "0..1040010",
+        "--width",
+        "160",
+        "--scale",
+        "0.25",
     ];
     // 160 px wide, the plot 48 to 150, at a quarter of a device px each: 26 columns, so at
     // k = 1 a budget of 1,664 edges, under SWCLK's 2,078; at 64, 106,496, over them.
@@ -535,12 +543,7 @@ fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
     let path = |p: &Path| p.to_str().unwrap().to_owned();
     for (args, want) in [(&[][..], &overlaid), (&["--no-overlays"][..], &apart)] {
         let mut all = vec!["render".to_owned(), path(&bundle), "--window".into()];
-        all.extend([
-            "0".into(),
-            rec.length().to_string(),
-            "-o".into(),
-            path(&out),
-        ]);
+        all.extend([format!("0..{}", rec.length()), "-o".into(), path(&out)]);
         all.extend(args.iter().map(|a| a.to_string()));
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
         let (ok, _, err) = tickwave(&all);
@@ -566,8 +569,8 @@ fn rails(dir: &Path) -> (PathBuf, PathBuf) {
 fn render_all(rec: &Path, length: i64, args: &[&str]) -> Result<String, String> {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.svg");
-    let length = length.to_string();
-    let mut all = vec!["render", rec.to_str().unwrap(), "--window", "0", &length];
+    let window = format!("0..{length}");
+    let mut all = vec!["render", rec.to_str().unwrap(), "--window", &window];
     all.extend(["-o", out.to_str().unwrap()]);
     all.extend(args);
     let (ok, _, err) = tickwave(&all);
@@ -623,7 +626,7 @@ fn values_fit_draws_each_analog_row_over_the_values_in_the_window() {
     let ask = Ask::new(0..960_000, (0..rec.channels().len()).collect());
     let fit = drawn(&rec, &ask.clone().values(Values::Fit));
     assert_ne!(fit, drawn(&rec, &ask));
-    let mut all = vec!["render", path.to_str().unwrap(), "--window", "0", "960000"];
+    let mut all = vec!["render", path.to_str().unwrap(), "--window", "0..960000"];
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.svg");
     all.extend(["--values", "fit", "-o", out.to_str().unwrap()]);
@@ -683,7 +686,7 @@ fn without_a_window_or_channels_the_stored_view_gives_them_else_the_whole_and_ev
     // A window given: the stored channels over it.
     let want = drawn(&rec, &Ask::new(0..1_000, ch(&["I", "V5"])));
     same(
-        render_bare(&path, &["--sidecar", s, "--window", "0", "1000"]).unwrap(),
+        render_bare(&path, &["--sidecar", s, "--window", "0..1000"]).unwrap(),
         &want,
     );
     // No stored view: the whole recording and every channel.

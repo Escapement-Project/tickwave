@@ -13,9 +13,9 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_format::times::{Time, ticks};
 use escapement_tickwave_render::{Ask, Colours, render};
 use escapement_tickwave_view::notes::{Pad, inset_window};
+use escapement_tickwave_view::time;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 use indicatif::ProgressStyle;
 use tracing::span::EnteredSpan;
@@ -95,14 +95,12 @@ fn format_of(asked: Option<Format>, output: Option<&Path>) -> Result<Format> {
     }
 }
 
-/// A time on the recording's axis: a whole number of its ticks, or a decimal with a unit.
+/// A time on the recording's axis as the viewers read one (`time::parse_time`): a whole number of
+/// its ticks, or a decimal with a unit.
 fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Result<i64> {
-    let time = match t.trim().parse::<i64>() {
-        Ok(n) => Time::Ticks(n),
-        Err(_) => Time::Text(t.to_owned()),
-    };
-    // The error names the time.
-    ticks(&time, timebase).map_err(|e| anyhow::anyhow!("--window: {e}"))
+    let at = time::parse_time(t)
+        .with_context(|| format!("--window: {t:?}: neither ticks nor a time with a unit"))?;
+    time::to_ticks(&at, timebase).with_context(|| format!("--window: {t:?}: out of range"))
 }
 
 /// An annotation's span, a point where it has no end, and its id and the one it refers to, which
@@ -268,11 +266,11 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
             let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
             if from == to {
                 bail!(
-                    "--window {from} {to}: the window holds no time, both its ends at tick {from}"
+                    "--window {from}..{to}: the window holds no time, both its ends at tick {from}"
                 );
             }
             if from > to {
-                bail!("--window {from} {to}: it ends before it starts, in ticks");
+                bail!("--window {from}..{to}: it ends before it starts, in ticks");
             }
             (from..to, None)
         }

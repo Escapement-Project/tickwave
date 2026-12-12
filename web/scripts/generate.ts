@@ -157,7 +157,7 @@ else {
     const swd = ["../testdata/decoders/swd-wait-runs.tickwave", "--sidecar", "../crates/render/tests/sidecars/swd-wait-runs.annotations.toml"];
     const renders: [string, string[]][] = [
       ["render-energy", ["fixtures/energy.tickwave", "--width", "480"]],
-      ["render-swd", [...swd, "--window", "23000", "70000", "--width", "640"]],
+      ["render-swd", [...swd, "--window", "23000..70000", "--width", "640"]],
     ];
     for (const [name, args] of renders) {
       run(cli, ["render", ...args, "-o", `fixtures/${name}.svg`]);

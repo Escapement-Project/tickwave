@@ -246,8 +246,8 @@ enum Command {
         /// The window: two times on the recording's axis, each a whole number of its ticks or a
         /// decimal with a unit, such as 1.5ms. Without it or --annotation, the span the
         /// recording's stored view starts at (its sidecar's `[view]`), else the whole recording.
-        #[arg(long, num_args = 2, value_names = ["FROM", "TO"], conflicts_with = "annotation")]
-        window: Option<Vec<String>>,
+        #[arg(long, value_name = "START..END", value_parser = parse_window, conflicts_with = "annotation")]
+        window: Option<(String, String)>,
         /// The window an inset shows an annotation over: its span with 6 % of it either side, or
         /// a point with a two-thousandth of the recording, at least 1,000 ticks, either side. An
         /// annotation's ID, or a decoded item's citation such as swd/transfer/389495033, found
@@ -868,7 +868,6 @@ fn execute(command: Command, max: usize) -> Result<()> {
             output,
         } => {
             let registry = escapement_tickwave_decoders::recipe::registry();
-            let window = window.map(|w| (w[0].clone(), w[1].clone()));
             render::run(
                 &registry,
                 render::Asked {
