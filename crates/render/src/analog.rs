@@ -272,10 +272,7 @@ pub(crate) fn trace(
 ) {
     let l = v.layout;
     let w = v.window;
-    let (x0, x1) = (
-        l.left.max(v.x(place.start() as f64)),
-        l.right.min(v.x(place.end() as f64)),
-    );
+    let (x0, x1) = v.clipped(&(place.start()..place.end()));
     if x1 <= x0 {
         return;
     }
@@ -292,11 +289,7 @@ pub(crate) fn trace(
         _ => (w.start, w.end),
     };
     let pieces: Vec<(Range<i64>, f64, f64)> = (known_spans(place, from, to).into_iter())
-        .filter_map(|span| {
-            let a = (x0.max(v.x(span.start as f64)) * s).round();
-            let b = (x1.min(v.x(span.end as f64)) * s).round();
-            (b > a).then_some((span, a, b))
-        })
+        .filter_map(|span| v.across((x0, x1), &span, s).map(|(a, b)| (span, a, b)))
         .collect();
     if pieces.is_empty() {
         return;

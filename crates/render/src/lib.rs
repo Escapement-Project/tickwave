@@ -259,15 +259,33 @@ impl Analog<'_> {
     }
 }
 
+/// Channel `c`'s facts.
+fn info(infos: &[ChannelInfo], c: usize) -> Result<&ChannelInfo, Error> {
+    (infos.get(c)).ok_or(Error::View(escapement_tickwave_view::Error::NoChannel(c)))
+}
+
+/// Whether channel `c` takes an analog row.
+fn is_analog(infos: &[ChannelInfo], c: usize) -> bool {
+    matches!(
+        infos.get(c).map(|i| &i.kind),
+        Some(ChannelKind::Analog | ChannelKind::Derived { .. })
+    )
+}
+
+/// The step between channel `c`'s values; None where it declares none.
+fn resolution(infos: &[ChannelInfo], c: usize) -> Option<f64> {
+    (infos.get(c)).and_then(|i| i.resolution.map(Resolution::step))
+}
+
 /// Overlaid row `o`'s ranges fitted to what its traces' `reads` show over `window`, as plot.ts's
 /// `fitRanges` gives them: under a shared scale, every trace's over all of them within the row's
 /// limits; each its own, its own within its, its marks at its edges. A trace that shows nothing
-/// keeps its whole range. `resolution` gives a channel's.
+/// keeps its whole range.
 fn fitted(
     o: &Overlaid,
     reads: &[Option<Analog<'_>>],
     window: &Range<i64>,
-    resolution: &dyn Fn(usize) -> Option<f64>,
+    infos: &[ChannelInfo],
 ) -> Vec<Option<analog::Values>> {
     let shown: Vec<Option<ValueRange>> = (reads.iter())
         .map(|a| a.as_ref().and_then(|a| analog::shown(&a.read(), window)))
@@ -275,7 +293,9 @@ fn fitted(
     let wholes: Vec<Option<ValueRange>> = (o.traces.iter())
         .map(|t| t.range.map(|r| ValueRange { lo: r.lo, hi: r.hi }))
         .collect();
-    let resolutions: Vec<Option<f64>> = o.traces.iter().map(|t| resolution(t.channel)).collect();
+    let resolutions: Vec<Option<f64>> = (o.traces.iter())
+        .map(|t| resolution(infos, t.channel))
+        .collect();
     let scale = match o.shared {
         true => OverlayScale::Shared,
         false => OverlayScale::Own,
@@ -294,41 +314,15 @@ fn fitted(
         .collect()
 }
 
-/// `ask`'s window of `rec`, laid out. `progress` is told, for each channel by its place in the
-/// ask, the edges read so far and how many its window holds, as `Recording::render_columns`
-/// tells it. Cancel stops the read with `Error::View(Cancelled)`.
-///
-/// The channels take rows in the ask's order, but the overlays drawn (`Ask::overlays`) each take
-/// one, at the place of the earliest of its channels the ask shows, as `overlay::rows` lays them
-/// out. With `Ask::decoders`, the recording's decode runs to its end first, over the recording as
-/// given, its sidecar with it, and its tracks follow the rows.
-pub fn render(
-    rec: &Arc<Recording>,
+/// The rows `ask` lays out over `rec`, in order: each channel's, over its whole range where it is
+/// analog, and each overlay's drawn; and the overlaid traces' colours, in the order their paints
+/// name them. Each analog channel's least and greatest values over the recording are read once.
+fn plan(
+    rec: &Recording,
     ask: &Ask,
+    infos: &[ChannelInfo],
     cancel: &AtomicBool,
-    progress: &dyn Fn(usize, u64, u64),
-) -> Result<Scene, Error> {
-    let s = ask.scale.max(0.25);
-    let width = ask.width;
-    let window = ask.window.start..ask.window.end.max(ask.window.start + 1);
-    let text = Text::default();
-    let infos = rec.channels();
-    let info = |c: usize| {
-        infos
-            .get(c)
-            .ok_or(Error::View(escapement_tickwave_view::Error::NoChannel(c)))
-    };
-    let analog = |c: usize| {
-        matches!(
-            infos.get(c).map(|i| &i.kind),
-            Some(ChannelKind::Analog | ChannelKind::Derived { .. })
-        )
-    };
-    let resolution = |c: usize| {
-        infos
-            .get(c)
-            .and_then(|i| i.resolution.map(Resolution::step))
-    };
+) -> Result<(Vec<Planned>, Vec<scene::OverlaidColour>), Error> {
     // A sidecar that doesn't read overlays nothing, as it stores no view below.
     let declared;
     let overlays: &[Overlay] = match &ask.overlays {
@@ -361,7 +355,7 @@ pub fn render(
                 .map(|&p| overlays[*overlay].traces()[p].channel())
                 .collect(),
         };
-        for c in channels.into_iter().filter(|&c| analog(c)) {
+        for c in channels.into_iter().filter(|&c| is_analog(infos, c)) {
             if let std::collections::btree_map::Entry::Vacant(e) = extremes.entry(c) {
                 e.insert(analog::extremes(rec, c, cancel)?);
             }
@@ -370,16 +364,17 @@ pub fn render(
     // A channel no row reads as analog holds nothing: an overlay of another recording's channels
     // may name one, and its trace's read says so.
     let held = |c: usize| (extremes.get(&c).copied()).unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
-    let whole = |c: usize| {
-        let (lo, hi) = held(c);
-        analog::whole(lo, hi, resolution(c))
-    };
     let mut colours = Vec::new();
     let mut planned = Vec::with_capacity(rows.len());
     for row in &rows {
         let (overlay, places) = match row {
             RowOf::Channel(c) => {
-                let range = analog(*c).then(|| whole(*c)).flatten();
+                let range = (is_analog(infos, *c))
+                    .then(|| {
+                        let (lo, hi) = held(*c);
+                        analog::whole(lo, hi, resolution(infos, *c))
+                    })
+                    .flatten();
                 planned.push(Planned::Channel { channel: *c, range });
                 continue;
             }
@@ -393,7 +388,9 @@ pub fn render(
                 Some(ValueRange { lo, hi })
             })
             .collect();
-        let own: Vec<Option<f64>> = places.iter().map(|&p| resolution(channel(p))).collect();
+        let own: Vec<Option<f64>> = (places.iter())
+            .map(|&p| resolution(infos, channel(p)))
+            .collect();
         let ranges = (overlay::wholes(overlay.scale(), &fits, &own).into_iter())
             .map(|w| w.map(analog::Values::of));
         let mut traces = Vec::with_capacity(places.len());
@@ -421,7 +418,7 @@ pub fn render(
         let label = match overlay.label() {
             Some(l) => l.to_owned(),
             None => (traces.iter())
-                .map(|t| info(t.channel).map(|c| c.name.as_str()))
+                .map(|t| info(infos, t.channel).map(|c| c.name.as_str()))
                 .collect::<Result<Vec<_>, _>>()?
                 .join(" / "),
         };
@@ -431,23 +428,28 @@ pub fn render(
             traces,
         }));
     }
-    let mut decode = match &ask.decoders {
-        Some(registry) => decoded::bind(rec, registry, cancel)?,
-        None => None,
-    };
-    let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
-    let fit = ask.values == Values::Fit;
-    // The room a trace's marks take in the names column: its range's labels, or fitted, the widest
-    // its unit can take, as the range follows the window.
+    Ok((planned, colours))
+}
+
+/// The names column's width: the widest of each row's name and marks, an overlaid row's label,
+/// key and marks, and each track's names. A trace's marks take its range's labels, or with `fit`,
+/// the widest its unit can take, as the range follows the window.
+fn gutter(
+    text: &Text,
+    planned: &[Planned],
+    specs: &[decoded::Spec],
+    infos: &[ChannelInfo],
+    fit: bool,
+) -> Result<f64, Error> {
     let marks_width = |r: &analog::Values, unit: &str| match fit {
-        true => analog::widest(&text, unit),
-        false => analog::labels_width(&text, r, unit),
+        true => analog::widest(text, unit),
+        false => analog::labels_width(text, r, unit),
     };
     let mut gutter: f64 = 0.0;
-    for row in &planned {
+    for row in planned {
         let width = match row {
             Planned::Channel { channel, range } => {
-                let ch = info(*channel)?;
+                let ch = info(infos, *channel)?;
                 let name = text.width(Face::Text500, plot::LABEL_PX as f32, &ch.name);
                 let marks = range.map_or(0.0, |r| marks_width(&r, &ch.unit));
                 f64::from(name).max(marks)
@@ -455,19 +457,226 @@ pub fn render(
             Planned::Overlay(o) => {
                 let wholes: Vec<_> = o.traces.iter().map(|t| t.range).collect();
                 let keys = keys(o, &wholes, infos);
-                overlaid::gutter(&text, &o.label, &keys, o.shared, &marks_width)
+                overlaid::gutter(text, &o.label, &keys, o.shared, &marks_width)
             }
         };
         gutter = gutter.max(width);
     }
     for spec in specs {
-        gutter = gutter.max(spec.gutter(&text));
+        gutter = gutter.max(spec.gutter(text));
     }
+    Ok(gutter)
+}
+
+/// The lane of notes over the rows: an inset's where any annotation lies inside its own; a view's
+/// where the recording has annotations, or aliases of decoded items, as a view's lane takes room
+/// for them; else none. `shown` names the channels shown.
+fn lane_of(rec: &Recording, ask: &Ask, shown: &[String]) -> Lane {
+    match &ask.inset {
+        Some(inset) => match notes::inside(rec, shown, inset) {
+            taken if taken.is_empty() => Lane::None,
+            taken => Lane::Inset(taken),
+        },
+        None if rec.has_markers() || rec.decoded_aliases().is_ok_and(|a| !a.is_empty()) => {
+            Lane::View
+        }
+        None => Lane::None,
+    }
+}
+
+/// What a render reads its rows through: the recording, the ask, the window and its columns
+/// across the plot, and the cancel flag and the progress each read reports to.
+struct Reader<'a> {
+    rec: &'a Recording,
+    ask: &'a Ask,
+    window: &'a Range<i64>,
+    columns: u32,
+    cancel: &'a AtomicBool,
+    progress: &'a dyn Fn(usize, u64, u64),
+}
+
+impl<'a> Reader<'a> {
+    /// Channel `c`'s columns over the window, its progress told under its place in the ask.
+    fn read(&self, c: usize) -> Result<Drawn, Error> {
+        let at = place_in(self.ask, c);
+        let progress = |done, total| (self.progress)(at, done, total);
+        let over = self.ask.oversample;
+        let window = self.window.clone();
+        Ok((self.rec).render_columns(c, window, self.columns, over, self.cancel, &progress)?)
+    }
+
+    /// Analog channel `c`'s read of the window, and where it holds data.
+    fn analog(&self, c: usize, infos: &[ChannelInfo]) -> Result<Analog<'a>, Error> {
+        let Drawn::Analog {
+            columns,
+            samples,
+            lost,
+            ..
+        } = self.read(c)?
+        else {
+            return Err(Error::Channel(
+                info(infos, c)?.name.clone(),
+                "not read as analog",
+            ));
+        };
+        let place = self.rec.known(c)?;
+        Ok(Analog {
+            columns,
+            samples,
+            lost,
+            place,
+        })
+    }
+}
+
+/// What every row draws with: the text, the plot's view of the window, the channels' facts, a
+/// column's ticks, the scale, and whether the values are fitted to the window.
+struct Rows<'a> {
+    text: &'a Text,
+    v: &'a View<'a>,
+    infos: &'a [ChannelInfo],
+    per: f64,
+    s: f64,
+    fit: bool,
+}
+
+impl Rows<'_> {
+    /// Overlaid row `o` at `rect`: its names column, then its traces, the later over the earlier,
+    /// and where any lost data, washed once.
+    fn overlay(
+        &self,
+        reader: &Reader,
+        o: &Overlaid,
+        rect: (f64, f64),
+        items: &mut Vec<Item>,
+    ) -> Result<(), Error> {
+        let (v, s) = (self.v, self.s);
+        let reads = (o.traces.iter())
+            .map(|t| {
+                t.range
+                    .map(|_| reader.analog(t.channel, self.infos))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let ranges = match self.fit {
+            true => fitted(o, &reads, v.window, self.infos),
+            false => o.traces.iter().map(|t| t.range).collect(),
+        };
+        let keys = keys(o, &ranges, self.infos);
+        overlaid::names(
+            self.text, v.layout, rect, &o.label, &keys, o.shared, s, items,
+        );
+        let mut lost = Vec::new();
+        for ((t, r), a) in o.traces.iter().zip(&ranges).zip(&reads) {
+            if let (Some(r), Some(a)) = (r, a) {
+                analog::trace(v, rect, r, &a.read(), &a.place, self.per, &t.look, s, items);
+                lost.extend(a.lost.iter().cloned());
+            }
+        }
+        analog::washes(v, rect, &lost, s, items);
+        Ok(())
+    }
+
+    /// Channel `c`'s row at `rect`, over `range` where it is analog: its name, then a lane, an
+    /// analog trace with its marks, or what a channel this version can't read says.
+    fn channel(
+        &self,
+        reader: &Reader,
+        c: usize,
+        range: Option<&analog::Values>,
+        rect: (f64, f64),
+        items: &mut Vec<Item>,
+    ) -> Result<(), Error> {
+        let (text, v, s) = (self.text, self.v, self.s);
+        let l = v.layout;
+        let ch = info(self.infos, c)?;
+        plot::name(text, l, rect, &ch.name, s, items);
+        match ch.kind {
+            ChannelKind::Unavailable => plot::unavailable(text, l, rect.0, s, items),
+            ChannelKind::Digital => {
+                let Drawn::Digital {
+                    columns: cols,
+                    gaps,
+                    ..
+                } = reader.read(c)?
+                else {
+                    return Err(Error::Channel(ch.name.clone(), "not read as digital"));
+                };
+                let place = reader.rec.known(c)?;
+                let known = known_spans(&place, v.window.start, v.window.end);
+                let extent = place.start()..place.end();
+                let tb = reader.rec.timebase();
+                plot::lane(
+                    v, rect.0, &cols, self.per, tb, &known, extent, &gaps, s, items,
+                );
+            }
+            ChannelKind::Analog | ChannelKind::Derived { .. } => {
+                let Some(whole) = range else {
+                    return Ok(());
+                };
+                let a = reader.analog(c, self.infos)?;
+                let r = match self.fit {
+                    true => {
+                        let shown = analog::shown(&a.read(), v.window);
+                        let by = resolution(self.infos, c);
+                        let limits = scale_limits(
+                            ValueRange {
+                                lo: whole.lo,
+                                hi: whole.hi,
+                            },
+                            by,
+                        );
+                        analog::fitted(whole, shown, &limits, by, false)
+                    }
+                    false => *whole,
+                };
+                analog::marks(text, l, rect, &r, &ch.unit, s, items);
+                let look = analog::Look {
+                    paint: Paint::Trace,
+                    dash: None,
+                };
+                analog::trace(v, rect, &r, &a.read(), &a.place, self.per, &look, s, items);
+                analog::washes(v, rect, &a.lost, s, items);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `ask`'s window of `rec`, laid out. `progress` is told, for each channel by its place in the
+/// ask, the edges read so far and how many its window holds, as `Recording::render_columns`
+/// tells it. Cancel stops the read with `Error::View(Cancelled)`.
+///
+/// The channels take rows in the ask's order, but the overlays drawn (`Ask::overlays`) each take
+/// one, at the place of the earliest of its channels the ask shows, as `overlay::rows` lays them
+/// out. With `Ask::decoders`, the recording's decode runs to its end first, over the recording as
+/// given, its sidecar with it, and its tracks follow the rows.
+pub fn render(
+    rec: &Arc<Recording>,
+    ask: &Ask,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(usize, u64, u64),
+) -> Result<Scene, Error> {
+    let s = ask.scale.max(0.25);
+    let width = ask.width;
+    let window = ask.window.start..ask.window.end.max(ask.window.start + 1);
+    let text = Text::default();
+    let infos = rec.channels();
+    let (planned, colours) = plan(rec, ask, infos, cancel)?;
+    let mut decode = match &ask.decoders {
+        Some(registry) => decoded::bind(rec, registry, cancel)?,
+        None => None,
+    };
+    let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
+    let fit = ask.values == Values::Fit;
+    let gutter = gutter(&text, &planned, specs, infos, fit)?;
     let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
         .map(|(k, row)| {
             let above = if k > 0 { analog::ABOVE } else { 0.0 };
             match row {
-                Planned::Channel { channel, .. } if analog(*channel) => (above, analog::ROW),
+                Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
+                    (above, analog::ROW)
+                }
                 Planned::Channel { .. } => (0.0, plot::ROW),
                 Planned::Overlay(o) => {
                     let least = overlaid::least(o.traces.len(), o.shared);
@@ -480,22 +689,11 @@ pub fn render(
     let shown: Vec<String> = (ask.channels.iter())
         .filter_map(|&c| infos.get(c).map(|i| i.name.clone()))
         .collect();
-    // A view's lane of notes where the recording has annotations, or aliases of decoded items, as
-    // a view's lane takes room for them; an inset's where any lies inside its annotation.
     let aliases = decode
         .as_ref()
         .map(decoded::Decode::aliases)
         .unwrap_or_default();
-    let lane = match &ask.inset {
-        Some(inset) => match notes::inside(rec, &shown, inset) {
-            taken if taken.is_empty() => Lane::None,
-            taken => Lane::Inset(taken),
-        },
-        None if rec.has_markers() || rec.decoded_aliases().is_ok_and(|a| !a.is_empty()) => {
-            Lane::View
-        }
-        None => Lane::None,
-    };
+    let lane = lane_of(rec, ask, &shown);
     let lane_height = match &lane {
         Lane::None => 0.0,
         Lane::View => notes::HEIGHT,
@@ -507,7 +705,6 @@ pub fn render(
         window: &window,
     };
     let columns = ((l.right - l.left) * s).round().max(1.0);
-    let per = (window.end - window.start) as f64 / columns;
     let mut items = vec![Item::Rect {
         x: 0.0,
         y: 0.0,
@@ -516,130 +713,27 @@ pub fn render(
         paint: Paint::Role("surface"),
         alpha: 1.0,
     }];
-    // An analog channel's read of the window.
-    let read = |c: usize| -> Result<Analog<'_>, Error> {
-        let at = place_in(ask, c);
-        let drawn = rec.render_columns(
-            c,
-            window.clone(),
-            columns as u32,
-            ask.oversample,
-            cancel,
-            &|done, total| progress(at, done, total),
-        )?;
-        let Drawn::Analog {
-            columns,
-            samples,
-            lost,
-            ..
-        } = drawn
-        else {
-            return Err(Error::Channel(info(c)?.name.clone(), "not read as analog"));
-        };
-        let place = rec.known(c)?;
-        Ok(Analog {
-            columns,
-            samples,
-            lost,
-            place,
-        })
+    let reader = Reader {
+        rec,
+        ask,
+        window: &window,
+        columns: columns as u32,
+        cancel,
+        progress,
     };
-    let limits =
-        |r: &analog::Values, by: Option<f64>| scale_limits(ValueRange { lo: r.lo, hi: r.hi }, by);
-    for (k, row) in planned.iter().enumerate() {
-        let rect = l.rows[k];
-        let (c, range) = match row {
-            Planned::Channel { channel, range } => (*channel, range),
-            Planned::Overlay(o) => {
-                let reads = (o.traces.iter())
-                    .map(|t| t.range.map(|_| read(t.channel)).transpose())
-                    .collect::<Result<Vec<_>, _>>()?;
-                let ranges = match fit {
-                    true => fitted(o, &reads, &window, &resolution),
-                    false => o.traces.iter().map(|t| t.range).collect(),
-                };
-                let keys = keys(o, &ranges, infos);
-                overlaid::names(&text, &l, rect, &o.label, &keys, o.shared, s, &mut items);
-                // The later over the earlier, and where any lost data, washed once.
-                let mut lost = Vec::new();
-                for ((t, r), a) in o.traces.iter().zip(&ranges).zip(&reads) {
-                    if let (Some(r), Some(a)) = (r, a) {
-                        analog::trace(
-                            &v,
-                            rect,
-                            r,
-                            &a.read(),
-                            &a.place,
-                            per,
-                            &t.look,
-                            s,
-                            &mut items,
-                        );
-                        lost.extend(a.lost.iter().cloned());
-                    }
-                }
-                analog::washes(&v, rect, &lost, s, &mut items);
-                continue;
-            }
-        };
-        let ch = info(c)?;
-        plot::name(&text, &l, rect, &ch.name, s, &mut items);
-        match ch.kind {
-            ChannelKind::Unavailable => plot::unavailable(&text, &l, rect.0, s, &mut items),
-            ChannelKind::Digital => {
-                let at = place_in(ask, c);
-                let drawn = rec.render_columns(
-                    c,
-                    window.clone(),
-                    columns as u32,
-                    ask.oversample,
-                    cancel,
-                    &|done, total| progress(at, done, total),
-                )?;
-                let Drawn::Digital {
-                    columns: cols,
-                    gaps,
-                    ..
-                } = drawn
-                else {
-                    return Err(Error::Channel(ch.name.clone(), "not read as digital"));
-                };
-                let place = rec.known(c)?;
-                let known = known_spans(&place, window.start, window.end);
-                let extent = place.start()..place.end();
-                plot::lane(
-                    &v,
-                    rect.0,
-                    &cols,
-                    per,
-                    rec.timebase(),
-                    &known,
-                    extent,
-                    &gaps,
-                    s,
-                    &mut items,
-                );
-            }
-            ChannelKind::Analog | ChannelKind::Derived { .. } => {
-                let Some(whole) = range else {
-                    continue;
-                };
-                let a = read(c)?;
-                let r = match fit {
-                    true => {
-                        let shown = analog::shown(&a.read(), &window);
-                        let by = resolution(c);
-                        analog::fitted(whole, shown, &limits(whole, by), by, false)
-                    }
-                    false => *whole,
-                };
-                analog::marks(&text, &l, rect, &r, &ch.unit, s, &mut items);
-                let look = analog::Look {
-                    paint: Paint::Trace,
-                    dash: None,
-                };
-                analog::trace(&v, rect, &r, &a.read(), &a.place, per, &look, s, &mut items);
-                analog::washes(&v, rect, &a.lost, s, &mut items);
+    let rows = Rows {
+        text: &text,
+        v: &v,
+        infos,
+        per: (window.end - window.start) as f64 / columns,
+        s,
+        fit,
+    };
+    for (row, &rect) in planned.iter().zip(&l.rows) {
+        match row {
+            Planned::Overlay(o) => rows.overlay(&reader, o, rect, &mut items)?,
+            Planned::Channel { channel, range } => {
+                rows.channel(&reader, *channel, range.as_ref(), rect, &mut items)?;
             }
         }
     }

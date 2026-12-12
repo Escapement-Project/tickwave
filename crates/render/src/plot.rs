@@ -103,6 +103,22 @@ impl View<'_> {
         let w = self.window;
         l.left + (tick - w.start as f64) / (w.end - w.start) as f64 * (l.right - l.left)
     }
+
+    /// Where `ticks` lies across the plot, in CSS px: cut to the plot, so its left can pass its
+    /// right where none of it shows.
+    pub fn clipped(&self, ticks: &Range<i64>) -> (f64, f64) {
+        let l = self.layout;
+        let (a, b) = (self.x(ticks.start as f64), self.x(ticks.end as f64));
+        (l.left.max(a), l.right.min(b))
+    }
+
+    /// Where `ticks` lies within `x`, CSS px from `clipped`, in device px at scale `s`, each end
+    /// on a device px; None where nothing of it is left.
+    pub fn across(&self, x: (f64, f64), ticks: &Range<i64>, s: f64) -> Option<(f64, f64)> {
+        let a = (x.0.max(self.x(ticks.start as f64)) * s).round();
+        let b = (x.1.min(self.x(ticks.end as f64)) * s).round();
+        (b > a).then_some((a, b))
+    }
 }
 
 /// The name of a row `height` tall, as plot.ts's `#drawRow` writes it: left of the plot, in the
@@ -167,10 +183,7 @@ pub(crate) fn lane(
     out: &mut Vec<Item>,
 ) {
     let l = v.layout;
-    let (x0, x1) = (
-        l.left.max(v.x(extent.start as f64)),
-        l.right.min(v.x(extent.end as f64)),
-    );
+    let (x0, x1) = v.clipped(&extent);
     if x1 > x0 {
         let lw = (LINE_WEIGHT * s).round().max(1.0);
         let snap = |y: f64| match lw as i64 % 2 {
@@ -188,11 +201,8 @@ pub(crate) fn lane(
         let mut line = Pen::default();
         let fills = trace(cols, &looks, &band, &mut line);
         let rects: Vec<(f64, f64, f64, f64)> = (known.iter())
-            .filter_map(|k| {
-                let a = (x0.max(v.x(k.start as f64)) * s).round();
-                let b = (x1.min(v.x(k.end as f64)) * s).round();
-                (b > a).then_some((a, top * s, b - a, ROW * s))
-            })
+            .filter_map(|k| v.across((x0, x1), k, s))
+            .map(|(a, b)| (a, top * s, b - a, ROW * s))
             .collect();
         let mut drawn = Vec::new();
         if let Some(fills) = fills {
