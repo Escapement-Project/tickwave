@@ -58,6 +58,14 @@ jobs:
 
       - run: cargo test --workspace --no-fail-fast
 
+      # A release carries each dependency's licence (THIRD-PARTY-LICENSES.md): every crate the
+      # `tickwave` binary is built from must be under a licence about.toml accepts.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - run: cargo about generate -m crates/cli/Cargo.toml --features viewer -o target/THIRD-PARTY-LICENSES.md about.hbs
+
       - run: cargo doc --workspace --no-deps --features escapement-tickwave-decode/recipe,escapement-tickwave-decoders/recipe,escapement-tickwave-egui/decode
         env:
           RUSTDOCFLAGS: -D warnings
