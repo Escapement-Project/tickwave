@@ -835,13 +835,12 @@ impl Track<'_> {
             let room = r.width() - 2.0 * PAD;
             // A box narrower than any glyph holds no label: none is formatted or laid out.
             if least.holds(room, &p.labels) {
-                for text in present::candidates(self.schema, self.labels, store, item) {
-                    let galley = ui.painter().layout_no_wrap(text, p.labels.clone(), p.ink);
-                    if galley.size().x <= room {
-                        let at = pos2(r.left() + PAD, r.center().y - galley.size().y / 2.0);
-                        shapes.push(Shape::galley(at, galley, p.ink));
-                        break;
-                    }
+                let lay = |s: String| ui.painter().layout_no_wrap(s, p.labels.clone(), p.ink);
+                let labels = present::candidates(self.schema, self.labels, store, item);
+                let width = |g: &std::sync::Arc<egui::Galley>| g.size().x;
+                if let Some(galley) = present::first_fitting(labels, room, lay, width) {
+                    let at = pos2(r.left() + PAD, r.center().y - galley.size().y / 2.0);
+                    shapes.push(Shape::galley(at, galley, p.ink));
                 }
             }
             if let Some(prow) = parts {
