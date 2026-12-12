@@ -18,19 +18,11 @@ use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_render::{Ask, Colours, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
-const FIXTURE: &str = "testdata/decoders/swd-wait-runs.tickwave";
+mod common;
 
-fn tickwave(args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
+use common::tickwave;
+
+const FIXTURE: &str = "testdata/decoders/swd-wait-runs.tickwave";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")

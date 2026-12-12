@@ -12,7 +12,6 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::Registry;
-use escapement_tickwave_format::annotations::Included;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::times::{Time, ticks};
 use escapement_tickwave_render::{Ask, Colours, render};
@@ -150,10 +149,7 @@ fn span_of(
     // An alias of a decoded item takes its item's span, as the decode resolves every alias; a
     // citation, its item's span.
     let alias = checked.pending.iter().any(|(_, p)| p.id == id);
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = crate::included(&files);
     let how = check::How {
         record: true,
         parts: false,
@@ -257,13 +253,9 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let rec = Recording::open(Arc::new(file.try_clone()?), Cache::new(CACHE))
         .with_context(|| format!("reading {}", path.display()))?;
     let rec = match &sidecar {
-        Some((s, files)) => {
-            let included: Vec<Included<'_>> = (files[1..].iter())
-                .map(|(name, text)| Included { name, text })
-                .collect();
-            rec.with_sidecar(&files[0].1, &included)
-                .with_context(|| format!("reading {}", s.display()))?
-        }
+        Some((s, files)) => rec
+            .with_sidecar(&files[0].1, &crate::included(files))
+            .with_context(|| format!("reading {}", s.display()))?,
         None => rec,
     };
     let rec = Arc::new(rec);

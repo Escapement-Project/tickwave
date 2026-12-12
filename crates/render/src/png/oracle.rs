@@ -14,6 +14,7 @@ use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, FontData, FontKey, FontResolver};
 
 use crate::scene::{Item, Scene};
+use crate::text::Face;
 use crate::{Ask, Colours, render};
 
 fn root() -> PathBuf {
@@ -37,21 +38,8 @@ fn scene(rec: &Arc<Recording>, ask: Ask) -> Scene {
     render(rec, &ask, &AtomicBool::new(false), &|_, _, _| {}).unwrap()
 }
 
-/// The faces the SVG names, by family, as render carries them.
-const FACES: [(&str, &[u8]); 3] = [
-    (
-        "tickwave-text-400",
-        include_bytes!("../../../desktop/fonts/HankenGrotesk-Regular.ttf"),
-    ),
-    (
-        "tickwave-text-500",
-        include_bytes!("../../../desktop/fonts/HankenGrotesk-Medium.ttf"),
-    ),
-    (
-        "tickwave-figures",
-        include_bytes!("../../../desktop/fonts/MartianMono-SemiExpanded-Medium.ttf"),
-    ),
-];
+/// The faces the SVG names, as render carries them.
+const FACES: [Face; 3] = [Face::Text400, Face::Text500, Face::Figures];
 
 /// Hands usvg the face a text's first family names, and nothing to fall back on.
 struct Faces;
@@ -62,7 +50,7 @@ impl FontResolver for Faces {
         let usvg::FontFamily::Named(name) = first else {
             return None;
         };
-        let at = FACES.iter().position(|(family, _)| family == name)?;
+        let at = FACES.iter().position(|f| f.family() == name)?;
         Some(FontKey(at as u64))
     }
 
@@ -71,7 +59,7 @@ impl FontResolver for Faces {
     }
 
     fn load(&self, key: FontKey) -> Option<FontData> {
-        Some(FontData::new(FACES.get(key.0 as usize)?.1, 0))
+        Some(FontData::new(FACES.get(key.0 as usize)?.bytes(), 0))
     }
 }
 

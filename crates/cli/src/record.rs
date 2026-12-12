@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Fault, Reading};
 use escapement_tickwave_decode::{Host, HostOptions};
-use escapement_tickwave_format::annotations::{self, Included};
+use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::auxiliary;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::decode_record::{self as rec, Expect, Place};
@@ -81,10 +81,7 @@ pub fn recipe_of(
         _ => crate::resolve_files(&footer.header, path, &files),
     };
     crate::reported(&name, checked)?;
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = crate::included(&files);
     let (tables, problems) = annotations::analyses(&files[0].1, &included, &footer.header);
     if let Some(p) = problems.first() {
         bail!("{}: {p}", name.display());

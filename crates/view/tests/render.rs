@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_bench::{digital_declaration, digital_file_with};
+use escapement_tickwave_bench::{digital_declaration, digital_file_with, splitmix64};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
@@ -36,15 +36,6 @@ fn by(k: u32) -> Oversample {
     Oversample::By(NonZeroU32::new(k).unwrap())
 }
 
-/// splitmix64's next output from `state`.
-fn next(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
 /// D's edges: each 1 to 24 ticks after the one before, from a fixed seed, so no bucket's share
 /// high is one its duty holds exactly.
 fn edges() -> Vec<i64> {
@@ -52,7 +43,7 @@ fn edges() -> Vec<i64> {
     let mut t = 0;
     (0..EDGES)
         .map(|_| {
-            t += 1 + (next(&mut state) % 24) as i64;
+            t += 1 + (splitmix64(&mut state) % 24) as i64;
             t
         })
         .collect()
@@ -335,7 +326,7 @@ fn analog_file() -> Vec<u8> {
     w.run(0, 0, 0).unwrap();
     let (mut state, mut v) = (11u64, 0f32);
     for i in 0..SAMPLES {
-        v += (next(&mut state) % 1001) as f32 / 1000.0 - 0.5;
+        v += (splitmix64(&mut state) % 1001) as f32 / 1000.0 - 0.5;
         // A spike every 4,096 samples, where a read in chunks of a power of two at least as
         // large starts a chunk: a sample a chunk's end leaves out shows in the envelope.
         let spike = if i % 4096 == 0 { 1000.0 } else { 0.0 };

@@ -1730,6 +1730,13 @@ fn merge_files(inputs: &[PathBuf], output: &Path, settings: &merge::Settings) ->
 /// A sidecar's files: the hand-written TOML file's name and text, then each file it includes.
 type SidecarFiles = Vec<(String, String)>;
 
+/// The files a sidecar includes, after its hand-written file, as the readers take them.
+fn included(files: &[(String, String)]) -> Vec<Included<'_>> {
+    (files[1..].iter())
+        .map(|(name, text)| Included { name, text })
+        .collect()
+}
+
 /// Reads a sidecar and checks it against the recording whose header is `header`. Prints every
 /// problem and fails if there is any.
 fn load_sidecar(
@@ -1792,10 +1799,7 @@ fn resolve_files(
     recording: &Path,
     files: &SidecarFiles,
 ) -> Result<annotations::Checked, Vec<String>> {
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = included(files);
     let file_name = recording
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
@@ -1838,10 +1842,7 @@ fn resolve_bundled(
     header: &Header,
     files: &SidecarFiles,
 ) -> Result<annotations::Checked, Vec<String>> {
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = included(files);
     annotations::resolve(&files[0].1, &included, header, None)
 }
 
@@ -1911,10 +1912,7 @@ fn check_decoded(
     cite: &[String],
     out: &mut dyn Write,
 ) -> Result<()> {
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = included(files);
     let decoded = |how| {
         check::decode(
             registry,
