@@ -96,11 +96,10 @@ fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Res
     ticks(&time, timebase).map_err(|e| anyhow::anyhow!("{t:?}: {e}"))
 }
 
-/// An annotation's span and the channels it names (empty for every one).
+/// An annotation's span: a point where it has no end.
 struct Span {
     start: i64,
     end: Option<i64>,
-    channels: Vec<String>,
 }
 
 /// `id`'s span: a sidecar annotation's, an alias's item's, or a decoded item's by its citation,
@@ -132,11 +131,10 @@ fn span_of(
         return Ok(Span {
             start: a.start,
             end: a.end,
-            channels: a.channels.clone(),
         });
     }
-    // An alias of a decoded item takes its item's span and channels, as the decode resolves every
-    // alias; a citation, its item's span.
+    // An alias of a decoded item takes its item's span, as the decode resolves every alias; a
+    // citation, its item's span.
     let alias = checked.pending.iter().any(|(_, p)| p.id == id);
     let included: Vec<Included<'_>> = files[1..]
         .iter()
@@ -162,20 +160,15 @@ fn span_of(
     )?;
     if alias && let Some(a) = (d.annotations.iter()).find(|a| a["id"] == id && a["start"].is_i64())
     {
-        let names = a["channels"].as_array().into_iter().flatten();
         return Ok(Span {
             start: a["start"].as_i64().unwrap_or_default(),
             end: a["end"].as_i64(),
-            channels: names
-                .filter_map(|c| c.as_str().map(str::to_owned))
-                .collect(),
         });
     }
     if let Some(c) = d.cited.iter().find(|c| c.citation == id) {
         return Ok(Span {
             start: c.start,
             end: Some(c.end),
-            channels: Vec::new(),
         });
     }
     let why = (d.problems.iter())
@@ -255,13 +248,13 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
     let stored = rec.stored_view().ok().flatten();
-    let (window, named) = match (&asked.window, &asked.annotation) {
+    let window = match (&asked.window, &asked.annotation) {
         (Some((from, to)), None) => {
             let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
             if from >= to {
                 bail!("--window {from} {to}: it ends before it starts, in ticks");
             }
-            (from..to, Vec::new())
+            from..to
         }
         (None, Some(id)) => {
             let s = span_of(
@@ -272,8 +265,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
                 sidecar.as_ref().map(|(s, files)| (*s, files)),
                 id,
             )?;
-            let window = inset_window(s.start, s.end, rec.length(), Pad::default());
-            (window, s.channels)
+            inset_window(s.start, s.end, rec.length(), Pad::default())
         }
         (None, None) => {
             // The stored view's span, as a viewer opens at it where the host gives no window.
@@ -283,17 +275,16 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
             if start >= end {
                 bail!("{}: holds no span to draw; give --window", path.display());
             }
-            (start..end, Vec::new())
+            start..end
         }
         (Some(_), Some(_)) => bail!("give --window or --annotation, one of the two"),
     };
-    // The channels asked for, else the annotation's, else the stored view's, else every one.
-    let shown = stored.and_then(|v| v.channels);
-    let names: Vec<String> = match (&asked.channels[..], &named[..], shown) {
-        ([], [], None) => rec.channels().iter().map(|c| c.name.clone()).collect(),
-        ([], [], Some(shown)) => shown,
-        ([], named, _) => named.to_vec(),
-        (asked, _, _) => asked.to_vec(),
+    // The channels asked for, else the stored view's, else every one, as an inset takes them: an
+    // annotation's channels aren't the view's.
+    let names: Vec<String> = match (&asked.channels[..], stored.and_then(|v| v.channels)) {
+        ([], None) => rec.channels().iter().map(|c| c.name.clone()).collect(),
+        ([], Some(shown)) => shown,
+        (asked, _) => asked.to_vec(),
     };
     let channels = (names.iter())
         .map(|n| {

@@ -258,7 +258,7 @@ enum Command {
         #[arg(long)]
         sidecar: Option<PathBuf>,
         /// A channel to draw, by name. Give it once for each, in the order drawn. Without it, the
-        /// channels the annotation names, else those the stored view shows, else every channel.
+        /// channels the stored view shows, else every channel, even with --annotation.
         #[arg(long = "channel", value_name = "NAME")]
         channels: Vec<String>,
         /// The width the image is shown at, in CSS px: names, axis labels and how crowded a

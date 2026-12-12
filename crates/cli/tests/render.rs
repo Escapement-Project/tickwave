@@ -179,15 +179,32 @@ fn a_window_is_two_times_in_ticks_or_with_units() {
 }
 
 #[test]
-fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_its_channels() {
+fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_views_channels() {
     let f = fixture();
-    // 100,000 to 200,000: 6,000 either side.
-    let want = expected(&f.rec, 94_000..206_000, &["SWDIO"], Oversample::default());
+    // 100,000 to 200,000: 6,000 either side. The annotation names SWDIO, but its channels aren't
+    // the view's, as an inset doesn't take them: every channel.
+    let want = expected(&f.rec, 94_000..206_000, &ALL, Oversample::default());
     same(
         f.render(&["--annotation", "span", "--sidecar", f.sidecar()]),
         &want,
     );
-    // --channel says which channels, whatever the annotation names.
+    // A stored view gives its channels.
+    let text = std::fs::read_to_string(&f.sidecar).unwrap();
+    let viewing = f.dir.path().join("viewing.annotations.toml");
+    let view = "[view]\nchannels = [\"EXTRA\", \"SWCLK\"]\n";
+    std::fs::write(&viewing, format!("{text}\n{view}")).unwrap();
+    let stored = expected(
+        &f.rec,
+        94_000..206_000,
+        &["EXTRA", "SWCLK"],
+        Oversample::default(),
+    );
+    let viewing = viewing.to_str().unwrap();
+    same(
+        f.render(&["--annotation", "span", "--sidecar", viewing]),
+        &stored,
+    );
+    // --channel says which channels, whatever the stored view shows.
     let both = expected(
         &f.rec,
         94_000..206_000,
@@ -205,6 +222,8 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_its_chan
     let mut all = asked.to_vec();
     all.extend(["--channel", "SWDIO"]);
     same(f.render(&all), &both);
+    all[3] = viewing;
+    same(f.render(&all), &both);
 }
 
 #[test]
@@ -220,12 +239,10 @@ fn a_citation_and_an_alias_of_it_are_shown_over_the_items_span() {
         f.render(&["--annotation", TRANSFER, "--sidecar", f.sidecar()]),
         &all,
     );
-    // The alias takes the item's channels: the two wires, not EXTRA.
-    let wires = expected(&f.rec, window, &["SWCLK", "SWDIO"], Oversample::default());
-    assert_ne!(wires, all);
+    // The alias takes the item's span, and not its channels, the two wires: every channel too.
     same(
         f.render(&["--annotation", "second", "--sidecar", f.sidecar()]),
-        &wires,
+        &all,
     );
 }
 
@@ -241,7 +258,7 @@ fn a_bundled_sidecar_answers_for_its_annotations() {
         bundled.to_str().unwrap(),
     ]);
     assert!(ok, "{err}");
-    let want = expected(&bundled, 94_000..206_000, &["SWDIO"], Oversample::default());
+    let want = expected(&bundled, 94_000..206_000, &ALL, Oversample::default());
     let out = f.dir.path().join("b.svg");
     let (ok, _, err) = tickwave(&[
         "render",
