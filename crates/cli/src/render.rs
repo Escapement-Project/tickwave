@@ -101,7 +101,8 @@ fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Res
         Ok(n) => Time::Ticks(n),
         Err(_) => Time::Text(t.to_owned()),
     };
-    ticks(&time, timebase).map_err(|e| anyhow::anyhow!("{t:?}: {e}"))
+    // The error names the time.
+    ticks(&time, timebase).map_err(|e| anyhow::anyhow!("--window: {e}"))
 }
 
 /// An annotation's span, a point where it has no end, and its id and the one it refers to, which

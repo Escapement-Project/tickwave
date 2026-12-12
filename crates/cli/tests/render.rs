@@ -434,6 +434,15 @@ fn what_render_refuses_it_says() {
 }
 
 #[test]
+fn a_time_render_cant_read_is_named_once_beside_its_flag() {
+    let f = fixture();
+    let (ok, _, err) = tickwave(&["render", f.rec.to_str().unwrap(), "--window", "1.5e3", "2"]);
+    assert!(!ok);
+    assert!(err.contains("--window"), "{err}");
+    assert_eq!(err.matches("1.5e3").count(), 1, "{err}");
+}
+
+#[test]
 fn a_png_is_the_render_crates_by_the_outputs_extension_or_as_asked_on_either_face() {
     let f = fixture();
     let rec = open(&f.rec);
