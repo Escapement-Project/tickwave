@@ -1,6 +1,7 @@
 //! `tickwave render`: a window of a recording drawn as the web view draws it, written as an SVG.
 //! The window is two times, or an annotation's or a decoded item's span with an inset's padding;
-//! the drawing is the render crate's.
+//! the channels the recording's sidecar overlays share a row unless asked otherwise. The drawing is
+//! the render crate's.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -41,6 +42,8 @@ pub struct Asked {
     pub sidecar: Option<PathBuf>,
     pub channels: Vec<String>,
     pub width: f64,
+    /// Whether the overlays the recording declares share rows.
+    pub overlays: bool,
     pub scale: f64,
     pub oversample: Oversample,
     pub format: Option<Format>,
@@ -260,7 +263,8 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let ask = Ask::new(window.clone(), channels)
         .width(asked.width)
         .scale(asked.scale)
-        .oversample(asked.oversample);
+        .oversample(asked.oversample)
+        .overlays((!asked.overlays).then(Vec::new));
     // Ctrl-C ends the process, before anything is written: the SVG goes out whole once drawn.
     let cancel = AtomicBool::new(false);
     let bars = Bars::default();

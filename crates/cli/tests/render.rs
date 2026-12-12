@@ -1,6 +1,7 @@
 //! `tickwave render` as a script runs it, on the synthetic SWD fixture: the window each way of
-//! asking gives, the channels drawn, the format refused, and how finely a channel is read.
-//! Each SVG is held to the render crate's own for the window the test works out by hand.
+//! asking gives, the channels drawn, the format refused, and how finely a channel is read; and on
+//! the synthetic rails, the overlays their bundled sidecar declares, drawn or not. Each SVG is
+//! held to the render crate's own for the window the test works out by hand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -318,4 +319,49 @@ fn a_busy_channel_is_read_from_its_edges_up_to_its_budget_and_from_an_overview_p
     assert!(at("exact") == exact, "exact: not every edge");
     assert!(at("64") == exact, "within the budget: not every edge");
     assert!(at("1") != exact, "past it: not an overview");
+}
+
+#[test]
+fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("overlaid.bundle.tickwave");
+    let fixtures = root().join("web/fixtures");
+    let (ok, _, err) = tickwave(&[
+        "bundle",
+        fixtures.join("overlaid.tickwave").to_str().unwrap(),
+        fixtures.join("overlaid.annotations.toml").to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    let rec = open(&bundle);
+    // Every channel, as the command draws them where none is asked for.
+    let ask = |overlays| {
+        let channels = (0..rec.channels().len()).collect();
+        Ask::new(0..rec.length(), channels).overlays(overlays)
+    };
+    let drawn = |ask: &Ask| {
+        render(&rec, ask, &AtomicBool::new(false), &|_, _, _| {})
+            .unwrap()
+            .svg()
+            .unwrap()
+    };
+    let (overlaid, apart) = (drawn(&ask(None)), drawn(&ask(Some(Vec::new()))));
+    assert_ne!(overlaid, apart);
+    let out = dir.path().join("out.svg");
+    let path = |p: &Path| p.to_str().unwrap().to_owned();
+    for (args, want) in [(&[][..], &overlaid), (&["--no-overlays"][..], &apart)] {
+        let mut all = vec!["render".to_owned(), path(&bundle), "--window".into()];
+        all.extend([
+            "0".into(),
+            rec.length().to_string(),
+            "-o".into(),
+            path(&out),
+        ]);
+        all.extend(args.iter().map(|a| a.to_string()));
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{args:?}: {err}");
+        same(std::fs::read_to_string(&out).unwrap(), want);
+    }
 }

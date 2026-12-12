@@ -230,10 +230,12 @@ enum Command {
         full: bool,
     },
     /// Draw a window of a recording as the web view draws it, as an SVG: its digital channels in
-    /// lanes with their names, on one time axis, for a page, a README or anything that takes an
-    /// image. Colours follow the reader's day or night face, and the page's design tokens where
-    /// the SVG sits in one; text stays text, in a subset of the project's fonts carried in the
-    /// file. A busy channel is read finer than a view reads it (--oversample).
+    /// lanes and its analog ones in rows with their value marks, each with its name, on one time
+    /// axis, for a page, a README or anything that takes an image. The channels the recording's
+    /// sidecar overlays share a row, as a view draws them. Colours follow the reader's day or
+    /// night face, and the page's design tokens where the SVG sits in one; text stays text, in a
+    /// subset of the project's fonts carried in the file. A busy channel is read finer than a view
+    /// reads it (--oversample).
     Render {
         recording: PathBuf,
         /// The window: two times on the recording's axis, each a whole number of its ticks or a
@@ -259,6 +261,10 @@ enum Command {
         /// channel reads are decided at it.
         #[arg(long, default_value_t = 960.0)]
         width: f64,
+        /// Draw each channel in a row of its own, though the recording's sidecar overlays some of
+        /// them in one.
+        #[arg(long)]
+        no_overlays: bool,
         /// Device pixels a CSS px, at least 0.25: a trace is drawn a column a device pixel.
         #[arg(long, default_value_t = 2.0)]
         scale: f64,
@@ -834,6 +840,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             sidecar,
             channels,
             width,
+            no_overlays,
             scale,
             oversample,
             format,
@@ -850,6 +857,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     sidecar,
                     channels,
                     width,
+                    overlays: !no_overlays,
                     scale,
                     oversample,
                     format,
