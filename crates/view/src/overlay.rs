@@ -1,8 +1,8 @@
 //! Overlaid channels (ANNOTATIONS.md, "Overlays"): which rows a view lays out for the channels it
 //! shows, an overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale,
-//! and a trace's colour, its dash and its key's swatch. Ported by `web/src/render/overlay.ts`, and
-//! both are held to `testdata/view/overlay.json`, so the web view, egui and render lay out and draw
-//! an overlay alike.
+//! a trace's colour, its dash and its key's swatch, and where a dashed band draws. Ported by
+//! `web/src/render/overlay.ts`, and both are held to `testdata/view/overlay.json`, so the web view,
+//! egui and render lay out and draw an overlay alike.
 //!
 //! An overlay comes from the recording's sidecar, through `Recording::overlays`, and has no
 //! public constructor: a host chooses among the declared overlays, all of them, some or none, and
@@ -322,4 +322,54 @@ pub fn swatch_length(dash: &Dash, line_width: f64, at_least: f64) -> f64 {
             if period > at_least { period } else { at_least }
         }
     }
+}
+
+/// Where a dashed band draws from `a` to `b` along x: each dash of `pattern`, dash and gap
+/// lengths, from `a`, as a dashed line's phase runs from its start; and each of `steep`, the runs
+/// too tall for a dash to cut, whole within `a` to `b`, so an edge or a spike in a gap of the dash
+/// still draws. In order, those that meet joined. `steep` comes in the order of its starts. A
+/// pattern that isn't lengths of 0 or more summing to more than 0 draws the band whole.
+pub fn dash_runs(
+    a: f64,
+    b: f64,
+    pattern: &[f64],
+    steep: impl IntoIterator<Item = (f64, f64)>,
+) -> Vec<(f64, f64)> {
+    let mut dashes = Vec::new();
+    let period: f64 = pattern.iter().sum();
+    if period > 0.0 && pattern.iter().all(|x| x.is_finite() && *x >= 0.0) {
+        let (mut x, mut k) = (a, 0);
+        while x < b {
+            if k % 2 == 0 && pattern[k] > 0.0 {
+                dashes.push((x, (x + pattern[k]).min(b)));
+            }
+            x += pattern[k];
+            k = (k + 1) % pattern.len();
+        }
+    } else {
+        dashes.push((a, b));
+    }
+    let mut started = f64::NEG_INFINITY;
+    let mut steep = (steep.into_iter())
+        .inspect(|&(from, _)| {
+            debug_assert!(from >= started, "steep runs out of order at {from}");
+            started = from;
+        })
+        .filter(|&(from, to)| to > a && from < b)
+        .map(|(from, to)| (from.max(a), to.min(b)))
+        .peekable();
+    let mut dashes = dashes.into_iter().peekable();
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    // Both in order, so merged by start.
+    while let Some(r) = match (dashes.peek(), steep.peek()) {
+        (Some(d), Some(s)) if s.0 < d.0 => steep.next(),
+        (Some(_), _) => dashes.next(),
+        (None, _) => steep.next(),
+    } {
+        match out.last_mut() {
+            Some(last) if r.0 <= last.1 => last.1 = last.1.max(r.1),
+            _ => out.push(r),
+        }
+    }
+    out
 }

@@ -4,7 +4,7 @@
 import type { Palette } from "../src/palette.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { limits, moveEach, neutral, overlaysIn, ranges, rows, swatchLength, traceColour, traceDash, zoomEach, type Scale } from "../src/render/overlay.ts";
+import { dashRuns, limits, moveEach, neutral, overlaysIn, ranges, rows, swatchLength, traceColour, traceDash, zoomEach, type Scale } from "../src/render/overlay.ts";
 import { scaleLimits, type ValueRange } from "../src/render/scale.ts";
 import { runTable } from "./tables.ts";
 
@@ -44,6 +44,7 @@ runTable("overlay", {
   dash: (a) => dashOut(traceDash(a.dash, a.place, (name) => a.tokens[name] ?? null)),
   colour: (a) => traceColour(palette(a.night), a.series, a.colour, a.place),
   swatch_length: (a) => swatchLength(dashIn(a.dash), a.line_width, a.at_least),
+  dash_runs: (a) => dashRuns(a.a, a.b, a.pattern, a.steep),
 });
 
 test("overlaysIn: each trace's channel by its index, and an overlay naming a channel the recording lacks left out", () => {

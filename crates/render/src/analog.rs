@@ -7,6 +7,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::scale::{
@@ -380,7 +381,9 @@ pub(crate) fn trace(
                 Some(pattern) => {
                     let steep = steep(&c.min, &c.max, x0, lw, &y);
                     let runs: Vec<(f64, f64)> = (spans.iter())
-                        .flat_map(|&(a, b)| dash_runs(a, b, pattern, &steep))
+                        .flat_map(|&(a, b)| {
+                            overlay::dash_runs(a, b, pattern, steep.iter().copied())
+                        })
                         .collect();
                     across(&runs)
                 }
@@ -418,40 +421,6 @@ fn steep(min: &[f64], max: &[f64], x0: f64, lw: f64, y: &dyn Fn(f64) -> f64) -> 
                 Some(last) if last.1 == x => last.1 = x + 1.0,
                 _ => out.push((x, x + 1.0)),
             }
-        }
-    }
-    out
-}
-
-/// Where a dashed band draws from `a` to `b` along x: each dash of `pattern`, dash and gap
-/// lengths, from `a`, and each of `steep` whole, within `a` to `b`; in order, those that meet
-/// joined. plot.ts's `dashClip`.
-fn dash_runs(a: f64, b: f64, pattern: &[f64], steep: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let mut runs = Vec::new();
-    let period: f64 = pattern.iter().sum();
-    if period > 0.0 && pattern.iter().all(|x| x.is_finite() && *x >= 0.0) {
-        let (mut x, mut k) = (a, 0);
-        while x < b {
-            if k % 2 == 0 && pattern[k] > 0.0 {
-                runs.push((x, (x + pattern[k]).min(b)));
-            }
-            x += pattern[k];
-            k = (k + 1) % pattern.len();
-        }
-    } else {
-        runs.push((a, b));
-    }
-    runs.extend(
-        (steep.iter())
-            .filter(|&&(from, to)| to > a && from < b)
-            .map(|&(from, to)| (from.max(a), to.min(b))),
-    );
-    runs.sort_by(|p, q| p.0.total_cmp(&q.0));
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for r in runs {
-        match out.last_mut() {
-            Some(last) if r.0 <= last.1 => last.1 = last.1.max(r.1),
-            _ => out.push(r),
         }
     }
     out
@@ -551,22 +520,6 @@ pub(crate) fn washes(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_dashed_band_draws_each_dash_from_its_start_and_each_steep_column_whole() {
-        // Three on, one off, from 10; a steep column fills the second gap, and the runs it meets
-        // join it.
-        let runs = dash_runs(10.0, 30.0, &[3.0, 1.0], &[(17.0, 18.0)]);
-        assert_eq!(
-            runs,
-            vec![(10.0, 13.0), (14.0, 21.0), (22.0, 25.0), (26.0, 29.0)]
-        );
-        // A steep column past the band is left out; one across its end is cut there.
-        assert_eq!(
-            dash_runs(0.0, 2.0, &[1.0, 1.0], &[(1.5, 4.0), (5.0, 6.0)]),
-            vec![(0.0, 1.0), (1.5, 2.0)]
-        );
-    }
 
     #[test]
     fn a_column_is_steep_where_its_values_span_more_than_a_line() {

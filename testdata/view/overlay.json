@@ -1,5 +1,5 @@
 {
-  "about": "Overlaid channels (ANNOTATIONS.md, \"Overlays\"): which rows a view lays out for the channels it shows, each overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale, and a trace's colour, its dash and its key's swatch. An overlay is given as its traces' channels, in the table's order; a row's `traces` are the places in that list the row draws. Ranges and limits are as scale.json writes them. A dash is in line widths, `solid` for none; a token's numbers, and a neutral dash's fallback, are in px at a 2 px line, as tokens.css gives them. Expected values are worked by hand.",
+  "about": "Overlaid channels (ANNOTATIONS.md, \"Overlays\"): which rows a view lays out for the channels it shows, each overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale, a trace's colour, its dash and its key's swatch, and where a dashed band draws along x. An overlay is given as its traces' channels, in the table's order; a row's `traces` are the places in that list the row draws. Ranges and limits are as scale.json writes them. A dash is in line widths, `solid` for none; a token's numbers, and a neutral dash's fallback, are in px at a 2 px line, as tokens.css gives them. Expected values are worked by hand.",
   "source": "web/src/render/overlay.ts",
   "tests": [
     {
@@ -120,6 +120,20 @@
         {"fn":"swatch_length","args":{"dash":[3,1,3,3],"line_width":1.5,"at_least":12},"expect":15,"note":"Scaled with the line: ten widths of 1.5 px."},
         {"fn":"swatch_length","args":{"dash":[3,1,3,3],"line_width":2,"at_least":24},"expect":24},
         {"fn":"swatch_length","args":{"dash":[2,1],"line_width":2,"at_least":12},"expect":12}
+      ]
+    },
+    {
+      "name": "dash_runs: a dashed band draws each dash from its start, cut at its end, and each steep run whole; runs that meet are joined",
+      "rows": [
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[]},"expect":[[100,106],[108,114],[120,126],[128,134]],"note":"6 2 6 6 px from 100, cut at 140."},
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[[103,104],[115,116]]},"expect":[[100,106],[108,114],[115,116],[120,126],[128,134]],"note":"A steep run at 115, in the gap from 114 to 120, draws; one at 103, in a dash, joins it."},
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[[112,122]]},"expect":[[100,106],[108,126],[128,134]],"note":"One bridging the gap joins the dashes either side."},
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[[114,120]]},"expect":[[100,106],[108,126],[128,134]],"note":"One that just fills the gap meets both dashes and joins them."},
+        {"fn":"dash_runs","args":{"a":0,"b":9,"pattern":[0,2,3,1],"steep":[]},"expect":[[2,5],[8,9]],"note":"A zero dash takes no room; the last dash stops at the end."},
+        {"fn":"dash_runs","args":{"a":10,"b":30,"pattern":[3,1],"steep":[[17,18]]},"expect":[[10,13],[14,21],[22,25],[26,29]],"note":"A steep run fills a gap, and the dashes it meets join it."},
+        {"fn":"dash_runs","args":{"a":0,"b":2,"pattern":[1,1],"steep":[[1.5,4],[5,6]]},"expect":[[0,1],[1.5,2]],"note":"A steep run past the band is left out; one across its end is cut there."},
+        {"fn":"dash_runs","args":{"a":0,"b":10,"pattern":[2,2],"steep":[[4,5]]},"expect":[[0,2],[4,6],[8,10]],"note":"A steep run starting with a dash lies inside it."},
+        {"fn":"dash_runs","args":{"a":0,"b":10,"pattern":[0,0],"steep":[[4,5]]},"expect":[[0,10]],"note":"A pattern with no length draws the band whole."}
       ]
     }
   ]

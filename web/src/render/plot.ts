@@ -7,7 +7,7 @@ import { rgba, type Palette } from "../palette.ts";
 import { formatMarks, MINUS, NBSP } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { clampRange, edgePlace, fitRange, markPlaces, rangeMarks, rounded, scaleLimits, type Marks, type ScaleLimits, type ValueRange } from "./scale.ts";
-import { limits as overlayLimits, ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
+import { dashRuns, limits as overlayLimits, ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
 import {
   axisPeriod,
   channelExtent,
@@ -54,30 +54,8 @@ interface Shapes {
   readonly fill: Path2D;
   readonly fills?: Strips;
   /** An analog band's device-pixel columns, `[from, to)`, whose band is taller than two line widths:
-   * steep, as an edge or a spike is, which a dash may not clip away (`dashClip`). */
+   * steep, as an edge or a spike is, which a dash may not clip away (overlay.ts's `dashRuns`). */
   readonly steep?: readonly (readonly [number, number])[];
-}
-
-/**
- * Where a dashed band's fill draws from device-pixel column `a` to `b`: each dash of `pattern`, in
- * device pixels, from `a`, as a dashed line's phase runs from its stretch's start; and each of the
- * `steep` runs whole, so an edge or a spike in a gap of the dash still draws. In order, the runs
- * that meet joined.
- */
-export function dashClip(a: number, b: number, pattern: readonly number[], steep: readonly (readonly [number, number])[]): [number, number][] {
-  const runs: [number, number][] = [];
-  for (let x = a, k = 0; x < b; x += pattern[k], k = (k + 1) % pattern.length) {
-    if (k % 2 === 0 && pattern[k] > 0) runs.push([x, Math.min(x + pattern[k], b)]);
-  }
-  for (const [from, to] of steep) if (to > a && from < b) runs.push([Math.max(from, a), Math.min(to, b)]);
-  runs.sort((p, q) => p[0] - q[0]);
-  const out: [number, number][] = [];
-  for (const r of runs) {
-    const last = out[out.length - 1];
-    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
-    else out.push([r[0], r[1]]);
-  }
-  return out;
 }
 
 /** A path of a row's line, and the device-pixel columns its stroke can paint, `x0` to `x1`. */
@@ -1696,7 +1674,7 @@ export class Plot {
           ctx.save();
           ctx.beginPath();
           const pattern = dash.map((d) => d * lw);
-          for (const [x0, x1] of dashClip(spans[0][0], spans[spans.length - 1][1], pattern, shapes.steep ?? [])) ctx.rect(x0, r.top * dpr, x1 - x0, r.height * dpr);
+          for (const [x0, x1] of dashRuns(spans[0][0], spans[spans.length - 1][1], pattern, shapes.steep ?? [])) ctx.rect(x0, r.top * dpr, x1 - x0, r.height * dpr);
           ctx.clip();
           ctx.fill(shapes.fill);
           ctx.restore();

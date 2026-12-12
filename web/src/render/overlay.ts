@@ -1,7 +1,7 @@
 // Overlaid channels (ANNOTATIONS.md, "Overlays"): which rows a view lays out for the channels it
 // shows, an overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale,
-// and a trace's colour, its dash and its key's swatch. A port of crates/view's `overlay`; both are
-// held to testdata/view/overlay.json.
+// a trace's colour, its dash and its key's swatch, and where a dashed band draws. A port of
+// crates/view's `overlay`; both are held to testdata/view/overlay.json.
 
 import type { DeclaredOverlay } from "../annotations.ts";
 import type { Palette } from "../palette.ts";
@@ -169,4 +169,30 @@ export function swatchLength(dash: readonly number[] | null, lineWidth: number, 
   if (dash === null) return atLeast;
   const period = dash.reduce((a, b) => a + b, 0) * lineWidth;
   return period > atLeast ? period : atLeast;
+}
+
+/**
+ * Where a dashed band draws from `a` to `b` along x: each dash of `pattern`, dash and gap lengths,
+ * from `a`, as a dashed line's phase runs from its start; and each of `steep`, the runs too tall
+ * for a dash to cut, whole within `a` to `b`, so an edge or a spike in a gap of the dash still
+ * draws. In order, those that meet joined. A pattern that isn't lengths of 0 or more summing to
+ * more than 0 draws the band whole.
+ */
+export function dashRuns(a: number, b: number, pattern: readonly number[], steep: readonly (readonly [number, number])[]): [number, number][] {
+  const runs: [number, number][] = [];
+  const period = pattern.reduce((x, y) => x + y, 0);
+  if (period > 0 && pattern.every((x) => Number.isFinite(x) && x >= 0)) {
+    for (let x = a, k = 0; x < b; x += pattern[k], k = (k + 1) % pattern.length) {
+      if (k % 2 === 0 && pattern[k] > 0) runs.push([x, Math.min(x + pattern[k], b)]);
+    }
+  } else runs.push([a, b]);
+  for (const [from, to] of steep) if (to > a && from < b) runs.push([Math.max(from, a), Math.min(to, b)]);
+  runs.sort((p, q) => p[0] - q[0]);
+  const out: [number, number][] = [];
+  for (const r of runs) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out;
 }

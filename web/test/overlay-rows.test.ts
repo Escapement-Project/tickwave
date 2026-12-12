@@ -7,7 +7,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemorySource } from "../src/memory-source.ts";
-import { dashClip } from "../src/render/plot.ts";
 import { formatMarks } from "../src/readouts.ts";
 import type { Overlay } from "../src/render/overlay.ts";
 import type { Drawn } from "./plot-stub.ts";
@@ -132,19 +131,6 @@ test("a dashed trace drawn as its columns' bands takes its dash along the row: i
   const left = Math.round(l.plotLeft);
   assert.deepEqual(v3.slice(0, 3), [{ x: left, w: 6 }, { x: left + 8, w: 6 }, { x: left + 20, w: 6 }]);
   assert.deepEqual(v1.slice(0, 4), [{ x: left, w: 6 }, { x: left + 8, w: 2 }, { x: left + 12, w: 2 }, { x: left + 16, w: 6 }]);
-});
-
-test("dashClip: a dashed band's clip is its dashes from the stretch's start, and every steep column whole", () => {
-  // 6 2 6 6 px from 100: dashes 100-106, 108-114, 120-126, 128-134, cut at 140.
-  assert.deepEqual(dashClip(100, 140, [6, 2, 6, 6], []), [[100, 106], [108, 114], [120, 126], [128, 134]]);
-  // A steep column at 115, in the gap from 114 to 120, draws; one at 103, in a dash, joins it.
-  assert.deepEqual(dashClip(100, 140, [6, 2, 6, 6], [[103, 104], [115, 116]]), [[100, 106], [108, 114], [115, 116], [120, 126], [128, 134]]);
-  // Steep columns from 112 to 122 bridge the gap and join the dashes either side; ones that just
-  // fill the gap, 114 to 120, meet both dashes and join them too.
-  assert.deepEqual(dashClip(100, 140, [6, 2, 6, 6], [[112, 122]]), [[100, 106], [108, 126], [128, 134]]);
-  assert.deepEqual(dashClip(100, 140, [6, 2, 6, 6], [[114, 120]]), [[100, 106], [108, 126], [128, 134]]);
-  // A zero dash or gap takes no room; the last dash stops at the end.
-  assert.deepEqual(dashClip(0, 9, [0, 2, 3, 1], []), [[2, 5], [8, 9]]);
 });
 
 test("a steep column of a dashed band draws though it falls in a gap of the dash: a spike never vanishes", async (t) => {

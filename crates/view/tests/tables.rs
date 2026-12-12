@@ -1136,6 +1136,15 @@ fn overlay() {
             };
             Value::Array(got.into_iter().map(range_out).collect())
         }
+        "dash_runs" => {
+            let steep = (a["steep"].as_array().unwrap().iter()).map(|r| (f(&r[0]), f(&r[1])));
+            let got = overlay::dash_runs(f(&a["a"]), f(&a["b"]), &floats(&a["pattern"]), steep);
+            Value::Array(
+                got.into_iter()
+                    .map(|(x0, x1)| json!([num(x0), num(x1)]))
+                    .collect(),
+            )
+        }
         "neutral" => overlay::neutral(uint(&a["place"]) as usize).map_or(
             Value::Null,
             |n| json!({"token": n.token, "fallback": floats_out(n.fallback)}),

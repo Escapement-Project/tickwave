@@ -8,7 +8,7 @@ use escapement_tickwave_view::axis::time_axis;
 use escapement_tickwave_view::columns::{DigitalColumns, Grid, State};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::overlay::Overlay;
+use escapement_tickwave_view::overlay::{self, Overlay};
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::{self, Dash, LookColour, Stretch};
 use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
@@ -397,56 +397,21 @@ impl Band {
     /// Where a dash cuts it, `pattern` the dash and gap lengths in points of a line `width` wide,
     /// clipped to `clip`: each dash from where the band starts or the clip does, as a dashed line's
     /// phase runs; and each piece taller than the line whole, its line's edges with it, so an edge
-    /// or a spike in a gap of the dash still draws (`dash_runs`).
+    /// or a spike in a gap of the dash still draws (`overlay::dash_runs`).
     fn runs(&self, pattern: &[f32], width: f32, clip: (f32, f32)) -> Vec<(f32, f32)> {
         let (Some(first), Some(last)) = (self.pieces.first(), self.pieces.last()) else {
             return Vec::new();
         };
         let (a, b) = (first.0.max(clip.0), last.1.min(clip.1));
-        let steep = (self.pieces.iter())
-            .filter(|p| p.2 > width)
-            .map(|p| (p.0 - width / 2.0 - 1.0, p.1 + width / 2.0 + 1.0));
-        dash_runs(a, b, pattern, steep)
+        let steep = (self.pieces.iter()).filter(|p| p.2 > width).map(|p| {
+            let (from, to) = (p.0 - width / 2.0 - 1.0, p.1 + width / 2.0 + 1.0);
+            (f64::from(from), f64::from(to))
+        });
+        let pattern: Vec<f64> = pattern.iter().map(|&x| f64::from(x)).collect();
+        (overlay::dash_runs(f64::from(a), f64::from(b), &pattern, steep).into_iter())
+            .map(|(x0, x1)| (x0 as f32, x1 as f32))
+            .collect()
     }
-}
-
-/// Where a dashed band draws from `a` to `b` along x: each dash of `pattern`, dash and gap lengths,
-/// from `a`, and each of `steep` whole, within `a` to `b`; in order, those that meet joined. As
-/// the web view's `dashClip`.
-fn dash_runs(
-    a: f32,
-    b: f32,
-    pattern: &[f32],
-    steep: impl IntoIterator<Item = (f32, f32)>,
-) -> Vec<(f32, f32)> {
-    let mut runs = Vec::new();
-    let period: f32 = pattern.iter().sum();
-    if period > 0.0 && pattern.iter().all(|x| x.is_finite() && *x >= 0.0) {
-        let (mut x, mut k) = (a, 0);
-        while x < b {
-            if k % 2 == 0 && pattern[k] > 0.0 {
-                runs.push((x, (x + pattern[k]).min(b)));
-            }
-            x += pattern[k];
-            k = (k + 1) % pattern.len();
-        }
-    } else {
-        runs.push((a, b));
-    }
-    runs.extend(
-        (steep.into_iter())
-            .filter(|&(from, to)| to > a && from < b)
-            .map(|(from, to)| (from.max(a), to.min(b))),
-    );
-    runs.sort_by(|p, q| p.0.total_cmp(&q.0));
-    let mut out: Vec<(f32, f32)> = Vec::new();
-    for r in runs {
-        match out.last_mut() {
-            Some(last) if r.0 <= last.1 => last.1 = last.1.max(r.1),
-            _ => out.push(r),
-        }
-    }
-    out
 }
 
 impl Ink {
