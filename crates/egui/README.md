@@ -197,8 +197,9 @@ and now: the trace and the lanes stop where the data does. A finished recording 
   `shade` module holds the model, which the web's drawing ports.
 - Over the first row, the lane of notes ([below](#the-lane-of-notes)).
 - The selection, washed across the plot and the lanes.
-- The time axis and two value labels, with the digits their source carries and no more, both
-  value labels in one unit.
+- The time axis and the value labels, in one unit and with the digits their source carries and no
+  more: two near the top and bottom of the range, one where the range holds a single value with
+  those digits, and none where it holds none.
 - Where an annotation paints a channel ([ANNOTATIONS.md, "Roles"](../../ANNOTATIONS.md#roles)), that
   stretch of the trace or the lane in the role's look: its colour, its weight added to the line
   weight, and its dash, in line widths. A dash starts where its stretch starts, and again after a

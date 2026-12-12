@@ -68,6 +68,36 @@
         {"fn":"range_marks","args":{"range":{"lo":3.01,"hi":3.59}},"expect":{"place":-1}},
         {"fn":"range_marks","args":{"range":{"lo":3,"hi":3.6}},"expect":{"top":3.6,"bottom":3},"close":1e-9,"note":"A range on its steps labels its edges, though 3.6 / 0.2 is not quite 18 in binary."}
       ]
+    },
+    {
+      "name": "rangeMarks never marks finer than the resolution: its step is at least it, and the marks are the step's values inside the range, two, one where they meet, or none",
+      "rows": [
+        {"fn":"range_marks","args":{"range":{"lo":-2,"hi":6},"resolution":0.001},"expect":{"top":6,"bottom":-2,"place":0},"close":1e-9,"note":"A tenth of 8 is 0.8, steps of 1, far coarser than the resolution: as without it."},
+        {"fn":"range_marks","args":{"range":{"lo":0.9995,"hi":1.0035},"resolution":0.001},"expect":{"top":1.003,"bottom":1,"place":-3},"close":1e-12,"note":"4 mV wide: a tenth is 0.4 mV, finer than the 1 mV resolution, so steps of 1 mV: 1.003 V and 1 V are the highest and lowest inside."},
+        {"fn":"range_marks","args":{"range":{"lo":0.1003,"hi":0.1013},"resolution":0.001},"expect":{"top":0.101,"bottom":0.101,"place":-3},"close":1e-12,"note":"1 mV wide, off its steps: 101 mV is the one step value inside, so top and bottom meet."},
+        {"fn":"range_marks","args":{"range":{"lo":0.1003,"hi":0.1008},"resolution":0.001},"expect":null,"note":"Half a millivolt wide, between 100 mV and 101 mV: no step value inside, so no mark."},
+        {"fn":"range_marks","args":{"range":{"lo":0,"hi":0.004},"resolution":0.00075},"expect":{"top":0.004,"bottom":0,"place":-3},"close":1e-12,"note":"A resolution that isn't a round step: the step is the round one above it, 1 mV."},
+        {"fn":"range_marks","args":{"range":{"lo":1,"hi":1},"resolution":0.001},"expect":null,"note":"A range of no width has no height to put a mark at, though 1 V is on a step of the resolution."},
+        {"fn":"range_marks","args":{"range":{"lo":0,"hi":"Infinity"},"resolution":0.001},"expect":null,"note":"An endless range has no round step a tenth of it."}
+      ]
+    },
+    {
+      "name": "edgePlace: an overlaid trace's own scale labels its set range's ends a place finer than that range's marks, never finer than the resolution's leading digit",
+      "rows": [
+        {"fn":"edge_place","args":{"range":{"lo":1,"hi":2},"resolution":null},"expect":-2,"note":"A tenth of 1 is a step of 0.1, the first decimal; a place finer is the second."},
+        {"fn":"edge_place","args":{"range":{"lo":1,"hi":1.25},"resolution":0.001},"expect":-3,"note":"Marks of 0.05, the second decimal; a place finer, the millivolts, is the resolution's own."},
+        {"fn":"edge_place","args":{"range":{"lo":0.9995,"hi":1.0035},"resolution":0.001},"expect":-3,"note":"Marks in millivolts, floored there; a place finer would be a tenth of a millivolt, which the channel doesn't hold."},
+        {"fn":"edge_place","args":{"range":{"lo":0,"hi":0.004},"resolution":0.00075},"expect":-4,"note":"Marks of 1 mV; a place finer is the tenth of a millivolt, where the resolution's leading digit, the 7 of 0.75 mV, sits."},
+        {"fn":"edge_place","args":{"range":{"lo":1,"hi":1},"resolution":null},"expect":null,"note":"A range of no width has no marks to be finer than."}
+      ]
+    },
+    {
+      "name": "markPlaces: where each mark's label sits by its rule, under it at the top and over it at the bottom; one mark's on the side that keeps it inside the range",
+      "rows": [
+        {"fn":"mark_places","args":{"range":{"lo":100,"hi":101},"marks":{"top":101,"bottom":100,"place":0}},"expect":[[101,true],[100,false]],"note":"Two: the top one's label under its rule, the bottom one's over it."},
+        {"fn":"mark_places","args":{"range":{"lo":100.7,"hi":101.7},"marks":{"top":101,"bottom":101,"place":0}},"expect":[[101,false]],"note":"One, below the middle at 101.2: its label over its rule, up into the range."},
+        {"fn":"mark_places","args":{"range":{"lo":100,"hi":101.2},"marks":{"top":101,"bottom":101,"place":0}},"expect":[[101,true]],"note":"One, above the middle at 100.6: its label under its rule, down into the range."}
+      ]
     }
   ]
 }

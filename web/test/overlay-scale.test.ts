@@ -81,6 +81,42 @@ test("a whole range is never finer than the resolution: a flat channel's is one 
   near({ r: one.rowTraces(0)!.map((x) => x.range) } as never, { r: { 0: { lo: 0.1, hi: 0.101 }, 1: { lo: 0.1, hi: 0.101 } } });
 });
 
+test("a set range's marks never carry a digit the channel doesn't: one where its steps leave one inside, and an own scale's ends to the channel's digits", async (t) => {
+  // A holds 0.1 V, to the millivolt; B the same, to ten. A's whole range is 100 mV to 101 mV.
+  const res = (c: ReturnType<typeof analog>, r: number) => ({ ...c, resolution: r });
+  const s = new MemorySource(
+    { title: "flat", timebase: { num: 1e6, den: 1 }, length: 400, channels: [res(analog("A", "V", 0.1, 0.1, 30), 0.001), res(analog("B", "V", 0.1, 0.1, 20), 0.01)] },
+    { levels: [16, 256] },
+  );
+  const { plot, d, frame } = await drawn(t, [0], undefined, [], s);
+  // Set 1 mV wide off its steps: a tenth of it is finer than the resolution, so the step is 1 mV,
+  // and 101 mV is the one value inside: one mark, drawn once.
+  plot.setRowRanges(0, [{ lo: 0.1003, hi: 0.1013 }]);
+  plot.resize(800, null);
+  await frames(frame, 40);
+  near({ m: plot.layout!.rows[0].range!.marks } as never, { m: { top: 0.101, bottom: 0.101, place: -3 } });
+  d.texts.length = 0;
+  plot.drawNow();
+  assert.deepEqual(d.texts.filter((x) => x.endsWith("V")), ["101\u00a0mV"]);
+  // Each on its own scale, A set the same: its ends, 100.3 mV and 101.3 mV, to the millivolt, its
+  // channel's digits, not a place finer than its marks.
+  const own: Overlay = { label: null, scale: "own", traces: [trace(0), trace(1)] };
+  const { plot: owns } = await drawn(t, [0, 1], undefined, [own], s);
+  owns.setRowRanges(0, [{ lo: 0.1003, hi: 0.1013 }, { lo: 0.1, hi: 0.11 }]);
+  owns.resize(800, null);
+  await frames(frame, 40);
+  const [a] = owns.layout!.rows[0].overlay!.traces;
+  near({ m: a.range!.marks } as never, { m: { top: 0.1013, bottom: 0.1003, place: -3 } });
+  // Shared, B first, set the same: marked by the finest resolution, A's millivolt, so 101 mV
+  // alone. By B's 10 mV no step value would fall inside.
+  const shared: Overlay = { label: null, scale: "shared", traces: [trace(1), trace(0)] };
+  const { plot: one } = await drawn(t, [0, 1], undefined, [shared], s);
+  one.setRowRanges(0, [{ lo: 0.1003, hi: 0.1013 }, { lo: 0.1003, hi: 0.1013 }]);
+  one.resize(800, null);
+  await frames(frame, 40);
+  for (const x of one.layout!.rows[0].overlay!.traces) near({ m: x.range!.marks } as never, { m: { top: 0.101, bottom: 0.101, place: -3 } });
+});
+
 test("a shared range the reader sets is every channel's of the overlay, so a view of other channels of it keeps it; each its own sets each", async (t) => {
   const { plot, frame, s } = await drawn(t, ALL);
   plot.setRowRanges(0, [{ lo: 2, hi: 4 }]);

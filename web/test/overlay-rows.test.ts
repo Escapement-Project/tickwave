@@ -39,7 +39,7 @@ test("a shared scale gives every trace one range over all their values; each its
   // marks would step by 1, so its edges show to a tenth.
   const [i, temp] = own.overlay!.traces;
   assert.ok(Math.abs(i.range!.lo) < 1e-12 && Math.abs(i.range!.hi - 0.15) < 1e-12, JSON.stringify(i.range));
-  assert.equal(i.range!.marks.place, -2);
+  assert.equal(i.range!.marks!.place, -2);
   assert.deepEqual(temp.range, { lo: 21.3, hi: 28.7, marks: { top: 28.7, bottom: 21.3, place: -1 } });
   // The names column: Rails' marks, label and key; the other's stacked marks, I's then T's, its
   // label the channels' names, and its key.
@@ -49,7 +49,7 @@ test("a shared scale gives every trace one range over all their values; each its
     "V5",
     "V3",
     "V1",
-    ...formatMarks(i.range!.marks.top, i.range!.marks.bottom, -2, "A"),
+    ...formatMarks(i.range!.marks!.top, i.range!.marks!.bottom, -2, "A"),
     ...formatMarks(28.7, 21.3, -1, "°C"),
     "I / T",
     "I",

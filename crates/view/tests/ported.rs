@@ -266,7 +266,7 @@ fn range_marks_label_round_values_inside_the_range_each_within_a_quarter_of_it_f
     for k in 0..500 {
         let lo = (k as f64).sin() * 10f64.powf((k % 7) as f64 - 3.0);
         let hi = lo + 10f64.powf((k % 5) as f64 - 4.0) * (1 + k % 13) as f64;
-        let m = range_marks(ValueRange { lo, hi }).unwrap();
+        let m = range_marks(ValueRange { lo, hi }, None).unwrap();
         let w = hi - lo;
         assert!(
             m.bottom >= lo - 1e-9 * w && m.top <= hi + 1e-9 * w,

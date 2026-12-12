@@ -2,7 +2,7 @@
 //! from the pointer and the canvas. A port of web/src/render/scale.ts.
 
 use crate::js;
-use crate::readouts::nice_step;
+use crate::readouts::{nice_step, place_of, rational};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ValueRange {
@@ -122,14 +122,55 @@ pub struct Marks {
 }
 
 /// The highest and lowest multiples of a round step inside `r`, and the decimal place they
-/// carry. The step is at most a quarter of the range, so the labels stay near its edges, clear of
-/// the channel's name between them. None for a range with no width.
-pub fn range_marks(r: ValueRange) -> Option<Marks> {
-    let step = nice_step((r.hi - r.lo) / 10.0)?;
+/// carry. The step is at most a tenth of the range, so the labels stay near its edges, clear of
+/// the channel's name between them, and never finer than `resolution`, so a mark carries no digit
+/// the channel doesn't. On so coarse a step the two can meet, one value inside, or none can fall
+/// inside: None then, as for a range with no width, which has no height to put a mark at.
+pub fn range_marks(r: ValueRange, resolution: Option<f64>) -> Option<Marks> {
+    #[expect(
+        clippy::neg_cmp_op_on_partial_ord,
+        reason = "not `r.hi <= r.lo`: a NaN marks nothing"
+    )]
+    if !(r.hi > r.lo) {
+        return None;
+    }
+    let tenth = (r.hi - r.lo) / 10.0;
+    let step = nice_step(match resolution {
+        Some(res) if res > 0.0 => js::max(tenth, res),
+        _ => tenth,
+    })?;
     // 3.6 / 0.2 is 17.999999999999996 in binary: a value on a step counts as on it.
-    Some(Marks {
-        top: (r.hi / step.step + 1e-9).floor() * step.step,
-        bottom: (r.lo / step.step - 1e-9).ceil() * step.step,
+    let top = (r.hi / step.step + 1e-9).floor();
+    let bottom = (r.lo / step.step - 1e-9).ceil();
+    (top >= bottom).then_some(Marks {
+        top: top * step.step,
+        bottom: bottom * step.step,
         place: step.place,
     })
+}
+
+/// The decimal place an overlaid trace's own scale labels the ends of its range `r` at, where the
+/// reader set or fitted it: a place finer than its marks' (`range_marks`), never finer than the
+/// leading digit of `resolution`, the channel's own digits. None for a range with no width.
+pub fn edge_place(r: ValueRange, resolution: Option<f64>) -> Option<i32> {
+    // Unfloored: where the floor would bind, the resolution's own place is coarser than either.
+    let marks = nice_step((r.hi - r.lo) / 10.0)?;
+    let own = (resolution.filter(|&res| res > 0.0))
+        .and_then(rational)
+        .map(|(n, d)| place_of(n.unsigned_abs(), d.unsigned_abs()));
+    Some(match own {
+        Some(own) => (marks.place - 1).max(own),
+        None => marks.place - 1,
+    })
+}
+
+/// Where each of `m`'s marks sits on range `r`: its value, and whether its label goes under its
+/// rule, as the top mark's does, or over it, as the bottom mark's. Two distinct marks place two.
+/// One where they meet, its label on the side that keeps it inside the range: under its rule in
+/// the range's upper half, over it in the lower.
+pub fn mark_places(r: ValueRange, m: &Marks) -> Vec<(f64, bool)> {
+    match m.top == m.bottom {
+        true => vec![(m.top, m.top >= (r.lo + r.hi) / 2.0)],
+        false => vec![(m.top, true), (m.bottom, false)],
+    }
 }

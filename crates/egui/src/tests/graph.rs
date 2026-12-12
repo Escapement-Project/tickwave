@@ -1763,3 +1763,82 @@ fn an_overlaid_rows_scale_names_its_traces() {
     assert!(said[1].starts_with("Scale of I / P, I "), "{said:?}");
     assert!(said[1].contains(", P "), "{said:?}");
 }
+
+/// The mark labels painted in the names column, top to bottom: texts in a unit, left of the plot.
+fn mark_texts(h: &Harness<'_, Host>, unit: &str) -> Vec<String> {
+    let left = plot(h).left();
+    let mut marks: Vec<(String, Rect)> = (texts(h).into_iter())
+        .filter(|(t, r)| r.right() <= left && t.contains('\u{a0}') && t.ends_with(unit))
+        .collect();
+    marks.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    marks.into_iter().map(|(t, _)| t).collect()
+}
+
+/// A set range's marks never carry a digit the channel doesn't: I holds 1.5 µA, read to the
+/// nanoamp. Set 4 nA wide, a tenth of it is finer than a nanoamp, so the marks step by 1 nA; 1 nA
+/// wide and off its steps, one nanoamp falls inside and one mark draws; half a nanoamp between two,
+/// none.
+#[test]
+fn a_set_ranges_marks_keep_to_the_channels_digits_one_or_none_where_the_steps_are_wide() {
+    let marks = |low: f64, high: f64| {
+        let (mut h, _gate) = showing(
+            Capture::new(1000, 10_000, |_| 1500).write(),
+            at(SECOND..2 * SECOND),
+            true,
+        );
+        h.state_mut().state.y = Y::Fixed { low, high };
+        wait(&mut h);
+        mark_texts(&h, "A")
+    };
+    assert_eq!(marks(1.5e-6, 1.504e-6), ["1.504\u{a0}µA", "1.500\u{a0}µA"]);
+    assert_eq!(marks(1.5003e-6, 1.5013e-6), ["1.501\u{a0}µA"]);
+    assert_eq!(marks(1.5003e-6, 1.5008e-6), Vec::<String>::new());
+}
+
+/// An overlaid trace's own scale labels its set range's ends to its channel's digits: I, read to
+/// a tenth of a milliamp, set 0.1 mA wide, labels 100.1 mA and 100.0 mA, not to the hundredth a
+/// place finer than its marks would give.
+#[test]
+fn an_own_scales_ends_keep_to_the_channels_digits() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    h.state_mut().traces[3].y = Y::Fixed {
+        low: 0.10003,
+        high: 0.10013,
+    };
+    h.step();
+    let load = mark_texts(&h, "mA");
+    assert_eq!(load, ["100.1\u{a0}mA", "100.0\u{a0}mA"]);
+}
+
+/// A shared scale set narrow marks by the finest resolution among its traces, and its name says
+/// the one value where its marks meet: the rails, read to the millivolt, set 1 mV wide off their
+/// steps, mark 1.001 V once.
+#[test]
+fn a_shared_scale_set_narrow_marks_one_value_and_says_it_once() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    h.state_mut().traces[0].y = Y::Fixed {
+        low: 1.0003,
+        high: 1.0013,
+    };
+    h.step();
+    assert_eq!(mark_texts(&h, "V"), ["1.001\u{a0}V"]);
+    let said: Vec<String> = (h.query_all_by_label_contains("Scale of Rails"))
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("Scale of Rails (V5, V3, V1), 1.001\u{a0}V."),
+        "{said:?}"
+    );
+}

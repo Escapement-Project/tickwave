@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampRange, fitRange, moveRange, rangeMarks, rounded, scaleLimits, zoomRange, type ValueRange } from "../src/render/scale.ts";
+import { clampRange, edgePlace, fitRange, markPlaces, moveRange, rangeMarks, rounded, scaleLimits, zoomRange, type ValueRange } from "../src/render/scale.ts";
 import { runTable } from "./tables.ts";
 
 /** The limits a row's `limits` names: what scaleLimits gives for its `whole` and `resolution`. */
@@ -20,14 +20,16 @@ runTable("scale", {
   clamp_range: (a) => clampRange(a.range, limits(a.limits)),
   fit_range: (a) => fitRange(a.min, a.max, limits(a.limits)),
   rounded: (a) => rounded(a.range, a.resolution),
-  range_marks: (a) => rangeMarks(a.range),
+  range_marks: (a) => rangeMarks(a.range, a.resolution ?? null),
+  edge_place: (a) => edgePlace(a.range, a.resolution ?? null),
+  mark_places: (a) => markPlaces(a.range, a.marks),
 });
 
 test("rangeMarks: across a sweep of ranges, labels inside each, within a quarter of it from its edge", () => {
   for (let k = 0; k < 500; k++) {
     const lo = Math.sin(k) * 10 ** ((k % 7) - 3);
     const hi = lo + 10 ** ((k % 5) - 4) * (1 + (k % 13));
-    const { top, bottom } = rangeMarks({ lo, hi });
+    const { top, bottom } = rangeMarks({ lo, hi }, null)!;
     assert.ok(bottom >= lo - 1e-9 * (hi - lo) && top <= hi + 1e-9 * (hi - lo), `${bottom} to ${top} outside ${lo} to ${hi}`);
     assert.ok(hi - top <= (hi - lo) / 4 && bottom - lo <= (hi - lo) / 4, `${lo} to ${hi}: ${bottom} and ${top}`);
   }

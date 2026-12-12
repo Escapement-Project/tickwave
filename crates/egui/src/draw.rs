@@ -11,7 +11,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::{self, Dash, LookColour, Stretch};
-use escapement_tickwave_view::scale::{ValueRange, range_marks};
+use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
@@ -256,6 +256,9 @@ pub(crate) struct TraceRow<'a> {
     pub channel: usize,
     pub rect: Rect,
     pub y: (f64, f64),
+    /// What its scale labels over `y`: marks at their values, or under an overlaid row's own
+    /// scale the range's ends; none where no round value falls inside.
+    pub marks: Option<Marks>,
     pub data: Option<Trace<'a>>,
 }
 
@@ -1451,23 +1454,22 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
                 if read { p.ink } else { p.ink_2 },
             ));
         }
-        let Some(m) = range_marks(ValueRange {
-            lo: row.y.0,
-            hi: row.y.1,
-        }) else {
+        let Some(m) = row.marks else {
             continue;
         };
         let unit = info.map_or("", |info| info.unit.as_str());
         let texts = format_marks(m.top, m.bottom, m.place, unit);
-        for (value, text, align, nudge) in [
-            (m.top, texts.as_ref().map(|t| &t.0), Align2::RIGHT_TOP, 1.0),
-            (
-                m.bottom,
-                texts.as_ref().map(|t| &t.1),
-                Align2::RIGHT_BOTTOM,
-                -1.0,
-            ),
-        ] {
+        let range = ValueRange {
+            lo: row.y.0,
+            hi: row.y.1,
+        };
+        // The top one's label under its rule, the bottom one's over it; one where they meet, on
+        // the side that keeps it in the row.
+        for (value, under) in mark_places(range, &m) {
+            let (text, align, nudge) = match under {
+                true => (texts.as_ref().map(|t| &t.0), Align2::RIGHT_TOP, 1.0),
+                false => (texts.as_ref().map(|t| &t.1), Align2::RIGHT_BOTTOM, -1.0),
+            };
             let y = row.y_at(value);
             painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], hair);
             if let Some(text) = text {
@@ -1570,10 +1572,7 @@ fn stacked_marks(
                 .channels
                 .get(row.channel)
                 .map_or("", |c| c.unit.as_str());
-            let m = range_marks(ValueRange {
-                lo: row.y.0,
-                hi: row.y.1,
-            })?;
+            let m = row.marks?;
             Some((place, format_marks(m.top, m.bottom, m.place, unit)?))
         })
         .collect();

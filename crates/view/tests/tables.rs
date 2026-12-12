@@ -188,6 +188,10 @@ fn readouts() {
             ratio(&a["m"])
         )),
         "format_bytes" => json!(readouts::format_bytes(uint(&a["n"]))),
+        "nice_step" => readouts::nice_step(f(&a["x"])).map_or(
+            Value::Null,
+            |s| json!({"step": num(s.step), "place": s.place}),
+        ),
         "format_rate" => json!(readouts::format_rate(
             uint(&a["periods"]),
             int(&a["span"]),
@@ -222,6 +226,12 @@ fn readouts() {
             int(&a["end"])
         )),
         "format_count" => json!(readouts::format_count(int(&a["n"]))),
+        "format_marks_said" => json!(readouts::format_marks_said(
+            f(&a["top"]),
+            f(&a["bottom"]),
+            int(&a["place"]) as i32,
+            a["unit"].as_str().unwrap()
+        )),
         "format_marks" => readouts::format_marks(
             f(&a["top"]),
             f(&a["bottom"]),
@@ -378,10 +388,30 @@ fn scale() {
             Value::Null,
             |r| json!({"lo": num(r.lo), "hi": num(r.hi), "place": r.place}),
         ),
-        "range_marks" => scale::range_marks(range_in(&a["range"])).map_or(
-            Value::Null,
-            |m| json!({"top": num(m.top), "bottom": num(m.bottom), "place": m.place}),
-        ),
+        "range_marks" => scale::range_marks(range_in(&a["range"]), opt(&a["resolution"], f))
+            .map_or(
+                Value::Null,
+                |m| json!({"top": num(m.top), "bottom": num(m.bottom), "place": m.place}),
+            ),
+        "edge_place" => json!(scale::edge_place(
+            range_in(&a["range"]),
+            opt(&a["resolution"], f)
+        )),
+        "mark_places" => {
+            let m = &a["marks"];
+            let marks = scale::Marks {
+                top: f(&m["top"]),
+                bottom: f(&m["bottom"]),
+                place: int(&m["place"]) as i32,
+            };
+            let places = scale::mark_places(range_in(&a["range"]), &marks);
+            json!(
+                places
+                    .iter()
+                    .map(|&(v, under)| json!([num(v), under]))
+                    .collect::<Vec<_>>()
+            )
+        }
         other => panic!("scale has no {other}"),
     });
 }

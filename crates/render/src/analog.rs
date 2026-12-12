@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::scale::{
-    Marks, ScaleLimits, ValueRange, fit_range, range_marks, rounded,
+    Marks, ScaleLimits, ValueRange, edge_place, fit_range, mark_places, range_marks, rounded,
 };
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{AnalogColumns, Drawn, Oversample, Point, Recording};
@@ -29,13 +29,13 @@ const INSET: f64 = 6.0;
 /// The samples stand this far apart, in CSS px, before each takes a dot.
 const DOTS_APART: f64 = 8.0;
 
-/// A row's value range: the values at its bottom and top, and the values its two marks label with
-/// the decimal place they carry.
+/// A row's value range: the values at its bottom and top, and the values its marks label with the
+/// decimal place they carry; none where no round value falls inside (`range_marks`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Values {
     pub lo: f64,
     pub hi: f64,
-    pub marks: Marks,
+    pub marks: Option<Marks>,
 }
 
 /// The least and greatest value channel `c` holds over the whole recording, as a view's base reads
@@ -67,34 +67,34 @@ pub(crate) fn whole(lo: f64, hi: f64, resolution: Option<f64>) -> Option<Values>
     Some(Values {
         lo: r.lo,
         hi: r.hi,
-        marks: Marks {
+        marks: Some(Marks {
             top: r.hi,
             bottom: r.lo,
             place: r.place,
-        },
+        }),
     })
 }
 
-/// `whole` fitted to the values `shown`, within `limits`, its marks a set range's (`range_marks`);
-/// `whole` where none were shown. With `edges`, as an overlaid trace on its own scale has them: the
-/// marks at the range's edges, a place finer than a set range's.
+/// `whole` fitted to the values `shown`, within `limits`, its marks a set range's (`range_marks`)
+/// by `resolution`; `whole` where none were shown. With `edges`, as an overlaid trace on its own
+/// scale has them: the marks at the range's edges, at `edge_place`.
 pub(crate) fn fitted(
     whole: &Values,
     shown: Option<ValueRange>,
     limits: &ScaleLimits,
+    resolution: Option<f64>,
     edges: bool,
 ) -> Values {
-    let fit = shown.and_then(|v| fit_range(v.lo, v.hi, limits));
-    let Some((r, m)) = fit.and_then(|r| Some((r, range_marks(r)?))) else {
+    let Some(r) = shown.and_then(|v| fit_range(v.lo, v.hi, limits)) else {
         return *whole;
     };
     let marks = match edges {
-        true => Marks {
+        true => edge_place(r, resolution).map(|place| Marks {
             top: r.hi,
             bottom: r.lo,
-            place: m.place - 1,
-        },
-        false => m,
+            place,
+        }),
+        false => range_marks(r, resolution),
     };
     Values {
         lo: r.lo,
@@ -116,9 +116,10 @@ pub(crate) fn value_y((top, height): (f64, f64), r: &Values, v: f64) -> f64 {
     bottom - (v - r.lo) / (r.hi - r.lo) * (height - 2.0 * INSET)
 }
 
-/// `r`'s two labels, top and bottom, in `unit`; None where its marks aren't finite.
+/// `r`'s two labels, top and bottom, in `unit`; None where it has no marks or they aren't finite.
 pub(crate) fn labels(r: &Values, unit: &str) -> Option<(String, String)> {
-    format_marks(r.marks.top, r.marks.bottom, r.marks.place, unit)
+    let m = r.marks?;
+    format_marks(m.top, m.bottom, m.place, unit)
 }
 
 /// The width the names column needs for `r`'s labels.
@@ -163,9 +164,10 @@ pub(crate) fn rules(l: &Layout, ys: &[f64], s: f64, out: &mut Vec<Item>) {
     });
 }
 
-/// A channel's row's two marks, as `#drawRow` writes them: each label at its value in the names
+/// A channel's row's marks, as `#drawScaleMarks` writes them: each label at its value in the names
 /// column, right-aligned to it, the top one under its rule and the bottom one over it, and a
-/// hairline across the plot at each.
+/// hairline across the plot at each; one where the two meet, on the side that keeps it in the row
+/// (`mark_places`).
 pub(crate) fn marks(
     text: &Text,
     l: &Layout,
@@ -175,16 +177,23 @@ pub(crate) fn marks(
     s: f64,
     out: &mut Vec<Item>,
 ) {
-    let Some((top_label, bottom_label)) = labels(r, unit) else {
+    let (Some(m), Some((top_label, bottom_label))) = (r.marks, labels(r, unit)) else {
         return;
     };
-    let (top, bottom) = (
-        value_y(row, r, r.marks.top),
-        value_y(row, r, r.marks.bottom),
-    );
-    right_aligned(text, l.left - 6.0, top + 7.0, &top_label, s, out);
-    right_aligned(text, l.left - 6.0, bottom + 2.0, &bottom_label, s, out);
-    let ys = [(top + 0.5).round() + 0.5, (bottom - 0.5).round() + 0.5];
+    let mut ys = Vec::new();
+    for (value, under) in mark_places(ValueRange { lo: r.lo, hi: r.hi }, &m) {
+        let y = value_y(row, r, value);
+        match under {
+            true => {
+                right_aligned(text, l.left - 6.0, y + 7.0, &top_label, s, out);
+                ys.push((y + 0.5).round() + 0.5);
+            }
+            false => {
+                right_aligned(text, l.left - 6.0, y + 2.0, &bottom_label, s, out);
+                ys.push((y - 0.5).round() + 0.5);
+            }
+        }
+    }
     rules(l, &ys, s, out);
 }
 

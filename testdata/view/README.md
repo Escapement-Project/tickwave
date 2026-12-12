@@ -8,10 +8,10 @@ core's `crates/view/tests/tables.rs` reads the files of its modules, egui's deco
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
-| `readouts.json` | readouts with the digits their source supports: intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes | `web/src/readouts.ts`; `readouts.test.ts` | `readouts`; `tables.rs` |
+| `readouts.json` | readouts with the digits their source supports: intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes, and the round step a scale's marks fall on | `web/src/readouts.ts`; `readouts.test.ts` | `readouts`; `tables.rs` |
 | `periods.json` | a span's periods as `PeriodCounter` counts them in its two passes, gaps included | `web/src/readouts.ts`; `periods.test.ts` | `readouts` (`PeriodCounter`); `tables.rs` |
 | `time.json` | times as attributes and annotations write them, to ticks | `web/src/time.ts`; `time.test.ts` | `time`; `tables.rs` |
-| `scale.json` | an analog row's whole range out to round steps, and its value range as the reader zooms and moves it | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
+| `scale.json` | an analog row's whole range out to round steps, its value range as the reader zooms and moves it, and the marks its scale labels, never finer than the channel's resolution | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
 | `axis.json` | the time axis's labelled ticks | `web/src/render/axis.ts`; `layout.test.ts` | `axis`; `tables.rs` |
 | `columns.json` | what each pixel column of a row shows | `web/src/render/columns.ts`; `columns.test.ts` | `columns`; `tables.rs` |
 | `probe.json` | a pulse around a tick and its figures, a crowded pixel's edges and share high, a channel's known span around a tick, and an analog channel at a pixel | `web/src/probe.ts`; `probe.test.ts` | `probe`; `tables.rs` |

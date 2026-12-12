@@ -1104,15 +1104,15 @@ fn a_flat_channels_row_is_one_resolution_step_its_marks_in_the_channels_digits()
     assert_eq!(labels, ["101\u{a0}mV", "100\u{a0}mV"]);
 }
 
-#[test]
-fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
+/// A recording of two channels in V at 1 MHz, a sample a tick from tick 0, A a code a mV with
+/// codes `a` and B a code each 10 mV with codes `b`, overlaid on one scale, B first.
+fn shared_by_two_resolutions(a: &[u64], b: &[u64]) -> Recording {
     use escapement_tickwave_view::format::header::{
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
         SourceHeader,
     };
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
-    // Both at 100 mV throughout: A a code a mV, B a code each 10 mV.
     let timebase = Ratio::integer(1_000_000).unwrap();
     // A code's value in V, in lowest terms: 1/1000 and 1/100.
     let channel = |name: &str, per: i64| {
@@ -1129,19 +1129,29 @@ fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     w.run(0, 0, 0).unwrap();
     w.run(1, 0, 0).unwrap();
-    for _ in 0..1000 {
-        w.sample(0, 100u64).unwrap();
-        w.sample(1, 10u64).unwrap();
+    for (&a, &b) in a.iter().zip(b) {
+        w.sample(0, a).unwrap();
+        w.sample(1, b).unwrap();
     }
     let mut bytes = w.take_output();
-    bytes.extend(w.finish(1000, &[], Finish::default()).unwrap().tail);
+    bytes.extend(
+        w.finish(a.len() as i64, &[], Finish::default())
+            .unwrap()
+            .tail,
+    );
     let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
     let id = rec.content_id().unwrap();
     let sidecar = format!(
         "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
          [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"B\" }}, {{ channel = \"A\" }}]\n"
     );
-    let rec = rec.with_sidecar(&sidecar, &[]).unwrap();
+    rec.with_sidecar(&sidecar, &[]).unwrap()
+}
+
+#[test]
+fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
+    // Both at 100 mV throughout.
+    let rec = shared_by_two_resolutions(&[100; 1000], &[10; 1000]);
     let out = svg(&rec, &Ask::new(0..1000, vec![0, 1]).width(200.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
     // No spread: the range spans A's 1 mV, the finer, one step of it: 100 mV to 101 mV, in whole
@@ -1157,6 +1167,20 @@ fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
             "{k}: {ys:?}"
         );
     }
+}
+
+#[test]
+fn a_shared_fitted_row_marks_by_its_finest_resolution() {
+    // A climbs a millivolt a tick from 100 mV; B holds 100 mV. Over ticks 0 to 3 they show 100 to
+    // 103 mV, fitted to 99.5 to 103.5 mV, four of A's steps. Marked by A's millivolt, the finer:
+    // 103 mV and 100 mV. By B's 10 mV, the first trace's, it would be 100 mV alone.
+    let a: Vec<u64> = (100..1100).collect();
+    let rec = shared_by_two_resolutions(&a, &[10; 1000]);
+    let ask = Ask::new(0..3, vec![0, 1]).width(300.0).values(Values::Fit);
+    assert_eq!(
+        mark_labels(&rec, &ask),
+        ["103\u{a0}mV".to_owned(), "100\u{a0}mV".to_owned()]
+    );
 }
 
 /// A recording of analog channels in V at 1 MHz, a code a mV, a sample a tick from tick 0:
@@ -1295,5 +1319,33 @@ fn fitted_an_overlaid_row_shares_one_range_or_marks_each_traces_edges() {
     assert_eq!(
         mark_labels(&own, &ask),
         [nb("1.250 V"), nb("1.000 V"), nb("2.500 V"), nb("2.000 V")]
+    );
+}
+
+#[test]
+fn fitted_marks_keep_to_the_channels_digits_one_where_its_steps_leave_one_inside() {
+    let nb = |s: &str| s.replace(' ', "\u{a0}");
+    // Four samples of the 1 mV ramp fit 0.9995 V to 1.0035 V: a tenth of it is finer than the
+    // resolution, so the marks step by 1 mV, 1.003 V and 1.000 V.
+    let rec = ramps(&two_ramps()[..1], None);
+    let narrow = Ask::new(0..3, vec![0]).width(400.0).values(Values::Fit);
+    assert_eq!(mark_labels(&rec, &narrow), [nb("1.003 V"), nb("1.000 V")]);
+    // 100 mV, then 101 mV: the whole range is those two. The first half's one value fits the
+    // least span, 1 mV, about it, 99.5 mV to 100.5 mV, where 100 mV is the one step inside: one
+    // mark, in the middle of the row, its label under its rule, 7 px under 42 px.
+    let step: Vec<u64> = (0..2000)
+        .map(|k| if k < 1000 { 100 } else { 101 })
+        .collect();
+    let rec = ramps(&[step], None);
+    let one = Ask::new(0..1000, vec![0]).width(400.0).values(Values::Fit);
+    let out = svg(&rec, &one);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    assert_eq!(marks(&doc), [(nb("100 mV"), 98.0)]);
+    // Each on its own scale, the ends of each fitted range to the channel's millivolts.
+    let own = ramps(&two_ramps(), Some("own"));
+    let ask = Ask::new(0..3, vec![0, 1]).width(300.0).values(Values::Fit);
+    assert_eq!(
+        mark_labels(&own, &ask),
+        [nb("1.004 V"), nb("1.000 V"), nb("2.006 V"), nb("2.000 V")]
     );
 }

@@ -231,11 +231,14 @@ fn fitted(
     };
     let limits = overlay::limits(scale, &wholes, &resolutions);
     let shown = overlay::ranges(scale, &shown);
-    (o.traces.iter().zip(shown).zip(limits))
-        .map(|((t, shown), limits)| {
+    // A shared row marks by its finest resolution, each own scale by its channel's.
+    let finest = resolutions.iter().flatten().copied().reduce(f64::min);
+    (o.traces.iter().zip(shown).zip(limits).zip(&resolutions))
+        .map(|(((t, shown), limits), &own)| {
             let whole = t.range?;
+            let by = if o.shared { finest } else { own };
             Some(match limits {
-                Some(l) => analog::fitted(&whole, shown, &l, !o.shared),
+                Some(l) => analog::fitted(&whole, shown, &l, by, !o.shared),
                 None => whole,
             })
         })
@@ -555,7 +558,8 @@ pub fn render(
                 let r = match fit {
                     true => {
                         let shown = analog::shown(&a.read(), &window);
-                        analog::fitted(whole, shown, &limits(whole, resolution(c)), false)
+                        let by = resolution(c);
+                        analog::fitted(whole, shown, &limits(whole, by), by, false)
                     }
                     false => *whole,
                 };

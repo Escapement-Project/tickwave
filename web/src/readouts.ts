@@ -587,8 +587,17 @@ export function formatMarks(top: number, bottom: number, place: number, unit: st
   }, [PAST, PAST]);
 }
 
-/** 1, 2 or 5 times a power of ten, the smallest not below x > 0, and that power's exponent. */
-export function niceStep(x: number): { step: number; place: number } {
+/** What a scale's marks say, as its accessible name reads them: "{bottom} to {top}", each as
+ * `formatMarks` reads it, or the one value where the two meet. */
+export function formatMarksSaid(top: number, bottom: number, place: number, unit: string): string {
+  const [t, b] = formatMarks(top, bottom, place, unit);
+  return top === bottom ? t : `${b} to ${t}`;
+}
+
+/** 1, 2 or 5 times a power of ten, the smallest not below x, and that power's exponent. Null
+ * unless x is finite and positive, where no step is the smallest. */
+export function niceStep(x: number): { step: number; place: number } | null {
+  if (!(Number.isFinite(x) && x > 0)) return null;
   let place = Math.floor(Math.log10(x));
   for (;;) {
     for (const m of [1, 2, 5]) {

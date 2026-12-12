@@ -11,9 +11,9 @@ use egui::{
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::{Annotation, OverlayScale, Role};
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
-use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
+use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks_said};
 use escapement_tickwave_view::scale::{
-    ScaleLimits, ValueRange, range_marks, rounded, scale_limits,
+    Marks, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
 use escapement_tickwave_view::{
     ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution,
@@ -1060,6 +1060,36 @@ fn resolution(facts: &Facts, channel: usize) -> Option<f64> {
     (facts.channels.get(channel))
         .and_then(|c| c.resolution)
         .map(Resolution::step)
+}
+
+/// What trace row `row`'s scale labels over its range: its marks (`range_marks`) by its channel's
+/// resolution, a shared overlaid row's by the finest of its traces'; under an overlaid row's own
+/// scale, the range's ends at `edge_place`.
+fn marks_of(
+    row: usize,
+    traces: &[draw::TraceRow<'_>],
+    layout: &Layout,
+    facts: &Facts,
+) -> Option<Marks> {
+    let t = &traces[row];
+    let r = ValueRange {
+        lo: t.y.0,
+        hi: t.y.1,
+    };
+    match layout.overlaid_of(row) {
+        Some(o) if !o.shared => edge_place(r, resolution(facts, t.channel)).map(|place| Marks {
+            top: r.hi,
+            bottom: r.lo,
+            place,
+        }),
+        Some(o) => {
+            let finest = (o.traces.iter())
+                .filter_map(|&(k, _)| resolution(facts, traces[k].channel))
+                .reduce(f64::min);
+            range_marks(r, finest)
+        }
+        None => range_marks(r, resolution(facts, t.channel)),
+    }
 }
 
 /// Channel `channel`'s whole range, from its columns over the extent in the answer held, the
@@ -2367,6 +2397,7 @@ impl Widget for Graph<'_> {
                 channel,
                 rect,
                 y: (0.0, 1.0),
+                marks: None,
                 data: held.as_ref().and_then(|h| Trace::of(h, channel)),
             })
             .collect();
@@ -2463,6 +2494,9 @@ impl Widget for Graph<'_> {
         for o in layout.overlaid.iter().filter(|o| o.shared) {
             let y = traces[o.traces[0].0].y;
             o.traces.iter().for_each(|&(t, _)| traces[t].y = y);
+        }
+        for i in 0..traces.len() {
+            traces[i].marks = marks_of(i, &traces, &layout, &facts);
         }
         self.name_scales(&scales, &traces, &layout, &facts);
         if let Some(rect) = live {
@@ -2925,12 +2959,8 @@ impl Graph<'_> {
                 .channels
                 .get(t.channel)
                 .map_or("", |c| c.unit.as_str());
-            range_marks(ValueRange {
-                lo: t.y.0,
-                hi: t.y.1,
-            })
-            .and_then(|m| format_marks(m.top, m.bottom, m.place, unit))
-            .map(|(top, bottom)| format!("{bottom} to {top}"))
+            let m = t.marks?;
+            format_marks_said(m.top, m.bottom, m.place, unit)
         };
         for (row, scale) in scales {
             scale.widget_info(|| {

@@ -6,7 +6,7 @@ import { around, citesItem, indexAnnotations, ofKind, stepCount, stepFrom, stepK
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
-import { formatInterval, formatMarks } from "../readouts.ts";
+import { formatInterval, formatMarksSaid } from "../readouts.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, type Row, type RowRange } from "../render/plot.ts";
@@ -1345,7 +1345,8 @@ export class TickwaveView extends TickwaveElement {
       s.tabIndex = this.#valuesFit ? -1 : 0;
       s.classList.toggle("fitted", this.#valuesFit);
       const keys = this.#valuesFit ? "" : " Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, Home shows the whole range.";
-      s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r)}, ${this.#scaleSays(r)}.${keys}`);
+      const says = this.#scaleSays(r);
+      s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r)}${says ? `, ${says}` : ""}.${keys}`);
     });
     for (const s of this.#scales.splice(l.rows.length)) s?.remove();
   }
@@ -1353,13 +1354,18 @@ export class TickwaveView extends TickwaveElement {
   /** What analog row `r`'s scale labels, bottom to top: an own scale's each trace's, by its name. */
   #scaleSays(r: Row): string {
     const labels = (range: RowRange, unit: string) => {
-      const [top, bottom] = formatMarks(range.marks.top, range.marks.bottom, range.marks.place, unit);
-      return `${bottom} to ${top}`;
+      const m = range.marks;
+      return m && formatMarksSaid(m.top, m.bottom, m.place, unit);
     };
     const o = r.overlay;
     const unit = (t: Track) => (t.channel.kind === "analog" ? t.channel.unit : "");
-    if (!o || o.overlay.scale === "shared") return labels(r.range!, unit(r.track));
-    return o.traces.flatMap((t) => (t.range ? [`${this.#plot.shownName(t.track.channel)} ${labels(t.range, unit(t.track))}`] : [])).join(", ");
+    if (!o || o.overlay.scale === "shared") return labels(r.range!, unit(r.track)) ?? "";
+    return o.traces
+      .flatMap((t) => {
+        const said = t.range && labels(t.range, unit(t.track));
+        return said ? [`${this.#plot.shownName(t.track.channel)} ${said}`] : [];
+      })
+      .join(", ");
   }
 
   /**

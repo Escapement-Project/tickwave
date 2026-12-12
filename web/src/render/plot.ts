@@ -6,7 +6,7 @@ import { covers, laneAnnotations, noteText, type Annotation, type Resolved } fro
 import { rgba, type Palette } from "../palette.ts";
 import { formatMarks, MINUS, NBSP } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
-import { clampRange, fitRange, rangeMarks, rounded, scaleLimits, type ScaleLimits, type ValueRange } from "./scale.ts";
+import { clampRange, edgePlace, fitRange, markPlaces, rangeMarks, rounded, scaleLimits, type Marks, type ScaleLimits, type ValueRange } from "./scale.ts";
 import { limits as overlayLimits, ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
 import {
   axisPeriod,
@@ -229,8 +229,8 @@ interface Planned {
 }
 
 export interface RowRange extends ValueRange {
-  /** The labelled values, each a multiple of 10^place. */
-  readonly marks: { readonly top: number; readonly bottom: number; readonly place: number };
+  /** The labelled values, each a multiple of 10^place; null where none falls inside (`rangeMarks`). */
+  readonly marks: Marks | null;
 }
 
 /** A band above the first row of a group of channels, such as one input of a merge, with its name. */
@@ -683,7 +683,7 @@ export class Plot {
     const c = t.channel;
     if (c.kind !== "analog") return undefined;
     const set = this.ranges.get(t.index);
-    if (set) return { lo: set.lo, hi: set.hi, marks: rangeMarks(set) };
+    if (set) return { lo: set.lo, hi: set.hi, marks: rangeMarks(set, c.resolution) };
     const whole = this.wholeRange(t);
     if (!whole) return undefined;
     return { lo: whole.lo, hi: whole.hi, marks: { top: whole.hi, bottom: whole.lo, place: whole.place } };
@@ -698,16 +698,18 @@ export class Plot {
     const traces = o.traces.map((t) => t.track);
     if (shared) {
       const set = this.ranges.get(traces[0].index);
-      if (set) return traces.map(() => ({ lo: set.lo, hi: set.hi, marks: rangeMarks(set) }));
+      if (set) return traces.map(() => ({ lo: set.lo, hi: set.hi, marks: rangeMarks(set, this.#finest(traces)) }));
       const whole = this.#sharedWhole(traces);
       return traces.map(() => (whole ? { lo: whole.lo, hi: whole.hi, marks: { top: whole.hi, bottom: whole.lo, place: whole.place } } : undefined));
     }
     return traces.map((t) => {
       const r = this.#rowRange(t);
       if (!r) return undefined;
-      // Unzoomed, its edges are its whole's round steps; zoomed, a place finer than its marks'.
-      const place = this.ranges.has(t.index) ? r.marks.place - 1 : r.marks.place;
-      return { lo: r.lo, hi: r.hi, marks: { top: r.hi, bottom: r.lo, place } };
+      // Unzoomed, its edges are its whole's round steps; zoomed, a place finer than its marks',
+      // never finer than its channel's digits.
+      const c = t.channel;
+      const place = this.ranges.has(t.index) ? edgePlace(r, c.kind === "analog" ? c.resolution : null) : r.marks?.place;
+      return { lo: r.lo, hi: r.hi, marks: place === null || place === undefined ? null : { top: r.hi, bottom: r.lo, place } };
     });
   }
 
@@ -1412,24 +1414,7 @@ export class Plot {
     ctx.textAlign = "left";
     if (name) ctx.fillText(name, 6 + this.grip, r.top + r.height / 2 + 4, room);
     if (r.range && c.kind === "analog") {
-      // Each label sits on its rule, the top one under it and the bottom one over it.
-      const m = r.range.marks;
-      const top = this.valueY(r, m.top);
-      const bottom = this.valueY(r, m.bottom);
-      ctx.font = this.#font(AXIS_PX);
-      ctx.textAlign = "right";
-      ctx.fillStyle = p.ink2;
-      const [topLabel, bottomLabel] = formatMarks(m.top, m.bottom, m.place, c.unit);
-      ctx.fillText(topLabel, l.plotLeft - 6, top + 7);
-      ctx.fillText(bottomLabel, l.plotLeft - 6, bottom + 2);
-      ctx.strokeStyle = p.hair;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (const y of [Math.round(top + 0.5) + 0.5, Math.round(bottom - 0.5) + 0.5]) {
-        ctx.moveTo(l.plotLeft, y);
-        ctx.lineTo(l.plotRight, y);
-      }
-      ctx.stroke();
+      if (r.range.marks) this.#drawScaleMarks(r, r.range, r.range.marks, c.unit);
       this.#shown.delete(r.track.index);
     }
     // An analog row before its base lands has no whole range to place a value by: its name alone,
@@ -1443,6 +1428,33 @@ export class Plot {
       return;
     }
     this.#drawTrace(r, r.track, r.range, null, grid, revealX);
+  }
+
+  /** Row `r`'s marks `m` over `range` in `unit`: each label at its value in the names column, on
+   * its rule across the plot, the top one under it and the bottom one over it; one where the two
+   * meet, on the side that keeps it in the row (`markPlaces`). */
+  #drawScaleMarks(r: Row, range: ValueRange, m: Marks, unit: string): void {
+    const l = this.layout!;
+    const p = this.palette!;
+    const ctx = this.#ctx;
+    ctx.font = this.#font(AXIS_PX);
+    ctx.textAlign = "right";
+    ctx.fillStyle = p.ink2;
+    const [topLabel, bottomLabel] = formatMarks(m.top, m.bottom, m.place, unit);
+    const rules: number[] = [];
+    for (const [value, under] of markPlaces(range, m)) {
+      const y = this.valueY(r, value);
+      ctx.fillText(under ? topLabel : bottomLabel, l.plotLeft - 6, under ? y + 7 : y + 2);
+      rules.push(under ? Math.round(y + 0.5) + 0.5 : Math.round(y - 0.5) + 0.5);
+    }
+    ctx.strokeStyle = p.hair;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const y of rules) {
+      ctx.moveTo(l.plotLeft, y);
+      ctx.lineTo(l.plotRight, y);
+    }
+    ctx.stroke();
   }
 
   /**
@@ -1479,17 +1491,14 @@ export class Plot {
     ctx.fillStyle = p.ink2;
     const marked = o.traces.flatMap((t, k) => {
       const c = t.track.channel;
-      return t.range && c.kind === "analog" ? [{ k, range: t.range, labels: formatMarks(t.range.marks.top, t.range.marks.bottom, t.range.marks.place, c.unit) }] : [];
+      const m = t.range?.marks;
+      return t.range && m && c.kind === "analog" ? [{ k, range: t.range, marks: m, unit: c.unit, labels: formatMarks(m.top, m.bottom, m.place, c.unit) }] : [];
     });
     const rules: number[] = [];
     let marksWidth = 0;
     if (shared && marked.length > 0) {
-      const { range, labels } = marked[0];
-      const top = this.valueY(r, range.marks.top);
-      const bottom = this.valueY(r, range.marks.bottom);
-      ctx.fillText(labels[0], l.plotLeft - 6, top + 7);
-      ctx.fillText(labels[1], l.plotLeft - 6, bottom + 2);
-      rules.push(Math.round(top + 0.5) + 0.5, Math.round(bottom - 0.5) + 0.5);
+      const { range, marks, unit, labels } = marked[0];
+      this.#drawScaleMarks(r, range, marks, unit);
       marksWidth = Math.max(...labels.map((t) => this.measure(t, axisFont)));
     } else if (marked.length > 0) {
       const widest = Math.max(...marked.flatMap((m) => m.labels.map((t) => this.measure(t, axisFont))));
