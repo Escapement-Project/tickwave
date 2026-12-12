@@ -324,18 +324,28 @@ pub fn overlaid(
     traces: &[usize],
     window: Range<i64>,
 ) -> Harness<'static, Host> {
+    overlaid_in(Arc::from(OVERLAID), sidecar, traces, &[EN], window)
+}
+
+/// A harness showing the recording `bytes` as `overlaid` shows `OVERLAID`, its lanes `lanes`.
+pub fn overlaid_in(
+    bytes: Arc<[u8]>,
+    sidecar: Option<&str>,
+    traces: &[usize],
+    lanes: &[usize],
+    window: Range<i64>,
+) -> Harness<'static, Host> {
     let mut h = harness(ViewState {
         window: crate::Window::At(window),
         ..ViewState::default()
     });
-    let bytes: Arc<[u8]> = Arc::from(OVERLAID);
     let open = move || Ok(Arc::new(Arc::clone(&bytes)) as Arc<dyn Bytes>);
     let sidecar = sidecar.map(|s| (s, &[][..]));
     let viewer = Viewer::open_bytes(&h.ctx, open, ViewerOptions::default(), sidecar).unwrap();
     let host = h.state_mut();
     host.viewer = Some(viewer);
     (host.trace, host.flag, host.include_zero) = (None, None, false);
-    host.lanes = vec![EN];
+    host.lanes = lanes.to_vec();
     host.traces = traces.iter().copied().map(TraceState::new).collect();
     wait(&mut h);
     h

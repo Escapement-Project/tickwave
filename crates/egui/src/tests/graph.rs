@@ -1765,7 +1765,7 @@ fn an_overlaid_rows_scale_names_its_traces() {
 }
 
 /// The mark labels painted in the names column, top to bottom: texts in a unit, left of the plot.
-fn mark_texts(h: &Harness<'_, Host>, unit: &str) -> Vec<String> {
+pub(super) fn mark_texts(h: &Harness<'_, Host>, unit: &str) -> Vec<String> {
     let left = plot(h).left();
     let mut marks: Vec<(String, Rect)> = (texts(h).into_iter())
         .filter(|(t, r)| r.right() <= left && t.contains('\u{a0}') && t.ends_with(unit))

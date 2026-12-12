@@ -211,6 +211,103 @@ fn homes_whole_range_is_never_finer_than_the_resolution() {
     );
 }
 
+/// Home's whole range is marked at its edges, to the place it was rounded to, as the web view
+/// marks one: the fixture's I, 0 to 3 mA in steps of 1 mA, reads 3 mA and 0 mA, not marks a tenth
+/// of the range apart.
+#[test]
+fn homes_whole_range_is_marked_at_its_edges() {
+    let (mut h, _gate) = shown(false);
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.step();
+    assert_eq!(
+        super::graph::mark_texts(&h, "A"),
+        ["3\u{a0}mA", "0\u{a0}mA"]
+    );
+}
+
+/// A shared row's whole range is the one over all its traces' values, rounded once by the finest
+/// resolution among them, as the web view's: the rails, 1.78 V to 5.02 V, read to the millivolt,
+/// span 1 V to 6 V, marked 6 V and 1 V at its edges.
+#[test]
+fn homes_shared_whole_range_is_rounded_once_over_all_its_traces() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.step();
+    let Y::Fixed { low, high } = h.state().traces[0].y else {
+        panic!("the whole range, not {:?}", h.state().traces[0].y);
+    };
+    assert!(
+        (low - 1.0).abs() < 1e-9 && (high - 6.0).abs() < 1e-9,
+        "{low}..{high}"
+    );
+    let rails = super::graph::mark_texts(&h, "V");
+    assert!(
+        rails.starts_with(&["6\u{a0}V".to_owned(), "1\u{a0}V".to_owned()]),
+        "{rails:?}"
+    );
+}
+
+/// A shared row's whole range is rounded by the finest resolution among its traces: A and B both
+/// hold 100 mV, A read to the millivolt and B to ten. Home spans one of A's steps, 100 mV to
+/// 101 mV. The union of each one's own whole range would reach B's 110 mV.
+#[test]
+fn homes_shared_whole_range_is_rounded_by_the_finest_resolution() {
+    use escapement_tickwave_format::header::{
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
+        SourceHeader,
+    };
+    use escapement_tickwave_format::model::Ratio;
+    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let channel = |name: &str, per: i64| {
+        let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, per)));
+        let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
+        DeclaredChannel::new(name.into(), kind)
+    };
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let d = Declaration::new(
+        timebase,
+        vec![channel("A", 1000), channel("B", 100)],
+        vec![source],
+    );
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    w.run(0, 0, 0).unwrap();
+    w.run(1, 0, 0).unwrap();
+    for _ in 0..1000 {
+        w.sample(0, 100u64).unwrap();
+        w.sample(1, 10u64).unwrap();
+    }
+    let mut bytes = w.take_output();
+    bytes.extend(w.finish(1000, &[], Finish::default()).unwrap().tail);
+    let id = Footer::parse_file(&bytes).unwrap().header.content_id;
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
+         [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"B\" }}, {{ channel = \"A\" }}]\n"
+    );
+    let mut h = overlaid_in(Arc::from(bytes), Some(&sidecar), &[1, 0], &[], 0..1000);
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.step();
+    let Y::Fixed { low, high } = h.state().traces[0].y else {
+        panic!("the whole range, not {:?}", h.state().traces[0].y);
+    };
+    assert!(
+        (low - 0.1).abs() < 1e-12 && (high - 0.101).abs() < 1e-12,
+        "{low}..{high}"
+    );
+    assert_eq!(
+        super::graph::mark_texts(&h, "V"),
+        ["101\u{a0}mV", "100\u{a0}mV"]
+    );
+}
+
 /// Home's whole range, the plot's and a scale's, reaches zero where the graph includes zero: the
 /// fixture's V, a steady 3.3 V, from 0 out to round steps, 0 to 4 V. Without zero it stays by
 /// 3.3 V.

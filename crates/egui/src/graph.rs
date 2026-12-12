@@ -13,7 +13,7 @@ use escapement_tickwave_view::format::annotations::{Annotation, OverlayScale, Ro
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks_said};
 use escapement_tickwave_view::scale::{
-    Marks, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
+    Marks, Rounded, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
 use escapement_tickwave_view::{
     ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution,
@@ -1062,20 +1062,29 @@ fn resolution(facts: &Facts, channel: usize) -> Option<f64> {
         .map(Resolution::step)
 }
 
-/// What trace row `row`'s scale labels over its range: its marks (`range_marks`) by its channel's
-/// resolution, a shared overlaid row's by the finest of its traces'; under an overlaid row's own
-/// scale, the range's ends at `edge_place`.
+/// What trace row `row`'s scale labels over its range: at its whole range `whole`, that range's
+/// ends to the place it was rounded to, as the web view marks it; else its marks (`range_marks`)
+/// by its channel's resolution, a shared overlaid row's by the finest of its traces', and under an
+/// overlaid row's own scale the range's ends at `edge_place`.
 fn marks_of(
     row: usize,
     traces: &[draw::TraceRow<'_>],
     layout: &Layout,
     facts: &Facts,
+    whole: Option<Rounded>,
 ) -> Option<Marks> {
     let t = &traces[row];
     let r = ValueRange {
         lo: t.y.0,
         hi: t.y.1,
     };
+    if let Some(w) = whole.filter(|w| (w.lo, w.hi) == t.y) {
+        return Some(Marks {
+            top: w.hi,
+            bottom: w.lo,
+            place: w.place,
+        });
+    }
     match layout.overlaid_of(row) {
         Some(o) if !o.shared => edge_place(r, resolution(facts, t.channel)).map(|place| Marks {
             top: r.hi,
@@ -1092,15 +1101,10 @@ fn marks_of(
     }
 }
 
-/// Channel `channel`'s whole range, from its columns over the extent in the answer held, the
-/// strip's or a fallback's: their least and greatest values, reaching zero with `include_zero`,
-/// out to round steps, as the web view's `wholeRange` gives them. None until they hold a value.
-fn whole_range(
-    held: &Held,
-    channel: usize,
-    resolution: Option<f64>,
-    include_zero: bool,
-) -> Option<(f64, f64)> {
+/// Channel `channel`'s values over the extent in the answer held, from its columns there, the
+/// strip's or a fallback's: their least and greatest, reaching zero with `include_zero`, as the
+/// web view's `Track.wholeRange` gives them before they're rounded. None until they hold a value.
+fn raw_whole(held: &Held, channel: usize, include_zero: bool) -> Option<ValueRange> {
     let (request, answer) = (&held.request, &held.answer);
     let over = match request.strip {
         Some((c, _)) if c == channel => answer.strip.as_ref(),
@@ -1129,8 +1133,7 @@ fn whole_range(
         true => (lo.min(0.0), hi.max(0.0)),
         false => (lo, hi),
     };
-    let r = rounded(ValueRange { lo, hi }, resolution)?;
-    Some((r.lo, r.hi))
+    Some(ValueRange { lo, hi })
 }
 
 /// The keys a focused scale takes.
@@ -1779,7 +1782,9 @@ impl<'a> Graph<'a> {
         } = *frame;
         let trace = &traces[row];
         let (drawn, fit) = self.trace_range(row, traces, layout, view, shown);
-        let whole = held.and_then(|h| self.whole(h, facts, trace.channel));
+        let whole = held
+            .and_then(|h| self.whole(h, facts, trace.channel))
+            .map(|r| (r.lo, r.hi));
         let (now, fixed) = match self.row_y(layout, row) {
             Y::Fixed { low, high } => (ordered((low, high)), true),
             Y::Fit => (drawn, false),
@@ -1815,14 +1820,17 @@ impl<'a> Graph<'a> {
         if !o.shared {
             return o.traces.iter().map(|&(t, _)| scale_of(t)).collect();
         }
-        let Frame { facts, held, .. } = *frame;
+        let Frame {
+            facts,
+            held,
+            layout,
+            ..
+        } = *frame;
         let (_, mut shared) = scale_of(row);
-        let wholes: Vec<Option<ValueRange>> = (o.traces.iter())
-            .map(|&(t, _)| {
-                let whole = held.and_then(|h| self.whole(h, facts, traces[t].channel));
-                whole.map(|(lo, hi)| ValueRange { lo, hi })
-            })
-            .collect();
+        let whole = held
+            .and_then(|h| self.row_whole(h, facts, layout, traces, row))
+            .map(|r| ValueRange { lo: r.lo, hi: r.hi });
+        let wholes = vec![whole; o.traces.len()];
         let resolutions: Vec<Option<f64>> = (o.traces.iter())
             .map(|&(t, _)| resolution(facts, traces[t].channel))
             .collect();
@@ -2048,20 +2056,13 @@ impl<'a> Graph<'a> {
         if !self.values {
             return;
         }
-        let wholes: Vec<Option<(f64, f64)>> = (traces.iter())
-            .map(|t| {
-                held.filter(|_| !facts.live)
-                    .and_then(|h| self.whole(h, facts, t.channel))
-            })
-            .collect();
-        for (row, &own) in wholes.iter().enumerate() {
-            let whole = match layout.overlaid_of(row).filter(|o| o.shared) {
-                Some(o) => (o.traces.iter())
-                    .filter_map(|&(t, _)| wholes[t])
-                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))),
-                None => own,
-            };
-            *self.scale(row) = whole.map_or(Y::Fit, |(low, high)| Y::Fixed { low, high });
+        for row in 0..traces.len() {
+            let whole = (held.filter(|_| !facts.live))
+                .and_then(|h| self.row_whole(h, facts, layout, traces, row));
+            *self.scale(row) = whole.map_or(Y::Fit, |r| Y::Fixed {
+                low: r.lo,
+                high: r.hi,
+            });
         }
     }
 
@@ -2260,8 +2261,37 @@ impl<'a> Graph<'a> {
 
     /// Channel `channel`'s whole range from the answer held, reaching zero where the graph
     /// includes zero (`include_zero`).
-    fn whole(&self, held: &Held, facts: &Facts, channel: usize) -> Option<(f64, f64)> {
-        whole_range(held, channel, resolution(facts, channel), self.include_zero)
+    fn whole(&self, held: &Held, facts: &Facts, channel: usize) -> Option<Rounded> {
+        let raw = raw_whole(held, channel, self.include_zero)?;
+        rounded(raw, resolution(facts, channel))
+    }
+
+    /// Trace row `row`'s whole range: its channel's (`whole`), but an overlaid row's under a shared
+    /// scale is the one over all its traces' values, rounded once by the finest resolution among
+    /// them, as the web view's `#sharedWhole` gives it.
+    fn row_whole(
+        &self,
+        held: &Held,
+        facts: &Facts,
+        layout: &Layout,
+        traces: &[draw::TraceRow<'_>],
+        row: usize,
+    ) -> Option<Rounded> {
+        let Some(o) = layout.overlaid_of(row).filter(|o| o.shared) else {
+            return self.whole(held, facts, traces[row].channel);
+        };
+        let channels = o.traces.iter().map(|&(t, _)| traces[t].channel);
+        let raws: Vec<Option<ValueRange>> = (channels.clone())
+            .map(|c| raw_whole(held, c, self.include_zero))
+            .collect();
+        let finest = channels
+            .filter_map(|c| resolution(facts, c))
+            .reduce(f64::min);
+        let union = overlay::ranges(OverlayScale::Shared, &raws)
+            .first()
+            .copied()
+            .flatten()?;
+        rounded(union, finest)
     }
 
     fn set_scale(&mut self, row: usize, r: ValueRange) {
@@ -2496,7 +2526,9 @@ impl Widget for Graph<'_> {
             o.traces.iter().for_each(|&(t, _)| traces[t].y = y);
         }
         for i in 0..traces.len() {
-            traces[i].marks = marks_of(i, &traces, &layout, &facts);
+            let whole =
+                (held.as_ref()).and_then(|h| self.row_whole(h, &facts, &layout, &traces, i));
+            traces[i].marks = marks_of(i, &traces, &layout, &facts, whole);
         }
         self.name_scales(&scales, &traces, &layout, &facts);
         if let Some(rect) = live {
