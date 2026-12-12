@@ -427,14 +427,17 @@ impl Ink {
     }
 
     /// Each line's length before it along its chain, and its points' x and the chain's length
-    /// there, flat: where a dash's phase is (`roles::length_at`). Nothing for a band's edge
-    /// (`edges`, empty for none), which a dash cuts along x instead.
-    fn lengths(&self, edges: &[bool]) -> Vec<(f64, Vec<f64>)> {
+    /// there, flat: where a dash's phase is (`roles::length_at`). None for a band's edge, which a
+    /// dash cuts along x instead: the top and bottom chains of `bands`.
+    fn lengths(&self) -> Vec<Option<(f64, Vec<f64>)>> {
+        let edges: std::collections::HashSet<u32> = (self.bands.iter())
+            .flat_map(|b| [b.chain, b.chain + 1])
+            .collect();
         let mut along: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
-        (self.lines.iter().enumerate())
-            .map(|(i, (points, _, chain))| {
-                if edges.get(i).copied().unwrap_or(false) {
-                    return (0.0, Vec::new());
+        (self.lines.iter())
+            .map(|(points, _, chain)| {
+                if edges.contains(chain) {
+                    return None;
                 }
                 let at = *along.get(chain).unwrap_or(&0.0);
                 let mut length = at;
@@ -446,7 +449,7 @@ impl Ink {
                     flat.extend([f64::from(q.x), length]);
                 }
                 along.insert(*chain, length);
-                (at, flat)
+                Some((at, flat))
             })
             .collect()
     }
@@ -454,22 +457,23 @@ impl Ink {
 
 /// What each stretch of a row reads of its ink, worked out once for the row: where its lines,
 /// fills and dots lie along x, and, where a stretch dashes, each line's lengths along its chain
-/// (`Ink::lengths`) and each chain's lines.
+/// (`Ink::lengths`, None for a band's edge) and each chain's lines.
 struct Measured {
     lines: Spans,
     fills: Spans,
     dots: Spans,
-    lengths: Vec<(f64, Vec<f64>)>,
+    /// Whether a stretch the ink is drawn for dashes: `lengths` and `chains` are measured then.
+    dashed: bool,
+    lengths: Vec<Option<(f64, Vec<f64>)>>,
     chains: std::collections::HashMap<u32, Vec<usize>>,
-    /// Where a stretch dashes, each line's whether it is a band's edge (`Ink::bands`).
-    edges: Vec<bool>,
 }
 
 impl Measured {
-    /// `ink`'s, for `stretches` stretches, one of them at least dashed where `dashed`: a row in one
-    /// stretch draws whole and takes no spans.
-    fn of(ink: &Ink, stretches: usize, dashed: bool) -> Self {
-        let cut = stretches > 1;
+    /// `ink`'s, for a row's stretches `cut`, of which `draws` says those the ink is drawn for: a
+    /// row in one stretch draws whole and takes no spans.
+    fn of(ink: &Ink, cut: &[(Rect, &Pen)], draws: impl Fn(&Pen) -> bool) -> Self {
+        let dashed = (cut.iter()).any(|(_, pen)| draws(pen) && pen.dash.is_some());
+        let cut = cut.len() > 1;
         let spans = |spans: &mut dyn Iterator<Item = (f32, f32)>| match cut {
             true => Spans::of(spans.collect()),
             false => Spans::default(),
@@ -486,24 +490,23 @@ impl Measured {
                 chains.entry(*chain).or_default().push(i);
             }
         }
-        let edges = match dashed && !ink.bands.is_empty() {
-            true => (ink.lines.iter())
-                .map(|(_, _, c)| ink.bands.iter().any(|b| *c == b.chain || *c == b.chain + 1))
-                .collect(),
-            false => Vec::new(),
-        };
         let lengths = match dashed {
-            true => ink.lengths(&edges),
+            true => ink.lengths(),
             false => Vec::new(),
         };
         Self {
             lines,
             fills,
             dots,
+            dashed,
             lengths,
             chains,
-            edges,
         }
+    }
+
+    /// Whether line `i` is a band's edge, which a dash cuts along x with its band.
+    fn edge(&self, i: usize) -> bool {
+        matches!(self.lengths.get(i), Some(None))
     }
 }
 
@@ -676,6 +679,46 @@ impl Scratch {
             mesh: Mesh::default(),
         }
     }
+
+    /// `ink`'s bands in `pen`, dashed by `pattern`, clipped to `clip`: each band's fills and its
+    /// two edges cut along x to the band's runs (`Band::runs`).
+    fn cut_bands(
+        &mut self,
+        ink: &Ink,
+        measured: &Measured,
+        pen: &Pen,
+        pattern: &[f32],
+        clip: Rect,
+    ) {
+        for band in &ink.bands {
+            let runs = band.runs(pattern, pen.width, (clip.left(), clip.right()));
+            // The fills and the runs both run left to right.
+            let mut k = 0;
+            for (r, tint) in &ink.fills[band.fills.clone()] {
+                while runs.get(k).is_some_and(|run| run.1 <= r.left()) {
+                    k += 1;
+                }
+                for &(a, b) in runs[k..].iter().take_while(|run| run.0 < r.right()) {
+                    let (x0, x1) = (r.left().max(a), r.right().min(b));
+                    if x0 < x1 {
+                        let cut = Rect::from_x_y_ranges(x0..=x1, r.y_range());
+                        self.fills.add_colored_rect(cut, tint.of(pen.colour));
+                    }
+                }
+            }
+            for chain in [band.chain, band.chain + 1] {
+                for &i in measured.chains.get(&chain).into_iter().flatten() {
+                    let (points, tint, _) = &ink.lines[i];
+                    self.path.stroke = Stroke::new(pen.width, tint.of(pen.colour)).into();
+                    for &(a, b) in &runs {
+                        if within(points, a, b, &mut self.path.points).is_some() {
+                            self.t.tessellate_path(&self.path, &mut self.mesh);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// What `paint` draws of an ink in its clip.
@@ -715,6 +758,25 @@ fn paint(
         clip.left() - reach(pen.width),
         clip.right() + reach(pen.width),
     );
+    debug_assert!(
+        pen.dash.is_none() || measured.dashed,
+        "a dashed pen on an ink measured for none"
+    );
+    s.fills.clear();
+    s.mesh.clear();
+    s.origins.clear();
+    let banded = pen.dash.is_some() && !ink.bands.is_empty();
+    if draw != Draw::Lines && !banded {
+        meeting(&measured.fills, ink.fills.len(), &mut s.at);
+        for &i in s.at.iter() {
+            let (r, tint) = &ink.fills[i as usize];
+            s.fills.add_colored_rect(*r, tint.of(pen.colour));
+        }
+    }
+    s.t.set_clip_rect(clip);
+    if let (Some(pattern), true) = (&pen.dash, banded) {
+        s.cut_bands(ink, measured, pen, pattern, clip);
+    }
     let Scratch {
         t,
         path,
@@ -724,52 +786,10 @@ fn paint(
         fills,
         mesh,
     } = s;
-    fills.clear();
-    mesh.clear();
-    origins.clear();
-    let banded = pen.dash.is_some() && !ink.bands.is_empty();
-    if draw != Draw::Lines && !banded {
-        meeting(&measured.fills, ink.fills.len(), at);
-        for &i in at.iter() {
-            let (r, tint) = &ink.fills[i as usize];
-            fills.add_colored_rect(*r, tint.of(pen.colour));
-        }
-    }
-    t.set_clip_rect(clip);
-    if let (Some(pattern), true) = (&pen.dash, banded) {
-        for band in &ink.bands {
-            let runs = band.runs(pattern, pen.width, (clip.left(), clip.right()));
-            // The fills and the runs both run left to right.
-            let mut k = 0;
-            for (r, tint) in &ink.fills[band.fills.clone()] {
-                while runs.get(k).is_some_and(|run| run.1 <= r.left()) {
-                    k += 1;
-                }
-                for &(a, b) in runs[k..].iter().take_while(|run| run.0 < r.right()) {
-                    let (x0, x1) = (r.left().max(a), r.right().min(b));
-                    if x0 < x1 {
-                        let cut = Rect::from_x_y_ranges(x0..=x1, r.y_range());
-                        fills.add_colored_rect(cut, tint.of(pen.colour));
-                    }
-                }
-            }
-            for chain in [band.chain, band.chain + 1] {
-                for &i in measured.chains.get(&chain).into_iter().flatten() {
-                    let (points, tint, _) = &ink.lines[i];
-                    path.stroke = Stroke::new(pen.width, tint.of(pen.colour)).into();
-                    for &(a, b) in &runs {
-                        if within(points, a, b, &mut path.points).is_some() {
-                            t.tessellate_path(path, mesh);
-                        }
-                    }
-                }
-            }
-        }
-    }
     meeting(&measured.lines, ink.lines.len(), at);
     for &i in at.iter() {
         let i = i as usize;
-        if banded && measured.edges[i] {
+        if banded && measured.edge(i) {
             continue;
         }
         let (points, tint, chain) = &ink.lines[i];
@@ -794,12 +814,12 @@ fn paint(
                 let lengths = &measured.lengths;
                 let origin = *origins.entry(*chain).or_insert_with(|| {
                     let paths: Vec<&[f64]> = (measured.chains.get(chain).into_iter().flatten())
-                        .map(|&j| lengths[j].1.as_slice())
+                        .filter_map(|&j| lengths[j].as_ref().map(|(_, flat)| flat.as_slice()))
                         .collect();
                     roles::length_at(&paths, f64::from(clip.left()))
                 });
-                // The chain's length where the part starts.
-                let flat = &lengths[i].1;
+                // The chain's length where the part starts. A band's edge went with its band.
+                let (_, flat) = lengths[i].as_ref().expect("a line dashed along its length");
                 let along = match start {
                     (0, _) => flat[1],
                     (first, cut) => flat[2 * first - 1] + f64::from(cut),
@@ -1257,7 +1277,7 @@ fn trace_row(
     let cut = stretches(f, pens, plain, row.channel, row.rect);
     let dashed = cut.iter().any(|(_, pen)| pen.dash.is_some());
     let ink = trace(f, row, dashed);
-    let measured = Measured::of(&ink, cut.len(), dashed);
+    let measured = Measured::of(&ink, &cut, |_| true);
     let _span = tracing::debug_span!("tessellate").entered();
     paint_row(ui, row.rect, &cut, &[(ink, measured)], |_| 0);
 }
@@ -1785,9 +1805,7 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     let inks: Vec<(Ink, Measured)> = (widths.iter())
         .map(|&width| {
             let ink = lane_ink(f, &runs, rect, px, width);
-            // Dashed if any stretch at this width is.
-            let dashed = (cut.iter()).any(|(_, p)| p.width == width && p.dash.is_some());
-            let measured = Measured::of(&ink, cut.len(), dashed);
+            let measured = Measured::of(&ink, &cut, |p| p.width == width);
             (ink, measured)
         })
         .collect();
@@ -2042,7 +2060,7 @@ pub(crate) fn strip(
                 ui,
                 &mut Scratch::new(ui),
                 &ink,
-                &Measured::of(&ink, 1, false),
+                &Measured::of(&ink, &[(rect, &pen)], |_| true),
                 &pen,
                 rect,
                 Draw::Whole,
@@ -2434,7 +2452,7 @@ mod tests {
                 cut.push((clip, &pens[next(pens.len() as u64) as usize]));
                 k = end;
             }
-            let measured = Measured::of(&ink, cut.len(), true);
+            let measured = Measured::of(&ink, &cut, |_| true);
             let inks = [(ink, measured)];
             let mut stretches: Vec<(Rect, &Pen)> = Vec::new();
             for &(clip, pen) in &cut {
@@ -2568,7 +2586,8 @@ mod tests {
             let of: std::collections::HashMap<Color32, usize> =
                 (0..n).map(|k| (colour(k), k)).collect();
             assert_eq!(of.len(), n, "a tint a part");
-            let measured = Measured::of(&ink, cut.len(), false);
+            let stretches: Vec<(Rect, &Pen)> = cut.iter().map(|&clip| (clip, &pen)).collect();
+            let measured = Measured::of(&ink, &stretches, |_| true);
             let shapes = frame(1.0, [300.0, 60.0], |ui| {
                 let mut s = Scratch::new(ui);
                 for clip in &cut {
