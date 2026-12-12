@@ -14,6 +14,7 @@ use escapement_tickwave_view::format::annotations::{Colour, Included, Role};
 use escapement_tickwave_view::format::model::Ratio;
 #[cfg(feature = "live")]
 use escapement_tickwave_view::format::snapshot::Snapshot;
+use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::probe::{self, Known, Pulse};
 use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{
@@ -155,11 +156,15 @@ pub(crate) struct Facts {
     pub roles: Arc<[Role]>,
     /// The trace's colour the sidecar stores (ANNOTATIONS.md, "The stored view").
     pub stored: Option<Colour>,
+    /// The overlays the sidecar declares (`Recording::overlays`), which a graph draws unless its
+    /// host chooses others.
+    pub overlays: Arc<[Overlay]>,
 }
 
 impl Facts {
-    /// What a frame reads of `r`. Its roles and stored view come from its bundle alone, read the
-    /// first time, no annotation part with them; a bundle that doesn't read declares none.
+    /// What a frame reads of `r`. Its roles, stored view and overlays come from its bundle alone,
+    /// read the first time, no annotation part with them; a bundle that doesn't read declares
+    /// none.
     fn of(r: &Recording, live: bool) -> Self {
         Self {
             timebase: r.timebase(),
@@ -172,6 +177,7 @@ impl Facts {
             length: r.length(),
             roles: r.roles().unwrap_or_default().into(),
             stored: r.stored_view().ok().flatten().and_then(|v| v.colour),
+            overlays: r.overlays().unwrap_or_default().into(),
         }
     }
 }
@@ -1383,6 +1389,7 @@ mod tests {
                 length: 0,
                 roles: Arc::new([]),
                 stored: None,
+                overlays: Arc::new([]),
             },
             snapshots: 0,
             runs: 0,

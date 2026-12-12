@@ -108,12 +108,14 @@ pub(crate) struct Probed {
     pub stale: Option<Measure>,
 }
 
-/// The row at `p`, if any: the trace's plot, or a lane, across the plot's width.
+/// The row at `p`, if any: a trace's plot, an overlaid row's by its first trace, or a lane,
+/// across the plot's width.
 fn row_at(p: Pos2, layout: &Layout) -> Option<(Row, Rect)> {
     if p.x < layout.plot.left() || p.x >= layout.plot.right() {
         return None;
     }
     if let Some(i) = layout.traces.iter().position(|r| r.contains(p)) {
+        let i = layout.lead(i);
         return Some((Row::Trace(i), layout.traces[i]));
     }
     let i = layout.lanes.iter().position(|r| r.contains(p))?;
@@ -742,7 +744,7 @@ pub(crate) fn place(
         };
         y.map(|y| Rect::from_min_size(pos2(x, y), size))
     };
-    if layout.traces.len() + layout.lanes.len() > 1
+    if layout.order.len() > 1
         || (row.top() - layout.rect.top()).max(layout.rect.bottom() - row.bottom()) >= size.y + GAP
     {
         if let Some(r) = beside(size) {

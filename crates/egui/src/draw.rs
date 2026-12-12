@@ -8,13 +8,14 @@ use escapement_tickwave_view::axis::time_axis;
 use escapement_tickwave_view::columns::{DigitalColumns, Grid, State};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::{self, Dash, LookColour, Stretch};
 use escapement_tickwave_view::scale::{ValueRange, range_marks};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
-use crate::graph::{Decoded, Layout, View, fitted};
+use crate::graph::{Decoded, KEY_GAP, Layout, Overlaid, View, fitted, row_label};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held};
 
@@ -37,7 +38,7 @@ pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 /// A key's entry: its line this long, then this far to its label, and entries this far apart.
 const SWATCH: f32 = 18.0;
 const SWATCH_GAP: f32 = 5.0;
-const KEY_GAP: f32 = 12.0;
+const ROLE_GAP: f32 = 12.0;
 
 /// One column of a trace, or the part of one, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -298,6 +299,8 @@ pub(crate) struct Frame<'a> {
     pub mark: Option<(Rect, crate::probe::Mark)>,
     /// The lane of notes as the frame draws it, the rules for its notes under the rows.
     pub notes: Option<crate::notes::Drawing<'a>>,
+    /// The overlays the layout's overlaid rows draw.
+    pub overlays: &'a [Overlay],
 }
 
 impl Frame<'_> {
@@ -374,6 +377,73 @@ struct Ink {
     fills: Vec<(Rect, Tint)>,
     lines: Vec<(Vec<Pos2>, Tint, u32)>,
     dots: Vec<(Pos2, Tint)>,
+    /// An analog trace's bands, which a dash cuts along x: they have no line to dash along.
+    bands: Vec<Band>,
+}
+
+/// A run of an analog trace's band pieces, joined one to the next: its fills' places in
+/// `Ink::fills`, the chain of its top edge (its bottom edge's is the next), and each piece's span
+/// along x with how tall it is, its join to the piece before included.
+struct Band {
+    fills: Range<usize>,
+    chain: u32,
+    pieces: Vec<(f32, f32, f32)>,
+}
+
+impl Band {
+    /// Where a dash cuts it, `pattern` the dash and gap lengths in points of a line `width` wide,
+    /// clipped to `clip`: each dash from where the band starts or the clip does, as a dashed line's
+    /// phase runs; and each piece taller than the line whole, its line's edges with it, so an edge
+    /// or a spike in a gap of the dash still draws (`dash_runs`).
+    fn runs(&self, pattern: &[f32], width: f32, clip: (f32, f32)) -> Vec<(f32, f32)> {
+        let (Some(first), Some(last)) = (self.pieces.first(), self.pieces.last()) else {
+            return Vec::new();
+        };
+        let (a, b) = (first.0.max(clip.0), last.1.min(clip.1));
+        let steep = (self.pieces.iter())
+            .filter(|p| p.2 > width)
+            .map(|p| (p.0 - width / 2.0 - 1.0, p.1 + width / 2.0 + 1.0));
+        dash_runs(a, b, pattern, steep)
+    }
+}
+
+/// Where a dashed band draws from `a` to `b` along x: each dash of `pattern`, dash and gap lengths,
+/// from `a`, and each of `steep` whole, within `a` to `b`; in order, those that meet joined. As
+/// the web view's `dashClip`.
+fn dash_runs(
+    a: f32,
+    b: f32,
+    pattern: &[f32],
+    steep: impl IntoIterator<Item = (f32, f32)>,
+) -> Vec<(f32, f32)> {
+    let mut runs = Vec::new();
+    let period: f32 = pattern.iter().sum();
+    if period > 0.0 && pattern.iter().all(|x| x.is_finite() && *x >= 0.0) {
+        let (mut x, mut k) = (a, 0);
+        while x < b {
+            if k % 2 == 0 && pattern[k] > 0.0 {
+                runs.push((x, (x + pattern[k]).min(b)));
+            }
+            x += pattern[k];
+            k = (k + 1) % pattern.len();
+        }
+    } else {
+        runs.push((a, b));
+    }
+    runs.extend(
+        (steep.into_iter())
+            .filter(|&(from, to)| to > a && from < b)
+            .map(|(from, to)| (from.max(a), to.min(b))),
+    );
+    runs.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for r in runs {
+        match out.last_mut() {
+            Some(last) if r.0 <= last.1 => last.1 = last.1.max(r.1),
+            _ => out.push(r),
+        }
+    }
+    out
 }
 
 impl Ink {
@@ -389,12 +459,15 @@ impl Ink {
     }
 
     /// Each line's length before it along its chain, and its points' x and the chain's length
-    /// there, flat: where a dash's phase is (`roles::length_at`).
-    fn lengths(&self) -> Vec<(f64, Vec<f64>)> {
+    /// there, flat: where a dash's phase is (`roles::length_at`). Nothing for a band's edge
+    /// (`edges`, empty for none), which a dash cuts along x instead.
+    fn lengths(&self, edges: &[bool]) -> Vec<(f64, Vec<f64>)> {
         let mut along: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
-        self.lines
-            .iter()
-            .map(|(points, _, chain)| {
+        (self.lines.iter().enumerate())
+            .map(|(i, (points, _, chain))| {
+                if edges.get(i).copied().unwrap_or(false) {
+                    return (0.0, Vec::new());
+                }
                 let at = *along.get(chain).unwrap_or(&0.0);
                 let mut length = at;
                 let mut flat = Vec::with_capacity(points.len() * 2);
@@ -420,6 +493,8 @@ struct Measured {
     dots: Spans,
     lengths: Vec<(f64, Vec<f64>)>,
     chains: std::collections::HashMap<u32, Vec<usize>>,
+    /// Where a stretch dashes, each line's whether it is a band's edge (`Ink::bands`).
+    edges: Vec<bool>,
 }
 
 impl Measured {
@@ -443,12 +518,23 @@ impl Measured {
                 chains.entry(*chain).or_default().push(i);
             }
         }
+        let edges = match dashed && !ink.bands.is_empty() {
+            true => (ink.lines.iter())
+                .map(|(_, _, c)| ink.bands.iter().any(|b| *c == b.chain || *c == b.chain + 1))
+                .collect(),
+            false => Vec::new(),
+        };
+        let lengths = match dashed {
+            true => ink.lengths(&edges),
+            false => Vec::new(),
+        };
         Self {
             lines,
             fills,
             dots,
-            lengths: if dashed { ink.lengths() } else { Vec::new() },
+            lengths,
             chains,
+            edges,
         }
     }
 }
@@ -636,7 +722,9 @@ enum Draw {
     Lines,
 }
 
-/// Draws `ink` in `pen`, clipped to `clip`, as `draw` says: its fills, then its lines and dots.
+/// Draws `ink` in `pen`, clipped to `clip`, as `draw` says: its fills, then its lines and dots. A
+/// dashed pen cuts an analog trace's bands along x (`Band::runs`), fills and edges alike, and
+/// dashes any other line along its length.
 fn paint(
     ui: &Ui,
     s: &mut Scratch,
@@ -671,7 +759,8 @@ fn paint(
     fills.clear();
     mesh.clear();
     origins.clear();
-    if draw != Draw::Lines {
+    let banded = pen.dash.is_some() && !ink.bands.is_empty();
+    if draw != Draw::Lines && !banded {
         meeting(&measured.fills, ink.fills.len(), at);
         for &i in at.iter() {
             let (r, tint) = &ink.fills[i as usize];
@@ -679,9 +768,42 @@ fn paint(
         }
     }
     t.set_clip_rect(clip);
+    if let (Some(pattern), true) = (&pen.dash, banded) {
+        for band in &ink.bands {
+            let runs = band.runs(pattern, pen.width, (clip.left(), clip.right()));
+            // The fills and the runs both run left to right.
+            let mut k = 0;
+            for (r, tint) in &ink.fills[band.fills.clone()] {
+                while runs.get(k).is_some_and(|run| run.1 <= r.left()) {
+                    k += 1;
+                }
+                for &(a, b) in runs[k..].iter().take_while(|run| run.0 < r.right()) {
+                    let (x0, x1) = (r.left().max(a), r.right().min(b));
+                    if x0 < x1 {
+                        let cut = Rect::from_x_y_ranges(x0..=x1, r.y_range());
+                        fills.add_colored_rect(cut, tint.of(pen.colour));
+                    }
+                }
+            }
+            for chain in [band.chain, band.chain + 1] {
+                for &i in measured.chains.get(&chain).into_iter().flatten() {
+                    let (points, tint, _) = &ink.lines[i];
+                    path.stroke = Stroke::new(pen.width, tint.of(pen.colour)).into();
+                    for &(a, b) in &runs {
+                        if within(points, a, b, &mut path.points).is_some() {
+                            t.tessellate_path(path, mesh);
+                        }
+                    }
+                }
+            }
+        }
+    }
     meeting(&measured.lines, ink.lines.len(), at);
     for &i in at.iter() {
         let i = i as usize;
+        if banded && measured.edges[i] {
+            continue;
+        }
         let (points, tint, chain) = &ink.lines[i];
         // The line, or the part of it in reach of the clip and where that starts (`within`).
         let (shown, start): (&[Pos2], (usize, f32)) = if whole {
@@ -915,13 +1037,19 @@ impl Pens {
 
 /// Row `rect` of channel `c` cut where the role painting it changes (`roles::stretches`), each
 /// stretch the part of `rect` it covers and its pen of `pens`: the latest paint with a declared
-/// role draws a column, the sidecar's over decoded paint, and the trace's own pen the rest.
-/// Decoded paint from an analysis's provisional window draws pale and dashed, another analysis's
-/// as it is. `rect` alone, in the trace's pen, where nothing paints it.
-fn stretches<'p>(f: &Frame, pens: &'p Pens, c: usize, rect: Rect) -> Vec<(Rect, &'p Pen)> {
+/// role draws a column, the sidecar's over decoded paint, and the trace's own pen, `plain`, the
+/// rest. Decoded paint from an analysis's provisional window draws pale and dashed, another
+/// analysis's as it is. `rect` alone, in `plain`, where nothing paints it.
+fn stretches<'p>(
+    f: &Frame,
+    pens: &'p Pens,
+    plain: &'p Pen,
+    c: usize,
+    rect: Rect,
+) -> Vec<(Rect, &'p Pen)> {
     let name = f.facts.channels.get(c).map(|i| i.name.as_str());
     let (Some(name), false) = (name, f.roles.is_empty()) else {
-        return vec![(rect, &pens.plain)];
+        return vec![(rect, plain)];
     };
     let ppp = f.pixels_per_point;
     let column = |t: i64| ((f.view.x(t as f64) - rect.left()) * ppp).round() as i64;
@@ -952,7 +1080,7 @@ fn stretches<'p>(f: &Frame, pens: &'p Pens, c: usize, rect: Rect) -> Vec<(Rect, 
         &roles::stretches_by_place(&decoded, 0, w),
     );
     if cut.iter().all(|(s, _)| s.role.is_none()) {
-        return vec![(rect, &pens.plain)];
+        return vec![(rect, plain)];
     }
     cut.into_iter()
         .map(|(s, under)| {
@@ -961,7 +1089,7 @@ fn stretches<'p>(f: &Frame, pens: &'p Pens, c: usize, rect: Rect) -> Vec<(Rect, 
             let pen = match s.role.and_then(|r| Some((r, pens.roles.get(r % n)?))) {
                 Some((r, (_, pale))) if under && r >= n => pale,
                 Some((_, (pen, _))) => pen,
-                None => &pens.plain,
+                None => plain,
             };
             (clip, pen)
         })
@@ -970,7 +1098,8 @@ fn stretches<'p>(f: &Frame, pens: &'p Pens, c: usize, rect: Rect) -> Vec<(Rect, 
 
 /// Each piece's band from its least to its greatest value, filled, with lines along both
 /// edges that step from one piece to the next where they join. A piece that doesn't join the
-/// one before starts the edges' chains again, from `chain` on.
+/// one before starts the edges' chains again, from `chain` on. Where `dashed`, the runs of
+/// joined pieces are kept too (`Ink::bands`), which a dash cuts along x.
 fn bands(
     pieces: &[Piece],
     view: &View,
@@ -978,6 +1107,7 @@ fn bands(
     p: &Palette,
     ink: &mut Ink,
     chain: &mut u32,
+    dashed: bool,
 ) {
     let (mut top, mut bottom) = (Vec::new(), Vec::new());
     let mut drawing: Option<(Tint, f32, f32)> = None;
@@ -985,6 +1115,24 @@ fn bands(
         let (x0, x1) = (view.x(piece.from), view.x(piece.to));
         let (yt, yb) = (y_at(piece.max), y_at(piece.min));
         let t = Tint::trace(p, piece.pale);
+        if dashed {
+            // A piece that doesn't join the one before starts a band, as it starts the edges'
+            // chains.
+            let joined = drawing.filter(|_| piece.joined);
+            let (top, bottom) = joined.map_or((yt, yb), |(_, pt, pb)| (yt.min(pt), yb.max(pb)));
+            let at = ink.fills.len();
+            match ink.bands.last_mut() {
+                Some(band) if joined.is_some() => {
+                    band.fills.end = at + 1;
+                    band.pieces.push((x0, x1, bottom - top));
+                }
+                _ => ink.bands.push(Band {
+                    fills: at..at + 1,
+                    chain: if piece.joined { *chain } else { *chain + 2 },
+                    pieces: vec![(x0, x1, bottom - top)],
+                }),
+            }
+        }
         ink.fills.push((
             Rect::from_min_max(pos2(x0, yt), pos2(x1, yb)),
             Tint(t.0, p.fill),
@@ -1046,19 +1194,13 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         notes.under_rows(ui, p, foot.fold(f32::MIN, f32::max));
     }
     let pens = Pens::of(f);
-    for row in f
-        .traces
-        .iter()
-        .filter(|row| row.rect.intersects(ui.clip_rect()))
+    for (i, row) in (f.traces.iter().enumerate())
+        .filter(|(i, row)| row.rect.intersects(ui.clip_rect()) && !l.later(*i))
     {
-        let _span = tracing::debug_span!("trace", channel = row.channel).entered();
-        let plot = ui.painter().with_clip_rect(row.rect);
-        let ink = trace(f, row, px, &plot);
-        let cut = stretches(f, &pens, row.channel, row.rect);
-        let dashed = cut.iter().any(|(_, pen)| pen.dash.is_some());
-        let measured = Measured::of(&ink, cut.len(), dashed);
-        let _span = tracing::debug_span!("tessellate").entered();
-        paint_row(ui, row.rect, &cut, &[(ink, measured)], |_| 0);
+        match l.overlaid_of(i) {
+            Some(o) => overlaid(ui, f, &pens, o, px),
+            None => trace_row(ui, f, &pens, &pens.plain, row, px, true),
+        }
     }
     for (&c, rect) in f.lanes.iter().zip(&l.lanes) {
         let _span = tracing::debug_span!("lane", channel = c).entered();
@@ -1121,6 +1263,95 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     }
 }
 
+/// Trace `row`, its stretches each in its pen, `plain` where no role paints it; with its lost time
+/// shaded under it where `shade`.
+fn trace_row(
+    ui: &Ui,
+    f: &Frame,
+    pens: &Pens,
+    plain: &Pen,
+    row: &TraceRow<'_>,
+    px: f32,
+    shade: bool,
+) {
+    let _span = tracing::debug_span!("trace", channel = row.channel).entered();
+    let plot = ui.painter().with_clip_rect(row.rect);
+    if shade && let Some(t) = &row.data {
+        shade_lost(
+            &plot,
+            f.view,
+            row.rect,
+            t.lost(&f.view.window),
+            px,
+            f.palette,
+        );
+    }
+    let cut = stretches(f, pens, plain, row.channel, row.rect);
+    let dashed = cut.iter().any(|(_, pen)| pen.dash.is_some());
+    let ink = trace(f, row, dashed);
+    let measured = Measured::of(&ink, cut.len(), dashed);
+    let _span = tracing::debug_span!("tessellate").entered();
+    paint_row(ui, row.rect, &cut, &[(ink, measured)], |_| 0);
+}
+
+/// Overlaid row `o`: where any of its traces lost data shaded once, then its traces, the later
+/// over the earlier, each in its own pen (`overlay_pen`) where no role paints it.
+fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
+    let rect = f.traces[o.traces[0].0].rect;
+    let mut lost: Vec<Range<i64>> = (o.traces.iter())
+        .filter_map(|&(t, _)| f.traces[t].data.as_ref())
+        .flat_map(|t| t.lost(&f.view.window))
+        .collect();
+    lost.sort_by_key(|r| r.start);
+    shade_lost(
+        &ui.painter().with_clip_rect(rect),
+        f.view,
+        rect,
+        lost,
+        px,
+        f.palette,
+    );
+    for &(t, place) in &o.traces {
+        let pen = overlay_pen(f, &f.overlays[o.overlay], place);
+        trace_row(ui, f, pens, &pen, &f.traces[t], px, false);
+    }
+}
+
+/// The pen trace `place` of overlay `o` draws in where no role paints it: its colour and dash
+/// (`Palette::overlay_look`) at the palette's line weight, solid where the dash's period is under
+/// a device pixel, as a role's.
+fn overlay_pen(f: &Frame, o: &Overlay, place: usize) -> Pen {
+    let p = f.palette;
+    let (colour, dash) = p.overlay_look(o, place, f.ink);
+    let width = p.line_weight;
+    let dash = match dash {
+        Dash::Solid => None,
+        Dash::Pattern(d) => Some(d.iter().map(|&x| x as f32 * width).collect::<Vec<f32>>()),
+    };
+    let dash = dash.filter(|d| d.iter().sum::<f32>() * f.pixels_per_point >= 1.0);
+    Pen {
+        colour,
+        width,
+        dash,
+    }
+}
+
+/// A key's swatch: `length` points of `pen`'s line from `at`, its dash from its start.
+fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) {
+    let line = vec![at, pos2(at.x + length, at.y)];
+    let stroke = Stroke::new(pen.width, pen.colour);
+    match &pen.dash {
+        None => {
+            painter.add(PathShape::line(line, stroke));
+        }
+        Some(pattern) => {
+            dashes(&line, pattern, 0.0, &mut Vec::new(), |d| {
+                painter.add(PathShape::line(d.clone(), stroke));
+            });
+        }
+    }
+}
+
 /// The key: every role the sidecar declares, in its order, right-aligned along `rect`, each a
 /// short line drawn as the role's lines are, then its label.
 fn key(ui: &Ui, f: &Frame, rect: Rect) {
@@ -1136,28 +1367,19 @@ fn key(ui: &Ui, f: &Frame, rect: Rect) {
         let left = right - galley.size().x;
         let size = galley.size();
         painter.galley(pos2(left, middle - size.y / 2.0), galley, p.ink_2);
-        let line = vec![
+        swatch(
+            &painter,
             pos2(left - SWATCH_GAP - SWATCH, middle),
-            pos2(left - SWATCH_GAP, middle),
-        ];
-        let stroke = Stroke::new(pen.width, pen.colour);
-        match &pen.dash {
-            None => {
-                painter.add(PathShape::line(line, stroke));
-            }
-            Some(pattern) => {
-                dashes(&line, pattern, 0.0, &mut Vec::new(), |d| {
-                    painter.add(PathShape::line(d.clone(), stroke));
-                });
-            }
-        }
-        right = left - SWATCH_GAP - SWATCH - KEY_GAP;
+            SWATCH,
+            &pen,
+        );
+        right = left - SWATCH_GAP - SWATCH - ROLE_GAP;
     }
 }
 
 /// The rules across the field, and the labels of both axes and the lanes for drawing last: each
 /// in `ink_2`, but the name of the lane the probe reads, in `ink`.
-fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::FontId, Color32)> {
+fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
     let l = f.layout;
     let p = f.palette;
     let painter = ui.painter().with_clip_rect(l.rect);
@@ -1195,7 +1417,10 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
     }
     for (i, row) in f.traces.iter().enumerate() {
         let rect = row.rect;
-        if rect.bottom() < ui.clip_rect().top() || rect.top() > ui.clip_rect().bottom() {
+        if l.later(i)
+            || rect.bottom() < ui.clip_rect().top()
+            || rect.top() > ui.clip_rect().bottom()
+        {
             continue;
         }
         let info = f.facts.channels.get(row.channel);
@@ -1203,10 +1428,16 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
         if l.order.first() != Some(&crate::probe::Row::Trace(i)) {
             painter.line_segment([rect.left_top(), rect.right_top()], hair);
         }
-        if f.named_traces
+        let read = matches!(f.probed, Some((crate::probe::Row::Trace(j), _)) if j == i);
+        if let Some(o) = l.overlaid_of(i) {
+            overlay_key(f, o, rect, read, &painter, &mut labels);
+            if !o.shared {
+                stacked_marks(f, o, rect, &painter, &mut labels);
+                continue;
+            }
+        } else if f.named_traces
             && let Some(info) = info
         {
-            let read = matches!(f.probed, Some((crate::probe::Row::Trace(j), _)) if j == i);
             labels.push((
                 info.name.clone(),
                 pos2(right, rect.center().y),
@@ -1263,16 +1494,123 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<(String, Pos2, Align2, egui::Fon
     labels
 }
 
-/// The trace's band fills, its lines and its dots, as tints of the colour each stretch draws in,
-/// with the lost time shaded under them.
-fn trace(f: &Frame, row: &TraceRow<'_>, px: f32, plot: &egui::Painter) -> Ink {
+/// A label for drawing last: its words, where and how it is anchored, its font and its colour.
+type Label = (String, Pos2, Align2, egui::FontId, Color32);
+
+/// Overlaid row `o`'s label and key, in `rect`'s middle at the left of the names column: the label,
+/// in ink where the probe reads the row, then a line a trace, its swatch and its channel's name.
+fn overlay_key(
+    f: &Frame,
+    o: &Overlaid,
+    rect: Rect,
+    read: bool,
+    painter: &egui::Painter,
+    labels: &mut Vec<Label>,
+) {
+    let p = f.palette;
+    let overlay = &f.overlays[o.overlay];
+    let name =
+        |t: usize| (f.facts.channels.get(f.traces[t].channel)).map_or("", |c| c.name.as_str());
+    let line = f.layout.label_row;
+    let top = rect.center().y - (o.traces.len() + 1) as f32 * line / 2.0;
+    let x = f.layout.gutter.left() + 6.0;
+    let label = row_label(overlay, o.traces.iter().map(|&(t, _)| name(t)));
+    let ink = if read { p.ink } else { p.ink_2 };
+    labels.push((
+        label,
+        pos2(x, top + line / 2.0),
+        Align2::LEFT_CENTER,
+        p.labels.clone(),
+        ink,
+    ));
+    for (k, &(t, place)) in o.traces.iter().enumerate() {
+        let y = top + (k as f32 + 1.5) * line;
+        let length = p.swatch(overlay, place);
+        swatch(painter, pos2(x, y), length, &overlay_pen(f, overlay, place));
+        let at = pos2(x + length + KEY_GAP, y);
+        labels.push((
+            name(t).to_owned(),
+            at,
+            Align2::LEFT_CENTER,
+            p.labels.clone(),
+            p.ink_2,
+        ));
+    }
+}
+
+/// Overlaid row `o`'s marks where its traces each take their own scale, at the right of the names
+/// column: each trace's top and bottom stacked in the traces' order from the row's top and its
+/// foot, the first trace's outermost, its swatch before each.
+fn stacked_marks(
+    f: &Frame,
+    o: &Overlaid,
+    rect: Rect,
+    painter: &egui::Painter,
+    labels: &mut Vec<Label>,
+) {
+    let p = f.palette;
+    let overlay = &f.overlays[o.overlay];
+    let right = f.layout.gutter.right() - 6.0;
+    let line = f.layout.figure_row;
+    let marked: Vec<(usize, (String, String))> = (o.traces.iter())
+        .filter_map(|&(t, place)| {
+            let row = &f.traces[t];
+            let unit = f
+                .facts
+                .channels
+                .get(row.channel)
+                .map_or("", |c| c.unit.as_str());
+            let m = range_marks(ValueRange {
+                lo: row.y.0,
+                hi: row.y.1,
+            })?;
+            Some((place, format_marks(m.top, m.bottom, m.place, unit)?))
+        })
+        .collect();
+    let width = |text: &str| {
+        (painter.layout_no_wrap(text.to_owned(), p.figures.clone(), p.ink_2))
+            .size()
+            .x
+    };
+    let widest = (marked.iter())
+        .flat_map(|(_, (top, bottom))| [width(top), width(bottom)])
+        .fold(0.0, f32::max);
+    for (k, (place, (top, bottom))) in marked.into_iter().enumerate() {
+        let (a, b) = (
+            rect.top() + 1.0 + k as f32 * line,
+            rect.bottom() - 1.0 - k as f32 * line,
+        );
+        let length = p.swatch(overlay, place);
+        let pen = overlay_pen(f, overlay, place);
+        let x = right - widest - KEY_GAP - length;
+        swatch(painter, pos2(x, a + line / 2.0), length, &pen);
+        swatch(painter, pos2(x, b - line / 2.0), length, &pen);
+        labels.push((
+            top,
+            pos2(right, a),
+            Align2::RIGHT_TOP,
+            p.figures.clone(),
+            p.ink_2,
+        ));
+        labels.push((
+            bottom,
+            pos2(right, b),
+            Align2::RIGHT_BOTTOM,
+            p.figures.clone(),
+            p.ink_2,
+        ));
+    }
+}
+
+/// The trace's band fills, its lines and its dots, as tints of the colour each stretch draws in;
+/// its bands' runs where a stretch is `dashed`.
+fn trace(f: &Frame, row: &TraceRow<'_>, dashed: bool) -> Ink {
     let p = f.palette;
     let mut ink = Ink::default();
     let Some(t) = &row.data else {
         return ink;
     };
     let w = &f.view.window;
-    shade_lost(plot, f.view, row.rect, t.lost(w), px, p);
     let mut chain = 0;
     bands(
         &t.pieces(w),
@@ -1281,6 +1619,7 @@ fn trace(f: &Frame, row: &TraceRow<'_>, px: f32, plot: &egui::Painter) -> Ink {
         p,
         &mut ink,
         &mut chain,
+        dashed,
     );
     if let Some(points) = t.samples {
         let mut line = Vec::new();
@@ -1461,7 +1800,7 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
             to: f64::INFINITY,
         });
     }
-    let cut = stretches(f, pens, c, rect);
+    let cut = stretches(f, pens, &pens.plain, c, rect);
     // A lane's geometry follows its line's width: one ink a width its stretches draw at.
     let mut widths: Vec<f32> = Vec::new();
     for (_, pen) in &cut {
@@ -1718,7 +2057,7 @@ pub(crate) fn strip(
             let (lo, hi) = fitted(raw, include_zero);
             let y_at = |v: f64| rect.bottom() - ((v - lo) / (hi - lo)) as f32 * rect.height();
             let mut ink = Ink::default();
-            bands(&pieces, &view, y_at, p, &mut ink, &mut 0);
+            bands(&pieces, &view, y_at, p, &mut ink, &mut 0, false);
             let pen = Pen {
                 colour: trace,
                 width: p.line_weight,

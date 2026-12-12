@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use egui::{Color32, FontId, Visuals};
 use escapement_tickwave_view::format::annotations::Colour;
-use escapement_tickwave_view::roles::{Host, rgb};
+use escapement_tickwave_view::overlay::{self, Overlay, TraceColour};
+use escapement_tickwave_view::roles::{Dash, Host, rgb};
+
+use crate::graph::KEY_SWATCH;
 
 /// Every colour, font, opacity and line weight the graph uses; it has none of its own. A host
 /// starts from `from_visuals` and sets what its own tokens give.
@@ -98,6 +101,36 @@ impl Palette {
         self.trace
             .or(stored.map(|[r, g, b]| Color32::from_rgb(r, g, b)))
             .unwrap_or(self.ink)
+    }
+
+    /// How trace `place` of overlay `o` draws, `trace` the colour a channel's row draws in: its
+    /// colour (`overlay::colour`), this palette's for its series over its own; and its dash in line
+    /// widths (`overlay::dash`), this palette's line patterns over the view's.
+    pub(crate) fn overlay_look(
+        &self,
+        o: &Overlay,
+        place: usize,
+        trace: Color32,
+    ) -> (Color32, Dash) {
+        let t = &o.traces()[place];
+        let series = t.series().and_then(|s| self.series.get(s)).copied();
+        let colour = match overlay::colour(series, t.colour(), place, self.dark) {
+            TraceColour::Series(c) => c,
+            TraceColour::Stored([r, g, b]) => Color32::from_rgb(r, g, b),
+            TraceColour::Trace => trace,
+            TraceColour::Ink2 => self.ink_2,
+        };
+        let token =
+            |name: &str| (self.dashes.get(name)).map(|d| d.iter().map(|&x| f64::from(x)).collect());
+        (colour, overlay::dash(t.dash(), place, token))
+    }
+
+    /// The length of the key's swatch for trace `place` of overlay `o`: a whole period of its dash
+    /// at this palette's line weight (`overlay::swatch_length`), at least `KEY_SWATCH`.
+    pub(crate) fn swatch(&self, o: &Overlay, place: usize) -> f32 {
+        let (_, dash) = self.overlay_look(o, place, self.ink);
+        let weight = f64::from(self.line_weight);
+        overlay::swatch_length(&dash, weight, f64::from(KEY_SWATCH)) as f32
     }
 }
 
