@@ -208,8 +208,23 @@ fn cases() -> Vec<Case> {
             sidecar: Some(SWD_DECODED),
             decode: true,
         },
+        // The lane of notes over a decode's tracks: a hand-written span's bracket, an alias's
+        // bracket with its item's label after its own, and a missing alias's point, dashed.
+        Case {
+            name: "notes-aliases",
+            file: "web/fixtures/identify-swd.tickwave",
+            channels: &["SWCLK", "SWDIO"],
+            window: Some(377_040_000..377_140_000),
+            width: 640.0,
+            oversample: Oversample::default(),
+            sidecar: Some(ALIASES),
+            decode: true,
+        },
     ]
 }
+
+/// identify-swd decoded, with a hand-written annotation and two aliases of its items.
+const ALIASES: &str = "crates/render/tests/sidecars/identify-swd-aliases.annotations.toml";
 
 /// The synthetic SWD fixture, and the sidecars that decode it and the synthetic JTAG-DP fixture.
 const SWD: &str = "testdata/decoders/swd-wait-runs.tickwave";
@@ -754,12 +769,13 @@ fn a_mark_labels_a_whole_range_edge_in_its_unit_with_the_digits_its_step_carries
         labels,
         ["3.305 V", "3.285 V", "1.8 mA", "1.0 mA", "6 mW", "3 mW"].map(nb)
     );
-    // The top label under its rule, the bottom one over it. V's row starts at 6 px, 72 tall, and
-    // its range's edges sit 6 px inside it: its top at 12 px, the label 7 px under that, and its
-    // bottom at 72 px, the label 2 px over that; at 2 device px a px.
+    // The top label under its rule, the bottom one over it. V's row starts at 62 px, under the
+    // lane of notes the recording's bundle takes, 72 tall, and its range's edges sit 6 px inside
+    // it: its top at 68 px, the label 7 px under that, and its bottom at 128 px, the label 2 px
+    // over that; at 2 device px a px.
     let (_, top) = &marks(&doc)[0];
     let (_, bottom) = &marks(&doc)[1];
-    assert_eq!((*top, *bottom), (38.0, 148.0));
+    assert_eq!((*top, *bottom), (150.0, 260.0));
 }
 
 #[test]
@@ -918,21 +934,22 @@ fn drawn_ys(doc: &roxmltree::Document, class: &str) -> Vec<f64> {
 fn a_shared_scale_draws_every_trace_over_one_range_and_each_its_own_over_its_own() {
     let out = overlaid_svg(&overlaid_sidecar(), every_channel);
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // The rails' range is 1 V to 6 V, over the row from 6 px, 72 tall, less 6 px either end: V5's
-    // 5 V at 24 px, V1's 1.8 V at 62.4, at 2 device px a px, a line's half width either side.
+    // The rails' range is 1 V to 6 V, over the row from 62 px, under the lane of notes the
+    // sidecar's annotation takes, 72 tall, less 6 px either end: V5's 5 V at 80 px, V1's 1.8 V at
+    // 118.4, at 2 device px a px, a line's half width either side.
     let near = |ys: &[f64], y: f64| ys.iter().any(|&v| (v - y).abs() <= 2.0);
     let (v5, v1) = (drawn_ys(&doc, "f-overlaid0"), drawn_ys(&doc, "f-overlaid2"));
     assert!(
-        near(&v5, 48.0) && v5.iter().all(|&y| (y - 48.0).abs() < 6.0),
+        near(&v5, 160.0) && v5.iter().all(|&y| (y - 160.0).abs() < 6.0),
         "{v5:?}"
     );
     assert!(
-        near(&v1, 124.8) && v1.iter().all(|&y| (y - 124.8).abs() < 6.0),
+        near(&v1, 236.8) && v1.iter().all(|&y| (y - 236.8).abs() < 6.0),
         "{v1:?}"
     );
     // The load's row: I from 0 to 150 mA, P from 0 to 400 mW, each its own. Its row starts after
-    // the rails' and 8 px of room, at 86 px, 72 tall: I at 120 mA is 4/5 up from 152 px to 92, at
-    // 104; P at about 392 mW, near its top, at 93.
+    // the rails' and 8 px of room, at 142 px, 72 tall: I at 120 mA is 4/5 up from 208 px to 148,
+    // at 160; P at about 392 mW, near its top, at 149.
     let marks = marks(&doc);
     let labels: Vec<&str> = marks.iter().map(|(t, _)| t.as_str()).collect();
     let nb = |s: &'static str| s.replace(' ', "\u{a0}");
@@ -945,14 +962,14 @@ fn a_shared_scale_draws_every_trace_over_one_range_and_each_its_own_over_its_own
             .collect::<Vec<_>>()
     );
     let (i, p) = (drawn_ys(&doc, "f-overlaid3"), drawn_ys(&doc, "f-overlaid4"));
-    assert!(near(&i, 208.0), "I: {i:?}");
-    assert!(!near(&i, 186.0) && near(&p, 186.0), "P: {p:?}");
-    // The rails' marks at their values, as a channel's: 6 V's rule at 12 px, its label 7 px under
-    // it; 1 V's at 72 px, its label 2 px over it. The load's stacked from the row's top and bottom
-    // in the traces' order, 13 px apart, I's outermost: from 86 + 13 px down, and from 86 + 72 - 4
-    // up.
+    assert!(near(&i, 320.0), "I: {i:?}");
+    assert!(!near(&i, 298.0) && near(&p, 298.0), "P: {p:?}");
+    // The rails' marks at their values, as a channel's: 6 V's rule at 68 px, its label 7 px under
+    // it; 1 V's at 128 px, its label 2 px over it. The load's stacked from the row's top and
+    // bottom in the traces' order, 13 px apart, I's outermost: from 142 + 13 px down, and from
+    // 142 + 72 - 4 up.
     let ys: Vec<f64> = marks.iter().map(|m| m.1).collect();
-    assert_eq!(ys, [38.0, 148.0, 198.0, 308.0, 224.0, 282.0], "{marks:?}");
+    assert_eq!(ys, [150.0, 260.0, 310.0, 420.0, 336.0, 394.0], "{marks:?}");
 }
 
 #[test]
@@ -1057,8 +1074,9 @@ fn an_overlaid_rows_own_scales_make_it_as_tall_as_its_names_column_needs() {
         Ask::new(0..rec.length(), channels(rec, &["V5", "V3", "V1"])).width(480.0)
     });
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // The row from 6 px, 90 tall: the axis 2 px under it.
-    assert_eq!(axis_y(&doc), (6.0 + 90.0 + 2.0 + 0.5) * 2.0);
+    // The row from 62 px, under the lane of notes the sidecar's annotation takes, 90 tall: the
+    // axis 2 px under it.
+    assert_eq!(axis_y(&doc), (62.0 + 90.0 + 2.0 + 0.5) * 2.0);
 }
 
 #[test]
@@ -1438,9 +1456,24 @@ fn a_bundled_sidecar_that_doesnt_read_draws_every_channel_in_a_row_of_its_own() 
     }
     let bad = open(&broken);
     assert!(bad.overlays().is_err());
-    // Every channel in a row of its own, drawn without failing, as the plain recording draws them.
+    // Every channel in a row of its own, drawn without failing, with the same words as the plain
+    // recording: the lane keeps its room, as a bundle is expected to annotate, and says nothing.
     let plain = open(&plain);
-    assert_eq!(svg(&bad, &every(&bad)), svg(&plain, &every(&plain)));
+    let words = |out: String| {
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        (texts_at(&doc).into_iter())
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+    };
+    let (bad, plain) = (
+        words(svg(&bad, &every(&bad))),
+        words(svg(&plain, &every(&plain))),
+    );
+    assert_eq!(bad, plain);
+    assert!(
+        !bad.iter()
+            .any(|t| t == "Rails" || t.starts_with("No annotations"))
+    );
 }
 
 /// The case named `name`'s SVG, parsed.
@@ -1686,4 +1719,100 @@ fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
     // Each part by its driver's place among them all: the probe's request second, the target's
     // acknowledge first.
     assert_eq!(parts(&out), at([1, 2, 0]));
+}
+
+/// A stroked path: its runs, and its dash where it has one.
+type Stroke = (Vec<Vec<(f64, f64)>>, Option<String>);
+
+/// Each stroked path of `class`.
+fn strokes(doc: &roxmltree::Document, class: &str) -> Vec<Stroke> {
+    (doc.descendants())
+        .filter(|n| n.has_tag_name("path") && n.attribute("class") == Some(class))
+        .map(|n| {
+            let dash = n.attribute("stroke-dasharray").map(str::to_owned);
+            (runs(n.attribute("d").unwrap()), dash)
+        })
+        .collect()
+}
+
+#[test]
+fn the_lane_of_notes_draws_each_note_in_its_sub_lane_as_a_view_does() {
+    let out = case_doc("notes-aliases");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let texts = texts_at(&doc);
+    let at = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, y)| *y);
+    // The lane two px under the top, each sub-lane 18 px: a label's baseline 11 px under its
+    // sub-lane's top, at 4 + 18 k + 11 px, at 2 device px a px. By start: the span first, then the
+    // missing alias's point, then the transfer the read cites, its own label before the item's.
+    assert_eq!(at("Hand-written"), Some(30.0));
+    assert_eq!(at("Nothing"), Some(66.0));
+    assert_eq!(at("The read: Read DP 0x00: OK, 0x6BA02477"), Some(102.0));
+    // A span's bracket 14 px down its sub-lane, its ends 3 px under that; a point's tick from 3 px
+    // down to the sub-lane's foot, its x on a px's middle.
+    let (left, right) = plot_edges(&doc);
+    let x = |ms: f64| (left + (ms - 377.04) / 0.1 * (right - left)) / 2.0;
+    let mid = |x: f64| (x.round() + 0.5) * 2.0;
+    let brackets = strokes(&doc, "s-ink-2");
+    let span = vec![
+        (mid(x(377.05)), 43.0),
+        (mid(x(377.05)), 37.0),
+        ((x(377.12).round() - 0.5) * 2.0, 37.0),
+        ((x(377.12).round() - 0.5) * 2.0, 43.0),
+    ];
+    assert!(
+        brackets
+            .iter()
+            .any(|(r, d)| r == std::slice::from_ref(&span) && d.is_none()),
+        "{brackets:?}"
+    );
+    // The alias whose anchor holds no transfer: its tick dashed 3 px on and 2 off, it and its
+    // label in the attention ink.
+    let missing = strokes(&doc, "s-attention-ink");
+    let tick = vec![(mid(x(377.06)), 50.0), (mid(x(377.06)), 80.0)];
+    assert_eq!(missing, [(vec![tick], Some("6 4".to_owned()))]);
+    let label = (doc.descendants())
+        .find(|n| n.text() == Some("Nothing"))
+        .unwrap();
+    assert_eq!(label.attribute("class"), Some("f-attention-ink t400"));
+}
+
+#[test]
+fn a_lane_with_no_annotation_on_the_channels_shown_says_so_in_its_first_sub_lane() {
+    let says = |names: &[&str]| {
+        let out = overlaid_svg(&overlaid_sidecar(), |rec| {
+            Ask::new(0..rec.length(), channels(rec, names)).width(480.0)
+        });
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let left = plot_edges(&doc).0;
+        (texts(&doc, "f-ink-2 t400").into_iter())
+            .filter(|(t, ..)| t == "No annotations on the channels shown")
+            .map(|(_, x, y)| (x - left, y))
+            .collect::<Vec<_>>()
+    };
+    // The load-on annotation lies on I: shown with V5, the lane draws it, and says nothing.
+    assert_eq!(says(&["V5", "I"]), []);
+    // V5 alone: 4 px in from the plot's left, on the first sub-lane's baseline.
+    assert_eq!(says(&["V5"]), [(8.0, 30.0)]);
+}
+
+#[test]
+fn a_sidecar_whose_only_annotations_alias_decoded_items_takes_the_lane() {
+    let aliases = std::fs::read_to_string(root().join(ALIASES)).unwrap();
+    let only = &aliases[..aliases.find("[[annotation]]\nid = \"none\"").unwrap()];
+    assert!(!only.contains("start ="), "{only}");
+    let rec = open_with("web/fixtures/identify-swd.tickwave", only);
+    let ask = Ask::new(
+        377_040_000..377_140_000,
+        channels(&rec, &["SWCLK", "SWDIO"]),
+    )
+    .width(640.0)
+    .decoders(registry());
+    let out = svg(&rec, &ask);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    // The alias in the lane's first sub-lane, and the rows under the lane: SWCLK's lane from 62 px,
+    // its name's baseline 4 px under the lane's middle, 14 px down.
+    let texts = texts_at(&doc);
+    let at = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, y)| *y);
+    assert_eq!(at("The read: Read DP 0x00: OK, 0x6BA02477"), Some(30.0));
+    assert_eq!(at("SWCLK"), Some((62.0 + 14.0 + 4.0) * 2.0));
 }

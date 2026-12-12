@@ -9,7 +9,7 @@
 //! the page's tokens first.
 //!
 //! This version draws digital and analog channels, the channels a recording overlays in one row,
-//! a decode's tracks, and the time axis.
+//! a decode's tracks, the lane of notes, and the time axis.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -28,6 +28,7 @@ use escapement_tickwave_view::{
 
 mod analog;
 mod decoded;
+mod notes;
 mod overlaid;
 mod plot;
 mod scene;
@@ -457,7 +458,15 @@ pub fn render(
         })
         .collect();
     let heights: Vec<f64> = specs.iter().map(decoded::Spec::height).collect();
-    let l = layout(width, gutter, &sizes, &heights);
+    // The lane of notes where the recording has annotations, or aliases of decoded items, as a
+    // view's lane takes room for them.
+    let aliases = decode
+        .as_ref()
+        .map(decoded::Decode::aliases)
+        .unwrap_or_default();
+    let lane = rec.has_markers() || rec.decoded_aliases().is_ok_and(|a| !a.is_empty());
+    let lane_height = if lane { notes::HEIGHT } else { 0.0 };
+    let l = layout(width, gutter, lane_height, &sizes, &heights);
     let v = View {
         layout: &l,
         window: &window,
@@ -615,6 +624,13 @@ pub fn render(
             let tb = rec.timebase();
             decoded::draw(&text, &v, rect, spec, answer, &driver, tb, s, &mut items);
         }
+    }
+    if lane {
+        let shown: Vec<String> = (ask.channels.iter())
+            .filter_map(|&c| infos.get(c).map(|i| i.name.clone()))
+            .collect();
+        let laid = notes::lay_out(rec, &shown, &window, &l, &aliases, &text, cancel)?;
+        notes::draw(&text, &l, 2.0, &laid, s, &mut items);
     }
     plot::axis(&text, &v, rec.timebase(), s, &mut items);
     let stored = (rec.stored_view().ok().flatten()).and_then(|v| v.colour);

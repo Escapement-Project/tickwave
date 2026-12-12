@@ -238,7 +238,8 @@ enum Command {
     /// reads it (--oversample). An analog row shows its channel's whole range, or with --values fit
     /// the values in the window. Where neither a window nor channels are asked for, the recording's
     /// stored view gives them, as a viewer opens at it. A decode its sidecar's [[decode]] tables
-    /// give runs to its end, and its tracks follow the rows.
+    /// give runs to its end, and its tracks follow the rows. The recording's annotations, and its
+    /// sidecar's aliases of decoded items, are drawn in a lane over the rows.
     Render {
         recording: PathBuf,
         /// The window: two times on the recording's axis, each a whole number of its ticks or a

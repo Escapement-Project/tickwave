@@ -45,16 +45,22 @@ pub(crate) struct Layout {
     pub height: f64,
 }
 
-/// The layout at `width` of rows each `(above, height)`, the room above it and its own, and under
-/// them decoded tracks `tracks` high, their names column `gutter` wide at most: plot.ts's `resize`
-/// with no lane of notes and no heads.
-pub(crate) fn layout(width: f64, gutter: f64, rows: &[(f64, f64)], tracks: &[f64]) -> Layout {
+/// The layout at `width` of a lane of notes `lane` high over rows each `(above, height)`, the room
+/// above it and its own, and under them decoded tracks `tracks` high, their names column `gutter`
+/// wide at most: plot.ts's `resize` with no heads. The lane is two px under the top.
+pub(crate) fn layout(
+    width: f64,
+    gutter: f64,
+    lane: f64,
+    rows: &[(f64, f64)],
+    tracks: &[f64],
+) -> Layout {
     let left = (gutter + 14.0)
         .max(40.0)
         .min((width * 0.3).max(40.0))
         .ceil();
-    // Two px above the lane of notes, which takes no room here, and four under it.
-    let mut top = 2.0 + 4.0;
+    // Two px above the lane, and two under it; four where it takes no room.
+    let mut top = 2.0 + lane + if lane > 0.0 { 2.0 } else { 4.0 };
     let rows = (rows.iter())
         .map(|&(above, height)| {
             top += above;
@@ -512,10 +518,10 @@ mod tests {
     #[test]
     fn the_plot_starts_past_the_widest_name_and_no_further_than_a_third_of_the_width() {
         let two = [(0.0, ROW), (0.0, ROW)];
-        assert_eq!(layout(960.0, 40.0, &two, &[]).left, 54.0);
-        assert_eq!(layout(960.0, 10.0, &two, &[]).left, 40.0);
-        assert_eq!(layout(200.0, 100.0, &two, &[]).left, 60.0);
-        let l = layout(960.0, 40.0, &two, &[]);
+        assert_eq!(layout(960.0, 40.0, 0.0, &two, &[]).left, 54.0);
+        assert_eq!(layout(960.0, 10.0, 0.0, &two, &[]).left, 40.0);
+        assert_eq!(layout(200.0, 100.0, 0.0, &two, &[]).left, 60.0);
+        let l = layout(960.0, 40.0, 0.0, &two, &[]);
         assert_eq!(
             (l.right, l.rows[0].0, l.axis_top, l.height),
             (950.0, 6.0, 64.0, 88.0)
@@ -525,7 +531,7 @@ mod tests {
     #[test]
     fn rows_stack_at_their_own_heights_with_the_room_above_each() {
         // A lane, then an analog row with room above it for its top mark.
-        let l = layout(960.0, 40.0, &[(0.0, 28.0), (8.0, 72.0)], &[]);
+        let l = layout(960.0, 40.0, 0.0, &[(0.0, 28.0), (8.0, 72.0)], &[]);
         assert_eq!(l.rows, vec![(6.0, 28.0), (42.0, 72.0)]);
         assert_eq!((l.axis_top, l.height), (116.0, 140.0));
     }
@@ -533,9 +539,17 @@ mod tests {
     #[test]
     fn decoded_tracks_stack_under_the_rows_four_px_below_them() {
         // A lane ending at 34, then tracks of two lanes and one lane with its parts row.
-        let l = layout(960.0, 40.0, &[(0.0, 28.0)], &[48.0, 48.0]);
+        let l = layout(960.0, 40.0, 0.0, &[(0.0, 28.0)], &[48.0, 48.0]);
         assert_eq!(l.tracks, vec![(38.0, 48.0), (86.0, 48.0)]);
         assert_eq!((l.axis_top, l.height), (136.0, 160.0));
+    }
+
+    #[test]
+    fn the_lane_of_notes_sits_two_px_under_the_top_and_two_over_the_rows() {
+        // Three sub-lanes of 18 px and 4 px about them: 58 px, from 2 to 60, the row from 62.
+        let l = layout(960.0, 40.0, 58.0, &[(0.0, 28.0)], &[]);
+        assert_eq!(l.rows, vec![(62.0, 28.0)]);
+        assert_eq!((l.axis_top, l.height), (92.0, 116.0));
     }
 
     #[test]

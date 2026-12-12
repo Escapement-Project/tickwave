@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{Item, Schema, SeqId, Tick};
+use escapement_tickwave_present::decoding::cite::Aliased;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, DecodeOptions, Lane, Running, Source,
 };
@@ -216,6 +217,11 @@ pub(crate) struct Answer {
 }
 
 impl Decode {
+    /// The sidecar's aliases of decoded items, each as the decode resolved it.
+    pub fn aliases(&self) -> Vec<Aliased> {
+        self.running.aliased()
+    }
+
     /// What each track draws over `v`'s window: the decode asked for it, as a view asks for the
     /// window it shows, and settled.
     pub fn answers(
