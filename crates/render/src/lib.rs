@@ -9,12 +9,14 @@
 //! the page's tokens first.
 //!
 //! This version draws digital and analog channels, the channels a recording overlays in one row,
-//! and the time axis.
+//! a decode's tracks, and the time axis.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
 use escapement_tickwave_view::roles::Dash;
@@ -25,6 +27,7 @@ use escapement_tickwave_view::{
 };
 
 mod analog;
+mod decoded;
 mod overlaid;
 mod plot;
 mod scene;
@@ -51,6 +54,9 @@ pub enum Error {
     /// A channel this version draws no row of yet.
     #[error("channel {0}: {1}")]
     Channel(String, &'static str),
+    /// The recording's `[[decode]]` tables didn't bind, or their decode failed.
+    #[error("the decode: {0}")]
+    Decode(String),
 }
 
 /// The values an analog row shows, as a view's `values` attribute chooses them.
@@ -74,6 +80,7 @@ pub struct Ask {
     series: Option<String>,
     overlays: Option<Vec<Overlay>>,
     values: Values,
+    decoders: Option<Registry>,
 }
 
 impl Ask {
@@ -89,6 +96,7 @@ impl Ask {
             series: None,
             overlays: None,
             values: Values::Whole,
+            decoders: None,
         }
     }
 
@@ -136,6 +144,14 @@ impl Ask {
     #[must_use]
     pub fn values(mut self, values: Values) -> Self {
         self.values = values;
+        self
+    }
+
+    /// The decoders the recording's `[[decode]]` tables bind through: the decode's tracks are drawn
+    /// under the rows, as a view draws them. Without them, the default, none is.
+    #[must_use]
+    pub fn decoders(mut self, registry: Registry) -> Self {
+        self.decoders = Some(registry);
         self
     }
 }
@@ -251,9 +267,10 @@ fn fitted(
 ///
 /// The channels take rows in the ask's order, but the overlays drawn (`Ask::overlays`) each take
 /// one, at the place of the earliest of its channels the ask shows, as `overlay::rows` lays them
-/// out.
+/// out. With `Ask::decoders`, the recording's decode runs to its end first, over the recording as
+/// given, its sidecar with it, and its tracks follow the rows.
 pub fn render(
-    rec: &Recording,
+    rec: &Arc<Recording>,
     ask: &Ask,
     cancel: &AtomicBool,
     progress: &dyn Fn(usize, u64, u64),
@@ -394,6 +411,11 @@ pub fn render(
             traces,
         }));
     }
+    let mut decode = match &ask.decoders {
+        Some(registry) => decoded::bind(rec, registry, cancel)?,
+        None => None,
+    };
+    let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
     let fit = ask.values == Values::Fit;
     // The room a trace's marks take in the names column: its range's labels, or fitted, the widest
     // its unit can take, as the range follows the window.
@@ -418,6 +440,9 @@ pub fn render(
         };
         gutter = gutter.max(width);
     }
+    for spec in specs {
+        gutter = gutter.max(spec.gutter(&text));
+    }
     let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
         .map(|(k, row)| {
             let above = if k > 0 { analog::ABOVE } else { 0.0 };
@@ -431,7 +456,8 @@ pub fn render(
             }
         })
         .collect();
-    let l = layout(width, gutter, &sizes);
+    let heights: Vec<f64> = specs.iter().map(decoded::Spec::height).collect();
+    let l = layout(width, gutter, &sizes, &heights);
     let v = View {
         layout: &l,
         window: &window,
@@ -573,6 +599,23 @@ pub fn render(
             }
         }
     }
+    let mut roles = vec![];
+    if let Some(d) = &mut decode {
+        let answers = d.answers(&v, &text, cancel)?;
+        roles = decoded::roles(rec.roles().unwrap_or_default(), &d.specs);
+        for ((spec, answer), &rect) in d.specs.iter().zip(&answers).zip(&l.tracks) {
+            // A part's driver, by its place among its decoder's roles, as its place among all.
+            let driver = |k: usize| {
+                let name = spec.roles.get(k)?;
+                roles
+                    .iter()
+                    .position(|r| &r.name == name)
+                    .map(Paint::Driver)
+            };
+            let tb = rec.timebase();
+            decoded::draw(&text, &v, rect, spec, answer, &driver, tb, s, &mut items);
+        }
+    }
     plot::axis(&text, &v, rec.timebase(), s, &mut items);
     let stored = (rec.stored_view().ok().flatten()).and_then(|v| v.colour);
     Ok(Scene {
@@ -585,6 +628,7 @@ pub fn render(
             stored: stored.map(|c| (c.day, c.night)),
         },
         overlaid: colours,
+        roles,
         drawn: text.drawn(),
     })
 }

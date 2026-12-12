@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use escapement_tickwave_view::format::annotations::Colour;
+use escapement_tickwave_view::format::annotations::roles::Role;
 
 use crate::text::Face;
 
@@ -17,6 +18,9 @@ pub(crate) enum Paint {
     Trace,
     /// An overlaid trace's, by its place in `Scene::overlaid`.
     Overlaid(usize),
+    /// A decoder role's, by its place in `Scene::roles`: a part of a decoded item filled in the
+    /// colour of who drives it.
+    Driver(usize),
 }
 
 /// Where an overlaid trace's colour comes from (`overlay::colour`): the page's series where it
@@ -37,7 +41,7 @@ pub(crate) struct Dash {
 
 /// The roles a render draws with: none of them may be one the reader's contrast setting changes
 /// (tokens.rs holds it to that).
-pub(crate) const ROLES: [&str; 4] = ["surface", "ink", "ink-2", "hair"];
+pub(crate) const ROLES: [&str; 5] = ["surface", "ink", "ink-2", "hair", "attention-ink"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Item {
@@ -91,6 +95,15 @@ pub(crate) enum Item {
         text: String,
         squeeze: Option<f64>,
     },
+    /// A rect's outline, `width` wide, centred on its edges, as a canvas strokes a `rect`.
+    Outline {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        width: f64,
+        paint: Paint,
+    },
     /// `items` drawn inside `rects` alone.
     Clip {
         rects: Vec<(f64, f64, f64, f64)>,
@@ -116,6 +129,9 @@ pub struct Scene {
     pub(crate) items: Vec<Item>,
     pub(crate) trace: Trace,
     pub(crate) overlaid: Vec<OverlaidColour>,
+    /// The sidecar's roles, then each decoder role it doesn't declare, in its analyses' order:
+    /// what a `Paint::Driver` names, and its place among them its colour's fallback.
+    pub(crate) roles: Vec<Role>,
     pub(crate) drawn: Vec<(Face, BTreeSet<char>)>,
 }
 

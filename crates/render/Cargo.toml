@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.23.1"
+escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-features = false, features = ["recipe"] }
+escapement-tickwave-present = { version = "0.2.0", path = "../present" }
 escapement-tickwave-view = { version = "0.2.0", path = "../view", default-features = false }
 harfrust = "0.16.2"
 read-fonts = "0.47.0"
@@ -19,4 +21,5 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 escapement-tickwave-bench = { path = "../bench" }
+escapement-tickwave-decoders = { path = "../decoders", features = ["recipe"] }
 roxmltree = "0.21.3"

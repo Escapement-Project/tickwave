@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
@@ -35,8 +36,21 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn open(path: &Path) -> Recording {
+fn recording(path: &Path) -> Recording {
     Recording::open(Arc::new(std::fs::read(path).unwrap()), Cache::new(64 << 20)).unwrap()
+}
+
+fn open(path: &Path) -> Arc<Recording> {
+    Arc::new(recording(path))
+}
+
+/// The render crate's SVG of `ask` over `rec`, as the CLI asks it: with the decoders it carries.
+fn drawn(rec: &Arc<Recording>, ask: &Ask) -> String {
+    let ask = ask.clone().decoders(registry());
+    render(rec, &ask, &AtomicBool::new(false), &|_, _, _| {})
+        .unwrap()
+        .svg()
+        .unwrap()
 }
 
 /// The render crate's SVG of `channels` over `window`, as the CLI's defaults ask it.
@@ -46,13 +60,18 @@ fn expected(
     channels: &[&str],
     over: Oversample,
 ) -> String {
-    let rec = open(path);
+    expected_of(&open(path), window, channels, over)
+}
+
+/// `expected`, of `rec` as opened.
+fn expected_of(
+    rec: &Arc<Recording>,
+    window: std::ops::Range<i64>,
+    channels: &[&str],
+    over: Oversample,
+) -> String {
     let channels = channels.iter().map(|n| rec.channel(n).unwrap()).collect();
-    let ask = Ask::new(window, channels).oversample(over);
-    render(&rec, &ask, &AtomicBool::new(false), &|_, _, _| {})
-        .unwrap()
-        .svg()
-        .unwrap()
+    drawn(rec, &Ask::new(window, channels).oversample(over))
 }
 
 /// Fails where two SVGs differ, naming the first line that does.
@@ -165,6 +184,12 @@ impl Fixture {
     fn sidecar(&self) -> &str {
         self.sidecar.to_str().unwrap()
     }
+
+    /// The recording with the sidecar `path`, as `--sidecar` opens it: its decode's tracks drawn.
+    fn with(&self, path: &Path) -> Arc<Recording> {
+        let text = std::fs::read_to_string(path).unwrap();
+        Arc::new(recording(&self.rec).with_sidecar(&text, &[]).unwrap())
+    }
 }
 
 #[test]
@@ -181,9 +206,11 @@ fn a_window_is_two_times_in_ticks_or_with_units() {
 #[test]
 fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_views_channels() {
     let f = fixture();
+    // The sidecar given draws its decode's track too.
+    let given = f.with(&f.sidecar);
     // 100,000 to 200,000: 6,000 either side. The annotation names SWDIO, but its channels aren't
     // the view's, as an inset doesn't take them: every channel.
-    let want = expected(&f.rec, 94_000..206_000, &ALL, Oversample::default());
+    let want = expected_of(&given, 94_000..206_000, &ALL, Oversample::default());
     same(
         f.render(&["--annotation", "span", "--sidecar", f.sidecar()]),
         &want,
@@ -193,8 +220,8 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
     let viewing = f.dir.path().join("viewing.annotations.toml");
     let view = "[view]\nchannels = [\"EXTRA\", \"SWCLK\"]\n";
     std::fs::write(&viewing, format!("{text}\n{view}")).unwrap();
-    let stored = expected(
-        &f.rec,
+    let stored = expected_of(
+        &given,
         94_000..206_000,
         &["EXTRA", "SWCLK"],
         Oversample::default(),
@@ -205,8 +232,8 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
         &stored,
     );
     // --channel says which channels, whatever the stored view shows.
-    let both = expected(
-        &f.rec,
+    let both = expected_of(
+        &given,
         94_000..206_000,
         &["SWCLK", "SWDIO"],
         Oversample::default(),
@@ -229,12 +256,14 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
 #[test]
 fn a_citation_and_an_alias_of_it_are_shown_over_the_items_span() {
     let f = fixture();
+    // The sidecar given draws its decode's track too.
+    let given = f.with(&f.sidecar);
     let (start, end) = TRANSFER_SPAN;
     // 46,000 long: 2,760 either side.
     assert_eq!((end - start) * 6 / 100, 2_760);
     let window = start - 2_760..end + 2_760;
     // A citation names no channel: every one.
-    let all = expected(&f.rec, window.clone(), &ALL, Oversample::default());
+    let all = expected_of(&given, window.clone(), &ALL, Oversample::default());
     same(
         f.render(&["--annotation", TRANSFER, "--sidecar", f.sidecar()]),
         &all,
@@ -327,10 +356,7 @@ fn a_busy_channel_is_read_from_its_edges_up_to_its_budget_and_from_an_overview_p
             .width(160.0)
             .scale(0.25)
             .oversample(Oversample::Exact);
-        render(&rec, &ask, &AtomicBool::new(false), &|_, _, _| {})
-            .unwrap()
-            .svg()
-            .unwrap()
+        drawn(&rec, &ask)
     };
     let at = |k: &str| {
         let mut all = whole.to_vec();
@@ -361,13 +387,7 @@ fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
         let channels = (0..rec.channels().len()).collect();
         Ask::new(0..rec.length(), channels).overlays(overlays)
     };
-    let drawn = |ask: &Ask| {
-        render(&rec, ask, &AtomicBool::new(false), &|_, _, _| {})
-            .unwrap()
-            .svg()
-            .unwrap()
-    };
-    let (overlaid, apart) = (drawn(&ask(None)), drawn(&ask(Some(Vec::new()))));
+    let (overlaid, apart) = (drawn(&rec, &ask(None)), drawn(&rec, &ask(Some(Vec::new()))));
     assert_ne!(overlaid, apart);
     let out = dir.path().join("out.svg");
     let path = |p: &Path| p.to_str().unwrap().to_owned();
@@ -420,19 +440,12 @@ fn every(rec: &Recording) -> Ask {
     Ask::new(0..rec.length(), (0..rec.channels().len()).collect())
 }
 
-fn drawn(rec: &Recording, ask: &Ask) -> String {
-    render(rec, ask, &AtomicBool::new(false), &|_, _, _| {})
-        .unwrap()
-        .svg()
-        .unwrap()
-}
-
 #[test]
 fn a_sidecar_given_draws_its_overlays_and_stored_colour_without_an_annotation() {
     let dir = tempfile::tempdir().unwrap();
     let (path, sidecar) = rails(dir.path());
     let text = std::fs::read_to_string(&sidecar).unwrap();
-    let rec = open(&path).with_sidecar(&text, &[]).unwrap();
+    let rec = Arc::new(recording(&path).with_sidecar(&text, &[]).unwrap());
     let want = drawn(&rec, &every(&rec));
     // The overlays' rows and the stored colour, which the recording alone has neither of.
     let alone = drawn(&open(&path), &every(&open(&path)));
@@ -512,7 +525,7 @@ fn without_a_window_or_channels_the_stored_view_gives_them_else_the_whole_and_ev
         "channels = [\"I\", \"V5\"]\nstart = \"5 ms\"\nend = \"20 ms\"\n",
     );
     let text = std::fs::read_to_string(&sidecar).unwrap();
-    let rec = open(&path).with_sidecar(&text, &[]).unwrap();
+    let rec = Arc::new(recording(&path).with_sidecar(&text, &[]).unwrap());
     let ch =
         |names: &[&str]| -> Vec<usize> { names.iter().map(|n| rec.channel(n).unwrap()).collect() };
     let s = sidecar.to_str().unwrap();

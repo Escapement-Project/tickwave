@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use base64::Engine;
+use read_fonts::TableProvider;
 use read_fonts::collections::IntSet;
 use read_fonts::types::{NameId, Tag};
 use skrifa::MetadataProvider;
@@ -13,11 +14,13 @@ use skrifa::instance::{LocationRef, Size};
 use crate::Error;
 
 /// A face the web view draws with: Hanken Grotesk, `--font-text` (site/tokens.css), at the
-/// weights a lane's name and the time axis take.
+/// weights a lane's name and the time axis take; and Martian Mono at the stretch and weight
+/// `--font-figures` sets, which a track's parts row writes its values and bits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Face {
     Text400,
     Text500,
+    Figures,
 }
 
 impl Face {
@@ -25,6 +28,9 @@ impl Face {
         match self {
             Face::Text400 => include_bytes!("../../desktop/fonts/HankenGrotesk-Regular.ttf"),
             Face::Text500 => include_bytes!("../../desktop/fonts/HankenGrotesk-Medium.ttf"),
+            Face::Figures => {
+                include_bytes!("../../desktop/fonts/MartianMono-SemiExpanded-Medium.ttf")
+            }
         }
     }
 
@@ -34,28 +40,47 @@ impl Face {
         match self {
             Face::Text400 => "tickwave-text-400",
             Face::Text500 => "tickwave-text-500",
+            Face::Figures => "tickwave-figures",
         }
     }
 
     /// The families a reader falls back on where the subset doesn't load: the site's own.
     pub fn fallback(self) -> &'static str {
-        "\"Hanken Grotesk\", \"Helvetica Neue\", Arial, sans-serif"
+        match self {
+            Face::Figures => "\"Martian Mono\", ui-monospace, monospace",
+            _ => "\"Hanken Grotesk\", \"Helvetica Neue\", Arial, sans-serif",
+        }
     }
 
     pub fn weight(self) -> u16 {
         match self {
             Face::Text400 => 400,
-            Face::Text500 => 500,
+            Face::Text500 | Face::Figures => 500,
+        }
+    }
+
+    /// The class its text takes in an SVG.
+    pub fn class(self) -> &'static str {
+        match self {
+            Face::Text400 => "t400",
+            Face::Text500 => "t500",
+            Face::Figures => "f500",
         }
     }
 }
 
 /// The licence texts of the faces carried, by family: they ship with any binary that carries the
 /// faces.
-pub const LICENCES: [(&str, &str); 1] = [(
-    "Hanken Grotesk",
-    include_str!("../../desktop/fonts/hanken-grotesk-OFL.txt"),
-)];
+pub const LICENCES: [(&str, &str); 2] = [
+    (
+        "Hanken Grotesk",
+        include_str!("../../desktop/fonts/hanken-grotesk-OFL.txt"),
+    ),
+    (
+        "Martian Mono",
+        include_str!("../../desktop/fonts/martian-mono-OFL.txt"),
+    ),
+];
 
 /// The faces, each shaped once a string and size, and the characters each has drawn.
 #[derive(Default)]
@@ -75,6 +100,22 @@ impl Text {
             .entry(key)
             .or_insert_with(|| advance(face, text));
         units * size / units_per_em(face)
+    }
+
+    /// The wider of "0" and "1" by the ink they leave in `face` at `size` CSS px, and a CSS px:
+    /// the least width a sequence's cell takes for its value to show (plot.ts's `bitPx`). The ink is
+    /// the glyph's box in the glyf table, which is its outline's as the carried faces are static.
+    pub fn bit(&self, face: Face, size: f32) -> f64 {
+        let f = read_fonts::FontRef::new(face.bytes()).expect("a carried face reads");
+        let (loca, glyf) = (f.loca(None).ok(), f.glyf().ok());
+        let charmap = f.charmap();
+        let ink = |c: char| {
+            let glyph = loca.as_ref()?.get(charmap.map(c)?, glyf.as_ref()?)?;
+            let g = glyph.glyph()?;
+            Some(f64::from(g.x_max()) - f64::from(g.x_min()))
+        };
+        let units = ink('0').unwrap_or(0.0).max(ink('1').unwrap_or(0.0));
+        units * f64::from(size / units_per_em(face)) + 1.0
     }
 
     /// Notes that `text` is drawn in `face`, so its subset holds it.
@@ -211,6 +252,25 @@ fn elide(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String>
         }
     }
     (lo >= LEAST).then(|| cut(lo))
+}
+
+/// The least room in which `fit_name` shows `name`: six characters and the ellipsis, or the whole
+/// of a shorter name, at its squeeze. fit.ts's `leastRoom`.
+pub(crate) fn least_room(name: &str, measure: impl Fn(&str) -> f32) -> f32 {
+    let least = match name.chars().count() <= LEAST {
+        true => name.to_owned(),
+        false => {
+            let mut s: String = name
+                .chars()
+                .take(LEAST)
+                .collect::<String>()
+                .trim_end()
+                .to_owned();
+            s.push(ELLIPSIS);
+            s
+        }
+    };
+    measure(&least) * squeeze_for(name)
 }
 
 /// `name` as the web view draws it in `room`: whole where squeezing it into the room takes it no

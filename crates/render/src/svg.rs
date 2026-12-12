@@ -9,6 +9,7 @@ use std::convert::Infallible;
 use std::fmt::Write;
 
 use escapement_tickwave_view::overlay::{self, TraceColour};
+use escapement_tickwave_view::roles::{self, Host, LookColour};
 
 use crate::Error;
 use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace};
@@ -65,6 +66,7 @@ fn class(paint: Paint, use_: Use) -> String {
         Paint::Role(name) => format!("{p}-{name}"),
         Paint::Trace => format!("{p}-trace"),
         Paint::Overlaid(k) => format!("{p}-overlaid{k}"),
+        Paint::Driver(k) => format!("{p}-driver{k}"),
     }
 }
 
@@ -108,11 +110,34 @@ fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> String {
     }
 }
 
+/// Decoder role `k` of `scene.roles` on a face, as web/src/roles.ts's `roleLook` takes its colour:
+/// the page's `--tickwave-role-<name>`, else the colour the sidecar declares, else its place's,
+/// the first role the trace's and every later one ink.
+fn driver(scene: &Scene, k: usize, night: bool) -> String {
+    let name = &scene.roles[k].name;
+    let look = roles::look::<Infallible>(&scene.roles, name, Host::default(), night);
+    let own = match look.map(|l| l.colour) {
+        Some(LookColour::Stored([r, g, b])) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Some(LookColour::Trace) => trace(&scene.trace, night),
+        Some(LookColour::Ink) | None => role("ink", night),
+        Some(LookColour::Host(never)) => match never {},
+    };
+    // A name a custom property can't carry takes no page token.
+    match name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        true => format!("var(--tickwave-role-{name},{own})"),
+        false => own,
+    }
+}
+
 fn value(paint: Paint, scene: &Scene, night: bool) -> String {
     match paint {
         Paint::Role(name) => role(name, night),
         Paint::Trace => trace(&scene.trace, night),
         Paint::Overlaid(k) => overlaid(&scene.overlaid[k], &scene.trace, night),
+        Paint::Driver(k) => driver(scene, k, night),
     }
 }
 
@@ -127,7 +152,7 @@ fn uses(items: &[Item], out: &mut BTreeSet<(Paint, Use)>) {
             | Item::Dots { paint, .. } => {
                 out.insert((*paint, Use::Fill));
             }
-            Item::Path { paint, .. } => {
+            Item::Path { paint, .. } | Item::Outline { paint, .. } => {
                 out.insert((*paint, Use::Stroke));
             }
             Item::Clip { items, .. } => uses(items, out),
@@ -146,8 +171,8 @@ fn style(scene: &Scene) -> Result<String, Error> {
     for (face, _) in &scene.drawn {
         let _ = writeln!(
             css,
-            ".t{}{{font-family:\"{}\",{};font-weight:{}}}",
-            face.weight(),
+            ".{}{{font-family:\"{}\",{};font-weight:{}}}",
+            face.class(),
             face.family(),
             face.fallback(),
             face.weight()
@@ -322,11 +347,11 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
             } => {
                 let _ = write!(
                     out,
-                    "<text x=\"{}\" y=\"{}\" class=\"{} t{}\" font-size=\"{}\"",
+                    "<text x=\"{}\" y=\"{}\" class=\"{} {}\" font-size=\"{}\"",
                     num(*x),
                     num(*y),
                     class(*paint, Use::Fill),
-                    face.weight(),
+                    face.class(),
                     num(*size)
                 );
                 if let Some(w) = squeeze {
@@ -337,6 +362,25 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                     );
                 }
                 let _ = writeln!(out, ">{}</text>", escape(text));
+            }
+            Item::Outline {
+                x,
+                y,
+                w,
+                h,
+                width,
+                paint,
+            } => {
+                let _ = writeln!(
+                    out,
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"{}\" fill=\"none\" stroke-width=\"{}\"/>",
+                    num(*x),
+                    num(*y),
+                    num(*w),
+                    num(*h),
+                    class(*paint, Use::Stroke),
+                    num(*width)
+                );
             }
             Item::Clip {
                 rects,

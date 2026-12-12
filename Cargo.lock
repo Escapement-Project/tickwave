@@ -1719,6 +1719,9 @@ version = "0.2.0"
 dependencies = [
  "base64",
  "escapement-tickwave-bench",
+ "escapement-tickwave-decode",
+ "escapement-tickwave-decoders",
+ "escapement-tickwave-present",
  "escapement-tickwave-view",
  "harfrust 0.16.2",
  "read-fonts 0.47.0",

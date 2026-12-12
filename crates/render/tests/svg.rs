@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_render::{Ask, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
@@ -22,16 +23,20 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn open(path: &str) -> Recording {
+fn recording(path: &str) -> Recording {
     let bytes = std::fs::read(root().join(path)).unwrap();
     Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap()
+}
+
+fn open(path: &str) -> Arc<Recording> {
+    Arc::new(recording(path))
 }
 
 fn channels(rec: &Recording, names: &[&str]) -> Vec<usize> {
     names.iter().map(|n| rec.channel(n).unwrap()).collect()
 }
 
-fn svg(rec: &Recording, ask: &Ask) -> String {
+fn svg(rec: &Arc<Recording>, ask: &Ask) -> String {
     render(rec, ask, &NEVER, &|_, _, _| {})
         .unwrap()
         .svg()
@@ -53,8 +58,8 @@ fn without_fonts(svg: &str) -> String {
     out
 }
 
-/// Each case: its file, channels, window (None for the whole recording), width, oversampling, and
-/// the hand-written sidecar it is opened with, where it is.
+/// Each case: its file, channels, window (None for the whole recording), width, oversampling, the
+/// hand-written sidecar it is opened with, where it is, and whether its decode is drawn.
 struct Case {
     name: &'static str,
     file: &'static str,
@@ -63,6 +68,7 @@ struct Case {
     width: f64,
     oversample: Oversample,
     sidecar: Option<&'static str>,
+    decode: bool,
 }
 
 fn cases() -> Vec<Case> {
@@ -77,6 +83,7 @@ fn cases() -> Vec<Case> {
             width: 600.0,
             oversample: Oversample::default(),
             sidecar: None,
+            decode: false,
         },
         // A short window: lone edges where they sit.
         Case {
@@ -87,6 +94,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: None,
+            decode: false,
         },
         // Crowded columns: runs shaded.
         Case {
@@ -97,6 +105,7 @@ fn cases() -> Vec<Case> {
             width: 960.0,
             oversample: Oversample::default(),
             sidecar: None,
+            decode: false,
         },
         // Twenty million edges an hour: read from an overview level.
         Case {
@@ -107,6 +116,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: by(4),
             sidecar: None,
+            decode: false,
         },
         // A gap in the middle, washed.
         Case {
@@ -117,6 +127,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: None,
+            decode: false,
         },
         // Analog rows over a lane: the columns' bands, lost samples washed, a pause a break.
         Case {
@@ -127,6 +138,7 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: None,
+            decode: false,
         },
         // A line through the samples, a dot on each.
         Case {
@@ -137,6 +149,7 @@ fn cases() -> Vec<Case> {
             width: 640.0,
             oversample: Oversample::default(),
             sidecar: None,
+            decode: false,
         },
         // The rails overlaid on one scale and the load's current and power each on its own:
         // bands cut along x where dashed, the load's steps whole.
@@ -148,6 +161,7 @@ fn cases() -> Vec<Case> {
             width: 360.0,
             oversample: Oversample::default(),
             sidecar: Some(OVERLAID_SIDECAR),
+            decode: false,
         },
         // Lines through the samples, dashed along their length.
         Case {
@@ -158,9 +172,49 @@ fn cases() -> Vec<Case> {
             width: 480.0,
             oversample: Oversample::default(),
             sidecar: Some(OVERLAID_SIDECAR),
+            decode: false,
+        },
+        // A decode's tracks: JTAG's, JTAG-DP's and ADIv5's rows of two lanes, MEM-AP's, items
+        // apart, each with the fullest label its box holds.
+        Case {
+            name: "jtag-dap-decoded",
+            file: "testdata/decoders/jtag-dap.tickwave",
+            channels: &["TCK", "TMS", "TDI", "TDO"],
+            window: None,
+            width: 960.0,
+            oversample: Oversample::default(),
+            sidecar: Some(JTAG_DECODED),
+            decode: true,
+        },
+        // One SWD transfer: its parts in the parts row, their bits where every cell holds one.
+        Case {
+            name: "swd-decoded-transfer",
+            file: SWD,
+            channels: &["SWCLK", "SWDIO"],
+            window: Some(23_000..70_000),
+            width: 640.0,
+            oversample: Oversample::default(),
+            sidecar: Some(SWD_DECODED),
+            decode: true,
+        },
+        // Every transfer, crowded: each row's counts, and its WAIT runs' conditions marked.
+        Case {
+            name: "swd-decoded-crowded",
+            file: SWD,
+            channels: &["SWCLK", "SWDIO"],
+            window: None,
+            width: 200.0,
+            oversample: Oversample::default(),
+            sidecar: Some(SWD_DECODED),
+            decode: true,
         },
     ]
 }
+
+/// The synthetic SWD fixture, and the sidecars that decode it and the synthetic JTAG-DP fixture.
+const SWD: &str = "testdata/decoders/swd-wait-runs.tickwave";
+const SWD_DECODED: &str = "crates/render/tests/sidecars/swd-wait-runs.annotations.toml";
+const JTAG_DECODED: &str = "crates/render/tests/sidecars/jtag-dap.annotations.toml";
 
 /// The synthetic rails and load, and the sidecar that overlays them, as
 /// fixtures/overlaid.bundle.tickwave bundles them.
@@ -168,19 +222,22 @@ const OVERLAID: &str = "web/fixtures/overlaid.tickwave";
 const OVERLAID_SIDECAR: &str = "web/fixtures/overlaid.annotations.toml";
 
 /// `path` with the hand-written sidecar `sidecar` as a host gives it.
-fn open_with(path: &str, sidecar: &str) -> Recording {
-    open(path).with_sidecar(sidecar, &[]).unwrap()
+fn open_with(path: &str, sidecar: &str) -> Arc<Recording> {
+    Arc::new(recording(path).with_sidecar(sidecar, &[]).unwrap())
 }
 
-fn case_svg(c: &Case) -> (Recording, Ask, String) {
+fn case_svg(c: &Case) -> (Arc<Recording>, Ask, String) {
     let rec = match c.sidecar {
         Some(s) => open_with(c.file, &std::fs::read_to_string(root().join(s)).unwrap()),
         None => open(c.file),
     };
     let window = c.window.clone().unwrap_or(0..rec.length());
-    let ask = Ask::new(window, channels(&rec, c.channels))
+    let mut ask = Ask::new(window, channels(&rec, c.channels))
         .width(c.width)
         .oversample(c.oversample);
+    if c.decode {
+        ask = ask.decoders(registry());
+    }
     let out = svg(&rec, &ask);
     (rec, ask, out)
 }
@@ -361,19 +418,24 @@ fn each_axis_mark_sits_at_its_time() {
             .filter(|n| attr(*n, "y") > axis)
             .map(|n| seconds(n.text().unwrap()))
             .collect();
+        // The ticks, drawn last in the second ink: a decoded track's outlines come before them.
         let ticks = (doc.descendants())
-            .find(|n| n.attribute("class") == Some("s-ink-2"))
+            .filter(|n| n.has_tag_name("path"))
+            .rfind(|n| n.attribute("class") == Some("s-ink-2"))
             .map(|n| runs(n.attribute("d").unwrap()))
             .unwrap_or_default();
-        assert!(labels.len() >= 2, "{}: {labels:?}", c.name);
+        // A plot as narrow as a crowded decode's holds one label.
+        assert!(!labels.is_empty(), "{}: {labels:?}", c.name);
         assert_eq!(ticks.len(), labels.len(), "{}", c.name);
-        let step = labels[1] - labels[0];
+        let step = labels.get(1).map(|second| second - labels[0]);
         for (k, (&secs, tick)) in labels.iter().zip(&ticks).enumerate() {
-            assert!(
-                ((secs - labels[0]) - step * k as f64).abs() < step * 1e-9,
-                "{}: {labels:?}",
-                c.name
-            );
+            if let Some(step) = step {
+                assert!(
+                    ((secs - labels[0]) - step * k as f64).abs() < step * 1e-9,
+                    "{}: {labels:?}",
+                    c.name
+                );
+            }
             let t = secs * tb.num() as f64 / tb.den() as f64;
             let at = left
                 + (t - window.start as f64) / (window.end - window.start) as f64 * (right - left);
@@ -516,7 +578,7 @@ fn a_name_wider_than_its_room_is_squeezed_into_it_or_cut() {
         .map(|k| (1..50).map(|t| t * 100 + k).collect())
         .collect();
     let file = digital_file(d, &lines, 10_000);
-    let rec = Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap();
+    let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap());
     let ask = Ask::new(0..10_000, vec![0, 1, 2]).width(200.0);
     let out = svg(&rec, &ask);
     let doc = roxmltree::Document::parse(&out).unwrap();
@@ -652,7 +714,8 @@ fn band_ys(doc: &roxmltree::Document) -> Vec<f64> {
 fn a_band_spans_its_values_a_lines_width_beyond_them_on_the_whole_range() {
     // 1 V, 1.5 V, then 2 V, a thousand samples each: far more than the columns, so bands.
     let codes: Vec<u64> = (0..3000).map(|i| 1000 + 500 * (i / 1000)).collect();
-    let rec = Recording::open(Arc::new(analog_file(&codes)), Cache::new(64 << 20)).unwrap();
+    let rec =
+        Arc::new(Recording::open(Arc::new(analog_file(&codes)), Cache::new(64 << 20)).unwrap());
     let out = svg(&rec, &Ask::new(0..3000, vec![0]).width(200.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
     // The whole range is 1 V to 2 V, in steps of a quarter of its spread. The row is 72 px from 6
@@ -1070,7 +1133,7 @@ fn an_overlaid_row_washes_where_any_trace_lost_data_once() {
         "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
          [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"A\" }}, {{ channel = \"B\" }}]\n"
     );
-    let rec = rec.with_sidecar(&sidecar, &[]).unwrap();
+    let rec = Arc::new(rec.with_sidecar(&sidecar, &[]).unwrap());
     // Each wash's span, in ticks, and its top, in device px.
     let washes = |ask: Ask| {
         let out = svg(&rec, &ask.width(200.0));
@@ -1097,7 +1160,9 @@ fn an_overlaid_row_washes_where_any_trace_lost_data_once() {
 fn a_flat_channels_row_is_one_resolution_step_its_marks_in_the_channels_digits() {
     // 100 mV throughout, a code a mV: no spread, so the range is one step of the resolution, 100
     // mV to 101 mV, never a finer one.
-    let rec = Recording::open(Arc::new(analog_file(&[100; 1000])), Cache::new(64 << 20)).unwrap();
+    let rec = Arc::new(
+        Recording::open(Arc::new(analog_file(&[100; 1000])), Cache::new(64 << 20)).unwrap(),
+    );
     let out = svg(&rec, &Ask::new(0..1000, vec![0]).width(200.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
     let labels: Vec<String> = marks(&doc).into_iter().map(|(t, _)| t).collect();
@@ -1106,7 +1171,7 @@ fn a_flat_channels_row_is_one_resolution_step_its_marks_in_the_channels_digits()
 
 /// A recording of two channels in V at 1 MHz, a sample a tick from tick 0, A a code a mV with
 /// codes `a` and B a code each 10 mV with codes `b`, overlaid on one scale, B first.
-fn shared_by_two_resolutions(a: &[u64], b: &[u64]) -> Recording {
+fn shared_by_two_resolutions(a: &[u64], b: &[u64]) -> Arc<Recording> {
     use escapement_tickwave_view::format::header::{
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
         SourceHeader,
@@ -1145,7 +1210,7 @@ fn shared_by_two_resolutions(a: &[u64], b: &[u64]) -> Recording {
         "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
          [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"B\" }}, {{ channel = \"A\" }}]\n"
     );
-    rec.with_sidecar(&sidecar, &[]).unwrap()
+    Arc::new(rec.with_sidecar(&sidecar, &[]).unwrap())
 }
 
 #[test]
@@ -1186,7 +1251,7 @@ fn a_shared_fitted_row_marks_by_its_finest_resolution() {
 /// A recording of analog channels in V at 1 MHz, a code a mV, a sample a tick from tick 0:
 /// channel k's codes `codes[k]`; and with `overlay`, a sidecar overlaying all of them on that
 /// scale.
-fn ramps(codes: &[Vec<u64>], overlay: Option<&str>) -> Recording {
+fn ramps(codes: &[Vec<u64>], overlay: Option<&str>) -> Arc<Recording> {
     use escapement_tickwave_view::format::header::{
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
         SourceHeader,
@@ -1218,7 +1283,7 @@ fn ramps(codes: &[Vec<u64>], overlay: Option<&str>) -> Recording {
     bytes.extend(w.finish(length, &[], Finish::default()).unwrap().tail);
     let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
     let Some(scale) = overlay else {
-        return rec;
+        return Arc::new(rec);
     };
     let id = rec.content_id().unwrap();
     let traces: Vec<String> = names
@@ -1230,11 +1295,11 @@ fn ramps(codes: &[Vec<u64>], overlay: Option<&str>) -> Recording {
          [[overlay]]\nscale = \"{scale}\"\ntraces = [{}]\n",
         traces.join(", ")
     );
-    rec.with_sidecar(&sidecar, &[]).unwrap()
+    Arc::new(rec.with_sidecar(&sidecar, &[]).unwrap())
 }
 
 /// The marks' labels of `ask` over `rec`, in the order drawn.
-fn mark_labels(rec: &Recording, ask: &Ask) -> Vec<String> {
+fn mark_labels(rec: &Arc<Recording>, ask: &Ask) -> Vec<String> {
     let out = svg(rec, ask);
     let doc = roxmltree::Document::parse(&out).unwrap();
     marks(&doc).into_iter().map(|(t, _)| t).collect()
@@ -1359,7 +1424,8 @@ fn a_bundled_sidecar_that_doesnt_read_draws_every_channel_in_a_row_of_its_own() 
     let text = std::fs::read_to_string(path.join("overlaid.annotations.toml")).unwrap();
     let files = BTreeMap::from([("overlaid.annotations.toml".to_owned(), text)]);
     let bundled = bundle(&plain, &Footer::parse_file(&plain).unwrap(), files, 3).unwrap();
-    let open = |b: &[u8]| Recording::open(Arc::new(b.to_vec()), Cache::new(64 << 20)).unwrap();
+    let open =
+        |b: &[u8]| Arc::new(Recording::open(Arc::new(b.to_vec()), Cache::new(64 << 20)).unwrap());
     let every = |rec: &Recording| Ask::new(0..rec.length(), (0..rec.channels().len()).collect());
     // Read, the bundle overlays the rails in one row.
     let good = open(&bundled);
@@ -1375,4 +1441,249 @@ fn a_bundled_sidecar_that_doesnt_read_draws_every_channel_in_a_row_of_its_own() 
     // Every channel in a row of its own, drawn without failing, as the plain recording draws them.
     let plain = open(&plain);
     assert_eq!(svg(&bad, &every(&bad)), svg(&plain, &every(&plain)));
+}
+
+/// The case named `name`'s SVG, parsed.
+fn case_doc(name: &str) -> String {
+    let c = cases().into_iter().find(|c| c.name == name).unwrap();
+    case_svg(&c).2
+}
+
+/// Each text drawn and its baseline's y, in device px, in document order.
+fn texts_at(doc: &roxmltree::Document) -> Vec<(String, f64)> {
+    (doc.descendants())
+        .filter(|n| n.has_tag_name("text"))
+        .map(|n| (n.text().unwrap_or("").to_owned(), attr(n, "y")))
+        .collect()
+}
+
+/// The SWD fixture over its whole length at `width`, decoded.
+fn swd_whole(width: f64) -> String {
+    let rec = open_with(
+        SWD,
+        &std::fs::read_to_string(root().join(SWD_DECODED)).unwrap(),
+    );
+    let ask = Ask::new(0..rec.length(), channels(&rec, &["SWCLK", "SWDIO"]))
+        .width(width)
+        .decoders(registry());
+    svg(&rec, &ask)
+}
+
+#[test]
+fn a_box_shows_the_fullest_label_its_room_holds_and_none_where_none_fits() {
+    let out = case_doc("jtag-dap-decoded");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let texts: Vec<String> = texts_at(&doc).into_iter().map(|(t, _)| t).collect();
+    let has = |t: &str| texts.iter().any(|x| x == t);
+    // ADIv5's SELECT, CSW and TAR boxes leave 41.1 px for a label: "SELECT", 42.07 px, doesn't
+    // fit, so neither of their two boxes has one; "CSW" and "TAR" do. AP read IDR's box holds
+    // 117.7 px: "AP read IDR 0x24770011" and "AP read 0xFC 0x24770011" are wider, "AP read IDR"
+    // is the fullest that fits.
+    assert!(!has("SELECT"), "{texts:?}");
+    assert!(has("CSW") && has("TAR") && has("AP read IDR"), "{texts:?}");
+    assert!(
+        !has("AP read IDR 0x24770011") && !has("AP read"),
+        "{texts:?}"
+    );
+    // One transfer across the plot: its fullest label.
+    let out = case_doc("swd-decoded-transfer");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let texts: Vec<String> = texts_at(&doc).into_iter().map(|(t, _)| t).collect();
+    assert!(
+        texts.iter().any(|t| t == "Read AP 0x0C: OK, 0x24770011"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn an_item_overlapping_one_on_its_rows_first_lane_takes_the_next() {
+    let out = case_doc("jtag-dap-decoded");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let y = |label: &str| {
+        texts_at(&doc)
+            .into_iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("no {label}"))
+            .1
+    };
+    // JTAG-DP's read of DP 0x0C overlaps the read of AP 0x0C before it: a lane, 24 px, lower, at
+    // 2 device px a px. ADIv5's RDBUFF read overlaps AP read IDR in the same way.
+    assert_eq!(y("Read DP 0x0C: OK") - y("Read AP 0x0C: OK"), 48.0);
+    assert_eq!(y("DP read RDBUFF") - y("AP read IDR"), 48.0);
+}
+
+#[test]
+fn a_window_too_crowded_for_its_items_draws_each_rows_counts_instead() {
+    let outlines = |out: &str| {
+        let doc = roxmltree::Document::parse(out).unwrap();
+        (doc.descendants())
+            .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("none"))
+            .count()
+    };
+    // The plot at 274 px is too narrow to draw the transfers apart, at 276 not: the plot's width,
+    // not the figure's or its device px, decides.
+    let (crowded, apart) = (swd_whole(274.0), swd_whole(276.0));
+    assert_eq!(outlines(&crowded), 0);
+    assert!(outlines(&apart) > 100, "{}", outlines(&apart));
+    // Crowded, the counts: ink at the band's opacities.
+    let doc = roxmltree::Document::parse(&crowded).unwrap();
+    let counts = (doc.descendants())
+        .filter(|n| n.has_tag_name("rect") && n.attribute("class") == Some("f-ink"))
+        .filter(|n| n.attribute("fill-opacity").is_some())
+        .count();
+    assert!(counts > 100, "{counts}");
+}
+
+#[test]
+fn a_box_too_narrow_to_outline_draws_as_a_line() {
+    // Over the whole recording at 640 px, each "after ack" item is a px wide.
+    let out = swd_whole(640.0);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let row = (texts_at(&doc).into_iter())
+        .find(|(t, _)| t == "after ack")
+        .unwrap()
+        .1;
+    // Its lane: from 32 px above the name's baseline to 16 under it, in device px.
+    let lines = (doc.descendants())
+        .filter(|n| n.has_tag_name("path") && n.attribute("class") == Some("s-ink-2"))
+        .flat_map(|n| runs(n.attribute("d").unwrap()))
+        .filter(|r| r.len() == 2 && r[0].0 == r[1].0)
+        .filter(|r| r[0].1 > row - 32.0 && r[1].1 < row + 16.0)
+        .count();
+    assert_eq!(lines, 6);
+}
+
+#[test]
+fn a_transfers_parts_show_their_bits_where_every_cell_holds_one() {
+    let out = case_doc("swd-decoded-transfer");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let figures: Vec<&str> = (doc.descendants())
+        .filter(|n| n.has_tag_name("text"))
+        .filter(|n| n.attribute("class").is_some_and(|c| c.ends_with("f500")))
+        .filter_map(|n| n.text())
+        .collect();
+    // The request's value, then the data's bits, a digit each.
+    assert_eq!(figures.first(), Some(&"0x9F"), "{figures:?}");
+    assert!(
+        figures[1..].iter().all(|t| *t == "0" || *t == "1"),
+        "{figures:?}"
+    );
+    assert_eq!(figures.len(), 1 + 36, "{figures:?}");
+}
+
+#[test]
+fn a_label_fits_where_its_shaped_width_is_at_most_its_boxs_room() {
+    // "Read AP 0x0C: OK, 0x24770011" shaped in Hanken Grotesk at 12 px is 170.892 px wide at 400,
+    // as HarfBuzz shapes it, and 171.420 at 500. The transfer's box less 3 px either side: at 273
+    // px, 171.149 px, which holds it; at 272, 170.170, which holds "Read AP 0x0C: OK" alone.
+    let at = |width: f64| {
+        let rec = open_with(
+            SWD,
+            &std::fs::read_to_string(root().join(SWD_DECODED)).unwrap(),
+        );
+        let ask = Ask::new(23_000..70_000, channels(&rec, &["SWCLK", "SWDIO"]))
+            .width(width)
+            .decoders(registry());
+        let out = svg(&rec, &ask);
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        // The transfer's box, the first outlined: inset half a px, at 2 device px a px.
+        let rect = (doc.descendants())
+            .find(|n| n.has_tag_name("rect") && n.attribute("class") == Some("s-ink-2"))
+            .unwrap();
+        let room = attr(rect, "width") / 2.0 + 1.0 - 6.0;
+        let label = (texts_at(&doc).into_iter())
+            .map(|(t, _)| t)
+            .find(|t| t.starts_with("Read AP"));
+        (room, label)
+    };
+    let (room, label) = at(273.0);
+    assert!((room - 171.149).abs() < 1e-3, "{room}");
+    assert_eq!(label.as_deref(), Some("Read AP 0x0C: OK, 0x24770011"));
+    let (room, label) = at(272.0);
+    assert!((room - 170.170).abs() < 1e-3, "{room}");
+    assert_eq!(label.as_deref(), Some("Read AP 0x0C: OK"));
+}
+
+#[test]
+fn a_parts_bits_show_where_every_cell_holds_a_digits_ink_and_a_px() {
+    // The fixture's clock is 1 µs, 1,000 ticks a cell. Martian Mono's "0" has 644 units of ink in
+    // 1,000, 7.084 px at 11 px, so a cell takes 8.084 px for its bit to show. Over 47,000 ticks a
+    // plot 380 px wide gives cells of 8.085 px, at a figure 498 px wide; at 497, 379 px gives 8.064.
+    let bits = |width: f64| {
+        let rec = open_with(
+            SWD,
+            &std::fs::read_to_string(root().join(SWD_DECODED)).unwrap(),
+        );
+        let ask = Ask::new(23_000..70_000, channels(&rec, &["SWCLK", "SWDIO"]))
+            .width(width)
+            .decoders(registry());
+        let out = svg(&rec, &ask);
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let (left, right) = plot_edges(&doc);
+        let digits = (doc.descendants())
+            .filter(|n| n.has_tag_name("text"))
+            .filter(|n| n.attribute("class").is_some_and(|c| c.ends_with("f500")))
+            .filter(|n| matches!(n.text(), Some("0" | "1")))
+            .count();
+        ((right - left) / 2.0, digits)
+    };
+    assert_eq!(bits(498.0), (380.0, 36));
+    assert_eq!(bits(497.0), (379.0, 0));
+}
+
+#[test]
+fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
+    // roles.ts's `roleLook`: the page's token for the role, else the colour the sidecar declares
+    // for it, else the first role the trace's colour and every later one ink. SWD's roles, none
+    // declared, in the decoder's order: probe, the first, takes the trace's series.
+    let swd = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
+    let drawn = |sidecar: &str| {
+        let rec = open_with(SWD, sidecar);
+        let ask = Ask::new(23_000..70_000, channels(&rec, &["SWCLK", "SWDIO"]))
+            .width(640.0)
+            .series(Some("verge".to_owned()))
+            .decoders(registry());
+        svg(&rec, &ask)
+    };
+    let out = drawn(&swd);
+    for rule in [
+        ".f-driver0{fill:var(--tickwave-role-probe,var(--series-verge,var(--ink,#11171d)))}",
+        ".f-driver1{fill:var(--tickwave-role-target,var(--ink,#11171d))}",
+        ".f-driver2{fill:var(--tickwave-role-neither,var(--ink,#11171d))}",
+    ] {
+        assert!(out.contains(rule), "{rule}");
+    }
+    // The request's part filled in the probe's, the turnaround in neither's, the acknowledge in
+    // the target's, each at 0.18.
+    let parts = |out: &str| -> Vec<(String, String)> {
+        let doc = roxmltree::Document::parse(out).unwrap();
+        (doc.descendants())
+            .filter(|n| {
+                n.attribute("class")
+                    .is_some_and(|c| c.starts_with("f-driver"))
+            })
+            .map(|n| {
+                let class = n.attribute("class").unwrap().to_owned();
+                (class, n.attribute("fill-opacity").unwrap_or("1").to_owned())
+            })
+            .take(3)
+            .collect()
+    };
+    let at = |k: [usize; 3]| k.map(|k| (format!("f-driver{k}"), "0.18".to_owned()));
+    assert_eq!(parts(&out), at([0, 2, 1]));
+    // The target declared, in a colour of its own by day and by night: it comes first, and the
+    // probe after it takes ink.
+    let out = drawn(&format!(
+        "{swd}\n[[role]]\nname = \"target\"\ncolour = [\"#aa0000\", \"#550000\"]\n"
+    ));
+    for rule in [
+        ".f-driver0{fill:var(--tickwave-role-target,#aa0000)}",
+        ".f-driver0{fill:var(--tickwave-role-target,#550000)}",
+        ".f-driver1{fill:var(--tickwave-role-probe,var(--ink,#11171d))}",
+    ] {
+        assert!(out.contains(rule), "{rule}");
+    }
+    // Each part by its driver's place among them all: the probe's request second, the target's
+    // acknowledge first.
+    assert_eq!(parts(&out), at([1, 2, 0]));
 }

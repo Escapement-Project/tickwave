@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn the_roles_a_render_draws_with_have_both_faces() {
-        for name in ["surface", "ink", "ink-2", "hair", "series-verge"] {
+        for name in crate::scene::ROLES.into_iter().chain(["series-verge"]) {
             let pair = role(name).unwrap_or_else(|| panic!("{name}"));
             assert_ne!(pair.day, pair.night, "{name}");
         }

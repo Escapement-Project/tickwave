@@ -245,6 +245,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         }
         None => rec,
     };
+    let rec = Arc::new(rec);
     let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
     let stored = rec.stored_view().ok().flatten();
@@ -300,7 +301,8 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         .values(match asked.values {
             Values::Whole => escapement_tickwave_render::Values::Whole,
             Values::Fit => escapement_tickwave_render::Values::Fit,
-        });
+        })
+        .decoders(registry.clone());
     // Ctrl-C ends the process, before anything is written: the SVG goes out whole once drawn.
     let cancel = AtomicBool::new(false);
     let bars = Bars::default();

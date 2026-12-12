@@ -33,21 +33,22 @@ pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 const SHADES: f64 = 64.0;
 
 /// Where the plot's parts sit, in CSS px: the plot from `left` to `right`, each row's top and
-/// height, the axis band from `axis_top`, and the whole `height`.
+/// height, each decoded track's under them, the axis band from `axis_top`, and the whole `height`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub width: f64,
     pub left: f64,
     pub right: f64,
     pub rows: Vec<(f64, f64)>,
+    pub tracks: Vec<(f64, f64)>,
     pub axis_top: f64,
     pub height: f64,
 }
 
-/// The layout at `width` of rows each `(above, height)`, the room above it and its own, their
-/// names column `gutter` wide at most: plot.ts's `resize` with no lane of notes, no heads and no
-/// decoded tracks.
-pub(crate) fn layout(width: f64, gutter: f64, rows: &[(f64, f64)]) -> Layout {
+/// The layout at `width` of rows each `(above, height)`, the room above it and its own, and under
+/// them decoded tracks `tracks` high, their names column `gutter` wide at most: plot.ts's `resize`
+/// with no lane of notes and no heads.
+pub(crate) fn layout(width: f64, gutter: f64, rows: &[(f64, f64)], tracks: &[f64]) -> Layout {
     let left = (gutter + 14.0)
         .max(40.0)
         .min((width * 0.3).max(40.0))
@@ -62,12 +63,23 @@ pub(crate) fn layout(width: f64, gutter: f64, rows: &[(f64, f64)]) -> Layout {
             row
         })
         .collect();
+    if !tracks.is_empty() {
+        top += crate::decoded::TRACKS_GAP;
+    }
+    let tracks = (tracks.iter())
+        .map(|&height| {
+            let track = (top, height);
+            top += height;
+            track
+        })
+        .collect();
     let axis_top = top + 2.0;
     Layout {
         width,
         left,
         right: (left + 1.0).max(width - RIGHT_PAD),
         rows,
+        tracks,
         axis_top,
         height: (axis_top + AXIS_HEIGHT).ceil(),
     }
@@ -500,10 +512,10 @@ mod tests {
     #[test]
     fn the_plot_starts_past_the_widest_name_and_no_further_than_a_third_of_the_width() {
         let two = [(0.0, ROW), (0.0, ROW)];
-        assert_eq!(layout(960.0, 40.0, &two).left, 54.0);
-        assert_eq!(layout(960.0, 10.0, &two).left, 40.0);
-        assert_eq!(layout(200.0, 100.0, &two).left, 60.0);
-        let l = layout(960.0, 40.0, &two);
+        assert_eq!(layout(960.0, 40.0, &two, &[]).left, 54.0);
+        assert_eq!(layout(960.0, 10.0, &two, &[]).left, 40.0);
+        assert_eq!(layout(200.0, 100.0, &two, &[]).left, 60.0);
+        let l = layout(960.0, 40.0, &two, &[]);
         assert_eq!(
             (l.right, l.rows[0].0, l.axis_top, l.height),
             (950.0, 6.0, 64.0, 88.0)
@@ -513,9 +525,17 @@ mod tests {
     #[test]
     fn rows_stack_at_their_own_heights_with_the_room_above_each() {
         // A lane, then an analog row with room above it for its top mark.
-        let l = layout(960.0, 40.0, &[(0.0, 28.0), (8.0, 72.0)]);
+        let l = layout(960.0, 40.0, &[(0.0, 28.0), (8.0, 72.0)], &[]);
         assert_eq!(l.rows, vec![(6.0, 28.0), (42.0, 72.0)]);
         assert_eq!((l.axis_top, l.height), (116.0, 140.0));
+    }
+
+    #[test]
+    fn decoded_tracks_stack_under_the_rows_four_px_below_them() {
+        // A lane ending at 34, then tracks of two lanes and one lane with its parts row.
+        let l = layout(960.0, 40.0, &[(0.0, 28.0)], &[48.0, 48.0]);
+        assert_eq!(l.tracks, vec![(38.0, 48.0), (86.0, 48.0)]);
+        assert_eq!((l.axis_top, l.height), (136.0, 160.0));
     }
 
     #[test]

@@ -237,7 +237,8 @@ enum Command {
     /// subset of the project's fonts carried in the file. A busy channel is read finer than a view
     /// reads it (--oversample). An analog row shows its channel's whole range, or with --values fit
     /// the values in the window. Where neither a window nor channels are asked for, the recording's
-    /// stored view gives them, as a viewer opens at it.
+    /// stored view gives them, as a viewer opens at it. A decode its sidecar's [[decode]] tables
+    /// give runs to its end, and its tracks follow the rows.
     Render {
         recording: PathBuf,
         /// The window: two times on the recording's axis, each a whole number of its ticks or a
