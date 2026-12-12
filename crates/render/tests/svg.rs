@@ -539,9 +539,11 @@ fn each_colour_is_the_pages_token_with_the_design_systems_value_after_it() {
             "{class}: night's value by day"
         );
     }
-    let trace = |ink: &str| format!(".s-trace{{stroke:var(--series-verge,var(--ink,{ink}))}}");
-    assert!(light.contains(&trace(&day["ink"])), "{light}");
-    assert!(dark.contains(&trace(&night["ink"])), "{dark}");
+    // The series under the page's token, then the design system's value of it.
+    let trace = |v: &str| format!(".s-trace{{stroke:var(--series-verge,{v})}}");
+    assert!(day["series-verge"] != night["series-verge"]);
+    assert!(light.contains(&trace(&day["series-verge"])), "{light}");
+    assert!(dark.contains(&trace(&night["series-verge"])), "{dark}");
     // Every class an element takes has a rule.
     for n in doc.descendants() {
         for class in n
@@ -986,7 +988,7 @@ fn a_dashed_bands_steep_column_draws_whole_and_its_flat_columns_take_the_dash() 
 }
 
 #[test]
-fn an_overlaid_traces_colour_is_its_series_then_its_place() {
+fn an_overlaid_traces_colour_is_its_series_then_the_design_systems_value_of_it_then_its_place() {
     let out = overlaid_svg(&overlaid_sidecar(), every_channel);
     let doc = roxmltree::Document::parse(&out).unwrap();
     let style = (doc.descendants())
@@ -998,17 +1000,18 @@ fn an_overlaid_traces_colour_is_its_series_then_its_place() {
         .split_once("@media (prefers-color-scheme: dark)")
         .unwrap();
     // V5 first: the trace's colour, ink here; V3 second: the second ink; I names the series
-    // verge, which a page sets, the place's colour under it.
+    // verge, which a page sets, the design system's value of it under it.
     for (faces, values) in [(light, &day), (dark, &night)] {
         let ink = format!("var(--ink,{})", values["ink"]);
         let ink2 = format!("var(--ink-2,{})", values["ink-2"]);
+        let verge = &values["series-verge"];
         let fills: Vec<&str> = (faces.lines())
             .filter(|l| l.starts_with(".f-overlaid"))
             .collect();
         for want in [
             format!(".f-overlaid0{{fill:{ink}}}"),
             format!(".f-overlaid1{{fill:{ink2}}}"),
-            format!(".f-overlaid3{{fill:var(--series-verge,{ink})}}"),
+            format!(".f-overlaid3{{fill:var(--series-verge,{verge})}}"),
         ] {
             assert!(
                 fills.contains(&want.as_str()),
@@ -1563,7 +1566,7 @@ fn a_parts_fill_takes_its_drivers_look_as_a_role_paint_does() {
     };
     let out = drawn(&swd);
     for rule in [
-        ".f-driver0{fill:var(--tickwave-role-probe,var(--series-verge,var(--ink,#11171d)))}",
+        ".f-driver0{fill:var(--tickwave-role-probe,var(--series-verge,#0f8a6c))}",
         ".f-driver1{fill:var(--tickwave-role-target,var(--ink,#11171d))}",
         ".f-driver2{fill:var(--tickwave-role-neither,var(--ink,#11171d))}",
     ] {

@@ -13,8 +13,8 @@ use crate::text::Face;
 pub(crate) enum Paint {
     /// A role of site/tokens.css by its name, `ink-2` say.
     Role(&'static str),
-    /// The trace's: the page's series where the ask names one, else the stored view's colour,
-    /// else ink (web/src/palette.ts, `resolvePalette`).
+    /// The trace's: the series where the ask names one, then the design system's value of it,
+    /// else the stored view's colour, else ink (web/src/palette.ts, `resolvePalette`).
     Trace,
     /// An overlaid trace's, by its place in `Scene::overlaid`.
     Overlaid(usize),
@@ -23,8 +23,9 @@ pub(crate) enum Paint {
     Driver(usize),
 }
 
-/// Where an overlaid trace's colour comes from (`overlay::colour`): the page's series where it
-/// names one, else its own colour, else its place in its overlay's list.
+/// Where an overlaid trace's colour comes from (`overlay::colour`): its series where it names one,
+/// then the design system's value of it, else its own colour, else its place in its overlay's
+/// list.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OverlaidColour {
     pub series: Option<String>,

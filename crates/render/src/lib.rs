@@ -141,7 +141,8 @@ impl Ask {
     }
 
     /// A series name, such as `verge`: the traces take the page's `--series-verge`, as a view's
-    /// `series` attribute has them, the stored view's colour or ink under it.
+    /// `series` attribute has them, the design system's value of it under it. A series tokens.css
+    /// gives none takes the stored view's colour or ink under it.
     #[must_use]
     pub fn series(mut self, series: Option<String>) -> Self {
         self.series = series;

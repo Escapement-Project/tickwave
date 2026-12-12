@@ -15,8 +15,8 @@
 .s-overlaid1{stroke:var(--ink-2,#525f6a)}
 .f-overlaid2{fill:var(--ink-2,#525f6a)}
 .s-overlaid2{stroke:var(--ink-2,#525f6a)}
-.f-overlaid3{fill:var(--series-verge,var(--ink,#11171d))}
-.s-overlaid3{stroke:var(--series-verge,var(--ink,#11171d))}
+.f-overlaid3{fill:var(--series-verge,#0f8a6c)}
+.s-overlaid3{stroke:var(--series-verge,#0f8a6c)}
 .f-overlaid4{fill:var(--ink-2,#525f6a)}
 .s-overlaid4{stroke:var(--ink-2,#525f6a)}
 @media (prefers-color-scheme: dark) {
@@ -31,8 +31,8 @@
 .s-overlaid1{stroke:var(--ink-2,#aab5be)}
 .f-overlaid2{fill:var(--ink-2,#aab5be)}
 .s-overlaid2{stroke:var(--ink-2,#aab5be)}
-.f-overlaid3{fill:var(--series-verge,var(--ink,#e6ebee))}
-.s-overlaid3{stroke:var(--series-verge,var(--ink,#e6ebee))}
+.f-overlaid3{fill:var(--series-verge,#1aa384)}
+.s-overlaid3{stroke:var(--series-verge,#1aa384)}
 .f-overlaid4{fill:var(--ink-2,#aab5be)}
 .s-overlaid4{stroke:var(--ink-2,#aab5be)}
 }

@@ -125,22 +125,33 @@ fn role(name: &str, night: bool) -> Value {
     Value::of(value.clone()).under(name.to_owned())
 }
 
-/// The trace's value on a face, as web/src/palette.ts resolves it: the page's series, else the
-/// stored colour, else ink.
+/// Series `name`'s value on a face: the page's token, else the design system's value of it, as a
+/// role's falls back on its, else `own` where tokens.css gives the series none.
+fn series(name: &str, own: Value, night: bool) -> Value {
+    let token = format!("series-{name}");
+    let value = match tokens::role(&token) {
+        Some(pair) => Value::of((if night { &pair.night } else { &pair.day }).clone()),
+        None => own,
+    };
+    value.under(token)
+}
+
+/// The trace's value on a face, as web/src/palette.ts resolves it on a page with the design
+/// system's tokens: the series (`series`), else the stored colour, else ink.
 fn trace(t: &Trace, night: bool) -> Value {
     let own = match &t.stored {
         Some((day, n)) => Value::of((if night { n } else { day }).clone()),
         None => role("ink", night),
     };
     match &t.series {
-        Some(series) => own.under(format!("series-{series}")),
+        Some(name) => series(name, own, night),
         None => own,
     }
 }
 
-/// An overlaid trace's value on a face, as web/src/render/overlay.ts's `traceColour` takes it: the
-/// page's series where it names one, else its own colour, else its place's, the first the trace's
-/// as a channel's row has it and every later one the second ink.
+/// An overlaid trace's value on a face, as web/src/render/overlay.ts's `traceColour` takes it: its
+/// series where it names one (`series`), else its own colour, else its place's, the first the
+/// trace's as a channel's row has it and every later one the second ink.
 fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> Value {
     let own = match overlay::colour::<Infallible>(None, l.own.as_ref(), l.place, night) {
         TraceColour::Stored([r, g, b]) => Value::of(format!("#{r:02x}{g:02x}{b:02x}")),
@@ -149,7 +160,7 @@ fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> Value {
         TraceColour::Series(never) => match never {},
     };
     match &l.series {
-        Some(series) => own.under(format!("series-{series}")),
+        Some(name) => series(name, own, night),
         None => own,
     }
 }
@@ -468,14 +479,23 @@ mod tests {
     }
 
     #[test]
-    fn a_trace_takes_the_series_then_the_stored_colour_then_ink() {
+    fn a_trace_takes_the_series_then_the_design_systems_value_of_it_then_the_stored_colour_then_ink()
+     {
+        let stored = Some(("#d9480f".into(), "#ff8a50".into()));
         let both = Trace {
             series: Some("verge".into()),
-            stored: Some(("#d9480f".into(), "#ff8a50".into())),
+            stored: stored.clone(),
         };
-        assert_eq!(trace(&both, false).css(), "var(--series-verge,#d9480f)");
-        assert_eq!(trace(&both, true).css(), "var(--series-verge,#ff8a50)");
-        assert_eq!(trace(&both, true).colour, "#ff8a50");
+        assert_eq!(trace(&both, false).css(), "var(--series-verge,#0f8a6c)");
+        assert_eq!(trace(&both, true).css(), "var(--series-verge,#1aa384)");
+        assert_eq!(trace(&both, true).colour, "#1aa384");
+        // A series tokens.css doesn't give falls back on the stored colour.
+        let unknown = Trace {
+            series: Some("nope".into()),
+            stored,
+        };
+        assert_eq!(trace(&unknown, false).css(), "var(--series-nope,#d9480f)");
+        assert_eq!(trace(&unknown, true).colour, "#ff8a50");
         let none = Trace::default();
         assert_eq!(trace(&none, false).css(), "var(--ink,#11171d)");
         assert_eq!(trace(&none, true).css(), "var(--ink,#e6ebee)");
