@@ -337,8 +337,9 @@ stored size or 8 KiB, whichever is larger. A wire block costs at least one byte 
 rounded up. The same charge applies to cached frames.
 
 Over budget, the tracks draw counts. Once the visible window meets at most one block on each wire
-channel, the chain derives anyway so zooming in can reach the items. A chain already covering the
-window needs no new read. The usual crowding rules still apply.
+channel, the chain derives anyway so zooming in can reach the items. Zoom out from a narrower
+window and the chain may already cover the new window. It needs no new read, so the tracks can
+show items where opening the same window afresh shows counts. The usual crowding rules still apply.
 
 A label that names a linked item's field reads it from the same
 store, once that item has closed there. The UI locks the host briefly each frame, waiting at most
