@@ -53,7 +53,8 @@ fn without_fonts(svg: &str) -> String {
     out
 }
 
-/// Each case: its file, channels, window (None for the whole recording), width and oversampling.
+/// Each case: its file, channels, window (None for the whole recording), width, oversampling, and
+/// the hand-written sidecar it is opened with, where it is.
 struct Case {
     name: &'static str,
     file: &'static str,
@@ -61,6 +62,7 @@ struct Case {
     window: Option<Range<i64>>,
     width: f64,
     oversample: Oversample,
+    sidecar: Option<&'static str>,
 }
 
 fn cases() -> Vec<Case> {
@@ -74,6 +76,7 @@ fn cases() -> Vec<Case> {
             window: None,
             width: 600.0,
             oversample: Oversample::default(),
+            sidecar: None,
         },
         // A short window: lone edges where they sit.
         Case {
@@ -83,6 +86,7 @@ fn cases() -> Vec<Case> {
             window: Some(100_000..120_000),
             width: 480.0,
             oversample: Oversample::default(),
+            sidecar: None,
         },
         // Crowded columns: runs shaded.
         Case {
@@ -92,6 +96,7 @@ fn cases() -> Vec<Case> {
             window: None,
             width: 960.0,
             oversample: Oversample::default(),
+            sidecar: None,
         },
         // Twenty million edges an hour: read from an overview level.
         Case {
@@ -101,6 +106,7 @@ fn cases() -> Vec<Case> {
             window: None,
             width: 480.0,
             oversample: by(4),
+            sidecar: None,
         },
         // A gap in the middle, washed.
         Case {
@@ -110,6 +116,7 @@ fn cases() -> Vec<Case> {
             window: None,
             width: 480.0,
             oversample: Oversample::default(),
+            sidecar: None,
         },
         // Analog rows over a lane: the columns' bands, lost samples washed, a pause a break.
         Case {
@@ -119,6 +126,7 @@ fn cases() -> Vec<Case> {
             window: None,
             width: 480.0,
             oversample: Oversample::default(),
+            sidecar: None,
         },
         // A line through the samples, a dot on each.
         Case {
@@ -128,12 +136,47 @@ fn cases() -> Vec<Case> {
             window: Some(0..30_000),
             width: 640.0,
             oversample: Oversample::default(),
+            sidecar: None,
+        },
+        // The rails overlaid on one scale and the load's current and power each on its own:
+        // bands cut along x where dashed, the load's steps whole.
+        Case {
+            name: "overlaid-bands",
+            file: OVERLAID,
+            channels: &["V5", "V3", "V1", "I", "P", "EN"],
+            window: Some(5_000..15_000),
+            width: 360.0,
+            oversample: Oversample::default(),
+            sidecar: Some(OVERLAID_SIDECAR),
+        },
+        // Lines through the samples, dashed along their length.
+        Case {
+            name: "overlaid-samples",
+            file: OVERLAID,
+            channels: &["V5", "V3", "V1", "I", "P", "EN"],
+            window: Some(9_500..10_500),
+            width: 480.0,
+            oversample: Oversample::default(),
+            sidecar: Some(OVERLAID_SIDECAR),
         },
     ]
 }
 
+/// The synthetic rails and load, and the sidecar that overlays them, as
+/// fixtures/overlaid.bundle.tickwave bundles them.
+const OVERLAID: &str = "web/fixtures/overlaid.tickwave";
+const OVERLAID_SIDECAR: &str = "web/fixtures/overlaid.annotations.toml";
+
+/// `path` with the hand-written sidecar `sidecar` as a host gives it.
+fn open_with(path: &str, sidecar: &str) -> Recording {
+    open(path).with_sidecar(sidecar, &[]).unwrap()
+}
+
 fn case_svg(c: &Case) -> (Recording, Ask, String) {
-    let rec = open(c.file);
+    let rec = match c.sidecar {
+        Some(s) => open_with(c.file, &std::fs::read_to_string(root().join(s)).unwrap()),
+        None => open(c.file),
+    };
     let window = c.window.clone().unwrap_or(0..rec.length());
     let ask = Ask::new(window, channels(&rec, c.channels))
         .width(c.width)
@@ -546,6 +589,12 @@ fn a_gap_is_washed_and_the_trace_kept_off_it() {
 /// A recording of one analog channel, A, in V, a sample a tick at 1 MHz from tick 0, a code a mV:
 /// `codes`.
 fn analog_file(codes: &[u64]) -> Vec<u8> {
+    analog_runs(&["A"], &[(0, 0, codes)])
+}
+
+/// A recording of analog channels `names`, in V, at 1 MHz, a code a mV, each holding `runs`
+/// alike: each run's tick, the samples lost before it, and its codes, a sample a tick.
+fn analog_runs(names: &[&str], runs: &[(i64, u64, &[u64])]) -> Vec<u8> {
     use escapement_tickwave_view::format::header::{
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
         SourceHeader,
@@ -554,22 +603,34 @@ fn analog_file(codes: &[u64]) -> Vec<u8> {
     use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
     let timebase = Ratio::integer(1_000_000).unwrap();
     let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
-    let a = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
+    let channels = (names.iter())
+        .map(|n| {
+            let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
+            DeclaredChannel::new((*n).into(), kind)
+        })
+        .collect();
     let d = Declaration::new(
         timebase,
-        vec![DeclaredChannel::new("A".into(), a)],
+        channels,
         vec![SourceHeader::new(
             SourceFormat::Other("test".into()),
             timebase,
         )],
     );
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
-    w.run(0, 0, 0).unwrap();
-    for &code in codes {
-        w.sample(0, code).unwrap();
+    for &(tick, lost, codes) in runs {
+        for c in 0..names.len() {
+            w.run(c, tick, lost).unwrap();
+        }
+        for &code in codes {
+            for c in 0..names.len() {
+                w.sample(c, code).unwrap();
+            }
+        }
     }
     let mut out = w.take_output();
-    let length = codes.len() as i64;
+    let (tick, _, codes) = runs[runs.len() - 1];
+    let length = tick + codes.len() as i64;
     out.extend(w.finish(length, &[], Finish::default()).unwrap().tail);
     out
 }
@@ -604,12 +665,13 @@ fn a_band_spans_its_values_a_lines_width_beyond_them_on_the_whole_range() {
     assert_eq!((ys[0], ys[ys.len() - 1]), (22.5, 145.5), "{ys:?}");
 }
 
-/// Each analog mark's label and its y, in device px, in the order drawn.
+/// Each analog mark's label and its y, in device px, in the order drawn: the texts in the axis's
+/// face above it with a unit after a no-break space, which no key's channel name here has.
 fn marks(doc: &roxmltree::Document) -> Vec<(String, f64)> {
     let axis = axis_y(doc);
     (doc.descendants())
         .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some("f-ink-2 t400"))
-        .filter(|n| attr(*n, "y") < axis)
+        .filter(|n| attr(*n, "y") < axis && n.text().unwrap().contains('\u{a0}'))
         .map(|n| (n.text().unwrap().to_owned(), attr(n, "y")))
         .collect()
 }
@@ -701,4 +763,388 @@ fn a_pause_breaks_the_line_through_the_samples() {
     let first = lines[1][0].0;
     assert!((last - x(1_008_000 + 799 * 960)).abs() < 1e-3, "{last}");
     assert!((first - x(2_000_000)).abs() < 1e-3, "{first}");
+}
+
+/// The overlaid fixture's whole window at 480 px with `sidecar`, as text.
+fn overlaid_svg(sidecar: &str, ask: impl Fn(&Recording) -> Ask) -> String {
+    let rec = open_with(OVERLAID, sidecar);
+    svg(&rec, &ask(&rec))
+}
+
+fn overlaid_sidecar() -> String {
+    std::fs::read_to_string(root().join(OVERLAID_SIDECAR)).unwrap()
+}
+
+fn every_channel(rec: &Recording) -> Ask {
+    let all = channels(rec, &["V5", "V3", "V1", "I", "P", "EN"]);
+    Ask::new(0..rec.length(), all).width(480.0)
+}
+
+/// The text of each element of `class`, in the order drawn, with its x and y.
+fn texts(doc: &roxmltree::Document, class: &str) -> Vec<(String, f64, f64)> {
+    (doc.descendants())
+        .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some(class))
+        .map(|n| (n.text().unwrap().to_owned(), attr(n, "x"), attr(n, "y")))
+        .collect()
+}
+
+#[test]
+fn an_overlaid_row_names_its_traces_in_a_key_each_after_its_dashed_swatch() {
+    let out = overlaid_svg(&overlaid_sidecar(), every_channel);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    // The overlays' rows, then EN's: the rails under their label, the load's two joined.
+    let names: Vec<String> = texts(&doc, "f-ink-2 t500")
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    assert_eq!(names, ["Rails", "I / P", "EN"]);
+    let keys = texts(&doc, "f-ink-2 t400");
+    let shown: Vec<&str> = (keys.iter())
+        .filter(|t| t.1 < 100.0)
+        .map(|t| t.0.as_str())
+        .collect();
+    assert_eq!(shown, ["V5", "V3", "V1", "I", "P"]);
+    // Each name after its swatch, which is a period of its dash and at least 18 px: 6 + 18 + 4
+    // px from the left, at 2 device px a px.
+    assert!(
+        keys.iter().filter(|t| t.1 < 100.0).all(|t| t.1 == 56.0),
+        "{keys:?}"
+    );
+    // The swatches, in the order the key draws them: solid; then --dash-overlay-2, 6 2 6 6 px at a
+    // 2 px line, so 4.5 1.5 4.5 4.5 at the trace's 1.5, in device px; then --dash-overlay-3.
+    let swatches: Vec<(Option<String>, f64)> = (doc.descendants())
+        .filter(|n| {
+            n.has_tag_name("path")
+                && n.attribute("class")
+                    .is_some_and(|c| c.starts_with("s-overlaid"))
+        })
+        .filter_map(|n| {
+            let r = runs(n.attribute("d").unwrap());
+            (r.len() == 1 && r[0].len() == 2 && r[0][0].0 == 12.0).then(|| {
+                (
+                    n.attribute("stroke-dasharray").map(str::to_owned),
+                    r[0][1].0 - r[0][0].0,
+                )
+            })
+        })
+        .collect();
+    let want = |d: Option<&str>| (d.map(str::to_owned), 36.0);
+    assert_eq!(
+        swatches,
+        [
+            want(None),
+            want(Some("9 3 9 9")),
+            want(Some("9 3 3 3 3 3")),
+            want(None),
+            want(Some("9 3 9 9"))
+        ]
+    );
+}
+
+/// The y of each corner or point of the trace drawn in `class`, in device px.
+fn drawn_ys(doc: &roxmltree::Document, class: &str) -> Vec<f64> {
+    (doc.descendants())
+        .filter(|n| n.has_tag_name("path") && n.attribute("class") == Some(class))
+        .flat_map(|n| runs(n.attribute("d").unwrap()))
+        .flatten()
+        .map(|p| p.1)
+        .collect()
+}
+
+#[test]
+fn a_shared_scale_draws_every_trace_over_one_range_and_each_its_own_over_its_own() {
+    let out = overlaid_svg(&overlaid_sidecar(), every_channel);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    // The rails' range is 1 V to 6 V, over the row from 6 px, 72 tall, less 6 px either end: V5's
+    // 5 V at 24 px, V1's 1.8 V at 62.4, at 2 device px a px, a line's half width either side.
+    let near = |ys: &[f64], y: f64| ys.iter().any(|&v| (v - y).abs() <= 2.0);
+    let (v5, v1) = (drawn_ys(&doc, "f-overlaid0"), drawn_ys(&doc, "f-overlaid2"));
+    assert!(
+        near(&v5, 48.0) && v5.iter().all(|&y| (y - 48.0).abs() < 6.0),
+        "{v5:?}"
+    );
+    assert!(
+        near(&v1, 124.8) && v1.iter().all(|&y| (y - 124.8).abs() < 6.0),
+        "{v1:?}"
+    );
+    // The load's row: I from 0 to 150 mA, P from 0 to 400 mW, each its own. Its row starts after
+    // the rails' and 8 px of room, at 86 px, 72 tall: I at 120 mA is 4/5 up from 152 px to 92, at
+    // 104; P at about 392 mW, near its top, at 93.
+    let marks = marks(&doc);
+    let labels: Vec<&str> = marks.iter().map(|(t, _)| t.as_str()).collect();
+    let nb = |s: &'static str| s.replace(' ', "\u{a0}");
+    assert_eq!(
+        labels,
+        ["6 V", "1 V", "150 mA", "0 mA", "400 mW", "0 mW"]
+            .map(nb)
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    let (i, p) = (drawn_ys(&doc, "f-overlaid3"), drawn_ys(&doc, "f-overlaid4"));
+    assert!(near(&i, 208.0), "I: {i:?}");
+    assert!(!near(&i, 186.0) && near(&p, 186.0), "P: {p:?}");
+    // The rails' marks at their values, as a channel's: 6 V's rule at 12 px, its label 7 px under
+    // it; 1 V's at 72 px, its label 2 px over it. The load's stacked from the row's top and bottom
+    // in the traces' order, 13 px apart, I's outermost: from 86 + 13 px down, and from 86 + 72 - 4
+    // up.
+    let ys: Vec<f64> = marks.iter().map(|m| m.1).collect();
+    assert_eq!(ys, [38.0, 148.0, 198.0, 308.0, 224.0, 282.0], "{marks:?}");
+}
+
+#[test]
+fn a_dashed_bands_steep_column_draws_whole_and_its_flat_columns_take_the_dash() {
+    // A thousand samples over 400 columns: bands.
+    let rec = open_with(OVERLAID, &overlaid_sidecar());
+    let window = 5_000..15_000;
+    let ask = Ask::new(window.clone(), channels(&rec, &["I", "P"])).width(360.0);
+    let out = svg(&rec, &ask);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let (left, right) = plot_edges(&doc);
+    let x = |t: i64| {
+        left + (t - window.start) as f64 / (window.end - window.start) as f64 * (right - left)
+    };
+    // P is second: dashed. The group drawing its bands, and the rects it is clipped to.
+    let group = (doc.descendants())
+        .find(|n| {
+            n.has_tag_name("g")
+                && n.children()
+                    .any(|c| c.attribute("class") == Some("f-overlaid1"))
+        })
+        .expect("P's bands");
+    let id = group.attribute("clip-path").unwrap();
+    let id = &id["url(#".len()..id.len() - 1];
+    let clip = (doc.descendants())
+        .find(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(id))
+        .unwrap();
+    let rects: Vec<(f64, f64)> = (clip.children())
+        .filter(|n| n.has_tag_name("rect"))
+        .map(|n| (attr(n, "x"), attr(n, "x") + attr(n, "width")))
+        .collect();
+    assert!(rects.len() > 20, "the dash cuts the band: {rects:?}");
+    // The dash from the plot's left, where the data starts: --dash-overlay-2's first dash, 6 px at
+    // a 2 px line, at a line 3 device px wide.
+    let start = left.round();
+    assert_eq!(rects[0], (start, start + 9.0));
+    // The load's step at 10 ms is steep, whatever the dash: a rect holds it.
+    let step = x(10_000);
+    assert!(
+        rects
+            .iter()
+            .any(|&(a, b)| a <= step - 0.5 && b >= step + 0.5),
+        "the step at {step} in a gap: {rects:?}"
+    );
+    // I is first: solid, its bands clipped to its data alone.
+    let solid = (doc.descendants())
+        .find(|n| {
+            n.has_tag_name("g")
+                && n.children()
+                    .any(|c| c.attribute("class") == Some("f-overlaid0"))
+        })
+        .expect("I's bands");
+    let id = solid.attribute("clip-path").unwrap();
+    let id = &id["url(#".len()..id.len() - 1];
+    let n = (doc.descendants())
+        .find(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(id))
+        .unwrap()
+        .children()
+        .filter(|n| n.has_tag_name("rect"))
+        .count();
+    assert_eq!(n, 1);
+}
+
+#[test]
+fn an_overlaid_traces_colour_is_its_series_then_its_place() {
+    let out = overlaid_svg(&overlaid_sidecar(), every_channel);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let style = (doc.descendants())
+        .find(|n| n.has_tag_name("style"))
+        .and_then(|n| n.text())
+        .unwrap();
+    let (day, night) = tokens();
+    let (light, dark) = style
+        .split_once("@media (prefers-color-scheme: dark)")
+        .unwrap();
+    // V5 first: the trace's colour, ink here; V3 second: the second ink; I names the series
+    // verge, which a page sets, the place's colour under it.
+    for (faces, values) in [(light, &day), (dark, &night)] {
+        let ink = format!("var(--ink,{})", values["ink"]);
+        let ink2 = format!("var(--ink-2,{})", values["ink-2"]);
+        let fills: Vec<&str> = (faces.lines())
+            .filter(|l| l.starts_with(".f-overlaid"))
+            .collect();
+        for want in [
+            format!(".f-overlaid0{{fill:{ink}}}"),
+            format!(".f-overlaid1{{fill:{ink2}}}"),
+            format!(".f-overlaid3{{fill:var(--series-verge,{ink})}}"),
+        ] {
+            assert!(
+                fills.contains(&want.as_str()),
+                "{want} not among {fills:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_overlaid_rows_own_scales_make_it_as_tall_as_its_names_column_needs() {
+    // The rails each on its own scale: six marks stacked, 13 px each, and 12 px more.
+    let own = overlaid_sidecar().replace("scale = \"shared\"", "scale = \"own\"");
+    let out = overlaid_svg(&own, |rec| {
+        Ask::new(0..rec.length(), channels(rec, &["V5", "V3", "V1"])).width(480.0)
+    });
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    // The row from 6 px, 90 tall: the axis 2 px under it.
+    assert_eq!(axis_y(&doc), (6.0 + 90.0 + 2.0 + 0.5) * 2.0);
+}
+
+#[test]
+fn an_empty_choice_of_overlays_draws_each_channel_in_a_row_of_its_own() {
+    let out = overlaid_svg(&overlaid_sidecar(), |rec| {
+        every_channel(rec).overlays(Some(Vec::new()))
+    });
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let names: Vec<String> = texts(&doc, "f-ink-2 t500")
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    assert_eq!(names, ["V5", "V3", "V1", "I", "P", "EN"]);
+    assert!(!out.contains("overlaid"), "no overlaid trace");
+    // Some of the declared: the rails alone.
+    let rec = open_with(OVERLAID, &overlaid_sidecar());
+    let rails = rec.overlays().unwrap()[..1].to_vec();
+    let out = svg(&rec, &every_channel(&rec).overlays(Some(rails)));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let names: Vec<String> = texts(&doc, "f-ink-2 t500")
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    assert_eq!(names, ["Rails", "I", "P", "EN"]);
+}
+
+#[test]
+fn an_overlay_of_another_recordings_channels_is_an_error_not_a_panic() {
+    // The rails' and the load's overlays name channels 0 to 4: energy's 3 and 4 are digital.
+    let theirs = open_with(OVERLAID, &overlaid_sidecar()).overlays().unwrap();
+    let rec = open("web/fixtures/energy.tickwave");
+    let ask = Ask::new(0..rec.length(), (0..rec.channels().len()).collect()).overlays(Some(theirs));
+    let got = render(&rec, &ask, &AtomicBool::new(false), &|_, _, _| {}).map(|_| ());
+    assert!(
+        matches!(&got, Err(escapement_tickwave_render::Error::Channel(name, _)) if name == "range"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_swatch_is_a_whole_period_of_its_dash_where_that_is_longer_than_18_px() {
+    // P's own dash, 10 line widths on and 4 off: 21 px at the trace's 1.5 px.
+    let long =
+        overlaid_sidecar().replace("{ channel = \"P\" }", "{ channel = \"P\", dash = [10, 4] }");
+    let out = overlaid_svg(&long, every_channel);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let key: Vec<(Option<&str>, f64)> = (doc.descendants())
+        .filter(|n| n.has_tag_name("path") && n.attribute("class") == Some("s-overlaid4"))
+        .map(|n| {
+            let r = runs(n.attribute("d").unwrap());
+            let length = r[0][1].0 - r[0][0].0;
+            (
+                n.attribute("stroke-dasharray"),
+                (length * 1e6).round() / 1e6,
+            )
+        })
+        .filter(|(_, length)| *length < 100.0)
+        .collect();
+    // The key's, then the two before its marks, each as long, at 2 device px a px.
+    assert_eq!(key, [(Some("30 12"), 42.0); 3]);
+}
+
+#[test]
+fn an_overlaid_row_washes_where_any_trace_lost_data_once() {
+    // A and B, each losing the same 20 samples between two runs.
+    let first: Vec<u64> = vec![1000; 100];
+    let second: Vec<u64> = vec![2000; 100];
+    let bytes = analog_runs(&["A", "B"], &[(0, 0, &first), (120, 20, &second)]);
+    let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
+    let id = rec.content_id().unwrap();
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
+         [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"A\" }}, {{ channel = \"B\" }}]\n"
+    );
+    let rec = rec.with_sidecar(&sidecar, &[]).unwrap();
+    // Each wash's span, in ticks, and its top, in device px.
+    let washes = |ask: Ask| {
+        let out = svg(&rec, &ask.width(200.0));
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let (left, right) = plot_edges(&doc);
+        let tick = |x: f64| (x - left) / (right - left) * 220.0;
+        (doc.descendants())
+            .filter(|n| n.has_tag_name("rect") && n.attribute("class") == Some("f-ink"))
+            .map(|n| {
+                let x = attr(n, "x");
+                let span = (tick(x).round(), tick(x + attr(n, "width")).round());
+                (span, attr(n, "y"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let overlaid = washes(Ask::new(0..220, vec![0, 1]));
+    assert_eq!(overlaid, [((100.0, 120.0), 12.0)]);
+    // Apart, each row its own.
+    let apart = washes(Ask::new(0..220, vec![0, 1]).overlays(Some(Vec::new())));
+    assert_eq!(apart, [((100.0, 120.0), 12.0), ((100.0, 120.0), 172.0)]);
+}
+
+#[test]
+fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
+    use escapement_tickwave_view::format::header::{
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
+        SourceHeader,
+    };
+    use escapement_tickwave_view::format::model::Ratio;
+    use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
+    // Both at 100 mV throughout: A a code a mV, B a code each 10 mV.
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    // A code's value in V, in lowest terms: 1/1000 and 1/100.
+    let channel = |name: &str, per: i64| {
+        let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, per)));
+        let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
+        DeclaredChannel::new(name.into(), kind)
+    };
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let d = Declaration::new(
+        timebase,
+        vec![channel("A", 1000), channel("B", 100)],
+        vec![source],
+    );
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    w.run(0, 0, 0).unwrap();
+    w.run(1, 0, 0).unwrap();
+    for _ in 0..1000 {
+        w.sample(0, 100u64).unwrap();
+        w.sample(1, 10u64).unwrap();
+    }
+    let mut bytes = w.take_output();
+    bytes.extend(w.finish(1000, &[], Finish::default()).unwrap().tail);
+    let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
+    let id = rec.content_id().unwrap();
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
+         [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"B\" }}, {{ channel = \"A\" }}]\n"
+    );
+    let rec = rec.with_sidecar(&sidecar, &[]).unwrap();
+    let out = svg(&rec, &Ask::new(0..1000, vec![0, 1]).width(200.0));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    // No spread: the range spans A's 1 mV, the finer, in steps of 0.5 mV, the round step above a
+    // quarter of it: 100 mV to 100.5 mV. By B's 10 mV it would be 100 mV to 105 mV. The marks
+    // carry the step's place, a digit finer than A's resolution, as the web's do.
+    let labels: Vec<String> = marks(&doc).into_iter().map(|(t, _)| t).collect();
+    assert_eq!(labels, ["100.5\u{a0}mV", "100.0\u{a0}mV"]);
+    // Both traces flat at the range's bottom, 6 px over the row's: (6 + 72 - 6) px at 2 device px
+    // a px.
+    for k in 0..2 {
+        let ys = drawn_ys(&doc, &format!("f-overlaid{k}"));
+        assert!(
+            !ys.is_empty() && ys.iter().all(|&y| (y - 144.0).abs() <= 2.0),
+            "{k}: {ys:?}"
+        );
+    }
 }

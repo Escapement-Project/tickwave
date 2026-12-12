@@ -200,6 +200,7 @@ pub(crate) fn lane(
             runs: line.runs,
             width: lw,
             paint: Paint::Trace,
+            dash: None,
         });
         if !rects.is_empty() {
             out.push(Item::Clip {
@@ -462,6 +463,7 @@ pub(crate) fn axis(text: &Text, v: &View, timebase: Ratio, s: f64, out: &mut Vec
         runs: vec![vec![(l.left * s, y * s), (l.right * s, y * s)]],
         width: s,
         paint: Paint::Role("hair"),
+        dash: None,
     });
     let ticks: Vec<Vec<(f64, f64)>> = (axis.ticks.iter())
         .map(|t| {
@@ -474,6 +476,7 @@ pub(crate) fn axis(text: &Text, v: &View, timebase: Ratio, s: f64, out: &mut Vec
             runs: ticks,
             width: s,
             paint: Paint::Role("ink-2"),
+            dash: None,
         });
     }
     for t in &axis.ticks {

@@ -8,13 +8,14 @@ use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::readouts::{format_marks, nice_step};
+use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::scale::Marks;
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{AnalogColumns, Drawn, Oversample, Point, Recording};
 
 use crate::Error;
 use crate::plot::{AXIS_PX, LINE_WEIGHT, Layout, View, WASH};
-use crate::scene::{Item, Paint};
+use crate::scene::{Dash, Item, Paint};
 use crate::text::{Face, Text};
 
 /// An analog row's height in a view (`analogHeight`), and the room above one that isn't the
@@ -131,6 +132,7 @@ pub(crate) fn rules(l: &Layout, ys: &[f64], s: f64, out: &mut Vec<Item>) {
             .collect(),
         width: s,
         paint: Paint::Role("hair"),
+        dash: None,
     });
 }
 
@@ -165,15 +167,21 @@ pub(crate) struct Read<'a> {
     pub samples: Option<&'a [Point]>,
 }
 
-/// The trace a row draws in: its paint.
+/// The trace a row draws in: its paint, and where it is dashed its dash and gap lengths in line
+/// widths.
 #[derive(Clone, Debug)]
 pub(crate) struct Look {
     pub paint: Paint,
+    pub dash: Option<Vec<f64>>,
 }
 
 /// An analog trace in a row, over `r`, from its read, in `look`: clipped to the channel's data and
 /// the plot, each span of its data on its own, as `#drawTrace` draws it. Columns `per` ticks wide,
 /// a device px each from the plot's left.
+///
+/// A dashed line's phase runs from where its span of data starts on the plot. A band has no line to
+/// dash: it is cut along x to the dash instead, from the same place, but for each column whose band
+/// is taller than two line widths, which draws whole so a step or a spike never falls in a gap.
 #[expect(
     clippy::too_many_arguments,
     reason = "a row's place and range, its read and data, and the list it adds to"
@@ -199,6 +207,8 @@ pub(crate) fn trace(
         return;
     }
     let lw = (LINE_WEIGHT * s).round().max(1.0);
+    let pattern: Option<Vec<f64>> =
+        (look.dash.as_ref()).map(|d| d.iter().map(|x| x * lw).collect());
     let (top, height) = row;
     let (y_top, y_bottom) = ((top + INSET) * s, (top + height - INSET) * s);
     let y = |value: f64| y_bottom - (value - r.lo) / (r.hi - r.lo) * (y_bottom - y_top);
@@ -208,21 +218,23 @@ pub(crate) fn trace(
         Some(p) if !p.is_empty() => (w.start.min(p[0].tick), w.end.max(p[p.len() - 1].end)),
         _ => (w.start, w.end),
     };
-    let spans = known_spans(place, from, to);
-    let piece = |span: &Range<i64>| {
-        let a = (x0.max(v.x(span.start as f64)) * s).round();
-        let b = (x1.min(v.x(span.end as f64)) * s).round();
-        (b > a).then_some((a, b))
-    };
-    let pieces: Vec<(f64, f64)> = spans.iter().filter_map(piece).collect();
+    let pieces: Vec<(Range<i64>, f64, f64)> = (known_spans(place, from, to).into_iter())
+        .filter_map(|span| {
+            let a = (x0.max(v.x(span.start as f64)) * s).round();
+            let b = (x1.min(v.x(span.end as f64)) * s).round();
+            (b > a).then_some((span, a, b))
+        })
+        .collect();
     if pieces.is_empty() {
         return;
     }
-    let rects = (pieces.iter())
-        .map(|&(a, b)| (a, top * s, b - a, height * s))
-        .collect();
+    let across = |runs: &[(f64, f64)]| {
+        (runs.iter())
+            .map(|&(a, b)| (a, top * s, b - a, height * s))
+            .collect::<Vec<_>>()
+    };
+    let spans: Vec<(f64, f64)> = pieces.iter().map(|&(_, a, b)| (a, b)).collect();
     let left = l.left * s;
-    let mut drawn = Vec::new();
     match read.samples {
         Some(points) => {
             // Fewer samples than columns: a line through them, a span of the data a line.
@@ -232,28 +244,52 @@ pub(crate) fn trace(
                 .min()
                 .unwrap_or(i64::MAX);
             let dots = period as f64 / per >= DOTS_APART * s;
-            let mut lines: Vec<Vec<(f64, f64)>> = Vec::new();
+            let mut lines: Vec<(i64, Vec<(f64, f64)>)> = Vec::new();
             let mut at = Vec::new();
             for p in points {
                 if !p.joined {
-                    lines.push(Vec::new());
+                    lines.push((p.tick, Vec::new()));
                 }
                 if p.value.is_nan() {
                     continue;
                 }
                 let q = (left + (p.tick - w.start) as f64 / per, y(p.value));
-                if let Some(line) = lines.last_mut() {
+                if let Some((_, line)) = lines.last_mut() {
                     line.push(q);
                 }
                 if dots {
                     at.push(q);
                 }
             }
-            drawn.push(Item::Path {
-                runs: lines,
-                width: lw,
-                paint: look.paint,
-            });
+            let mut drawn = Vec::new();
+            match &pattern {
+                None => drawn.push(Item::Path {
+                    runs: lines.into_iter().map(|(_, line)| line).collect(),
+                    width: lw,
+                    paint: look.paint,
+                    dash: None,
+                }),
+                Some(pattern) => {
+                    for (tick, line) in lines {
+                        // Its phase from where its span starts on the plot.
+                        let Some(&(_, a, _)) =
+                            (pieces.iter()).find(|(span, ..)| span.contains(&tick))
+                        else {
+                            continue;
+                        };
+                        let origin = length_at(&[along(&line)], a);
+                        drawn.push(Item::Path {
+                            runs: vec![line],
+                            width: lw,
+                            paint: look.paint,
+                            dash: Some(Dash {
+                                pattern: pattern.clone(),
+                                offset: -origin,
+                            }),
+                        });
+                    }
+                }
+            }
             if !at.is_empty() {
                 drawn.push(Item::Dots {
                     at,
@@ -261,20 +297,99 @@ pub(crate) fn trace(
                     paint: look.paint,
                 });
             }
+            out.push(Item::Clip {
+                rects: across(&spans),
+                items: drawn,
+            });
         }
         None => {
             let c = read.columns;
-            drawn.push(Item::Area {
-                runs: bands(&c.min, &c.max, &c.joined, left.round(), lw, &y),
+            let x0 = left.round();
+            let area = Item::Area {
+                runs: bands(&c.min, &c.max, &c.joined, x0, lw, &y),
                 paint: look.paint,
                 alpha: 1.0,
+            };
+            let rects = match &pattern {
+                None => across(&spans),
+                Some(pattern) => {
+                    let steep = steep(&c.min, &c.max, x0, lw, &y);
+                    let runs: Vec<(f64, f64)> = (spans.iter())
+                        .flat_map(|&(a, b)| dash_runs(a, b, pattern, &steep))
+                        .collect();
+                    across(&runs)
+                }
+            };
+            out.push(Item::Clip {
+                rects,
+                items: vec![area],
             });
         }
     }
-    out.push(Item::Clip {
-        rects,
-        items: drawn,
-    });
+}
+
+/// A line's points' x and its length along it to each, flat, as `roles::length_at` takes a path.
+fn along(line: &[(f64, f64)]) -> Vec<f64> {
+    let mut flat = Vec::with_capacity(2 * line.len());
+    let mut length = 0.0;
+    for (k, &(x, y)) in line.iter().enumerate() {
+        if k > 0 {
+            let (px, py) = line[k - 1];
+            length += (x - px).hypot(y - py);
+        }
+        flat.extend([x, length]);
+    }
+    flat
+}
+
+/// The columns, a device px each from `x0`, whose band is taller than two lines `lw` wide: its
+/// values' span more than a line's width, at `y`. Neighbours are joined.
+fn steep(min: &[f64], max: &[f64], x0: f64, lw: f64, y: &dyn Fn(f64) -> f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for k in 0..min.len() {
+        if min[k] <= max[k] && y(min[k]) - y(max[k]) > lw {
+            let x = x0 + k as f64;
+            match out.last_mut() {
+                Some(last) if last.1 == x => last.1 = x + 1.0,
+                _ => out.push((x, x + 1.0)),
+            }
+        }
+    }
+    out
+}
+
+/// Where a dashed band draws from `a` to `b` along x: each dash of `pattern`, dash and gap
+/// lengths, from `a`, and each of `steep` whole, within `a` to `b`; in order, those that meet
+/// joined. plot.ts's `dashClip`.
+fn dash_runs(a: f64, b: f64, pattern: &[f64], steep: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut runs = Vec::new();
+    let period: f64 = pattern.iter().sum();
+    if period > 0.0 && pattern.iter().all(|x| x.is_finite() && *x >= 0.0) {
+        let (mut x, mut k) = (a, 0);
+        while x < b {
+            if k % 2 == 0 && pattern[k] > 0.0 {
+                runs.push((x, (x + pattern[k]).min(b)));
+            }
+            x += pattern[k];
+            k = (k + 1) % pattern.len();
+        }
+    } else {
+        runs.push((a, b));
+    }
+    runs.extend(
+        (steep.iter())
+            .filter(|&&(from, to)| to > a && from < b)
+            .map(|&(from, to)| (from.max(a), to.min(b))),
+    );
+    runs.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for r in runs {
+        match out.last_mut() {
+            Some(last) if r.0 <= last.1 => last.1 = last.1.max(r.1),
+            _ => out.push(r),
+        }
+    }
+    out
 }
 
 /// Each run of joined columns with a band as one outline, along the bands' tops and back along
@@ -392,6 +507,39 @@ mod tests {
         let none = rounded(f64::INFINITY, f64::NEG_INFINITY, None).unwrap();
         assert_eq!(none.lo, 0.0);
         assert!(none.hi > 0.0);
+    }
+
+    #[test]
+    fn a_dashed_band_draws_each_dash_from_its_start_and_each_steep_column_whole() {
+        // Three on, one off, from 10; a steep column fills the second gap, and the runs it meets
+        // join it.
+        let runs = dash_runs(10.0, 30.0, &[3.0, 1.0], &[(17.0, 18.0)]);
+        assert_eq!(
+            runs,
+            vec![(10.0, 13.0), (14.0, 21.0), (22.0, 25.0), (26.0, 29.0)]
+        );
+        // A steep column past the band is left out; one across its end is cut there.
+        assert_eq!(
+            dash_runs(0.0, 2.0, &[1.0, 1.0], &[(1.5, 4.0), (5.0, 6.0)]),
+            vec![(0.0, 1.0), (1.5, 2.0)]
+        );
+    }
+
+    #[test]
+    fn a_column_is_steep_where_its_values_span_more_than_a_line() {
+        // A line 2 px wide; ten px a value.
+        let y = |v: f64| 100.0 - 10.0 * v;
+        let min = [1.0, 1.0, 1.0, 1.0, f64::INFINITY];
+        let max = [1.1, 1.2, 1.3, 2.0, f64::NEG_INFINITY];
+        assert_eq!(steep(&min, &max, 5.0, 2.0, &y), vec![(7.0, 9.0)]);
+    }
+
+    #[test]
+    fn a_line_is_measured_along_it() {
+        assert_eq!(
+            along(&[(0.0, 0.0), (3.0, 4.0), (6.0, 4.0)]),
+            vec![0.0, 0.0, 3.0, 5.0, 6.0, 8.0]
+        );
     }
 
     #[test]

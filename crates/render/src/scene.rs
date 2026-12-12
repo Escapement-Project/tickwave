@@ -3,9 +3,11 @@
 
 use std::collections::BTreeSet;
 
+use escapement_tickwave_view::format::annotations::Colour;
+
 use crate::text::Face;
 
-/// A colour: one of the design system's roles, or the trace's.
+/// A colour: one of the design system's roles, the trace's, or an overlaid trace's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Paint {
     /// A role of site/tokens.css by its name, `ink-2` say.
@@ -13,6 +15,24 @@ pub(crate) enum Paint {
     /// The trace's: the page's series where the ask names one, else the stored view's colour,
     /// else ink (web/src/palette.ts, `resolvePalette`).
     Trace,
+    /// An overlaid trace's, by its place in `Scene::overlaid`.
+    Overlaid(usize),
+}
+
+/// Where an overlaid trace's colour comes from (`overlay::colour`): the page's series where it
+/// names one, else its own colour, else its place in its overlay's list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OverlaidColour {
+    pub series: Option<String>,
+    pub own: Option<Colour>,
+    pub place: usize,
+}
+
+/// A stroke's dash: its dash and gap lengths, and how far into them the path starts, in device px.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Dash {
+    pub pattern: Vec<f64>,
+    pub offset: f64,
 }
 
 /// The roles a render draws with: none of them may be one the reader's contrast setting changes
@@ -40,11 +60,12 @@ pub(crate) enum Item {
         paint: Paint,
     },
     /// Stroked, not filled: each run a move then lines, `width` wide, butt ends and mitred joins
-    /// as a canvas strokes.
+    /// as a canvas strokes, dashed where `dash` says.
     Path {
         runs: Vec<Vec<(f64, f64)>>,
         width: f64,
         paint: Paint,
+        dash: Option<Dash>,
     },
     /// Filled: each run a closed outline, at `alpha`, as a canvas fills a path of them with the
     /// nonzero rule.
@@ -86,7 +107,7 @@ pub(crate) struct Trace {
 }
 
 /// A window of a recording drawn: its size in CSS pixels, how many device pixels each takes, the
-/// drawing list, and the text it holds by face.
+/// drawing list, the overlaid traces' colours, and the text it holds by face.
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub(crate) width: f64,
@@ -94,6 +115,7 @@ pub struct Scene {
     pub(crate) scale: f64,
     pub(crate) items: Vec<Item>,
     pub(crate) trace: Trace,
+    pub(crate) overlaid: Vec<OverlaidColour>,
     pub(crate) drawn: Vec<(Face, BTreeSet<char>)>,
 }
 

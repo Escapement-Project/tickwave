@@ -5,10 +5,13 @@
 //! so text stays text and loads nothing.
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::fmt::Write;
 
+use escapement_tickwave_view::overlay::{self, TraceColour};
+
 use crate::Error;
-use crate::scene::{Item, Paint, Scene, Trace};
+use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace};
 use crate::text::font_face;
 use crate::tokens;
 
@@ -61,6 +64,7 @@ fn class(paint: Paint, use_: Use) -> String {
     match paint {
         Paint::Role(name) => format!("{p}-{name}"),
         Paint::Trace => format!("{p}-trace"),
+        Paint::Overlaid(k) => format!("{p}-overlaid{k}"),
     }
 }
 
@@ -88,10 +92,27 @@ fn trace(t: &Trace, night: bool) -> String {
     }
 }
 
-fn value(paint: Paint, t: &Trace, night: bool) -> String {
+/// An overlaid trace's value on a face, as web/src/render/overlay.ts's `traceColour` takes it: the
+/// page's series where it names one, else its own colour, else its place's, the first the trace's
+/// as a channel's row has it and every later one the second ink.
+fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> String {
+    let own = match overlay::colour::<Infallible>(None, l.own.as_ref(), l.place, night) {
+        TraceColour::Stored([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
+        TraceColour::Trace => trace(t, night),
+        TraceColour::Ink2 => role("ink-2", night),
+        TraceColour::Series(never) => match never {},
+    };
+    match &l.series {
+        Some(series) => format!("var(--series-{series},{own})"),
+        None => own,
+    }
+}
+
+fn value(paint: Paint, scene: &Scene, night: bool) -> String {
     match paint {
         Paint::Role(name) => role(name, night),
-        Paint::Trace => trace(t, night),
+        Paint::Trace => trace(&scene.trace, night),
+        Paint::Overlaid(k) => overlaid(&scene.overlaid[k], &scene.trace, night),
     }
 }
 
@@ -135,7 +156,7 @@ fn style(scene: &Scene) -> Result<String, Error> {
     let rules = |night: bool| {
         (used.iter())
             .map(|&(paint, use_)| {
-                let v = value(paint, &scene.trace, night);
+                let v = value(paint, scene, night);
                 format!(".{}{{{}:{v}}}", class(paint, use_), use_.property())
             })
             .collect::<Vec<_>>()
@@ -216,7 +237,12 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                     out.push_str("/>\n");
                 }
             }
-            Item::Path { runs, width, paint } => {
+            Item::Path {
+                runs,
+                width,
+                paint,
+                dash,
+            } => {
                 let mut d = String::new();
                 for run in runs.iter().filter(|r| r.len() > 1) {
                     for (k, (x, y)) in run.iter().enumerate() {
@@ -227,12 +253,20 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                 if d.is_empty() {
                     continue;
                 }
-                let _ = writeln!(
+                let _ = write!(
                     out,
-                    "<path d=\"{d}\" class=\"{}\" fill=\"none\" stroke-width=\"{}\" stroke-miterlimit=\"10\"/>",
+                    "<path d=\"{d}\" class=\"{}\" fill=\"none\" stroke-width=\"{}\" stroke-miterlimit=\"10\"",
                     class(*paint, Use::Stroke),
                     num(*width)
                 );
+                if let Some(dash) = dash {
+                    let pattern: Vec<String> = dash.pattern.iter().map(|&x| num(x)).collect();
+                    let _ = write!(out, " stroke-dasharray=\"{}\"", pattern.join(" "));
+                    if num(dash.offset) != "0" {
+                        let _ = write!(out, " stroke-dashoffset=\"{}\"", num(dash.offset));
+                    }
+                }
+                out.push_str("/>\n");
             }
             Item::Area { runs, paint, alpha } => {
                 let mut d = String::new();

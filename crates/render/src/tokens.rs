@@ -61,6 +61,26 @@ pub(crate) fn role(name: &str) -> Option<&'static Pair> {
     ROLES.get(name)
 }
 
+/// The numbers of `:root`'s declaration of `name`, `--dash-overlay-2` say, in `css`: a line
+/// pattern's dash and gap lengths. None where it declares none, or one that isn't numbers.
+fn numbers(css: &str, name: &str) -> Option<Vec<f64>> {
+    let body = &css[css.find(":root {")?..];
+    let body = &body[..body.find('}')?];
+    let value = (body.split(';')).find_map(|d| {
+        let (n, v) = d.trim().split_once(':')?;
+        (n.trim() == name).then_some(v)
+    })?;
+    (value.split_whitespace())
+        .map(|x| x.parse().ok())
+        .collect::<Option<Vec<f64>>>()
+        .filter(|v| !v.is_empty())
+}
+
+/// Line pattern `name`'s numbers, in px at a 2 px line, as tokens.css gives them.
+pub(crate) fn pattern(name: &str) -> Option<Vec<f64>> {
+    numbers(TOKENS, name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +114,17 @@ mod tests {
         assert!(!block.contains("--series-"), "a series");
         // The block names roles, so the check reads it: a code colour.
         assert!(block.contains("--code-keyword:"));
+    }
+
+    #[test]
+    fn a_line_pattern_is_its_numbers() {
+        assert_eq!(pattern("--dash-overlay-2"), Some(vec![6.0, 2.0, 6.0, 6.0]));
+        assert_eq!(
+            pattern("--dash-overlay-3"),
+            Some(vec![6.0, 2.0, 2.0, 2.0, 2.0, 2.0])
+        );
+        assert_eq!(pattern("--dash-overlay-9"), None);
+        assert_eq!(numbers(":root {\n  --a: 1 x;\n}", "--a"), None);
     }
 
     fn role_in(css: &str, name: &str) -> Option<Pair> {
