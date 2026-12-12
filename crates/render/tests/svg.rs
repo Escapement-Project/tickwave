@@ -342,6 +342,36 @@ fn runs(d: &str) -> Vec<Vec<(f64, f64)>> {
     out
 }
 
+/// Each channel's read reports its progress under its place in the ask, as the CLI's bars name
+/// them: SWDIO before SWCLK, the recording's order turned around.
+#[test]
+fn each_channels_read_reports_under_its_place_in_the_ask() {
+    let rec = open(SWD);
+    let ask = |channels: Vec<usize>| {
+        Ask::new(0..rec.length(), channels)
+            .width(640.0)
+            .oversample(Oversample::Exact)
+    };
+    // Each place's last total, of edges read one by one.
+    let totals = |ask: &Ask| {
+        let told = std::cell::RefCell::new(BTreeMap::new());
+        render(&rec, ask, &NEVER, &|place, _, total| {
+            told.borrow_mut().insert(place, total);
+        })
+        .unwrap();
+        told.into_inner()
+    };
+    let asked = channels(&rec, &["SWDIO", "SWCLK"]);
+    assert_eq!(asked, [1, 0]);
+    // Each channel alone: its read's one total.
+    let alone: Vec<u64> = (asked.iter())
+        .map(|&c| *totals(&ask(vec![c])).values().last().unwrap())
+        .collect();
+    assert_ne!(alone[0], alone[1], "the two reads tell apart");
+    let want = BTreeMap::from([(0, alone[0]), (1, alone[1])]);
+    assert_eq!(totals(&ask(asked)), want);
+}
+
 #[test]
 fn the_lanes_come_in_the_order_asked() {
     let rec = open("testdata/decoders/jtag-dap.tickwave");
