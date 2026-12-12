@@ -195,6 +195,7 @@ pub(crate) struct Spans<'a> {
     /// Whether previous, then next, may look past the window from the selected item, where the
     /// window's items hold none that way (`Decode::can_step`).
     pub beyond: [bool; 2],
+    pub selected_provisional: bool,
     /// Previous or next pressed in the Selected tab this frame, which the decode view takes
     /// (`Decode::step`) in place of the panel's own step among the window's items.
     pub step: &'a mut Option<Step>,
@@ -1157,7 +1158,14 @@ impl<'a> Panel<'a> {
             return;
         };
         let f = self.found((a, item.id));
-        let sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
+        let mut sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
+        if self
+            .spans
+            .as_ref()
+            .is_some_and(|s| present::unknown_end(item, s.selected_provisional))
+        {
+            sel.status = present::END_UNKNOWN.to_owned();
+        }
         let kind = &sel.kind;
         // Fixed above the item, so stepping through a run keeps the pointer on the control. In the
         // decode view, a step may look past the window, and goes through the view.

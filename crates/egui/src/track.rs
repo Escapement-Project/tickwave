@@ -16,7 +16,7 @@
 
 use egui::{Align2, CursorIcon, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
 use escapement_tickwave_decode::{Element, Id, Item, Schema, Span, Tick};
-use escapement_tickwave_present::{self as present, when};
+use escapement_tickwave_present as present;
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -831,8 +831,33 @@ impl Track<'_> {
                 (false, true) => Stroke::new(1.0, p.attention_ink),
                 (false, false) => Stroke::new(1.0, p.ink_2),
             };
-            shapes.push(Shape::rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside));
-            let room = r.width() - 2.0 * PAD;
+            let mut room = r.width() - 2.0 * PAD;
+            if present::unknown_end(item, self.provisional) {
+                let edge = r.shrink((stroke.width / 2.0).min(r.width() / 2.0));
+                let mid = edge.right_center();
+                shapes.push(Shape::line(
+                    vec![
+                        mid - vec2(0., PAD),
+                        edge.right_top(),
+                        edge.left_top(),
+                        edge.left_bottom(),
+                        edge.right_bottom(),
+                        mid + vec2(0., PAD),
+                    ],
+                    stroke,
+                ));
+                let mark = ui
+                    .painter()
+                    .layout_no_wrap("?".into(), p.labels.clone(), p.ink);
+                if mark.size().x <= room {
+                    let at = Align2::RIGHT_CENTER
+                        .anchor_size(r.right_center() - vec2(PAD, 0.), mark.size());
+                    room -= mark.size().x + PAD;
+                    shapes.push(Shape::galley(at.min, mark, p.ink));
+                }
+            } else {
+                shapes.push(Shape::rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside));
+            }
             // A box narrower than any glyph holds no label: none is formatted or laid out.
             if least.holds(room, &p.labels) {
                 for text in present::candidates(self.schema, self.labels, store, item) {
@@ -944,10 +969,7 @@ impl Track<'_> {
     /// (`present::label`), its linked fields read from `store`, then its start and duration.
     fn hover(&self, item: &Item, store: &std::collections::BTreeMap<Id, Item>) -> String {
         let label = present::label(self.schema, self.labels, store, item);
-        match self.timebase {
-            Some(tb) => format!("{label}\n{}", when(&self.map, tb, item.start, item.end)),
-            None => label,
-        }
+        present::hover(label, &self.map, self.timebase, item, self.provisional)
     }
 }
 
@@ -1465,6 +1487,61 @@ pub(crate) mod tests {
         assert_eq!(ticks, 0, "the selection outlined, not ticked");
         let (bands, boxes, ticks) = drawn(None);
         assert_eq!((bands, boxes, ticks), ([0, 1].into(), vec![], 1));
+    }
+
+    #[test]
+    fn exact_window_an_unknown_end_breaks_the_border_and_marks_only_where_it_fits() {
+        use escapement_tickwave_decode::KindDecl;
+        let schema = Schema::new(vec![KindDecl::new("state")]);
+        let palette = Palette::from_visuals(&egui::Visuals::default());
+        let labels = Labels::default();
+        for (start, closed, provisional) in [
+            (0, false, false),
+            (98, false, false),
+            (0, true, false),
+            (0, false, true),
+        ] {
+            let mut item = Item::new(Id::new(KindId(0), start), start);
+            if closed {
+                item.end = Some(120);
+                item.status = Some(Status::Complete);
+            }
+            let mut other = Item::new(Id::new(KindId(0), -100), -100);
+            other.end = Some(-10);
+            other.status = Some(Status::Complete);
+            let items = std::collections::BTreeMap::from([(item.id, item), (other.id, other)]);
+            let density = Density::of(&schema, &items, &Mapping::IDENTITY, condition);
+            let shown = Shown::new(0..100, 0.0..100.);
+            let mut out = egui::Context::default().run_ui(Default::default(), |ui| {
+                ui.add(
+                    Track::new(
+                        &shown,
+                        "t",
+                        &schema,
+                        &items,
+                        &density,
+                        &labels,
+                        &palette,
+                        Mapping::IDENTITY,
+                    )
+                    .settled(120)
+                    .parts(false)
+                    .provisional(provisional),
+                );
+            });
+            out.textures_delta.clear();
+            let has_mark = out
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "?"));
+            assert_eq!(has_mark, !closed && !provisional && start == 0);
+            if !provisional {
+                let broken = out.shapes.iter().any(
+                    |s| matches!(&s.shape, Shape::Path(p) if !p.closed && p.points.len() == 6),
+                );
+                assert_eq!(broken, !closed);
+            }
+        }
     }
 
     /// A part's bits draw in its cells only once its narrowest cell holds a digit: a write's data,
