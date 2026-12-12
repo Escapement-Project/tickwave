@@ -330,9 +330,18 @@ draws so. Parts don't count there because a part lies within its item, so counti
 decoder that emits parts to density sooner.
 
 Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
-side panel read the window chain's items. A window draws counts or items the same however the reader
-got there. Zoom out to it from a narrower window, whose chain covers it, and it draws counts
-wherever it would if opened afresh. A label that names a linked item's field reads it from the same
+side panel read the window chain's items. A new window can cost too much to read even where
+it holds few items. Each chain gets 768 KiB from its checkpoint or starting point through the widened
+window and two more host windows. Count each stored frame once, including the checkpoint, at its
+stored size or 8 KiB, whichever is larger. A wire block costs at least one byte per four edges,
+rounded up. The same charge applies to cached frames.
+
+Over budget, the tracks draw counts. Once the visible window meets at most one block on each wire
+channel, the chain derives anyway so zooming in can reach the items. Zoom out from a narrower
+window and the chain may already cover the new window. It needs no new read, so the tracks can
+show items where opening the same window afresh shows counts. The usual crowding rules still apply.
+
+A label that names a linked item's field reads it from the same
 store, once that item has closed there. The UI locks the host briefly each frame, waiting at most
 for the decoder step under way.
 

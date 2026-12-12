@@ -1221,6 +1221,7 @@ mod data;
 pub(crate) use data::item_data;
 
 struct Run {
+    provisional: bool,
     id: RunId,
     local: Option<Tick>,
     decoder: Box<dyn Decoder>,
@@ -2020,6 +2021,7 @@ impl Host {
         run.lost
             .retain(|l| l.end > settled || keep.iter().any(|k| l.start < k.end && k.start < l.end));
         let after = (run.frontier, run.settled);
+        let provisional = run.provisional;
         self.stats.admitted += 1;
         self.stats.peak_batch = self.stats.peak_batch.max(b.ops.len());
         if self.options.log.is_some() {
@@ -2032,16 +2034,29 @@ impl Host {
                 ops: summary,
             });
         }
-        self.fan_out(a, b.run, b.seq, b.ops, &b.lost)?;
-        if after != before {
+        let closed = self.fan_out(a, b.run, b.seq, b.ops, &b.lost)?;
+        if after != before || provisional && closed {
             let from = b.run;
             for d in self.analyses[a].downstream.clone() {
+                // The pass replaces provisional items. Exact windows need the ends of
+                // unrelated open items too, and forward settlement enters checkpoints.
+                let settled = match &self.analyses[d].input {
+                    Input::Upstream { sub, .. } if provisional && sub.mode == Mode::Completed => {
+                        self.run_of(from)
+                            .into_iter()
+                            .flat_map(|r| r.assembling.values())
+                            .filter(|item| sub.kinds.contains(&item.id.kind))
+                            .fold(after.0, |t, item| t.min(item.start))
+                    }
+                    _ if after == before => continue,
+                    _ => after.1,
+                };
                 self.deliver(
                     d,
                     Delivery::Frontier {
                         from,
                         start: after.0,
-                        settled: after.1,
+                        settled,
                     },
                 )?;
             }
@@ -2049,7 +2064,7 @@ impl Host {
         Ok(())
     }
 
-    /// Hands run `from` of analysis `a`'s admitted batch to the runs stacked on it.
+    /// Hands the batch to the runs stacked on it. Returns whether a completed item was sent.
     fn fan_out(
         &mut self,
         a: usize,
@@ -2057,7 +2072,7 @@ impl Host {
         batch: u64,
         ops: Vec<Op>,
         lost: &[(usize, Span)],
-    ) -> Result<(), Refusal> {
+    ) -> Result<bool, Refusal> {
         let subs: Vec<(usize, Resolution)> = self.analyses[a]
             .downstream
             .iter()
@@ -2067,7 +2082,7 @@ impl Host {
             })
             .collect();
         if subs.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let assemble: HashSet<KindId> = subs
             .iter()
@@ -2224,10 +2239,12 @@ impl Host {
         if let Some(r) = self.run_of_mut(from) {
             r.assembling = asm;
         }
+        let mut closed = false;
         for (d, delivery) in out {
+            closed |= matches!(delivery, Delivery::Item { .. });
             self.deliver(d, delivery)?;
         }
-        Ok(())
+        Ok(closed)
     }
 
     /// Queues a delivery for analysis `to`'s run bound to the delivery's upstream run.
@@ -2960,6 +2977,36 @@ impl Host {
         restored.map(|_| Seek::Restored(consumed))
     }
 
+    fn derive_cut(&self, a: AnalysisId, start: Tick) -> (bool, Option<(usize, usize)>) {
+        let run = &self.analyses[a.index()].run;
+        if run.finished.is_none() && start > run.consumed {
+            return (true, None);
+        }
+        let cut = self
+            .keepers
+            .iter()
+            .enumerate()
+            .find(|(_, k)| k.root == a)
+            .and_then(|(k, keeper)| {
+                let at = keeper.held.partition_point(|(c, _)| c.consumed <= start);
+                at.checked_sub(1).map(|i| (k, i))
+            });
+        (false, cut)
+    }
+
+    /// Where a wire analysis would start reading for `derive` with the current checkpoints.
+    pub fn derive_start(&self, a: AnalysisId, start: Tick) -> Tick {
+        let (provisional, cut) = self.derive_cut(a, start);
+        if provisional {
+            start
+        } else {
+            cut.map_or_else(
+                || self.analyses[a.index()].run.local.unwrap_or(Tick::MIN),
+                |(k, i)| self.keepers[k].held[i].0.consumed,
+            )
+        }
+    }
+
     /// Re-derives `window` of wire analysis `a` and everything stacked on it beside their forward
     /// runs, which carry on as they were: a window chain, a run of each analysis of its own,
     /// restored from the latest kept checkpoint at or before the window's start or from the
@@ -2973,21 +3020,13 @@ impl Host {
         if !matches!(self.analyses[root].input, Input::Wire(_)) {
             return Err(CheckpointError::NotARoot(self.analyses[root].name.clone()));
         }
-        // Ahead of the forward pass, no checkpoint holds the context: start there without it.
-        let r = &self.analyses[root].run;
-        let provisional = r.finished.is_none() && window.start > r.consumed;
-        let keeper = (!provisional)
-            .then(|| self.keepers.iter().position(|k| k.root == a))
-            .flatten();
-        let held = keeper.map(|k| std::mem::take(&mut self.keepers[k].held));
-        let kept = held.as_ref().and_then(|held| {
-            let at = held.partition_point(|(c, _)| c.consumed <= window.start);
-            at.checked_sub(1).map(|at| &held[at].0)
-        });
-        let derived = self.derive_with(a, window, kept, provisional);
-        if let (Some(k), Some(held)) = (keeper, held) {
-            self.keepers[k].held = held;
-        }
+        let (provisional, cut) = self.derive_cut(a, window.start);
+        let Some((k, i)) = cut else {
+            return self.derive_with(a, window, None, provisional);
+        };
+        let held = std::mem::take(&mut self.keepers[k].held);
+        let derived = self.derive_with(a, window, Some(&held[i].0), false);
+        self.keepers[k].held = held;
         derived
     }
 
@@ -3050,7 +3089,7 @@ impl Host {
                 Input::Upstream { index, .. } => Some(id(*index)),
                 Input::Wire(_) => None,
             };
-            let run = match kept {
+            let mut run = match kept {
                 Some(cut) => {
                     Run::restored(&cut.snaps[k], id(x), decoder, bound, vec![window], &renamed)
                 }
@@ -3062,6 +3101,7 @@ impl Host {
                     bound,
                 ),
             };
+            run.provisional = provisional;
             runs.push((x, run));
         }
         for (x, run) in runs {
@@ -3274,6 +3314,7 @@ impl Run {
         // Held for checkpoints from the start; each turn passes it as its chain's input moves on.
         store.pass(Tick::MIN);
         Self {
+            provisional: false,
             id,
             local,
             decoder,

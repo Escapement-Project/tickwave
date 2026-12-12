@@ -33,7 +33,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::{ChannelKind, Recording};
 use std::collections::BTreeMap;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1287,14 +1287,14 @@ impl Running {
     /// derives it and a width either side in a chain, unless its chains cover it already. Ahead
     /// of the forward pass, where the tally has not counted them, only a short one, unless a pass
     /// before a setting changed counted them. A chain that takes the record's checkpoints derives
-    /// a window anywhere, from the latest before it, unless the record's overview draws it as it
-    /// is, crowded and in columns no narrower than its buckets. The overview knows no item's
+    /// from the latest before the widened window. The overview draws a crowded window or one
+    /// whose wire blocks cost too much to fetch. The overview knows no item's
     /// length, so a window with few enough items to draw apart is derived, for its chain's items
     /// to say whether they are. A chain of summaries alone derives none: the record gives its
     /// summaries, or its pass hands them over as they close.
     pub fn ask(&mut self, asked: &Asked) -> Result<(), String> {
         let wide = widened(&asked.window);
-        for want in self.wanted(asked) {
+        for want in self.wanted(asked, None)? {
             let root = want.root;
             self.chains[root].to_counts = want.skipped.is_some() && want.counted;
             self.skipped[root] = want.skipped;
@@ -1372,8 +1372,11 @@ impl Running {
                 window: window.clone(),
                 ..asked.clone()
             };
-            let left =
-                (self.wanted(&tried).into_iter()).any(|w| w.root == root && w.skipped.is_some());
+            let left = self.wanted(&tried, None).is_ok_and(|wants| {
+                wants
+                    .into_iter()
+                    .any(|w| w.root == root && w.skipped.is_some())
+            });
             let crowded = apart
                 && self
                     .source(k, &window)
@@ -1389,7 +1392,12 @@ impl Running {
     /// What `ask` does with `asked` for each wire analysis lane, decided before it derives any:
     /// the window it leaves underived, and the span it derives, from the record's checkpoints or
     /// not.
-    fn wanted(&self, asked: &Asked) -> Vec<Want> {
+    fn wanted(
+        &self,
+        asked: &Asked,
+        mut ranges: Option<&mut Vec<(u64, u32)>>,
+    ) -> Result<Vec<Want>, String> {
+        let mut failed = None;
         let (window, width) = (&asked.window, asked.width);
         let wide = widened(window);
         let mut out = vec![];
@@ -1466,30 +1474,34 @@ impl Running {
                 && lanes().all(|l| l.counting(true).count(i64::MIN, wide.end, 0.0).0 == 0);
             want.skipped = skip.then(|| window.clone());
             if !skip && !covered && !empty {
-                want.derive = Some((span, recorded));
+                let mark = ranges.as_ref().map_or(0, |r| r.len());
+                match self.derive_frames(root, span, recorded, Some(window), ranges.as_deref_mut())
+                {
+                    Ok(true) => want.derive = Some((span, recorded)),
+                    Ok(false) => {
+                        if let Some(ranges) = &mut ranges {
+                            ranges.truncate(mark);
+                        }
+                        want.skipped = Some(window.clone());
+                    }
+                    Err(why) => {
+                        failed.get_or_insert(why);
+                    }
+                }
             }
             out.push(want);
         }
-        out
+        failed.map_or(Ok(out), Err)
     }
 
     /// The bytes `ask` would read to derive `asked`, for a host that fetches them ahead: each
     /// chain's checkpoint frame from the record, and the blocks of its wire channels from where
-    /// the derive starts to two host windows past the span it derives. Without the record's
-    /// checkpoints the plan starts at the span, and a derive from a checkpoint of the pass's own
-    /// reads what lies before it as it comes. Reads the index pages that list the blocks.
+    /// the derive starts to two host windows past the span it derives. Reads the index pages
+    /// that list the blocks. A chain left to counts contributes no frames.
     pub fn plan(&self, asked: &Asked) -> Result<Vec<(u64, u32)>, String> {
         let mut out = vec![];
-        // A channel whose pages fail to read leaves the rest still planned, so a host that
-        // fetches what each read missed learns of every channel's in one round.
-        let mut failed = None;
-        for want in self.wanted(asked) {
-            let Some((span, recorded)) = want.derive else {
-                continue;
-            };
-            self.plan_derive(want.root, span, recorded, &mut out, &mut failed);
-        }
-        planned(out, failed)
+        self.wanted(asked, Some(&mut out))?;
+        planned(out, None)
     }
 
     /// The bytes a derive of `span` of wire analysis lane `root`'s chain reads, into `out`: its
@@ -1504,13 +1516,39 @@ impl Running {
         out: &mut Vec<(u64, u32)>,
         failed: &mut Option<String>,
     ) {
+        if let Err(why) = self.derive_frames(root, span, recorded, None, Some(out)) {
+            failed.get_or_insert(why);
+        }
+    }
+
+    /// The List and explicit citations have no visible window and always request their frames.
+    fn derive_frames(
+        &self,
+        root: usize,
+        span: Span,
+        recorded: bool,
+        visible: Option<&Range<i64>>,
+        mut out: Option<&mut Vec<(u64, u32)>>,
+    ) -> Result<bool, String> {
+        let mut budget = WindowBudget::default();
+        let mut failed = None;
+        let mut frame = |offset: u64, len: u32, edges: u32| {
+            if let Some(out) = &mut out {
+                out.push((offset, len));
+            }
+            if visible.is_some() && !budget.admit(offset, len, edges) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
         let lane = &self.lanes[root];
-        let mut from = span.start;
+        let mut from = self.host.derive_start(lane.id, span.start);
         if recorded && let Record::Read { place, reading, .. } = &self.record {
             match reading.latest_at(lane.id, span.start) {
                 Some(at) => {
                     if let Some((offset, len)) = reading.opened.frame_at(at.frame) {
-                        out.push((place.offset.saturating_add(offset), len));
+                        let _ = frame(place.offset.saturating_add(offset), len, 0);
                     }
                     from = at.entry.consumed;
                 }
@@ -1527,20 +1565,51 @@ impl Running {
         let (a, b) = (map.axis_saturating(from), map.axis_saturating(until));
         let name = self.host.name(lane.id);
         let table = self.recipe.analyses.iter().find(|t| t.id == name);
-        for (_, input) in table.map_or(&[][..], |t| &t.inputs) {
-            let recipe::Input::Channel(c) = input else {
-                continue;
-            };
-            let Some(c) = self.recording.channel(c) else {
-                continue;
-            };
-            match self.recording.block_ranges(c, a, b) {
-                Ok(ranges) => out.extend(ranges),
-                Err(e) => {
-                    failed.get_or_insert_with(|| e.to_string());
-                }
+        let channels =
+            table
+                .into_iter()
+                .flat_map(|t| &t.inputs)
+                .filter_map(|(_, input)| match input {
+                    recipe::Input::Channel(c) => self.recording.channel(c),
+                    _ => None,
+                });
+        // Collect misses across channels so the worker can fetch their index pages together.
+        for c in channels.clone() {
+            if let Err(e) = self.recording.visit_frames(c, a..b, |f| {
+                frame(f.row.offset, f.row.length, f.row.items(true))
+            }) {
+                failed.get_or_insert_with(|| e.to_string());
             }
         }
+        if let Some(why) = failed {
+            return Err(why);
+        }
+        if let Some(window) = visible
+            && budget.cost > WINDOW_BYTES
+        {
+            // A narrower view cannot reduce a single visible block per channel. Always let
+            // the reader reach items, even with a long lead-in before that block.
+            for c in channels {
+                let mut n = 0;
+                self.recording
+                    .visit_frames(c, window.clone(), |_| {
+                        n += 1;
+                        if n > 1 {
+                            ControlFlow::Break(())
+                        } else {
+                            ControlFlow::Continue(())
+                        }
+                    })
+                    .map_err(|e| e.to_string())?;
+                if n > 1 {
+                    return Ok(false);
+                }
+            }
+            if let Some(out) = out {
+                self.derive_frames(root, span, recorded, None, Some(out))?;
+            }
+        }
+        Ok(true)
     }
 
     /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
@@ -1757,6 +1826,25 @@ fn planned(mut out: Vec<(u64, u32)>, failed: Option<String>) -> Result<Vec<(u64,
     out.sort_unstable();
     out.dedup();
     Ok(out)
+}
+
+// At 10 Mbit/s, 768 KiB takes 629 ms. A slot in six parallel requests with a 40 ms
+// round trip costs about 8 KiB. Highly compressed clocks still take time to decode.
+const WINDOW_BYTES: u64 = 768 << 10;
+
+#[derive(Default)]
+struct WindowBudget {
+    seen: std::collections::BTreeSet<u64>,
+    cost: u64,
+}
+
+impl WindowBudget {
+    fn admit(&mut self, offset: u64, len: u32, edges: u32) -> bool {
+        if self.cost <= WINDOW_BYTES && self.seen.insert(offset) {
+            self.cost += u64::from(len.max(8 << 10).max(edges.div_ceil(4)));
+        }
+        self.cost <= WINDOW_BYTES
+    }
 }
 
 /// What `ask` does for one wire analysis lane: the window it leaves underived, whether the lanes'
@@ -2558,6 +2646,20 @@ impl Running {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{Definition, SettingDecl, TickLength, Time};
+
+    #[test]
+    fn a_window_charges_each_frame_once_and_admits_the_limit() {
+        let mut budget = WindowBudget::default();
+        assert!(budget.admit(0, 1, 1));
+        assert!(budget.admit(0, 1, 1));
+        assert!(budget.admit(1, 16 << 10, 1));
+        assert!(budget.admit(16385, 1, 4 * (744 << 10)));
+        assert_eq!(budget.cost, WINDOW_BYTES);
+        assert!(!budget.admit(16386, 1, 1));
+
+        let mut compressed = WindowBudget::default();
+        assert!(!compressed.admit(0, 1, 4 * (768 << 10) + 1));
+    }
 
     /// The List's line on its span, for each state the decode gives it.
     #[test]

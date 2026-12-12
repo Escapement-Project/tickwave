@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Wide views can show counts even on sparse decode tracks. Zoom in to see the items.
+
+After a decoder settings change, the tracks on screen redraw sooner, before decoding finishes.
+
 Decoded items stay visible at the edges as you zoom in several steps in a row.
 
 After a decoder settings change, `settled()` waits for the tracks to redraw.

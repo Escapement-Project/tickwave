@@ -3865,3 +3865,92 @@ fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
     run_all(&mut off);
     assert!(off.handed(o).is_empty(), "nothing where it is not asked");
 }
+
+fn child_deliveries(provisional: bool) -> Vec<(char, Tick)> {
+    struct Log(Arc<Mutex<Vec<(char, Tick)>>>);
+    impl Decoder for Log {
+        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+            let mut log = self.0.lock().unwrap();
+            while let Some(d) = ex.receive() {
+                match d {
+                    Delivery::Item { item, .. } => log.push(('I', item.start)),
+                    Delivery::Frontier { settled, .. } => log.push(('F', settled)),
+                    _ => {}
+                }
+            }
+            Pause::Input
+        }
+    }
+
+    let mut h = Host::default();
+    let child = Id::new(CHILD, 20);
+    let a = h
+        .add(
+            name("toy"),
+            toy(),
+            InputSpec::Wire {
+                source: Box::new(line(10, 3, 20, vec![])),
+                local: None,
+            },
+            Box::new(move |_, _| {
+                Box::new(script(vec![
+                    vec![Act::Request(1, 100)],
+                    vec![
+                        Act::TakeReply,
+                        Act::Emit(open(frame(10), 10)),
+                        Act::Emit(Op::Open {
+                            id: child,
+                            parent: Some(frame(10)),
+                            start: 20,
+                        }),
+                        Act::Frontier(50),
+                    ],
+                    vec![Act::Emit(close(child, 40))],
+                    vec![Act::Emit(close(frame(10), 60)), Act::Frontier(70)],
+                ]))
+            }),
+            &[],
+            all(),
+        )
+        .unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    for kind in ["frame", "child"] {
+        let events = if kind == "child" {
+            log.clone()
+        } else {
+            Arc::default()
+        };
+        h.add(
+            name(kind),
+            stacked(
+                kind,
+                toy_schema(),
+                UpstreamDecl::new("in", Mode::Completed).with_kinds([kind]),
+            ),
+            InputSpec::Upstream(a),
+            Box::new(move |_, _| Box::new(Log(events.clone()))),
+            &[],
+            all(),
+        )
+        .unwrap();
+    }
+    if provisional {
+        h.hold(a, true).unwrap();
+        assert!(h.derive(a, Span { start: 1, end: 65 }).unwrap().provisional);
+    }
+    run_all(&mut h);
+    log.lock().unwrap().clone()
+}
+
+#[test]
+fn provisional_settlement_follows_each_subscribers_own_items_in_order() {
+    assert_eq!(
+        child_deliveries(true),
+        [('F', 20), ('I', 20), ('F', 50), ('F', 70)]
+    );
+}
+
+#[test]
+fn forward_settlement_still_waits_for_the_open_parent() {
+    assert_eq!(child_deliveries(false), [('F', 10), ('I', 20), ('F', 70)]);
+}
