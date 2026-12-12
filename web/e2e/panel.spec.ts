@@ -7,6 +7,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fromMenu, menuButton, menuItems, pick, pickerButton, pickerField, pickerOptions } from "./menus.ts";
+import type { LaneAnswer } from "../src/decode/protocol.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -669,7 +670,7 @@ test("selectedItem set from the whole recording, without a record, selects a tra
 async function citeFirst(page: Page, citation: string, strip: boolean): Promise<void> {
   await page.addInitScript(
     ([citation, strip]) => {
-      const w = window as unknown as { cites: (number | null)[] };
+      const w = window as unknown as { cites: (number | null)[]; lane: LaneAnswer };
       w.cites = [];
       const post = Worker.prototype.postMessage;
       let first: number | null = null;
@@ -678,9 +679,17 @@ async function citeFirst(page: Page, citation: string, strip: boolean): Promise<
       Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
         const msg = m as { op?: string; id?: number; window?: { width: number } };
         const send = (x: unknown) => (post as (...a: unknown[]) => void).call(this, x, ...rest);
-        if (msg?.op === "window" && !answered) {
-          held.push(() => send(m));
-          return;
+        if (msg?.op === "window") {
+          const record = (e: MessageEvent<{ id: number; value: LaneAnswer[] }>) => {
+            if (e.data?.id !== msg.id) return;
+            this.removeEventListener("message", record);
+            w.lane = e.data.value[0];
+          };
+          this.addEventListener("message", record);
+          if (!answered) {
+            held.push(() => send(m));
+            return;
+          }
         }
         if (msg?.op === "cite") {
           w.cites.push(strip && first === null ? null : (msg.window?.width ?? null));
@@ -713,12 +722,32 @@ async function citeFirst(page: Page, citation: string, strip: boolean): Promise<
 const citedOrWhy = (view: Locator) =>
   view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? v.shadowRoot!.querySelector(".panel .note")?.textContent ?? null);
 
-// swd-long's record draws a window of 12 ms, which a citation from the whole recording answers for
-// 1000 points, at the plot's 257 points: the decode derives none of it.
 test.describe("a citation on a view about 240 px wide", () => {
   test.use({ viewport: { width: 390, height: 900 } });
   // Near the start, the widened 12 ms window still fits the prefetch budget.
   const CITATION = "wire/transfer/2006445";
+
+  test("a citation whose 12 ms window exceeds the budget selects the transfer and shows its fields over a track of counts", async ({ page }) => {
+    const citation = "wire/transfer/20020917";
+    await citeFirst(page, citation, true);
+    const view = await open(page, "src=fixtures/swd-long.record.tickwave");
+    await expect.poll(() => citedOrWhy(view), { timeout: 20_000 }).toBe(citation);
+    await settled(view);
+    const { cites, lane } = await page.evaluate(() => {
+      const { cites, lane } = window as unknown as { cites: (number | null)[]; lane: LaneAnswer };
+      return { cites, lane };
+    });
+    // Even at 1000 points the first answer now narrows straight to the 3 ms window.
+    expect(cites).toHaveLength(2);
+    const { start, end } = await win(view);
+    expect(end - start).toBe(3_002_601);
+    expect(lane.skipped).toBe(false);
+    expect(lane.items).toBeUndefined();
+    expect(lane.density!.rows[0].counts.some((n) => n > 0)).toBe(true);
+    await expect(view.locator(".panel .heading")).toHaveText("Read DP 0x0C: OK, 0x344B7F40");
+    await expect(view.locator(".panel .citation")).toHaveText(citation);
+    await expect(view.locator(".panel .body")).toContainText("complete");
+  });
 
   test("set as the view opens, and reaching the decode before the view's window, selects its item, asked with the view's width", async ({ page }) => {
     await citeFirst(page, CITATION, false);
