@@ -10,7 +10,7 @@ use tiny_skia::{
     Stroke, StrokeDash, Transform,
 };
 
-use crate::scene::{Item, Paint, Scene};
+use crate::scene::{Item, Paint, Scene, strip_runs};
 use crate::svg::value;
 use crate::text::{Face, shaped, units_per_em};
 use crate::{Colours, Error};
@@ -166,17 +166,9 @@ fn draw(
                 paint,
             } => {
                 // Each run of columns at one opacity a rect, as the SVG writes them.
-                let mut c = 0;
-                while c < alpha.len() {
-                    let (a, start) = (alpha[c], c);
-                    while c < alpha.len() && alpha[c] == a {
-                        c += 1;
-                    }
-                    if a == 0 {
-                        continue;
-                    }
+                for (start, end, a) in strip_runs(alpha) {
                     let brush = brush(scene, *paint, f64::from(a) / 255.0, night)?;
-                    let (x, w) = (left + start as f64, (c - start) as f64);
+                    let (x, w) = (left + start as f64, (end - start) as f64);
                     let r = Rect::from_xywh(x as f32, *y as f32, w as f32, *depth as f32);
                     fill(pixmap, r, &brush, mask);
                 }

@@ -111,6 +111,24 @@ pub(crate) enum Item {
     },
 }
 
+/// A strip's columns at one opacity, run by run: each run's first column, the column past its
+/// last, and its opacity out of 255; runs at none left out.
+pub(crate) fn strip_runs(alpha: &[u8]) -> impl Iterator<Item = (usize, usize, u8)> + '_ {
+    let mut c = 0;
+    std::iter::from_fn(move || {
+        while c < alpha.len() {
+            let (a, start) = (alpha[c], c);
+            while c < alpha.len() && alpha[c] == a {
+                c += 1;
+            }
+            if a > 0 {
+                return Some((start, c, a));
+            }
+        }
+        None
+    })
+}
+
 /// The trace's colour as a render knows it: the series the ask names, and the stored view's
 /// colour, day and night.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

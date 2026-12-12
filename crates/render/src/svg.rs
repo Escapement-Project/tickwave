@@ -12,7 +12,7 @@ use escapement_tickwave_view::overlay::{self, TraceColour};
 use escapement_tickwave_view::roles::{self, Host, LookColour};
 
 use crate::Error;
-use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace};
+use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace, strip_runs};
 use crate::text::font_face;
 use crate::tokens;
 
@@ -24,6 +24,21 @@ fn num(v: f64) -> String {
         "-0" | "" => "0".to_owned(),
         s => s.to_owned(),
     }
+}
+
+/// Each run of at least `least` points a move then lines, closed where `close` says: a path's `d`.
+fn path_d(runs: &[Vec<(f64, f64)>], least: usize, close: bool) -> String {
+    let mut d = String::new();
+    for run in runs.iter().filter(|r| r.len() >= least) {
+        for (k, (x, y)) in run.iter().enumerate() {
+            let op = if k == 0 { 'M' } else { 'L' };
+            let _ = write!(d, "{op}{} {}", num(*x), num(*y));
+        }
+        if close {
+            d.push('Z');
+        }
+    }
+    d
 }
 
 fn escape(text: &str) -> String {
@@ -260,24 +275,17 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                 // A path an opacity, each run of columns at it a rect: an opacity's runs share
                 // a path, so the file follows the shades drawn, not the columns.
                 let mut by: std::collections::BTreeMap<u8, String> = Default::default();
-                let mut c = 0;
-                while c < alpha.len() {
-                    let (a, start) = (alpha[c], c);
-                    while c < alpha.len() && alpha[c] == a {
-                        c += 1;
-                    }
-                    if a > 0 {
-                        let w = (c - start) as f64;
-                        let _ = write!(
-                            by.entry(a).or_default(),
-                            "M{} {}h{}v{}h-{}z",
-                            num(left + start as f64),
-                            num(*y),
-                            num(w),
-                            num(*depth),
-                            num(w)
-                        );
-                    }
+                for (start, end, a) in strip_runs(alpha) {
+                    let w = (end - start) as f64;
+                    let _ = write!(
+                        by.entry(a).or_default(),
+                        "M{} {}h{}v{}h-{}z",
+                        num(left + start as f64),
+                        num(*y),
+                        num(w),
+                        num(*depth),
+                        num(w)
+                    );
                 }
                 for (a, d) in by {
                     let _ = write!(
@@ -297,13 +305,7 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                 paint,
                 dash,
             } => {
-                let mut d = String::new();
-                for run in runs.iter().filter(|r| r.len() > 1) {
-                    for (k, (x, y)) in run.iter().enumerate() {
-                        let op = if k == 0 { 'M' } else { 'L' };
-                        let _ = write!(d, "{op}{} {}", num(*x), num(*y));
-                    }
-                }
+                let d = path_d(runs, 2, false);
                 if d.is_empty() {
                     continue;
                 }
@@ -323,14 +325,7 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                 out.push_str("/>\n");
             }
             Item::Area { runs, paint, alpha } => {
-                let mut d = String::new();
-                for run in runs.iter().filter(|r| r.len() > 2) {
-                    for (k, (x, y)) in run.iter().enumerate() {
-                        let op = if k == 0 { 'M' } else { 'L' };
-                        let _ = write!(d, "{op}{} {}", num(*x), num(*y));
-                    }
-                    d.push('Z');
-                }
+                let d = path_d(runs, 3, true);
                 if d.is_empty() {
                     continue;
                 }
@@ -452,14 +447,10 @@ impl Scene {
             num(self.width * s),
             num(self.height * s)
         );
-        let _ = writeln!(out, "<style>\n{}\n</style>", self.style()?);
+        let _ = writeln!(out, "<style>\n{}\n</style>", style(self)?);
         items(&mut out, &self.items, &mut 0);
         out.push_str("</svg>\n");
         Ok(out)
-    }
-
-    fn style(&self) -> Result<String, Error> {
-        style(self)
     }
 }
 
