@@ -45,9 +45,6 @@ const BRACKET: f64 = 4.0;
 const NAME_LEFT: f64 = 6.0;
 /// The opacity of a part's fill in its driver's colour.
 const PART: f64 = 0.18;
-/// The hatch's spacing, and its wash's opacity, where the input isn't decoded yet.
-const HATCH: f64 = 6.0;
-const HATCH_WASH: f64 = 0.35 * 0.25;
 /// The parts row's name.
 const PARTS_ROW: &str = "bits";
 
@@ -209,8 +206,6 @@ struct Part {
 pub(crate) struct Answer {
     /// Where its input was lost, in axis ticks.
     lost: Vec<(i64, i64)>,
-    /// Where decoding has reached, in axis ticks; None where it has decoded everything.
-    settled: Option<i64>,
     /// Crowded: its rows' counts in `columns`.
     counted: Option<(Columns, Vec<Counted>)>,
     items: Vec<Boxed>,
@@ -259,7 +254,6 @@ impl Decode {
         let lost = (src.lost.iter())
             .map(|s| (axis(s.start), axis(s.end)))
             .collect();
-        let settled = (src.settled != Tick::MAX).then(|| axis(src.settled));
         let (n_lanes, rows) = lane.schema.layout();
         let mut laid = Lanes::new(n_lanes, &rows);
         let mut kept = Kept::default();
@@ -323,7 +317,6 @@ impl Decode {
             };
             return Answer {
                 lost,
-                settled,
                 counted: Some((columns, counted)),
                 items,
             };
@@ -337,7 +330,6 @@ impl Decode {
             .collect();
         Answer {
             lost,
-            settled,
             counted: None,
             items,
         }
@@ -444,9 +436,8 @@ pub(crate) fn roles(declared: Vec<Role>, specs: &[Spec]) -> Vec<Role> {
 }
 
 /// Track `spec` at `(top, height)`, drawing `answer`: its names in the names column, and over the
-/// plot, where the input isn't decoded yet hatched, its counts or its items, and its lost input
-/// washed across every row. `driver` gives a decoder role's paint, by its place among the spec's
-/// roles.
+/// plot its counts or its items, and its lost input washed across every row. `driver` gives a
+/// decoder role's paint, by its place among the spec's roles.
 #[expect(
     clippy::too_many_arguments,
     reason = "a track's place, its spec and answer, and the list it adds to"
@@ -465,12 +456,6 @@ pub(crate) fn draw(
     let l = v.layout;
     names(text, l, top, spec, s, out);
     let mut drawn = Vec::new();
-    if let Some(at) = answer.settled {
-        let x0 = v.x(at as f64).max(l.left);
-        if x0 < l.right {
-            hatch(l, (top, height), x0, s, &mut drawn);
-        }
-    }
     if let Some((columns, rows)) = &answer.counted {
         density(v, top, spec, *columns, rows, timebase, s, &mut drawn);
     }
@@ -563,33 +548,6 @@ fn names(text: &Text, l: &Layout, top: f64, spec: &Spec, s: f64, out: &mut Vec<D
             });
         }
     }
-}
-
-/// Not decoded yet, from `x0`: a pale wash with hairlines across it.
-fn hatch(l: &Layout, (top, height): (f64, f64), x0: f64, s: f64, out: &mut Vec<Drawn>) {
-    out.push(Drawn::Rect {
-        x: x0 * s,
-        y: top * s,
-        w: (l.right - x0) * s,
-        h: height * s,
-        paint: Paint::Role("ink-2"),
-        alpha: HATCH_WASH,
-    });
-    let mut runs = vec![];
-    let mut x = x0 - height;
-    while x < l.right {
-        runs.push(vec![
-            (x * s, (top + height) * s),
-            ((x + height) * s, top * s),
-        ]);
-        x += HATCH;
-    }
-    out.push(Drawn::Path {
-        runs,
-        width: s,
-        paint: Paint::Role("hair"),
-        dash: None,
-    });
 }
 
 /// Where each counted row's items start, in its lanes: each column where any does filled to the
@@ -818,4 +776,74 @@ fn items(
     out.extend(fills);
     out.extend(outlines);
     out.extend(texts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plot::layout;
+
+    /// An item every lane of its row is taken from (`present::Lanes::place` gives it none): a mark
+    /// a px wide and `PAD` deep over its row's first lane, in the attention ink, and no box. No
+    /// fixture here crowds a row so, so the item is given.
+    #[test]
+    fn an_item_no_lane_holds_is_marked_over_its_rows_first_lane() {
+        let text = Text::default();
+        let l = layout(400.0, 40.0, 0.0, &[], &[3.0 * LANE]);
+        let window = 0..1000;
+        let v = View {
+            layout: &l,
+            window: &window,
+        };
+        let spec = Spec {
+            name: "T".into(),
+            lanes: 2,
+            parts: false,
+            rows: vec![(0, "r".into())],
+            spans: vec![],
+            roles: vec![],
+        };
+        let boxed = |lane| Boxed {
+            x0: 100.4,
+            x1: 150.0,
+            row: 0,
+            lane,
+            condition: false,
+            label: None,
+            parts: vec![],
+        };
+        let (top, s) = (l.tracks[0].0, 2.0);
+        let mut out = vec![];
+        items(
+            &text,
+            &v,
+            top,
+            &spec,
+            &[boxed(Some(1)), boxed(None)],
+            &|_| None,
+            s,
+            &mut out,
+        );
+        // The mark first, as fills come before outlines: at x 100 px, the row's top, 1 px by 3.
+        assert_eq!(
+            out[0],
+            Drawn::Rect {
+                x: 200.0,
+                y: top * s,
+                w: 2.0,
+                h: 6.0,
+                paint: Paint::Role("attention-ink"),
+                alpha: 1.0,
+            }
+        );
+        // Then the laid item's box, on its lane, the second; nothing more for the other.
+        assert_eq!(out.len(), 2, "{out:?}");
+        let Drawn::Outline { y, paint, .. } = &out[1] else {
+            panic!("{out:?}");
+        };
+        assert_eq!(
+            (*y, *paint),
+            ((top + LANE + PAD + 0.5) * s, Paint::Role("ink-2"))
+        );
+    }
 }

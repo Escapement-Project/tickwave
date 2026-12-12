@@ -26,7 +26,8 @@ const SUB_LANES: usize = 3;
 const INSET_LANES: usize = 1;
 /// Room kept between two labels in a sub-lane.
 const GAP: f64 = 8.0;
-/// A missing or pending alias's dash and gap, in CSS px, as a provisional window's items have it.
+/// A missing alias's dash and gap, in CSS px. A pending alias draws as a current one: none is left
+/// pending once the decode has run to the recording's end.
 const DASH: [f64; 2] = [3.0, 2.0];
 /// What an empty lane says.
 const EMPTY: &str = "No annotations on the channels shown";
@@ -253,7 +254,7 @@ pub(crate) fn draw(text: &Text, l: &Layout, top: f64, lane: &Lane, s: f64, out: 
                 vec![(a, by + 3.0), (a, by), (b, by), (b, by + 3.0)]
             }
         };
-        let dash = (n.look != Look::Current).then(|| Dash {
+        let dash = (n.look == Look::Missing).then(|| Dash {
             pattern: DASH.iter().map(|d| d * s).collect(),
             offset: 0.0,
         });

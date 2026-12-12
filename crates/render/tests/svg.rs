@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_render::{Ask, Values, render};
+use escapement_tickwave_render::{Ask, Error, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -1815,4 +1815,93 @@ fn a_sidecar_whose_only_annotations_alias_decoded_items_takes_the_lane() {
     let at = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, y)| *y);
     assert_eq!(at("The read: Read DP 0x00: OK, 0x6BA02477"), Some(30.0));
     assert_eq!(at("SWCLK"), Some((62.0 + 14.0 + 4.0) * 2.0));
+}
+
+/// middle-gap decoded as a clock on A, and `more` after its `[[decode]]` table.
+fn clock_over_the_gap(more: &str) -> Arc<Recording> {
+    let path = "web/fixtures/middle-gap.tickwave";
+    let id = open(path).content_id().unwrap();
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n\n[[decode]]\nid = \
+         \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"A\" }}\n{more}"
+    );
+    open_with(path, &sidecar)
+}
+
+/// Each wash of lost input: its x, y, width and height, in device px.
+fn washes(out: &str) -> Vec<(f64, f64, f64, f64)> {
+    let doc = roxmltree::Document::parse(out).unwrap();
+    (doc.descendants())
+        .filter(|n| {
+            n.attribute("class") == Some("f-ink") && n.attribute("fill-opacity") == Some("0.12")
+        })
+        .map(|n| {
+            (
+                attr(n, "x"),
+                attr(n, "y"),
+                attr(n, "width"),
+                attr(n, "height"),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn lost_input_a_citation_keeps_is_washed_across_its_decodes_track() {
+    // middle-gap's A, a 10 µs clock from 400 µs, isn't known from 600 to 700 µs, and the clock
+    // decoder declares that stretch lost. Decoded to the end, the decode keeps a stretch only
+    // where it keeps items: alone, its track draws no wash, only A's row does.
+    let draw = |rec: &Arc<Recording>| {
+        let ask = Ask::new(0..rec.length(), channels(rec, &["A", "B"]))
+            .width(640.0)
+            .decoders(registry());
+        svg(rec, &ask)
+    };
+    let alone = draw(&clock_over_the_gap(""));
+    assert_eq!(washes(&alone).len(), 1, "{:?}", washes(&alone));
+    // An alias anchored in the gap keeps it, as a citation keeps its anchor's items.
+    let cited = clock_over_the_gap(
+        "\n[[annotation]]\nid = \"gap\"\nref = \"clock/session/650000\"\nlabel = \"In the gap\"\n",
+    );
+    let out = draw(&cited);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let (left, right) = plot_edges(&doc);
+    let w = right - left;
+    // A's row's wash and the track's, each from 0.6 to 0.7 of the plot. The track: under the lane
+    // of notes (to 60 px), A's and B's rows (62 to 118) and 4 px, from 122 px, its sessions'
+    // and examples' lanes and the parts row 24 px each; at 2 device px a px.
+    // Written to a thousandth of a device px.
+    let near = |(a, b, c, d): (f64, f64, f64, f64), (e, f, g, h): (f64, f64, f64, f64)| {
+        [a - e, b - f, c - g, d - h].iter().all(|x| x.abs() < 1e-3)
+    };
+    let want = (left + 0.6 * w, 244.0, 0.1 * w, 144.0);
+    let all = washes(&out);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all.iter().any(|&t| near(t, want)), "{all:?}, want {want:?}");
+}
+
+#[test]
+fn a_decode_its_registry_cant_bind_fails_the_render() {
+    let rec = clock_over_the_gap("");
+    let none = escapement_tickwave_decode::recipe::Registry {
+        decoders: vec![],
+        presets: vec![],
+    };
+    let ask = Ask::new(0..rec.length(), channels(&rec, &["A"])).decoders(none);
+    match render(&rec, &ask, &NEVER, &|_, _, _| {}) {
+        Err(Error::Decode(why)) => assert!(why.contains("clock"), "{why}"),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+#[test]
+fn a_cancel_stops_the_decode() {
+    // No channel drawn, so nothing but the decode reads the recording.
+    let rec = clock_over_the_gap("");
+    let ask = Ask::new(0..rec.length(), vec![]).decoders(registry());
+    assert!(render(&rec, &ask, &NEVER, &|_, _, _| {}).is_ok());
+    match render(&rec, &ask, &AtomicBool::new(true), &|_, _, _| {}) {
+        Err(Error::View(escapement_tickwave_view::Error::Cancelled)) => {}
+        other => panic!("{:?}", other.map(|_| ())),
+    }
 }
