@@ -6,7 +6,7 @@
 import type { DeclaredOverlay } from "../annotations.ts";
 import type { Palette } from "../palette.ts";
 import { dashFits, type Colour } from "../roles.ts";
-import { moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "./scale.ts";
+import { moveRange, rounded, scaleLimits, zoomRange, type Rounded, type ScaleLimits, type ValueRange } from "./scale.ts";
 
 export type Scale = "shared" | "own";
 
@@ -79,6 +79,23 @@ export function ranges(scale: Scale, fits: readonly (ValueRange | null)[]): (Val
   if (scale !== "shared") return [...fits];
   const all = union(fits);
   return fits.map(() => all);
+}
+
+/** The resolution each trace's range is rounded and marked by, from each one's channel's, `own`:
+ * under a shared scale the finest among them all, for every trace; each its own otherwise. */
+export function resolutions(scale: Scale, own: readonly (number | null)[]): (number | null)[] {
+  if (scale !== "shared") return [...own];
+  let finest: number | null = null;
+  for (const r of own) if (r !== null && (finest === null || r < finest)) finest = r;
+  return own.map(() => finest);
+}
+
+/** Each trace's whole range from the least and greatest values each holds, `raws`: their `ranges`,
+ * out to round steps (`rounded`) by their `resolutions`. Under a shared scale every trace takes the
+ * range over all of them, rounded once by the finest resolution among them. */
+export function wholes(scale: Scale, raws: readonly (ValueRange | null)[], own: readonly (number | null)[]): (Rounded | null)[] {
+  const by = resolutions(scale, own);
+  return ranges(scale, raws).map((r, i) => (r === null ? null : rounded(r, by[i])));
 }
 
 /** Each trace's scale limits, from its whole range and its channel's resolution, as `scaleLimits`

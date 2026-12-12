@@ -282,12 +282,10 @@ fn fitted(
     };
     let limits = overlay::limits(scale, &wholes, &resolutions);
     let shown = overlay::ranges(scale, &shown);
-    // A shared row marks by its finest resolution, each own scale by its channel's.
-    let finest = resolutions.iter().flatten().copied().reduce(f64::min);
-    (o.traces.iter().zip(shown).zip(limits).zip(&resolutions))
-        .map(|(((t, shown), limits), &own)| {
+    let marked = overlay::resolutions(scale, &resolutions);
+    (o.traces.iter().zip(shown).zip(limits).zip(marked))
+        .map(|(((t, shown), limits), by)| {
             let whole = t.range?;
-            let by = if o.shared { finest } else { own };
             Some(match limits {
                 Some(l) => analog::fitted(&whole, shown, &l, by, !o.shared),
                 None => whole,
@@ -389,28 +387,15 @@ pub fn render(
         };
         let shared = overlay.scale() == OverlayScale::Shared;
         let channel = |p: usize| overlay.traces()[p].channel();
-        // Under a shared scale, one range over every trace that holds a value, out to round steps
-        // by the finest resolution among them; else each its own, as a channel's row has it.
         let fits: Vec<Option<ValueRange>> = (places.iter())
             .map(|&p| {
                 let (lo, hi) = held(channel(p));
                 Some(ValueRange { lo, hi })
             })
             .collect();
-        let finest = (places.iter())
-            .filter_map(|&p| resolution(channel(p)))
-            .reduce(f64::min);
-        let ranges = (overlay::ranges(overlay.scale(), &fits)
-            .into_iter()
-            .zip(places))
-        .map(|(r, &p)| {
-            let by = if shared {
-                finest
-            } else {
-                resolution(channel(p))
-            };
-            r.and_then(|r| analog::whole(r.lo, r.hi, by))
-        });
+        let own: Vec<Option<f64>> = places.iter().map(|&p| resolution(channel(p))).collect();
+        let ranges = (overlay::wholes(overlay.scale(), &fits, &own).into_iter())
+            .map(|w| w.map(analog::Values::of));
         let mut traces = Vec::with_capacity(places.len());
         for (&p, range) in places.iter().zip(ranges) {
             let t = &overlay.traces()[p];

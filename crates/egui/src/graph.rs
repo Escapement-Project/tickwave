@@ -1092,10 +1092,13 @@ fn marks_of(
             place,
         }),
         Some(o) => {
-            let finest = (o.traces.iter())
-                .filter_map(|&(k, _)| resolution(facts, traces[k].channel))
-                .reduce(f64::min);
-            range_marks(r, finest)
+            let own: Vec<Option<f64>> = (o.traces.iter())
+                .map(|&(k, _)| resolution(facts, traces[k].channel))
+                .collect();
+            let finest = overlay::resolutions(OverlayScale::Shared, &own)
+                .first()
+                .copied();
+            range_marks(r, finest.flatten())
         }
         None => range_marks(r, resolution(facts, t.channel)),
     }
@@ -2284,14 +2287,11 @@ impl<'a> Graph<'a> {
         let raws: Vec<Option<ValueRange>> = (channels.clone())
             .map(|c| raw_whole(held, c, self.include_zero))
             .collect();
-        let finest = channels
-            .filter_map(|c| resolution(facts, c))
-            .reduce(f64::min);
-        let union = overlay::ranges(OverlayScale::Shared, &raws)
+        let own: Vec<Option<f64>> = channels.map(|c| resolution(facts, c)).collect();
+        overlay::wholes(OverlayScale::Shared, &raws, &own)
             .first()
             .copied()
-            .flatten()?;
-        rounded(union, finest)
+            .flatten()
     }
 
     fn set_scale(&mut self, row: usize, r: ValueRange) {

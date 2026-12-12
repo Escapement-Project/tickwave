@@ -11,7 +11,8 @@ use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::scale::{
-    Marks, ScaleLimits, ValueRange, edge_place, fit_range, mark_places, range_marks, rounded,
+    Marks, Rounded, ScaleLimits, ValueRange, edge_place, fit_range, mark_places, range_marks,
+    rounded,
 };
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{AnalogColumns, Drawn, Oversample, Point, Recording};
@@ -62,18 +63,24 @@ pub(crate) fn extremes(
     Ok((lo, hi))
 }
 
+impl Values {
+    /// A whole range out to round steps, its marks at its edges.
+    pub(crate) fn of(r: Rounded) -> Self {
+        Values {
+            lo: r.lo,
+            hi: r.hi,
+            marks: Some(Marks {
+                top: r.hi,
+                bottom: r.lo,
+                place: r.place,
+            }),
+        }
+    }
+}
+
 /// A whole range, `lo` to `hi`, out to round steps (`scale::rounded`), its marks at its edges.
 pub(crate) fn whole(lo: f64, hi: f64, resolution: Option<f64>) -> Option<Values> {
-    let r = rounded(ValueRange { lo, hi }, resolution)?;
-    Some(Values {
-        lo: r.lo,
-        hi: r.hi,
-        marks: Some(Marks {
-            top: r.hi,
-            bottom: r.lo,
-            place: r.place,
-        }),
-    })
+    rounded(ValueRange { lo, hi }, resolution).map(Values::of)
 }
 
 /// `whole` fitted to the values `shown`, within `limits`, its marks a set range's (`range_marks`)

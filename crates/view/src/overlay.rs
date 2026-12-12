@@ -11,7 +11,9 @@
 use escapement_tickwave_format::annotations::{self, Colour, OverlayScale, roles::dash_fits};
 
 use crate::roles::{Dash, rgb};
-use crate::scale::{ScaleLimits, ValueRange, move_range, scale_limits, zoom_range};
+use crate::scale::{
+    Rounded, ScaleLimits, ValueRange, move_range, rounded, scale_limits, zoom_range,
+};
 
 /// One channel of an overlay and how it looks.
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +178,28 @@ pub fn ranges(scale: OverlayScale, fits: &[Option<ValueRange>]) -> Vec<Option<Va
         OverlayScale::Shared => vec![union(fits.iter().flatten().copied()); fits.len()],
         _ => fits.to_vec(),
     }
+}
+
+/// The resolution each trace's range is rounded and marked by, from each one's channel's, `own`:
+/// under a shared scale the finest among them all, for every trace; each its own otherwise.
+pub fn resolutions(scale: OverlayScale, own: &[Option<f64>]) -> Vec<Option<f64>> {
+    match scale {
+        OverlayScale::Shared => vec![own.iter().flatten().copied().reduce(f64::min); own.len()],
+        _ => own.to_vec(),
+    }
+}
+
+/// Each trace's whole range from the least and greatest values each holds, `raws`: their `ranges`,
+/// out to round steps (`scale::rounded`) by their `resolutions`. Under a shared scale every trace
+/// takes the range over all of them, rounded once by the finest resolution among them.
+pub fn wholes(
+    scale: OverlayScale,
+    raws: &[Option<ValueRange>],
+    own: &[Option<f64>],
+) -> Vec<Option<Rounded>> {
+    (ranges(scale, raws).into_iter().zip(resolutions(scale, own)))
+        .map(|(r, by)| r.and_then(|r| rounded(r, by)))
+        .collect()
 }
 
 /// Each trace's scale limits, from its whole range and its channel's resolution, as

@@ -52,6 +52,24 @@
       ]
     },
     {
+      "name": "resolutions: under a shared scale every trace rounds and marks by the finest resolution among them; each its own by its own",
+      "rows": [
+        {"fn":"resolutions","args":{"scale":"shared","own":[1,10]},"expect":[1,1]},
+        {"fn":"resolutions","args":{"scale":"shared","own":[null,10,2]},"expect":[2,2,2],"note":"A channel with no resolution leaves the finest to the others."},
+        {"fn":"resolutions","args":{"scale":"shared","own":[null,null]},"expect":[null,null]},
+        {"fn":"resolutions","args":{"scale":"own","own":[1,10,null]},"expect":[1,10,null]}
+      ]
+    },
+    {
+      "name": "wholes: each trace's whole range out to round steps, a shared scale's over all of them by the finest resolution",
+      "rows": [
+        {"fn":"wholes","args":{"scale":"shared","raws":[{"lo":100,"hi":100},{"lo":100,"hi":100}],"own":[1,10]},"expect":[{"lo":100,"hi":101,"place":0},{"lo":100,"hi":101,"place":0}],"note":"No spread: one step of the finer resolution, 1, not 100 to 110 by the 10."},
+        {"fn":"wholes","args":{"scale":"own","raws":[{"lo":100,"hi":100},{"lo":100,"hi":100}],"own":[1,10]},"expect":[{"lo":100,"hi":101,"place":0},{"lo":100,"hi":110,"place":1}]},
+        {"fn":"wholes","args":{"scale":"shared","raws":[{"lo":100,"hi":300},null],"own":[null,1]},"expect":[{"lo":100,"hi":300,"place":1},{"lo":100,"hi":300,"place":1}],"note":"The trace with no values shares the row's range, in steps of 50: a quarter of its spread."},
+        {"fn":"wholes","args":{"scale":"shared","raws":[null,null],"own":[1,1]},"expect":[null,null]}
+      ]
+    },
+    {
       "name": "zoom_each zooms every trace by one factor about one place in its own range, within its own limits",
       "rows": [
         {"fn":"zoom_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"place":0.5,"factor":0.5},"expect":[{"lo":2.5,"hi":7.5},{"lo":-0.5,"hi":0.5}],"close":1e-12,"note":"About 5 in the first and 0 in the second, each the middle of its range."},

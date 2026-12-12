@@ -1136,6 +1136,29 @@ fn overlay() {
             };
             Value::Array(got.into_iter().map(range_out).collect())
         }
+        "resolutions" | "wholes" => {
+            let own: Vec<Option<f64>> = (a["own"].as_array().unwrap().iter())
+                .map(|r| opt(r, f))
+                .collect();
+            let scale = overlay_scale(&a["scale"]);
+            match name {
+                "resolutions" => Value::Array(
+                    (overlay::resolutions(scale, &own).into_iter())
+                        .map(|r| r.map_or(Value::Null, num))
+                        .collect(),
+                ),
+                _ => Value::Array(
+                    (overlay::wholes(scale, &ranges_in(&a["raws"]), &own).into_iter())
+                        .map(|w| {
+                            w.map_or(
+                                Value::Null,
+                                |w| json!({"lo": num(w.lo), "hi": num(w.hi), "place": w.place}),
+                            )
+                        })
+                        .collect(),
+                ),
+            }
+        }
         "dash_runs" => {
             let steep = (a["steep"].as_array().unwrap().iter()).map(|r| (f(&r[0]), f(&r[1])));
             let got = overlay::dash_runs(f(&a["a"]), f(&a["b"]), &floats(&a["pattern"]), steep);

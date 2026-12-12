@@ -7,7 +7,7 @@ import { rgba, type Palette } from "../palette.ts";
 import { formatMarks, MINUS, NBSP } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { clampRange, edgePlace, fitRange, markPlaces, rangeMarks, rounded, scaleLimits, type Marks, type ScaleLimits, type ValueRange } from "./scale.ts";
-import { dashRuns, limits as overlayLimits, ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
+import { dashRuns, limits as overlayLimits, ranges as overlayRanges, resolutions as overlayResolutions, rows as overlayRows, swatchLength, traceColour, traceDash, wholes as overlayWholes, type Overlay } from "./overlay.ts";
 import {
   axisPeriod,
   channelExtent,
@@ -676,7 +676,7 @@ export class Plot {
     const traces = o.traces.map((t) => t.track);
     if (shared) {
       const set = this.ranges.get(traces[0].index);
-      if (set) return traces.map(() => ({ lo: set.lo, hi: set.hi, marks: rangeMarks(set, this.#finest(traces)) }));
+      if (set) return traces.map(() => ({ lo: set.lo, hi: set.hi, marks: rangeMarks(set, overlayResolutions("shared", this.#resolutions(traces))[0] ?? null) }));
       const whole = this.#sharedWhole(traces);
       return traces.map(() => (whole ? { lo: whole.lo, hi: whole.hi, marks: { top: whole.hi, bottom: whole.lo, place: whole.place } } : undefined));
     }
@@ -694,14 +694,13 @@ export class Plot {
   /** A shared scale's whole range over `traces`: their least and greatest values, out to round
    * steps by the finest resolution among them, as `wholeRange` gives a channel's. */
   #sharedWhole(traces: readonly Track[]): { lo: number; hi: number; place: number } | null {
-    const raw = overlayRanges("shared", traces.map((t) => (t.channel.kind === "analog" ? t.wholeRange() : null)))[0];
-    return raw && rounded(raw, this.#finest(traces));
+    const raws = traces.map((t) => (t.channel.kind === "analog" ? t.wholeRange() : null));
+    return overlayWholes("shared", raws, this.#resolutions(traces))[0] ?? null;
   }
 
-  /** The finest resolution among `traces`' channels; null where none has one. */
-  #finest(traces: readonly Track[]): number | null {
-    const resolutions = traces.flatMap((t) => (t.channel.kind === "analog" && t.channel.resolution ? [t.channel.resolution] : []));
-    return resolutions.length > 0 ? Math.min(...resolutions) : null;
+  /** Each of `traces`' channel's resolution; null where it has none. */
+  #resolutions(traces: readonly Track[]): (number | null)[] {
+    return traces.map((t) => (t.channel.kind === "analog" && t.channel.resolution ? t.channel.resolution : null));
   }
 
   /**
