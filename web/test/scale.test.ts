@@ -1,9 +1,10 @@
-// An analog row's value range as the reader zooms and moves it, from testdata/view/scale.json,
-// which the Rust view core's tests read too. Expected values are worked by hand.
+// An analog row's whole range, and its value range as the reader zooms and moves it, from
+// testdata/view/scale.json, which the Rust view core's tests read too. Expected values are
+// worked by hand.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampRange, fitRange, moveRange, rangeMarks, scaleLimits, zoomRange, type ValueRange } from "../src/render/scale.ts";
+import { clampRange, fitRange, moveRange, rangeMarks, rounded, scaleLimits, zoomRange, type ValueRange } from "../src/render/scale.ts";
 import { runTable } from "./tables.ts";
 
 /** The limits a row's `limits` names: what scaleLimits gives for its `whole` and `resolution`. */
@@ -18,6 +19,7 @@ runTable("scale", {
   move_range: (a) => moveRange(a.range, a.by, limits(a.limits)),
   clamp_range: (a) => clampRange(a.range, limits(a.limits)),
   fit_range: (a) => fitRange(a.min, a.max, limits(a.limits)),
+  rounded: (a) => rounded(a.range, a.resolution),
   range_marks: (a) => rangeMarks(a.range),
 });
 

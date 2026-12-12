@@ -11,8 +11,10 @@ use egui::{
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::{Annotation, OverlayScale, Role};
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
-use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks, nice_step};
-use escapement_tickwave_view::scale::{ScaleLimits, ValueRange, range_marks, scale_limits};
+use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
+use escapement_tickwave_view::scale::{
+    ScaleLimits, ValueRange, range_marks, rounded, scale_limits,
+};
 use escapement_tickwave_view::{
     ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution,
 };
@@ -1097,14 +1099,8 @@ fn whole_range(
         true => (lo.min(0.0), hi.max(0.0)),
         false => (lo, hi),
     };
-    let spread = if hi > lo {
-        hi - lo
-    } else {
-        resolution.unwrap_or(0.0).max(hi.abs() * 1e-3).max(1e-12)
-    };
-    let step = nice_step(spread / 4.0)?.step;
-    let low = (lo / step).floor() * step;
-    Some((low, ((hi / step).ceil() * step).max(low + step)))
+    let r = rounded(ValueRange { lo, hi }, resolution)?;
+    Some((r.lo, r.hi))
 }
 
 /// The keys a focused scale takes.

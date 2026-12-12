@@ -7,9 +7,9 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_view::readouts::{format_marks, nice_step};
+use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::length_at;
-use escapement_tickwave_view::scale::Marks;
+use escapement_tickwave_view::scale::{Marks, ValueRange, rounded};
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{AnalogColumns, Drawn, Oversample, Point, Recording};
 
@@ -59,26 +59,16 @@ pub(crate) fn extremes(
     Ok((lo, hi))
 }
 
-/// A whole range, `lo` to `hi`, out to round steps of a quarter of its spread, its marks at its
-/// edges: plot.ts's `rounded`. A range with no spread takes the channel's `resolution`, a
-/// thousandth of its value or 1e-12, whichever is largest.
-pub(crate) fn rounded(lo: f64, hi: f64, resolution: Option<f64>) -> Option<Values> {
-    let lo0 = if lo.is_finite() { lo } else { 0.0 };
-    let hi0 = if hi.is_finite() { hi.max(lo0) } else { lo0 };
-    let spread = match hi0 > lo0 {
-        true => hi0 - lo0,
-        false => resolution.unwrap_or(0.0).max(hi0.abs() * 1e-3).max(1e-12),
-    };
-    let step = nice_step(spread / 4.0)?;
-    let low = (lo0 / step.step).floor() * step.step;
-    let high = ((hi0 / step.step).ceil() * step.step).max(low + step.step);
+/// A whole range, `lo` to `hi`, out to round steps (`scale::rounded`), its marks at its edges.
+pub(crate) fn whole(lo: f64, hi: f64, resolution: Option<f64>) -> Option<Values> {
+    let r = rounded(ValueRange { lo, hi }, resolution)?;
     Some(Values {
-        lo: low,
-        hi: high,
+        lo: r.lo,
+        hi: r.hi,
         marks: Marks {
-            top: high,
-            bottom: low,
-            place: step.place,
+            top: r.hi,
+            bottom: r.lo,
+            place: r.place,
         },
     })
 }
@@ -486,28 +476,6 @@ pub(crate) fn washes(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_whole_range_is_out_to_round_steps_of_a_quarter_of_its_spread() {
-        // 3.285 V to 3.302 V: a step of 5 mV, the third decimal place.
-        let r = rounded(3.285, 3.302, Some(0.001)).unwrap();
-        assert!(
-            (r.lo - 3.285).abs() < 1e-12 && (r.hi - 3.305).abs() < 1e-12,
-            "{r:?}"
-        );
-        assert_eq!(r.marks.place, -3);
-        assert_eq!((r.marks.top, r.marks.bottom), (r.hi, r.lo));
-        // No spread: the resolution's, a step of 0.5 mV about 1 V.
-        let flat = rounded(1.0, 1.0, Some(0.002)).unwrap();
-        assert!(
-            (flat.lo - 1.0).abs() < 1e-12 && (flat.hi - 1.0005).abs() < 1e-12,
-            "{flat:?}"
-        );
-        // None held: from 0.
-        let none = rounded(f64::INFINITY, f64::NEG_INFINITY, None).unwrap();
-        assert_eq!(none.lo, 0.0);
-        assert!(none.hi > 0.0);
-    }
 
     #[test]
     fn a_dashed_band_draws_each_dash_from_its_start_and_each_steep_column_whole() {

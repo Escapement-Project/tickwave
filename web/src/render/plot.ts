@@ -4,9 +4,9 @@
 
 import { covers, laneAnnotations, noteText, type Annotation, type Resolved } from "../annotations.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { formatMarks, MINUS, NBSP, niceStep } from "../readouts.ts";
+import { formatMarks, MINUS, NBSP } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
-import { clampRange, fitRange, rangeMarks, scaleLimits, type ScaleLimits, type ValueRange } from "./scale.ts";
+import { clampRange, fitRange, rangeMarks, rounded, scaleLimits, type ScaleLimits, type ValueRange } from "./scale.ts";
 import { limits as overlayLimits, ranges as overlayRanges, rows as overlayRows, swatchLength, traceColour, traceDash, type Overlay } from "./overlay.ts";
 import {
   axisPeriod,
@@ -298,16 +298,6 @@ function notLoaded(e: unknown): Error {
   const out = named(e instanceof Error ? e.name : "Error", `Data did not load: ${e instanceof Error ? e.message : String(e)}`);
   out.cause = e;
   return out;
-}
-
-/** Values `r`, from its least to its greatest, out to round steps: an analog row's whole range.
- * A range holding no value reads as 0, and one of no width takes a step by `resolution`. */
-function rounded(r: ValueRange, resolution: number | null): { lo: number; hi: number; place: number } {
-  const lo0 = Number.isFinite(r.lo) ? r.lo : 0;
-  const hi0 = Number.isFinite(r.hi) ? Math.max(r.hi, lo0) : lo0;
-  const spread = hi0 > lo0 ? hi0 - lo0 : Math.max(resolution ?? 0, Math.abs(hi0) * 1e-3, 1e-12);
-  const { step, place } = niceStep(spread / 4);
-  return { lo: Math.floor(lo0 / step) * step, hi: Math.max(Math.ceil(hi0 / step) * step, Math.floor(lo0 / step) * step + step), place };
 }
 
 /** The columns a track counts `window` in across `width` CSS pixels of plot: a pixel's width

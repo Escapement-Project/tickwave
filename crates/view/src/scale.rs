@@ -1,5 +1,5 @@
-//! An analog row's value range, as the reader zooms and moves it: the arithmetic, apart from the
-//! pointer and the canvas. A port of web/src/render/scale.ts.
+//! An analog row's value range, whole and as the reader zooms and moves it: the arithmetic, apart
+//! from the pointer and the canvas. A port of web/src/render/scale.ts.
 
 use crate::js;
 use crate::readouts::nice_step;
@@ -75,6 +75,38 @@ pub fn fit_range(min: f64, max: f64, lim: &ScaleLimits) -> Option<ValueRange> {
         return None;
     }
     Some(clamp_range(ValueRange { lo: min, hi: max }, lim))
+}
+
+/// An analog row's whole range, its marks at its edges, and the decimal place they carry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rounded {
+    pub lo: f64,
+    pub hi: f64,
+    pub place: i32,
+}
+
+/// Values `r`, from its least to its greatest, out to round steps of a quarter of their spread: an
+/// analog row's whole range. A range holding no value reads as 0, and one of no width takes its
+/// spread from `resolution`, a thousandth of its value or 1e-12, whichever is largest. None where
+/// the spread isn't a finite number.
+pub fn rounded(r: ValueRange, resolution: Option<f64>) -> Option<Rounded> {
+    let lo = if r.lo.is_finite() { r.lo } else { 0.0 };
+    let hi = if r.hi.is_finite() {
+        js::max(r.hi, lo)
+    } else {
+        lo
+    };
+    let spread = match hi > lo {
+        true => hi - lo,
+        false => js::max(js::max(resolution.unwrap_or(0.0), hi.abs() * 1e-3), 1e-12),
+    };
+    let step = nice_step(spread / 4.0)?;
+    let low = (lo / step.step).floor() * step.step;
+    Some(Rounded {
+        lo: low,
+        hi: js::max((hi / step.step).ceil() * step.step, low + step.step),
+        place: step.place,
+    })
 }
 
 /// Where an analog row's two scale labels go, and the decimal place they carry.

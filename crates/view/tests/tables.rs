@@ -374,6 +374,10 @@ fn scale() {
         )),
         "fit_range" => scale::fit_range(f(&a["min"]), f(&a["max"]), &limits(&a["limits"]))
             .map_or(Value::Null, range_out),
+        "rounded" => scale::rounded(range_in(&a["range"]), opt(&a["resolution"], f)).map_or(
+            Value::Null,
+            |r| json!({"lo": num(r.lo), "hi": num(r.hi), "place": r.place}),
+        ),
         "range_marks" => scale::range_marks(range_in(&a["range"])).map_or(
             Value::Null,
             |m| json!({"top": num(m.top), "bottom": num(m.bottom), "place": m.place}),

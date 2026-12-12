@@ -243,7 +243,7 @@ pub fn render(
     let held = |c: usize| (extremes.get(&c).copied()).unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
     let whole = |c: usize| {
         let (lo, hi) = held(c);
-        analog::rounded(lo, hi, resolution(c))
+        analog::whole(lo, hi, resolution(c))
     };
     let mut colours = Vec::new();
     let mut planned = Vec::with_capacity(rows.len());
@@ -278,7 +278,7 @@ pub fn render(
             } else {
                 resolution(channel(p))
             };
-            r.and_then(|r| analog::rounded(r.lo, r.hi, by))
+            r.and_then(|r| analog::whole(r.lo, r.hi, by))
         });
         let mut traces = Vec::with_capacity(places.len());
         for (&p, range) in places.iter().zip(ranges) {
