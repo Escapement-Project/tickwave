@@ -568,6 +568,9 @@ pub struct Density {
     /// points wide, the items crowd. A summary kind's items draw at every zoom (`summary_rows`), so
     /// a session's length doesn't keep its transfers from crowding.
     longest: i64,
+    /// All unresolved boxes share the same drawing limit. Their union lets every
+    /// consumer make the same length decision without walking the store per frame.
+    unresolved: Option<(i64, i64)>,
     items: u64,
     /// The items counted that are no part of another.
     top: u64,
@@ -710,6 +713,7 @@ impl Default for Density {
             lo: 0,
             hi: 0,
             longest: 0,
+            unresolved: None,
             items: 0,
             top: 0,
             finest: None,
@@ -991,6 +995,34 @@ impl Density {
         frontier: Tick,
     ) {
         self.take(items, map, &marked, std::ops::Bound::Excluded(frontier));
+    }
+
+    pub(crate) fn note_open(&mut self, items: &BTreeMap<Id, Item>, map: &Mapping, frontier: Tick) {
+        let ordinary = |id: Id| self.summary.get(usize::from(id.kind.0)) != Some(&true);
+        let held = self
+            .held
+            .iter()
+            .filter(|h| h.end.is_none() && ordinary(h.id))
+            .map(|h| h.start);
+        let tail = self
+            .tail(items)
+            .filter(|i| i.end.is_none() && ordinary(i.id))
+            .map(|i| map.axis_saturating(i.start));
+        self.unresolved = held
+            .chain(tail)
+            .min()
+            .map(|start| (start, map.axis_saturating(frontier)));
+    }
+
+    fn tail<'a>(&self, items: &'a BTreeMap<Id, Item>) -> impl Iterator<Item = &'a Item> + use<'a> {
+        match self.counted {
+            Counted::None => Some(items.range(..)),
+            Counted::Before(t) => Some(items.range(Id::new(KindId(0), t)..)),
+            Counted::All => None,
+        }
+        .into_iter()
+        .flatten()
+        .map(|(_, i)| i)
     }
 
     fn take(
@@ -1375,7 +1407,11 @@ impl Density {
     #[inline]
     pub fn crowded(&self, window: &std::ops::Range<i64>, width: f32) -> bool {
         let (count, _) = self.count(window.start, window.end, 0.0);
-        self.coarse(window, width) || count as f32 * CROWDED > width
+        count as f32 * CROWDED > width
+            || (self.coarse(window, width)
+                && !self
+                    .unresolved
+                    .is_some_and(|(start, limit)| start < window.end && limit >= window.start))
     }
 
     /// Whether an overview draws `window` over `width` points as it is: more items than the width
@@ -1437,12 +1473,8 @@ impl Density {
                 short && meets(start, end)
             });
         // Items not yet counted, past where it has grown to: few, so each is tried.
-        let tail = match self.counted {
-            Counted::None => Some(items.range(..)),
-            Counted::Before(t) => Some(items.range(Id::new(KindId(0), t)..)),
-            Counted::All => None,
-        };
-        let tail = (tail.into_iter().flatten().map(|(_, i)| i))
+        let tail = self
+            .tail(items)
             .filter(move |i| meets(axis(i.start), i.end.map(axis)));
         let long = (self.held.iter())
             .filter(move |h| meets(h.start, h.end))
@@ -1476,12 +1508,8 @@ impl Density {
             .take_while(move |d| d.start < window.end.saturating_add(self.reach))
             .filter(move |d| meets(d.start, Some(d.end)))
             .filter_map(|d| items.get(&d.id));
-        let tail = match self.counted {
-            Counted::None => Some(items.range(..)),
-            Counted::Before(t) => Some(items.range(Id::new(KindId(0), t)..)),
-            Counted::All => None,
-        };
-        let tail = (tail.into_iter().flatten().map(|(_, i)| i))
+        let tail = self
+            .tail(items)
             .filter(move |i| meets(axis(i.start), i.end.map(axis)));
         let long = (self.held.iter())
             .filter(move |h| meets(h.start, h.end))
@@ -3069,6 +3097,62 @@ mod tests {
             .collect();
         let kept: Vec<Id> = store.items().keys().copied().collect();
         assert_eq!(found, kept);
+    }
+
+    #[test]
+    fn exact_window_an_open_item_beside_a_short_one_keeps_boxes() {
+        use escapement_tickwave_decode::{Op, Store};
+        let schema = Schema::new(vec![
+            KindDecl::new("item"),
+            KindDecl::new("summary").as_summary().with_row(1),
+        ]);
+        for (kind, anchor) in [(0, 30), (0, 300), (1, 30)] {
+            let mut store = Store::with_keep(vec![all()]);
+            let id = Id::new(KindId(0), 10);
+            let long = Id::new(KindId(kind), anchor);
+            store
+                .apply_batch(
+                    &[
+                        Op::Open {
+                            id,
+                            parent: None,
+                            start: 10,
+                        },
+                        Op::Close {
+                            id,
+                            end: 11,
+                            status: Status::Complete,
+                        },
+                        Op::Open {
+                            id: long,
+                            parent: None,
+                            start: 30,
+                        },
+                    ],
+                    8,
+                )
+                .unwrap();
+            let mut d = Density::within(&schema, &(0..200));
+            d.grow(store.items(), &Mapping::IDENTITY, condition, 200);
+            d.note_open(store.items(), &Mapping::IDENTITY, 200);
+            assert!(d.crowded(&(0..30), 10.));
+            assert!(d.crowded(&(201..240), 10.));
+            assert!(d.crowded(&(0..100), 2.));
+            assert_eq!(d.crowded(&(0..100), 10.), kind == 1);
+            store
+                .apply_batch(
+                    &[Op::Close {
+                        id: long,
+                        end: anchor + 1,
+                        status: Status::Complete,
+                    }],
+                    8,
+                )
+                .unwrap();
+            d.grow(store.items(), &Mapping::IDENTITY, condition, 400);
+            d.note_open(store.items(), &Mapping::IDENTITY, 400);
+            assert!(d.crowded(&(0..10_000), 10.));
+        }
     }
 
     #[test]

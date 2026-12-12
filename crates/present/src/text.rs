@@ -116,6 +116,33 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
     }
 }
 
+/// An exact window can stop before the decoder knows whether the item even
+/// reaches the view. SWD can close a WAIT run at the last WAIT before a gap.
+pub const END_UNKNOWN: &str = "end not yet known";
+
+#[inline]
+pub fn unknown_end(item: &Item, provisional: bool) -> bool {
+    item.end.is_none() && item.status.is_none() && !provisional
+}
+
+pub fn hover(
+    label: String,
+    map: &Mapping,
+    timebase: Option<Ratio>,
+    item: &Item,
+    provisional: bool,
+) -> String {
+    let mut text = match timebase {
+        Some(tb) => format!("{label}\n{}", when(map, tb, item.start, item.end)),
+        None => label,
+    };
+    if unknown_end(item, provisional) {
+        text.push('\n');
+        text.push_str(END_UNKNOWN);
+    }
+    text
+}
+
 /// A row of the List tab: an item's start, its kind's name where the list names each row's kind,
 /// its heading, and whether it holds a condition.
 #[derive(Clone, Debug, PartialEq, Eq)]
