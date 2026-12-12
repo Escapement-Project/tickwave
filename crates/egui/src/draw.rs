@@ -293,8 +293,8 @@ pub(crate) struct Frame<'a> {
     pub probed: Option<(crate::probe::Row, Rect)>,
     /// Whether the row read is washed: not where the reading sits inside it.
     pub wash: bool,
-    /// The spot an analog reading reads, at its x.
-    pub spot: Option<(f32, crate::probe::Spot)>,
+    /// The spots an analog reading reads, at its x, each on its trace by its index.
+    pub spots: Option<(f32, &'a [(usize, crate::probe::Spot)])>,
     /// The pulse the probe measures, marked in the lane it is in.
     pub mark: Option<(Rect, crate::probe::Mark)>,
     /// The lane of notes as the frame draws it, the rules for its notes under the rows.
@@ -583,7 +583,7 @@ impl Spans {
 /// How a stretch of a row draws: its colour, its line's width in points, and its dash's (dash,
 /// gap) lengths in points, or None for a solid line.
 #[derive(Clone, Debug, PartialEq)]
-struct Pen {
+pub(crate) struct Pen {
     colour: Color32,
     width: f32,
     dash: Option<Vec<f32>>,
@@ -1240,11 +1240,11 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     if let Some((lane, mark)) = &f.mark {
         crate::probe::paint_mark(ui, mark, *lane, f.view, p);
     }
-    if let Some((x, spot)) = f.spot
-        && let Some((crate::probe::Row::Trace(i), _)) = f.probed
-    {
-        let row = &f.traces[i];
-        crate::probe::paint_spot(ui, spot, x, |v| row.y_at(v), row.rect, p);
+    if let Some((x, spots)) = &f.spots {
+        for &(i, spot) in *spots {
+            let row = &f.traces[i];
+            crate::probe::paint_spot(ui, spot, *x, |v| row.y_at(v), row.rect, p);
+        }
     }
     if let Some(notes) = &f.notes {
         let _span = tracing::debug_span!("notes").entered();
@@ -1312,23 +1312,28 @@ fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
         f.palette,
     );
     for &(t, place) in &o.traces {
-        let pen = overlay_pen(f, &f.overlays[o.overlay], place);
+        let pen = overlay_pen(
+            f.palette,
+            &f.overlays[o.overlay],
+            place,
+            f.ink,
+            f.pixels_per_point,
+        );
         trace_row(ui, f, pens, &pen, &f.traces[t], px, false);
     }
 }
 
 /// The pen trace `place` of overlay `o` draws in where no role paints it: its colour and dash
-/// (`Palette::overlay_look`) at the palette's line weight, solid where the dash's period is under
-/// a device pixel, as a role's.
-fn overlay_pen(f: &Frame, o: &Overlay, place: usize) -> Pen {
-    let p = f.palette;
-    let (colour, dash) = p.overlay_look(o, place, f.ink);
+/// (`Palette::overlay_look`), `trace` the colour a channel's row draws in, at `p`'s line weight;
+/// solid where the dash's period is under a device pixel, `ppp` of them a point, as a role's.
+pub(crate) fn overlay_pen(p: &Palette, o: &Overlay, place: usize, trace: Color32, ppp: f32) -> Pen {
+    let (colour, dash) = p.overlay_look(o, place, trace);
     let width = p.line_weight;
     let dash = match dash {
         Dash::Solid => None,
         Dash::Pattern(d) => Some(d.iter().map(|&x| x as f32 * width).collect::<Vec<f32>>()),
     };
-    let dash = dash.filter(|d| d.iter().sum::<f32>() * f.pixels_per_point >= 1.0);
+    let dash = dash.filter(|d| d.iter().sum::<f32>() * ppp >= 1.0);
     Pen {
         colour,
         width,
@@ -1337,7 +1342,7 @@ fn overlay_pen(f: &Frame, o: &Overlay, place: usize) -> Pen {
 }
 
 /// A key's swatch: `length` points of `pen`'s line from `at`, its dash from its start.
-fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) {
+pub(crate) fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) {
     let line = vec![at, pos2(at.x + length, at.y)];
     let stroke = Stroke::new(pen.width, pen.colour);
     match &pen.dash {
@@ -1526,7 +1531,12 @@ fn overlay_key(
     for (k, &(t, place)) in o.traces.iter().enumerate() {
         let y = top + (k as f32 + 1.5) * line;
         let length = p.swatch(overlay, place);
-        swatch(painter, pos2(x, y), length, &overlay_pen(f, overlay, place));
+        swatch(
+            painter,
+            pos2(x, y),
+            length,
+            &overlay_pen(f.palette, overlay, place, f.ink, f.pixels_per_point),
+        );
         let at = pos2(x + length + KEY_GAP, y);
         labels.push((
             name(t).to_owned(),
@@ -1581,7 +1591,7 @@ fn stacked_marks(
             rect.bottom() - 1.0 - k as f32 * line,
         );
         let length = p.swatch(overlay, place);
-        let pen = overlay_pen(f, overlay, place);
+        let pen = overlay_pen(f.palette, overlay, place, f.ink, f.pixels_per_point);
         let x = right - widest - KEY_GAP - length;
         swatch(painter, pos2(x, a + line / 2.0), length, &pen);
         swatch(painter, pos2(x, b - line / 2.0), length, &pen);

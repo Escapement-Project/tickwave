@@ -2429,6 +2429,22 @@ impl Widget for Graph<'_> {
                 p, &layout, &view, h, &traces, self.lanes, &facts, flag, measured,
             )
         });
+        // An overlaid row's reading goes under the row's name, a line a trace after its swatch.
+        if let Some(probed) = probed.as_mut()
+            && let probe::Row::Trace(i) = probed.row
+            && let Some(o) = layout.overlaid_of(i)
+        {
+            let p = self.palette;
+            let overlay = &self.overlays_in(&facts)[o.overlay];
+            let (ink, ppp) = (p.trace_colour(facts.stored.as_ref()), ui.pixels_per_point());
+            probed.name = self.row_name(&layout, &facts, probed.row);
+            probed.swatches = (o.traces.iter())
+                .map(|&(_, place)| {
+                    let pen = draw::overlay_pen(p, overlay, place, ink, ppp);
+                    (pen, p.swatch(overlay, place))
+                })
+                .collect();
+        }
         self.rest(ui, &mut memory, probed.as_mut(), held.as_ref(), time);
         drop(probing);
         {
@@ -2455,19 +2471,25 @@ impl Widget for Graph<'_> {
         };
         // The reading laid out before the frame, which washes the row it reads where it is short.
         let laid = probed.as_ref().map(|probed| {
-            let lines = &probed.reading.lines;
+            let (lines, swatches) = (&probed.reading.lines, &probed.swatches[..]);
+            let swatched = !swatches.is_empty();
             let (many, one) = (
-                probe::lay_out(ui, lines, self.palette, false),
-                probe::lay_out(ui, lines, self.palette, true),
+                probe::lay_out(ui, lines, self.palette, false, swatched),
+                probe::lay_out(ui, lines, self.palette, true, swatched),
             );
-            let (size, one_size) = (probe::size_of(&many), probe::size_of(&one));
+            let size = probe::size_of(&many, swatches, false);
+            let one_size = probe::size_of(&one, swatches, true);
             (many, one, size, one_size)
         });
         let word = self.flag_word.filter(|_| self.flag.is_some());
         let tall = (probed.as_ref()).is_some_and(|probed| {
+            let traces = match probed.row {
+                probe::Row::Trace(i) => layout.overlaid_of(i).map_or(1, |o| o.traces.len()),
+                probe::Row::Lane(_) => 1,
+            };
             probe::tall(
                 probed.rect,
-                probe::tallest(ui, probed.row, word, self.palette),
+                probe::tallest(ui, probed.row, traces, word, self.palette),
             )
         });
         let wash = probed.is_some() && !tall;
@@ -2492,7 +2514,9 @@ impl Widget for Graph<'_> {
                 live,
                 probed: probed.as_ref().map(|x| (x.row, x.rect)),
                 wash,
-                spot: (probed.as_ref()).and_then(|x| x.spot.map(|s| (x.under, s))),
+                spots: (probed.as_ref())
+                    .filter(|x| !x.spots.is_empty())
+                    .map(|x| (x.under, &x.spots[..])),
                 mark: (probed.as_ref())
                     .and_then(|x| x.mark.map(|m| (x.rect, m)))
                     .filter(|_| {
@@ -2533,25 +2557,31 @@ impl Widget for Graph<'_> {
         {
             let _span = tracing::debug_span!("reading").entered();
             let visible = layout.rect.intersect(ui.clip_rect());
-            // The trace's ranges under a reading across [x0, x1], as y spans.
-            let trace = match probed.row {
-                probe::Row::Trace(i) => traces.get(i),
-                probe::Row::Lane(_) => None,
+            // The ranges under a reading across [x0, x1] of the trace read, or of each an
+            // overlaid row shows, as y spans.
+            let read: Vec<&draw::TraceRow<'_>> = match probed.row {
+                probe::Row::Trace(i) => match layout.overlaid_of(i) {
+                    Some(o) => o.traces.iter().map(|&(t, _)| &traces[t]).collect(),
+                    None => traces.get(i).into_iter().collect(),
+                },
+                probe::Row::Lane(_) => Vec::new(),
             };
             let band = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
-                let Some((row, t)) = trace.and_then(|r| r.data.as_ref().map(|t| (r, t))) else {
-                    return Vec::new();
-                };
                 let (a, b) = (view.tick(x0).floor() as i64, view.tick(x1).ceil() as i64);
-                (t.ranges(&(a..b.max(a + 1))).into_iter())
-                    .map(|(lo, hi)| (row.y_at(hi), row.y_at(lo)))
-                    .collect()
+                let mut ys = Vec::new();
+                for (row, t) in read.iter().filter_map(|r| r.data.as_ref().map(|t| (r, t))) {
+                    ys.extend(
+                        (t.ranges(&(a..b.max(a + 1))).into_iter())
+                            .map(|(lo, hi)| (row.y_at(hi), row.y_at(lo))),
+                    );
+                }
+                ys
             };
             let (rect, on_one) = probe::place(
                 size, one_size, probed, tall, p, &layout, visible, live, band,
             );
             let galleys = if on_one { one } else { many };
-            probe::paint(ui, id, probed, galleys, rect, visible, self.palette);
+            probe::paint(ui, id, probed, galleys, on_one, rect, visible, self.palette);
             #[cfg(test)]
             {
                 placed = Some(rect);
