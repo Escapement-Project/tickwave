@@ -1,7 +1,7 @@
 //! Analog samples as blocks store them, and derived channels' products: the rules every writer
 //! and reader here share, so a value, a code's bytes and a product come out the same everywhere.
 
-use crate::header::{AnalogCoding, IntCoding, Op, Stored, code_value};
+use crate::header::{AnalogCoding, Exact, IntCoding, Op, Stored, code_value};
 use crate::model::Sample;
 
 /// A block's samples of one analog channel, in the type it stores: f32 values for an `f32` or a
@@ -306,6 +306,43 @@ fn scaled_range(k: i128, (lo, hi): (i128, i128)) -> Option<(i128, i128)> {
     Some((a.min(b), a.max(b)))
 }
 
+/// The difference rule's terms for two `int` codings (FORMAT.md, "Derived channels").
+struct Terms {
+    /// `s`, the greatest common divisor of the scales, `snum / sden` in lowest terms.
+    snum: i128,
+    sden: i128,
+    /// Each scale over `s`, whole numbers.
+    ka: i128,
+    kb: i128,
+    /// The offsets' difference, `onum / oden` in lowest terms.
+    onum: i128,
+    oden: i128,
+}
+
+fn difference_terms(x: IntCoding, y: IntCoding) -> Terms {
+    let (sx, sy) = (x.scale(), y.scale());
+    let (p, q) = (i128::from(sx.num()), i128::from(sx.den()));
+    let (u, v) = (i128::from(sy.num()), i128::from(sy.den()));
+    // s = gcd(|p| v, |u| q) / (q v): every term is below 2^53, so each product is below 2^106.
+    let g = gcd128(p.unsigned_abs() * v as u128, u.unsigned_abs() * q as u128);
+    let qv = (q * v) as u128;
+    let g2 = gcd128(g, qv);
+    let (oa, ob) = (x.offset(), y.offset());
+    let (oan, oad) = (i128::from(oa.num()), i128::from(oa.den()));
+    let (obn, obd) = (i128::from(ob.num()), i128::from(ob.den()));
+    let on = oan * obd - obn * oad;
+    let od = oad * obd;
+    let og = gcd128(on.unsigned_abs(), od as u128).max(1) as i128;
+    Terms {
+        snum: (g / g2) as i128,
+        sden: (qv / g2) as i128,
+        ka: p * v / g as i128,
+        kb: u * q / g as i128,
+        onum: on / og,
+        oden: od / og,
+    }
+}
+
 /// The fewest bits of a signed code that hold every one of `lo..=hi`.
 fn signed_bits(lo: i128, hi: i128) -> u32 {
     (1..=128)
@@ -333,17 +370,14 @@ impl Product {
         let (AnalogCoding::Int(x), AnalogCoding::Int(y)) = (a, b) else {
             return f64_rule;
         };
-        let (sx, sy) = (x.scale(), y.scale());
-        let (p, q) = (i128::from(sx.num()), i128::from(sx.den()));
-        let (u, v) = (i128::from(sy.num()), i128::from(sy.den()));
-        // s = gcd(|p| v, |u| q) / (q v): every term is below 2^53, so each product is below 2^106.
-        let g = gcd128(p.unsigned_abs() * v as u128, u.unsigned_abs() * q as u128);
-        let qv = (q * v) as u128;
-        let g2 = gcd128(g, qv);
-        let (snum, sden) = (g / g2, qv / g2);
-        // scale_a / s and scale_b / s, whole numbers.
-        let ka = p * v / g as i128;
-        let kb = u * q / g as i128;
+        let Terms {
+            snum,
+            sden,
+            ka,
+            kb,
+            onum,
+            oden,
+        } = difference_terms(x, y);
         let range = scaled_range(ka, code_range(x)).and_then(|(alo, ahi)| {
             let (blo, bhi) = scaled_range(kb, code_range(y))?;
             Some((alo.checked_sub(bhi)?, ahi.checked_sub(blo)?))
@@ -352,15 +386,8 @@ impl Product {
             return f64_rule;
         };
         let bits = signed_bits(lo, hi);
-        let (oa, ob) = (x.offset(), y.offset());
-        let (oan, oad) = (i128::from(oa.num()), i128::from(oa.den()));
-        let (obn, obd) = (i128::from(ob.num()), i128::from(ob.den()));
-        let on = oan * obd - obn * oad;
-        let od = oad * obd;
-        let og = gcd128(on.unsigned_abs(), od as u128).max(1) as i128;
-        let (onum, oden) = (on / og, od / og);
         let safe = |t: i128| t.unsigned_abs() < 1 << 53;
-        if bits > 64 || !safe(snum as i128) || !safe(sden as i128) || !safe(onum) || !safe(oden) {
+        if bits > 64 || !safe(snum) || !safe(sden) || !safe(onum) || !safe(oden) {
             return f64_rule;
         }
         Self::Difference {
@@ -371,6 +398,46 @@ impl Product {
             den: sden as f64,
             onum: onum as f64,
             oden: oden as f64,
+        }
+    }
+
+    /// The result's step and the value its code 0 stands for, `(scale, offset)`, where both
+    /// operands are `int` (FORMAT.md, "Derived channels"): an integer result's own; for an f64
+    /// one, a product's scales multiplied where neither operand states an offset, and a
+    /// difference's `s` from its offsets' difference. Every value the channel takes is then
+    /// `offset + k × scale` for a whole `k`, however the format keeps it. None for a float
+    /// operand, a product with an offset, or a term past i64.
+    pub fn step(&self) -> Option<(Exact, Exact)> {
+        let exact = |n: i128, d: i128| Exact::new(i64::try_from(n).ok()?, i64::try_from(d).ok()?);
+        match *self {
+            Self::Int { num, den, .. } => Some((Exact::new(num as i64, den as i64)?, Exact::ZERO)),
+            Self::Difference {
+                num,
+                den,
+                onum,
+                oden,
+                ..
+            } => Some((
+                Exact::new(num as i64, den as i64)?,
+                Exact::new(onum as i64, oden as i64)?,
+            )),
+            Self::F64 {
+                a: AnalogCoding::Int(x),
+                b: AnalogCoding::Int(y),
+            } if x.offset.is_none() && y.offset.is_none() => {
+                let (sx, sy) = (x.scale(), y.scale());
+                let num = i128::from(sx.num()) * i128::from(sy.num());
+                let den = i128::from(sx.den()) * i128::from(sy.den());
+                Some((exact(num, den)?, Exact::ZERO))
+            }
+            Self::F64Difference {
+                a: AnalogCoding::Int(x),
+                b: AnalogCoding::Int(y),
+            } => {
+                let t = difference_terms(x, y);
+                Some((exact(t.snum, t.sden)?, exact(t.onum, t.oden)?))
+            }
+            _ => None,
         }
     }
 
@@ -807,6 +874,67 @@ mod tests {
             Sample::F64(f64::from(0.1f32) * 3.0)
         );
         assert_ne!(f64::from(0.1f32) * 3.0, f64::from(0.1f32 * 3.0));
+    }
+
+    /// FORMAT.md, "Derived channels": a result of two `int` operands has a step whether the
+    /// format keeps it as an integer or as an f64. Each f64 row is one the old rule gave none.
+    #[test]
+    fn a_result_of_two_int_operands_steps_by_its_rule_however_it_is_kept() {
+        let int = |bits, signed, num, den| {
+            AnalogCoding::Int(IntCoding {
+                scale: Exact::new(num, den),
+                ..IntCoding::new(bits, signed)
+            })
+        };
+        let step = |num, den, onum, oden| Some((Exact::new(num, den)?, Exact::new(onum, oden)?));
+        let milli = int(32, false, 1, 1_000);
+        let nano = int(32, false, 1, 1_000_000_000);
+        // An integer product, 32 + 32 bits: its own scale.
+        let p = Product::of(nano, milli);
+        assert!(matches!(p, Product::Int { .. }), "{p:?}");
+        assert_eq!(p.step(), step(1, 1_000_000_000_000, 0, 1));
+        // 33 + 32 bits: f64, stepping by the scales multiplied, not reduced.
+        let wide = Product::of(int(33, false, 3, 7), int(32, false, 7, 9));
+        assert!(matches!(wide, Product::F64 { .. }), "{wide:?}");
+        assert_eq!(wide.step(), step(21, 63, 0, 1));
+        // Denominators multiplying to 10^18, past 2^53: f64, and 10^18 still fits.
+        let fine = Product::of(nano, nano);
+        assert!(matches!(fine, Product::F64 { .. }), "{fine:?}");
+        assert_eq!(fine.step(), step(1, 1_000_000_000_000_000_000, 0, 1));
+        // Numerators 2^30 and -2^30: -2^60.
+        let big = Product::of(int(16, true, 1 << 30, 1), int(16, true, -(1 << 30), 1));
+        assert_eq!(big.step(), step(-(1 << 60), 1, 0, 1));
+        // 2^40 x 2^40 passes i64: none.
+        let past = Product::of(int(16, true, 1 << 40, 1), int(16, true, 1 << 40, 1));
+        assert!(matches!(past, Product::F64 { .. }), "{past:?}");
+        assert_eq!(past.step(), None);
+        // A product with an offset, or of a float: none.
+        let offset = AnalogCoding::Int(IntCoding {
+            offset: Exact::new(1, 2),
+            ..IntCoding::new(8, false)
+        });
+        assert_eq!(Product::of(offset, milli).step(), None);
+        assert_eq!(Product::of(AnalogCoding::F32, milli).step(), None);
+        // An integer difference: s = 1/3000 from 1/1000 and 1/1500, less the second's 1/4.
+        let quarter = AnalogCoding::Int(IntCoding {
+            scale: Exact::new(1, 1_500),
+            offset: Exact::new(1, 4),
+            ..IntCoding::new(16, false)
+        });
+        let d = Product::difference(int(16, false, 1, 1_000), quarter);
+        assert!(matches!(d, Product::Difference { .. }), "{d:?}");
+        assert_eq!(d.step(), step(1, 3_000, -1, 4));
+        // 64-bit codes, 2 a - 3 b past 64 bits: f64, stepping by s = 1/6 from -1/7.
+        let seventh = AnalogCoding::Int(IntCoding {
+            scale: Exact::new(1, 2),
+            offset: Exact::new(1, 7),
+            ..IntCoding::new(64, false)
+        });
+        let wide = Product::difference(int(64, false, 1, 3), seventh);
+        assert!(matches!(wide, Product::F64Difference { .. }), "{wide:?}");
+        assert_eq!(wide.step(), step(1, 6, -1, 7));
+        // A difference with a float: none.
+        assert_eq!(Product::difference(milli, AnalogCoding::F64).step(), None);
     }
 
     #[test]

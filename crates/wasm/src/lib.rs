@@ -316,15 +316,14 @@ impl Recording {
         Ok(Float64Array::from(&values[..]))
     }
 
-    /// The value one step of derived channel `d`'s code stands for, where its operation gives an
-    /// integer code (FORMAT.md, "Derived channels"); undefined for an f64 result, or a channel
-    /// this version doesn't compute.
+    /// The value one step of derived channel `d` stands for, where both its operands are `int`
+    /// (FORMAT.md, "Derived channels"; `Product::step`); undefined for a float operand, a product
+    /// with an offset, or a channel this version doesn't compute.
     #[wasm_bindgen(js_name = derivedStep)]
     pub fn derived_step(&self, d: usize) -> Option<f64> {
-        match self.footer().products.get(d).copied().flatten()?.2 {
-            Product::Int { num, den, .. } | Product::Difference { num, den, .. } => Some(num / den),
-            Product::F64 { .. } | Product::F64Difference { .. } => None,
-        }
+        let (_, _, product) = self.footer().products.get(d).copied().flatten()?;
+        let (scale, _) = product.step()?;
+        Some(scale.num() as f64 / scale.den() as f64)
     }
 
     /// Resolves and checks a sidecar: the hand-written TOML file parsed and written out as JSON,
