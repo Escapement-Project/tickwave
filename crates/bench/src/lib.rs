@@ -234,6 +234,16 @@ impl Synth {
     }
 }
 
+/// `Overlaid`'s hand-written file naming the recording `id`: V, I and P in one row, each on its own
+/// scale.
+fn overlaid(id: &str) -> String {
+    format!(
+        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
+         [[overlay]]\nscale = \"own\"\n\
+         traces = [{{ channel = \"V\" }}, {{ channel = \"I\" }}, {{ channel = \"P\" }}]\n"
+    )
+}
+
 /// A sidecar for the bench crate's layout naming the recording `id`: two roles, probe and target,
 /// target dashed 2 and 1, painting I and DIO0 to DIO3 over four spans from 4.2 s to 5.9 s.
 fn painted(id: &str) -> String {
@@ -309,6 +319,9 @@ pub enum Capture {
     /// `Verge` with no markers and a sidecar bundled that paints I and the DIO lanes in two
     /// roles, one dashed, over four spans from 4.2 s to 5.9 s.
     Painted,
+    /// `Verge` with no markers and a sidecar bundled that overlays V, I and P in one row, each on
+    /// its own scale.
+    Overlaid,
     /// 1 s at 1,000 samples a second, no markers, and a sidecar bundled whose hand-written file
     /// holds `flood`'s 20,004 annotations: 20,000 narrow spans back to back, then four alone.
     Flood,
@@ -675,6 +688,7 @@ impl Capture {
             Self::CutMarkers => "cut-markers",
             Self::Clock => "clock",
             Self::Painted => "painted",
+            Self::Overlaid => "overlaid",
             Self::Flood => "flood",
             Self::SwdLong => "swd-long",
             Self::Irregular => "irregular",
@@ -711,7 +725,7 @@ impl Capture {
                 synth.second(0, false, 0);
                 synth.finish(1)
             }
-            Self::Painted => {
+            Self::Painted | Self::Overlaid => {
                 let plain = || {
                     let mut synth = Synth::new(every(CLOCK_HZ / RATE), RATE, 1);
                     for s in 0..10 {
@@ -721,11 +735,17 @@ impl Capture {
                 };
                 // The content id is the data's alone: a first file gives the one the sidecar names.
                 let first = plain().finish_bundled(10, None);
-                let id = Footer::parse_file(&first).unwrap().header.content_id;
-                let files = BTreeMap::from([(
-                    "painted.annotations.toml".to_owned(),
-                    painted(&id.to_string()),
-                )]);
+                let id = Footer::parse_file(&first)
+                    .unwrap()
+                    .header
+                    .content_id
+                    .to_string();
+                let sidecar = match self {
+                    Self::Painted => painted(&id),
+                    _ => overlaid(&id),
+                };
+                let name = format!("{}.annotations.toml", self.name());
+                let files = BTreeMap::from([(name, sidecar)]);
                 plain().finish_bundled(10, Some(Bundle::Files(files)))
             }
             Self::Flood => {
@@ -770,6 +790,19 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The overlay the egui bench's `overlaid` cases draw is one the reader keeps.
+    #[test]
+    fn overlaid_declares_v_i_and_p_in_one_row() {
+        use std::sync::Arc;
+
+        use escapement_tickwave_view::{Bytes, Cache, Recording};
+        let file: Arc<dyn Bytes> = Arc::new(Arc::<[u8]>::from(Capture::Overlaid.write()));
+        let recording = Recording::open(file, Cache::new(1 << 20)).unwrap();
+        let overlays = recording.overlays().unwrap();
+        assert_eq!(overlays.len(), 1);
+        assert_eq!(overlays[0].channels().collect::<Vec<_>>(), [0, 1, 8]);
+    }
 
     #[test]
     fn stamps_are_as_documented() {
