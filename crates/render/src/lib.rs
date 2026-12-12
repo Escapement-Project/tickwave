@@ -8,14 +8,15 @@
 //! binary, and an SVG embeds a subset of each face it uses. Colours are the design system's roles,
 //! the page's tokens first.
 //!
-//! This version draws digital channels and the time axis.
+//! This version draws digital and analog channels and the time axis.
 
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::spans::known_spans;
-use escapement_tickwave_view::{ChannelKind, Drawn, Oversample, Recording};
+use escapement_tickwave_view::{ChannelKind, Drawn, Oversample, Recording, Resolution};
 
+mod analog;
 mod plot;
 mod scene;
 mod svg;
@@ -118,11 +119,42 @@ pub fn render(
             .get(c)
             .ok_or(Error::View(escapement_tickwave_view::Error::NoChannel(c)))
     };
-    let mut gutter: f64 = 0.0;
+    let analog = |c: usize| {
+        matches!(
+            infos.get(c).map(|i| &i.kind),
+            Some(ChannelKind::Analog | ChannelKind::Derived { .. })
+        )
+    };
+    // Each analog channel's whole range, before the layout: its marks widen the names column.
+    let mut ranges = Vec::with_capacity(ask.channels.len());
     for &c in &ask.channels {
-        gutter = gutter.max(f64::from(text.width(Face::Text500, 12.0, &info(c)?.name)));
+        ranges.push(match analog(c) {
+            true => {
+                let (lo, hi) = analog::extremes(rec, c, cancel)?;
+                analog::rounded(lo, hi, info(c)?.resolution.map(Resolution::step))
+            }
+            false => None,
+        });
     }
-    let l = layout(width, gutter, ask.channels.len());
+    let mut gutter: f64 = 0.0;
+    for (&c, range) in ask.channels.iter().zip(&ranges) {
+        let ch = info(c)?;
+        gutter = gutter.max(f64::from(text.width(
+            Face::Text500,
+            plot::LABEL_PX as f32,
+            &ch.name,
+        )));
+        if let Some(r) = range {
+            gutter = gutter.max(analog::labels_width(&text, r, &ch.unit));
+        }
+    }
+    let sizes: Vec<(f64, f64)> = (ask.channels.iter().enumerate())
+        .map(|(k, &c)| match analog(c) {
+            true => (if k > 0 { analog::ABOVE } else { 0.0 }, analog::ROW),
+            false => (0.0, plot::ROW),
+        })
+        .collect();
+    let l = layout(width, gutter, &sizes);
     let v = View {
         layout: &l,
         window: &window,
@@ -138,9 +170,9 @@ pub fn render(
         alpha: 1.0,
     }];
     for (row, &c) in ask.channels.iter().enumerate() {
-        let top = l.top + row as f64 * plot::ROW;
+        let (top, height) = l.rows[row];
         let ch = info(c)?;
-        plot::name(&text, &l, top, &ch.name, s, &mut items);
+        plot::name(&text, &l, (top, height), &ch.name, s, &mut items);
         match ch.kind {
             ChannelKind::Unavailable => plot::unavailable(&text, &l, top, s, &mut items),
             ChannelKind::Digital => {
@@ -177,10 +209,47 @@ pub fn render(
                 );
             }
             ChannelKind::Analog | ChannelKind::Derived { .. } => {
-                return Err(Error::Channel(
-                    ch.name.clone(),
-                    "an analog row isn't drawn by this version",
-                ));
+                let Some(r) = ranges[row] else {
+                    continue;
+                };
+                analog::marks(&text, &l, (top, height), &r, &ch.unit, s, &mut items);
+                let drawn = rec.render_columns(
+                    c,
+                    window.clone(),
+                    columns as u32,
+                    ask.oversample,
+                    cancel,
+                    &|done, total| progress(row, done, total),
+                )?;
+                let Drawn::Analog {
+                    columns: cols,
+                    samples,
+                    lost,
+                    ..
+                } = drawn
+                else {
+                    return Err(Error::Channel(ch.name.clone(), "not read as analog"));
+                };
+                let read = analog::Read {
+                    columns: &cols,
+                    samples: samples.as_deref(),
+                };
+                let look = analog::Look {
+                    paint: Paint::Trace,
+                };
+                let place = rec.known(c)?;
+                analog::trace(
+                    &v,
+                    (top, height),
+                    &r,
+                    &read,
+                    &place,
+                    per,
+                    &look,
+                    s,
+                    &mut items,
+                );
+                analog::washes(&v, (top, height), &lost, s, &mut items);
             }
         }
     }

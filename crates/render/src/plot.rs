@@ -14,8 +14,8 @@ use crate::scene::{Item, Paint};
 use crate::text::{Face, Text, fit_name};
 
 /// The names' size, `labelPx`, and the axis labels', `AXIS_PX`, in CSS px.
-const LABEL_PX: f64 = 12.0;
-const AXIS_PX: f64 = 11.0;
+pub(crate) const LABEL_PX: f64 = 12.0;
+pub(crate) const AXIS_PX: f64 = 11.0;
 /// A digital row's height in a view, its levels this far inside it (`valueY`'s 6 px).
 pub(crate) const ROW: f64 = 28.0;
 const LEVEL_INSET: f64 = 6.0;
@@ -24,41 +24,50 @@ const RIGHT_PAD: f64 = 10.0;
 /// Between axis labels, as the web's `timeAxis` keeps them.
 const AXIS_GAP: f64 = 16.0;
 /// The traces' line where the page sets no `--tickwave-line-weight`, in CSS px.
-const LINE_WEIGHT: f64 = 1.5;
+pub(crate) const LINE_WEIGHT: f64 = 1.5;
 /// The wash over a lost span: ink at this opacity (`--wash`).
-const WASH: f64 = 0.12;
+pub(crate) const WASH: f64 = 0.12;
 /// What the row of a channel this version can't read says.
 pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 /// The opacities a trace fills at, in steps of 1 / SHADES (web/src/render/trace.ts).
 const SHADES: f64 = 64.0;
 
-/// Where the plot's parts sit, in CSS px: the plot from `left` to `right`, rows from `top` each
-/// `ROW` tall, the axis band from `axis_top`, and the whole `height`.
+/// Where the plot's parts sit, in CSS px: the plot from `left` to `right`, each row's top and
+/// height, the axis band from `axis_top`, and the whole `height`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub width: f64,
     pub left: f64,
     pub right: f64,
-    pub top: f64,
+    pub rows: Vec<(f64, f64)>,
     pub axis_top: f64,
     pub height: f64,
 }
 
-/// The layout of `rows` rows at `width`, their names `gutter` wide at most: plot.ts's `resize`
-/// with no lane of notes, no heads and no decoded tracks.
-pub(crate) fn layout(width: f64, gutter: f64, rows: usize) -> Layout {
+/// The layout at `width` of rows each `(above, height)`, the room above it and its own, their
+/// names column `gutter` wide at most: plot.ts's `resize` with no lane of notes, no heads and no
+/// decoded tracks.
+pub(crate) fn layout(width: f64, gutter: f64, rows: &[(f64, f64)]) -> Layout {
     let left = (gutter + 14.0)
         .max(40.0)
         .min((width * 0.3).max(40.0))
         .ceil();
     // Two px above the lane of notes, which takes no room here, and four under it.
-    let top = 2.0 + 4.0;
-    let axis_top = top + rows as f64 * ROW + 2.0;
+    let mut top = 2.0 + 4.0;
+    let rows = (rows.iter())
+        .map(|&(above, height)| {
+            top += above;
+            let row = (top, height);
+            top += height;
+            row
+        })
+        .collect();
+    let axis_top = top + 2.0;
     Layout {
         width,
         left,
         right: (left + 1.0).max(width - RIGHT_PAD),
-        top,
+        rows,
         axis_top,
         height: (axis_top + AXIS_HEIGHT).ceil(),
     }
@@ -78,8 +87,16 @@ impl View<'_> {
     }
 }
 
-/// A row's name, as plot.ts's `#drawRow` writes it: left of the plot, fitted to the room there.
-pub(crate) fn name(text: &Text, l: &Layout, top: f64, name: &str, s: f64, out: &mut Vec<Item>) {
+/// The name of a row `height` tall, as plot.ts's `#drawRow` writes it: left of the plot, in the
+/// row's middle, fitted to the room there.
+pub(crate) fn name(
+    text: &Text,
+    l: &Layout,
+    (top, height): (f64, f64),
+    name: &str,
+    s: f64,
+    out: &mut Vec<Item>,
+) {
     let room = l.left - 10.0;
     let measure = |t: &str| f64::from(text.width(Face::Text500, LABEL_PX as f32, t));
     let Some(shown) = fit_name(name, room as f32, |t| measure(t) as f32) else {
@@ -88,7 +105,7 @@ pub(crate) fn name(text: &Text, l: &Layout, top: f64, name: &str, s: f64, out: &
     text.draw(Face::Text500, &shown);
     out.push(Item::Text {
         x: 6.0 * s,
-        y: (top + ROW / 2.0 + 4.0) * s,
+        y: (top + height / 2.0 + 4.0) * s,
         face: Face::Text500,
         size: LABEL_PX * s,
         paint: Paint::Role("ink-2"),
@@ -479,14 +496,23 @@ mod tests {
 
     #[test]
     fn the_plot_starts_past_the_widest_name_and_no_further_than_a_third_of_the_width() {
-        assert_eq!(layout(960.0, 40.0, 2).left, 54.0);
-        assert_eq!(layout(960.0, 10.0, 2).left, 40.0);
-        assert_eq!(layout(200.0, 100.0, 2).left, 60.0);
-        let l = layout(960.0, 40.0, 2);
+        let two = [(0.0, ROW), (0.0, ROW)];
+        assert_eq!(layout(960.0, 40.0, &two).left, 54.0);
+        assert_eq!(layout(960.0, 10.0, &two).left, 40.0);
+        assert_eq!(layout(200.0, 100.0, &two).left, 60.0);
+        let l = layout(960.0, 40.0, &two);
         assert_eq!(
-            (l.right, l.top, l.axis_top, l.height),
+            (l.right, l.rows[0].0, l.axis_top, l.height),
             (950.0, 6.0, 64.0, 88.0)
         );
+    }
+
+    #[test]
+    fn rows_stack_at_their_own_heights_with_the_room_above_each() {
+        // A lane, then an analog row with room above it for its top mark.
+        let l = layout(960.0, 40.0, &[(0.0, 28.0), (8.0, 72.0)]);
+        assert_eq!(l.rows, vec![(6.0, 28.0), (42.0, 72.0)]);
+        assert_eq!((l.axis_top, l.height), (116.0, 140.0));
     }
 
     #[test]

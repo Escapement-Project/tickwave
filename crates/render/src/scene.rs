@@ -46,6 +46,19 @@ pub(crate) enum Item {
         width: f64,
         paint: Paint,
     },
+    /// Filled: each run a closed outline, at `alpha`, as a canvas fills a path of them with the
+    /// nonzero rule.
+    Area {
+        runs: Vec<Vec<(f64, f64)>>,
+        paint: Paint,
+        alpha: f64,
+    },
+    /// A filled circle of `radius` about each point.
+    Dots {
+        at: Vec<(f64, f64)>,
+        radius: f64,
+        paint: Paint,
+    },
     /// Its baseline's start at (x, y). Where it is wider than `squeeze`, it is drawn squeezed into
     /// that width, as a canvas's `fillText` with a `maxWidth` draws it.
     Text {

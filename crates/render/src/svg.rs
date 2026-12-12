@@ -99,7 +99,11 @@ fn value(paint: Paint, t: &Trace, night: bool) -> String {
 fn uses(items: &[Item], out: &mut BTreeSet<(Paint, Use)>) {
     for item in items {
         match item {
-            Item::Rect { paint, .. } | Item::Text { paint, .. } | Item::Strip { paint, .. } => {
+            Item::Rect { paint, .. }
+            | Item::Text { paint, .. }
+            | Item::Strip { paint, .. }
+            | Item::Area { paint, .. }
+            | Item::Dots { paint, .. } => {
                 out.insert((*paint, Use::Fill));
             }
             Item::Path { paint, .. } => {
@@ -228,6 +232,49 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                     "<path d=\"{d}\" class=\"{}\" fill=\"none\" stroke-width=\"{}\" stroke-miterlimit=\"10\"/>",
                     class(*paint, Use::Stroke),
                     num(*width)
+                );
+            }
+            Item::Area { runs, paint, alpha } => {
+                let mut d = String::new();
+                for run in runs.iter().filter(|r| r.len() > 2) {
+                    for (k, (x, y)) in run.iter().enumerate() {
+                        let op = if k == 0 { 'M' } else { 'L' };
+                        let _ = write!(d, "{op}{} {}", num(*x), num(*y));
+                    }
+                    d.push('Z');
+                }
+                if d.is_empty() {
+                    continue;
+                }
+                let _ = write!(
+                    out,
+                    "<path d=\"{d}\" class=\"{}\"",
+                    class(*paint, Use::Fill)
+                );
+                if *alpha < 1.0 {
+                    let _ = write!(out, " fill-opacity=\"{}\"", num(*alpha));
+                }
+                out.push_str("/>\n");
+            }
+            Item::Dots { at, radius, paint } => {
+                // Each a circle of two half arcs, all in one path.
+                let mut d = String::new();
+                let (r, across) = (num(*radius), num(2.0 * radius));
+                for (x, y) in at {
+                    let _ = write!(
+                        d,
+                        "M{} {}a{r} {r} 0 1 0 -{across} 0a{r} {r} 0 1 0 {across} 0z",
+                        num(x + radius),
+                        num(*y)
+                    );
+                }
+                if d.is_empty() {
+                    continue;
+                }
+                let _ = writeln!(
+                    out,
+                    "<path d=\"{d}\" class=\"{}\"/>",
+                    class(*paint, Use::Fill)
                 );
             }
             Item::Text {
