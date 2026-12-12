@@ -195,6 +195,7 @@ pub(crate) struct Spans<'a> {
     /// Whether previous, then next, may look past the window from the selected item, where the
     /// window's items hold none that way (`Decode::can_step`).
     pub beyond: [bool; 2],
+    /// Whether the selected item comes from a provisional window.
     pub selected_provisional: bool,
     /// Previous or next pressed in the Selected tab this frame, which the decode view takes
     /// (`Decode::step`) in place of the panel's own step among the window's items.

@@ -116,15 +116,16 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
     }
 }
 
-/// An exact window can stop before the decoder knows whether the item even
-/// reaches the view. SWD can close a WAIT run at the last WAIT before a gap.
+/// What a reader is told where an exact window leaves an item's end unresolved.
 pub const END_UNKNOWN: &str = "end not yet known";
 
+/// Whether to mark the end as unknown. A later SWD request can close a WAIT run before the view.
 #[inline]
 pub fn unknown_end(item: &Item, provisional: bool) -> bool {
     item.end.is_none() && item.status.is_none() && !provisional
 }
 
+/// The box's hover text, with times when available and a note if the end is unknown.
 pub fn hover(
     label: String,
     map: &Mapping,

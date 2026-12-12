@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+A long item no longer disappears just because an exact window stops decoding before it closes.
+A break in the box's right edge marks the unknown end, with a question mark where it fits.
+
 Wide views can show counts even on sparse decode tracks. Zoom in to see the items.
 
 After a decoder settings change, the tracks on screen redraw sooner, before decoding finishes.
