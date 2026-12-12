@@ -48,13 +48,14 @@
       ]
     },
     {
-      "name": "rounded: an analog row's whole range, from its least to its greatest value out to round steps of a quarter of its spread, the marks at its edges carrying the step's place",
+      "name": "rounded: an analog row's whole range, from its least to its greatest value out to round steps of a quarter of its spread, never finer than the resolution, the marks at its edges carrying the step's place",
       "rows": [
         {"fn":"rounded","args":{"range":{"lo":3.285,"hi":3.302},"resolution":0.001},"expect":{"lo":3.285,"hi":3.305,"place":-3},"close":1e-12,"note":"A spread of 0.017: a quarter is 0.00425, so steps of 0.005, whose last digit is the thousandths. 3.285 is on a step; 3.302 goes up to 3.305."},
         {"fn":"rounded","args":{"range":{"lo":-2.3,"hi":1.1},"resolution":null},"expect":{"lo":-3,"hi":2,"place":0},"close":1e-12,"note":"A spread of 3.4: a quarter is 0.85, so steps of 1. -2.3 goes down to -3, 1.1 up to 2."},
-        {"fn":"rounded","args":{"range":{"lo":0,"hi":0.002},"resolution":0.001},"expect":{"lo":0,"hi":0.002,"place":-4},"close":1e-12,"note":"A spread of two resolution steps: a quarter is 0.0005, a step of its own, a place finer than the resolution's."},
-        {"fn":"rounded","args":{"range":{"lo":1,"hi":1},"resolution":0.002},"expect":{"lo":1,"hi":1.0005,"place":-4},"close":1e-12,"note":"No spread: the resolution's 0.002 stands in, more than a thousandth of 1. A quarter of it is 0.0005, and the range is one such step wide."},
-        {"fn":"rounded","args":{"range":{"lo":0.1,"hi":0.1},"resolution":0.001},"expect":{"lo":0.1,"hi":0.1005,"place":-4},"close":1e-12,"note":"No spread: 100 mV at 1 mV. The resolution stands in; a quarter of it is 0.25 mV, so steps of 0.5 mV, from 100 mV."},
+        {"fn":"rounded","args":{"range":{"lo":0,"hi":0.002},"resolution":0.001},"expect":{"lo":0,"hi":0.002,"place":-3},"close":1e-12,"note":"A spread of two resolution steps: a quarter, 0.0005, is finer than the resolution, so the steps are 0.001, the resolution's place."},
+        {"fn":"rounded","args":{"range":{"lo":0,"hi":0.001},"resolution":0.00075},"expect":{"lo":0,"hi":0.001,"place":-3},"close":1e-12,"note":"A resolution that isn't a round step: the step is the round one above it, 0.001, not a quarter of the spread's 0.0005."},
+        {"fn":"rounded","args":{"range":{"lo":1,"hi":1},"resolution":0.002},"expect":{"lo":1,"hi":1.002,"place":-3},"close":1e-12,"note":"No spread: the resolution's 0.002 stands in, more than a thousandth of 1. A quarter of it is finer than the resolution, so the range is one resolution step wide."},
+        {"fn":"rounded","args":{"range":{"lo":0.1,"hi":0.1},"resolution":0.001},"expect":{"lo":0.1,"hi":0.101,"place":-3},"close":1e-12,"note":"No spread: 100 mV at 1 mV, from 100 mV to 101 mV, the marks in whole millivolts as the channel reads."},
         {"fn":"rounded","args":{"range":{"lo":200,"hi":200},"resolution":null},"expect":{"lo":200,"hi":200.05,"place":-2},"close":1e-9,"note":"No spread and no resolution: a thousandth of 200, 0.2, stands in; a quarter is 0.05, a step of its own."},
         {"fn":"rounded","args":{"range":{"lo":"Infinity","hi":"-Infinity"},"resolution":null},"expect":{"lo":0,"hi":5e-13,"place":-13},"close":1e-24,"note":"Holding nothing, the range reads as 0 with no spread and nothing to stand in but 1e-12; a quarter of it rounds up to 5e-13."},
         {"fn":"rounded","args":{"range":{"lo":-1e308,"hi":1e308},"resolution":null},"expect":null,"note":"A spread past the largest number a float holds: no range."}

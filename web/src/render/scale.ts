@@ -56,16 +56,17 @@ export interface Rounded {
 
 /**
  * Values `r`, from its least to its greatest, out to round steps of a quarter of their spread: an
- * analog row's whole range. A range holding no value reads as 0, and one of no width takes its
- * spread from `resolution`, a thousandth of its value or 1e-12, whichever is largest. Null where
- * the spread isn't a finite number.
+ * analog row's whole range. A step is never finer than `resolution`, so a mark carries no digit the
+ * channel doesn't. A range holding no value reads as 0, and one of no width takes its spread from
+ * `resolution`, a thousandth of its value or 1e-12, whichever is largest. Null where the spread
+ * isn't a finite number.
  */
 export function rounded(r: ValueRange, resolution: number | null): Rounded | null {
   const lo = Number.isFinite(r.lo) ? r.lo : 0;
   const hi = Number.isFinite(r.hi) ? Math.max(r.hi, lo) : lo;
   const spread = hi > lo ? hi - lo : Math.max(resolution ?? 0, Math.abs(hi) * 1e-3, 1e-12);
   if (!Number.isFinite(spread)) return null;
-  const { step, place } = niceStep(spread / 4);
+  const { step, place } = niceStep(resolution !== null && resolution > 0 ? Math.max(spread / 4, resolution) : spread / 4);
   const low = Math.floor(lo / step) * step;
   return { lo: low, hi: Math.max(Math.ceil(hi / step) * step, low + step), place };
 }

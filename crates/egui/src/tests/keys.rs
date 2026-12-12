@@ -187,6 +187,30 @@ fn home_on_the_focused_plot_shows_the_whole_recording_and_each_traces_whole_rang
     );
 }
 
+/// Home's whole range is never finer than the channel's resolution: an I that holds 1.5 µA, read
+/// to the nanoamp, has no spread without zero. A thousandth of its value, 1.5 nA, stands in, and a
+/// quarter of that is finer than the resolution, so the range is one step of it: 1.5 µA to
+/// 1.501 µA.
+#[test]
+fn homes_whole_range_is_never_finer_than_the_resolution() {
+    let (mut h, _gate) = showing(
+        Capture::new(1000, 10_000, |_| 1500).write(),
+        at(SHOWN),
+        true,
+    );
+    h.state_mut().include_zero = false;
+    wait(&mut h);
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    let Y::Fixed { low, high } = h.state().state.y else {
+        panic!("the whole range, not {:?}", h.state().state.y);
+    };
+    assert!(
+        (low - 1.5e-6).abs() < 1e-15 && (high - 1.501e-6).abs() < 1e-15,
+        "{low}..{high}"
+    );
+}
+
 /// Home's whole range, the plot's and a scale's, reaches zero where the graph includes zero: the
 /// fixture's V, a steady 3.3 V, from 0 out to round steps, 0 to 4 V. Without zero it stays by
 /// 3.3 V.

@@ -1094,6 +1094,17 @@ fn an_overlaid_row_washes_where_any_trace_lost_data_once() {
 }
 
 #[test]
+fn a_flat_channels_row_is_one_resolution_step_its_marks_in_the_channels_digits() {
+    // 100 mV throughout, a code a mV: no spread, so the range is one step of the resolution, 100
+    // mV to 101 mV, never a finer one.
+    let rec = Recording::open(Arc::new(analog_file(&[100; 1000])), Cache::new(64 << 20)).unwrap();
+    let out = svg(&rec, &Ask::new(0..1000, vec![0]).width(200.0));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let labels: Vec<String> = marks(&doc).into_iter().map(|(t, _)| t).collect();
+    assert_eq!(labels, ["101\u{a0}mV", "100\u{a0}mV"]);
+}
+
+#[test]
 fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
     use escapement_tickwave_view::format::header::{
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
@@ -1133,11 +1144,10 @@ fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
     let rec = rec.with_sidecar(&sidecar, &[]).unwrap();
     let out = svg(&rec, &Ask::new(0..1000, vec![0, 1]).width(200.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
-    // No spread: the range spans A's 1 mV, the finer, in steps of 0.5 mV, the round step above a
-    // quarter of it: 100 mV to 100.5 mV. By B's 10 mV it would be 100 mV to 105 mV. The marks
-    // carry the step's place, a digit finer than A's resolution, as the web's do.
+    // No spread: the range spans A's 1 mV, the finer, one step of it: 100 mV to 101 mV, in whole
+    // millivolts. By B's 10 mV it would be 100 mV to 110 mV.
     let labels: Vec<String> = marks(&doc).into_iter().map(|(t, _)| t).collect();
-    assert_eq!(labels, ["100.5\u{a0}mV", "100.0\u{a0}mV"]);
+    assert_eq!(labels, ["101\u{a0}mV", "100\u{a0}mV"]);
     // Both traces flat at the range's bottom, 6 px over the row's: (6 + 72 - 6) px at 2 device px
     // a px.
     for k in 0..2 {

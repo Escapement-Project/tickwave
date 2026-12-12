@@ -86,9 +86,10 @@ pub struct Rounded {
 }
 
 /// Values `r`, from its least to its greatest, out to round steps of a quarter of their spread: an
-/// analog row's whole range. A range holding no value reads as 0, and one of no width takes its
-/// spread from `resolution`, a thousandth of its value or 1e-12, whichever is largest. None where
-/// the spread isn't a finite number.
+/// analog row's whole range. A step is never finer than `resolution`, so a mark carries no digit
+/// the channel doesn't. A range holding no value reads as 0, and one of no width takes its spread
+/// from `resolution`, a thousandth of its value or 1e-12, whichever is largest. None where the
+/// spread isn't a finite number.
 pub fn rounded(r: ValueRange, resolution: Option<f64>) -> Option<Rounded> {
     let lo = if r.lo.is_finite() { r.lo } else { 0.0 };
     let hi = if r.hi.is_finite() {
@@ -100,7 +101,10 @@ pub fn rounded(r: ValueRange, resolution: Option<f64>) -> Option<Rounded> {
         true => hi - lo,
         false => js::max(js::max(resolution.unwrap_or(0.0), hi.abs() * 1e-3), 1e-12),
     };
-    let step = nice_step(spread / 4.0)?;
+    let step = nice_step(match resolution {
+        Some(r) if r > 0.0 => js::max(spread / 4.0, r),
+        _ => spread / 4.0,
+    })?;
     let low = (lo / step.step).floor() * step.step;
     Some(Rounded {
         lo: low,

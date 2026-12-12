@@ -64,6 +64,23 @@ test("a shared scale zooms in as far as its finest trace allows, every trace ali
   near({ m: owns.rowTraces(0)!.map((x) => x.limits.minSpan) } as never, { m: { 0: 0.2, 1: 0.004 } });
 });
 
+test("a whole range is never finer than the resolution: a flat channel's is one step of it, and a shared row's one step of its finest", async (t) => {
+  // A and B hold 0.1 V throughout, A to the millivolt and B to ten.
+  const res = (c: ReturnType<typeof analog>, r: number) => ({ ...c, resolution: r });
+  const s = new MemorySource(
+    { title: "flat", timebase: { num: 1e6, den: 1 }, length: 400, channels: [res(analog("A", "V", 0.1, 0.1, 30), 0.001), res(analog("B", "V", 0.1, 0.1, 20), 0.01)] },
+    { levels: [16, 256] },
+  );
+  // Each in a row of its own: A 0.1 V to 0.101 V, marked in thousandths; B to 0.11 V, in hundredths.
+  const { plot } = await drawn(t, [0, 1], undefined, [], s);
+  const [a, b] = plot.tracks.map((x) => plot.wholeRange(x));
+  near({ a, b } as never, { a: { lo: 0.1, hi: 0.101, place: -3 }, b: { lo: 0.1, hi: 0.11, place: -2 } });
+  // Shared, one step of A's, the finer.
+  const shared: Overlay = { label: null, scale: "shared", traces: [trace(0), trace(1)] };
+  const { plot: one } = await drawn(t, [0, 1], undefined, [shared], s);
+  near({ r: one.rowTraces(0)!.map((x) => x.range) } as never, { r: { 0: { lo: 0.1, hi: 0.101 }, 1: { lo: 0.1, hi: 0.101 } } });
+});
+
 test("a shared range the reader sets is every channel's of the overlay, so a view of other channels of it keeps it; each its own sets each", async (t) => {
   const { plot, frame, s } = await drawn(t, ALL);
   plot.setRowRanges(0, [{ lo: 2, hi: 4 }]);
