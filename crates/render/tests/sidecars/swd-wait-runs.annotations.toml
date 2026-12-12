@@ -1,0 +1,9 @@
+# testdata/decoders/swd-wait-runs.tickwave decoded as SWD.
+format = "tickwave-annotations/1.1"
+recording_id = "blake3:d9db9858fae3b51697f70a298944a9ee3173c17ff50f24e28f4fc92365985e22"
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }

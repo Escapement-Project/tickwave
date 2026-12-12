@@ -617,6 +617,46 @@ fn main() {
         "decode-broken",
         &[broken.as_bytes(), b"\0identify-swd.swd.jsonl\0", &jsonl[..]].concat(),
     );
+    // A 1.2 file's overlays, read against unavailable's header too (V, I, J and S in volts, P in
+    // watts, Q in V², D digital): one of each scale, with a trace's series, colour and dash, and
+    // traces as a list and as tables. Then each rule broken: a fifth trace without a dash, a
+    // channel named in an overlay before, no scale, a digital channel, a shared scale over two
+    // units; and a 1.1 file that holds one.
+    let overlaid = |minor: &str, tables: &str| {
+        String::from_utf8_lossy(&toml).replacen(
+            "format = \"tickwave-annotations/1\"",
+            &format!("format = \"tickwave-annotations/1{minor}\""),
+            1,
+        ) + tables
+    };
+    let overlays = overlaid(
+        ".2",
+        "\n[[overlay]]\nlabel = \"Rails\"\nscale = \"shared\"\ntraces = [{ channel = \"I\", \
+         series = \"verge\", colour = [\"#d9480f\", \"#ff8a50\"] }, { channel = \"J\" }, \
+         { channel = \"S\", dash = [2, 1] }]\n\n[[overlay]]\nscale = \"own\"\n\n\
+         [[overlay.traces]]\nchannel = \"V\"\n\n[[overlay.traces]]\nchannel = \"P\"\n",
+    );
+    c.put("annotations", "overlays", overlays.as_bytes());
+    let broken = overlaid(
+        ".2",
+        "\n[[overlay]]\nscale = \"own\"\ntraces = [{ channel = \"I\" }, { channel = \"J\" }, \
+         { channel = \"S\" }, { channel = \"P\" }, { channel = \"Q\" }]\n\n[[overlay]]\n\
+         scale = \"own\"\ntraces = [{ channel = \"V\" }, { channel = \"Q\" }]\n\n[[overlay]]\n\
+         label = \"again\"\nscale = \"own\"\ntraces = [{ channel = \"V\" }, { channel = \"I\" }]\n\n\
+         [[overlay]]\ntraces = [{ channel = \"I\" }, { channel = \"J\" }]\n\n[[overlay]]\n\
+         scale = \"own\"\ntraces = [{ channel = \"I\" }, { channel = \"D\" }]\n\n[[overlay]]\n\
+         scale = \"shared\"\ntraces = [{ channel = \"I\" }, { channel = \"P\" }]\n",
+    );
+    c.put("annotations", "overlays-broken", broken.as_bytes());
+    c.put(
+        "annotations",
+        "overlays-1.1",
+        overlaid(
+            ".1",
+            "\n[[overlay]]\nscale = \"own\"\ntraces = [{ channel = \"I\" }, { channel = \"P\" }]\n",
+        )
+        .as_bytes(),
+    );
     for (name, op) in [
         (
             "insert",
@@ -647,6 +687,11 @@ fn main() {
         "edit",
         "decode-tables",
         &[decoding.as_bytes(), b"\0", recipe.as_bytes()].concat(),
+    );
+    c.put(
+        "edit",
+        "decode-overlays",
+        &[overlays.as_bytes(), b"\0", recipe.as_bytes()].concat(),
     );
 
     for p in files(&fixtures.join("zip"), "zip") {

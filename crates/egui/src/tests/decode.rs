@@ -4354,6 +4354,43 @@ fn the_parts_row_is_named() {
     assert_eq!((crate::track::PARTS_ROW, named), ("bits", 1), "{texts:?}");
 }
 
+/// A decoded box draws the fullest of its item's labels that fits it (`present::first_fitting`). The
+/// DP read of DPIDR across 200 µs holds its access and acknowledge but not its value, and ADIv5's
+/// box for it, longer, its register and value; across 400 µs, the read its port and ADIv5's its
+/// register alone.
+#[test]
+fn a_decoded_box_draws_the_fullest_label_that_fits() {
+    let shown = |width: i64| {
+        let mut h = configuring(SWD, 377_090_000..377_090_000 + width);
+        stepped(&mut h, "bound", |d| {
+            matches!(d.progress(), Progress::Running(_))
+        });
+        // Until ADIv5's box for the read is drawn, whichever of its labels it shows.
+        let t = Instant::now();
+        while !super::texts_of(&h.output().shapes)
+            .iter()
+            .any(|t| t.contains("DPIDR"))
+        {
+            assert!(t.elapsed() < Duration::from_secs(20), "the read drawn");
+            h.step();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        h.run_steps(2);
+        super::texts_of(&h.output().shapes)
+    };
+    let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
+    let narrow = shown(200_000);
+    assert!(has(&narrow, "Read DP 0x00: OK"), "{narrow:?}");
+    assert!(!has(&narrow, "Read DP 0x00: OK, 0x6BA02477"), "{narrow:?}");
+    assert!(has(&narrow, "DP read DPIDR 0x6BA02477"), "{narrow:?}");
+    let wide = shown(400_000);
+    assert!(has(&wide, "DP") && has(&wide, "DPIDR"), "{wide:?}");
+    assert!(
+        !has(&wide, "Read DP 0x00: OK") && !has(&wide, "DP read DPIDR"),
+        "{wide:?}"
+    );
+}
+
 /// A row of more than one lane is bracketed down its lanes between the row names and the plot:
 /// ADIv5's one row, unnamed, on two lanes, as two AP reads may overlap. SWD's rows, a lane each,
 /// are not.

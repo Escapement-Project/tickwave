@@ -1,0 +1,21 @@
+# Third-party licences
+
+The `tickwave` binary is built from the crates below, each under the licence it names.
+tickwave's own licence texts, and the fonts' and the marks', are beside this file.
+
+{{#each overview}}
+- {{{name}}}: {{count}} crates
+{{/each}}
+
+{{#each licenses}}
+## {{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}
+{{/each}}
+
+```
+{{{text}}}
+```
+
+{{/each}}

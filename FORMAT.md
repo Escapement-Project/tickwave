@@ -410,9 +410,11 @@ This version defines two operations:
 In both, a `scale` a channel doesn't state is 1.
 
 An `int` operand's f64 follows the rule for an `int` channel. An integer result's value as an f64
-follows that rule too, and a reading of it the rule for an `int` channel; a reading of an f64
-result follows the rule for a float. A derived entry can state `significant`, as an analog channel
-can.
+follows that rule too. A result of two `int` operands has a step, whether it is an integer or an
+f64: a product's is the product of their scales, where neither states an `offset`, and a
+difference's is `s`. A reading of it keeps to one step and to `significant` where stated,
+whichever is coarser, as a reading of an `int` channel does. A reading of any other f64 result
+follows the rule for a float. A derived entry can state `significant`, as an analog channel can.
 
 A later version can add operations, and an operation's further terms go in `params`, an object of
 strings, so a reader that doesn't know the operation can still check the content id (see Content

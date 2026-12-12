@@ -8,16 +8,17 @@ core's `crates/view/tests/tables.rs` reads the files of its modules, egui's deco
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
-| `readouts.json` | readouts with the digits their source supports: intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes | `web/src/readouts.ts`; `readouts.test.ts` | `readouts`; `tables.rs` |
+| `readouts.json` | readouts with the digits their source supports: intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes, and the round step a scale's marks fall on | `web/src/readouts.ts`; `readouts.test.ts` | `readouts`; `tables.rs` |
 | `periods.json` | a span's periods as `PeriodCounter` counts them in its two passes, gaps included | `web/src/readouts.ts`; `periods.test.ts` | `readouts` (`PeriodCounter`); `tables.rs` |
 | `time.json` | times as attributes and annotations write them, to ticks | `web/src/time.ts`; `time.test.ts` | `time`; `tables.rs` |
-| `scale.json` | an analog row's value range as the reader zooms and moves it | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
+| `scale.json` | an analog row's whole range out to round steps, its value range as the reader zooms and moves it, and the marks its scale labels, never finer than the channel's resolution | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
 | `axis.json` | the time axis's labelled ticks | `web/src/render/axis.ts`; `layout.test.ts` | `axis`; `tables.rs` |
 | `columns.json` | what each pixel column of a row shows | `web/src/render/columns.ts`; `columns.test.ts` | `columns`; `tables.rs` |
 | `probe.json` | a pulse around a tick and its figures, a crowded pixel's edges and share high, a channel's known span around a tick, and an analog channel at a pixel | `web/src/probe.ts`; `probe.test.ts` | `probe`; `tables.rs` |
 | `shade.json` | how a digital column with edges reads | `web/src/render/shade.ts`; `shade.test.ts` | `shade`; `tables.rs` |
 | `roles.json` | a paint role's look, which role draws each stretch of a row, where a dash's phase starts, and whether numbers make a dash | `web/src/roles.ts`; `roles.test.ts` | `roles`; `tables.rs` |
 | `notes.json` | the annotation lane: which annotations it takes, their order and text, where each note lies and in which sub-lane, a label cut to its room, and the span a view shows an annotation over | `web/src/render/notes.ts`, `web/src/render/fit.ts` (`elide`), `web/src/annotations.ts`; `notes.test.ts` | `notes`; `tables.rs` |
+| `overlay.json` | overlaid channels: the rows a view lays out for the channels it shows, an overlay's value ranges and scale limits, shared or each its own, a gesture on an overlaid row's scale, and a trace's colour by place, its dash, its neutral fallbacks by token, and its key's swatch | `web/src/render/overlay.ts`; `overlay.test.ts` | `overlay`; `tables.rs` |
 | `seek.json` | the look past the window for a selected decoded item's previous or next of its kind: where it looks, how far, and the item it finds or the window it goes back to | `web/src/decode/seek.ts`; `seek.test.ts` | egui's decode view's planner, `crates/egui/src/decode/seek.rs`; its tests |
 | `steps.json` | the stepper's rules: the kinds to choose from, one kind's annotations in the order it steps through them, where ‹ and › go, the annotation that names a selected decoded item, and the count | `web/src/annotations.ts`; `steps.test.ts` | the native viewer's `steps`, `crates/viewer/src/steps.rs`; its tests |
 | `facts.json` | a recording's details as the Open page lists them: from a description of the recording as the page reads it, and from fixtures each side opens with its own reader | `site/facts.ts`; `facts.test.ts` | the native viewer's `facts`, `crates/viewer/src/facts.rs`; its tests |

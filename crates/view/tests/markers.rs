@@ -268,12 +268,12 @@ fn a_later_minor_versions_lines_read_without_what_this_version_doesnt_know() {
             .collect();
         (ids, rec.markers_left_out().to_vec())
     };
-    let (ids, left) = bundled(".2");
+    let (ids, left) = bundled(".3");
     assert_eq!(ids, ["beta/x/0", "beta/x/1"]);
     assert_eq!(
         left,
         [
-            "rec.b.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
+            "rec.b.jsonl: \"tickwave-annotations/1.3\" is newer than this reader, which leaves out \
              annotation.confidence, annotation.measure.what \"skew\""
         ]
     );
@@ -599,7 +599,7 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
     };
     let known = bundled("tickwave-annotations/1", "");
     let later = bundled(
-        "tickwave-annotations/1.2",
+        "tickwave-annotations/1.3",
         "[[chart]]\nid = \"rate\"\nseries = \"swd\"\n",
     );
     assert_eq!(within(&later, 0..100_000), within(&known, 0..100_000));
@@ -608,7 +608,7 @@ fn a_later_minor_version_gives_the_same_markers_and_names_what_it_left_out() {
     assert_eq!(
         later.markers_left_out(),
         [
-            "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves \
+            "the TOML file: \"tickwave-annotations/1.3\" is newer than this reader, which leaves \
              out chart"
         ]
     );
@@ -635,18 +635,18 @@ fn a_hosts_sidecar_leaves_out_what_the_same_files_bundled_leave_out() {
         id,
         &[r#"{"id":"x/0","start":10,"confidence":"0.9"}"#.to_owned()],
     )
-    .replacen("tickwave-annotations/1\"", "tickwave-annotations/1.2\"", 1);
+    .replacen("tickwave-annotations/1\"", "tickwave-annotations/1.3\"", 1);
     let cases = [
         (
-            hand("tickwave-annotations/1.2", "[[chart]]\nid = \"swd\"\n"),
+            hand("tickwave-annotations/1.3", "[[chart]]\nid = \"swd\"\n"),
             known,
-            "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, which leaves \
+            "the TOML file: \"tickwave-annotations/1.3\" is newer than this reader, which leaves \
              out chart",
         ),
         (
             hand("tickwave-annotations/1", ""),
             later_lines,
-            "rec.b.jsonl: \"tickwave-annotations/1.2\" is newer than this reader, which leaves out \
+            "rec.b.jsonl: \"tickwave-annotations/1.3\" is newer than this reader, which leaves out \
              annotation.confidence",
         ),
     ];

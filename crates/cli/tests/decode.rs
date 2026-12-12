@@ -2,7 +2,6 @@
 //! and the span it is asked for.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -11,17 +10,9 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use serde_json::Value;
 
-fn tickwave(args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
+mod common;
+
+use common::tickwave;
 
 /// SWD's bits, LSB first, one turnaround cycle, for a `(read, address, data)` transfer to the
 /// DP, OK and followed by two idle cycles.

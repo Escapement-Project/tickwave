@@ -15,6 +15,7 @@ use escapement_tickwave_format::parts::{self, Part, PartRow};
 use crate::bytes::read;
 use crate::cache::{Entry, Key, list_size};
 use crate::notes::{self, NoteIn};
+use crate::overlay::Overlay;
 use crate::query::NoteLane;
 use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
 
@@ -51,13 +52,15 @@ pub struct Paint {
     pub channels: Vec<String>,
 }
 
-/// The roles and the stored view a sidecar declares, and its generators' names, as a host's
-/// sidecar or a bundle gives them.
+/// The roles, the stored view and the overlays a sidecar declares, and its generators' names, as
+/// a host's sidecar or a bundle gives them.
 #[derive(Clone, Debug)]
 pub(crate) struct Declared {
     pub roles: Vec<Role>,
     /// What's wrong with the `[view]` table, where it doesn't hold.
     pub view: Result<Option<View>, String>,
+    /// Those that hold to the rules: the check names the rest.
+    pub overlays: Vec<annotations::Overlay>,
     pub generators: Vec<String>,
     pub external_analyses: Option<(Vec<Analysis>, Vec<String>)>,
 }
@@ -67,6 +70,7 @@ impl Default for Declared {
         Self {
             roles: Vec::new(),
             view: Ok(None),
+            overlays: Vec::new(),
             generators: Vec::new(),
             external_analyses: None,
         }
@@ -78,6 +82,7 @@ impl Declared {
         Self {
             roles: annotations::roles(hand, included).0,
             view: annotations::view(hand, header).map_err(|p| p.join("; ")),
+            overlays: annotations::overlays(hand, header).0,
             generators: annotations::generator_names(included),
             external_analyses: None,
         }
@@ -577,6 +582,16 @@ impl Recording {
     /// none. Err where its `[view]` doesn't hold, or the bundle doesn't read.
     pub fn stored_view(&self) -> Result<Option<View>, Error> {
         self.declared()?.view.clone().map_err(Error::Annotations)
+    }
+
+    /// The overlays the sidecar declares (ANNOTATIONS.md, "Overlays"), in its order, their channels
+    /// by index: those that hold to the rules, as the check names the rest. No annotation part is
+    /// read. A host chooses among them, as `overlay` says; none for a live recording, or for one
+    /// with no sidecar, bundled or the host's.
+    pub fn overlays(&self) -> Result<Vec<Overlay>, Error> {
+        Ok((self.declared()?.overlays.iter())
+            .filter_map(|o| Overlay::declared(o, |name| self.channel(name)))
+            .collect())
     }
 
     /// Every annotation that paints over `interval` with a role the sidecar declares, in sidecar

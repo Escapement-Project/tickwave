@@ -776,10 +776,30 @@ test("a sidecar of a later minor version resolves as this one, with a note of wh
   const resolve = (toml: string) =>
     JSON.parse(r.resolveAnnotations(handJson(toml, "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as { annotations: unknown[]; notes: string[] };
   const known = resolve(toml);
-  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.2"') + '\n[[chart]]\nid = "swd"\n');
+  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.3"') + '\n[[chart]]\nid = "swd"\n');
   assert.deepEqual(later.annotations, known.annotations);
   assert.deepEqual(known.notes, []);
-  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.2" is newer than this reader, which leaves out chart']);
+  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.3" is newer than this reader, which leaves out chart']);
+});
+
+test("a 1.2 sidecar's overlays come through, and one that breaks a rule is a problem", async () => {
+  const r = await openTickwave("fixtures/energy.tickwave");
+  const head = `format = "tickwave-annotations/1.2"\nrecording_id = "${r.info.contentId}"\n`;
+  const power = '\n[[overlay]]\nlabel = "Power"\nscale = "own"\ntraces = [{ channel = "V", series = "verge" }, { channel = "P", dash = [2, 1] }]\n';
+  const resolve = (toml: string) => JSON.parse(r.resolveAnnotations(handJson(head + toml, "hand.toml").json, [], [], null)) as { overlays: unknown[] };
+  assert.deepEqual(resolve(power).overlays, [
+    {
+      label: "Power",
+      scale: "own",
+      traces: [
+        { channel: "V", series: "verge", colour: null, dash: null },
+        { channel: "P", series: null, colour: null, dash: [2, 1] },
+      ],
+    },
+  ]);
+  assert.deepEqual(resolve("").overlays, []);
+  // Volts and watts on one range: the check refuses the file.
+  assert.throws(() => resolve(power.replace('"own"', '"shared"')), /overlay 1 \("Power"\): a shared scale takes channels of one unit/);
 });
 
 test("a 1.1 sidecar's analyses come through, and its aliases of decoded items wait for a decode at their places", async () => {

@@ -141,6 +141,13 @@
       ]
     },
     {
+      "name": "formatMarksSaid: a scale's marks as its name says them, bottom to top, or the one value where the two meet",
+      "rows": [
+        {"fn":"format_marks_said","args":{"top":0.002,"bottom":0,"place":-4,"unit":"A"},"expect":"0.0\u00a0mA to 2.0\u00a0mA","note":"Two marks, the bottom first, each as formatMarks reads it."},
+        {"fn":"format_marks_said","args":{"top":0.101,"bottom":0.101,"place":-3,"unit":"V"},"expect":"101\u00a0mV","note":"Where the two meet, the one value: not 101 mV to 101 mV."}
+      ]
+    },
+    {
       "name": "countEdges and formatCount",
       "rows": [
         {"fn":"count_edges","args":{"ticks":[10,20,30,40],"start":20,"end":40},"expect":2},
@@ -235,6 +242,19 @@
         {"fn":"format_interval","args":{"ticks":1701412,"timebase":[9007199254740991,1],"step":[1,9007199254740991]},"expect":"\u2013","note":"1701412 ticks are scaled past it."},
         {"fn":"format_marks","args":{"top":1e38,"bottom":0,"place":37,"unit":"V"},"expect":["100000000000000000000000000000\u00a0GV","0\u00a0GV"],"note":"1e38 at place 37 is 10: both marks in the unit it picks."},
         {"fn":"format_marks","args":{"top":2e38,"bottom":0,"place":37,"unit":"V"},"expect":["\u2013","\u2013"],"note":"2e38's numerator passes the bound: both marks read \u2013."}
+      ]
+    },
+    {
+      "name": "niceStep: the smallest of 1, 2 or 5 times a power of ten not below x, and that power; none for x not finite and positive",
+      "rows": [
+        {"fn":"nice_step","args":{"x":0.00425},"expect":{"step":0.005,"place":-3},"note":"0.001 and 0.002 are below it; 0.005, a thousandth's place, is the first not."},
+        {"fn":"nice_step","args":{"x":1},"expect":{"step":1,"place":0},"note":"1 is a step itself."},
+        {"fn":"nice_step","args":{"x":3},"expect":{"step":5,"place":0},"note":"Past 2, the next is 5."},
+        {"fn":"nice_step","args":{"x":7},"expect":{"step":10,"place":1},"note":"Past 5, the next power up."},
+        {"fn":"nice_step","args":{"x":0},"expect":null,"note":"No step is the smallest above 0."},
+        {"fn":"nice_step","args":{"x":-1},"expect":null,"note":"A negative size has no step."},
+        {"fn":"nice_step","args":{"x":"Infinity"},"expect":null,"note":"No power of ten is above it."},
+        {"fn":"nice_step","args":{"x":"NaN"},"expect":null,"note":"Not a number."}
       ]
     }
   ]

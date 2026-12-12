@@ -38,16 +38,18 @@ use std::time::{Duration, Instant};
 use egui::epaint::ClippedShape;
 use egui::{Color32, FontId, IdSalt, Pos2, Rect, Shape, Vec2};
 use egui_kittest::Harness;
+use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding,
     SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
+use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::{Answer, Bytes};
 
 use crate::graph::{Shown, shown};
-use crate::{Extras, Graph, Palette, Strip, TraceState, ViewState, Viewer};
+use crate::{Extras, Graph, Palette, Strip, TraceState, ViewState, Viewer, ViewerOptions};
 
 /// Ticks a second: a microsecond each.
 pub const SECOND: i64 = 1_000_000;
@@ -266,6 +268,89 @@ fn marker(w: &mut Writer, (tick, number, label): &(i64, u64, String)) {
     w.annotation("verge", marker).unwrap();
 }
 
+/// `capture` written finished with a hand-written sidecar of version `version` bundled, whose body
+/// after its head is `body`, unchecked, as a writer bundles the files it is handed.
+pub fn bundled(capture: &Capture, version: &str, body: &str) -> Vec<u8> {
+    let write = |files: Option<BTreeMap<String, String>>| {
+        let (mut w, mut out) = capture.writer();
+        capture.items(&mut w, 0..capture.count);
+        out.extend(w.take_output());
+        let length = capture.length();
+        let finish = Finish::default().with_bundle(files.map(Bundle::Files));
+        out.extend(w.finish(length, &[length; 5], finish).unwrap().tail);
+        out
+    };
+    // The content id is the data's alone: a first pass gives the one the sidecar names.
+    let id = Footer::parse_file(&write(None)).unwrap().header.content_id;
+    let toml =
+        format!("format = \"tickwave-annotations/{version}\"\nrecording_id = \"{id}\"\n\n{body}");
+    write(Some(BTreeMap::from([(
+        "capture.annotations.toml".to_owned(),
+        toml,
+    )])))
+}
+
+/// The web's fixtures/overlaid.tickwave, which crates/format/examples/overlaid.rs writes: three
+/// supply rails, V5, V3 and V1, in volts, sagging while a load draws I in amps; the load's enable,
+/// EN; and P, I × V3. A sample every 10 ticks of a microsecond, 4,000 of them.
+pub const OVERLAID: &[u8] = include_bytes!("../../../../web/fixtures/overlaid.tickwave");
+pub const V5: usize = 0;
+pub const V3: usize = 1;
+pub const V1: usize = 2;
+pub const LOAD: usize = 3;
+pub const EN: usize = 4;
+pub const POWER: usize = 5;
+pub const OVERLAID_LENGTH: i64 = 40_000;
+/// When the load is on, in ticks: each rail steps down there and back up.
+pub const LOAD_ON: (i64, i64) = (10_000, 25_000);
+
+/// The rails in one row on one scale, and the load's current and power in another, each on its
+/// own scale: fixtures/overlaid.annotations.toml's overlays.
+pub const RAILS: &str = "[[overlay]]\nlabel = \"Rails\"\nscale = \"shared\"\n\
+     traces = [{ channel = \"V5\" }, { channel = \"V3\" }, { channel = \"V1\" }]\n\n\
+     [[overlay]]\nscale = \"own\"\n\
+     traces = [{ channel = \"I\", series = \"verge\" }, { channel = \"P\" }]\n\n";
+
+/// A hand-written sidecar of `OVERLAID`, version 1.2, whose body after its head is `body`.
+pub fn overlaid_sidecar(body: &str) -> String {
+    let id = Footer::parse_file(OVERLAID).unwrap().header.content_id;
+    format!("format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n{body}")
+}
+
+/// A harness showing `OVERLAID` over `window` with `sidecar` in place of none, its traces
+/// `traces` and EN in a lane, fitted without zero, its answer landed.
+pub fn overlaid(
+    sidecar: Option<&str>,
+    traces: &[usize],
+    window: Range<i64>,
+) -> Harness<'static, Host> {
+    overlaid_in(Arc::from(OVERLAID), sidecar, traces, &[EN], window)
+}
+
+/// A harness showing the recording `bytes` as `overlaid` shows `OVERLAID`, its lanes `lanes`.
+pub fn overlaid_in(
+    bytes: Arc<[u8]>,
+    sidecar: Option<&str>,
+    traces: &[usize],
+    lanes: &[usize],
+    window: Range<i64>,
+) -> Harness<'static, Host> {
+    let mut h = harness(ViewState {
+        window: crate::Window::At(window),
+        ..ViewState::default()
+    });
+    let open = move || Ok(Arc::new(Arc::clone(&bytes)) as Arc<dyn Bytes>);
+    let sidecar = sidecar.map(|s| (s, &[][..]));
+    let viewer = Viewer::open_bytes(&h.ctx, open, ViewerOptions::default(), sidecar).unwrap();
+    let host = h.state_mut();
+    host.viewer = Some(viewer);
+    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    host.lanes = lanes.to_vec();
+    host.traces = traces.iter().copied().map(TraceState::new).collect();
+    wait(&mut h);
+    h
+}
+
 /// 20 s at 1,000 pairs a second, with a 30 ms pulse each second: verge's fixture.
 pub fn fixture() -> Capture {
     Capture::new(1000, 20_000, |i| {
@@ -424,6 +509,8 @@ pub fn palette() -> Palette {
         trace: Some(Color32::from_rgb(200, 30, 30)),
         dark: false,
         roles: BTreeMap::new(),
+        series: BTreeMap::new(),
+        dashes: BTreeMap::new(),
         surface: Color32::from_rgb(250, 250, 250),
         hair: Color32::from_rgb(220, 220, 220),
         ink: Color32::from_rgb(10, 10, 10),
@@ -504,6 +591,8 @@ pub struct Host {
     pub empty_notes: Option<&'static str>,
     /// Whether every note's bounds are ruled across the rows (`Graph::note_rules`).
     pub note_rules: bool,
+    /// The overlays the graph draws, where a test chooses them (`Graph::overlays`).
+    pub overlays: Option<Vec<Overlay>>,
     /// A decoded item's span the graph zooms to in the next frame (`Graph::frame`).
     #[cfg_attr(
         not(feature = "decode"),
@@ -572,6 +661,7 @@ pub fn harness_sized(
         notes: None,
         empty_notes: None,
         note_rules: false,
+        overlays: None,
         frame: None,
     };
     let builder = Harness::builder()
@@ -644,6 +734,9 @@ pub fn harness_sized(
             }
             if host.note_rules {
                 graph = graph.note_rules(true);
+            }
+            if let Some(overlays) = &host.overlays {
+                graph = graph.overlays(Some(overlays));
             }
             #[cfg(feature = "decode")]
             if let Some(item) = host.frame.take() {

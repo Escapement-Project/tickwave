@@ -1,0 +1,735 @@
+//! `tickwave render` as a script runs it, on the synthetic SWD fixture: the window each way of
+//! asking gives, the channels drawn, the PNG and the formats refused, and how finely a channel is
+//! read; and on the synthetic rails, the overlays their sidecar declares, bundled or given, drawn
+//! or not, and the values fitted. Each image is held to the render crate's own for the window the
+//! test works out by hand.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_format::header::{
+    Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_render::{Ask, Colours, Values, render};
+use escapement_tickwave_view::{Cache, Oversample, Recording};
+
+mod common;
+
+use common::tickwave;
+
+const FIXTURE: &str = "testdata/decoders/swd-wait-runs.tickwave";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn recording(path: &Path) -> Recording {
+    Recording::open(Arc::new(std::fs::read(path).unwrap()), Cache::new(64 << 20)).unwrap()
+}
+
+fn open(path: &Path) -> Arc<Recording> {
+    Arc::new(recording(path))
+}
+
+/// The render crate's SVG of `ask` over `rec`, as the CLI asks it: with the decoders it carries.
+fn drawn(rec: &Arc<Recording>, ask: &Ask) -> String {
+    let ask = ask.clone().decoders(registry());
+    render(rec, &ask, &AtomicBool::new(false), &|_, _, _| {})
+        .unwrap()
+        .svg()
+        .unwrap()
+}
+
+/// The render crate's SVG of `channels` over `window`, as the CLI's defaults ask it.
+fn expected(
+    path: &Path,
+    window: std::ops::Range<i64>,
+    channels: &[&str],
+    over: Oversample,
+) -> String {
+    expected_of(&open(path), window, channels, over)
+}
+
+/// `expected`, of `rec` as opened.
+fn expected_of(
+    rec: &Arc<Recording>,
+    window: std::ops::Range<i64>,
+    channels: &[&str],
+    over: Oversample,
+) -> String {
+    let channels = channels.iter().map(|n| rec.channel(n).unwrap()).collect();
+    drawn(rec, &Ask::new(window, channels).oversample(over))
+}
+
+/// `expected_of`, with the lane an inset over the annotation from `span.0` to `span.1` draws,
+/// leaving out `own`.
+fn inset_of(
+    rec: &Arc<Recording>,
+    window: std::ops::Range<i64>,
+    channels: &[&str],
+    span: (i64, i64),
+    own: &[&str],
+) -> String {
+    let channels = channels.iter().map(|n| rec.channel(n).unwrap()).collect();
+    let own = own.iter().map(|s| (*s).to_owned()).collect();
+    drawn(
+        rec,
+        &Ask::new(window, channels).inset(span.0, Some(span.1), own),
+    )
+}
+
+/// Fails where two SVGs differ, naming the first line that does.
+fn same(got: String, want: &str) {
+    if got != want {
+        let at = (got.lines().zip(want.lines()))
+            .position(|(a, b)| a != b)
+            .unwrap_or(got.lines().count().min(want.lines().count()));
+        let line = |s: &str| {
+            s.lines()
+                .nth(at)
+                .unwrap_or("(none)")
+                .chars()
+                .take(200)
+                .collect::<String>()
+        };
+        panic!(
+            "line {}: got {:?}, want {:?}",
+            at + 1,
+            line(&got),
+            line(want)
+        );
+    }
+}
+
+/// The fixture's SWCLK and SWDIO, written again at `path` with a third channel, EXTRA, an edge
+/// every 100,000 ticks, which no SWD item names.
+fn with_extra(path: &Path) {
+    let src = open(&root().join(FIXTURE));
+    let len = src.length();
+    let never = AtomicBool::new(false);
+    let mut edges: Vec<(i64, usize)> = (1..10).map(|k| (k * 100_000, 2)).collect();
+    for c in 0..2 {
+        let (_, ticks) = src.edges(c, 0, len, &never).unwrap();
+        edges.extend(ticks.into_iter().map(|t| (t, c)));
+    }
+    edges.sort();
+    let channel = |name: &str| {
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source_name(name.to_lowercase())
+    };
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let d = Declaration::new(
+        timebase,
+        vec![channel("SWCLK"), channel("SWDIO"), channel("EXTRA")],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(6);
+    let mut w = Writer::new(d, WriteOptions::default().with_block_bytes(256)).unwrap();
+    let mut bytes = w.take_output();
+    for (t, c) in edges {
+        w.edge(c, t).unwrap();
+    }
+    bytes.extend(w.take_output());
+    bytes.extend(&w.finish(len, &[len; 3], Finish::default()).unwrap().tail);
+    std::fs::write(path, bytes).unwrap();
+}
+
+const ALL: [&str; 3] = ["SWCLK", "SWDIO", "EXTRA"];
+
+/// The fixture with EXTRA, in a directory of its own, with a sidecar binding SWD over it: a
+/// hand-written span on SWDIO, an alias of the second transfer, and the transfer's citation as a
+/// page would give it.
+struct Fixture {
+    dir: tempfile::TempDir,
+    rec: PathBuf,
+    sidecar: PathBuf,
+}
+
+/// The second transfer: `tickwave decode --json` gives it from 23,010 to 69,010.
+const TRANSFER: &str = "swd/transfer/23510";
+const TRANSFER_SPAN: (i64, i64) = (23_010, 69_010);
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = dir.path().join("swd.tickwave");
+    with_extra(&rec);
+    let id = open(&rec).content_id().unwrap();
+    let sidecar = dir.path().join("swd.annotations.toml");
+    std::fs::write(
+        &sidecar,
+        format!(
+            "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n\n\
+             [[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+             inputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n\n\
+             [[annotation]]\nid = \"span\"\nstart = 100000\nend = 200000\nchannels = [\"SWDIO\"]\n\n\
+             [[annotation]]\nid = \"second\"\nref = \"{TRANSFER}\"\n"
+        ),
+    )
+    .unwrap();
+    Fixture { dir, rec, sidecar }
+}
+
+impl Fixture {
+    /// `tickwave render` of the fixture with `args`, to a file; its SVG.
+    fn render(&self, args: &[&str]) -> String {
+        let out = self.dir.path().join("out.svg");
+        let mut all = vec![
+            "render",
+            self.rec.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ];
+        all.extend(args);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{args:?}: {err}");
+        std::fs::read_to_string(out).unwrap()
+    }
+
+    fn sidecar(&self) -> &str {
+        self.sidecar.to_str().unwrap()
+    }
+
+    /// The recording with the sidecar `path`, as `--sidecar` opens it: its decode's tracks drawn.
+    fn with(&self, path: &Path) -> Arc<Recording> {
+        let text = std::fs::read_to_string(path).unwrap();
+        Arc::new(recording(&self.rec).with_sidecar(&text, &[]).unwrap())
+    }
+}
+
+#[test]
+fn a_window_is_start_to_end_in_ticks_or_with_units() {
+    let f = fixture();
+    let want = expected(&f.rec, 100_000..300_000, &ALL, Oversample::default());
+    same(f.render(&["--window", "100000..300000"]), &want);
+    same(f.render(&["--window", "100us..0.3 ms"]), &want);
+    // As the viewers read a time: a micro sign or a Greek mu.
+    same(f.render(&["--window", "100\u{3bc}s..300000"]), &want);
+    // A tick further is another window: the test tells them apart.
+    let later = expected(&f.rec, 100_000..300_001, &ALL, Oversample::default());
+    assert_ne!(later, want);
+}
+
+#[test]
+fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_views_channels() {
+    let f = fixture();
+    // The sidecar given draws its decode's track too.
+    let given = f.with(&f.sidecar);
+    // 100,000 to 200,000: 6,000 either side. The annotation names SWDIO, but its channels aren't
+    // the view's, as an inset doesn't take them: every channel. The inset's lane, of the
+    // annotations inside this one, holds none.
+    let span = (100_000, 200_000);
+    let want = inset_of(&given, 94_000..206_000, &ALL, span, &["span"]);
+    same(
+        f.render(&["--annotation", "span", "--sidecar", f.sidecar()]),
+        &want,
+    );
+    // A stored view gives its channels.
+    let text = std::fs::read_to_string(&f.sidecar).unwrap();
+    let viewing = f.dir.path().join("viewing.annotations.toml");
+    let view = "[view]\nchannels = [\"EXTRA\", \"SWCLK\"]\n";
+    std::fs::write(&viewing, format!("{text}\n{view}")).unwrap();
+    let stored = inset_of(
+        &given,
+        94_000..206_000,
+        &["EXTRA", "SWCLK"],
+        span,
+        &["span"],
+    );
+    let viewing = viewing.to_str().unwrap();
+    same(
+        f.render(&["--annotation", "span", "--sidecar", viewing]),
+        &stored,
+    );
+    // --channel says which channels, whatever the stored view shows.
+    let both = inset_of(
+        &given,
+        94_000..206_000,
+        &["SWCLK", "SWDIO"],
+        span,
+        &["span"],
+    );
+    let asked = [
+        "--annotation",
+        "span",
+        "--sidecar",
+        f.sidecar(),
+        "--channel",
+        "SWCLK",
+    ];
+    let mut all = asked.to_vec();
+    all.extend(["--channel", "SWDIO"]);
+    same(f.render(&all), &both);
+    all[3] = viewing;
+    same(f.render(&all), &both);
+}
+
+#[test]
+fn a_citation_and_an_alias_of_it_are_shown_over_the_items_span() {
+    let f = fixture();
+    // The sidecar given draws its decode's track too.
+    let given = f.with(&f.sidecar);
+    let (start, end) = TRANSFER_SPAN;
+    // 46,000 long: 2,760 either side.
+    assert_eq!((end - start) * 6 / 100, 2_760);
+    let window = start - 2_760..end + 2_760;
+    // A citation names no channel: every one. No annotation lies inside the transfer.
+    let all = inset_of(&given, window.clone(), &ALL, TRANSFER_SPAN, &[TRANSFER]);
+    same(
+        f.render(&["--annotation", TRANSFER, "--sidecar", f.sidecar()]),
+        &all,
+    );
+    // The alias takes the item's span, and not its channels, the two wires: every channel too.
+    let alias = inset_of(&given, window, &ALL, TRANSFER_SPAN, &["second", TRANSFER]);
+    same(
+        f.render(&["--annotation", "second", "--sidecar", f.sidecar()]),
+        &alias,
+    );
+}
+
+#[test]
+fn an_annotations_lane_holds_the_spans_inside_it_in_one_row_as_an_insets_does() {
+    let f = fixture();
+    let text = std::fs::read_to_string(&f.sidecar).unwrap();
+    let span =
+        "[[annotation]]\nid = \"span\"\nstart = 100000\nend = 200000\nchannels = [\"SWDIO\"]\n";
+    assert!(text.contains(span));
+    // The span labelled, a span inside it, one across its end, a point inside it clear of the
+    // others, a span inside it on EXTRA, and one inside it over the first.
+    let nested = text.replace(span, &format!("{span}label = \"The span\"\n"))
+        + concat!(
+            "\n[[annotation]]\nid = \"inner\"\nstart = 120000\nend = 150000\nlabel = \"Inner\"\n",
+            "\n[[annotation]]\nid = \"across\"\nstart = 150000\nend = 250000\nlabel = \"Across\"\n",
+            "\n[[annotation]]\nid = \"dot\"\nstart = 196000\nlabel = \"Dot\"\n",
+            "\n[[annotation]]\nid = \"extra\"\nstart = 160000\nend = 190000\nchannels = [\"EXTRA\"]\nlabel = \"On EXTRA\"\n",
+            "\n[[annotation]]\nid = \"over\"\nstart = 125000\nend = 145000\nlabel = \"Over\"\n",
+        );
+    let path = f.dir.path().join("nested.annotations.toml");
+    std::fs::write(&path, nested).unwrap();
+    let sidecar = path.to_str().unwrap();
+    let labels = |svg: &str| {
+        let words = ["The span", "Inner", "Across", "Dot", "On EXTRA", "Over"];
+        words.map(|w| svg.contains(&format!(">{w}</text>")))
+    };
+    // The inset's lane: the spans inside alone, in one row of 18 px with 2 over and under it, so
+    // the one over the first has no label; the rows under it from 26 px, SWCLK's name 18 px down
+    // its lane, at 2 device px a px.
+    let inset = f.render(&["--annotation", "span", "--sidecar", sidecar]);
+    assert_eq!(labels(&inset), [false, true, false, false, true, false]);
+    assert!(
+        inset.contains("y=\"88\" class=\"f-ink-2 t500\" font-size=\"24\">SWCLK<"),
+        "{inset}"
+    );
+    let given = f.with(&path);
+    let want = inset_of(&given, 94_000..206_000, &ALL, (100_000, 200_000), &["span"]);
+    same(inset, &want);
+    // EXTRA not shown: its span is left out.
+    let mut args = vec!["--annotation", "span", "--sidecar", sidecar];
+    args.extend(["--channel", "SWCLK", "--channel", "SWDIO"]);
+    assert_eq!(
+        labels(&f.render(&args)),
+        [false, true, false, false, false, false]
+    );
+    // A view over the same window: its lane takes each of them, the rows from 62 px.
+    let view = f.render(&["--window", "94000..206000", "--sidecar", sidecar]);
+    assert_eq!(labels(&view), [true, true, true, true, true, true]);
+    assert!(
+        view.contains("y=\"160\" class=\"f-ink-2 t500\" font-size=\"24\">SWCLK<"),
+        "{view}"
+    );
+}
+
+#[test]
+fn a_bundled_sidecar_answers_for_its_annotations() {
+    let f = fixture();
+    let bundled = f.dir.path().join("bundled.tickwave");
+    let (ok, _, err) = tickwave(&[
+        "bundle",
+        f.rec.to_str().unwrap(),
+        f.sidecar(),
+        "-o",
+        bundled.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    let want = inset_of(
+        &open(&bundled),
+        94_000..206_000,
+        &ALL,
+        (100_000, 200_000),
+        &["span"],
+    );
+    let out = f.dir.path().join("b.svg");
+    let (ok, _, err) = tickwave(&[
+        "render",
+        bundled.to_str().unwrap(),
+        "--annotation",
+        "span",
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    same(std::fs::read_to_string(out).unwrap(), &want);
+}
+
+#[test]
+fn what_render_refuses_it_says() {
+    let f = fixture();
+    let rec = f.rec.to_str().unwrap();
+    let png = f.dir.path().join("a.png");
+    let jpg = f.dir.path().join("a.jpg");
+    for (args, says) in [
+        (
+            vec!["--window", "0..1000", "-o", jpg.to_str().unwrap()],
+            "name the file .svg or .png",
+        ),
+        (
+            vec!["--window", "0..1000", "--face", "night"],
+            "--face is a PNG's",
+        ),
+        (
+            vec![
+                "--window",
+                "0..1000",
+                "--face",
+                "day",
+                "-o",
+                png.to_str().unwrap(),
+                "--format",
+                "svg",
+            ],
+            "--face is a PNG's",
+        ),
+        (vec!["--window", "2000..1000"], "ends before it starts"),
+        (vec!["--window", "5..5"], "holds no time"),
+        (vec!["--window", "5..5ns"], "holds no time"),
+        (vec!["--window", "0", "1000"], "unexpected argument '1000'"),
+        (vec!["--window", "0ms"], "expected START..END"),
+        (
+            vec!["--window", "0..1000", "--channel", "NOPE"],
+            "no channel \"NOPE\"",
+        ),
+        (
+            vec!["--annotation", "nothing", "--sidecar", f.sidecar()],
+            "no annotation or decoded item nothing",
+        ),
+        (vec!["--annotation", "span"], "bundles no sidecar"),
+        (
+            vec!["--window", "0..1000", "--oversample", "0"],
+            "a whole number from 1",
+        ),
+        (vec!["--window", "0..1000", "--width", "0"], "--width"),
+        (
+            vec!["--window", "0..1000", "--annotation", "span"],
+            "cannot be used with",
+        ),
+    ] {
+        let mut all = vec!["render", rec];
+        all.extend(&args);
+        let (ok, _, err) = tickwave(&all);
+        assert!(!ok, "{args:?}");
+        assert!(err.contains(says), "{args:?}: {err}");
+    }
+    assert!(!png.exists() && !jpg.exists());
+}
+
+#[test]
+fn a_time_render_cant_read_is_named_once_beside_its_flag() {
+    let f = fixture();
+    let (ok, _, err) = tickwave(&["render", f.rec.to_str().unwrap(), "--window", "1.5e3..2"]);
+    assert!(!ok);
+    assert!(err.contains("--window"), "{err}");
+    assert_eq!(err.matches("1.5e3").count(), 1, "{err}");
+}
+
+#[test]
+fn a_png_is_the_render_crates_by_the_outputs_extension_or_as_asked_on_either_face() {
+    let f = fixture();
+    let rec = open(&f.rec);
+    let channels = ALL.iter().map(|n| rec.channel(n).unwrap()).collect();
+    let ask = Ask::new(100_000..300_000, channels).decoders(registry());
+    let scene = render(&rec, &ask, &AtomicBool::new(false), &|_, _, _| {}).unwrap();
+    let (day, night) = (
+        scene.png(Colours::Day).unwrap(),
+        scene.png(Colours::Night).unwrap(),
+    );
+    assert!(day.starts_with(b"\x89PNG\r\n\x1a\n") && day != night);
+    let window = ["--window", "100000..300000"];
+    let png = f.dir.path().join("a.png");
+    let written = |extra: &[&str]| {
+        let mut all = vec![
+            "render",
+            f.rec.to_str().unwrap(),
+            "-o",
+            png.to_str().unwrap(),
+        ];
+        all.extend(window);
+        all.extend(extra);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{extra:?}: {err}");
+        std::fs::read(&png).unwrap()
+    };
+    // By -o's extension, day where no face is asked.
+    assert!(written(&[]) == day);
+    assert!(written(&["--face", "night"]) == night);
+    assert!(written(&["--face", "day"]) == day);
+    // As asked, to standard output.
+    let mut all = vec!["render", f.rec.to_str().unwrap(), "--format", "png"];
+    all.extend(window);
+    let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+        .args(&all)
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stdout == day);
+}
+
+#[test]
+fn a_busy_channel_is_read_from_its_edges_up_to_its_budget_and_from_an_overview_past_it() {
+    let f = fixture();
+    let window = 0..open(&f.rec).length();
+    let whole = [
+        "--window",
+        "0..1040010",
+        "--width",
+        "160",
+        "--scale",
+        "0.25",
+    ];
+    // 160 px wide, the plot 48 to 150, at a quarter of a device px each: 26 columns, so at
+    // k = 1 a budget of 1,664 edges, under SWCLK's 2,078; at 64, 106,496, over them.
+    let exact = {
+        let rec = open(&f.rec);
+        let ask = Ask::new(window.clone(), vec![0, 1, 2])
+            .width(160.0)
+            .scale(0.25)
+            .oversample(Oversample::Exact);
+        drawn(&rec, &ask)
+    };
+    let at = |k: &str| {
+        let mut all = whole.to_vec();
+        all.extend(["--oversample", k]);
+        f.render(&all)
+    };
+    assert!(at("exact") == exact, "exact: not every edge");
+    assert!(at("64") == exact, "within the budget: not every edge");
+    assert!(at("1") != exact, "past it: not an overview");
+}
+
+#[test]
+fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("overlaid.bundle.tickwave");
+    let fixtures = root().join("web/fixtures");
+    let (ok, _, err) = tickwave(&[
+        "bundle",
+        fixtures.join("overlaid.tickwave").to_str().unwrap(),
+        fixtures.join("overlaid.annotations.toml").to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    let rec = open(&bundle);
+    // Every channel, as the command draws them where none is asked for.
+    let ask = |overlays| {
+        let channels = (0..rec.channels().len()).collect();
+        Ask::new(0..rec.length(), channels).overlays(overlays)
+    };
+    let (overlaid, apart) = (drawn(&rec, &ask(None)), drawn(&rec, &ask(Some(Vec::new()))));
+    assert_ne!(overlaid, apart);
+    let out = dir.path().join("out.svg");
+    let path = |p: &Path| p.to_str().unwrap().to_owned();
+    for (args, want) in [(&[][..], &overlaid), (&["--no-overlays"][..], &apart)] {
+        let mut all = vec!["render".to_owned(), path(&bundle), "--window".into()];
+        all.extend([format!("0..{}", rec.length()), "-o".into(), path(&out)]);
+        all.extend(args.iter().map(|a| a.to_string()));
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{args:?}: {err}");
+        same(std::fs::read_to_string(&out).unwrap(), want);
+    }
+}
+
+/// The rails' recording, unbundled, and their sidecar with a stored view's colour added.
+fn rails(dir: &Path) -> (PathBuf, PathBuf) {
+    let fixtures = root().join("web/fixtures");
+    let sidecar = dir.join("overlaid.annotations.toml");
+    let text = std::fs::read_to_string(fixtures.join("overlaid.annotations.toml")).unwrap();
+    std::fs::write(
+        &sidecar,
+        format!("{text}\n[view]\ncolour = [\"#d9480f\", \"#ff8a50\"]\n"),
+    )
+    .unwrap();
+    (fixtures.join("overlaid.tickwave"), sidecar)
+}
+
+/// `tickwave render` of `rec`'s whole length with `args`; its SVG, or its error.
+fn render_all(rec: &Path, length: i64, args: &[&str]) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.svg");
+    let window = format!("0..{length}");
+    let mut all = vec!["render", rec.to_str().unwrap(), "--window", &window];
+    all.extend(["-o", out.to_str().unwrap()]);
+    all.extend(args);
+    let (ok, _, err) = tickwave(&all);
+    match ok {
+        true => Ok(std::fs::read_to_string(&out).unwrap()),
+        false => Err(err),
+    }
+}
+
+/// Every channel of `rec` over its whole length, as the command asks it where none is named.
+fn every(rec: &Recording) -> Ask {
+    Ask::new(0..rec.length(), (0..rec.channels().len()).collect())
+}
+
+#[test]
+fn a_sidecar_given_draws_its_overlays_and_stored_colour_without_an_annotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, sidecar) = rails(dir.path());
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    let rec = Arc::new(recording(&path).with_sidecar(&text, &[]).unwrap());
+    let want = drawn(&rec, &every(&rec));
+    // The overlays' rows and the stored colour, which the recording alone has neither of.
+    let alone = drawn(&open(&path), &every(&open(&path)));
+    assert!(want.contains("I / P") && want.contains("#d9480f"));
+    assert!(!alone.contains("I / P") && !alone.contains("#d9480f"));
+    let got = render_all(
+        &path,
+        rec.length(),
+        &["--sidecar", sidecar.to_str().unwrap()],
+    );
+    same(got.unwrap(), &want);
+}
+
+#[test]
+fn a_sidecar_for_another_recording_is_refused_with_its_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, sidecar) = rails(dir.path());
+    let other = root().join("web/fixtures/energy.tickwave");
+    let err = render_all(&other, 1000, &["--sidecar", sidecar.to_str().unwrap()]).unwrap_err();
+    // Checked against the recording first, as --annotation's lookup checks it.
+    assert!(
+        err.contains("overlaid.annotations.toml: the TOML file is for "),
+        "{err}"
+    );
+    assert!(err.contains("problems"), "{err}");
+}
+
+#[test]
+fn values_fit_draws_each_analog_row_over_the_values_in_the_window() {
+    let path = root().join("web/fixtures/energy.tickwave");
+    let rec = open(&path);
+    // The first 10 ms, before the samples were lost.
+    let ask = Ask::new(0..960_000, (0..rec.channels().len()).collect());
+    let fit = drawn(&rec, &ask.clone().values(Values::Fit));
+    assert_ne!(fit, drawn(&rec, &ask));
+    let mut all = vec!["render", path.to_str().unwrap(), "--window", "0..960000"];
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.svg");
+    all.extend(["--values", "fit", "-o", out.to_str().unwrap()]);
+    let (ok, _, err) = tickwave(&all);
+    assert!(ok, "{err}");
+    same(std::fs::read_to_string(&out).unwrap(), &fit);
+    // `whole` is the default.
+    let whole = render_all(&path, rec.length(), &["--values", "whole"]).unwrap();
+    same(whole, &drawn(&rec, &every(&rec)));
+}
+
+/// The rails' sidecar with a stored view of `view`'s fields, written in `dir`.
+fn rails_viewing(dir: &Path, view: &str) -> PathBuf {
+    let fixtures = root().join("web/fixtures");
+    let text = std::fs::read_to_string(fixtures.join("overlaid.annotations.toml")).unwrap();
+    let sidecar = dir.join("overlaid.annotations.toml");
+    std::fs::write(&sidecar, format!("{text}\n[view]\n{view}")).unwrap();
+    sidecar
+}
+
+/// `tickwave render` of `rec` with `args` alone, no window asked; its SVG, or its error.
+fn render_bare(rec: &Path, args: &[&str]) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.svg");
+    let mut all = vec!["render", rec.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    all.extend(args);
+    let (ok, _, err) = tickwave(&all);
+    match ok {
+        true => Ok(std::fs::read_to_string(&out).unwrap()),
+        false => Err(err),
+    }
+}
+
+#[test]
+fn without_a_window_or_channels_the_stored_view_gives_them_else_the_whole_and_every_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = root().join("web/fixtures/overlaid.tickwave");
+    // The stored view: I, then V5, from 5 ms to 20 ms, the fixture's ticks being microseconds.
+    let sidecar = rails_viewing(
+        dir.path(),
+        "channels = [\"I\", \"V5\"]\nstart = \"5 ms\"\nend = \"20 ms\"\n",
+    );
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    let rec = Arc::new(recording(&path).with_sidecar(&text, &[]).unwrap());
+    let ch =
+        |names: &[&str]| -> Vec<usize> { names.iter().map(|n| rec.channel(n).unwrap()).collect() };
+    let s = sidecar.to_str().unwrap();
+    // Neither given: the stored span and channels.
+    let want = drawn(&rec, &Ask::new(5_000..20_000, ch(&["I", "V5"])));
+    same(render_bare(&path, &["--sidecar", s]).unwrap(), &want);
+    // Channels given: the stored span still, with those channels.
+    let want = drawn(&rec, &Ask::new(5_000..20_000, ch(&["EN"])));
+    same(
+        render_bare(&path, &["--sidecar", s, "--channel", "EN"]).unwrap(),
+        &want,
+    );
+    // A window given: the stored channels over it.
+    let want = drawn(&rec, &Ask::new(0..1_000, ch(&["I", "V5"])));
+    same(
+        render_bare(&path, &["--sidecar", s, "--window", "0..1000"]).unwrap(),
+        &want,
+    );
+    // No stored view: the whole recording and every channel.
+    let plain = open(&path);
+    let want = drawn(&plain, &every(&plain));
+    same(render_bare(&path, &[]).unwrap(), &want);
+}
+
+#[test]
+fn a_bundled_sidecar_that_doesnt_read_draws_every_channel_in_a_row_of_its_own() {
+    use escapement_tickwave_format::bundle::bundle;
+    use escapement_tickwave_format::decode::Footer;
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = root().join("web/fixtures");
+    let plain = std::fs::read(fixtures.join("overlaid.tickwave")).unwrap();
+    let text = std::fs::read_to_string(rails_viewing(
+        dir.path(),
+        "channels = [\"I\"]\nstart = \"5 ms\"\nend = \"20 ms\"\n",
+    ))
+    .unwrap();
+    let files = [("overlaid.annotations.toml".to_owned(), text)].into();
+    let bundled = bundle(&plain, &Footer::parse_file(&plain).unwrap(), files, 3).unwrap();
+    // Read, the bundle gives the stored view: I alone, 5 ms to 20 ms.
+    let good = dir.path().join("good.tickwave");
+    std::fs::write(&good, &bundled).unwrap();
+    let rec = open(&good);
+    let want = drawn(
+        &rec,
+        &Ask::new(5_000..20_000, vec![rec.channel("I").unwrap()]),
+    );
+    same(render_bare(&good, &[]).unwrap(), &want);
+    // Its bundle record broken in the middle: the recording still opens, its sidecar doesn't read.
+    let (at, len) = Footer::parse_file(&bundled).unwrap().bundle.unwrap();
+    let mut broken = bundled;
+    for b in &mut broken[at as usize + len as usize / 2..][..8] {
+        *b ^= 0xff;
+    }
+    let bad = dir.path().join("bad.tickwave");
+    std::fs::write(&bad, &broken).unwrap();
+    let rec = open(&bad);
+    assert!(rec.stored_view().is_err() && rec.overlays().is_err());
+    // The whole recording, every channel in a row of its own, and no failure.
+    let got = render_bare(&bad, &[]).unwrap();
+    same(got.clone(), &drawn(&rec, &every(&rec)));
+    assert!(!got.contains("Rails") && !got.contains("I / P"));
+}

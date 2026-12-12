@@ -45,7 +45,8 @@ label = "NXP's firmware misreads at 25 MHz"
 ```
 
 A file that uses what version 1.1 adds says so, with `format = "tickwave-annotations/1.1"`. Its
-`[[decode]]` tables and its refs to decoded items are described below.
+`[[decode]]` tables and its refs to decoded items are described below. A file that overlays
+channels names version 1.2, `format = "tickwave-annotations/1.2"`, for its `[[overlay]]` tables.
 
 ## A generator's file
 
@@ -79,7 +80,7 @@ roles the generator's lines paint with, each a table as the hand-written file's 
 | `paint` | A role the sidecar declares (below), such as `probe`: the annotation's channels draw over its span in the role's look. |
 | `measure` | `{channel, what}`: the inset shows a measure taken from the channel's edges inside the span (below). The channel must be digital, and the annotation a span. |
 | `values` | Figures the annotation states, by name, each a decimal and its unit (below). |
-| `ref` | Hand-written only: the full id of a generated annotation, whose fields this one takes where it leaves them out; or, in a 1.1 file, the citation of a decoded item, whose label it adds to (see "Decoded items"). This one takes its span and channels. |
+| `ref` | Hand-written only: the full id of a generated annotation, whose fields this one takes where it leaves them out; or, in a file of version 1.1 or later, the citation of a decoded item, whose label it adds to (see "Decoded items"). This one takes its span and channels. |
 
 A file may hold no other fields, `measure`'s included: a misspelt one is an error, not ignored. A
 key stated twice in any object of an annotation, its `measure` and `values` included, is an error
@@ -172,6 +173,48 @@ colour = ["#d9480f", "#ff8a50"]
 Each channel is the recording's, a derived channel included, and named once, and `channels` lists
 at least one. The span lies in the capture and ends after it starts. The table takes no other field.
 
+## Overlays
+
+A hand-written file of version 1.2 or later may hold `[[overlay]]` tables, at most 64. Each one
+draws two or more analog or derived channels in one row of a view, on one value range or each on
+its own, as a scope overlays its traces.
+
+```toml
+[[overlay]]
+label = "Supply current"
+scale = "shared"
+traces = [
+  { channel = "I (verge)", series = "verge" },
+  { channel = "I (stock)", series = "nxp", dash = [2, 1] },
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `scale` | `"shared"`: one value range over every trace, whose channels then share a unit. `"own"`: each trace its own range. Required: a table without it is a problem. |
+| `traces` | Two or more tables, in the order they draw: the later over the earlier. |
+| `traces[].channel` | An analog or derived channel of the recording, or one of a kind the reader doesn't know, which it holds to no kind and no unit. A channel is in one overlay at most, and named once in it. |
+| `traces[].series` | Optional: a series name, such as `verge`, which a page's `--series-<name>` colours. Lower-case letters, digits and `_`, starting with a letter, at most 32 bytes. |
+| `traces[].colour` | Optional: `"#rrggbb"` or a `[day, night]` pair, under the page's series colour, as `[view]`'s `colour`. Where neither gives one, the first trace in the list takes the trace's colour and the rest the second ink, `--ink-2` on a page: by place in the list, as with the dash. |
+| `traces[].dash` | The trace's dash and gap lengths, as a role's `dash` takes them. Optional for the first four traces: where it is left out, the first draws solid and the second to fourth each take a pattern of their place in the list that means nothing else, `--dash-overlay-2` to `--dash-overlay-4` on a page. A trace keeps its pattern in a view that leaves an earlier one out. Required for a fifth trace and later. |
+| `label` | Optional: the row's name, at most 200 bytes. Its traces' channel names, joined by ` / `, where it is left out. |
+
+A table takes no other field, and a trace no other. A reader leaves out an overlay that breaks a
+rule, and draws its channels in rows of their own; it keeps every other overlay. An overlay a
+reader leaves out holds no channel, so a later one may name its channels.
+
+An overlay is part of what the recording shows, not of how a view starts: it applies whichever
+channels a page or a host shows, and a `<tickwave-inset>` draws the same rows as a
+`<tickwave-view>`. A view draws an overlay in one row, at the place in its order of the
+earliest of the overlay's channels it shows: the page's `channels`, else `[view]`'s, else the
+recording's order, or a host's. The overlay's other channels have no row of their own. A
+channel the view doesn't show is left out of the row. So is one it can't read (FORMAT.md,
+"Unavailable channels"), which keeps a row of its own that says so. An overlay with fewer than
+two channels left in its row is a channel's row as any other.
+
+The tables travel with the hand-written file, so a bundle carries them as it carries `[view]`. A
+merge carries none of them, as it carries none of the hand-written file.
+
 ## Decoding
 
 The hand-written file may hold `[[decode]]` tables, at most 64. Each one is an analysis a reader
@@ -258,17 +301,17 @@ at or before the anchor and ends after it, or one of no length that lies at it. 
 an item at or past its end. Such an item resolves to nothing, and a check reports the citation as
 naming an item that doesn't hold its anchor.
 
-In a 1.1 file, a `ref` whose first segment is a `[[decode]]` table's id cites a decoded item. No
-analysis takes a generator's name, so that segment says which of the two a `ref` names. An alias of
-a decoded item takes the item's span and channels, the measure its kind declares, and its values:
-its fields by name, each as its decoder writes it, such as `"0x00000040"` for a register's value. It
-gives no `start`, `end`, `channels` or `measure` of its own: one it gives is a problem. Its own
-`label` comes before the item's, joined by a colon and a space, as one label: "50 MHz asked: 17,095
-transfers, 17,010 OK, 85 WAIT; read data 37.5 MHz, write data 49.9 MHz". An empty label, the alias's
-or the item's, counts as none. Its own `values` add names the item doesn't have. One that names a
-value the item has is a problem, so a file can't restate a figure from the wire, but a page can
-state one the wire doesn't hold beside the ones it does. Its own `kind`, `text` and `paint` stand,
-and its kind is the item's where it gives none.
+In a file of version 1.1 or later, a `ref` whose first segment is a `[[decode]]` table's id cites a
+decoded item. No analysis takes a generator's name, so that segment says which of the two a `ref`
+names. An alias of a decoded item takes the item's span and channels, the measure its kind declares,
+and its values: its fields by name, each as its decoder writes it, such as `"0x00000040"` for a
+register's value. It gives no `start`, `end`, `channels` or `measure` of its own: one it gives is a
+problem. Its own `label` comes before the item's, joined by a colon and a space, as one label: "50
+MHz asked: 17,095 transfers, 17,010 OK, 85 WAIT; read data 37.5 MHz, write data 49.9 MHz". An empty
+label, the alias's or the item's, counts as none. Its own `values` add names the item doesn't have.
+One that names a value the item has is a problem, so a file can't restate a figure from the wire,
+but a page can state one the wire doesn't hold beside the ones it does. Its own `kind`, `text` and
+`paint` stand, and its kind is the item's where it gives none.
 
 ```toml
 [[annotation]]
@@ -376,7 +419,7 @@ the prose cites breaks the build instead of the page. It checks that:
   included;
 - each generator's name is one the rule above allows;
 - ids are unique, hand-written ids hold no `/`, and every `ref` names a generated annotation, or,
-  in a 1.1 file, has a decoded item's shape and names a declared analysis;
+  in a file of version 1.1 or later, has a decoded item's shape and names a declared analysis;
 - an alias of a decoded item gives no span, channels or measure, and names no value the item has
   (with `--decode`, where the item's values are known);
 - every channel exists, a point and a span's `start` lie in `0..length`, and a span's `end` is
@@ -392,6 +435,10 @@ the prose cites breaks the build instead of the page. It checks that:
 - each `[[decode]]` table holds to the rules above: its fields, a unique id, every channel it names
   exists, every `{ analysis }` names another table, and the analyses read each other in no cycle;
   a file holds at most 64, and a file of minor version 0 holds none;
+- each `[[overlay]]` table holds to the rules above: its fields and its traces', a scale, two or
+  more traces each naming an analog or derived channel of the recording, a channel in one overlay
+  at most, a dash for a fifth trace and later, and for a shared scale one unit; a file holds at
+  most 64, and a file of minor version 0 or 1 holds none;
 - with `--decode`: each analysis binds (its decoder is known, its major available, its inputs and
   settings fit), each decoded item a `ref` names exists and is of its kind, and the recording's
   decode record is present and up to date. Anything else exits non-zero.
@@ -415,18 +462,23 @@ A file's `format` names its version: `tickwave-annotations/1` is version 1, mino
 `tickwave-annotations/1.<n>` is minor version `n`. A minor version adds what a reader of an earlier
 one can leave out and still read everything else as the file means it: top-level keys of the
 hand-written file or of a generator's first line, fields of an annotation, of a role, of `measure`,
-of the `[view]` table and of a `[[decode]]` table, and values of `measure`'s `what`.
+of the `[view]` table, of a `[[decode]]` table, of an `[[overlay]]` table and of its traces, and
+values of `measure`'s `what`.
 
 In a file of a later minor version than it knows, a reader leaves out each such key it doesn't know,
 and each `measure` whose `what` it doesn't know. It says which in a note that isn't a problem, and
-keeps the annotation, role, view or analysis they were in. In a file of its own minor version or an
-earlier one, a key it doesn't know is an error, as everywhere else in these files. Any other version
-is another format, which `check` refuses.
+keeps the annotation, role, view, analysis or overlay they were in. In a file of its own minor
+version or an earlier one, a key it doesn't know is an error, as everywhere else in these files.
+Any other version is another format, which `check` refuses.
 
 Version 1.1 adds `[[decode]]` tables and refs to decoded items. A file that names minor version 0
 and holds `[[decode]]` tables is a problem, and its tables aren't read. A 1.0 reader leaves out
 `[[decode]]` in a 1.1 file, with a note. It can't resolve a ref to a decoded item, so it leaves that
 annotation out, as a problem, and reads everything else.
+
+Version 1.2 adds `[[overlay]]` tables. A file that names minor version 0 or 1 and holds
+`[[overlay]]` tables is a problem, and its tables aren't read. A 1.1 reader leaves out `overlay` in
+a 1.2 file, with a note, and draws each channel in a row of its own.
 
 A tool that writes these files again carries what it doesn't know rather than leaving it out. A
 re-cut and repair carry an annotation's keys and `measure`s they don't know, whatever its file's
@@ -443,8 +495,8 @@ them still leaves out, and names, a line that breaks a rule on a key it knows.
 writes a copy of the recording with the sidecar's files in it, so you can share a single file. The
 hand-written file and each generator file's first line go in its annotation bundle, and each
 generator file's other lines in annotation parts (FORMAT.md, "Annotations"). The content id stays
-the same. The roles, the stored view and the `[[decode]]` tables are in the bundle, so a reader has
-them before it reads any part.
+the same. The roles, the stored view, the `[[decode]]` tables and the `[[overlay]]` tables are in
+the bundle, so a reader has them before it reads any part.
 
 ## Merging
 
@@ -478,4 +530,5 @@ merged recording's. Two inputs whose generators declare one name differently, or
 breaks a rule above, stop the merge, because the merged sidecar would fail its check.
 
 A hand-written file's annotations aren't carried, since their times are the input's. The merge says
-how many it left out. Its roles, its stored view and its `[[decode]]` tables aren't carried either.
+how many it left out. Its roles, its stored view, its `[[decode]]` tables and its `[[overlay]]`
+tables aren't carried either.

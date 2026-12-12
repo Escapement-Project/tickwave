@@ -112,7 +112,15 @@ jobs:
 
       - run: cargo build --release --locked -p escapement-tickwave-cli --features viewer --target ${{ matrix.target }}
 
-      # The binary, with the licences and the marks' licence, as the viewer carries the marks.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      # The licence of each crate the binary is built from (about.toml, about.hbs).
+      - run: cargo about generate -m crates/cli/Cargo.toml --features viewer -o THIRD-PARTY-LICENSES.md about.hbs
+
+      # The binary, with the licences, the marks' licence, the fonts' licences and its dependencies'
+      # notices: the viewer carries the marks, and the viewer and `tickwave render` carry the fonts.
       - name: The archive
         shell: bash
         run: |
@@ -120,7 +128,7 @@ jobs:
           exe=tickwave
           [ "$RUNNER_OS" = Windows ] && exe=tickwave.exe
           mkdir -p "archives/$name"
-          cp "target/${{ matrix.target }}/release/$exe" LICENSE-MIT LICENSE-APACHE site/CC-BY-4.0.txt "archives/$name/"
+          cp "target/${{ matrix.target }}/release/$exe" LICENSE-MIT LICENSE-APACHE site/CC-BY-4.0.txt crates/desktop/fonts/*-OFL.txt THIRD-PARTY-LICENSES.md "archives/$name/"
           cd archives
           if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name"; else tar -czf "$name.tar.gz" "$name"; fi
           rm -r "$name"

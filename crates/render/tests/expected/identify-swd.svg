@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="88" viewBox="0 0 1920 176" text-rendering="geometricPrecision">
+<style>
+@font-face{font-family:"tickwave-text-400";font-weight:400;src:url(data:font/ttf;base64,…5324 bytes…) format("truetype")}
+@font-face{font-family:"tickwave-text-500";font-weight:500;src:url(data:font/ttf;base64,…3468 bytes…) format("truetype")}
+.t400{font-family:"tickwave-text-400","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:400}
+.t500{font-family:"tickwave-text-500","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:500}
+.s-hair{stroke:var(--hair,#bccbd3)}
+.f-ink-2{fill:var(--ink-2,#525f6a)}
+.s-ink-2{stroke:var(--ink-2,#525f6a)}
+.f-surface{fill:var(--surface,#eef4f6)}
+.f-trace{fill:var(--ink,#11171d)}
+.s-trace{stroke:var(--ink,#11171d)}
+@media (prefers-color-scheme: dark) {
+.s-hair{stroke:var(--hair,#29333c)}
+.f-ink-2{fill:var(--ink-2,#aab5be)}
+.s-ink-2{stroke:var(--ink-2,#aab5be)}
+.f-surface{fill:var(--surface,#151b21)}
+.f-trace{fill:var(--ink,#e6ebee)}
+.s-trace{stroke:var(--ink,#e6ebee)}
+}
+</style>
+<rect x="0" y="0" width="1920" height="176" class="f-surface"/>
+<text x="12" y="48" class="f-ink-2 t500" font-size="24">SWCLK</text>
+<clipPath id="c1"><rect x="110" y="12" width="1790" height="56"/></clipPath>
+<g clip-path="url(#c1)">
+<path d="M1397 26h19v29h-19z" class="f-trace" fill-opacity="0.502"/>
+<path d="M1423 26h20v29h-20z" class="f-trace" fill-opacity="0.514"/>
+<path d="M1397 23h19v3h-19z" class="f-trace" fill-opacity="0.502"/>
+<path d="M1423 23h20v3h-20z" class="f-trace" fill-opacity="0.514"/>
+<path d="M1397 55h1v3h-1z" class="f-trace" fill-opacity="0.094"/>
+<path d="M1398 55h2v3h-2z" class="f-trace" fill-opacity="0.11"/>
+<path d="M1400 55h1v3h-1z" class="f-trace" fill-opacity="0.141"/>
+<path d="M1401 55h1v3h-1zM1442 55h1v3h-1z" class="f-trace" fill-opacity="0.173"/>
+<path d="M1402 55h3v3h-3zM1407 55h2v3h-2zM1441 55h1v3h-1z" class="f-trace" fill-opacity="0.188"/>
+<path d="M1405 55h2v3h-2zM1440 55h1v3h-1z" class="f-trace" fill-opacity="0.204"/>
+<path d="M1409 55h1v3h-1z" class="f-trace" fill-opacity="0.22"/>
+<path d="M1410 55h2v3h-2z" class="f-trace" fill-opacity="0.235"/>
+<path d="M1412 55h1v3h-1z" class="f-trace" fill-opacity="0.251"/>
+<path d="M1413 55h3v3h-3zM1438 55h2v3h-2z" class="f-trace" fill-opacity="0.267"/>
+<path d="M1436 55h1v3h-1z" class="f-trace" fill-opacity="0.282"/>
+<path d="M1437 55h1v3h-1z" class="f-trace" fill-opacity="0.298"/>
+<path d="M1423 55h1v3h-1z" class="f-trace" fill-opacity="0.314"/>
+<path d="M1434 55h2v3h-2z" class="f-trace" fill-opacity="0.329"/>
+<path d="M1424 55h1v3h-1z" class="f-trace" fill-opacity="0.345"/>
+<path d="M1425 55h1v3h-1z" class="f-trace" fill-opacity="0.376"/>
+<path d="M1433 55h1v3h-1z" class="f-trace" fill-opacity="0.392"/>
+<path d="M1432 55h1v3h-1z" class="f-trace" fill-opacity="0.424"/>
+<path d="M1426 55h6v3h-6z" class="f-trace" fill-opacity="0.486"/>
+<path d="M110 24.5L1397 24.5M1416 24.5L1423 24.5M1443 24.5L1900 24.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<text x="12" y="104" class="f-ink-2 t500" font-size="24">SWDIO</text>
+<clipPath id="c2"><rect x="110" y="68" width="1790" height="56"/></clipPath>
+<g clip-path="url(#c2)">
+<path d="M1398 82h18v29h-18z" class="f-trace" fill-opacity="0.455"/>
+<path d="M1423 82h20v29h-20z" class="f-trace" fill-opacity="0.471"/>
+<path d="M1426 79h2v3h-2zM1429 79h1v3h-1z" class="f-trace" fill-opacity="0.173"/>
+<path d="M1428 79h1v3h-1z" class="f-trace" fill-opacity="0.188"/>
+<path d="M1430 79h1v3h-1z" class="f-trace" fill-opacity="0.204"/>
+<path d="M1431 79h1v3h-1z" class="f-trace" fill-opacity="0.235"/>
+<path d="M1425 79h1v3h-1z" class="f-trace" fill-opacity="0.298"/>
+<path d="M1432 79h1v3h-1z" class="f-trace" fill-opacity="0.314"/>
+<path d="M1424 79h1v3h-1z" class="f-trace" fill-opacity="0.345"/>
+<path d="M1433 79h1v3h-1z" class="f-trace" fill-opacity="0.361"/>
+<path d="M1423 79h1v3h-1z" class="f-trace" fill-opacity="0.376"/>
+<path d="M1398 79h18v3h-18zM1434 79h1v3h-1z" class="f-trace" fill-opacity="0.455"/>
+<path d="M1435 79h8v3h-8z" class="f-trace" fill-opacity="0.471"/>
+<path d="M1440 111h1v3h-1zM1442 111h1v3h-1z" class="f-trace" fill-opacity="0.22"/>
+<path d="M1438 111h2v3h-2zM1441 111h1v3h-1z" class="f-trace" fill-opacity="0.235"/>
+<path d="M1398 111h3v3h-3z" class="f-trace" fill-opacity="0.251"/>
+<path d="M1415 111h1v3h-1z" class="f-trace" fill-opacity="0.267"/>
+<path d="M1406 111h1v3h-1zM1408 111h1v3h-1zM1436 111h2v3h-2z" class="f-trace" fill-opacity="0.282"/>
+<path d="M1407 111h1v3h-1z" class="f-trace" fill-opacity="0.298"/>
+<path d="M1402 111h1v3h-1zM1404 111h2v3h-2zM1409 111h1v3h-1zM1413 111h2v3h-2z" class="f-trace" fill-opacity="0.314"/>
+<path d="M1401 111h1v3h-1zM1403 111h1v3h-1z" class="f-trace" fill-opacity="0.329"/>
+<path d="M1410 111h1v3h-1z" class="f-trace" fill-opacity="0.345"/>
+<path d="M1411 111h1v3h-1z" class="f-trace" fill-opacity="0.361"/>
+<path d="M1412 111h1v3h-1zM1435 111h1v3h-1z" class="f-trace" fill-opacity="0.376"/>
+<path d="M1423 111h12v3h-12z" class="f-trace" fill-opacity="0.471"/>
+<path d="M110 80.5L1398 80.5M1416 80.5L1423 80.5M1443 80.5L1900 80.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<path d="M110 129L1900 129" class="s-hair" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<path d="M281 128L281 136M453 128L453 136M623 128L623 136M795 128L795 136M965 128L965 136M1137 128L1137 136M1307 128L1307 136M1479 128L1479 136M1649 128L1649 136M1821 128L1821 136" class="s-ink-2" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<text x="251.48" y="160" class="f-ink-2 t400" font-size="22">50 ms</text>
+<text x="416.257" y="160" class="f-ink-2 t400" font-size="22">100 ms</text>
+<text x="587.195" y="160" class="f-ink-2 t400" font-size="22">150 ms</text>
+<text x="758.132" y="160" class="f-ink-2 t400" font-size="22">200 ms</text>
+<text x="929.07" y="160" class="f-ink-2 t400" font-size="22">250 ms</text>
+<text x="1100.007" y="160" class="f-ink-2 t400" font-size="22">300 ms</text>
+<text x="1270.945" y="160" class="f-ink-2 t400" font-size="22">350 ms</text>
+<text x="1441.882" y="160" class="f-ink-2 t400" font-size="22">400 ms</text>
+<text x="1612.82" y="160" class="f-ink-2 t400" font-size="22">450 ms</text>
+<text x="1783.757" y="160" class="f-ink-2 t400" font-size="22">500 ms</text>
+</svg>

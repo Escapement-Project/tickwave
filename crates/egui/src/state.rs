@@ -47,6 +47,10 @@ pub struct ViewState {
     /// fill, in proportion to the others'. One for a channel the graph draws no row for is
     /// passed over.
     pub heights: BTreeMap<usize, f32>,
+    /// Row heights the reader set for overlaid rows, as `heights`, by the first channel in each
+    /// overlay's list of traces, whichever of them a graph shows. An overlaid row is at least as
+    /// tall as its names column needs.
+    pub overlay_heights: BTreeMap<usize, f32>,
     /// The focused note in the lane of notes, by annotation id: drawn in ink and its bounds ruled
     /// across the rows. A click on a note sets it; a host may too.
     pub note: Option<String>,
@@ -61,8 +65,44 @@ impl Default for ViewState {
             selection: None,
             select_mode: false,
             heights: BTreeMap::new(),
+            overlay_heights: BTreeMap::new(),
             note: None,
         }
+    }
+}
+
+/// Where a row's height is kept: a channel's row's by its channel in `ViewState::heights`, an
+/// overlaid row's by its overlay's first channel in `overlay_heights`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kept {
+    Channel(usize),
+    Overlay(usize),
+}
+
+impl ViewState {
+    fn kept(&mut self, k: Kept) -> (&mut BTreeMap<usize, f32>, usize) {
+        match k {
+            Kept::Channel(c) => (&mut self.heights, c),
+            Kept::Overlay(c) => (&mut self.overlay_heights, c),
+        }
+    }
+
+    /// The height the reader set for the row `k` keeps, if any.
+    pub(crate) fn height(&self, k: Kept) -> Option<f32> {
+        match k {
+            Kept::Channel(c) => self.heights.get(&c).copied(),
+            Kept::Overlay(c) => self.overlay_heights.get(&c).copied(),
+        }
+    }
+
+    pub(crate) fn set_height(&mut self, k: Kept, h: f32) {
+        let (heights, key) = self.kept(k);
+        heights.insert(key, h);
+    }
+
+    pub(crate) fn unset_height(&mut self, k: Kept) {
+        let (heights, key) = self.kept(k);
+        heights.remove(&key);
     }
 }
 

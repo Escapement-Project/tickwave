@@ -2475,7 +2475,7 @@ fn a_later_minor_versions_generator_file_comes_over_whole() {
     let id = footer.header.content_id;
     let head = |id: &dyn std::fmt::Display| {
         format!(
-            r#"{{"format":"tickwave-annotations/1.2","source":"dec","version":"9f3c2e1","recording_id":"{id}","role":[{{"name":"probe","shade":1}}],"palette":"warm"}}"#
+            r#"{{"format":"tickwave-annotations/1.3","source":"dec","version":"9f3c2e1","recording_id":"{id}","role":[{{"name":"probe","shade":1}}],"palette":"warm"}}"#
         )
     };
     let lines = [

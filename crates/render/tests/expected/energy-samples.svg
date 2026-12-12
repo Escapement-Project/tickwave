@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 1280 480" text-rendering="geometricPrecision">
+<style>
+@font-face{font-family:"tickwave-text-400";font-weight:400;src:url(data:font/ttf;base64,…6208 bytes…) format("truetype")}
+@font-face{font-family:"tickwave-text-500";font-weight:500;src:url(data:font/ttf;base64,…2432 bytes…) format("truetype")}
+.t400{font-family:"tickwave-text-400","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:400}
+.t500{font-family:"tickwave-text-500","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:500}
+.s-hair{stroke:var(--hair,#bccbd3)}
+.f-ink-2{fill:var(--ink-2,#525f6a)}
+.s-ink-2{stroke:var(--ink-2,#525f6a)}
+.f-surface{fill:var(--surface,#eef4f6)}
+.f-trace{fill:var(--ink,#11171d)}
+.s-trace{stroke:var(--ink,#11171d)}
+@media (prefers-color-scheme: dark) {
+.s-hair{stroke:var(--hair,#29333c)}
+.f-ink-2{fill:var(--ink-2,#aab5be)}
+.s-ink-2{stroke:var(--ink-2,#aab5be)}
+.f-surface{fill:var(--surface,#151b21)}
+.f-trace{fill:var(--ink,#e6ebee)}
+.s-trace{stroke:var(--ink,#e6ebee)}
+}
+</style>
+<rect x="0" y="0" width="1280" height="480" class="f-surface"/>
+<text x="12" y="204" class="f-ink-2 t500" font-size="24">V</text>
+<text x="17.288" y="150" class="f-ink-2 t400" font-size="22">3.305 V</text>
+<text x="17.288" y="260" class="f-ink-2 t400" font-size="22">3.285 V</text>
+<path d="M104 139L1260 139M104 257L1260 257" class="s-hair" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<clipPath id="c1"><rect x="104" y="124" width="1156" height="144"/></clipPath>
+<g clip-path="url(#c1)">
+<path d="M104 166L140.992 160L177.984 154L214.976 166L251.968 160L288.96 154L325.952 166L362.944 160L399.936 154L436.928 166L473.92 160L510.912 154L547.904 166L584.896 160L621.888 154L658.88 166L695.872 160L732.864 154L769.856 166L806.848 160L843.84 154L880.832 166L917.824 160L954.816 154L991.808 166L1028.8 160L1065.792 154L1102.784 166L1139.776 160L1176.768 154L1213.76 166L1250.752 160L1287.744 154" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+<path d="M107 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM143.992 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM180.984 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM217.976 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM254.968 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM291.96 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM328.952 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM365.944 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM402.936 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM439.928 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM476.92 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM513.912 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM550.904 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM587.896 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM624.888 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM661.88 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM698.872 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM735.864 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM772.856 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM809.848 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM846.84 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM883.832 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM920.824 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM957.816 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM994.808 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1031.8 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1068.792 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1105.784 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1142.776 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1179.768 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1216.76 166a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1253.752 160a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1290.744 154a3 3 0 1 0 -6 0a3 3 0 1 0 6 0z" class="f-trace"/>
+</g>
+<text x="12" y="364" class="f-ink-2 t500" font-size="24">I</text>
+<text x="24.13" y="310" class="f-ink-2 t400" font-size="22">1.8 mA</text>
+<text x="24.13" y="420" class="f-ink-2 t400" font-size="22">1.0 mA</text>
+<path d="M104 299L1260 299M104 417L1260 417" class="s-hair" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<clipPath id="c2"><rect x="104" y="284" width="1156" height="144"/></clipPath>
+<g clip-path="url(#c2)">
+<path d="M104 416L140.992 415.862L177.984 415.874L214.976 415.886L251.968 415.899L288.96 415.911L325.952 415.923L362.944 415.935L399.936 415.947L436.928 415.959L473.92 415.971L510.912 415.984L547.904 415.996L584.896 415.858L621.888 415.87L658.88 415.882L695.872 415.894L732.864 415.907L769.856 415.919L806.848 415.931L843.84 415.943L880.832 415.955L917.824 415.967L954.816 415.979L991.808 415.992L1028.8 415.854L1065.792 415.866L1102.784 415.878L1139.776 415.89L1176.768 415.902L1213.76 415.914L1250.752 415.927L1287.744 415.939" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+<path d="M107 416a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM143.992 415.862a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM180.984 415.874a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM217.976 415.886a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM254.968 415.899a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM291.96 415.911a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM328.952 415.923a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM365.944 415.935a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM402.936 415.947a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM439.928 415.959a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM476.92 415.971a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM513.912 415.984a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM550.904 415.996a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM587.896 415.858a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM624.888 415.87a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM661.88 415.882a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM698.872 415.894a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM735.864 415.907a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM772.856 415.919a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM809.848 415.931a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM846.84 415.943a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM883.832 415.955a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM920.824 415.967a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM957.816 415.979a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM994.808 415.992a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1031.8 415.854a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1068.792 415.866a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1105.784 415.878a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1142.776 415.89a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1179.768 415.902a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1216.76 415.914a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1253.752 415.927a3 3 0 1 0 -6 0a3 3 0 1 0 6 0zM1290.744 415.939a3 3 0 1 0 -6 0a3 3 0 1 0 6 0z" class="f-trace"/>
+</g>
+<path d="M104 433L1260 433" class="s-hair" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<path d="M289 432L289 440M475 432L475 440M659 432L659 440M845 432L845 440M1029 432L1029 440M1215 432L1215 440" class="s-ink-2" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<text x="262.593" y="464" class="f-ink-2 t400" font-size="22">50 µs</text>
+<text x="441.393" y="464" class="f-ink-2 t400" font-size="22">100 µs</text>
+<text x="626.353" y="464" class="f-ink-2 t400" font-size="22">150 µs</text>
+<text x="811.313" y="464" class="f-ink-2 t400" font-size="22">200 µs</text>
+<text x="996.273" y="464" class="f-ink-2 t400" font-size="22">250 µs</text>
+<text x="1181.233" y="464" class="f-ink-2 t400" font-size="22">300 µs</text>
+</svg>

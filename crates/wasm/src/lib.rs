@@ -13,7 +13,7 @@ use std::ops::ControlFlow;
 
 #[cfg(feature = "annotations")]
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Included, Pending, Role, View,
+    self, Analysis, Annotation, Included, Overlay, Pending, Role, View,
 };
 use escapement_tickwave_format::decode::{
     self, BlockChannel, BlockRef, DecodeError, Footer, Index, LevelRef, List,
@@ -316,15 +316,14 @@ impl Recording {
         Ok(Float64Array::from(&values[..]))
     }
 
-    /// The value one step of derived channel `d`'s code stands for, where its operation gives an
-    /// integer code (FORMAT.md, "Derived channels"); undefined for an f64 result, or a channel
-    /// this version doesn't compute.
+    /// The value one step of derived channel `d` stands for, where both its operands are `int`
+    /// (FORMAT.md, "Derived channels"; `Product::step`); undefined for a float operand, a product
+    /// with an offset, or a channel this version doesn't compute.
     #[wasm_bindgen(js_name = derivedStep)]
     pub fn derived_step(&self, d: usize) -> Option<f64> {
-        match self.footer().products.get(d).copied().flatten()?.2 {
-            Product::Int { num, den, .. } | Product::Difference { num, den, .. } => Some(num / den),
-            Product::F64 { .. } | Product::F64Difference { .. } => None,
-        }
+        let (_, _, product) = self.footer().products.get(d).copied().flatten()?;
+        let (scale, _) = product.step()?;
+        Some(scale.num() as f64 / scale.den() as f64)
     }
 
     /// Resolves and checks a sidecar: the hand-written TOML file parsed and written out as JSON,
@@ -360,6 +359,7 @@ impl Recording {
             notes: annotations::notes_json(hand, &included),
             roles: annotations::roles_json(hand, &included).0,
             view: annotations::view_json(hand, header).ok().flatten(),
+            overlays: annotations::overlays_json(hand, header).0,
         };
         Ok(serde_json::to_string(&out).expect("annotations serialise"))
     }
@@ -1079,6 +1079,7 @@ impl Recording {
             notes: annotations::notes_json(hand, &included),
             roles,
             view,
+            overlays: annotations::overlays_json(hand, header).0,
         };
         Ok(serde_json::to_string(&out).expect("annotations serialise"))
     }
@@ -1167,6 +1168,8 @@ struct Apart<'a> {
     notes: Vec<String>,
     roles: Vec<Role>,
     view: Option<View>,
+    /// The overlays that hold to the rules (ANNOTATIONS.md, "Overlays").
+    overlays: Vec<Overlay>,
 }
 
 /// A sidecar resolved whole: its annotations, and what it declares beside them.
@@ -1181,6 +1184,8 @@ struct Sidecar<'a> {
     notes: Vec<String>,
     roles: Vec<Role>,
     view: Option<View>,
+    /// The overlays that hold to the rules (ANNOTATIONS.md, "Overlays").
+    overlays: Vec<Overlay>,
 }
 
 #[cfg(feature = "annotations")]

@@ -5,14 +5,15 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use escapement_tickwave_format::annotations::Annotation;
 use escapement_tickwave_format::annotations::roles::dash_fits;
+use escapement_tickwave_format::annotations::{Annotation, Colour, OverlayScale};
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap, Ratio};
 use escapement_tickwave_view::columns::{
     self, AnalogOverview, DigitalOverview, Edges, Grid, SampleRuns, Samples, State,
 };
 use escapement_tickwave_view::notes::{self, NoteIn};
+use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
@@ -187,6 +188,10 @@ fn readouts() {
             ratio(&a["m"])
         )),
         "format_bytes" => json!(readouts::format_bytes(uint(&a["n"]))),
+        "nice_step" => readouts::nice_step(f(&a["x"])).map_or(
+            Value::Null,
+            |s| json!({"step": num(s.step), "place": s.place}),
+        ),
         "format_rate" => json!(readouts::format_rate(
             uint(&a["periods"]),
             int(&a["span"]),
@@ -221,6 +226,12 @@ fn readouts() {
             int(&a["end"])
         )),
         "format_count" => json!(readouts::format_count(int(&a["n"]))),
+        "format_marks_said" => json!(readouts::format_marks_said(
+            f(&a["top"]),
+            f(&a["bottom"]),
+            int(&a["place"]) as i32,
+            a["unit"].as_str().unwrap()
+        )),
         "format_marks" => readouts::format_marks(
             f(&a["top"]),
             f(&a["bottom"]),
@@ -373,10 +384,34 @@ fn scale() {
         )),
         "fit_range" => scale::fit_range(f(&a["min"]), f(&a["max"]), &limits(&a["limits"]))
             .map_or(Value::Null, range_out),
-        "range_marks" => scale::range_marks(range_in(&a["range"])).map_or(
+        "rounded" => scale::rounded(range_in(&a["range"]), opt(&a["resolution"], f)).map_or(
             Value::Null,
-            |m| json!({"top": num(m.top), "bottom": num(m.bottom), "place": m.place}),
+            |r| json!({"lo": num(r.lo), "hi": num(r.hi), "place": r.place}),
         ),
+        "range_marks" => scale::range_marks(range_in(&a["range"]), opt(&a["resolution"], f))
+            .map_or(
+                Value::Null,
+                |m| json!({"top": num(m.top), "bottom": num(m.bottom), "place": m.place}),
+            ),
+        "edge_place" => json!(scale::edge_place(
+            range_in(&a["range"]),
+            opt(&a["resolution"], f)
+        )),
+        "mark_places" => {
+            let m = &a["marks"];
+            let marks = scale::Marks {
+                top: f(&m["top"]),
+                bottom: f(&m["bottom"]),
+                place: int(&m["place"]) as i32,
+            };
+            let places = scale::mark_places(range_in(&a["range"]), &marks);
+            json!(
+                places
+                    .iter()
+                    .map(|&(v, under)| json!([num(v), under]))
+                    .collect::<Vec<_>>()
+            )
+        }
         other => panic!("scale has no {other}"),
     });
 }
@@ -985,6 +1020,209 @@ fn notes() {
             );
             json!([r.start, r.end])
         }
+        "inset_window" => {
+            let pad = match (a["pad_share"].as_f64(), a["pad_ticks"].as_i64()) {
+                (Some(share), _) => notes::Pad::Share(share),
+                (None, Some(ticks)) => notes::Pad::Ticks(ticks),
+                (None, None) => notes::Pad::default(),
+            };
+            let r =
+                notes::inset_window(int(&a["start"]), a["end"].as_i64(), int(&a["length"]), pad);
+            json!([r.start, r.end])
+        }
         other => panic!("notes has no {other}"),
     });
+}
+
+fn dash_out(d: &Dash) -> Value {
+    match d {
+        Dash::Solid => json!("solid"),
+        Dash::Pattern(p) => floats_out(p),
+    }
+}
+
+fn dash_in(v: &Value) -> Dash {
+    match v.as_str() {
+        Some("solid") => Dash::Solid,
+        _ => Dash::Pattern(floats(v)),
+    }
+}
+
+fn overlay_scale(v: &Value) -> OverlayScale {
+    match v.as_str() {
+        Some("shared") => OverlayScale::Shared,
+        Some("own") => OverlayScale::Own,
+        other => panic!("no scale {other:?}"),
+    }
+}
+
+fn ranges_in(v: &Value) -> Vec<Option<ValueRange>> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|r| opt(r, range_in))
+        .collect()
+}
+
+fn ranges_out(rs: &[Option<ValueRange>]) -> Value {
+    Value::Array(
+        rs.iter()
+            .map(|r| r.map_or(Value::Null, range_out))
+            .collect(),
+    )
+}
+
+fn limits_out(l: &ScaleLimits) -> Value {
+    json!({"whole": range_out(l.whole), "min_span": num(l.min_span), "max_span": num(l.max_span)})
+}
+
+#[test]
+fn overlay() {
+    let indices = |v: &Value| -> Vec<usize> { ticks(v).into_iter().map(|c| c as usize).collect() };
+    run("overlay", |name, a, _| match name {
+        "rows" => {
+            let members: Vec<Vec<usize>> = a["overlays"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(indices)
+                .collect();
+            let rows = overlay::rows(&indices(&a["order"]), members, &indices(&a["unavailable"]));
+            Value::Array(
+                (rows.iter())
+                    .map(|r| match r {
+                        RowOf::Channel(c) => json!({"channel": c}),
+                        RowOf::Overlay { overlay, traces } => {
+                            json!({"overlay": overlay, "traces": traces})
+                        }
+                    })
+                    .collect(),
+            )
+        }
+        "ranges" => ranges_out(&overlay::ranges(
+            overlay_scale(&a["scale"]),
+            &ranges_in(&a["fits"]),
+        )),
+        "limits" => {
+            let resolutions: Vec<Option<f64>> = a["resolutions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| opt(r, f))
+                .collect();
+            let got = overlay::limits(
+                overlay_scale(&a["scale"]),
+                &ranges_in(&a["wholes"]),
+                &resolutions,
+            );
+            Value::Array(
+                got.iter()
+                    .map(|l| l.as_ref().map_or(Value::Null, limits_out))
+                    .collect(),
+            )
+        }
+        "zoom_each" | "move_each" => {
+            let ranges: Vec<ValueRange> = a["ranges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(range_in)
+                .collect();
+            let lims: Vec<ScaleLimits> =
+                a["limits"].as_array().unwrap().iter().map(limits).collect();
+            let got = match name {
+                "zoom_each" => overlay::zoom_each(&ranges, &lims, f(&a["place"]), f(&a["factor"])),
+                _ => overlay::move_each(&ranges, &lims, f(&a["share"])),
+            };
+            Value::Array(got.into_iter().map(range_out).collect())
+        }
+        "resolutions" | "wholes" => {
+            let own: Vec<Option<f64>> = (a["own"].as_array().unwrap().iter())
+                .map(|r| opt(r, f))
+                .collect();
+            let scale = overlay_scale(&a["scale"]);
+            match name {
+                "resolutions" => Value::Array(
+                    (overlay::resolutions(scale, &own).into_iter())
+                        .map(|r| r.map_or(Value::Null, num))
+                        .collect(),
+                ),
+                _ => Value::Array(
+                    (overlay::wholes(scale, &ranges_in(&a["raws"]), &own).into_iter())
+                        .map(|w| {
+                            w.map_or(
+                                Value::Null,
+                                |w| json!({"lo": num(w.lo), "hi": num(w.hi), "place": w.place}),
+                            )
+                        })
+                        .collect(),
+                ),
+            }
+        }
+        "dash_runs" => {
+            let steep = (a["steep"].as_array().unwrap().iter()).map(|r| (f(&r[0]), f(&r[1])));
+            let got = overlay::dash_runs(f(&a["a"]), f(&a["b"]), &floats(&a["pattern"]), steep);
+            Value::Array(
+                got.into_iter()
+                    .map(|(x0, x1)| json!([num(x0), num(x1)]))
+                    .collect(),
+            )
+        }
+        "neutral" => overlay::neutral(uint(&a["place"]) as usize).map_or(
+            Value::Null,
+            |n| json!({"token": n.token, "fallback": floats_out(n.fallback)}),
+        ),
+        "dash" => {
+            let given = opt(&a["dash"], floats);
+            let tokens = a["tokens"].as_object().unwrap().clone();
+            dash_out(&overlay::dash(
+                given.as_deref(),
+                uint(&a["place"]) as usize,
+                |name| tokens.get(name).map(floats),
+            ))
+        }
+        "colour" => {
+            let own = opt(&a["colour"], |c| Colour {
+                day: c["day"].as_str().unwrap().into(),
+                night: c["night"].as_str().unwrap().into(),
+            });
+            match overlay::colour(
+                a["series"].as_str().map(str::to_owned),
+                own.as_ref(),
+                uint(&a["place"]) as usize,
+                bit(&a["night"]),
+            ) {
+                TraceColour::Series(c) => json!(c),
+                TraceColour::Stored([r, g, b]) => json!(format!("#{r:02x}{g:02x}{b:02x}")),
+                TraceColour::Trace => json!("trace"),
+                TraceColour::Ink2 => json!("ink2"),
+            }
+        }
+        "swatch_length" => num(overlay::swatch_length(
+            &dash_in(&a["dash"]),
+            f(&a["line_width"]),
+            f(&a["at_least"]),
+        )),
+        other => panic!("overlay has no {other}"),
+    });
+}
+
+/// The neutral dashes' fallbacks are the values tickwave's copy of the design system's tokens
+/// gives, which the design job holds to the site's: the renderers that read the tokens and those
+/// that can't draw alike.
+#[test]
+fn the_neutral_dashes_fallbacks_are_the_tokens() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../site/tokens.css");
+    let css = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    for n in overlay::NEUTRAL {
+        let at = css
+            .find(&format!("{}:", n.token))
+            .unwrap_or_else(|| panic!("no {}", n.token));
+        let value = css[at + n.token.len() + 1..].split(';').next().unwrap();
+        let numbers: Vec<f64> = value
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
+        assert_eq!(numbers, n.fallback, "{}", n.token);
+    }
 }

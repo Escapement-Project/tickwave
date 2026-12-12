@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_format::annotations::{
-    Included, analyses, generator_roles, generator_source, resolve, roles, view,
+    Included, OverlayScale, analyses, generator_roles, generator_source, overlays, resolve, roles,
+    view,
 };
 use escapement_tickwave_format::header::Header;
 
@@ -83,6 +84,7 @@ fn every_example_in_annotations_md_reads() {
             | "The stored view"
             | "Decoding"
             | "Decoded items"
+            | "Overlays"
             | "Values" => "toml",
             "A generator's file" => "",
             other => panic!("an example under {other:?}, which this test has no rule for"),
@@ -96,6 +98,7 @@ fn every_example_in_annotations_md_reads() {
             ("A generator's file", 2),
             ("Decoded items", 1),
             ("Decoding", 1),
+            ("Overlays", 1),
             ("Roles", 1),
             ("The hand-written file", 1),
             ("The stored view", 1),
@@ -153,6 +156,20 @@ fn every_example_in_annotations_md_reads() {
     let got = resolve(&around(".1", &alias), &inc, &h, None).unwrap();
     assert_eq!(got.pending.len(), 1);
     assert_eq!(got.pending[0].1.id, "session-50");
+
+    // An overlay, of two channels in amps the examples' recording is given.
+    let currents = ["I (verge)", "I (stock)"];
+    let amps = currents
+        .iter()
+        .fold(h.clone(), |h, name| common::with_analog(h, name, "A"));
+    let overlaid = around(".2", &block(&all, "Overlays", 0));
+    let (got, problems) = overlays(&overlaid, &amps);
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].scale, OverlayScale::Shared);
+    let channels: Vec<&str> = got[0].traces.iter().map(|t| t.channel.as_str()).collect();
+    assert_eq!(channels, currents);
+    resolve(&overlaid, &inc, &amps, None).unwrap();
 
     // Values, on an alias of a session the generator's file here doesn't hold: the test gives one.
     let session = format!(

@@ -916,6 +916,17 @@ pub fn format_marks(top: f64, bottom: f64, place: i32, unit: &str) -> Option<(St
     ))
 }
 
+/// What a scale's marks say, as its accessible name reads them: "{bottom} to {top}", each as
+/// `format_marks` reads it, or the one value where the two meet. None where `format_marks` gives
+/// none.
+pub fn format_marks_said(top: f64, bottom: f64, place: i32, unit: &str) -> Option<String> {
+    let (t, b) = format_marks(top, bottom, place, unit)?;
+    Some(match top == bottom {
+        true => t,
+        false => format!("{b} to {t}"),
+    })
+}
+
 /// 1, 2 or 5 times a power of ten, and that power's exponent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NiceStep {

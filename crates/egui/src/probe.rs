@@ -18,8 +18,8 @@ use escapement_tickwave_view::{
     AnalogColumns, ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges,
 };
 
-use crate::draw::TraceRow;
-use crate::graph::{Layout, View};
+use crate::draw::{Pen, TraceRow, swatch};
+use crate::graph::{KEY_GAP, Layout, Overlaid, View};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held, Measure, Measured};
 
@@ -29,6 +29,8 @@ pub(crate) const REST: f64 = 0.15;
 /// The reading where one pixel holds several edges, after its edges and its share of time high.
 const ZOOM_IN: &str = "zoom in to measure";
 const UNMEASURED: &str = "unmeasured";
+/// An overlaid row's line for a trace that holds no value at the pointer.
+const NONE_READ: &str = "–";
 const EDGES_LOST: &str = "edges lost";
 const MEASURING: &str = "measuring…";
 /// Room between the reading and what it sits beside, and inside its box, in points.
@@ -51,8 +53,11 @@ const _: () = assert!(SPOT < GAP);
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Reading {
-    /// The row's channel.
+    /// The row's channel: an overlaid row's first trace's.
     pub channel: usize,
+    /// The channels read: the row's, or each trace an overlaid row shows, in its list's order, a
+    /// line each.
+    pub traces: Vec<usize>,
     /// The tick read.
     pub tick: i64,
     /// The reading's lines, as drawn.
@@ -97,7 +102,10 @@ pub(crate) struct Probed {
     pub name: String,
     pub reading: Reading,
     pub mark: Option<Mark>,
-    pub spot: Option<Spot>,
+    /// Where each trace read is marked, by its index among the graph's traces.
+    pub spots: Vec<(usize, Spot)>,
+    /// An overlaid row's: each line's trace's pen and its swatch's length, which go before it.
+    pub swatches: Vec<(Pen, f32)>,
     /// The middle of the pulse it measures, where it is marked, which its reading goes under;
     /// else the pointer's x, which the reading sits beside.
     pub under: f32,
@@ -108,12 +116,14 @@ pub(crate) struct Probed {
     pub stale: Option<Measure>,
 }
 
-/// The row at `p`, if any: the trace's plot, or a lane, across the plot's width.
+/// The row at `p`, if any: a trace's plot, an overlaid row's by its first trace, or a lane,
+/// across the plot's width.
 fn row_at(p: Pos2, layout: &Layout) -> Option<(Row, Rect)> {
     if p.x < layout.plot.left() || p.x >= layout.plot.right() {
         return None;
     }
     if let Some(i) = layout.traces.iter().position(|r| r.contains(p)) {
+        let i = layout.lead(i);
         return Some((Row::Trace(i), layout.traces[i]));
     }
     let i = layout.lanes.iter().position(|r| r.contains(p))?;
@@ -226,9 +236,6 @@ pub(crate) fn read(
         Row::Trace(i) => traces.get(i)?.channel,
         Row::Lane(i) => *lanes.get(i)?,
     };
-    let info = facts.channels.get(channel)?;
-    let at = held.request.channels.iter().position(|&c| c == channel)?;
-    let step = held.steps.get(at).copied().unwrap_or(Ratio::ONE);
     let answer = &held.answer;
     let tick = view.tick(p.x).floor() as i64;
     let (grid, around) = (answer.grid, &answer.around);
@@ -236,40 +243,67 @@ pub(crate) fn read(
         return None;
     }
     let k = column_of(&grid, tick)?;
-    let head = Head {
-        view,
-        held,
-        facts,
-        info,
-        step,
-        tick,
-        k,
-        c0: grid.x0 + k as f64 * grid.per,
-        c1: grid.x0 + (k + 1) as f64 * grid.per,
+    // What reads trace `channel`, `i` among the graph's traces, or a lane: its facts and its step,
+    // where the answer holds it.
+    let head = |channel: usize| {
+        let at = held.request.channels.iter().position(|&c| c == channel)?;
+        let head = Head {
+            view,
+            held,
+            facts,
+            info: facts.channels.get(channel)?,
+            step: held.steps.get(at).copied().unwrap_or(Ratio::ONE),
+            tick,
+            k,
+            c0: grid.x0 + k as f64 * grid.per,
+            c1: grid.x0 + (k + 1) as f64 * grid.per,
+        };
+        Some((at, head))
     };
-    let probed = Probed {
+    let probed = |name: String| Probed {
         row,
         rect,
-        name: info.name.clone(),
+        name,
         reading: Reading {
             channel,
+            traces: vec![channel],
             tick,
             lines: Vec::new(),
             measuring: false,
         },
         mark: None,
-        spot: None,
+        spots: Vec::new(),
+        swatches: Vec::new(),
         under: p.x,
         wants: None,
         stale: None,
     };
+    let i = match row {
+        Row::Trace(i) => i,
+        Row::Lane(_) => 0,
+    };
+    if let Some(o) = layout
+        .overlaid_of(i)
+        .filter(|_| matches!(row, Row::Trace(_)))
+    {
+        return Some(read_overlaid(
+            probed(String::new()),
+            o,
+            traces,
+            facts,
+            head,
+            flag,
+        ));
+    }
+    let (at, head) = head(channel)?;
+    let probed = probed(head.info.name.clone());
     match answer.channels.get(at)? {
         Drawn::Analog {
             columns,
             samples,
             lost,
             ..
-        } => read_trace(probed, &head, columns, samples.as_deref(), lost, flag),
+        } => read_trace(probed, &head, i, columns, samples.as_deref(), lost, flag),
         Drawn::Digital {
             columns,
             gaps,
@@ -289,11 +323,64 @@ pub(crate) fn read(
     }
 }
 
+/// Overlaid row `o`'s reading: a line a trace it shows, in its list's order, its channel's name
+/// then its value or range as a channel's row reads it, marked by a spot; "–" where it holds none.
+/// `head` gives what reads a channel, where the answer holds it.
+fn read_overlaid<'h>(
+    mut probed: Probed,
+    o: &Overlaid,
+    traces: &[TraceRow<'_>],
+    facts: &Facts,
+    head: impl Fn(usize) -> Option<(usize, Head<'h>)>,
+    flag: (Option<usize>, Option<&str>),
+) -> Probed {
+    let blank = probed.clone();
+    let mut channels = Vec::with_capacity(o.traces.len());
+    for &(t, _) in &o.traces {
+        let c = traces[t].channel;
+        let name = facts.channels.get(c).map_or("", |c| c.name.as_str());
+        channels.push(c);
+        let read = head(c).and_then(|(at, head)| {
+            let Some(Drawn::Analog {
+                columns,
+                samples,
+                lost,
+                ..
+            }) = head.held.answer.channels.get(at)
+            else {
+                return None;
+            };
+            read_trace(
+                blank.clone(),
+                &head,
+                t,
+                columns,
+                samples.as_deref(),
+                lost,
+                flag,
+            )
+        });
+        match read {
+            Some(r) => {
+                probed
+                    .reading
+                    .lines
+                    .push(format!("{name} {}", r.reading.lines.join(" ")));
+                probed.spots.extend(r.spots);
+            }
+            None => probed.reading.lines.push(format!("{name} {NONE_READ}")),
+        }
+    }
+    probed.reading.traces = channels;
+    probed
+}
+
 /// An analog channel's reading, as the trace's: the value or the range its column draws at the
-/// tick, marked by a spot, and `flag`'s word where the flag is high there.
+/// tick, marked by a spot on trace `trace`, and `flag`'s word where the flag is high there.
 fn read_trace(
     mut probed: Probed,
     head: &Head,
+    trace: usize,
     columns: &AnalogColumns,
     samples: Option<&[Point]>,
     lost: &[Range<i64>],
@@ -337,7 +424,8 @@ fn read_trace(
         },
         AnalogAt::None => return None,
     };
-    (probed.reading.lines, probed.spot) = (lines, Some(spot));
+    probed.reading.lines = lines;
+    probed.spots.push((trace, spot));
     if flagged && let Some(word) = flag_word {
         probed.reading.lines.push(word.into());
     }
@@ -624,18 +712,25 @@ pub(crate) fn tall(row: Rect, tallest: f32) -> bool {
     row.height() >= 3.0 * tallest
 }
 
-/// The height of the tallest reading `row` gives: on the trace a value, with the host's word for a
-/// flagged sample where it names one; on a lane a measured pulse's six lines, its edges lost on
-/// one side.
-pub(crate) fn tallest(ui: &Ui, row: Row, flag_word: Option<&str>, palette: &Palette) -> f32 {
+/// The height of the tallest reading `row`, of `traces` traces, gives: on a trace a value, with the
+/// host's word for a flagged sample where it names one; on an overlaid row a line a trace; on a
+/// lane a measured pulse's six lines, its edges lost on one side.
+pub(crate) fn tallest(
+    ui: &Ui,
+    row: Row,
+    traces: usize,
+    flag_word: Option<&str>,
+    palette: &Palette,
+) -> f32 {
     let lines: Vec<String> = match row {
+        Row::Trace(_) if traces > 1 => vec!["0".to_owned(); traces],
         Row::Trace(_) => std::iter::once("0")
             .chain(flag_word)
             .map(str::to_owned)
             .collect(),
         Row::Lane(_) => vec!["0".to_owned(); 6],
     };
-    size_of(&lay_out(ui, &lines, palette, false)).y
+    size_of(&lay_out(ui, &lines, palette, false, false), &[], false).y
 }
 
 /// Where the reading goes, `size` points on its lines or `one` on one line, for the row `probed`
@@ -742,7 +837,7 @@ pub(crate) fn place(
         };
         y.map(|y| Rect::from_min_size(pos2(x, y), size))
     };
-    if layout.traces.len() + layout.lanes.len() > 1
+    if layout.order.len() > 1
         || (row.top() - layout.rect.top()).max(layout.rect.bottom() - row.bottom()) >= size.y + GAP
     {
         if let Some(r) = beside(size) {
@@ -759,12 +854,14 @@ pub(crate) fn place(
 }
 
 /// The reading's lines laid out: the first in `ink`, the rest in `ink_2`, a level word set as
-/// wide as "high". On one line, joined, where `one`.
+/// wide as "high"; an overlaid row's, `swatched`, alike in ink. On one line, joined, where `one`:
+/// an overlaid row's each its own, followed by a comma, so its swatch goes before it.
 pub(crate) fn lay_out(
     ui: &Ui,
     lines: &[String],
     palette: &Palette,
     one: bool,
+    swatched: bool,
 ) -> Vec<std::sync::Arc<egui::Galley>> {
     let font = palette.figures.clone();
     let width = |s: &str| {
@@ -790,29 +887,59 @@ pub(crate) fn lay_out(
         }
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    if one {
-        return vec![job(&lines.join(", "), palette.ink)];
+    match (one, swatched) {
+        (true, false) => vec![job(&lines.join(", "), palette.ink)],
+        (true, true) => (lines.iter().enumerate())
+            .map(|(i, l)| match i + 1 < lines.len() {
+                true => job(&format!("{l}, "), palette.ink),
+                false => job(l, palette.ink),
+            })
+            .collect(),
+        (false, _) => (lines.iter().enumerate())
+            .map(|(i, l)| {
+                job(
+                    l,
+                    if i == 0 || swatched {
+                        palette.ink
+                    } else {
+                        palette.ink_2
+                    },
+                )
+            })
+            .collect(),
     }
-    (lines.iter().enumerate())
-        .map(|(i, l)| job(l, if i == 0 { palette.ink } else { palette.ink_2 }))
-        .collect()
 }
 
-/// The reading's size, laid out as `galleys`, its padding about it.
-pub(crate) fn size_of(galleys: &[std::sync::Arc<egui::Galley>]) -> Vec2 {
-    let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
-    let h: f32 = galleys.iter().map(|g| g.size().y).sum();
+/// The reading's size, laid out as `galleys`, each after its swatch of `swatches` where it has
+/// them, on one line where `one`; its padding about it.
+pub(crate) fn size_of(
+    galleys: &[std::sync::Arc<egui::Galley>],
+    swatches: &[(Pen, f32)],
+    one: bool,
+) -> Vec2 {
+    let lead = |i: usize| swatches.get(i).map_or(0.0, |(_, length)| length + KEY_GAP);
+    let widths = (galleys.iter().enumerate()).map(|(i, g)| lead(i) + g.size().x);
+    let heights = galleys.iter().map(|g| g.size().y);
+    let (w, h) = match one && !swatches.is_empty() {
+        true => (widths.sum(), heights.fold(0.0, f32::max)),
+        false => (widths.fold(0.0, f32::max), heights.sum()),
+    };
     vec2(w + 2.0 * PAD, h + 2.0 * PAD)
 }
 
 /// Paints the reading at `rect`, clipped to `clip`, over everything else, on the palette's
-/// `surface` with a `hair` edge, and gives it to AccessKit as a label: the row's name, then the
-/// lines.
+/// `surface` with a `hair` edge, each line after its trace's swatch where it has one, on one line
+/// where `one`; and gives it to AccessKit as a label: the row's name, then the lines.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a reading, its lines laid out, where it goes and the palette"
+)]
 pub(crate) fn paint(
     ui: &Ui,
     id: egui::Id,
     probed: &Probed,
     galleys: Vec<std::sync::Arc<egui::Galley>>,
+    one: bool,
     rect: Rect,
     clip: Rect,
     palette: &Palette,
@@ -825,11 +952,19 @@ pub(crate) fn paint(
         Stroke::new(1.0, palette.hair),
         StrokeKind::Inside,
     );
-    let mut y = rect.top() + PAD;
-    for g in galleys {
-        let h = g.size().y;
-        painter.galley(pos2(rect.left() + PAD, y), g, palette.ink);
-        y += h;
+    let mut at = rect.min + vec2(PAD, PAD);
+    for (i, g) in galleys.into_iter().enumerate() {
+        let size = g.size();
+        let mut x = at.x;
+        if let Some((pen, length)) = probed.swatches.get(i) {
+            swatch(&painter, pos2(x, at.y + size.y / 2.0), *length, pen);
+            x += length + KEY_GAP;
+        }
+        painter.galley(pos2(x, at.y), g, palette.ink);
+        match one && !probed.swatches.is_empty() {
+            true => at.x = x + size.x,
+            false => at.y += size.y,
+        }
     }
     let label = format!("{}: {}", probed.name, probed.reading.lines.join(", "));
     ui.interact(rect.intersect(clip), id.with("reading"), Sense::hover())

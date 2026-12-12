@@ -73,6 +73,19 @@ pub fn candidates<'a>(
         .filter(|text| !text.is_empty())
 }
 
+/// The first of `labels`, fullest first as `candidates` gives them, as `lay` lays it out, that
+/// `width` says is at most `room` wide: what a box draws. Each is laid out only until one fits;
+/// None where none does.
+#[inline]
+pub fn first_fitting<T>(
+    labels: impl IntoIterator<Item = String>,
+    room: f32,
+    lay: impl FnMut(String) -> T,
+    width: impl Fn(&T) -> f32,
+) -> Option<T> {
+    labels.into_iter().map(lay).find(|t| width(t) <= room)
+}
+
 /// Item `id` of `items` once it has closed: what a label naming a linked item's field reads.
 #[inline]
 fn closed<'a>(items: &'a BTreeMap<Id, Item>, id: &Id) -> Option<&'a Item> {
@@ -256,6 +269,39 @@ mod tests {
     use escapement_tickwave_decode::{
         Cause, FieldDecl, FieldId, FieldType, KindDecl, Need, Reason, Span,
     };
+
+    /// A box draws the fullest of its labels that fits its room, laying each out only until one
+    /// does: as wide as the room fits, a point less doesn't.
+    #[test]
+    fn a_box_draws_the_fullest_label_that_fits_laying_each_out_only_until_one_does() {
+        let labels = ["READ 0x1234", "READ", "R"].map(String::from);
+        let measured = std::cell::RefCell::new(Vec::new());
+        let lay = |s: String| {
+            measured.borrow_mut().push(s.clone());
+            s
+        };
+        // Six points a character.
+        let width = |s: &String| s.chars().count() as f32 * 6.0;
+        let fit = |room: f32| first_fitting(labels.clone(), room, lay, width);
+        assert_eq!(fit(66.0).as_deref(), Some("READ 0x1234"));
+        assert_eq!(fit(65.0).as_deref(), Some("READ"));
+        assert_eq!(fit(6.0).as_deref(), Some("R"));
+        assert_eq!(fit(5.0), None);
+        assert_eq!(
+            measured.take(),
+            [
+                "READ 0x1234",
+                "READ 0x1234",
+                "READ",
+                "READ 0x1234",
+                "READ",
+                "R",
+                "READ 0x1234",
+                "READ",
+                "R",
+            ]
+        );
+    }
 
     /// An item of kind 0 of a schema whose fields are `fields`, holding `values` in field order.
     fn item(values: Vec<Value>) -> Item {

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="144" viewBox="0 0 960 288" text-rendering="geometricPrecision">
+<style>
+@font-face{font-family:"tickwave-text-400";font-weight:400;src:url(data:font/ttf;base64,…4040 bytes…) format("truetype")}
+@font-face{font-family:"tickwave-text-500";font-weight:500;src:url(data:font/ttf;base64,…3436 bytes…) format("truetype")}
+.t400{font-family:"tickwave-text-400","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:400}
+.t500{font-family:"tickwave-text-500","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:500}
+.s-hair{stroke:var(--hair,#bccbd3)}
+.f-ink-2{fill:var(--ink-2,#525f6a)}
+.s-ink-2{stroke:var(--ink-2,#525f6a)}
+.f-surface{fill:var(--surface,#eef4f6)}
+.s-trace{stroke:var(--ink,#11171d)}
+@media (prefers-color-scheme: dark) {
+.s-hair{stroke:var(--hair,#29333c)}
+.f-ink-2{fill:var(--ink-2,#aab5be)}
+.s-ink-2{stroke:var(--ink-2,#aab5be)}
+.f-surface{fill:var(--surface,#151b21)}
+.s-trace{stroke:var(--ink,#e6ebee)}
+}
+</style>
+<rect x="0" y="0" width="960" height="288" class="f-surface"/>
+<text x="12" y="48" class="f-ink-2 t500" font-size="24">TCK</text>
+<clipPath id="c1"><rect x="80" y="12" width="860" height="56"/></clipPath>
+<g clip-path="url(#c1)">
+<path d="M80 24.5L80 24.5L80 56.5L101.5 56.5L101.5 24.5L123 24.5L123 56.5L144.5 56.5L144.5 24.5L166 24.5L166 56.5L187.5 56.5L187.5 24.5L209 24.5L209 56.5L230.5 56.5L230.5 24.5L252 24.5L252 56.5L273.5 56.5L273.5 24.5L295 24.5L295 56.5L316.5 56.5L316.5 24.5L338 24.5L338 56.5L359.5 56.5L359.5 24.5L381 24.5L381 56.5L402.5 56.5L402.5 24.5L424 24.5L424 56.5L445.5 56.5L445.5 24.5L467 24.5L467 56.5L488.5 56.5L488.5 24.5L510 24.5L510 56.5L531.5 56.5L531.5 24.5L553 24.5L553 56.5L574.5 56.5L574.5 24.5L596 24.5L596 56.5L617.5 56.5L617.5 24.5L639 24.5L639 56.5L660.5 56.5L660.5 24.5L682 24.5L682 56.5L703.5 56.5L703.5 24.5L725 24.5L725 56.5L746.5 56.5L746.5 24.5L768 24.5L768 56.5L789.5 56.5L789.5 24.5L811 24.5L811 56.5L832.5 56.5L832.5 24.5L854 24.5L854 56.5L875.5 56.5L875.5 24.5L897 24.5L897 56.5L918.5 56.5L918.5 24.5L940 24.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<text x="12" y="104" class="f-ink-2 t500" font-size="24">TMS</text>
+<clipPath id="c2"><rect x="80" y="68" width="860" height="56"/></clipPath>
+<g clip-path="url(#c2)">
+<path d="M80 112.5L381 112.5L381 80.5L467 80.5L467 112.5L510 112.5L510 80.5L596 80.5L596 112.5L940 112.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<text x="12" y="160" class="f-ink-2 t500" font-size="24">TDI</text>
+<clipPath id="c3"><rect x="80" y="124" width="860" height="56"/></clipPath>
+<g clip-path="url(#c3)">
+<path d="M80 168.5L424 168.5L424 136.5L682 136.5L682 168.5L725 168.5L725 136.5L768 136.5L768 168.5L811 168.5L811 136.5L940 136.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<text x="12" y="216" class="f-ink-2 t500" font-size="24">TDO</text>
+<clipPath id="c4"><rect x="80" y="180" width="860" height="56"/></clipPath>
+<g clip-path="url(#c4)">
+<path d="M80 192.5L123 192.5L123 224.5L166 224.5L166 192.5L209 192.5L209 224.5L295 224.5L295 192.5L338 192.5L338 224.5L424 224.5L424 192.5L725 192.5L725 224.5L854 224.5L854 192.5L897 192.5L897 224.5L940 224.5" class="s-trace" fill="none" stroke-width="3" stroke-miterlimit="10"/>
+</g>
+<path d="M80 241L940 241" class="s-hair" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<path d="M295 240L295 248M511 240L511 248M725 240L725 248" class="s-ink-2" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<text x="262.473" y="272" class="f-ink-2 t400" font-size="22">105 µs</text>
+<text x="477.473" y="272" class="f-ink-2 t400" font-size="22">110 µs</text>
+<text x="692.473" y="272" class="f-ink-2 t400" font-size="22">115 µs</text>
+</svg>

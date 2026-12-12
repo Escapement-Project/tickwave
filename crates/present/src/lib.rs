@@ -38,8 +38,8 @@ pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
 pub use layout::{Driven, Kept, Lanes, driver_paint, every_cell, painted, spans};
 pub use rank::rank;
 pub use text::{
-    Labels, Row, candidates, field_name, flat_fields, heading, label, link_role, part_texts,
-    part_title, status, time, unknowns, when,
+    Labels, Row, candidates, field_name, first_fitting, flat_fields, heading, label, link_role,
+    part_texts, part_title, status, time, unknowns, when,
 };
 
 /// Whether an item is a condition: closed incomplete, or holding a value it could not know.

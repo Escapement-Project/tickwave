@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use egui::{Color32, FontId, Visuals};
 use escapement_tickwave_view::format::annotations::Colour;
-use escapement_tickwave_view::roles::{Host, rgb};
+use escapement_tickwave_view::overlay::{self, Overlay, TraceColour};
+use escapement_tickwave_view::roles::{Dash, Host, rgb};
+
+use crate::graph::KEY_SWATCH;
 
 /// Every colour, font, opacity and line weight the graph uses; it has none of its own. A host
 /// starts from `from_visuals` and sets what its own tokens give.
@@ -21,6 +24,13 @@ pub struct Palette {
     /// recording's declaration (ANNOTATIONS.md, "Roles"), as a page's `--tickwave-role-<name>`
     /// tokens are. A weight or a dash past a declaration's bounds is left to the declaration.
     pub roles: BTreeMap<String, Host<Color32>>,
+    /// The host's colour for each series an overlaid trace may name, by the series' name, as a
+    /// page's `--series-<name>` tokens give them: over the trace's own colour (`overlay::colour`).
+    pub series: BTreeMap<String, Color32>,
+    /// The host's line patterns by token name, `--dash-overlay-2` and so on, as dash and gap
+    /// lengths in points at a 2 point line: where it gives one, the neutral dash an overlaid trace
+    /// takes by its place is the host's (`overlay::dash`), else the view's own.
+    pub dashes: BTreeMap<String, Vec<f32>>,
     /// What the graph stands on, and the halo of a marker line and the ground under its label.
     pub surface: Color32,
     /// Rules: the value marks and the time axis's ticks across the plot.
@@ -59,13 +69,15 @@ impl Palette {
     /// the theme's warning colour; figures and labels in the host's monospace font at 11 points;
     /// the web's opacities and its line weight, 1.5 points, and a decoded part's fill at 0.18,
     /// which the web does not draw. The trace takes the recording's stored colour where it has
-    /// one, on the theme's face, and the host sets no role's look.
+    /// one, on the theme's face, and the host sets no role's look, series colour or line pattern.
     pub fn from_visuals(v: &Visuals) -> Self {
         let ink = v.text_color();
         Self {
             trace: None,
             dark: v.dark_mode,
             roles: BTreeMap::new(),
+            series: BTreeMap::new(),
+            dashes: BTreeMap::new(),
             surface: v.panel_fill,
             hair: mix(ink, v.panel_fill, 0.22),
             ink,
@@ -90,17 +102,50 @@ impl Palette {
             .or(stored.map(|[r, g, b]| Color32::from_rgb(r, g, b)))
             .unwrap_or(self.ink)
     }
+
+    /// How trace `place` of overlay `o` draws, `trace` the colour a channel's row draws in: its
+    /// colour (`overlay::colour`), this palette's for its series over its own; and its dash in line
+    /// widths (`overlay::dash`), this palette's line patterns over the view's.
+    pub(crate) fn overlay_look(
+        &self,
+        o: &Overlay,
+        place: usize,
+        trace: Color32,
+    ) -> (Color32, Dash) {
+        let t = &o.traces()[place];
+        let series = t.series().and_then(|s| self.series.get(s)).copied();
+        let colour = match overlay::colour(series, t.colour(), place, self.dark) {
+            TraceColour::Series(c) => c,
+            TraceColour::Stored([r, g, b]) => Color32::from_rgb(r, g, b),
+            TraceColour::Trace => trace,
+            TraceColour::Ink2 => self.ink_2,
+        };
+        let token =
+            |name: &str| (self.dashes.get(name)).map(|d| d.iter().map(|&x| f64::from(x)).collect());
+        (colour, overlay::dash(t.dash(), place, token))
+    }
+
+    /// The length of the key's swatch for trace `place` of overlay `o`: a whole period of its dash
+    /// at this palette's line weight (`overlay::swatch_length`), at least `KEY_SWATCH`.
+    pub(crate) fn swatch(&self, o: &Overlay, place: usize) -> f32 {
+        let (_, dash) = self.overlay_look(o, place, self.ink);
+        let weight = f64::from(self.line_weight);
+        overlay::swatch_length(&dash, weight, f64::from(KEY_SWATCH)) as f32
+    }
 }
 
 /// The Escapement Project's desktop face, as its apps draw the graph: the face's colours, the
 /// figures in its figures role and the labels in its code role, and the rest as `from_visuals`
-/// gives it, the opacities and the line weight the web's. `dark` is a face whose page is darker
-/// than its ink. The trace takes the recording's stored colour. The fonts are the ones
+/// gives it, the opacities and the line weight the web's; its series colours, and the line patterns
+/// an overlaid trace takes by its place. `dark` is a face whose page is darker than its ink. The
+/// trace takes the recording's stored colour. The fonts are the ones
 /// `escapement_tickwave_desktop::install` adds, which the host installs before drawing.
 #[cfg(feature = "face")]
 impl From<&escapement_tickwave_desktop::Face> for Palette {
     fn from(face: &escapement_tickwave_desktop::Face) -> Self {
         use escapement_tickwave_desktop::Role;
+        use escapement_tickwave_desktop::tokens::{DASH_OVERLAY_2, DASH_OVERLAY_3, DASH_OVERLAY_4};
+        use escapement_tickwave_view::overlay::NEUTRAL;
         let light = |c: Color32| egui::Rgba::from(c).intensity();
         let mut p = Self::from_visuals(&if light(face.page) < light(face.ink) {
             Visuals::dark()
@@ -114,6 +159,15 @@ impl From<&escapement_tickwave_desktop::Face> for Palette {
         p.attention_fill = face.attention_fill;
         p.attention_ink = face.attention_ink;
         p.wash = face.wash();
+        p.series = BTreeMap::from([
+            ("verge".to_owned(), face.series_verge),
+            ("nxp".to_owned(), face.series_nxp),
+            ("context".to_owned(), face.series_context),
+        ]);
+        let patterns = [DASH_OVERLAY_2, DASH_OVERLAY_3, DASH_OVERLAY_4];
+        p.dashes = (NEUTRAL.iter().zip(patterns))
+            .map(|(n, d)| (n.token.to_owned(), d.to_vec()))
+            .collect();
         p.figures = Role::Figures.font();
         p.labels = Role::Code.font();
         p
@@ -136,6 +190,7 @@ pub(crate) fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
 mod tests {
     use egui::{Color32, FontFamily};
     use escapement_tickwave_desktop::{DAY, NIGHT};
+    use escapement_tickwave_view::overlay::NEUTRAL;
 
     use super::Palette;
 
@@ -171,6 +226,25 @@ mod tests {
             );
             assert_eq!(p.labels.size, 12.0);
             assert_eq!(p.labels.family, FontFamily::Monospace);
+        }
+    }
+
+    /// The series as `site/tokens.css` states them, read by hand; the face's line patterns are the
+    /// view's own fallbacks, two copies of the design system's that must agree.
+    #[test]
+    fn a_face_gives_its_series_colours_and_the_overlay_patterns() {
+        let (day, night) = (Palette::from(&DAY), Palette::from(&NIGHT));
+        assert_eq!(day.series["verge"], Color32::from_rgb(0x0f, 0x8a, 0x6c));
+        assert_eq!(day.series["nxp"], Color32::from_rgb(0x2a, 0x78, 0xd6));
+        assert_eq!(night.series["verge"], Color32::from_rgb(0x1a, 0xa3, 0x84));
+        assert_eq!(night.series["context"], Color32::from_rgb(0xaa, 0xb5, 0xbe));
+        for p in [&day, &night] {
+            assert_eq!(p.series.len(), 3);
+            assert_eq!(p.dashes.len(), NEUTRAL.len());
+            for n in &NEUTRAL {
+                let given: Vec<f64> = p.dashes[n.token].iter().map(|&x| f64::from(x)).collect();
+                assert_eq!(given, n.fallback, "{}", n.token);
+            }
         }
     }
 }

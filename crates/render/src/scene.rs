@@ -1,0 +1,167 @@
+//! What a render draws, as a list both writers take: rects, stroked paths and text, in device
+//! pixels, each in a colour role and an opacity, some under a clip.
+
+use std::collections::BTreeSet;
+
+use escapement_tickwave_view::format::annotations::Colour;
+use escapement_tickwave_view::format::annotations::roles::Role;
+
+use crate::text::Face;
+
+/// A colour: one of the design system's roles, the trace's, or an overlaid trace's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Paint {
+    /// A role of site/tokens.css by its name, `ink-2` say.
+    Role(&'static str),
+    /// The trace's: the series where the ask names one, then the design system's value of it,
+    /// else the stored view's colour, else ink (web/src/palette.ts, `resolvePalette`).
+    Trace,
+    /// An overlaid trace's, by its place in `Scene::overlaid`.
+    Overlaid(usize),
+    /// A decoder role's, by its place in `Scene::roles`: a part of a decoded item filled in the
+    /// colour of who drives it.
+    Driver(usize),
+}
+
+/// Where an overlaid trace's colour comes from (`overlay::colour`): its series where it names one,
+/// then the design system's value of it, else its own colour, else its place in its overlay's
+/// list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OverlaidColour {
+    pub series: Option<String>,
+    pub own: Option<Colour>,
+    pub place: usize,
+}
+
+/// A stroke's dash: its dash and gap lengths, and how far into them the path starts, in device px.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Dash {
+    pub pattern: Vec<f64>,
+    pub offset: f64,
+}
+
+/// The roles a render draws with: none of them may be one the reader's contrast setting changes
+/// (tokens.rs holds it to that).
+pub(crate) const ROLES: [&str; 5] = ["surface", "ink", "ink-2", "hair", "attention-ink"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Item {
+    Rect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        paint: Paint,
+        alpha: f64,
+    },
+    /// Columns a device px wide from `left`, each filled `depth` deep from `y` at its opacity out
+    /// of 255: a layer of a trace's fills, as a canvas draws a strip of one-pixel columns
+    /// stretched to the layer's depth.
+    Strip {
+        left: f64,
+        y: f64,
+        depth: f64,
+        alpha: Vec<u8>,
+        paint: Paint,
+    },
+    /// Stroked, not filled: each run a move then lines, `width` wide, butt ends and mitred joins
+    /// as a canvas strokes, dashed where `dash` says.
+    Path {
+        runs: Vec<Vec<(f64, f64)>>,
+        width: f64,
+        paint: Paint,
+        dash: Option<Dash>,
+    },
+    /// Filled: each run a closed outline, at `alpha`, as a canvas fills a path of them with the
+    /// nonzero rule.
+    Area {
+        runs: Vec<Vec<(f64, f64)>>,
+        paint: Paint,
+        alpha: f64,
+    },
+    /// A filled circle of `radius` about each point.
+    Dots {
+        at: Vec<(f64, f64)>,
+        radius: f64,
+        paint: Paint,
+    },
+    /// Its baseline's start at (x, y). Where it is wider than `squeeze`, it is drawn squeezed into
+    /// that width, as a canvas's `fillText` with a `maxWidth` draws it.
+    Text {
+        x: f64,
+        y: f64,
+        face: Face,
+        size: f64,
+        paint: Paint,
+        text: String,
+        squeeze: Option<f64>,
+    },
+    /// A rect's outline, `width` wide, centred on its edges, as a canvas strokes a `rect`.
+    Outline {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        width: f64,
+        paint: Paint,
+    },
+    /// `items` drawn inside `rects` alone.
+    Clip {
+        rects: Vec<(f64, f64, f64, f64)>,
+        items: Vec<Item>,
+    },
+}
+
+/// A strip's columns at one opacity, run by run: each run's first column, the column past its
+/// last, and its opacity out of 255; runs at none left out.
+pub(crate) fn strip_runs(alpha: &[u8]) -> impl Iterator<Item = (usize, usize, u8)> + '_ {
+    let mut c = 0;
+    std::iter::from_fn(move || {
+        while c < alpha.len() {
+            let (a, start) = (alpha[c], c);
+            while c < alpha.len() && alpha[c] == a {
+                c += 1;
+            }
+            if a > 0 {
+                return Some((start, c, a));
+            }
+        }
+        None
+    })
+}
+
+/// The trace's colour as a render knows it: the series the ask names, and the stored view's
+/// colour, day and night.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Trace {
+    pub series: Option<String>,
+    pub stored: Option<(String, String)>,
+}
+
+/// A window of a recording drawn: its size in CSS pixels, how many device pixels each takes, the
+/// drawing list, the overlaid traces' colours, and the text it holds by face.
+#[derive(Clone, Debug)]
+pub struct Scene {
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) scale: f64,
+    pub(crate) items: Vec<Item>,
+    pub(crate) trace: Trace,
+    pub(crate) overlaid: Vec<OverlaidColour>,
+    /// The sidecar's roles, then each decoder role it doesn't declare, in its analyses' order:
+    /// what a `Paint::Driver` names, and its place among them its colour's fallback.
+    pub(crate) roles: Vec<Role>,
+    pub(crate) drawn: Vec<(Face, BTreeSet<char>)>,
+}
+
+impl Scene {
+    /// Its width in CSS pixels: what an image of it is shown at.
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+
+    /// Its height in CSS pixels.
+    pub fn height(&self) -> f64 {
+        self.height
+    }
+}

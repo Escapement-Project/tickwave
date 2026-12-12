@@ -86,7 +86,7 @@ test(
     assert.deepEqual(later.list, known.list);
     assert.deepEqual(later.problems, known.problems);
     assert.deepEqual(known.notes, []);
-    assert.deepEqual(later.notes, ['identify-swd.swd.jsonl: "tickwave-annotations/1.2" is newer than this reader, which leaves out annotation.confidence']);
+    assert.deepEqual(later.notes, ['identify-swd.swd.jsonl: "tickwave-annotations/1.3" is newer than this reader, which leaves out annotation.confidence']);
   },
 );
 

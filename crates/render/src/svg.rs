@@ -1,0 +1,504 @@
+//! The drawing list as an SVG that stands alone: shown at the scene's CSS size, its coordinates
+//! device pixels. Each colour is a page's token with the design system's value after it, by day,
+//! and by night where the reader's system is, so the image follows the reader's face and, set
+//! inline in a page of the project, that page's tokens. The faces it uses are subsets in data URIs,
+//! so text stays text and loads nothing.
+
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+use std::fmt::Write;
+
+use escapement_tickwave_view::overlay::{self, TraceColour};
+use escapement_tickwave_view::roles::{self, Host, LookColour};
+
+use crate::Error;
+use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace, strip_runs};
+use crate::text::font_face;
+use crate::tokens;
+
+/// A number as SVG takes it: to a thousandth of a device pixel, no trailing zeros.
+fn num(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    match s {
+        "-0" | "" => "0".to_owned(),
+        s => s.to_owned(),
+    }
+}
+
+/// Each run of at least `least` points a move then lines, closed where `close` says: a path's `d`.
+fn path_d(runs: &[Vec<(f64, f64)>], least: usize, close: bool) -> String {
+    let mut d = String::new();
+    for run in runs.iter().filter(|r| r.len() >= least) {
+        for (k, (x, y)) in run.iter().enumerate() {
+            let op = if k == 0 { 'M' } else { 'L' };
+            let _ = write!(d, "{op}{} {}", num(*x), num(*y));
+        }
+        if close {
+            d.push('Z');
+        }
+    }
+    d
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whether a paint fills or strokes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Use {
+    Fill,
+    Stroke,
+}
+
+impl Use {
+    fn property(self) -> &'static str {
+        match self {
+            Use::Fill => "fill",
+            Use::Stroke => "stroke",
+        }
+    }
+}
+
+/// The class a paint takes for a use: `f-ink-2`, `s-trace`.
+fn class(paint: Paint, use_: Use) -> String {
+    let p = match use_ {
+        Use::Fill => 'f',
+        Use::Stroke => 's',
+    };
+    match paint {
+        Paint::Role(name) => format!("{p}-{name}"),
+        Paint::Trace => format!("{p}-trace"),
+        Paint::Overlaid(k) => format!("{p}-overlaid{k}"),
+        Paint::Driver(k) => format!("{p}-driver{k}"),
+    }
+}
+
+/// A paint's value on a face: the page's tokens it takes, the first a page sets winning, and the
+/// colour where it sets none. The SVG writes it as nested `var()`s; a raster takes the colour.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Value {
+    tokens: Vec<String>,
+    pub colour: String,
+}
+
+impl Value {
+    fn of(colour: String) -> Self {
+        Value {
+            tokens: vec![],
+            colour,
+        }
+    }
+
+    /// The same, under the page's token `name`, which a page that sets it takes first.
+    fn under(mut self, name: String) -> Self {
+        self.tokens.insert(0, name);
+        self
+    }
+
+    fn css(&self) -> String {
+        (self.tokens.iter().rev()).fold(self.colour.clone(), |inner, t| {
+            format!("var(--{t},{inner})")
+        })
+    }
+}
+
+/// A role's value: the page's token, else the design system's value on the face.
+fn role(name: &str, night: bool) -> Value {
+    debug_assert!(
+        crate::scene::ROLES.contains(&name),
+        "{name} is not in ROLES"
+    );
+    let pair = tokens::role(name).unwrap_or_else(|| panic!("a role tokens.css gives: {name}"));
+    let value = if night { &pair.night } else { &pair.day };
+    Value::of(value.clone()).under(name.to_owned())
+}
+
+/// Series `name`'s value on a face: the page's token, else the design system's value of it, as a
+/// role's falls back on its, else `own` where tokens.css gives the series none.
+fn series(name: &str, own: Value, night: bool) -> Value {
+    let token = format!("series-{name}");
+    let value = match tokens::role(&token) {
+        Some(pair) => Value::of((if night { &pair.night } else { &pair.day }).clone()),
+        None => own,
+    };
+    value.under(token)
+}
+
+/// The trace's value on a face, as web/src/palette.ts resolves it on a page with the design
+/// system's tokens: the series (`series`), else the stored colour, else ink.
+fn trace(t: &Trace, night: bool) -> Value {
+    let own = match &t.stored {
+        Some((day, n)) => Value::of((if night { n } else { day }).clone()),
+        None => role("ink", night),
+    };
+    match &t.series {
+        Some(name) => series(name, own, night),
+        None => own,
+    }
+}
+
+/// An overlaid trace's value on a face, as web/src/render/overlay.ts's `traceColour` takes it: its
+/// series where it names one (`series`), else its own colour, else its place's, the first the
+/// trace's as a channel's row has it and every later one the second ink.
+fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> Value {
+    let own = match overlay::colour::<Infallible>(None, l.own.as_ref(), l.place, night) {
+        TraceColour::Stored([r, g, b]) => Value::of(format!("#{r:02x}{g:02x}{b:02x}")),
+        TraceColour::Trace => trace(t, night),
+        TraceColour::Ink2 => role("ink-2", night),
+        TraceColour::Series(never) => match never {},
+    };
+    match &l.series {
+        Some(name) => series(name, own, night),
+        None => own,
+    }
+}
+
+/// Decoder role `k` of `scene.roles` on a face, as web/src/roles.ts's `roleLook` takes its colour:
+/// the page's `--tickwave-role-<name>`, else the colour the sidecar declares, else its place's,
+/// the first role the trace's and every later one ink.
+fn driver(scene: &Scene, k: usize, night: bool) -> Value {
+    let name = &scene.roles[k].name;
+    let look = roles::look::<Infallible>(&scene.roles, name, Host::default(), night);
+    let own = match look.map(|l| l.colour) {
+        Some(LookColour::Stored([r, g, b])) => Value::of(format!("#{r:02x}{g:02x}{b:02x}")),
+        Some(LookColour::Trace) => trace(&scene.trace, night),
+        Some(LookColour::Ink) | None => role("ink", night),
+        Some(LookColour::Host(never)) => match never {},
+    };
+    // A name a custom property can't carry takes no page token.
+    match name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        true => own.under(format!("tickwave-role-{name}")),
+        false => own,
+    }
+}
+
+pub(crate) fn value(paint: Paint, scene: &Scene, night: bool) -> Value {
+    match paint {
+        Paint::Role(name) => role(name, night),
+        Paint::Trace => trace(&scene.trace, night),
+        Paint::Overlaid(k) => overlaid(&scene.overlaid[k], &scene.trace, night),
+        Paint::Driver(k) => driver(scene, k, night),
+    }
+}
+
+/// Each paint the items use, and how.
+fn uses(items: &[Item], out: &mut BTreeSet<(Paint, Use)>) {
+    for item in items {
+        match item {
+            Item::Rect { paint, .. }
+            | Item::Text { paint, .. }
+            | Item::Strip { paint, .. }
+            | Item::Area { paint, .. }
+            | Item::Dots { paint, .. } => {
+                out.insert((*paint, Use::Fill));
+            }
+            Item::Path { paint, .. } | Item::Outline { paint, .. } => {
+                out.insert((*paint, Use::Stroke));
+            }
+            Item::Clip { items, .. } => uses(items, out),
+        }
+    }
+}
+
+fn style(scene: &Scene) -> Result<String, Error> {
+    let mut used = BTreeSet::new();
+    uses(&scene.items, &mut used);
+    let mut css = String::new();
+    for (face, chars) in &scene.drawn {
+        css.push_str(&font_face(*face, chars)?);
+        css.push('\n');
+    }
+    for (face, _) in &scene.drawn {
+        let _ = writeln!(
+            css,
+            ".{}{{font-family:\"{}\",{};font-weight:{}}}",
+            face.class(),
+            face.family(),
+            face.fallback(),
+            face.weight()
+        );
+    }
+    let rules = |night: bool| {
+        (used.iter())
+            .map(|&(paint, use_)| {
+                let v = value(paint, scene, night).css();
+                format!(".{}{{{}:{v}}}", class(paint, use_), use_.property())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    css.push_str(&rules(false));
+    let _ = write!(
+        css,
+        "\n@media (prefers-color-scheme: dark) {{\n{}\n}}",
+        rules(true)
+    );
+    Ok(css)
+}
+
+fn items(out: &mut String, items: &[Item], clips: &mut usize) {
+    for item in items {
+        match item {
+            Item::Rect {
+                x,
+                y,
+                w,
+                h,
+                paint,
+                alpha,
+            } => {
+                let _ = write!(
+                    out,
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"{}\"",
+                    num(*x),
+                    num(*y),
+                    num(*w),
+                    num(*h),
+                    class(*paint, Use::Fill)
+                );
+                if *alpha < 1.0 {
+                    let _ = write!(out, " fill-opacity=\"{}\"", num(*alpha));
+                }
+                out.push_str("/>\n");
+            }
+            Item::Strip {
+                left,
+                y,
+                depth,
+                alpha,
+                paint,
+            } => {
+                // A path an opacity, each run of columns at it a rect: an opacity's runs share
+                // a path, so the file follows the shades drawn, not the columns.
+                let mut by: std::collections::BTreeMap<u8, String> = Default::default();
+                for (start, end, a) in strip_runs(alpha) {
+                    let w = (end - start) as f64;
+                    let _ = write!(
+                        by.entry(a).or_default(),
+                        "M{} {}h{}v{}h-{}z",
+                        num(left + start as f64),
+                        num(*y),
+                        num(w),
+                        num(*depth),
+                        num(w)
+                    );
+                }
+                for (a, d) in by {
+                    let _ = write!(
+                        out,
+                        "<path d=\"{d}\" class=\"{}\"",
+                        class(*paint, Use::Fill)
+                    );
+                    if a < 255 {
+                        let _ = write!(out, " fill-opacity=\"{}\"", num(f64::from(a) / 255.0));
+                    }
+                    out.push_str("/>\n");
+                }
+            }
+            Item::Path {
+                runs,
+                width,
+                paint,
+                dash,
+            } => {
+                let d = path_d(runs, 2, false);
+                if d.is_empty() {
+                    continue;
+                }
+                let _ = write!(
+                    out,
+                    "<path d=\"{d}\" class=\"{}\" fill=\"none\" stroke-width=\"{}\" stroke-miterlimit=\"10\"",
+                    class(*paint, Use::Stroke),
+                    num(*width)
+                );
+                if let Some(dash) = dash {
+                    let pattern: Vec<String> = dash.pattern.iter().map(|&x| num(x)).collect();
+                    let _ = write!(out, " stroke-dasharray=\"{}\"", pattern.join(" "));
+                    if num(dash.offset) != "0" {
+                        let _ = write!(out, " stroke-dashoffset=\"{}\"", num(dash.offset));
+                    }
+                }
+                out.push_str("/>\n");
+            }
+            Item::Area { runs, paint, alpha } => {
+                let d = path_d(runs, 3, true);
+                if d.is_empty() {
+                    continue;
+                }
+                let _ = write!(
+                    out,
+                    "<path d=\"{d}\" class=\"{}\"",
+                    class(*paint, Use::Fill)
+                );
+                if *alpha < 1.0 {
+                    let _ = write!(out, " fill-opacity=\"{}\"", num(*alpha));
+                }
+                out.push_str("/>\n");
+            }
+            Item::Dots { at, radius, paint } => {
+                // Each a circle of two half arcs, all in one path.
+                let mut d = String::new();
+                let (r, across) = (num(*radius), num(2.0 * radius));
+                for (x, y) in at {
+                    let _ = write!(
+                        d,
+                        "M{} {}a{r} {r} 0 1 0 -{across} 0a{r} {r} 0 1 0 {across} 0z",
+                        num(x + radius),
+                        num(*y)
+                    );
+                }
+                if d.is_empty() {
+                    continue;
+                }
+                let _ = writeln!(
+                    out,
+                    "<path d=\"{d}\" class=\"{}\"/>",
+                    class(*paint, Use::Fill)
+                );
+            }
+            Item::Text {
+                x,
+                y,
+                face,
+                size,
+                paint,
+                text,
+                squeeze,
+            } => {
+                let _ = write!(
+                    out,
+                    "<text x=\"{}\" y=\"{}\" class=\"{} {}\" font-size=\"{}\"",
+                    num(*x),
+                    num(*y),
+                    class(*paint, Use::Fill),
+                    face.class(),
+                    num(*size)
+                );
+                if let Some(w) = squeeze {
+                    let _ = write!(
+                        out,
+                        " textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\"",
+                        num(*w)
+                    );
+                }
+                let _ = writeln!(out, ">{}</text>", escape(text));
+            }
+            Item::Outline {
+                x,
+                y,
+                w,
+                h,
+                width,
+                paint,
+            } => {
+                let _ = writeln!(
+                    out,
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"{}\" fill=\"none\" stroke-width=\"{}\"/>",
+                    num(*x),
+                    num(*y),
+                    num(*w),
+                    num(*h),
+                    class(*paint, Use::Stroke),
+                    num(*width)
+                );
+            }
+            Item::Clip {
+                rects,
+                items: inner,
+            } => {
+                *clips += 1;
+                let id = *clips;
+                let _ = write!(out, "<clipPath id=\"c{id}\">");
+                for (x, y, w, h) in rects {
+                    let _ = write!(
+                        out,
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+                        num(*x),
+                        num(*y),
+                        num(*w),
+                        num(*h)
+                    );
+                }
+                let _ = writeln!(out, "</clipPath>\n<g clip-path=\"url(#c{id})\">");
+                self::items(out, inner, clips);
+                out.push_str("</g>\n");
+            }
+        }
+    }
+}
+
+impl Scene {
+    /// The scene as a standalone SVG document. Its text is laid out at its font size, unhinted
+    /// (`geometricPrecision`): a browser that hints it instead, at the size the image is shown
+    /// at, rounds each glyph's advance, and a name comes out wider than the room it was fitted
+    /// to.
+    pub fn svg(&self) -> Result<String, Error> {
+        let mut out = String::new();
+        let s = self.scale;
+        let _ = writeln!(
+            out,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" text-rendering=\"geometricPrecision\">",
+            num(self.width),
+            num(self.height),
+            num(self.width * s),
+            num(self.height * s)
+        );
+        let _ = writeln!(out, "<style>\n{}\n</style>", style(self)?);
+        items(&mut out, &self.items, &mut 0);
+        out.push_str("</svg>\n");
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_short_and_never_negative_zero() {
+        assert_eq!(num(1.0), "1");
+        assert_eq!(num(1.25), "1.25");
+        assert_eq!(num(-0.0001), "0");
+        assert_eq!(num(2.0004), "2");
+        assert_eq!(num(1234.5678), "1234.568");
+    }
+
+    #[test]
+    fn a_trace_takes_the_series_then_the_design_systems_value_of_it_then_the_stored_colour_then_ink()
+     {
+        let stored = Some(("#d9480f".into(), "#ff8a50".into()));
+        let both = Trace {
+            series: Some("verge".into()),
+            stored: stored.clone(),
+        };
+        assert_eq!(trace(&both, false).css(), "var(--series-verge,#0f8a6c)");
+        assert_eq!(trace(&both, true).css(), "var(--series-verge,#1aa384)");
+        assert_eq!(trace(&both, true).colour, "#1aa384");
+        // A series tokens.css doesn't give falls back on the stored colour.
+        let unknown = Trace {
+            series: Some("nope".into()),
+            stored,
+        };
+        assert_eq!(trace(&unknown, false).css(), "var(--series-nope,#d9480f)");
+        assert_eq!(trace(&unknown, true).colour, "#ff8a50");
+        let none = Trace::default();
+        assert_eq!(trace(&none, false).css(), "var(--ink,#11171d)");
+        assert_eq!(trace(&none, true).css(), "var(--ink,#e6ebee)");
+        assert_eq!(trace(&none, true).colour, "#e6ebee");
+    }
+}

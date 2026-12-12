@@ -2917,7 +2917,7 @@ label = "Long"
                 "later.bundle.tickwave",
                 "1 left out of the annotations",
                 &[
-                    "the TOML file: \"tickwave-annotations/1.2\" is newer than this reader, \
+                    "the TOML file: \"tickwave-annotations/1.3\" is newer than this reader, \
                      which leaves out chart",
                 ][..],
             ),

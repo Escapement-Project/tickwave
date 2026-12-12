@@ -1,5 +1,5 @@
 {
-  "about": "The annotation lane: where its notes lie (`layout`, the web's `layoutNotes`), labels cut to their room (`elide`), which annotations it takes (`takes`), their order (`by_time`) and text (`text`), and the ticks a view shows an annotation over (`around`). A layout's x is its tick times `per_tick`, 1 where a row gives none, measured at `measure_per_char` a character; its notes are given in the order the lane takes them, each `start`, `end` (none for a point), `text` and, for an alias of a decoded item, its anchor `at`; it gives each note laid out by its place among them (`note`), in order of sub-lane. An annotation names only the fields a row reads. Expected values are worked by hand from the inputs.",
+  "about": "The annotation lane: where its notes lie (`layout`, the web's `layoutNotes`), labels cut to their room (`elide`), which annotations it takes (`takes`), their order (`by_time`) and text (`text`), the ticks a view shows an annotation over (`around`), and those an inset shows it over (`inset_window`), its pad a share (`pad_share`) or a number of ticks (`pad_ticks`), a share of 6 % where it gives neither. A layout's x is its tick times `per_tick`, 1 where a row gives none, measured at `measure_per_char` a character; its notes are given in the order the lane takes them, each `start`, `end` (none for a point), `text` and, for an alias of a decoded item, its anchor `at`; it gives each note laid out by its place among them (`note`), in order of sub-lane. An annotation names only the fields a row reads. Expected values are worked by hand from the inputs.",
   "source": "web/src/render/notes.ts, web/src/render/fit.ts, web/src/annotations.ts",
   "tests": [
     {
@@ -145,6 +145,20 @@
         {"fn":"around","args":{"start":1000,"length":1000,"closest":3},"expect":[970,1030],"note":"A point: 30 against 0.5."},
         {"fn":"around","args":{"start":500,"end":500,"length":1000,"closest":3},"expect":[470,530],"note":"A span of no length takes a point's pad."},
         {"fn":"around","args":{"start":1000,"length":3001,"closest":0},"expect":[998,1002],"note":"1.5005 either side: 998.4995 and 1001.5005, out to 998 and 1002."}
+      ]
+    },
+    {
+      "name": "inset_window: the span with its pad either side, 6 % of it by default, a point's at least 1,000 ticks, out to whole ticks",
+      "rows": [
+        {"fn":"inset_window","args":{"start":1000,"end":2000,"length":1000000},"expect":[940,2060],"note":"6 % of 1,000 either side."},
+        {"fn":"inset_window","args":{"start":100,"end":101,"length":1000000},"expect":[99,102],"note":"0.06 either side: 99.94 and 101.06, out to 99 and 102."},
+        {"fn":"inset_window","args":{"start":1000,"end":2000,"length":1000000,"pad_share":0.1},"expect":[900,2100]},
+        {"fn":"inset_window","args":{"start":5000,"length":1000000},"expect":[4000,6000],"note":"A point: the larger of 1,000 and 500 (1,000,000 / 2000)."},
+        {"fn":"inset_window","args":{"start":5000,"length":4000000},"expect":[3000,7000],"note":"A point: 2,000 (4,000,000 / 2000) against 1,000."},
+        {"fn":"inset_window","args":{"start":5000,"end":5000,"length":1000000,"pad_share":0},"expect":[4000,6000],"note":"A span of no length takes a point's pad, whatever the share."},
+        {"fn":"inset_window","args":{"start":1000,"end":2000,"length":1000000,"pad_ticks":50},"expect":[950,2050],"note":"A time, in ticks, either side."},
+        {"fn":"inset_window","args":{"start":5000,"length":1000000,"pad_ticks":50},"expect":[4950,5050],"note":"A time pads a point as it pads a span."},
+        {"fn":"inset_window","args":{"start":5000,"length":1000000,"pad_ticks":0},"expect":[5000,5001],"note":"No pad on a point: at least one tick wide."}
       ]
     }
   ]
