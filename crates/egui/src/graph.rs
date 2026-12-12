@@ -12,9 +12,7 @@ use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::{Annotation, OverlayScale, Role};
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks, nice_step};
-use escapement_tickwave_view::scale::{
-    ScaleLimits, ValueRange, move_range, range_marks, scale_limits, zoom_range,
-};
+use escapement_tickwave_view::scale::{ScaleLimits, ValueRange, range_marks, scale_limits};
 use escapement_tickwave_view::{
     ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution,
 };
@@ -747,9 +745,10 @@ pub struct Shown {
     pub reading: Option<Reading>,
     /// The span between two distinct cursors once both placements are resolved.
     pub cursor_span: Option<Range<i64>>,
-    /// Where each trace's value scale lay, in the traces' order: the wheel over one zooms its
-    /// values, so a host that scrolls with the wheel over the names column leaves these out. None
-    /// with `value_gestures` off, when the wheel over a scale is the host's.
+    /// Where each trace row's value scale lay, in the traces' order, an overlaid row's in its
+    /// first trace's place: the wheel over one zooms its values, so a host that scrolls with the
+    /// wheel over the names column leaves these out. None with `value_gestures` off, when the
+    /// wheel over a scale is the host's.
     pub scales: Vec<Rect>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
@@ -852,11 +851,12 @@ struct Resize {
     from: Vec<f32>,
 }
 
-/// A drag moving a trace's values: its channel, and its range where the drag started.
+/// A drag moving a trace row's values: the channel of the trace that stands for the row, and
+/// each of its traces' range where the drag started (`Graph::scales_of`).
 #[derive(Clone, Debug)]
 struct Moving {
     channel: usize,
-    from: ValueRange,
+    from: Vec<ValueRange>,
 }
 
 /// What the graph says over its rows for a while: the keys it takes, or why a key did nothing.
@@ -972,6 +972,7 @@ pub(crate) fn notes_height(label_row: f32) -> f32 {
 
 /// A trace row's value scale in a frame: where the row is, the range it shows, whether the reader
 /// or the host fixed that range, how far it may move and zoom, and the channel's whole range.
+#[derive(Clone, Copy)]
 struct Scale {
     rect: Rect,
     now: ValueRange,
@@ -981,11 +982,9 @@ struct Scale {
 }
 
 impl Scale {
-    /// The value at `y` across the row.
-    fn value_at(&self, y: f32) -> f64 {
-        let r = self.now;
-        r.lo + f64::from(self.rect.bottom() - y) / f64::from(self.rect.height().max(1.0))
-            * (r.hi - r.lo)
+    /// Where `y` lies across the row: 0 at its foot, 1 at its top.
+    fn place_at(&self, y: f32) -> f64 {
+        f64::from(self.rect.bottom() - y) / f64::from(self.rect.height().max(1.0))
     }
 
     /// A fixed range narrower than the channel's whole range: a drag on the trace moves it.
@@ -1771,11 +1770,64 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The value scales' gestures. On a trace's scale, the wheel turned up or down, as time's is
-    /// held by `wheel_after_press`, Ctrl or Cmd with the wheel, or a pinch, zooms its values about
-    /// the pointer, a drag moves them, and a double click fits them; while it has the focus, its
-    /// keys (`SCALE_KEYS`). A drag on the plot that starts on a trace whose values are zoomed in
-    /// from the channel's whole range moves them too.
+    /// Trace row `row`'s scales as drawn over `view`, each trace's by its index among the graph's
+    /// traces (`scale_of`): a channel's row's one, an overlaid row's each its own; or under a
+    /// shared scale the row's for all of them, over the whole range of all of them, zooming in as
+    /// far as the finest of them allows (`overlay::limits`).
+    fn scales_of(
+        &self,
+        row: usize,
+        traces: &[draw::TraceRow<'_>],
+        view: &View,
+        frame: &Frame,
+        shown: Option<&Shown>,
+    ) -> Vec<(usize, Scale)> {
+        let scale_of = |t| (t, self.scale_of(t, traces, view, frame, shown));
+        let Some(o) = frame.layout.overlaid_of(row) else {
+            return vec![scale_of(row)];
+        };
+        if !o.shared {
+            return o.traces.iter().map(|&(t, _)| scale_of(t)).collect();
+        }
+        let Frame { facts, held, .. } = *frame;
+        let (_, mut shared) = scale_of(row);
+        let wholes: Vec<Option<ValueRange>> = (o.traces.iter())
+            .map(|&(t, _)| {
+                let whole = held.and_then(|h| self.whole(h, facts, traces[t].channel));
+                whole.map(|(lo, hi)| ValueRange { lo, hi })
+            })
+            .collect();
+        let resolutions: Vec<Option<f64>> = (o.traces.iter())
+            .map(|&(t, _)| resolution(facts, traces[t].channel))
+            .collect();
+        if let Some(l) = overlay::limits(OverlayScale::Shared, &wholes, &resolutions)[0] {
+            shared.limits = l;
+            shared.whole = Some((l.whole.lo, l.whole.hi));
+        }
+        o.traces.iter().map(|&(t, _)| (t, shared)).collect()
+    }
+
+    /// Fixes each trace of `scales` (`scales_of`) at its range of `to`.
+    fn set_scales(&mut self, scales: &[(usize, Scale)], to: &[ValueRange]) {
+        for (&(t, _), r) in scales.iter().zip(to) {
+            self.set_scale(t, *r);
+        }
+    }
+
+    /// Fits trace row `row`'s values to what the window shows: each of an overlaid row's traces.
+    fn fit_row(&mut self, row: usize, layout: &Layout) {
+        match layout.overlaid_of(row) {
+            Some(o) => (o.traces.iter()).for_each(|&(t, _)| *self.scale(t) = Y::Fit),
+            None => *self.scale(row) = Y::Fit,
+        }
+    }
+
+    /// The value scales' gestures. On a trace row's scale, the wheel turned up or down, as time's
+    /// is held by `wheel_after_press`, Ctrl or Cmd with the wheel, or a pinch, zooms its values
+    /// about the pointer, a drag moves them, and a double click fits them; while it has the focus,
+    /// its keys (`SCALE_KEYS`). A drag on the plot that starts on a row whose values are zoomed in
+    /// from the channel's whole range moves them too. An overlaid row's traces each take the
+    /// gesture (`overlay::zoom_each`, `move_each`), under a shared scale as one.
     fn scale_gestures(
         &mut self,
         ui: &Ui,
@@ -1787,7 +1839,9 @@ impl<'a> Graph<'a> {
     ) {
         let response = frame.response;
         let shown = memory.shown.take();
-        let scale_of = |this: &Self, row| this.scale_of(row, traces, view, frame, shown.as_ref());
+        let scales_of = |this: &Self, row| this.scales_of(row, traces, view, frame, shown.as_ref());
+        let nows = |s: &[(usize, Scale)]| s.iter().map(|(_, s)| s.now).collect::<Vec<_>>();
+        let limits = |s: &[(usize, Scale)]| s.iter().map(|(_, s)| s.limits).collect::<Vec<_>>();
         let (pointer, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
         let row_at = |y: f32| {
             (traces.iter().position(|t| t.rect.y_range().contains(y))).map(|i| frame.layout.lead(i))
@@ -1798,10 +1852,10 @@ impl<'a> Graph<'a> {
             && plot_drag
             && let Some(row) = origin.and_then(|o| row_at(o.y))
         {
-            let s = scale_of(self, row);
-            memory.moving = s.zoomed_in().then(|| Moving {
+            let s = scales_of(self, row);
+            memory.moving = s.iter().any(|(_, s)| s.zoomed_in()).then(|| Moving {
                 channel: traces[row].channel,
-                from: s.now,
+                from: nows(&s),
             });
         }
         for &(row, ref scale) in scales {
@@ -1811,11 +1865,11 @@ impl<'a> Graph<'a> {
                 scale.request_focus();
             }
             if scale.double_clicked() {
-                *self.scale(row) = Y::Fit;
+                self.fit_row(row, frame.layout);
             } else if scale.drag_started_by(PointerButton::Primary) {
                 memory.moving = Some(Moving {
                     channel,
-                    from: scale_of(self, row).now,
+                    from: nows(&scales_of(self, row)),
                 });
             }
             if let Some(p) = ui.input(|i| i.pointer.hover_pos())
@@ -1832,34 +1886,37 @@ impl<'a> Graph<'a> {
                     factor *= (scroll.y * speed).exp();
                 }
                 if factor != 1.0 {
-                    let s = scale_of(self, row);
-                    let r = zoom_range(s.now, s.value_at(p.y), 1.0 / f64::from(factor), &s.limits);
-                    self.set_scale(row, r);
+                    let s = scales_of(self, row);
+                    let place = s[0].1.place_at(p.y);
+                    let factor = 1.0 / f64::from(factor);
+                    let to = overlay::zoom_each(&nows(&s), &limits(&s), place, factor);
+                    self.set_scales(&s, &to);
                 }
             }
             if scale.has_focus() {
                 for (key, shift) in take_keys(ui, &SCALE_KEYS) {
-                    let s = scale_of(self, row);
-                    let (r, span) = (s.now, s.now.hi - s.now.lo);
-                    let step = SCALE_STEP[usize::from(shift)] * span;
-                    let mid = (r.lo + r.hi) / 2.0;
+                    let s = scales_of(self, row);
+                    let (now, limits) = (nows(&s), limits(&s));
+                    let step = SCALE_STEP[usize::from(shift)];
                     let to = match key {
                         // Up moves the trace up: the values shown move down.
-                        Key::ArrowUp => Some(move_range(r, -step, &s.limits)),
-                        Key::ArrowDown => Some(move_range(r, step, &s.limits)),
+                        Key::ArrowUp => Some(overlay::move_each(&now, &limits, -step)),
+                        Key::ArrowDown => Some(overlay::move_each(&now, &limits, step)),
                         Key::Plus | Key::Equals => {
-                            Some(zoom_range(r, mid, 1.0 / SCALE_ZOOM, &s.limits))
+                            Some(overlay::zoom_each(&now, &limits, 0.5, 1.0 / SCALE_ZOOM))
                         }
-                        Key::Minus => Some(zoom_range(r, mid, SCALE_ZOOM, &s.limits)),
-                        Key::Home => s.whole.map(|(lo, hi)| ValueRange { lo, hi }),
+                        Key::Minus => Some(overlay::zoom_each(&now, &limits, 0.5, SCALE_ZOOM)),
+                        Key::Home => (s.iter())
+                            .map(|(_, s)| s.whole.map(|(lo, hi)| ValueRange { lo, hi }))
+                            .collect(),
                         Key::Enter => {
-                            *self.scale(row) = Y::Fit;
+                            self.fit_row(row, frame.layout);
                             None
                         }
                         _ => None,
                     };
-                    if let Some(r) = to {
-                        self.set_scale(row, r);
+                    if let Some(to) = to {
+                        self.set_scales(&s, &to);
                     }
                 }
             }
@@ -1874,10 +1931,12 @@ impl<'a> Graph<'a> {
         };
         match (row, &memory.moving, pointer.zip(origin)) {
             (Some(row), Some(m), Some((p, o))) if m.channel == traces[row].channel => {
-                let s = scale_of(self, row);
-                let per = (m.from.hi - m.from.lo) / f64::from(s.rect.height().max(1.0));
-                let r = move_range(m.from, f64::from(p.y - o.y) * per, &s.limits);
-                self.set_scale(row, r);
+                let s = scales_of(self, row);
+                if s.len() == m.from.len() {
+                    let share = f64::from(p.y - o.y) / f64::from(s[0].1.rect.height().max(1.0));
+                    let to = overlay::move_each(&m.from, &limits(&s), share);
+                    self.set_scales(&s, &to);
+                }
             }
             (None, ..) => memory.moving = None,
             _ => {}
@@ -1929,7 +1988,7 @@ impl<'a> Graph<'a> {
                 Key::ArrowDown | Key::Minus => {
                     self.zoom(&target, middle, 1.0 / STEP_ZOOM, live, extent);
                 }
-                Key::Home => self.fit(traces, facts, held),
+                Key::Home => self.fit(traces, layout, facts, held),
                 Key::Enter => enter = Some(shift),
                 _ => {}
             }
@@ -1948,18 +2007,34 @@ impl<'a> Graph<'a> {
     }
 
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
-    /// gives it, else its fit. While the recording is being written, each trace fits instead: the
-    /// window is the whole recording, so the fit covers it and grows with it. With
-    /// `value_gestures` off, the traces are left as they are.
-    fn fit(&mut self, traces: &[draw::TraceRow<'_>], facts: &Facts, held: Option<&Held>) {
+    /// gives it, else its fit; an overlaid row's traces under a shared scale the whole range of all
+    /// of them. While the recording is being written, each trace fits instead: the window is the
+    /// whole recording, so the fit covers it and grows with it. With `value_gestures` off, the
+    /// traces are left as they are.
+    fn fit(
+        &mut self,
+        traces: &[draw::TraceRow<'_>],
+        layout: &Layout,
+        facts: &Facts,
+        held: Option<&Held>,
+    ) {
         self.state.window = Window::Follow { span: i64::MAX };
         if !self.values {
             return;
         }
-        for (row, t) in traces.iter().enumerate() {
-            let whole = held
-                .filter(|_| !facts.live)
-                .and_then(|h| self.whole(h, facts, t.channel));
+        let wholes: Vec<Option<(f64, f64)>> = (traces.iter())
+            .map(|t| {
+                held.filter(|_| !facts.live)
+                    .and_then(|h| self.whole(h, facts, t.channel))
+            })
+            .collect();
+        for (row, &own) in wholes.iter().enumerate() {
+            let whole = match layout.overlaid_of(row).filter(|o| o.shared) {
+                Some(o) => (o.traces.iter())
+                    .filter_map(|&(t, _)| wholes[t])
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))),
+                None => own,
+            };
             *self.scale(row) = whole.map_or(Y::Fit, |(low, high)| Y::Fixed { low, high });
         }
     }
