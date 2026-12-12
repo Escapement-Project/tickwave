@@ -375,6 +375,10 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
 
 /// A recording of digital channels `names`, the kth with `edges[k]` edges, a period apart.
 fn channels(names: &[&str], edges: &[i64]) -> Vec<u8> {
+    split_channels(names, edges, i64::MAX)
+}
+
+fn split_channels(names: &[&str], edges: &[i64], every: i64) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let digital = |n: &&str| {
         DeclaredChannel::new((*n).into(), DeclaredKind::digital(false))
@@ -389,6 +393,9 @@ fn channels(names: &[&str], edges: &[i64]) -> Vec<u8> {
     let mut wr = Writer::new(d, WriteOptions::default()).unwrap();
     let most = edges.iter().copied().max().unwrap_or(0);
     for k in 0..most {
+        if k > 0 && k % every == 0 {
+            wr.flush(k * PERIOD).unwrap();
+        }
         for (c, &n) in edges.iter().enumerate() {
             if k < n {
                 wr.edge(c, 10 + k * PERIOD).unwrap();
@@ -1832,6 +1839,66 @@ fn fetch_rounds(held: &Held, bytes: &[u8], plan: impl Fn() -> Value) -> (u64, us
 }
 
 #[test]
+fn a_chain_over_budget_leaves_the_other_chains_plan_intact() {
+    let full = include_str!("../../decoders/recipes/jtag.toml");
+    let three = full
+        .replace("id = \"jtag\"", "id = \"three\"")
+        .replace(", TDO = \"TDO\"", "");
+    let file = split_channels(&["TCK", "TMS", "TDI", "TDO"], &[2048, 0, 0, 2048], 32);
+    for (recipe, skipped) in [
+        (format!("{full}\n{three}"), [true, false]),
+        (format!("{three}\n{full}"), [false, true]),
+    ] {
+        let bytes = recorded_every(&file, &recipe, u64::MAX);
+        let (_, held) = served(bytes);
+        let mut s = Session::bind(held, &tables(&recipe), vec![]).unwrap();
+        let r = s.running();
+        let end = r.recording.length();
+        let mut expected = (0..3)
+            .flat_map(|c| r.recording.block_ranges(c, 0, end).unwrap())
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(expected.len(), 66);
+        let asked = escapement_tickwave_present::decoding::Asked {
+            window: 0..end,
+            width: 1200.,
+            per_second: 1e9,
+        };
+        assert_eq!(r.plan(&asked).unwrap(), expected);
+        s.window(&window(0, end, 1200.)).unwrap();
+        let answer = settled_answer(&mut s);
+        for (i, skip) in skipped.into_iter().enumerate() {
+            assert_eq!(answer[i]["skipped"], skip);
+        }
+    }
+}
+
+#[test]
+fn a_sparse_window_leaves_the_chain_to_counts_until_one_block_is_visible() {
+    let recipe = include_str!("../../decoders/recipes/jtag.toml");
+    let file = split_channels(&["TCK", "TMS", "TDI", "TDO"], &[8192, 0, 0, 0], 32);
+    let bytes = recorded_every(&file, recipe, u64::MAX);
+    let boundary = 200 * 32 * PERIOD;
+    for (end, skipped) in [(boundary + 1, true), (boundary, false)] {
+        let (reads, held) = served(bytes.clone());
+        opened(&held, &bytes);
+        let mut s = Session::bind(held.clone(), &tables(recipe), vec![]).unwrap();
+        let start = boundary - 32 * PERIOD;
+        let w = window(start, end, 1200.);
+        let blocks = s.running().recording.block_ranges(0, start, end).unwrap();
+        assert_eq!(blocks.len(), 1 + usize::from(skipped));
+        reads.reads.lock().unwrap().clear();
+        // Both derive from the start. Only one can shrink its visible block count.
+        let (bytes_read, _) = fetch_plan(&s, &held, &bytes, &w);
+        assert_eq!(bytes_read == 0, skipped);
+        s.window(&w).unwrap();
+        let a = settled_answer(&mut s);
+        assert_eq!(a[0]["skipped"], skipped);
+        assert!(reads.reads.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
 fn a_windows_plan_is_every_byte_its_derive_reads_and_few_of_the_files() {
     let bytes = synthetic_recorded();
     let derive = |w: &Window, plan: bool| {
@@ -2280,7 +2347,13 @@ fn a_read_that_fails_comes_back_as_an_error() {
     served.fail.store(false, Ordering::Relaxed);
     let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
     served.fail.store(true, Ordering::Relaxed);
-    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.);
+    let e = s.window(&w).unwrap_err();
+    assert!(e.contains("503"), "{e}");
+    // With the index available, the failure moves to the step reading a wire block.
+    served.fail.store(false, Ordering::Relaxed);
+    s.window(&w).unwrap();
+    served.fail.store(true, Ordering::Relaxed);
     let mut stepped = Ok(json!(null));
     for _ in 0..10_000 {
         stepped = s.step(&mut || true);

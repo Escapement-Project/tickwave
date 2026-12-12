@@ -353,6 +353,9 @@ kinds of item, and a track that reads the wire has a last row, bits, which holds
 row whose items can overlap lays them out in lanes, with a bracket down its lanes beside the plot.
 An item keeps its lane while it stays in view, and one coming into view takes the first lane free.
 
+Even a track with few items can show counts if it would need to read too much of the recording.
+Zoom in to see the items.
+
 Zoomed out, a row shades each column where its items start, as a crowded channel shades its edges:
 the faster they start, the darker. A mark along the row's top shows where any of them is marked
 (below). Point at a shaded column and its tip says a click zooms in, so click or tap it, and the

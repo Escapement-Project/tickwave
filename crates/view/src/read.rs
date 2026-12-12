@@ -76,6 +76,22 @@ impl Recording {
         from: i64,
         to: i64,
     ) -> Result<Vec<BlockAt>, Error> {
+        let mut out = vec![];
+        self.visit_covering(r, c, from, to, |block| {
+            out.push(block);
+            ControlFlow::Continue(())
+        })?;
+        Ok(out)
+    }
+
+    fn visit_covering(
+        &self,
+        r: &Reading,
+        c: usize,
+        from: i64,
+        to: i64,
+        mut visit: impl FnMut(BlockAt) -> ControlFlow<()>,
+    ) -> Result<(), Error> {
         #[cfg_attr(
             not(feature = "live"),
             expect(
@@ -90,7 +106,12 @@ impl Recording {
                 let b = self.blocks.get(c).ok_or(Error::NoChannel(c))?;
                 let first = b.partition_point(|x| x.end <= from);
                 let last = b.partition_point(|x| x.start < to).max(first);
-                return Ok(b[first..last].to_vec());
+                for &block in &b[first..last] {
+                    if visit(block).is_break() {
+                        break;
+                    }
+                }
+                return Ok(());
             }
         };
         let table = f
@@ -99,35 +120,56 @@ impl Recording {
             .get(c)
             .and_then(|ch| ch.blocks.clone())
             .ok_or(Error::NoChannel(c))?;
-        let mut out = Vec::new();
-        for at in self.pages(r, &table, c, from..to.max(from.saturating_add(1)))? {
+        self.visit_pages(r, &table, c, from..to.max(from.saturating_add(1)), |at| {
             let refs = self.block_page(r, f, &table, c, &at)?;
             let first = refs.partition_point(|x| x.end <= from);
-            let last = refs.partition_point(|x| x.start < to).max(first);
-            out.extend(refs[first..last].iter().map(|b| BlockAt {
-                start: b.start,
-                end: b.end,
-                from: BlockFrom::Frame(*b),
-            }));
-        }
-        Ok(out)
+            for b in refs[first..].iter().take_while(|b| b.start < to) {
+                if visit(BlockAt {
+                    start: b.start,
+                    end: b.end,
+                    from: BlockFrom::Frame(*b),
+                })
+                .is_break()
+                {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+            Ok(ControlFlow::Continue(()))
+        })
     }
 
     /// Where channel `c`'s blocks holding any axis tick of [from, to) lie in the file, each its
     /// offset and length: for a reader that fetches them ahead of reading them. Reads the index
     /// pages that list them, as reading the blocks would.
     pub fn block_ranges(&self, c: usize, from: i64, to: i64) -> Result<Vec<(u64, u32)>, Error> {
-        let cancel = AtomicBool::new(false);
-        let r = Reading::new(&cancel);
         let mut out = vec![];
-        for b in self.blocks_covering(&r, c, from, to)? {
-            // A live recording's unwritten blocks are in memory, not the file.
-            #[cfg_attr(not(feature = "live"), expect(irrefutable_let_patterns))]
-            if let BlockFrom::Frame(f) = b.from {
-                out.push((f.row.offset, f.row.length));
-            }
-        }
+        self.visit_frames(c, from..to, |f| {
+            out.push((f.row.offset, f.row.length));
+            ControlFlow::Continue(())
+        })?;
         Ok(out)
+    }
+
+    /// Visits the stored blocks meeting the axis range in order. Breaking skips the rest
+    /// of the index walk. Unwritten blocks of a live recording need no fetch.
+    pub fn visit_frames(
+        &self,
+        c: usize,
+        axis: Range<i64>,
+        mut visit: impl FnMut(BlockRef) -> ControlFlow<()>,
+    ) -> Result<(), Error> {
+        let cancel = AtomicBool::new(false);
+        self.visit_covering(
+            &Reading::new(&cancel),
+            c,
+            axis.start,
+            axis.end,
+            |b| match b.from {
+                BlockFrom::Frame(f) => visit(f),
+                #[cfg(feature = "live")]
+                BlockFrom::Unwritten(_) => ControlFlow::Continue(()),
+            },
+        )
     }
 
     /// The pages at depth 0 of channel `o`'s `table` that hold entries of `keys`, its directory
@@ -139,6 +181,22 @@ impl Recording {
         o: usize,
         keys: Range<i64>,
     ) -> Result<Vec<Located>, Error> {
+        let mut out = vec![];
+        self.visit_pages(r, table, o, keys, |at| {
+            out.push(at);
+            Ok(ControlFlow::Continue(()))
+        })?;
+        Ok(out)
+    }
+
+    fn visit_pages(
+        &self,
+        r: &Reading,
+        table: &TableIndex,
+        o: usize,
+        keys: Range<i64>,
+        visit: impl FnMut(Located) -> Result<ControlFlow<()>, Error>,
+    ) -> Result<(), Error> {
         let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, Error> {
             let key = Key::Page(o, table.table, offset);
             let entry = r.get_or_make(&self.cache, key, || {
@@ -152,12 +210,7 @@ impl Recording {
                 _ => Err(misplaced("a directory page")),
             }
         };
-        let mut out = Vec::new();
-        table.locate(keys, &mut fetch, |at| {
-            out.push(at);
-            Ok(ControlFlow::Continue(()))
-        })?;
-        Ok(out)
+        table.locate(keys, &mut fetch, visit)
     }
 
     /// The blocks on page `at` of finished channel `c`'s block table. Where the channel's list

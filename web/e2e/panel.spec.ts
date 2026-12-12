@@ -717,7 +717,8 @@ const citedOrWhy = (view: Locator) =>
 // 1000 points, at the plot's 257 points: the decode derives none of it.
 test.describe("a citation on a view about 240 px wide", () => {
   test.use({ viewport: { width: 390, height: 900 } });
-  const CITATION = "wire/transfer/20020917";
+  // Near the start, the widened 12 ms window still fits the prefetch budget.
+  const CITATION = "wire/transfer/2006445";
 
   test("set as the view opens, and reaching the decode before the view's window, selects its item, asked with the view's width", async ({ page }) => {
     await citeFirst(page, CITATION, false);

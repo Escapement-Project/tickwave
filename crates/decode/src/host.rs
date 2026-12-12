@@ -2977,6 +2977,36 @@ impl Host {
         restored.map(|_| Seek::Restored(consumed))
     }
 
+    fn derive_cut(&self, a: AnalysisId, start: Tick) -> (bool, Option<(usize, usize)>) {
+        let run = &self.analyses[a.index()].run;
+        if run.finished.is_none() && start > run.consumed {
+            return (true, None);
+        }
+        let cut = self
+            .keepers
+            .iter()
+            .enumerate()
+            .find(|(_, k)| k.root == a)
+            .and_then(|(k, keeper)| {
+                let at = keeper.held.partition_point(|(c, _)| c.consumed <= start);
+                at.checked_sub(1).map(|i| (k, i))
+            });
+        (false, cut)
+    }
+
+    /// Where a wire analysis would start reading for `derive` with the current checkpoints.
+    pub fn derive_start(&self, a: AnalysisId, start: Tick) -> Tick {
+        let (provisional, cut) = self.derive_cut(a, start);
+        if provisional {
+            start
+        } else {
+            cut.map_or_else(
+                || self.analyses[a.index()].run.local.unwrap_or(Tick::MIN),
+                |(k, i)| self.keepers[k].held[i].0.consumed,
+            )
+        }
+    }
+
     /// Re-derives `window` of wire analysis `a` and everything stacked on it beside their forward
     /// runs, which carry on as they were: a window chain, a run of each analysis of its own,
     /// restored from the latest kept checkpoint at or before the window's start or from the
@@ -2990,21 +3020,13 @@ impl Host {
         if !matches!(self.analyses[root].input, Input::Wire(_)) {
             return Err(CheckpointError::NotARoot(self.analyses[root].name.clone()));
         }
-        // Ahead of the forward pass, no checkpoint holds the context: start there without it.
-        let r = &self.analyses[root].run;
-        let provisional = r.finished.is_none() && window.start > r.consumed;
-        let keeper = (!provisional)
-            .then(|| self.keepers.iter().position(|k| k.root == a))
-            .flatten();
-        let held = keeper.map(|k| std::mem::take(&mut self.keepers[k].held));
-        let kept = held.as_ref().and_then(|held| {
-            let at = held.partition_point(|(c, _)| c.consumed <= window.start);
-            at.checked_sub(1).map(|at| &held[at].0)
-        });
-        let derived = self.derive_with(a, window, kept, provisional);
-        if let (Some(k), Some(held)) = (keeper, held) {
-            self.keepers[k].held = held;
-        }
+        let (provisional, cut) = self.derive_cut(a, window.start);
+        let Some((k, i)) = cut else {
+            return self.derive_with(a, window, None, provisional);
+        };
+        let held = std::mem::take(&mut self.keepers[k].held);
+        let derived = self.derive_with(a, window, Some(&held[i].0), false);
+        self.keepers[k].held = held;
         derived
     }
 
