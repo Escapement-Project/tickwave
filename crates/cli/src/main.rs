@@ -229,12 +229,13 @@ enum Command {
         #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
         full: bool,
     },
-    /// Draw a window of a recording as the web view draws it, as an SVG: its digital channels in
-    /// lanes and its analog ones in rows with their value marks, each with its name, on one time
-    /// axis, for a page, a README or anything that takes an image. The channels the recording's
-    /// sidecar overlays share a row, as a view draws them. Colours follow the reader's day or
-    /// night face, and the page's design tokens where the SVG sits in one; text stays text, in a
-    /// subset of the project's fonts carried in the file. A busy channel is read finer than a view
+    /// Draw a window of a recording as the web view draws it, as an SVG or a PNG: its digital
+    /// channels in lanes and its analog ones in rows with their value marks, each with its name,
+    /// on one time axis, for a page, a README or anything that takes an image. The channels the
+    /// recording's sidecar overlays share a row, as a view draws them. An SVG's colours follow
+    /// the reader's day or night face, and the page's design tokens where it sits in one; its text
+    /// stays text, in a subset of the project's fonts carried in the file. A PNG takes one face's
+    /// colours (--face). A busy channel is read finer than a view
     /// reads it (--oversample). An analog row shows its channel's whole range, or with --values fit
     /// the values in the window. Where neither a window nor channels are asked for, the recording's
     /// stored view gives them, as a viewer opens at it. A decode its sidecar's [[decode]] tables
@@ -286,10 +287,15 @@ enum Command {
         /// buckets a pixel. `exact` reads every edge, however many, and shows a bar as it goes.
         #[arg(long, default_value = "64", value_name = "K|exact", value_parser = render::parse_oversample)]
         oversample: escapement_tickwave_view::Oversample,
-        /// What to write: svg. Taken from -o's extension where not given; SVG to standard output.
-        /// PNG isn't built yet.
+        /// What to write: svg or png. Taken from -o's extension where not given; SVG to standard
+        /// output. A PNG is a pixel each device pixel (--scale), in one face's colours (--face).
         #[arg(long, value_enum)]
         format: Option<render::Format>,
+        /// The face a PNG's colours are, day or night: the design system's own, as a page that
+        /// sets none of its tokens shows the SVG. Day where not given; an SVG carries both, and
+        /// follows its reader's.
+        #[arg(long, value_enum)]
+        face: Option<render::Face>,
         /// The file to write; standard output without it.
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -858,6 +864,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             scale,
             oversample,
             format,
+            face,
             output,
         } => {
             let registry = escapement_tickwave_decoders::recipe::registry();
@@ -876,6 +883,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     scale,
                     oversample,
                     format,
+                    face,
                     output,
                 },
             )

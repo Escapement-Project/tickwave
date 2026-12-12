@@ -25,6 +25,9 @@
 //   fixtures/cjtag.record.tickwave: decode records written in by `tickwave decode --record`, of
 //   the bundles' own tables, and of the decoders' synthetic JTAG and cJTAG fixtures with the recipes
 //   beside them (fixtures/<name>.recipe.toml), where the converter has been built.
+// - fixtures/render-energy.svg and fixtures/render-swd.svg, `tickwave render`'s SVGs of the
+//   synthetic energy capture and of the decoders' SWD fixture decoded, and beside each its PNG by
+//   day and by night (<name>-day.png, <name>-night.png), where the converter has been built.
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -42,6 +45,7 @@ const cli = resolve(web, "../target/release/tickwave");
 for (const f of ["identify-swd", "roles", "overlaid", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
 for (const f of ["decoding", "swd-long", "swd-long-aliases", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
 rmSync(resolve(web, "fixtures/swd-long.tickwave"), { force: true });
+for (const f of ["render-energy", "render-swd"]) for (const end of [".svg", "-day.png", "-night.png"]) rmSync(resolve(web, `fixtures/${f}${end}`), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
 else {
   // A converter older than the sidecar's fields refuses it; that skips the bundle test, loudly,
@@ -148,6 +152,20 @@ else {
     }
   } catch {
     console.log(`${cli} wrote no decode record (see above): the decode tests will skip`);
+  }
+  try {
+    const swd = ["../testdata/decoders/swd-wait-runs.tickwave", "--sidecar", "../crates/render/tests/sidecars/swd-wait-runs.annotations.toml"];
+    const renders: [string, string[]][] = [
+      ["render-energy", ["fixtures/energy.tickwave", "--width", "480"]],
+      ["render-swd", [...swd, "--window", "23000", "70000", "--width", "640"]],
+    ];
+    for (const [name, args] of renders) {
+      run(cli, ["render", ...args, "-o", `fixtures/${name}.svg`]);
+      for (const face of ["day", "night"]) run(cli, ["render", ...args, "--face", face, "-o", `fixtures/${name}-${face}.png`]);
+      console.log(`fixtures/${name}.svg, ${name}-day.png and ${name}-night.png`);
+    }
+  } catch {
+    console.log(`${cli} drew no render (see above): the render test will skip`);
   }
 }
 

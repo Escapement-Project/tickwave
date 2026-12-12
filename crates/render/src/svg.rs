@@ -70,26 +70,55 @@ fn class(paint: Paint, use_: Use) -> String {
     }
 }
 
+/// A paint's value on a face: the page's tokens it takes, the first a page sets winning, and the
+/// colour where it sets none. The SVG writes it as nested `var()`s; a raster takes the colour.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Value {
+    tokens: Vec<String>,
+    pub colour: String,
+}
+
+impl Value {
+    fn of(colour: String) -> Self {
+        Value {
+            tokens: vec![],
+            colour,
+        }
+    }
+
+    /// The same, under the page's token `name`, which a page that sets it takes first.
+    fn under(mut self, name: String) -> Self {
+        self.tokens.insert(0, name);
+        self
+    }
+
+    fn css(&self) -> String {
+        (self.tokens.iter().rev()).fold(self.colour.clone(), |inner, t| {
+            format!("var(--{t},{inner})")
+        })
+    }
+}
+
 /// A role's value: the page's token, else the design system's value on the face.
-fn role(name: &str, night: bool) -> String {
+fn role(name: &str, night: bool) -> Value {
     debug_assert!(
         crate::scene::ROLES.contains(&name),
         "{name} is not in ROLES"
     );
     let pair = tokens::role(name).unwrap_or_else(|| panic!("a role tokens.css gives: {name}"));
     let value = if night { &pair.night } else { &pair.day };
-    format!("var(--{name},{value})")
+    Value::of(value.clone()).under(name.to_owned())
 }
 
 /// The trace's value on a face, as web/src/palette.ts resolves it: the page's series, else the
 /// stored colour, else ink.
-fn trace(t: &Trace, night: bool) -> String {
+fn trace(t: &Trace, night: bool) -> Value {
     let own = match &t.stored {
-        Some((day, n)) => (if night { n } else { day }).clone(),
+        Some((day, n)) => Value::of((if night { n } else { day }).clone()),
         None => role("ink", night),
     };
     match &t.series {
-        Some(series) => format!("var(--series-{series},{own})"),
+        Some(series) => own.under(format!("series-{series}")),
         None => own,
     }
 }
@@ -97,15 +126,15 @@ fn trace(t: &Trace, night: bool) -> String {
 /// An overlaid trace's value on a face, as web/src/render/overlay.ts's `traceColour` takes it: the
 /// page's series where it names one, else its own colour, else its place's, the first the trace's
 /// as a channel's row has it and every later one the second ink.
-fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> String {
+fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> Value {
     let own = match overlay::colour::<Infallible>(None, l.own.as_ref(), l.place, night) {
-        TraceColour::Stored([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
+        TraceColour::Stored([r, g, b]) => Value::of(format!("#{r:02x}{g:02x}{b:02x}")),
         TraceColour::Trace => trace(t, night),
         TraceColour::Ink2 => role("ink-2", night),
         TraceColour::Series(never) => match never {},
     };
     match &l.series {
-        Some(series) => format!("var(--series-{series},{own})"),
+        Some(series) => own.under(format!("series-{series}")),
         None => own,
     }
 }
@@ -113,11 +142,11 @@ fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> String {
 /// Decoder role `k` of `scene.roles` on a face, as web/src/roles.ts's `roleLook` takes its colour:
 /// the page's `--tickwave-role-<name>`, else the colour the sidecar declares, else its place's,
 /// the first role the trace's and every later one ink.
-fn driver(scene: &Scene, k: usize, night: bool) -> String {
+fn driver(scene: &Scene, k: usize, night: bool) -> Value {
     let name = &scene.roles[k].name;
     let look = roles::look::<Infallible>(&scene.roles, name, Host::default(), night);
     let own = match look.map(|l| l.colour) {
-        Some(LookColour::Stored([r, g, b])) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Some(LookColour::Stored([r, g, b])) => Value::of(format!("#{r:02x}{g:02x}{b:02x}")),
         Some(LookColour::Trace) => trace(&scene.trace, night),
         Some(LookColour::Ink) | None => role("ink", night),
         Some(LookColour::Host(never)) => match never {},
@@ -127,12 +156,12 @@ fn driver(scene: &Scene, k: usize, night: bool) -> String {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        true => format!("var(--tickwave-role-{name},{own})"),
+        true => own.under(format!("tickwave-role-{name}")),
         false => own,
     }
 }
 
-fn value(paint: Paint, scene: &Scene, night: bool) -> String {
+pub(crate) fn value(paint: Paint, scene: &Scene, night: bool) -> Value {
     match paint {
         Paint::Role(name) => role(name, night),
         Paint::Trace => trace(&scene.trace, night),
@@ -181,7 +210,7 @@ fn style(scene: &Scene) -> Result<String, Error> {
     let rules = |night: bool| {
         (used.iter())
             .map(|&(paint, use_)| {
-                let v = value(paint, scene, night);
+                let v = value(paint, scene, night).css();
                 format!(".{}{{{}:{v}}}", class(paint, use_), use_.property())
             })
             .collect::<Vec<_>>()
@@ -453,10 +482,12 @@ mod tests {
             series: Some("verge".into()),
             stored: Some(("#d9480f".into(), "#ff8a50".into())),
         };
-        assert_eq!(trace(&both, false), "var(--series-verge,#d9480f)");
-        assert_eq!(trace(&both, true), "var(--series-verge,#ff8a50)");
+        assert_eq!(trace(&both, false).css(), "var(--series-verge,#d9480f)");
+        assert_eq!(trace(&both, true).css(), "var(--series-verge,#ff8a50)");
+        assert_eq!(trace(&both, true).colour, "#ff8a50");
         let none = Trace::default();
-        assert_eq!(trace(&none, false), "var(--ink,#11171d)");
-        assert_eq!(trace(&none, true), "var(--ink,#e6ebee)");
+        assert_eq!(trace(&none, false).css(), "var(--ink,#11171d)");
+        assert_eq!(trace(&none, true).css(), "var(--ink,#e6ebee)");
+        assert_eq!(trace(&none, true).colour, "#e6ebee");
     }
 }

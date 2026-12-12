@@ -24,7 +24,7 @@ pub(crate) enum Face {
 }
 
 impl Face {
-    fn bytes(self) -> &'static [u8] {
+    pub(crate) fn bytes(self) -> &'static [u8] {
         match self {
             Face::Text400 => include_bytes!("../../desktop/fonts/HankenGrotesk-Regular.ttf"),
             Face::Text500 => include_bytes!("../../desktop/fonts/HankenGrotesk-Medium.ttf"),
@@ -141,12 +141,41 @@ fn font(face: Face) -> harfrust::Font {
     harfrust::Font::new(face.bytes(), 0).expect("a carried face reads")
 }
 
-fn units_per_em(face: Face) -> f32 {
+pub(crate) fn units_per_em(face: Face) -> f32 {
     let f = read_fonts::FontRef::new(face.bytes()).expect("a carried face reads");
     f32::from(
         f.metrics(Size::unscaled(), LocationRef::default())
             .units_per_em,
     )
+}
+
+/// A glyph as `text` is shaped in `face`: its id, and its pen's advance past it and offset at it,
+/// in font units.
+#[cfg(feature = "png")]
+pub(crate) struct Shaped {
+    pub id: u32,
+    pub advance: f32,
+    pub offset: (f32, f32),
+}
+
+/// `text`'s glyphs in `face`, shaped as `advance` shapes it.
+#[cfg(feature = "png")]
+pub(crate) fn shaped(face: Face, text: &str) -> Vec<Shaped> {
+    let font = font(face);
+    let shaper = harfrust::ShaperFont::new(&font);
+    let mut buffer = harfrust::Buffer::new();
+    buffer.push_str(text);
+    buffer.guess_segment_properties();
+    if harfrust::shape(&shaper, &mut buffer, harfrust::ShapeOptions::new()).is_err() {
+        return vec![];
+    }
+    (buffer.glyph_infos().iter().zip(buffer.glyph_positions()))
+        .map(|(i, p)| Shaped {
+            id: i.glyph_id,
+            advance: p.x_advance as f32,
+            offset: (p.x_offset as f32, p.y_offset as f32),
+        })
+        .collect()
 }
 
 /// `text`'s advance in `face`, in font units.

@@ -1,8 +1,8 @@
 //! `tickwave render` as a script runs it, on the synthetic SWD fixture: the window each way of
-//! asking gives, the channels drawn, the format refused, and how finely a channel is read; and on
-//! the synthetic rails, the overlays their sidecar declares, bundled or given, drawn or not, and
-//! the values fitted. Each SVG is held to the render crate's own for the window the test works out
-//! by hand.
+//! asking gives, the channels drawn, the PNG and the formats refused, and how finely a channel is
+//! read; and on the synthetic rails, the overlays their sidecar declares, bundled or given, drawn
+//! or not, and the values fitted. Each image is held to the render crate's own for the window the
+//! test works out by hand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +15,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_render::{Ask, Values, render};
+use escapement_tickwave_render::{Ask, Colours, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 const FIXTURE: &str = "testdata/decoders/swd-wait-runs.tickwave";
@@ -386,12 +386,30 @@ fn what_render_refuses_it_says() {
     let f = fixture();
     let rec = f.rec.to_str().unwrap();
     let png = f.dir.path().join("a.png");
+    let jpg = f.dir.path().join("a.jpg");
     for (args, says) in [
         (
-            vec!["--window", "0", "1000", "-o", png.to_str().unwrap()],
-            "SVG only",
+            vec!["--window", "0", "1000", "-o", jpg.to_str().unwrap()],
+            "name the file .svg or .png",
         ),
-        (vec!["--window", "0", "1000", "--format", "png"], "SVG only"),
+        (
+            vec!["--window", "0", "1000", "--face", "night"],
+            "--face is a PNG's",
+        ),
+        (
+            vec![
+                "--window",
+                "0",
+                "1000",
+                "--face",
+                "day",
+                "-o",
+                png.to_str().unwrap(),
+                "--format",
+                "svg",
+            ],
+            "--face is a PNG's",
+        ),
         (vec!["--window", "2000", "1000"], "ends before it starts"),
         (
             vec!["--window", "0", "1000", "--channel", "NOPE"],
@@ -418,7 +436,48 @@ fn what_render_refuses_it_says() {
         assert!(!ok, "{args:?}");
         assert!(err.contains(says), "{args:?}: {err}");
     }
-    assert!(!png.exists());
+    assert!(!png.exists() && !jpg.exists());
+}
+
+#[test]
+fn a_png_is_the_render_crates_by_the_outputs_extension_or_as_asked_on_either_face() {
+    let f = fixture();
+    let rec = open(&f.rec);
+    let channels = ALL.iter().map(|n| rec.channel(n).unwrap()).collect();
+    let ask = Ask::new(100_000..300_000, channels).decoders(registry());
+    let scene = render(&rec, &ask, &AtomicBool::new(false), &|_, _, _| {}).unwrap();
+    let (day, night) = (
+        scene.png(Colours::Day).unwrap(),
+        scene.png(Colours::Night).unwrap(),
+    );
+    assert!(day.starts_with(b"\x89PNG\r\n\x1a\n") && day != night);
+    let window = ["--window", "100000", "300000"];
+    let png = f.dir.path().join("a.png");
+    let written = |extra: &[&str]| {
+        let mut all = vec![
+            "render",
+            f.rec.to_str().unwrap(),
+            "-o",
+            png.to_str().unwrap(),
+        ];
+        all.extend(window);
+        all.extend(extra);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{extra:?}: {err}");
+        std::fs::read(&png).unwrap()
+    };
+    // By -o's extension, day where no face is asked.
+    assert!(written(&[]) == day);
+    assert!(written(&["--face", "night"]) == night);
+    assert!(written(&["--face", "day"]) == day);
+    // As asked, to standard output.
+    let mut all = vec!["render", f.rec.to_str().unwrap(), "--format", "png"];
+    all.extend(window);
+    let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+        .args(&all)
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stdout == day);
 }
 
 #[test]

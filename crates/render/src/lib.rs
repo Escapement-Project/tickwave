@@ -4,9 +4,10 @@
 //!
 //! [`render`] reads the window, finer than a view does (`Oversample`), and lays it out as a
 //! [`Scene`]: a list of rects, stroked paths and text in device pixels, which [`Scene::svg`]
-//! writes as an SVG that stands alone. Text is shaped with the site's faces, carried in the
-//! binary, and an SVG embeds a subset of each face it uses. Colours are the design system's roles,
-//! the page's tokens first.
+//! writes as an SVG that stands alone, and `Scene::png` (the `png` feature, on by default) as a
+//! PNG of one face. Text is shaped with the site's faces, carried in the binary, and an SVG embeds
+//! a subset of each face it uses. Colours are the design system's roles, the page's tokens first
+//! in an SVG.
 //!
 //! This version draws digital and analog channels, the channels a recording overlays in one row,
 //! a decode's tracks, the lane of notes, and the time axis.
@@ -31,6 +32,8 @@ mod decoded;
 mod notes;
 mod overlaid;
 mod plot;
+#[cfg(feature = "png")]
+mod png;
 mod scene;
 mod svg;
 mod text;
@@ -58,6 +61,18 @@ pub enum Error {
     /// The recording's `[[decode]]` tables didn't bind, or their decode failed.
     #[error("the decode: {0}")]
     Decode(String),
+    /// A PNG wasn't written: an image too large, or a colour it can't take.
+    #[error("the PNG: {0}")]
+    Png(String),
+}
+
+/// The design system's colours a raster takes for one face, by day or by night, where an SVG
+/// follows the reader's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Colours {
+    #[default]
+    Day,
+    Night,
 }
 
 /// The values an analog row shows, as a view's `values` attribute chooses them.

@@ -15,7 +15,7 @@ use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::annotations::Included;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::times::{Time, ticks};
-use escapement_tickwave_render::{Ask, render};
+use escapement_tickwave_render::{Ask, Colours, render};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 use indicatif::ProgressStyle;
@@ -33,6 +33,13 @@ const CACHE: usize = 64 << 20;
 pub enum Format {
     Svg,
     Png,
+}
+
+/// The face a PNG takes its colours for (`escapement_tickwave_render::Colours`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Face {
+    Day,
+    Night,
 }
 
 /// The values an analog row shows (`escapement_tickwave_render::Values`).
@@ -56,6 +63,8 @@ pub struct Asked {
     pub scale: f64,
     pub oversample: Oversample,
     pub format: Option<Format>,
+    /// The face a PNG's colours are, day where not asked; an SVG carries both.
+    pub face: Option<Face>,
     pub output: Option<PathBuf>,
 }
 
@@ -83,7 +92,7 @@ fn format_of(asked: Option<Format>, output: Option<&Path>) -> Result<Format> {
     match ext.as_deref() {
         None | Some("svg") => Ok(Format::Svg),
         Some("png") => Ok(Format::Png),
-        Some(other) => bail!("-o ends in .{other}: give --format svg or name the file .svg"),
+        Some(other) => bail!("-o ends in .{other}: give --format, or name the file .svg or .png"),
     }
 }
 
@@ -222,9 +231,13 @@ impl Bars {
 /// Runs `tickwave render`.
 pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let format = format_of(asked.format, asked.output.as_deref())?;
-    if format == Format::Png {
-        bail!("tickwave render writes SVG only, for now: PNG isn't built yet; write an .svg");
-    }
+    let colours = match (format, asked.face) {
+        (Format::Svg, Some(_)) => {
+            bail!("--face is a PNG's: an SVG follows the reader's face, day or night")
+        }
+        (_, Some(Face::Night)) => Colours::Night,
+        _ => Colours::Day,
+    };
     if !(asked.width.is_finite() && asked.width > 0.0) {
         bail!("--width {}: a width in CSS px above 0", asked.width);
     }
@@ -317,27 +330,30 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         Some(s) => ask.inset(s.start, s.end, s.own),
         None => ask,
     };
-    // Ctrl-C ends the process, before anything is written: the SVG goes out whole once drawn.
+    // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.
     let cancel = AtomicBool::new(false);
     let bars = Bars::default();
     let scene = render(&rec, &ask, &cancel, &|row, done, total| {
         bars.tell(&names, row, done, total)
     })?;
     drop(bars);
-    let svg = scene.svg()?;
+    let bytes = match format {
+        Format::Svg => scene.svg()?.into_bytes(),
+        Format::Png => scene.png(colours)?,
+    };
     match &asked.output {
         Some(o) => {
-            crate::write_atomically(o, |f| Ok(f.write_all(svg.as_bytes())?))?;
+            crate::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
             info!(
                 "{}: {} to {} ticks, {} channels, {} bytes",
                 o.display(),
                 window.start,
                 window.end,
                 names.len(),
-                svg.len()
+                bytes.len()
             );
         }
-        None => std::io::stdout().lock().write_all(svg.as_bytes())?,
+        None => std::io::stdout().lock().write_all(&bytes)?,
     }
     Ok(())
 }
