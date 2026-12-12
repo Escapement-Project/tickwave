@@ -234,14 +234,51 @@ impl Synth {
     }
 }
 
-/// `Overlaid`'s hand-written file naming the recording `id`: V, I and P in one row, each on its own
-/// scale.
-fn overlaid(id: &str) -> String {
+/// A hand-written file naming the recording `id` that overlays `traces`, channels by name in the
+/// overlay's order, in one row on `scale`, `shared` or `own`.
+pub fn overlay_sidecar(id: &str, scale: &str, traces: &[&str]) -> String {
+    let traces: Vec<String> = (traces.iter())
+        .map(|n| format!("{{ channel = \"{n}\" }}"))
+        .collect();
     format!(
         "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
-         [[overlay]]\nscale = \"own\"\n\
-         traces = [{{ channel = \"V\" }}, {{ channel = \"I\" }}, {{ channel = \"P\" }}]\n"
+         [[overlay]]\nscale = \"{scale}\"\ntraces = [{}]\n",
+        traces.join(", ")
     )
+}
+
+/// A recording of analog channels in volts at 1 MHz, a sample a tick, `channels` giving each its
+/// name and how many of its codes make a volt. Each of `runs` starts at its tick after that many
+/// samples lost, with channel k's codes the run's `k`th, taken a sample of each channel in turn.
+/// The recording ends with the last run.
+pub fn analog_file(channels: &[(&str, i64)], runs: &[(i64, u64, &[&[u64]])]) -> Vec<u8> {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let declared = (channels.iter())
+        .map(|&(name, per)| {
+            let coding =
+                AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, per)));
+            let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
+            DeclaredChannel::new(name.into(), kind)
+        })
+        .collect();
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let d = Declaration::new(timebase, declared, vec![source]);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    for &(tick, lost, codes) in runs {
+        for c in 0..channels.len() {
+            w.run(c, tick, lost).unwrap();
+        }
+        for k in 0..codes[0].len() {
+            for (c, codes) in codes.iter().enumerate() {
+                w.sample(c, codes[k]).unwrap();
+            }
+        }
+    }
+    let mut out = w.take_output();
+    let (tick, _, codes) = runs[runs.len() - 1];
+    let length = tick + codes[0].len() as i64;
+    out.extend(w.finish(length, &[], Finish::default()).unwrap().tail);
+    out
 }
 
 /// A sidecar for the bench crate's layout naming the recording `id`: two roles, probe and target,
@@ -742,7 +779,7 @@ impl Capture {
                     .to_string();
                 let sidecar = match self {
                     Self::Painted => painted(&id),
-                    _ => overlaid(&id),
+                    _ => overlay_sidecar(&id, "own", &["V", "I", "P"]),
                 };
                 let name = format!("{}.annotations.toml", self.name());
                 let files = BTreeMap::from([(name, sidecar)]);

@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_bench as bench;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_render::{Ask, Error, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
@@ -663,55 +664,6 @@ fn a_gap_is_washed_and_the_trace_kept_off_it() {
     );
 }
 
-/// A recording of one analog channel, A, in V, a sample a tick at 1 MHz from tick 0, a code a mV:
-/// `codes`.
-fn analog_file(codes: &[u64]) -> Vec<u8> {
-    analog_runs(&["A"], &[(0, 0, codes)])
-}
-
-/// A recording of analog channels `names`, in V, at 1 MHz, a code a mV, each holding `runs`
-/// alike: each run's tick, the samples lost before it, and its codes, a sample a tick.
-fn analog_runs(names: &[&str], runs: &[(i64, u64, &[u64])]) -> Vec<u8> {
-    use escapement_tickwave_view::format::header::{
-        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
-        SourceHeader,
-    };
-    use escapement_tickwave_view::format::model::Ratio;
-    use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
-    let timebase = Ratio::integer(1_000_000).unwrap();
-    let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
-    let channels = (names.iter())
-        .map(|n| {
-            let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
-            DeclaredChannel::new((*n).into(), kind)
-        })
-        .collect();
-    let d = Declaration::new(
-        timebase,
-        channels,
-        vec![SourceHeader::new(
-            SourceFormat::Other("test".into()),
-            timebase,
-        )],
-    );
-    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
-    for &(tick, lost, codes) in runs {
-        for c in 0..names.len() {
-            w.run(c, tick, lost).unwrap();
-        }
-        for &code in codes {
-            for c in 0..names.len() {
-                w.sample(c, code).unwrap();
-            }
-        }
-    }
-    let mut out = w.take_output();
-    let (tick, _, codes) = runs[runs.len() - 1];
-    let length = tick + codes.len() as i64;
-    out.extend(w.finish(length, &[], Finish::default()).unwrap().tail);
-    out
-}
-
 /// The y of each corner of the trace's bands, in device px.
 fn band_ys(doc: &roxmltree::Document) -> Vec<f64> {
     let area = (doc.descendants())
@@ -729,8 +681,8 @@ fn band_ys(doc: &roxmltree::Document) -> Vec<f64> {
 fn a_band_spans_its_values_a_lines_width_beyond_them_on_the_whole_range() {
     // 1 V, 1.5 V, then 2 V, a thousand samples each: far more than the columns, so bands.
     let codes: Vec<u64> = (0..3000).map(|i| 1000 + 500 * (i / 1000)).collect();
-    let rec =
-        Arc::new(Recording::open(Arc::new(analog_file(&codes)), Cache::new(64 << 20)).unwrap());
+    let bytes = bench::analog_file(&[("A", 1000)], &[(0, 0, &[&codes])]);
+    let rec = Arc::new(Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap());
     let out = svg(&rec, &Ask::new(0..3000, vec![0]).width(200.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
     // The whole range is 1 V to 2 V, in steps of a quarter of its spread. The row is 72 px from 6
@@ -1144,13 +1096,12 @@ fn an_overlaid_row_washes_where_any_trace_lost_data_once() {
     // A and B, each losing the same 20 samples between two runs.
     let first: Vec<u64> = vec![1000; 100];
     let second: Vec<u64> = vec![2000; 100];
-    let bytes = analog_runs(&["A", "B"], &[(0, 0, &first), (120, 20, &second)]);
+    let runs: [(i64, u64, &[&[u64]]); 2] =
+        [(0, 0, &[&first, &first]), (120, 20, &[&second, &second])];
+    let bytes = bench::analog_file(&[("A", 1000), ("B", 1000)], &runs);
     let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
-    let id = rec.content_id().unwrap();
-    let sidecar = format!(
-        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
-         [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"A\" }}, {{ channel = \"B\" }}]\n"
-    );
+    let id = rec.content_id().unwrap().to_string();
+    let sidecar = bench::overlay_sidecar(&id, "shared", &["A", "B"]);
     let rec = Arc::new(rec.with_sidecar(&sidecar, &[]).unwrap());
     // Each wash's span, in ticks, and its top, in device px.
     let washes = |ask: Ask| {
@@ -1178,9 +1129,8 @@ fn an_overlaid_row_washes_where_any_trace_lost_data_once() {
 fn a_flat_channels_row_is_one_resolution_step_its_marks_in_the_channels_digits() {
     // 100 mV throughout, a code a mV: no spread, so the range is one step of the resolution, 100
     // mV to 101 mV, never a finer one.
-    let rec = Arc::new(
-        Recording::open(Arc::new(analog_file(&[100; 1000])), Cache::new(64 << 20)).unwrap(),
-    );
+    let bytes = bench::analog_file(&[("A", 1000)], &[(0, 0, &[&[100; 1000]])]);
+    let rec = Arc::new(Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap());
     let out = svg(&rec, &Ask::new(0..1000, vec![0]).width(200.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
     let labels: Vec<String> = marks(&doc).into_iter().map(|(t, _)| t).collect();
@@ -1190,44 +1140,10 @@ fn a_flat_channels_row_is_one_resolution_step_its_marks_in_the_channels_digits()
 /// A recording of two channels in V at 1 MHz, a sample a tick from tick 0, A a code a mV with
 /// codes `a` and B a code each 10 mV with codes `b`, overlaid on one scale, B first.
 fn shared_by_two_resolutions(a: &[u64], b: &[u64]) -> Arc<Recording> {
-    use escapement_tickwave_view::format::header::{
-        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
-        SourceHeader,
-    };
-    use escapement_tickwave_view::format::model::Ratio;
-    use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
-    let timebase = Ratio::integer(1_000_000).unwrap();
-    // A code's value in V, in lowest terms: 1/1000 and 1/100.
-    let channel = |name: &str, per: i64| {
-        let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, per)));
-        let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
-        DeclaredChannel::new(name.into(), kind)
-    };
-    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
-    let d = Declaration::new(
-        timebase,
-        vec![channel("A", 1000), channel("B", 100)],
-        vec![source],
-    );
-    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
-    w.run(0, 0, 0).unwrap();
-    w.run(1, 0, 0).unwrap();
-    for (&a, &b) in a.iter().zip(b) {
-        w.sample(0, a).unwrap();
-        w.sample(1, b).unwrap();
-    }
-    let mut bytes = w.take_output();
-    bytes.extend(
-        w.finish(a.len() as i64, &[], Finish::default())
-            .unwrap()
-            .tail,
-    );
+    let bytes = bench::analog_file(&[("A", 1000), ("B", 100)], &[(0, 0, &[a, b])]);
     let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
-    let id = rec.content_id().unwrap();
-    let sidecar = format!(
-        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
-         [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"B\" }}, {{ channel = \"A\" }}]\n"
-    );
+    let id = rec.content_id().unwrap().to_string();
+    let sidecar = bench::overlay_sidecar(&id, "shared", &["B", "A"]);
     Arc::new(rec.with_sidecar(&sidecar, &[]).unwrap())
 }
 
@@ -1270,49 +1186,16 @@ fn a_shared_fitted_row_marks_by_its_finest_resolution() {
 /// channel k's codes `codes[k]`; and with `overlay`, a sidecar overlaying all of them on that
 /// scale.
 fn ramps(codes: &[Vec<u64>], overlay: Option<&str>) -> Arc<Recording> {
-    use escapement_tickwave_view::format::header::{
-        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
-        SourceHeader,
-    };
-    use escapement_tickwave_view::format::model::Ratio;
-    use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
-    let timebase = Ratio::integer(1_000_000).unwrap();
-    let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
     let names: Vec<String> = (0..codes.len()).map(|k| format!("A{k}")).collect();
-    let channels = (names.iter())
-        .map(|n| {
-            let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
-            DeclaredChannel::new(n.clone(), kind)
-        })
-        .collect();
-    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
-    let d = Declaration::new(timebase, channels, vec![source]);
-    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
-    for c in 0..codes.len() {
-        w.run(c, 0, 0).unwrap();
-    }
-    for k in 0..codes[0].len() {
-        for (c, codes) in codes.iter().enumerate() {
-            w.sample(c, codes[k]).unwrap();
-        }
-    }
-    let mut bytes = w.take_output();
-    let length = codes[0].len() as i64;
-    bytes.extend(w.finish(length, &[], Finish::default()).unwrap().tail);
+    let channels: Vec<(&str, i64)> = names.iter().map(|n| (n.as_str(), 1000)).collect();
+    let codes: Vec<&[u64]> = codes.iter().map(Vec::as_slice).collect();
+    let bytes = bench::analog_file(&channels, &[(0, 0, &codes)]);
     let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
     let Some(scale) = overlay else {
         return Arc::new(rec);
     };
-    let id = rec.content_id().unwrap();
-    let traces: Vec<String> = names
-        .iter()
-        .map(|n| format!("{{ channel = \"{n}\" }}"))
-        .collect();
-    let sidecar = format!(
-        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
-         [[overlay]]\nscale = \"{scale}\"\ntraces = [{}]\n",
-        traces.join(", ")
-    );
+    let traces: Vec<&str> = names.iter().map(String::as_str).collect();
+    let sidecar = bench::overlay_sidecar(&rec.content_id().unwrap().to_string(), scale, &traces);
     Arc::new(rec.with_sidecar(&sidecar, &[]).unwrap())
 }
 

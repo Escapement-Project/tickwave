@@ -2396,10 +2396,7 @@ fn late_second() -> Vec<u8> {
         out
     };
     let id = Footer::parse_file(&write(None)).unwrap().header.content_id;
-    let toml = format!(
-        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n[[overlay]]\n\
-         scale = \"shared\"\ntraces = [{{ channel = \"A\" }}, {{ channel = \"B\" }}]\n"
-    );
+    let toml = escapement_tickwave_bench::overlay_sidecar(&id.to_string(), "shared", &["A", "B"]);
     write(Some(BTreeMap::from([(
         "late.annotations.toml".to_owned(),
         toml,

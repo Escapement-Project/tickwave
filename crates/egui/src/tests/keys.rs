@@ -259,38 +259,13 @@ fn homes_shared_whole_range_is_rounded_once_over_all_its_traces() {
 /// 101 mV. The union of each one's own whole range would reach B's 110 mV.
 #[test]
 fn homes_shared_whole_range_is_rounded_by_the_finest_resolution() {
-    use escapement_tickwave_format::header::{
-        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
-        SourceHeader,
-    };
-    use escapement_tickwave_format::model::Ratio;
-    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-    let timebase = Ratio::integer(1_000_000).unwrap();
-    let channel = |name: &str, per: i64| {
-        let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, per)));
-        let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
-        DeclaredChannel::new(name.into(), kind)
-    };
-    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
-    let d = Declaration::new(
-        timebase,
-        vec![channel("A", 1000), channel("B", 100)],
-        vec![source],
+    use escapement_tickwave_bench::{analog_file, overlay_sidecar};
+    let bytes = analog_file(
+        &[("A", 1000), ("B", 100)],
+        &[(0, 0, &[&[100; 1000], &[10; 1000]])],
     );
-    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
-    w.run(0, 0, 0).unwrap();
-    w.run(1, 0, 0).unwrap();
-    for _ in 0..1000 {
-        w.sample(0, 100u64).unwrap();
-        w.sample(1, 10u64).unwrap();
-    }
-    let mut bytes = w.take_output();
-    bytes.extend(w.finish(1000, &[], Finish::default()).unwrap().tail);
     let id = Footer::parse_file(&bytes).unwrap().header.content_id;
-    let sidecar = format!(
-        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
-         [[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"B\" }}, {{ channel = \"A\" }}]\n"
-    );
+    let sidecar = overlay_sidecar(&id.to_string(), "shared", &["B", "A"]);
     let mut h = overlaid_in(Arc::from(bytes), Some(&sidecar), &[1, 0], &[], 0..1000);
     focus_plot(&mut h);
     key(&mut h, Modifiers::NONE, Key::Home);
