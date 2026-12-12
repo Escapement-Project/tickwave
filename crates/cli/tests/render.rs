@@ -1,7 +1,8 @@
 //! `tickwave render` as a script runs it, on the synthetic SWD fixture: the window each way of
 //! asking gives, the channels drawn, the format refused, and how finely a channel is read; and on
-//! the synthetic rails, the overlays their bundled sidecar declares, drawn or not. Each SVG is
-//! held to the render crate's own for the window the test works out by hand.
+//! the synthetic rails, the overlays their sidecar declares, bundled or given, drawn or not, and
+//! the values fitted. Each SVG is held to the render crate's own for the window the test works out
+//! by hand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,7 +14,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_render::{Ask, render};
+use escapement_tickwave_render::{Ask, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 const FIXTURE: &str = "testdata/decoders/swd-wait-runs.tickwave";
@@ -364,4 +365,97 @@ fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
         assert!(ok, "{args:?}: {err}");
         same(std::fs::read_to_string(&out).unwrap(), want);
     }
+}
+
+/// The rails' recording, unbundled, and their sidecar with a stored view's colour added.
+fn rails(dir: &Path) -> (PathBuf, PathBuf) {
+    let fixtures = root().join("web/fixtures");
+    let sidecar = dir.join("overlaid.annotations.toml");
+    let text = std::fs::read_to_string(fixtures.join("overlaid.annotations.toml")).unwrap();
+    std::fs::write(
+        &sidecar,
+        format!("{text}\n[view]\ncolour = [\"#d9480f\", \"#ff8a50\"]\n"),
+    )
+    .unwrap();
+    (fixtures.join("overlaid.tickwave"), sidecar)
+}
+
+/// `tickwave render` of `rec`'s whole length with `args`; its SVG, or its error.
+fn render_all(rec: &Path, length: i64, args: &[&str]) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.svg");
+    let length = length.to_string();
+    let mut all = vec!["render", rec.to_str().unwrap(), "--window", "0", &length];
+    all.extend(["-o", out.to_str().unwrap()]);
+    all.extend(args);
+    let (ok, _, err) = tickwave(&all);
+    match ok {
+        true => Ok(std::fs::read_to_string(&out).unwrap()),
+        false => Err(err),
+    }
+}
+
+/// Every channel of `rec` over its whole length, as the command asks it where none is named.
+fn every(rec: &Recording) -> Ask {
+    Ask::new(0..rec.length(), (0..rec.channels().len()).collect())
+}
+
+fn drawn(rec: &Recording, ask: &Ask) -> String {
+    render(rec, ask, &AtomicBool::new(false), &|_, _, _| {})
+        .unwrap()
+        .svg()
+        .unwrap()
+}
+
+#[test]
+fn a_sidecar_given_draws_its_overlays_and_stored_colour_without_an_annotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, sidecar) = rails(dir.path());
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    let rec = open(&path).with_sidecar(&text, &[]).unwrap();
+    let want = drawn(&rec, &every(&rec));
+    // The overlays' rows and the stored colour, which the recording alone has neither of.
+    let alone = drawn(&open(&path), &every(&open(&path)));
+    assert!(want.contains("I / P") && want.contains("#d9480f"));
+    assert!(!alone.contains("I / P") && !alone.contains("#d9480f"));
+    let got = render_all(
+        &path,
+        rec.length(),
+        &["--sidecar", sidecar.to_str().unwrap()],
+    );
+    same(got.unwrap(), &want);
+}
+
+#[test]
+fn a_sidecar_for_another_recording_is_refused_with_its_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, sidecar) = rails(dir.path());
+    let other = root().join("web/fixtures/energy.tickwave");
+    let err = render_all(&other, 1000, &["--sidecar", sidecar.to_str().unwrap()]).unwrap_err();
+    // Checked against the recording first, as --annotation's lookup checks it.
+    assert!(
+        err.contains("overlaid.annotations.toml: the TOML file is for "),
+        "{err}"
+    );
+    assert!(err.contains("problems"), "{err}");
+}
+
+#[test]
+fn values_fit_draws_each_analog_row_over_the_values_in_the_window() {
+    let path = root().join("web/fixtures/energy.tickwave");
+    let rec = open(&path);
+    // The first 10 ms, before the samples were lost.
+    let ask = Ask::new(0..960_000, (0..rec.channels().len()).collect());
+    let fit = drawn(&rec, &ask.clone().values(Values::Fit));
+    assert_ne!(fit, drawn(&rec, &ask));
+    let mut all = vec!["render", path.to_str().unwrap(), "--window", "0", "960000"];
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.svg");
+    all.extend(["--values", "fit", "-o", out.to_str().unwrap()]);
+    let (ok, _, err) = tickwave(&all);
+    assert!(ok, "{err}");
+    same(std::fs::read_to_string(&out).unwrap(), &fit);
+    // `whole` is the default.
+    let whole = render_all(&path, rec.length(), &["--values", "whole"]).unwrap();
+    same(whole, &drawn(&rec, &every(&rec)));
 }

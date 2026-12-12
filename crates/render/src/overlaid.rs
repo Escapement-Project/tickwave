@@ -37,15 +37,22 @@ fn width(text: &Text, face: Face, size: f64, s: &str) -> f64 {
     f64::from(text.width(face, size as f32, s))
 }
 
-/// The width the names column needs for an overlaid row: its label and key, then its marks, apart.
-pub(crate) fn gutter(text: &Text, label: &str, keys: &[Key], shared: bool) -> f64 {
+/// The width the names column needs for an overlaid row: its label and key, then its marks, apart,
+/// a trace's marks `marks` wide by its range and unit.
+pub(crate) fn gutter(
+    text: &Text,
+    label: &str,
+    keys: &[Key],
+    shared: bool,
+    marks: &dyn Fn(&Values, &str) -> f64,
+) -> f64 {
     let mut left = width(text, Face::Text500, LABEL_PX, label);
     for k in keys {
         left = left.max(k.swatch + KEY_GAP + width(text, Face::Text400, LABEL_PX, k.name));
     }
     let mut right: f64 = 0.0;
     for k in keys.iter().take(if shared { 1 } else { keys.len() }) {
-        let widest = (k.range).map_or(0.0, |(r, unit)| analog::labels_width(text, r, unit));
+        let widest = (k.range).map_or(0.0, |(r, unit)| marks(r, unit));
         right = right.max(widest + if shared { 0.0 } else { k.swatch + KEY_GAP });
     }
     left + MARKS_GAP + right

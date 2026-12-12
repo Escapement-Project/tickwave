@@ -1,7 +1,7 @@
 //! `tickwave render`: a window of a recording drawn as the web view draws it, written as an SVG.
 //! The window is two times, or an annotation's or a decoded item's span with an inset's padding;
-//! the channels the recording's sidecar overlays share a row unless asked otherwise. The drawing is
-//! the render crate's.
+//! the channels the recording's sidecar overlays share a row unless asked otherwise. A sidecar
+//! given draws the recording in place of the bundled one. The drawing is the render crate's.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -34,6 +34,13 @@ pub enum Format {
     Png,
 }
 
+/// The values an analog row shows (`escapement_tickwave_render::Values`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Values {
+    Whole,
+    Fit,
+}
+
 /// What `tickwave render` was asked.
 pub struct Asked {
     pub recording: PathBuf,
@@ -44,6 +51,7 @@ pub struct Asked {
     pub width: f64,
     /// Whether the overlays the recording declares share rows.
     pub overlays: bool,
+    pub values: Values,
     pub scale: f64,
     pub oversample: Oversample,
     pub format: Option<Format>,
@@ -101,11 +109,11 @@ fn span_of(
     path: &Path,
     file: &mut std::fs::File,
     footer: &Footer,
-    sidecar: Option<&Path>,
+    sidecar: Option<(&Path, &SidecarFiles)>,
     id: &str,
 ) -> Result<Span> {
     let (name, files): (PathBuf, SidecarFiles) = match sidecar {
-        Some(s) => (s.to_owned(), crate::read_sidecar(s)?),
+        Some((s, files)) => (s.to_owned(), files.clone()),
         None => match record::bundled(path, file, footer)? {
             Some(bundled) => bundled,
             None => bail!(
@@ -223,8 +231,26 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     }
     let path = &asked.recording;
     let (mut file, _, footer) = crate::read_footer(path)?;
+    let sidecar = match &asked.sidecar {
+        Some(s) => {
+            let files = crate::read_sidecar(s)?;
+            crate::reported(s, crate::resolve_files(&footer.header, path, &files))?;
+            Some((s.as_path(), files))
+        }
+        None => None,
+    };
     let rec = Recording::open(Arc::new(file.try_clone()?), Cache::new(CACHE))
         .with_context(|| format!("reading {}", path.display()))?;
+    let rec = match &sidecar {
+        Some((s, files)) => {
+            let included: Vec<Included<'_>> = (files[1..].iter())
+                .map(|(name, text)| Included { name, text })
+                .collect();
+            rec.with_sidecar(&files[0].1, &included)
+                .with_context(|| format!("reading {}", s.display()))?
+        }
+        None => rec,
+    };
     let tb = rec.timebase();
     let (window, named) = match (&asked.window, &asked.annotation) {
         (Some((from, to)), None) => {
@@ -240,7 +266,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
                 path,
                 &mut file,
                 &footer,
-                asked.sidecar.as_deref(),
+                sidecar.as_ref().map(|(s, files)| (*s, files)),
                 id,
             )?;
             let window = inset_window(s.start, s.end, rec.length(), Pad::default());
@@ -264,7 +290,11 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         .width(asked.width)
         .scale(asked.scale)
         .oversample(asked.oversample)
-        .overlays((!asked.overlays).then(Vec::new));
+        .overlays((!asked.overlays).then(Vec::new))
+        .values(match asked.values {
+            Values::Whole => escapement_tickwave_render::Values::Whole,
+            Values::Fit => escapement_tickwave_render::Values::Fit,
+        });
     // Ctrl-C ends the process, before anything is written: the SVG goes out whole once drawn.
     let cancel = AtomicBool::new(false);
     let bars = Bars::default();

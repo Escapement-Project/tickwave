@@ -7,9 +7,11 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_view::readouts::format_marks;
+use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
 use escapement_tickwave_view::roles::length_at;
-use escapement_tickwave_view::scale::{Marks, ValueRange, rounded};
+use escapement_tickwave_view::scale::{
+    Marks, ScaleLimits, ValueRange, fit_range, range_marks, rounded,
+};
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{AnalogColumns, Drawn, Oversample, Point, Recording};
 
@@ -71,6 +73,41 @@ pub(crate) fn whole(lo: f64, hi: f64, resolution: Option<f64>) -> Option<Values>
             place: r.place,
         },
     })
+}
+
+/// `whole` fitted to the values `shown`, within `limits`, its marks a set range's (`range_marks`);
+/// `whole` where none were shown. With `edges`, as an overlaid trace on its own scale has them: the
+/// marks at the range's edges, a place finer than a set range's.
+pub(crate) fn fitted(
+    whole: &Values,
+    shown: Option<ValueRange>,
+    limits: &ScaleLimits,
+    edges: bool,
+) -> Values {
+    let fit = shown.and_then(|v| fit_range(v.lo, v.hi, limits));
+    let Some((r, m)) = fit.and_then(|r| Some((r, range_marks(r)?))) else {
+        return *whole;
+    };
+    let marks = match edges {
+        true => Marks {
+            top: r.hi,
+            bottom: r.lo,
+            place: m.place - 1,
+        },
+        false => m,
+    };
+    Values {
+        lo: r.lo,
+        hi: r.hi,
+        marks,
+    }
+}
+
+/// The widest label a mark in `unit` takes, which the names column holds room for while the
+/// values are fitted and their marks follow them (plot.ts's `widestLabels`).
+pub(crate) fn widest(text: &Text, unit: &str) -> f64 {
+    let label = format!("{MINUS}888.888{NBSP}M{unit}");
+    f64::from(text.width(Face::Text400, AXIS_PX as f32, &label))
 }
 
 /// Where value `v` sits in a row at `top`, `height` tall, over `r`, in CSS px (`valueY`).
@@ -155,6 +192,35 @@ pub(crate) fn marks(
 pub(crate) struct Read<'a> {
     pub columns: &'a AnalogColumns,
     pub samples: Option<&'a [Point]>,
+}
+
+/// The least and greatest value `read` draws over `window`: its samples there where it draws a
+/// line, else its columns'. None where it draws none. plot.ts's `shown`, which a fit follows.
+pub(crate) fn shown(read: &Read, window: &Range<i64>) -> Option<ValueRange> {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    match read.samples {
+        Some(points) => {
+            for p in points
+                .iter()
+                .filter(|p| window.contains(&p.tick) || p.tick == window.end)
+            {
+                if !p.value.is_nan() {
+                    lo = lo.min(p.value);
+                    hi = hi.max(p.value);
+                }
+            }
+        }
+        None => {
+            let c = read.columns;
+            for (&min, &max) in c.min.iter().zip(&c.max) {
+                if min <= max {
+                    lo = lo.min(min);
+                    hi = hi.max(max);
+                }
+            }
+        }
+    }
+    (lo <= hi).then_some(ValueRange { lo, hi })
 }
 
 /// The trace a row draws in: its paint, and where it is dashed its dash and gap lengths in line

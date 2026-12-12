@@ -235,7 +235,8 @@ enum Command {
     /// sidecar overlays share a row, as a view draws them. Colours follow the reader's day or
     /// night face, and the page's design tokens where the SVG sits in one; text stays text, in a
     /// subset of the project's fonts carried in the file. A busy channel is read finer than a view
-    /// reads it (--oversample).
+    /// reads it (--oversample). An analog row shows its channel's whole range, or with --values fit
+    /// the values in the window.
     Render {
         recording: PathBuf,
         /// The window: two times on the recording's axis, each a whole number of its ticks or a
@@ -248,10 +249,11 @@ enum Command {
         /// through the recording's decode record where it is current.
         #[arg(long, value_name = "ID")]
         annotation: Option<String>,
-        /// The sidecar's hand-written TOML file that --annotation looks in. Its includes are read
-        /// from beside it, and it is checked against the recording first. Without it, the
-        /// sidecar bundled in the recording.
-        #[arg(long, requires = "annotation")]
+        /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
+        /// bundles, as a viewer takes one: its overlays and its stored view's colour apply, and
+        /// --annotation looks in it. Its includes are read from beside it, and it is checked
+        /// against the recording first.
+        #[arg(long)]
         sidecar: Option<PathBuf>,
         /// A channel to draw, by name. Give it once for each, in the order drawn. Without it, the
         /// channels the annotation names, or else every channel.
@@ -265,6 +267,11 @@ enum Command {
         /// them in one.
         #[arg(long)]
         no_overlays: bool,
+        /// The values each analog row shows, as a view's `values` attribute: `whole`, the
+        /// channel's whole range out to round steps, or `fit`, from the least to the greatest the
+        /// window shows. Fitted, every row's marks have room for the widest a unit takes.
+        #[arg(long, value_enum, default_value = "whole")]
+        values: render::Values,
         /// Device pixels a CSS px, at least 0.25: a trace is drawn a column a device pixel.
         #[arg(long, default_value_t = 2.0)]
         scale: f64,
@@ -841,6 +848,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             channels,
             width,
             no_overlays,
+            values,
             scale,
             oversample,
             format,
@@ -858,6 +866,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     channels,
                     width,
                     overlays: !no_overlays,
+                    values,
                     scale,
                     oversample,
                     format,

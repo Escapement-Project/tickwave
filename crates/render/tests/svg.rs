@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_render::{Ask, render};
+use escapement_tickwave_render::{Ask, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -1157,4 +1157,143 @@ fn a_shared_scale_is_out_to_round_steps_by_its_finest_resolution() {
             "{k}: {ys:?}"
         );
     }
+}
+
+/// A recording of analog channels in V at 1 MHz, a code a mV, a sample a tick from tick 0:
+/// channel k's codes `codes[k]`; and with `overlay`, a sidecar overlaying all of them on that
+/// scale.
+fn ramps(codes: &[Vec<u64>], overlay: Option<&str>) -> Recording {
+    use escapement_tickwave_view::format::header::{
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
+        SourceHeader,
+    };
+    use escapement_tickwave_view::format::model::Ratio;
+    use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
+    let names: Vec<String> = (0..codes.len()).map(|k| format!("A{k}")).collect();
+    let channels = (names.iter())
+        .map(|n| {
+            let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
+            DeclaredChannel::new(n.clone(), kind)
+        })
+        .collect();
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let d = Declaration::new(timebase, channels, vec![source]);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    for c in 0..codes.len() {
+        w.run(c, 0, 0).unwrap();
+    }
+    for k in 0..codes[0].len() {
+        for (c, codes) in codes.iter().enumerate() {
+            w.sample(c, codes[k]).unwrap();
+        }
+    }
+    let mut bytes = w.take_output();
+    let length = codes[0].len() as i64;
+    bytes.extend(w.finish(length, &[], Finish::default()).unwrap().tail);
+    let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
+    let Some(scale) = overlay else {
+        return rec;
+    };
+    let id = rec.content_id().unwrap();
+    let traces: Vec<String> = names
+        .iter()
+        .map(|n| format!("{{ channel = \"{n}\" }}"))
+        .collect();
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
+         [[overlay]]\nscale = \"{scale}\"\ntraces = [{}]\n",
+        traces.join(", ")
+    );
+    rec.with_sidecar(&sidecar, &[]).unwrap()
+}
+
+/// The marks' labels of `ask` over `rec`, in the order drawn.
+fn mark_labels(rec: &Recording, ask: &Ask) -> Vec<String> {
+    let out = svg(rec, ask);
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    marks(&doc).into_iter().map(|(t, _)| t).collect()
+}
+
+/// A0 from 1 V up a mV a sample to 2 V; A1 from 2 V up 2 mV a sample to 4 V.
+fn two_ramps() -> Vec<Vec<u64>> {
+    vec![
+        (0..=1000).map(|k| 1000 + k).collect(),
+        (0..=1000).map(|k| 2000 + 2 * k).collect(),
+    ]
+}
+
+#[test]
+fn fitted_values_follow_the_window_and_mark_a_set_ranges_round_values() {
+    let rec = ramps(&two_ramps()[..1], None);
+    let nb = |s: &str| s.replace(' ', "\u{a0}");
+    // Whole: 1 V to 2 V, out to steps of a quarter of its spread, 0.5 V.
+    let whole = Ask::new(0..250, vec![0]).width(200.0);
+    assert_eq!(mark_labels(&rec, &whole), [nb("2.0 V"), nb("1.0 V")]);
+    // Fitted, the first 250 µs show 1 V to 1.25 V: inside the row's limits, so that is the range,
+    // and its marks are round values a tenth of it apart, 0.05 V, the highest and lowest inside.
+    let fit = whole.clone().values(Values::Fit);
+    assert_eq!(mark_labels(&rec, &fit), [nb("1.25 V"), nb("1.00 V")]);
+    // Where the window shows nothing, the whole range stays.
+    let past = Ask::new(2000..3000, vec![0])
+        .width(200.0)
+        .values(Values::Fit);
+    assert_eq!(mark_labels(&rec, &past), [nb("2.0 V"), nb("1.0 V")]);
+    // Four samples, 1 V to 1.003 V: narrower than the row's limit, four resolution steps, so the
+    // range is 4 mV about their middle, 0.9995 V to 1.0035 V. The row's values span 60 px from
+    // 72 px up: 1 V sits an eighth of it up, at 64.5 px, and each mV 15 px higher; at 2 device px
+    // a px.
+    let narrow = svg(
+        &rec,
+        &Ask::new(0..3, vec![0]).width(400.0).values(Values::Fit),
+    );
+    let doc = roxmltree::Document::parse(&narrow).unwrap();
+    assert_eq!(drawn_ys(&doc, "s-trace"), [129.0, 99.0, 69.0, 39.0]);
+    // The read holds the sample before the window too, 1.099 V at tick 99, which the line runs
+    // from; the fit is the window's, 1.1 V to 1.25 V, so that sample sits 0.4 px under the row's
+    // values, and 1.25 V at their top, 12 px.
+    let mid = svg(
+        &rec,
+        &Ask::new(100..250, vec![0]).width(400.0).values(Values::Fit),
+    );
+    let doc = roxmltree::Document::parse(&mid).unwrap();
+    let ys = drawn_ys(&doc, "s-trace");
+    assert_eq!((ys[0], ys[ys.len() - 1]), (144.8, 24.0), "{ys:?}");
+}
+
+#[test]
+fn fitted_the_names_column_holds_room_for_the_widest_mark_whatever_the_window() {
+    let rec = ramps(&two_ramps()[..1], None);
+    let left = |ask: Ask| plot_edges(&roxmltree::Document::parse(&svg(&rec, &ask)).unwrap()).0;
+    let fit = |w: Range<i64>| Ask::new(w, vec![0]).width(400.0).values(Values::Fit);
+    // Marks of different widths, 1.25 V's and those of the four samples' 3 mV, the plot in one
+    // place.
+    assert_eq!(left(fit(0..250)), left(fit(0..3)));
+    // And further right than the whole range's narrower marks put it.
+    let whole = left(Ask::new(0..250, vec![0]).width(400.0));
+    assert!(
+        left(fit(0..250)) > whole,
+        "{} against {whole}",
+        left(fit(0..250))
+    );
+}
+
+#[test]
+fn fitted_an_overlaid_row_shares_one_range_or_marks_each_traces_edges() {
+    let nb = |s: &str| s.replace(' ', "\u{a0}");
+    let ask = Ask::new(0..250, vec![0, 1])
+        .width(300.0)
+        .values(Values::Fit);
+    // Shared: the two show 1 V to 1.25 V and 2 V to 2.5 V; the row fits 1 V to 2.5 V, its marks
+    // round values a tenth of it apart, 0.2 V: 2.4 V and 1.0 V.
+    let shared = ramps(&two_ramps(), Some("shared"));
+    assert_eq!(mark_labels(&shared, &ask), [nb("2.4 V"), nb("1.0 V")]);
+    // Each its own: each trace's range, its marks at its edges a place finer than a set range's,
+    // the thousandths.
+    let own = ramps(&two_ramps(), Some("own"));
+    assert_eq!(
+        mark_labels(&own, &ask),
+        [nb("1.250 V"), nb("1.000 V"), nb("2.500 V"), nb("2.000 V")]
+    );
 }
