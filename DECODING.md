@@ -210,8 +210,9 @@ before the analyses stacked on it get there, so the wire's items draw first. Unt
 draws what it drew before, so the tracks fill in and nothing goes blank while a window settles.
 
 An item still open when an exact window stops decoding has a break in its box's right edge
-and a question mark where it fits. Its end stays unknown until a wider window finds it or the
-forward pass supplies the closed summary.
+and a question mark where it fits. The forward pass can close a summary in the same window.
+For other items, such as a TAP state or a WAIT run, the end stays unknown until a new
+window reads far enough to find it.
 
 A window the forward pass hasn't reached yet starts at its own start instead, without context. Its
 items are provisional: they say what they can't know, and the view marks them. Once the pass is past
