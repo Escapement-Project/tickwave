@@ -10,7 +10,7 @@ import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/decoded.ts";
+import { sameKey, countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
@@ -161,7 +161,7 @@ export class Decoding {
    * read, with the view's width it gives in pixels, null for never. */
   #beside = false;
   /** The item a select opens the panel for, which the plot keeps whole as the panel moves beside. */
-  #opening: { readonly start: number; readonly end: number } | null = null;
+  #opening: { readonly start: number; readonly frameEnd: number } | null = null;
   #besideSaid = "";
   #besidePx: number | null = null;
   #selectSeq = 0;
@@ -276,6 +276,8 @@ export class Decoding {
     const decode = new ViewDecode(target, d.analyses, d.pending, {
       changed: () => {
         if (this.#decode !== decode) return;
+        const picked = plot.selectedItem;
+        if (picked && decode.answers[picked.analysis] && decode.answers[picked.analysis] !== plot.trackAnswers[picked.analysis]) void this.#refreshEnd(decode);
         plot.trackAnswers = decode.answers;
         plot.trackKept = decode.kept;
         plot.decodedPaint = decode.paint;
@@ -599,10 +601,10 @@ export class Decoding {
    * below, and the page stays where it is. */
   selectItem(box: Box | null): void {
     if (box) {
-      this.#opening = box;
+      this.#opening = { start: box.start, frameEnd: box.end };
       this.#panel.openForItem();
       this.#opening = null;
-      void this.select({ analysis: box.analysis, key: box.key, start: box.start, end: box.end }, false);
+      void this.select({ analysis: box.analysis, key: box.key, start: box.start, end: null, frameEnd: box.end }, false);
       if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#host.say(DETAILS_BELOW);
       return;
     }
@@ -629,17 +631,47 @@ export class Decoding {
     if (was || always) this.#host.emit("tickwave-item", null);
   }
 
-  /** `s`, of analysis `info`, selected: outlined on its track, in full in the panel. */
+  #readingEnd = false;
+  #pendingEnd: ViewDecode | null = null;
+
+  async #refreshEnd(decode: ViewDecode): Promise<void> {
+    const s = this.#selectedFull;
+    const picked = this.#plot.selectedItem;
+    if (!s || s.end !== null || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
+    if (this.#readingEnd) {
+      this.#pendingEnd = decode;
+      return;
+    }
+    const info = decode.analyses?.analyses[s.analysis];
+    if (!info) return;
+    const seq = this.#selectSeq;
+    this.#readingEnd = true;
+    try {
+      const again = await decode.select(s.analysis, s.key);
+      if (this.#decode !== decode || seq !== this.#selectSeq || this.#selectedFull !== s || this.#plot.selectedItem !== picked) return;
+      if (again && again.citation === s.citation) this.#picked(again, info, false);
+    } catch (e) {
+      if (!isAbort(e) && this.#decode === decode && seq === this.#selectSeq) this.#host.fail(e);
+    } finally {
+      this.#readingEnd = false;
+      const pending = this.#pendingEnd;
+      this.#pendingEnd = null;
+      if (pending && pending === this.#decode) void this.#refreshEnd(pending);
+    }
+  }
+
   #picked(s: Selected, info: AnalysisInfo, emit: boolean): void {
+    const previous = this.#selectedFull;
+    const learned = previous?.citation === s.citation && previous.end === null && s.end !== null;
     this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
     this.#plot.invalidate();
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
     if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
     this.#selectedFull = s;
-    this.#host.picked();
+    if (emit || learned || previous?.citation !== s.citation) this.#host.picked();
     this.#panel.setSelected(s);
     this.#panel.marksChanged();
-    if (emit) this.#host.emit("tickwave-item", this.#selectedItem);
+    if (emit || learned) this.#host.emit("tickwave-item", this.#selectedItem);
   }
 
   /**
@@ -674,7 +706,7 @@ export class Decoding {
       if ("found" in step) {
         const row = rows[step.found];
         this.#host.setWindow(step.start, step.end);
-        await this.select({ analysis: k, key: row.key, start: row.start, end: row.end }, true);
+        await this.select({ analysis: k, key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd }, true);
         return true;
       }
       if (step.ask === "stretch") {
@@ -691,7 +723,7 @@ export class Decoding {
         const first = await decode.list(k, hidden, false, [0, 1], null);
         const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
         rows = page?.rows ?? [];
-        step = seek.listed(rows);
+        step = seek.listed(rows.map((r) => ({ start: r.start, end: r.frameEnd })));
       }
     }
   }
@@ -711,8 +743,8 @@ export class Decoding {
       return;
     }
     const start = at.start ?? known?.start ?? null;
-    const end = at.end ?? known?.end ?? null;
-    this.#opening = start !== null && end !== null ? { start, end } : null;
+    const end = at.frameEnd ?? known?.frameEnd ?? null;
+    this.#opening = start !== null && end !== null ? { start, frameEnd: end } : null;
     this.#panel.open();
     this.#opening = null;
     this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };
@@ -720,7 +752,7 @@ export class Decoding {
     try {
       // An item the window doesn't hold, as a row of a span the List decoded for itself, is
       // brought into view first: the decode finds it in the window it then shows.
-      if (move && !known && at.start !== null && at.end !== null && this.#bringIntoView(at.start, at.end)) {
+      if (move && !known && at.start !== null && at.frameEnd !== null && this.#bringIntoView(at.start, at.frameEnd)) {
         await this.#plot.whenSettled();
         if (seq !== this.#selectSeq) return;
       }
@@ -731,7 +763,7 @@ export class Decoding {
         return;
       }
       this.#picked(s, info, true);
-      if (!move || !this.#bringIntoView(s.start, s.end)) return;
+      if (!move || !this.#bringIntoView(s.start, s.frameEnd)) return;
       await this.#plot.whenSettled();
       if (seq !== this.#selectSeq) return;
       const again = await decode.select(at.analysis, at.key);
@@ -769,7 +801,7 @@ export class Decoding {
         this.#none(c?.why ?? null, true);
         return;
       }
-      await this.select({ analysis: c.analysis, key: c.key, start: c.selected.start, end: c.selected.end }, true, c.selected);
+      await this.select({ analysis: c.analysis, key: c.key, start: c.selected.start, end: c.selected.end, frameEnd: c.selected.frameEnd }, true, c.selected);
     } catch (e) {
       if (seq !== this.#selectSeq) return;
       this.#none(null, true);
@@ -806,10 +838,10 @@ export class Decoding {
     await this.#decode?.ready;
     this.#pendingCite = citation;
     await this.#applyCite();
-    const s = this.#selectedItem;
+    const s = this.#selectedFull;
     const loaded = this.#host.loaded();
     if (!loaded || s?.citation !== citation) return;
-    this.#plot.view = span ? { start: span.start, end: span.end } : this.#host.around(s.start, s.end, loaded.info.length);
+    this.#plot.view = span ? { start: span.start, end: span.end } : this.#host.around(s.start, s.frameEnd, loaded.info.length);
     this.#host.viewChanged();
     await this.#plot.whenSettled();
   }
@@ -890,9 +922,9 @@ export class Decoding {
       let start = view.start;
       let end = start + per * Math.max(1, traces + after - before);
       // The selected item kept whole where it was and the narrower window would cut it.
-      const s = this.#opening ?? this.#selectedItem;
-      if (s && s.start >= view.start && s.end <= view.end && s.end > end) {
-        const by = Math.min(s.end - end, s.start - start);
+      const s = this.#opening ?? this.#selectedFull;
+      if (s && s.start >= view.start && s.frameEnd <= view.end && s.frameEnd > end) {
+        const by = Math.min(s.frameEnd - end, s.start - start);
         start += by;
         end += by;
       }
@@ -1021,8 +1053,8 @@ export class Decoding {
    * length either side, so its label has most of the plot's width. An item with no length keeps
    * the window's span, about its start. */
   frameSelected(): void {
-    const s = this.#selectedItem;
-    if (s) this.frame(s.start, s.end);
+    const s = this.#selectedFull;
+    if (s) this.frame(s.start, s.frameEnd);
   }
 
   /** Zooms to ticks [start, end], eased there as a zoom step is, as `frameSelected` does an

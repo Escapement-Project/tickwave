@@ -987,7 +987,7 @@ export class DecodePanel {
   }
 
   #pick(row: ListRow): void {
-    this.#host.go({ analysis: this.#listAnalysis(), key: row.key, start: row.start, end: row.end });
+    this.#host.go({ analysis: this.#listAnalysis(), key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd });
   }
 
   #listKey(e: KeyboardEvent): void {
@@ -1180,7 +1180,7 @@ export class DecodePanel {
         const span = el("span", "char", c);
         if (item) {
           if (s && s.analysis === a && sameKey(item.key, s.key)) span.classList.add("picked");
-          span.addEventListener("click", () => this.#host.go({ analysis: a, key: item.key, start: item.start, end: item.end }));
+          span.addEventListener("click", () => this.#host.go({ analysis: a, key: item.key, start: item.start, end: item.end, frameEnd: item.frameEnd }));
         }
         chars.append(span);
       });

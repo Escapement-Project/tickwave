@@ -407,7 +407,7 @@ export function stepFrom(list: readonly Annotation[], at: number, view: { readon
 /** The place in `list` of the annotation that names a selected decoded item: its `ref` the item's
  * citation, or its span the item's. -1 where none does. */
 export function namedIndex(list: readonly Annotation[], item: { readonly citation: string; readonly start: number; readonly end: number | null }): number {
-  return list.findIndex((a) => a.ref === item.citation || (a.start === item.start && a.end === item.end));
+  return list.findIndex((a) => a.ref === item.citation || (item.end !== null && a.start === item.start && a.end === item.end));
 }
 
 /** The stepper's count: "3 of 16" at place `at`, "– of 16" at none (-1). */

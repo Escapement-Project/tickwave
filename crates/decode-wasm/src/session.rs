@@ -1083,10 +1083,8 @@ impl Session {
             })
             .collect();
         let at = |b: usize, id: Id| {
-            let (start, end) = self
-                .span(b, id, &window)
-                .unwrap_or((Json::Null, Json::Null));
-            json!({"analysis": b, "key": Key::from(id), "start": start, "end": end})
+            let (start, end, frame_end) = self.position(b, id, &window);
+            json!({"analysis": b, "key": Key::from(id), "start": start, "end": end, "frameEnd": frame_end})
         };
         let links: Vec<Json> = (sel.links.iter())
             .map(|l| json!({"role": l.role, "citation": l.citation, "name": l.name, "target": l.target.map(|(b, id)| at(b, id))}))
@@ -1094,9 +1092,7 @@ impl Session {
         let readers: Vec<Json> = (sel.readers.iter())
             .map(|rd| json!({"at": at(rd.analysis, rd.id), "title": rd.title, "fields": rd.fields}))
             .collect();
-        let (start, end) = self
-            .span(a, id, &window)
-            .unwrap_or((Json::Null, Json::Null));
+        let (start, end, frame_end) = self.position(a, id, &window);
         // Whether previous and next may find one past the window's items.
         let (earlier, later) = r.row_beyond(a, item.id.kind, item.start);
         json!({
@@ -1104,6 +1100,7 @@ impl Session {
             "key": key,
             "start": start,
             "end": end,
+            "frameEnd": frame_end,
             "kind": sel.kind,
             "summary": lane.schema.kind(item.id.kind).is_some_and(|k| k.summary),
             "heading": sel.heading,
@@ -1125,18 +1122,25 @@ impl Session {
         })
     }
 
-    /// Item `id` of analysis `k`'s span on the axis, in the store `window` meets: an open one to
-    /// where it has settled.
-    fn span(&self, k: usize, id: Id, window: &Range<i64>) -> Option<(Json, Json)> {
+    fn position(
+        &self,
+        k: usize,
+        id: Id,
+        window: &Range<i64>,
+    ) -> (Option<f64>, Option<f64>, Option<f64>) {
         let r = &self.running;
-        let src = r.source(k, window);
-        let item = r.item_in(k, window, &id)?;
-        let map = r.lanes[k].map;
-        let end = item.end.unwrap_or(src.settled.max(item.start));
-        Some((
-            json!(map.axis_saturating(item.start) as f64),
-            json!(map.axis_saturating(end) as f64),
-        ))
+        let Some(item) = r.item_in(k, window, &id) else {
+            return (None, None, None);
+        };
+        let axis = |t| r.lanes[k].map.axis_saturating(t) as f64;
+        let frame_end = item
+            .end
+            .unwrap_or_else(|| r.source(k, window).settled.max(item.start));
+        (
+            Some(axis(item.start)),
+            item.end.map(axis),
+            Some(axis(frame_end)),
+        )
     }
 
     /// The item `citation` names, for a view setting its selection: the analysis's place, the
@@ -1272,7 +1276,8 @@ impl Session {
                     "condition": row.marked,
                     "line": row.line(),
                     "start": lane.map.axis_saturating(item.start) as f64,
-                    "end": lane.map.axis_saturating(item.end.unwrap_or(item.start)) as f64,
+                    "end": item.end.map(|t| lane.map.axis_saturating(t) as f64),
+                    "frameEnd": lane.map.axis_saturating(item.end.unwrap_or(item.start)) as f64,
                 }))
             })
             .collect();
@@ -1328,10 +1333,8 @@ impl Session {
                 let from = &from[at.min(from.len())..(at.saturating_add(columns)).min(from.len())];
                 let items: Vec<Json> = (items.into_iter())
                     .map(|id| {
-                        let (start, end) = self
-                            .span(a, id, &window)
-                            .unwrap_or((Json::Null, Json::Null));
-                        json!({"key": Key::from(id), "start": start, "end": end})
+                        let (start, end, frame_end) = self.position(a, id, &window);
+                        json!({"key": Key::from(id), "start": start, "end": end, "frameEnd": frame_end})
                     })
                     .collect();
                 // A line's later rows carry no time: they go on from the row above.

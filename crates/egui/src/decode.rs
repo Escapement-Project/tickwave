@@ -325,8 +325,8 @@ impl Decode {
         Some(SelectedItem {
             citation: citation(r.host.name(lane.id), &lane.schema, &id),
             kind: lane.schema.kind(id.kind)?.name.to_string(),
-            span: lane.map.axis_saturating(item.start)
-                ..lane.map.axis_saturating(item.end.unwrap_or(item.start)),
+            start: lane.map.axis_saturating(item.start),
+            end: item.end.map(|tick| lane.map.axis_saturating(tick)),
         })
     }
 
@@ -780,13 +780,15 @@ impl Step {
     }
 }
 
-/// The decoded item selected: its citation, its kind's name, and its span on the axis.
+/// The decoded item selected: its citation, its kind's name, and its ticks on the axis.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SelectedItem {
     pub citation: String,
     pub kind: String,
-    pub span: Range<i64>,
+    pub start: i64,
+    /// None while the decode has yet to find the end.
+    pub end: Option<i64>,
 }
 
 /// A step looking past the window (`Decode::step`): its planner and what it asked last, which a

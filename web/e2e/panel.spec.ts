@@ -53,7 +53,13 @@ async function open(page: Page, query: string, beside = false): Promise<Locator>
 
 const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 const win = (view: Locator) => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
-const item = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; kind: string; start: number; end: number; label: string } | null }).selectedItem);
+const item = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; kind: string; start: number; end: number | null; label: string } | null }).selectedItem);
+async function closedItem(view: Locator) {
+  const selected = await item(view);
+  if (!selected || selected.end === null) throw new Error("expected a closed item");
+  return { ...selected, end: selected.end };
+}
+
 const active = (view: Locator) => view.evaluate((v) => {
   const a = v.shadowRoot!.activeElement as HTMLElement | null;
   return a ? `${a.getAttribute("role") ?? a.className}:${a.textContent?.trim()}` : null;
@@ -75,7 +81,7 @@ async function clickTrack(page: Page, view: Locator, t: number): Promise<void> {
 /** The item selected, once the decode has told it. */
 async function picked(view: Locator): Promise<{ citation: string; kind: string; start: number; end: number; label: string }> {
   await expect.poll(() => item(view)).not.toBeNull();
-  return (await item(view))!;
+  return closedItem(view);
 }
 
 const canvasTop = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().top);
@@ -457,7 +463,7 @@ test("in List, up and down move along the rows and Enter selects one, the plot m
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await item(view))?.start).toBe(Math.round(row.ms * 1e6));
   const w = await win(view);
-  const it = (await item(view))!;
+  const it = await closedItem(view);
   expect(w.end - w.start).toBeCloseTo(READ.end - READ.start, 0);
   expect(it.start).toBeGreaterThanOrEqual(w.start);
   expect(it.end).toBeLessThanOrEqual(w.end);
@@ -474,7 +480,7 @@ test("the stepper's › and ‹ step through the selected item's kind, moving th
   const place = await next.boundingBox();
   await next.click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
-  const second = (await item(view))!;
+  const second = await closedItem(view);
   const w = await win(view);
   expect(w.end - w.start).toBeCloseTo(READ.end - READ.start, 0);
   expect((second.start + second.end) / 2).toBeCloseTo((w.start + w.end) / 2, -1);
@@ -534,7 +540,7 @@ test("selectedItem set to a citation selects it, moving the plot there; one nami
   await clickTrack(page, view, 377_120_000);
   await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
-  const second = (await item(view))!;
+  const second = await closedItem(view);
   await view.locator(".steps .prev").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(second.citation);
   await settled(view);
@@ -648,7 +654,7 @@ test("selectedItem set from the whole recording, without a record, selects a tra
       await setItem(view, citation);
       await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000, message: `${src} ${citation}` }).toBe(citation);
       const w = await win(view);
-      const it = (await item(view))!;
+      const it = await closedItem(view);
       expect(w.end - w.start, `${src} ${citation}`).toBeLessThan(whole.end - whole.start);
       expect(it.start).toBeGreaterThanOrEqual(w.start);
       expect(it.end).toBeLessThanOrEqual(w.end);
@@ -786,7 +792,7 @@ test("selectedItem takes another view's selectedItem, and keeps its value while 
   const first = await picked(view);
   await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
-  const second = (await item(view))!;
+  const second = await closedItem(view);
   // The previous one back, as the object the getter gave: until it is found, the getter gives the
   // one selected.
   const during = await view.evaluate((v, to) => {
@@ -1088,7 +1094,7 @@ test("an item longer than the window is fitted with a quarter of its length eith
   await settled(view);
   await view.locator(".steps .next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
-  const next = (await item(view))!;
+  const next = await closedItem(view);
   const quarter = (next.end - next.start) / 4;
   const w = await win(view);
   expect(w.start).toBeCloseTo(next.start - quarter, -1);
@@ -1112,7 +1118,7 @@ test("Zoom to it, in the Selected menu, fits the window to the selected item, a 
   await settled(view);
   const drawn = () => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
   expect(await drawn()).not.toContain(READ_LABEL);
-  const it = (await item(view))!;
+  const it = await closedItem(view);
   await fromMenu(view, "selected", "Zoom to it");
   await settled(view);
   const quarter = (it.end - it.start) / 4;
@@ -1375,7 +1381,7 @@ test.describe("at 1280, a view wider than --tickwave-panel-beside", () => {
     expect(Math.abs(after.per - before.per) / before.per).toBeLessThan(0.01);
     expect(after.end).toBeLessThan(before.end);
     // The read stays whole: it began in the window's first part.
-    const it = (await item(view))!;
+    const it = await closedItem(view);
     expect(it.end).toBeLessThanOrEqual(after.end);
     // Put away: under no more, the end back out, the start as it was.
     await panelButton(view).click();
@@ -1454,7 +1460,7 @@ test("the List lists the selection's items, decoded for it whatever the window; 
   await body.locator(".rows .row").nth(2).click();
   await expect.poll(async () => (await item(view))?.start ?? Infinity, { timeout: 20_000 }).toBeLessThan(379_000_000);
   const w = await win(view);
-  const it = (await item(view))!;
+  const it = await closedItem(view);
   expect(it.start).toBeGreaterThanOrEqual(w.start);
   expect(it.end).toBeLessThanOrEqual(w.end);
   // Back on the window.
@@ -1612,3 +1618,68 @@ for (const width of [1280, 390, 320]) {
     expect(lines.map((l) => l.length).every((n) => n >= 2), JSON.stringify(lines.map((l) => l.map((c) => c.name)))).toBe(true);
   });
 }
+
+async function openPending(page: Page) {
+  // Delay the transfer's end until the next window, leaving its framing hint intact.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    const watched = new WeakSet<Worker>();
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string }, ...args: unknown[]) {
+      if (m.op === "select" && !watched.has(this)) {
+        watched.add(this);
+        const receive = this.onmessage!;
+        this.onmessage = (event) => {
+          const value = event.data.value;
+          if (value?.citation && value.frameEnd !== undefined && document.body.hasAttribute("data-hold")) {
+            document.addEventListener("release", () => receive.call(this, event), { once: true });
+            document.body.setAttribute("data-held", "");
+            return;
+          }
+          if (value?.citation && value.frameEnd !== undefined && !document.body.hasAttribute("data-closed")) {
+            value.end = null;
+            value.status = "end not yet known";
+          }
+          receive.call(this, event);
+        };
+      }
+      return (post as (...a: unknown[]) => void).call(this, m, ...args);
+    };
+  });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await clickTrack(page, view, 377_120_000);
+  await expect(view.locator(".panel")).toContainText("end not yet known");
+  const pending = await item(view);
+  expect(pending).toHaveProperty("end", null);
+  expect(pending).not.toHaveProperty("frameEnd");
+  expect(await seen(page, "items")).toEqual([pending]);
+  return { view, pending };
+}
+
+test("an open selection ignores a late reply after it is cleared", async ({ page }) => {
+  const { view, pending } = await openPending(page);
+  await page.evaluate(() => document.body.setAttribute("data-hold", ""));
+  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end + 100), READ);
+  await expect(page.locator("body")).toHaveAttribute("data-held", "");
+  await view.evaluate((v) => {
+    (v as unknown as { selectedItem: null }).selectedItem = null;
+    document.dispatchEvent(new Event("release"));
+  });
+  await settled(view);
+  expect(await item(view)).toBeNull();
+  expect(await seen(page, "items")).toEqual([pending, null]);
+});
+
+test("an open selection reports its end once when a fresh answer finds it", async ({ page }) => {
+  const { view, pending } = await openPending(page);
+  await page.evaluate(() => document.body.setAttribute("data-closed", ""));
+  for (const by of [100, 200]) {
+    await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { ...READ, end: READ.end + by });
+    await settled(view);
+    await expect.poll(async () => (await item(view))?.end).toBeGreaterThan(READ.start);
+  }
+  const closed = await item(view);
+  expect(closed?.citation).toBe(pending?.citation);
+  expect(closed).not.toHaveProperty("frameEnd");
+  await expect(view.locator(".panel")).not.toContainText("end not yet known");
+  expect(await seen(page, "items")).toEqual([pending, closed]);
+});

@@ -1925,6 +1925,8 @@ fn unknown_end(s: &mut Session, key: Key) {
             .ends_with("end not yet known")
     );
     let selected = s.select(0, key);
+    assert_eq!(selected.get("end"), Some(&serde_json::Value::Null));
+    assert_eq!(selected["frameEnd"], shown["end"]);
     assert_eq!(selected["status"], "end not yet known");
     assert!(
         selected["text"]

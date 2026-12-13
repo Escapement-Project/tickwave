@@ -459,14 +459,16 @@ export interface ItemAt {
   readonly key: ItemKey;
   readonly start: number | null;
   readonly end: number | null;
+  readonly frameEnd: number | null;
 }
 
 export interface Selected {
   readonly analysis: number;
   readonly key: ItemKey;
-  /** Its span on the axis: an open item's to where the decode has settled. */
+  /** Only frameEnd may use the decode's settlement while the item is open. */
   readonly start: number;
-  readonly end: number;
+  readonly end: number | null;
+  readonly frameEnd: number;
   /** Its kind's name, which previous and next step through. */
   readonly kind: string;
   /** Whether its kind is a summary kind, as a session is: what the List can list the span of. */
@@ -525,7 +527,8 @@ export interface ListPage {
     readonly condition: boolean;
     readonly line: string;
     readonly start: number;
-    readonly end: number;
+    readonly end: number | null;
+    readonly frameEnd: number;
   }[];
 }
 
@@ -539,7 +542,7 @@ export interface TextPage {
     readonly start: number;
     readonly time: string;
     readonly text: string;
-    readonly items: readonly { readonly key: ItemKey; readonly start: number | null; readonly end: number | null }[];
+    readonly items: readonly { readonly key: ItemKey; readonly start: number | null; readonly end: number | null; readonly frameEnd: number | null }[];
     readonly from: readonly number[];
   }[];
 }

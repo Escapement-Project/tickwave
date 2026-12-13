@@ -128,7 +128,7 @@ export class TickwaveInset extends TickwaveElement {
   /** The analysis the alias cites, by its place among those bound; -1 before the bind. */
   #cited = -1;
   /** The item's span once a window holds it, and the search for it under way. */
-  #itemSpan: { start: number; end: number } | null = null;
+  #itemSpan: { start: number; end: number | null; frameEnd: number } | null = null;
   #finding: Promise<void> | null = null;
   /** The track's rows and lanes, from what the inset's span held as it first laid out; null where
    * it keeps every row its analysis declares. */
@@ -670,7 +670,7 @@ export class TickwaveInset extends TickwaveElement {
     );
     if (this.#decode !== decode) return;
     const found = c && c.analysis !== undefined ? c.selected : null;
-    this.#itemSpan = found && { start: found.start, end: found.end };
+    this.#itemSpan = found && { start: found.start, end: found.end, frameEnd: found.frameEnd };
   }
 
   /** Lays the track out from what the inset's span holds, before its first frame: only the rows
@@ -832,7 +832,8 @@ export class TickwaveInset extends TickwaveElement {
   #window(info: RecordingInfo, a = this.#annotation): { start: number; end: number } | null {
     const layout = this.#plot.layout;
     if (!a || !layout) return null;
-    const span = (a.end ?? a.start) - a.start;
+    const end = a.end ?? (a.id === this.#alias?.id ? this.#itemSpan?.frameEnd : null) ?? a.start;
+    const span = end - a.start;
     const pad = parsePad(this.getAttribute("pad"));
     let padTicks = "fraction" in pad ? pad.fraction * span : toTicks(pad.time, info.timebase);
     // A point has no span to take a fraction of.
@@ -843,7 +844,7 @@ export class TickwaveInset extends TickwaveElement {
       const perPx = (secondsValue(scale) * info.timebase.num) / info.timebase.den;
       return { start, end: start + (layout.plotRight - layout.plotLeft) * perPx };
     }
-    return { start, end: Math.max(start + 1, (a.end ?? a.start) + padTicks) };
+    return { start, end: Math.max(start + 1, end + padTicks) };
   }
 
   // Zoom ------------------------------------------------------------------------------------------
