@@ -58,7 +58,7 @@ const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
 #[command(
     name = "tickwave",
     version,
-    about = "Convert, describe, verify, repair, re-cut, decode and open tickwave recordings"
+    about = "Convert, describe, verify, repair, re-cut, decode, render and open tickwave recordings"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -229,74 +229,72 @@ enum Command {
         #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
         full: bool,
     },
-    /// Draw a window of a recording as the web view draws it, as an SVG or a PNG: its digital
-    /// channels in lanes and its analog ones in rows with their value marks, each with its name,
-    /// on one time axis, for a page, a README or anything that takes an image. The channels the
-    /// recording's sidecar overlays share a row, as a view draws them. An SVG's colours follow
-    /// the reader's day or night face, and the page's design tokens where it sits in one; its text
-    /// stays text, in a subset of the project's fonts carried in the file. A PNG takes one face's
-    /// colours (--face). A busy channel is read finer than a view
-    /// reads it (--oversample). An analog row shows its channel's whole range, or with --values fit
-    /// the values in the window. Where neither a window nor channels are asked for, the recording's
-    /// stored view gives them, as a viewer opens at it. A decode its sidecar's [[decode]] tables
-    /// give runs to its end, and its tracks follow the rows. The recording's annotations, and its
-    /// sidecar's aliases of decoded items, are drawn in a lane over the rows.
+    /// Draw a window of a recording as an SVG or a PNG, as the web view draws it: its channels in
+    /// rows on one time axis, overlaid where its sidecar overlays them, its annotations in a lane
+    /// over the rows, and under them the tracks of any decode its sidecar's [[decode]] tables give.
+    /// The decode runs to the recording's end first, from its decode record where that is current.
+    /// An SVG follows its reader's day or night, and keeps its text as text.
     Render {
         recording: PathBuf,
-        /// The window: two times on the recording's axis, each a whole number of its ticks or a
-        /// decimal with a unit, such as 1.5ms. Without it or --annotation, the span the
-        /// recording's stored view starts at (its sidecar's `[view]`), else the whole recording.
+        /// The window, as START..END: each end a whole number of the recording's ticks or a
+        /// decimal with a unit, as `tickwave open --window` takes it, such as 8ms..27ms. Without it
+        /// or --annotation, the span the recording's stored view opens at (its sidecar's `[view]`),
+        /// else the whole recording.
         #[arg(long, value_name = "START..END", value_parser = parse_window, conflicts_with = "annotation")]
         window: Option<(String, String)>,
-        /// The window an inset shows an annotation over: its span with 6 % of it either side, or
-        /// a point with a two-thousandth of the recording, at least 1,000 ticks, either side. An
-        /// annotation's ID, or a decoded item's citation such as swd/transfer/389495033, found
-        /// through the recording's decode record where it is current. Its lane of notes is the
-        /// inset's: one row of the annotations inside this one's span, and none where there are
-        /// none.
+        /// Draw the window an inset shows an annotation over: its span with 6 % of the span either
+        /// side, or for a point, the larger of 1,000 ticks and a two-thousandth of the recording
+        /// either side. Give an annotation's ID, or a decoded item's citation, such as
+        /// swd/transfer/377095057, which the recording's decode record finds where it is current
+        /// and a decode from the start finds where it isn't. The lane of notes is the inset's: one
+        /// row, of the annotations that lie inside this one's span, and none for a point or where
+        /// none does.
         #[arg(long, value_name = "ID")]
         annotation: Option<String>,
         /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
-        /// bundles, as a viewer takes one: its overlays and its stored view apply, and
-        /// --annotation looks in it. Its includes are read from beside it, and it is checked
-        /// against the recording first.
+        /// bundles, as a viewer takes one: its annotations, roles, overlays, decoders and stored
+        /// view apply, and --annotation looks in it. Its includes are read from beside it. It is
+        /// checked against the recording first, and a problem stops the render.
         #[arg(long)]
         sidecar: Option<PathBuf>,
-        /// A channel to draw, by name. Give it once for each, in the order drawn. Without it, the
-        /// channels the stored view shows, else every channel, even with --annotation.
+        /// A channel to draw, by name. Give it once for each, in the order they draw. Without it,
+        /// the channels the recording's stored view shows, else every channel. An annotation's own
+        /// channels don't choose them, as they don't choose an inset's.
         #[arg(long = "channel", value_name = "NAME")]
         channels: Vec<String>,
-        /// The width the image is shown at, in CSS px: names, axis labels and how crowded a
-        /// channel reads are decided at it.
+        /// The width the image is shown at, in CSS px. Names, axis labels and how crowded a channel
+        /// reads are decided at it.
         #[arg(long, default_value_t = 960.0)]
         width: f64,
         /// Draw each channel in a row of its own, though the recording's sidecar overlays some of
         /// them in one.
         #[arg(long)]
         no_overlays: bool,
-        /// The values each analog row shows, as a view's `values` attribute: `whole`, the
+        /// The values each analog row shows, as a page's `values` attribute: `whole`, the
         /// channel's whole range out to round steps, or `fit`, from the least to the greatest the
-        /// window shows. Fitted, every row's marks have room for the widest a unit takes.
+        /// window shows. Fitted, the names column keeps room for the widest marks each unit takes.
         #[arg(long, value_enum, default_value = "whole")]
         values: render::Values,
-        /// Device pixels a CSS px, at least 0.25: a trace is drawn a column a device pixel.
+        /// Device pixels a CSS px, at least 0.25. A trace is read and drawn a column a device
+        /// pixel, and a PNG has a pixel for each.
         #[arg(long, default_value_t = 2.0)]
         scale: f64,
-        /// How finely a channel is read. A channel whose window holds at most 64 × K edges a
-        /// device pixel is read from every edge; a busier one from an overview with at least K
-        /// buckets a pixel. `exact` reads every edge, however many, and shows a bar as it goes.
+        /// How finely a channel is read. One whose window holds at most 64 × K edges or samples a
+        /// device pixel is read from every one of them, and a busier one from the coarsest
+        /// overview level with at least K buckets a device pixel. A K of 1 reads as a viewer does.
+        /// `exact` reads every edge or sample, however many, with a bar for its progress.
         #[arg(long, default_value = "64", value_name = "K|exact", value_parser = render::parse_oversample)]
         oversample: escapement_tickwave_view::Oversample,
-        /// What to write: svg or png. Taken from -o's extension where not given; SVG to standard
-        /// output. A PNG is a pixel each device pixel (--scale), in one face's colours (--face).
+        /// What to write, svg or png. Where it isn't given, -o's extension says which, .svg or
+        /// .png, and without either it's an SVG.
         #[arg(long, value_enum)]
         format: Option<render::Format>,
-        /// The face a PNG's colours are, day or night: the design system's own, as a page that
-        /// sets none of its tokens shows the SVG. Day where not given; an SVG carries both, and
-        /// follows its reader's.
+        /// The face whose colours a PNG takes, day or night: those the SVG falls back on, as a page
+        /// that sets none of the design system's tokens shows it. Day where not given. An SVG
+        /// takes no --face: it carries both, and follows its reader's.
         #[arg(long, value_enum)]
         face: Option<render::Face>,
-        /// The file to write; standard output without it.
+        /// The file to write, whole once the image is drawn; standard output without it.
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
