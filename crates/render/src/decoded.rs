@@ -112,11 +112,13 @@ pub struct Decode {
 
 impl Decode {
     /// Binds `rec`'s `[[decode]]` tables through `registry`, its forward pass not yet run; None
-    /// where it has none, or its sidecar doesn't read. The pass resolves the decoded item
-    /// `citation` names as it runs, for `item`.
+    /// where it has none, or its sidecar doesn't read. Given the `window` the render draws, the
+    /// pass counts its items only there and its own width either side; without it, over the whole
+    /// recording. The pass resolves the decoded item `citation` names as it runs, for `item`.
     pub fn bind(
         rec: &Arc<Recording>,
         registry: &Registry,
+        window: Option<&Range<i64>>,
         citation: Option<&str>,
     ) -> Result<Option<Self>, Error> {
         let tables = match rec.analyses() {
@@ -126,9 +128,14 @@ impl Decode {
         let recipe = Recipe::from_tables(&tables).map_err(|e| Error::Decode(e.to_string()))?;
         let held = Arc::clone(rec);
         let open = move || -> Result<Arc<Recording>, BindFailure> { Ok(Arc::clone(&held)) };
-        // One window: an overview's finest level counts it as the ladder would.
+        // One window: an overview's finest level counts it as the ladder would. A column at the
+        // window's edge reaches past it, as do the spans a decode counts to choose how it draws.
         let options = DecodeOptions {
             ladders: false,
+            tally_within: window.map(|w| {
+                let width = w.end.saturating_sub(w.start);
+                w.start.saturating_sub(width)..w.end.saturating_add(width)
+            }),
             ..DecodeOptions::default()
         };
         let mut running =

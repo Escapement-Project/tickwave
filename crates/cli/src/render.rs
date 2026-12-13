@@ -293,11 +293,10 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.
     let cancel = AtomicBool::new(false);
     // One decode draws the tracks and finds the decoded item a window is asked over.
-    let cited = match &window {
-        Window::Decoded { id, .. } => Some(id.as_str()),
-        Window::Given(..) => None,
+    let mut decode = match &window {
+        Window::Given(window, _) => Decode::bind(&rec, registry, Some(window), None)?,
+        Window::Decoded { id, .. } => Decode::bind(&rec, registry, None, Some(id))?,
     };
-    let mut decode = Decode::bind(&rec, registry, cited)?;
     if let Some(d) = &mut decode {
         if let Some(name) = d.from_start() {
             let given = (asked.sidecar.as_ref())

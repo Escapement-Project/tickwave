@@ -659,8 +659,9 @@ pub fn render(
     cancel: &AtomicBool,
     progress: &dyn Fn(usize, u64, u64),
 ) -> Result<Scene, Error> {
+    let window = ask.window.start..ask.window.end.max(ask.window.start + 1);
     let decode = match &ask.decoders {
-        Some(registry) => Decode::bind(rec, registry, None)?,
+        Some(registry) => Decode::bind(rec, registry, Some(&window), None)?,
         None => None,
     };
     render_with(rec, ask, decode, cancel, progress)

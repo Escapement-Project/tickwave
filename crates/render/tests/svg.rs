@@ -342,6 +342,46 @@ fn runs(d: &str) -> Vec<Vec<(f64, f64)>> {
     out
 }
 
+/// A render's decode counts its items over the window and its own width either side, and draws
+/// what a count of the whole recording draws: in the early, middle and late windows, the reads'
+/// one and the whole recording. The middle one is crowded, its edge columns reaching past it.
+#[test]
+fn a_decodes_count_kept_to_the_window_draws_as_the_whole_recordings_does() {
+    let (lines, end) = bench::swd_long_lines();
+    let declared = bench::digital_declaration(&["SWCLK", "SWDIO"], 1_000_000_000, "swd", 6);
+    let bytes = bench::digital_file(declared, &lines, end);
+    let rec = Recording::open(Arc::new(bytes), Cache::new(64 << 20)).unwrap();
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{}\"\n\n\
+         [[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+         inputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n",
+        rec.content_id().unwrap()
+    );
+    let rec = Arc::new(rec.with_sidecar(&sidecar, &[]).unwrap());
+    let length = rec.length();
+    for window in [
+        0..5_000_000,
+        10_000_000..30_000_000,
+        2_389_697..2_402_654,
+        40_000_000..length,
+        0..length,
+    ] {
+        let ask =
+            Ask::new(window.clone(), channels(&rec, &["SWCLK", "SWDIO"])).decoders(registry());
+        let kept = svg(&rec, &ask);
+        let whole = Decode::bind(&rec, &registry(), None, None).unwrap();
+        let counted = render_with(&rec, &ask, whole, &NEVER, &|_, _, _| {})
+            .unwrap()
+            .svg()
+            .unwrap();
+        let at = (kept.lines().zip(counted.lines())).position(|(a, b)| a != b);
+        assert!(
+            kept == counted,
+            "{window:?}: line {at:?} differs from the whole recording's count"
+        );
+    }
+}
+
 /// Each channel's read reports its progress under its place in the ask, as the CLI's bars name
 /// them: SWDIO before SWCLK, the recording's order turned around.
 #[test]
@@ -1829,7 +1869,7 @@ fn a_render_refuses_a_decode_bound_over_another_recording() {
     let text = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
     let (rec, other) = (open_with(SWD, &text), open_with(SWD, &text));
     let ask = Ask::new(0..rec.length(), channels(&rec, &["SWCLK", "SWDIO"]));
-    let bound = |over: &Arc<Recording>| Decode::bind(over, &registry(), None).unwrap();
+    let bound = |over: &Arc<Recording>| Decode::bind(over, &registry(), None, None).unwrap();
     assert!(render_with(&rec, &ask, bound(&rec), &NEVER, &|_, _, _| {}).is_ok());
     match render_with(&rec, &ask, bound(&other), &NEVER, &|_, _, _| {}) {
         Err(Error::Decode(why)) => assert!(why.contains("another recording"), "{why}"),
