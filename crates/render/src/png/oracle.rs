@@ -275,3 +275,31 @@ fn the_png_is_the_svg_as_resvg_draws_it_on_each_face() {
         }
     }
 }
+
+/// The PNG holds the pixels drawn: in three bytes each where every one is opaque, and where the
+/// image's right edge cuts a column of pixels, in four, the bytes tiny-skia writes.
+#[test]
+fn the_png_holds_the_pixels_drawn_in_three_bytes_each_where_every_one_is_opaque() {
+    let swd = open("testdata/decoders/swd-wait-runs.tickwave", None);
+    let all: Vec<usize> = (0..swd.channels().len()).collect();
+    // The header's colour type: 2, RGB, or 6, RGBA.
+    for (width, colour_type) in [(640.0, 2), (640.5, 6)] {
+        let ask = Ask::new(23_000..70_000, all.clone())
+            .width(width)
+            .scale(1.0);
+        let scene = scene(&swd, ask);
+        for colours in [Colours::Day, Colours::Night] {
+            let drawn = scene.pixmap(colours).unwrap();
+            let png = scene.png(colours).unwrap();
+            assert_eq!(png[25], colour_type, "{width} px, {colours:?}");
+            let pixels = Pixmap::decode_png(&png).unwrap();
+            assert!(pixels.data() == drawn.data(), "{width} px, {colours:?}");
+            if colour_type == 6 {
+                assert!(
+                    png == drawn.encode_png().unwrap(),
+                    "{width} px, {colours:?}"
+                );
+            }
+        }
+    }
+}

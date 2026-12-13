@@ -275,6 +275,11 @@ impl Scene {
     /// The scene as a PNG, a pixel each of its device pixels, in the colours of `colours`' face:
     /// what the SVG shows a reader on that face where its page sets none of the tokens.
     pub fn png(&self, colours: Colours) -> Result<Vec<u8>, Error> {
+        encode(&self.pixmap(colours)?)
+    }
+
+    /// The scene drawn, a pixel each of its device pixels, on `colours`' face.
+    fn pixmap(&self, colours: Colours) -> Result<Pixmap, Error> {
         let night = colours == Colours::Night;
         let (w, h) = (
             (self.width * self.scale).ceil(),
@@ -283,8 +288,40 @@ impl Scene {
         let mut pixmap = Pixmap::new(w as u32, h as u32)
             .ok_or_else(|| Error::Png(format!("a {w} by {h} px image")))?;
         draw(&mut pixmap, self, &self.items, None, night)?;
-        pixmap.encode_png().map_err(|e| Error::Png(e.to_string()))
+        Ok(pixmap)
     }
+}
+
+/// `pixmap` as a PNG: three bytes a pixel where every pixel is opaque, their premultiplied colours
+/// their colours, as the surface drawn first leaves an image a whole number of device pixels each
+/// way; else four, demultiplied, as tiny-skia writes them.
+fn encode(pixmap: &Pixmap) -> Result<Vec<u8>, Error> {
+    let (pixels, _) = pixmap.data().as_chunks::<4>();
+    let mut rgb = Vec::with_capacity(pixels.len() * 3);
+    for p in pixels {
+        if p[3] != u8::MAX {
+            let rgba = pixmap.clone().take_demultiplied();
+            return write(pixmap, ::png::ColorType::Rgba, &rgba);
+        }
+        rgb.extend_from_slice(&p[..3]);
+    }
+    write(pixmap, ::png::ColorType::Rgb, &rgb)
+}
+
+/// `bytes`, `pixmap`'s pixels as `colour` lays them out, as a PNG deflated at level 6, each row
+/// filtered as suits it.
+fn write(pixmap: &Pixmap, colour: ::png::ColorType, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let failed = |e: ::png::EncodingError| Error::Png(e.to_string());
+    let mut out = Vec::new();
+    let mut png = ::png::Encoder::new(&mut out, pixmap.width(), pixmap.height());
+    png.set_color(colour);
+    png.set_depth(::png::BitDepth::Eight);
+    png.set_deflate_compression(::png::DeflateCompression::Level(6));
+    png.set_filter(::png::Filter::Adaptive);
+    let mut writer = png.write_header().map_err(failed)?;
+    writer.write_image_data(bytes).map_err(failed)?;
+    writer.finish().map_err(failed)?;
+    Ok(out)
 }
 
 #[cfg(test)]

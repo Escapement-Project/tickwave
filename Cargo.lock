@@ -1731,6 +1731,7 @@ dependencies = [
  "escapement-tickwave-present",
  "escapement-tickwave-view",
  "harfrust 0.16.2",
+ "png",
  "read-fonts 0.47.0",
  "resvg",
  "roxmltree",
