@@ -201,9 +201,32 @@ struct Resolution {
     kinds: Vec<KindId>,
     mode: Mode,
     sequences: Vec<(KindId, SeqId)>,
+    /// The fields it reads of each kind it names fields of, one bit for each field.
+    fields: Vec<(KindId, u32)>,
+    /// Whether it receives who drives each spanned field: a decoder before contract 1.2.
+    drivers: bool,
 }
 
 impl Resolution {
+    /// Whether it reads field `field` of kind `kind`: every field of a kind it names none of.
+    fn reads(&self, kind: KindId, field: crate::FieldId) -> bool {
+        (self.fields.iter())
+            .find(|(k, _)| *k == kind)
+            .is_none_or(|&(_, bits)| field.0 < 32 && bits >> field.0 & 1 == 1)
+    }
+
+    /// Item `c` as this input receives it: only the fields it reads, and without drivers where it
+    /// takes none.
+    fn shape(&self, mut c: Completed) -> Completed {
+        if !self.fields.is_empty() {
+            c.fields.retain(|f| self.reads(c.id.kind, f.field));
+        }
+        if !self.drivers {
+            c.fields.iter_mut().for_each(|f| f.driver = None);
+        }
+        c
+    }
+
     /// The subscription to analysis `up`, as a checkpoint's key holds it. A kind's index never
     /// reaches `u64::MAX`, which ends the kinds.
     fn binding(&self, up: usize) -> Binding {
@@ -253,6 +276,29 @@ impl Piece {
     pub fn op(&self) -> &Op {
         &self.ops[self.index]
     }
+}
+
+/// `ops` in chunks of `PIECE_CHUNK`, in order, each split off the end so each split copies one.
+fn chunked(mut ops: Vec<Op>) -> Vec<Arc<[Op]>> {
+    if ops.len() <= PIECE_CHUNK {
+        return vec![Arc::from(ops)];
+    }
+    let mut chunks = Vec::with_capacity(ops.len().div_ceil(PIECE_CHUNK));
+    while ops.len() > PIECE_CHUNK {
+        let last = (ops.len() - 1) / PIECE_CHUNK * PIECE_CHUNK;
+        chunks.push(Arc::<[Op]>::from(ops.split_off(last)));
+    }
+    chunks.push(Arc::from(ops));
+    chunks.reverse();
+    chunks
+}
+
+/// `op` as an input that takes no drivers receives it.
+fn without_driver(mut op: Op) -> Op {
+    if let Op::Set { driver, .. } = &mut op {
+        *driver = None;
+    }
+    op
 }
 
 #[derive(Clone, Debug)]
@@ -1085,6 +1131,12 @@ pub enum BindError {
     UnknownKind { upstream: Name, kind: Name },
     #[error("no subscribed kind has a sequence {0}")]
     UnknownSequence(Name),
+    #[error("{upstream}'s kind {kind} has no field {field}")]
+    UnknownField {
+        upstream: Name,
+        kind: Name,
+        field: Name,
+    },
     /// A completed input cannot carry sequences: they have no bound.
     #[error("a completed input cannot carry sequence {0}")]
     SequenceInCompleted(Name),
@@ -1624,10 +1676,34 @@ impl Host {
                         return Err(BindError::UnknownSequence(s.clone()));
                     }
                 }
+                let mut fields = vec![];
+                for (k, names) in &sub.fields {
+                    let unknown = || BindError::UnknownKind {
+                        upstream: ua.name.clone(),
+                        kind: k.clone(),
+                    };
+                    let id = us.kind_id(k).ok_or_else(unknown)?;
+                    let decl = us.kind(id).ok_or_else(unknown)?;
+                    let mut bits = 0u32;
+                    for n in names {
+                        // A kind declares at most `MAX_FIELDS`, 32: a bit for each.
+                        let f = (decl.fields.iter().position(|d| d.name == *n))
+                            .filter(|&f| f < 32)
+                            .ok_or_else(|| BindError::UnknownField {
+                                upstream: ua.name.clone(),
+                                kind: k.clone(),
+                                field: n.clone(),
+                            })?;
+                        bits |= 1 << f;
+                    }
+                    fields.push((id, bits));
+                }
                 let sub = Resolution {
                     kinds,
                     mode: sub.mode,
                     sequences,
+                    fields,
+                    drivers: def.takes_drivers(),
                 };
                 // A stacked kind measures a port of the wire analysis at its chain's root.
                 let root = &self.analyses[self.root_of(up)];
@@ -2070,7 +2146,7 @@ impl Host {
         a: usize,
         from: RunId,
         batch: u64,
-        ops: Vec<Op>,
+        mut ops: Vec<Op>,
         lost: &[(usize, Span)],
     ) -> Result<bool, Refusal> {
         let subs: Vec<(usize, Resolution)> = self.analyses[a]
@@ -2089,27 +2165,43 @@ impl Host {
             .filter(|(_, s)| s.mode == Mode::Completed)
             .flat_map(|(_, s)| s.kinds.iter().copied())
             .collect();
+        let pieces = |drivers: bool| {
+            (subs.iter()).any(|(_, s)| s.mode == Mode::Pieces && s.drivers == drivers)
+        };
+        // An input of contract 1.2 receives no drivers. Where every input that reads the batch's
+        // operations takes none, they leave the batch here; else those inputs read a copy.
+        let driven = |op: &Op| {
+            matches!(
+                op,
+                Op::Set {
+                    driver: Some(_),
+                    ..
+                }
+            )
+        };
+        let undriven = pieces(false) && ops.iter().any(driven);
+        let assembled_drivers = (subs.iter()).any(|(_, s)| s.mode == Mode::Completed && s.drivers);
+        let copy = undriven && (pieces(true) || assembled_drivers);
+        let stripped: Vec<Arc<[Op]>> = match copy {
+            true => chunked(ops.iter().cloned().map(without_driver).collect()),
+            false => vec![],
+        };
+        if undriven && !copy {
+            for op in &mut ops {
+                if let Op::Set { driver, .. } = op {
+                    *driver = None;
+                }
+            }
+        }
         // Pieces share their batch in chunks, so a queued piece keeps only its chunk alive.
         let (owned, chunks) = match subs.iter().any(|(_, s)| s.mode == Mode::Pieces) {
             false => (ops, vec![]),
-            true if ops.len() <= PIECE_CHUNK => (vec![], vec![Arc::<[Op]>::from(ops)]),
-            true => {
-                // Split off the end, so each split copies one chunk.
-                let mut ops = ops;
-                let mut chunks = Vec::with_capacity(ops.len().div_ceil(PIECE_CHUNK));
-                while ops.len() > PIECE_CHUNK {
-                    let last = (ops.len() - 1) / PIECE_CHUNK * PIECE_CHUNK;
-                    chunks.push(Arc::<[Op]>::from(ops.split_off(last)));
-                }
-                chunks.push(Arc::from(ops));
-                chunks.reverse();
-                (vec![], chunks)
-            }
+            true => (vec![], chunked(ops)),
         };
-        let plain = (!owned.is_empty()).then_some((&owned[..], None));
+        let plain = (!owned.is_empty()).then_some((&owned[..], None, None));
         let slices = plain
             .into_iter()
-            .chain(chunks.iter().map(|c| (&c[..], Some(c))));
+            .chain((chunks.iter().enumerate()).map(|(k, c)| (&c[..], Some(c), stripped.get(k))));
         let def = self.analyses[a].def.clone();
         // Admitted a moment ago, so the run is current.
         let mut asm = (self.run_of_mut(from))
@@ -2125,7 +2217,7 @@ impl Host {
             }
         };
         let mut base = 0;
-        for (slice, chunk) in slices {
+        for (slice, chunk, bare) in slices {
             for (index, op) in slice.iter().enumerate() {
                 lose(base + index, &mut out);
                 let id = *op.id();
@@ -2138,7 +2230,16 @@ impl Host {
                     {
                         continue;
                     }
-                    if let Some(ops) = chunk {
+                    if let Op::Set { field, .. } = op
+                        && !sub.reads(id.kind, *field)
+                    {
+                        continue;
+                    }
+                    let ops = match (sub.drivers, bare) {
+                        (false, Some(bare)) => Some(bare),
+                        _ => chunk,
+                    };
+                    if let Some(ops) = ops {
                         let piece = Piece {
                             ops: ops.clone(),
                             index,
@@ -2209,24 +2310,22 @@ impl Host {
                         };
                         c.end = *end;
                         c.status = *status;
-                        let mut to = (subs.iter())
-                            .filter(|(_, s)| {
-                                s.mode == Mode::Completed && s.kinds.contains(&id.kind)
-                            })
-                            .map(|&(d, _)| d);
+                        let mut to = (subs.iter()).filter(|(_, s)| {
+                            s.mode == Mode::Completed && s.kinds.contains(&id.kind)
+                        });
                         // The last subscriber takes the item itself.
                         if let Some(mut d) = to.next() {
                             for next in to {
-                                let item = Box::new(c.clone());
-                                out.push((d, Delivery::Item { from, batch, item }));
+                                let item = Box::new(d.1.shape(c.clone()));
+                                out.push((d.0, Delivery::Item { from, batch, item }));
                                 d = next;
                             }
                             out.push((
-                                d,
+                                d.0,
                                 Delivery::Item {
                                     from,
                                     batch,
-                                    item: Box::new(c),
+                                    item: Box::new(d.1.shape(c)),
                                 },
                             ));
                         }
