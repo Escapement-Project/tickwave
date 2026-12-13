@@ -10,6 +10,7 @@
 - `annotations check` checks a recording's sidecar of annotations, and the decoded items it and a page cite.
 - `bundle` writes a copy of a recording with its sidecar inside.
 - `decode` runs protocol decoders over a recording, and writes their decode record into it.
+- `render` draws a window of a recording as an SVG or a PNG, which [Rendering a figure](render.md) covers.
 - `repair` finishes a recording cut off before its end.
 - `recut` writes a recording that a recorder flushed often again, in blocks of the usual size.
 
@@ -589,6 +590,7 @@ A page's build can accept status 3 and still stop on the rest.
 ## Where next
 
 - [The viewer](viewer.html): reading a recording, decoding it, and the keys.
+- [Rendering a figure](render.md): a window of a recording as an SVG or a PNG.
 - [A worked example](worked-example.md): `decode` and `annotations check` on a long cJTAG capture.
 - [Sidecar](annotations.html): what a sidecar holds, its checks, and decoded items.
 - [Format](format.html): the recording format, for a program that reads or writes it.

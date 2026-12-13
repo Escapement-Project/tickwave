@@ -917,12 +917,48 @@ async function readme(page: Page, face: Face): Promise<void> {
   await page.setViewportSize(VIEWPORT);
 }
 
+/** Rendering a figure (site/docs/render.md): `tickwave render`'s own PNGs of synthetic fixtures, at
+ * the docs' column width and SCALE, in the face's colours, kept as lossless WebP as the other
+ * figures are, so their pixels are the PNG's: the overlaid rails and load whole; one SWD transfer
+ * by its citation, as an inset shows it; and the whole SWD fixture, each box's label the fullest
+ * that fits. Each is drawn as an SVG too, whose text holds what the doc quotes. They need the
+ * converter built (target/release/tickwave), and are skipped without it. */
+async function renderFigures(_page: Page, face: Face): Promise<void> {
+  const repo = join(web, "..");
+  const cli = join(repo, "target", "release", "tickwave");
+  if (!existsSync(cli)) {
+    console.log(`doc-figures: no ${cli}, so the render page's figures are skipped`);
+    return;
+  }
+  const dir = join(imgRoot, "render");
+  mkdirSync(dir, { recursive: true });
+  const swd = ["testdata/decoders/swd-wait-runs.tickwave", "--sidecar", "crates/render/tests/sidecars/swd-wait-runs.annotations.toml"];
+  const figures: { name: string; args: string[]; quotes: string[] }[] = [
+    { name: "rails", args: ["web/fixtures/overlaid.tickwave", "--sidecar", "web/fixtures/overlaid.annotations.toml"], quotes: ["The load is on", "Rails", "V5", "V3", "V1", "6 V", "1 V", "I / P", "150 mA", "400 mW", "EN"] },
+    { name: "transfer", args: [...swd, "--annotation", "swd/transfer/23510"], quotes: ["Read AP 0x0C: OK, 0x24770011", "Request", "OK", "Data and parity", "0x9F"] },
+    { name: "whole", args: swd, quotes: ["Read AP 0x0C: 40 WAIT in 600 µs, then OK", "AP", "DP", "WAIT runs", "bits"] },
+  ];
+  // A figure and its unit are joined by a no-break space, which the quotes write as a space.
+  const unescape = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/ /g, " ");
+  for (const { name, args, quotes } of figures) {
+    const width = ["--width", "720"];
+    const svg = join(scratch, `${name}.svg`);
+    execFileSync(cli, ["render", ...args, ...width, "-o", svg], { cwd: repo, stdio: ["ignore", "ignore", "pipe"] });
+    const texts = [...readFileSync(svg, "utf8").matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => unescape(m[1]));
+    for (const q of quotes) if (!texts.includes(q)) fail(`tickwave render's ${name} draws no "${q}": ${JSON.stringify(texts)}`);
+    if (check || pass === "clips") continue;
+    const png = join(scratch, `${name}.png`);
+    execFileSync(cli, ["render", ...args, ...width, "--scale", String(SCALE), "--face", face, "-o", png], { cwd: repo, stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-i", png, "-c:v", "libwebp", "-lossless", "1", "-compression_level", "6", join(dir, `${name}-${face}.webp`)]);
+  }
+}
+
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to
  * take only theirs. */
-const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, elements, charts, readme };
+const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme };
 /** Pages whose figures are all stills, which the clips' pass skips: its recorder holds the window
  * at VIEWPORT, so a page laid out for a taller one opens its popovers elsewhere. */
-const STILLS_ONLY = new Set(["elements", "charts", "readme"]);
+const STILLS_ONLY = new Set(["render", "elements", "charts", "readme"]);
 const only = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 for (const name of only) if (!(name in PAGES)) fail(`no page ${name}: the pages are ${Object.keys(PAGES).join(", ")}`);
 

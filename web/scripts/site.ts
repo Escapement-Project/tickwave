@@ -179,7 +179,7 @@ const REPOSITORY = "https://github.com/Escapement-Project/tickwave";
 
 /** tickwave's docs in groups, as Verge's are: on the docs' index, in the rail and on the overview. */
 const GROUPS: { id: string; title: string; about: string }[] = [
-  { id: "using-it", title: "Using it", about: "Reading a recording in the viewer, and converting a capture into one, in the browser or on the command line." },
+  { id: "using-it", title: "Using it", about: "Reading a recording in the viewer, converting a capture into one in the browser or on the command line, and drawing a window of one as a figure." },
   { id: "in-your-page", title: "In your page", about: "The elements that put a capture in a page's text, and the charts that draw measurements." },
   { id: "the-files", title: "The files", about: "The recording format, and the sidecar of annotations that sits beside a recording." },
   { id: "for-authors", title: "For program and decoder authors", about: "How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program." },
@@ -211,6 +211,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     markdown: readFileSync(join(site, "docs/converter.md"), "utf8"),
     description: "Every command of tickwave: converting and merging captures, describing, opening and verifying recordings, checking and bundling sidecars, decoding, repairing and re-cutting.",
     source: "site/docs/converter.md",
+  },
+  {
+    href: "docs/render.html",
+    group: "using-it",
+    name: "Render",
+    markdown: readFileSync(join(site, "docs/render.md"), "utf8"),
+    description: "A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays and decoded tracks.",
+    source: "site/docs/render.md",
   },
   {
     href: "docs/worked-example.html",
@@ -530,7 +538,7 @@ writeFileSync(join(out, "docs/search.json"), JSON.stringify({ docs: docsIndex, s
 // one list.
 page("docs/index.html", {
   title: titled("Docs"),
-  description: "tickwave's docs: getting started, its viewer and converter, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.",
+  description: "tickwave's docs: getting started, its viewer and converter, figures with tickwave render, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.",
   kind: "docs-index-page",
   content: `<div class="docs-index">
 <div class="docs-head">
