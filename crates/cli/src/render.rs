@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::io::Write;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -13,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_render::{Ask, Colours, render};
+use escapement_tickwave_render::{Ask, Colours, Decode, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::time;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
@@ -22,7 +23,7 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::{SidecarFiles, check, record};
+use crate::{SidecarFiles, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -111,16 +112,23 @@ struct Span {
     own: Vec<String>,
 }
 
-/// `id`'s span: a sidecar annotation's, an alias's item's, or a decoded item's by its citation,
-/// the last two through the decode record where it is current.
-fn span_of(
-    registry: &Registry,
+/// Where a render's window comes from: given, with the annotation an inset shows where it is one's;
+/// or a decoded item's span, which the render's decode finds, `id` an alias of it or its citation,
+/// looked for in `sidecar`.
+enum Window {
+    Given(Range<i64>, Option<Span>),
+    Decoded { sidecar: PathBuf, id: String },
+}
+
+/// The sidecar `id` is looked for in, by name, and the span of its annotation `id`; None where it
+/// has none, as `id` is an alias of a decoded item or a citation, which the render's decode finds.
+fn annotation_of(
     path: &Path,
     file: &mut std::fs::File,
     footer: &Footer,
     sidecar: Option<(&Path, &SidecarFiles)>,
     id: &str,
-) -> Result<Span> {
+) -> Result<(PathBuf, Option<Span>)> {
     let (name, files): (PathBuf, SidecarFiles) = match sidecar {
         Some((s, files)) => (s.to_owned(), files.clone()),
         None => match record::bundled(path, file, footer)? {
@@ -136,61 +144,31 @@ fn span_of(
         None => crate::resolve_bundled(&footer.header, &files),
     };
     let checked = crate::reported(&name, checked)?;
-    let own =
-        |target: Option<&String>| [Some(id.to_owned()), target.cloned()].into_iter().flatten();
-    if let Some(a) = checked.annotations.iter().find(|a| a.id == id) {
-        return Ok(Span {
-            start: a.start,
-            end: a.end,
-            own: own(a.target.as_ref()).collect(),
-        });
-    }
-    // An alias of a decoded item takes its item's span, as the decode resolves every alias; a
-    // citation, its item's span.
-    let alias = checked.pending.iter().any(|(_, p)| p.id == id);
-    let included = crate::included(&files);
-    let how = check::How {
-        record: true,
-        parts: false,
+    let span = (checked.annotations.iter().find(|a| a.id == id)).map(|a| Span {
+        start: a.start,
+        end: a.end,
+        own: [Some(id.to_owned()), a.target.clone()]
+            .into_iter()
+            .flatten()
+            .collect(),
+    });
+    Ok((name, span))
+}
+
+/// The span of the decoded item `id` names, an alias of one or its citation, as `decode` found
+/// it; `sidecar` names the sidecar looked in.
+fn decoded_span(decode: Option<&Decode>, sidecar: &Path, id: &str) -> Result<Span> {
+    let found = match decode {
+        Some(d) => d.item(id),
+        None => Err("the sidecar binds no decoder".into()),
     };
-    let cite = match alias {
-        true => Vec::new(),
-        false => vec![id.to_owned()],
-    };
-    let d = check::decode(
-        registry,
-        path,
-        footer,
-        &files[0].1,
-        &included,
-        &checked,
-        &cite,
-        how,
-    )?;
-    if alias && let Some(a) = (d.annotations.iter()).find(|a| a["id"] == id && a["start"].is_i64())
-    {
-        let cited = checked.pending.iter().find(|(_, p)| p.id == id);
-        return Ok(Span {
-            start: a["start"].as_i64().unwrap_or_default(),
-            end: a["end"].as_i64(),
-            own: own(cited.map(|(_, p)| &p.citation)).collect(),
-        });
+    match found {
+        Ok((start, end, own)) => Ok(Span { start, end, own }),
+        Err(why) => bail!(
+            "{}: no annotation or decoded item {id}: {why}",
+            sidecar.display()
+        ),
     }
-    if let Some(c) = d.cited.iter().find(|c| c.citation == id) {
-        return Ok(Span {
-            start: c.start,
-            end: Some(c.end),
-            own: own(None).collect(),
-        });
-    }
-    let why = (d.problems.iter())
-        .find(|p| p.contains(id))
-        .or(d.problems.first())
-        .map_or_else(String::new, |p| format!(": {p}"));
-    bail!(
-        "{}: no annotation or decoded item {id}{why}",
-        name.display()
-    )
 }
 
 /// Draws each channel's read of every edge as a span with a bar, from its first count on.
@@ -261,7 +239,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
     let stored = rec.stored_view().ok().flatten();
-    let (window, inset) = match (&asked.window, &asked.annotation) {
+    let window = match (&asked.window, &asked.annotation) {
         (Some((from, to)), None) => {
             let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
             if from == to {
@@ -272,19 +250,20 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
             if from > to {
                 bail!("--window {from}..{to}: it ends before it starts, in ticks");
             }
-            (from..to, None)
+            Window::Given(from..to, None)
         }
         (None, Some(id)) => {
-            let s = span_of(
-                registry,
-                path,
-                &mut file,
-                &footer,
-                sidecar.as_ref().map(|(s, files)| (*s, files)),
-                id,
-            )?;
-            let window = inset_window(s.start, s.end, rec.length(), Pad::default());
-            (window, Some(s))
+            let given = sidecar.as_ref().map(|(s, files)| (*s, files));
+            match annotation_of(path, &mut file, &footer, given, id)? {
+                (_, Some(s)) => {
+                    let window = inset_window(s.start, s.end, rec.length(), Pad::default());
+                    Window::Given(window, Some(s))
+                }
+                (sidecar, None) => Window::Decoded {
+                    sidecar,
+                    id: id.clone(),
+                },
+            }
         }
         (None, None) => {
             // The stored view's span, as a viewer opens at it where the host gives no window.
@@ -294,7 +273,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
             if start >= end {
                 bail!("{}: holds no span to draw; give --window", path.display());
             }
-            (start..end, None)
+            Window::Given(start..end, None)
         }
         (Some(_), Some(_)) => bail!("give --window or --annotation, one of the two"),
     };
@@ -311,6 +290,35 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
                 .with_context(|| format!("{}: no channel {n:?}", path.display()))
         })
         .collect::<Result<Vec<_>>>()?;
+    // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.
+    let cancel = AtomicBool::new(false);
+    // One decode draws the tracks and finds the decoded item a window is asked over.
+    let cited = match &window {
+        Window::Decoded { id, .. } => Some(id.as_str()),
+        Window::Given(..) => None,
+    };
+    let mut decode = Decode::bind(&rec, registry, cited)?;
+    if let Some(d) = &mut decode {
+        if let Some(name) = d.from_start() {
+            let given = (asked.sidecar.as_ref())
+                .map_or_else(String::new, |s| format!(" --sidecar {}", s.display()));
+            info!(
+                "{}: decoding {name} from the start, as no current decode record gives it; \
+                 `tickwave decode {} --record{given}` writes one",
+                path.display(),
+                path.display()
+            );
+        }
+        d.run(&cancel)?;
+    }
+    let (window, inset) = match window {
+        Window::Given(window, inset) => (window, inset),
+        Window::Decoded { sidecar, id } => {
+            let s = decoded_span(decode.as_ref(), &sidecar, &id)?;
+            let window = inset_window(s.start, s.end, rec.length(), Pad::default());
+            (window, Some(s))
+        }
+    };
     let ask = Ask::new(window.clone(), channels)
         .width(asked.width)
         .scale(asked.scale)
@@ -319,17 +327,14 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         .values(match asked.values {
             Values::Whole => escapement_tickwave_render::Values::Whole,
             Values::Fit => escapement_tickwave_render::Values::Fit,
-        })
-        .decoders(registry.clone());
+        });
     // An inset's lane: the annotations inside this one.
     let ask = match inset {
         Some(s) => ask.inset(s.start, s.end, s.own),
         None => ask,
     };
-    // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.
-    let cancel = AtomicBool::new(false);
     let bars = Bars::default();
-    let scene = render(&rec, &ask, &cancel, &|row, done, total| {
+    let scene = render_with(&rec, &ask, decode, &cancel, &|row, done, total| {
         bars.tell(&names, row, done, total)
     })?;
     drop(bars);

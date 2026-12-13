@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_bench as bench;
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_render::{Ask, Error, Values, render};
+use escapement_tickwave_render::{Ask, Decode, Error, Values, render, render_with};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -1818,6 +1818,21 @@ fn a_cancel_stops_the_decode() {
     assert!(render(&rec, &ask, &NEVER, &|_, _, _| {}).is_ok());
     match render(&rec, &ask, &AtomicBool::new(true), &|_, _, _| {}) {
         Err(Error::View(escapement_tickwave_view::Error::Cancelled)) => {}
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+/// A render draws from a decode bound over the recording it is given, and refuses one bound over
+/// another, though it is of the same file.
+#[test]
+fn a_render_refuses_a_decode_bound_over_another_recording() {
+    let text = std::fs::read_to_string(root().join(SWD_DECODED)).unwrap();
+    let (rec, other) = (open_with(SWD, &text), open_with(SWD, &text));
+    let ask = Ask::new(0..rec.length(), channels(&rec, &["SWCLK", "SWDIO"]));
+    let bound = |over: &Arc<Recording>| Decode::bind(over, &registry(), None).unwrap();
+    assert!(render_with(&rec, &ask, bound(&rec), &NEVER, &|_, _, _| {}).is_ok());
+    match render_with(&rec, &ask, bound(&other), &NEVER, &|_, _, _| {}) {
+        Err(Error::Decode(why)) => assert!(why.contains("another recording"), "{why}"),
         other => panic!("{:?}", other.map(|_| ())),
     }
 }

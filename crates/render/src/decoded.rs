@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{Item, Schema, SeqId, Tick};
-use escapement_tickwave_present::decoding::cite::Aliased;
+use escapement_tickwave_present::decoding::cite::{Aliased, Cited};
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, DecodeOptions, Lane, Running, Source,
 };
@@ -103,35 +103,80 @@ fn named_rows(schema: &Schema, rows: &[Range<usize>]) -> Vec<(usize, String)> {
     named
 }
 
-/// A recording's `[[decode]]` tables bound over it, settled: its forward pass run, and its tracks.
-pub(crate) struct Decode {
+/// A recording's `[[decode]]` tables bound over it, for a render to draw their tracks from
+/// (`render_with`): one decode that a caller also finds a decoded item's span in.
+pub struct Decode {
     running: Running,
-    pub specs: Vec<Spec>,
+    pub(crate) specs: Vec<Spec>,
 }
 
-/// Binds `rec`'s `[[decode]]` tables through `registry` and runs the decode's forward pass to its
-/// end; None where it has none, or its sidecar doesn't read.
-pub(crate) fn bind(
-    rec: &Arc<Recording>,
-    registry: &Registry,
-    cancel: &AtomicBool,
-) -> Result<Option<Decode>, Error> {
-    let tables = match rec.analyses() {
-        Ok((tables, _)) if !tables.is_empty() => tables,
-        _ => return Ok(None),
-    };
-    let recipe = Recipe::from_tables(&tables).map_err(|e| Error::Decode(e.to_string()))?;
-    let held = Arc::clone(rec);
-    let open = move || -> Result<Arc<Recording>, BindFailure> { Ok(Arc::clone(&held)) };
-    // One window: an overview's finest level counts it as the ladder would.
-    let options = DecodeOptions {
-        ladders: false,
-        ..DecodeOptions::default()
-    };
-    let mut running = Running::bind(&open, registry, &recipe, &options).map_err(Error::Decode)?;
-    settle(&mut running, cancel)?;
-    let specs = running.lanes.iter().map(Spec::of).collect();
-    Ok(Some(Decode { running, specs }))
+impl Decode {
+    /// Binds `rec`'s `[[decode]]` tables through `registry`, its forward pass not yet run; None
+    /// where it has none, or its sidecar doesn't read. The pass resolves the decoded item
+    /// `citation` names as it runs, for `item`.
+    pub fn bind(
+        rec: &Arc<Recording>,
+        registry: &Registry,
+        citation: Option<&str>,
+    ) -> Result<Option<Self>, Error> {
+        let tables = match rec.analyses() {
+            Ok((tables, _)) if !tables.is_empty() => tables,
+            _ => return Ok(None),
+        };
+        let recipe = Recipe::from_tables(&tables).map_err(|e| Error::Decode(e.to_string()))?;
+        let held = Arc::clone(rec);
+        let open = move || -> Result<Arc<Recording>, BindFailure> { Ok(Arc::clone(&held)) };
+        // One window: an overview's finest level counts it as the ladder would.
+        let options = DecodeOptions {
+            ladders: false,
+            ..DecodeOptions::default()
+        };
+        let mut running =
+            Running::bind(&open, registry, &recipe, &options).map_err(Error::Decode)?;
+        if let Some(c) = citation {
+            running.watch(c);
+        }
+        let specs = running.lanes.iter().map(Spec::of).collect();
+        Ok(Some(Decode { running, specs }))
+    }
+
+    /// The first analysis whose chain the decode record doesn't give whole, so that `run`
+    /// decodes it from the recording's start; None where the record gives every one.
+    pub fn from_start(&self) -> Option<&str> {
+        let r = &self.running;
+        (0..r.lanes.len())
+            .find(|&k| !r.held(k))
+            .map(|k| r.lanes[k].name.as_str())
+    }
+
+    /// Runs the forward pass to its end.
+    pub fn run(&mut self, cancel: &AtomicBool) -> Result<(), Error> {
+        settle(&mut self.running, cancel)
+    }
+
+    /// Whether it was bound over `rec`.
+    pub(crate) fn over(&self, rec: &Arc<Recording>) -> bool {
+        Arc::ptr_eq(&self.running.recording, rec)
+    }
+
+    /// The span of the decoded item `id` names, a sidecar's alias of one or the citation `bind`
+    /// was given, once `run` has run, and the ids an inset over it leaves out of its lane: the
+    /// alias and its citation. Err where the decode found no item, and why.
+    pub fn item(&self, id: &str) -> Result<(i64, Option<i64>, Vec<String>), String> {
+        let c = (self.running.cites.iter())
+            .find(|c| c.alias.id == id)
+            .ok_or("neither an alias of the sidecar's nor the citation asked for")?;
+        match &c.state {
+            Cited::Current { marker, .. } => {
+                let mut own = vec![c.alias.id.clone()];
+                if c.alias.citation != c.alias.id {
+                    own.push(c.alias.citation.clone());
+                }
+                Ok((marker.start, marker.end, own))
+            }
+            Cited::Pending(why) | Cited::Missing(why) => Err(why.clone()),
+        }
+    }
 }
 
 /// Steps the decode until nothing is left to do.
@@ -213,13 +258,13 @@ pub(crate) struct Answer {
 
 impl Decode {
     /// The sidecar's aliases of decoded items, each as the decode resolved it.
-    pub fn aliases(&self) -> Vec<Aliased> {
+    pub(crate) fn aliases(&self) -> Vec<Aliased> {
         self.running.aliased()
     }
 
     /// What each track draws over `v`'s window: the decode asked for it, as a view asks for the
     /// window it shows, and settled.
-    pub fn answers(
+    pub(crate) fn answers(
         &mut self,
         v: &View,
         text: &Text,

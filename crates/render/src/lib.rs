@@ -39,6 +39,7 @@ mod svg;
 mod text;
 mod tokens;
 
+pub use decoded::Decode;
 pub use scene::Scene;
 pub use text::LICENCES;
 
@@ -658,16 +659,36 @@ pub fn render(
     cancel: &AtomicBool,
     progress: &dyn Fn(usize, u64, u64),
 ) -> Result<Scene, Error> {
+    let decode = match &ask.decoders {
+        Some(registry) => Decode::bind(rec, registry, None)?,
+        None => None,
+    };
+    render_with(rec, ask, decode, cancel, progress)
+}
+
+/// `render`, with the tracks of `decode`, bound over `rec`, in place of a decode `Ask::decoders`
+/// binds: for a caller that finds a decoded item's span in the decode before it asks. Its pass
+/// runs to its end first where it hasn't. A decode bound over another recording, even one of the
+/// same file, is refused with `Error::Decode`.
+pub fn render_with(
+    rec: &Arc<Recording>,
+    ask: &Ask,
+    mut decode: Option<Decode>,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(usize, u64, u64),
+) -> Result<Scene, Error> {
+    if decode.as_ref().is_some_and(|d| !d.over(rec)) {
+        return Err(Error::Decode("bound over another recording".into()));
+    }
     let s = ask.scale.max(0.25);
     let width = ask.width;
     let window = ask.window.start..ask.window.end.max(ask.window.start + 1);
     let text = Text::default();
     let infos = rec.channels();
     let (planned, colours) = plan(rec, ask, infos, cancel)?;
-    let mut decode = match &ask.decoders {
-        Some(registry) => decoded::bind(rec, registry, cancel)?,
-        None => None,
-    };
+    if let Some(d) = &mut decode {
+        d.run(cancel)?;
+    }
     let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
     let fit = ask.values == Values::Fit;
     let gutter = gutter(&text, &planned, specs, infos, fit)?;

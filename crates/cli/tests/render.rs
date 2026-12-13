@@ -292,6 +292,47 @@ fn a_citation_and_an_alias_of_it_are_shown_over_the_items_span() {
 }
 
 #[test]
+fn a_render_says_when_no_current_decode_record_gives_its_decode_and_draws_the_same_with_one() {
+    let f = fixture();
+    let recorded = f.dir.path().join("recorded.tickwave");
+    let recorded = recorded.to_str().unwrap();
+    let rec = f.rec.to_str().unwrap();
+    let args = [
+        "decode",
+        rec,
+        "--sidecar",
+        f.sidecar(),
+        "--record",
+        "-o",
+        recorded,
+    ];
+    let (ok, _, err) = tickwave(&args);
+    assert!(ok, "{err}");
+    let out = f.dir.path().join("out.svg");
+    let render = |rec: &str, id: &str| {
+        let args = ["--annotation", id, "--sidecar", f.sidecar()];
+        let mut all = vec!["render", rec, "-o", out.to_str().unwrap()];
+        all.extend(args);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{args:?}: {err}");
+        (std::fs::read_to_string(&out).unwrap(), err)
+    };
+    let line = format!(
+        "`tickwave decode {rec} --record --sidecar {}` writes one",
+        f.sidecar()
+    );
+    // The citation and its alias, which the render's decode finds, and an annotation it doesn't.
+    for id in [TRANSFER, "second", "span"] {
+        let (without, said) = render(rec, id);
+        assert!(said.contains("decoding SWD from the start"), "{id}: {said}");
+        assert!(said.contains(&line), "{id}: {said}");
+        let (with, said) = render(recorded, id);
+        assert!(!said.contains("from the start"), "{id}: {said}");
+        same(with, &without);
+    }
+}
+
+#[test]
 fn an_annotations_lane_holds_the_spans_inside_it_in_one_row_as_an_insets_does() {
     let f = fixture();
     let text = std::fs::read_to_string(&f.sidecar).unwrap();
