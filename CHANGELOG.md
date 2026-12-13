@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+`tickwave render` draws a window of a recording as an SVG or a PNG, as a view draws it, for a
+README, a paper or anything else that takes an image: the digital lanes, the analog rows with their
+value marks, the rows a sidecar overlays, a decode's tracks and the lane of notes, on one time axis.
+`--window START..END` gives the window, as `tickwave open --window` takes one, or `--annotation` the
+one an inset shows an annotation or a decoded item over; with neither, it's the stored view's span,
+else the whole recording. `--channel` gives the channels, else the stored view's, else every one. A
+decode runs to the recording's end before anything is drawn, from the decode record where it's
+current. Where none is, render says so first and names the `tickwave decode --record` command that
+writes one. A trace's series colour is the page's `--series-<name>` where the page sets it, else
+the design system's value of it, as each role's colour is, and a series the design system doesn't
+name takes the trace's own colour. An SVG keeps its text as text, set in subsets of the project's
+fonts that it carries, and follows its reader's day or night. A PNG takes one face's colours, with
+`--face`, at `--scale` pixels a CSS px. Each release archive holds the fonts' licence texts.
+
+A sidecar of format `tickwave-annotations/1.2` may hold `[[overlay]]` tables. Each draws two or
+more analog or derived channels in one row, on one value range or each on its own, as a scope
+overlays its traces. A view, an inset, `tickwave-viewer` and `tickwave render` draw them. The row's
+names column holds its label and a key of each trace's line and name. Traces on one scale share its
+marks, and under scales of their own each trace's marks stack beside its line. Pointing at the row
+reads every trace, a line each. A shared scale zooms and moves as one, and scales of their own move
+together, each by the same share of its range. Home shows each trace's whole range, and a double
+click fits each. `tickwave annotations check` reports an overlay that breaks a rule. tickwave 0.2.0
+and earlier read such a sidecar without its overlays, and say so in a note.
+
+The native renderer draws the overlays a recording declares unless the host chooses otherwise:
+`Graph::overlays(Some(&[]))` draws each channel in a row of its own, and a list of some of the
+declared overlays draws those. `Palette::series` holds the host's colour for each series a trace
+may name, and `Palette::dashes` the line patterns later traces take by their place, which
+`Palette::from(&Face)` fills. `Reading::traces` names the channels an overlaid row's reading read,
+and `ViewState::overlay_heights` keeps the heights a reader gives overlaid rows.
+
+A scale's marks never carry a digit finer than the channel's resolution, in a view, the native
+renderer and `tickwave render`: a channel that holds 100 mV at a 1 mV step reads 100 mV to 101 mV.
+On a narrow range that leaves one mark, or none. At a trace's whole range, the native renderer
+marks the range's two ends, as a view does, and it rounds a shared overlaid row's range once, over
+every trace. The view crate's `scale::range_marks` takes the channel's resolution.
+
+A derived channel of two `int` channels that the format keeps as 64-bit floats, as it does once
+their codes would pass 64 bits, reads to its step in readouts and on its scale, as one it keeps as
+integers already did. The format crate's `samples::Product::step` gives a derived result's step.
+
+The render crate's `render_with` draws from a `Decode` the caller binds (`Decode::bind`), runs
+(`run`, after `from_start` names any analysis the decode record doesn't give) and finds a decoded
+item's span in (`item`), so one decode finds a cited item and draws its tracks. It refuses a
+decode bound over another recording. `DecodeOptions`, which the native renderer's decode takes,
+gains `tally_within`, the span a forward pass's tally counts, which a render keeps to its window;
+a host that writes `DecodeOptions` out field by field gives it as `None`, the whole recording. The
+view crate's `Recording::try_notes` and `Recording::notes_anywhere` are public: a window's notes as
+a lane lays them out, without a query, and whether any lies on given channels anywhere in the
+recording.
+
 Decoded items stay visible at the edges as you zoom in several steps in a row.
 
 After a decoder settings change, `settled()` waits for the tracks to redraw.
