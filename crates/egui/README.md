@@ -36,6 +36,43 @@ the graph's height is fixed, the time axis, the key, and the lane of notes where
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
 
+## Overlaid rows
+
+A recording's sidecar can overlay its analog channels ([ANNOTATIONS.md,
+"Overlays"](../../ANNOTATIONS.md#overlays)), and the graph draws the traces of each overlay it
+shows in one row, at the place in the rows' order of the earliest of them. They have no rows of
+their own, and an overlay with fewer than two traces shown is a channel's row as any other.
+`Graph::overlays` says which overlays draw. None, the default, draws every one the recording
+declares (`Recording::overlays`), `Some(&[])` draws none, and a list of some of the declared ones
+draws those. The view core's `Overlay` has no public constructor: a host chooses among the
+overlays a recording declares, and declares none of its own.
+
+The traces draw in the overlay's order, each over the ones before it. A trace takes the palette's
+colour for its series where it names one (`Palette::series`), else its own colour from the
+sidecar, on the palette's face, else one by its place in the list: the first trace takes the
+trace's colour, as a channel's row does, and every later one `ink_2`. Its dash is the sidecar's,
+else solid in the first place and in the second to fourth a pattern that means only its place
+(`Palette::dashes`, else the view core's own). Where any trace lost data, the row is shaded once.
+
+The names column gives the row's label, else its traces' channel names joined by " / ", then a
+key: each trace's swatch, a whole period of its dash and at least 18 points long, and its name.
+Traces on one scale share the row's marks. Under scales of their own, each trace marks its range's
+two ends, stacked beside its swatch, and the column keeps room for the widest of them, so nothing
+moves as the values change. The row is never shorter than its names column needs. Its height lives
+in `ViewState::overlay_heights`, by the first channel in the overlay's list, so it holds whichever
+of the overlay's traces show.
+
+The probe reads every trace the row shows, each on a line of its own in the list's order: its
+swatch, its name, and its value or range as a channel's row reads it, or "–" where it holds none.
+A spot in `ink` marks the point read on each trace. `Reading::traces` names the channels read, a
+line each, and `Reading::channel` is the first of them.
+
+The row's scale takes the gestures a trace's scale takes ([Gestures](#gestures)). On one scale,
+the traces move as one, and zoom in as far as the finest of their resolutions allows. On scales of
+their own, a gesture moves each trace by the same share of its own range, within its own limits.
+A double click or Enter fits each trace to the values in view, and Home shows each one's whole
+range. A range the reader sets holds whichever of the row's traces show.
+
 ## Adding it
 
 The crate isn't on crates.io, so depend on it by git, at a release's tag:
@@ -198,8 +235,10 @@ and now: the trace and the lanes stop where the data does. A finished recording 
 - Over the first row, the lane of notes ([below](#the-lane-of-notes)).
 - The selection, washed across the plot and the lanes.
 - The time axis and the value labels, in one unit and with the digits their source carries and no
-  more: two near the top and bottom of the range, one where the range holds a single value with
-  those digits, and none where it holds none.
+  more. At a channel's whole range they sit at its two ends, as the web view's do. Zoomed or
+  fitted, they sit at round values near the top and bottom of the range, on a step no finer than
+  the channel's resolution: two, one where the range holds a single such value, and none where it
+  holds none.
 - Where an annotation paints a channel ([ANNOTATIONS.md, "Roles"](../../ANNOTATIONS.md#roles)), that
   stretch of the trace or the lane in the role's look: its colour, its weight added to the line
   weight, and its dash, in line widths. A dash starts where its stretch starts, and again after a
@@ -380,10 +419,12 @@ switch holds for the frame the graph is built in and nothing keeps it, so a host
 once a gesture fits a trace takes no gesture from the next frame.
 
 A channel's whole range is its least and greatest values over the recording, reaching zero where the
-graph has `include_zero(true)`, out to round steps, as the web view gives it. A scale keeps its
-middle inside that range, zooms out to four times it, and zooms in no further than four steps of the
-instrument's resolution. Until the graph's first answer gives the range, Home does nothing and the
-values in view stand in for it. A graph of lanes alone has no value scale.
+graph has `include_zero(true)`, out to round steps no finer than its resolution, as the web view
+gives it. An overlaid row's on one scale is the range over all its traces, rounded once by the
+finest resolution among them. A scale keeps its middle inside that range, zooms out to four times
+it, and zooms in no further than four steps of the instrument's resolution. Until the graph's first
+answer gives the range, Home does nothing and the values in view stand in for it. A graph of lanes
+alone has no value scale.
 
 The plot is a Tab stop too, and a press on it or on a decode's tracks gives it the focus. The
 tracks aren't Tab stops themselves. With the focus it takes the web view's keys:
@@ -463,6 +504,13 @@ outside 0 to 4, or a dash outside the bounds a declaration's is held to, is left
 and `Dash::Solid` draws a dashed role solid. A role's colour that neither gives comes from its place
 among the declared roles: the first takes the trace's, the rest `ink`.
 
+`series` holds the host's colour for each series an overlaid trace may name, as a page's
+`--series-<name>` tokens do, over the trace's own colour. `dashes` holds the host's line patterns
+by token name, `--dash-overlay-2` to `--dash-overlay-4`, in points at a 2 point line, for the
+traces in the second to fourth places of an overlay that give no dash; where it has none, the view
+core's own values draw ([Overlaid rows](#overlaid-rows)). `from_visuals` leaves both empty, and
+`Palette::from(&Face)` fills them from the desktop face's tokens.
+
 ## The stored view
 
 A recording's sidecar may store the channels a view shows and the span it opens at. The graph draws
@@ -485,9 +533,9 @@ it can't.
 With the `decode` feature, a graph draws protocol decoders' items as tracks under it, one track for
 each analysis, on the graph's time axis. `escapement-tickwave-decode` runs the decoders, and
 `escapement-tickwave-decoders` holds the reference ones and their registry. What the tracks and the
-side panel write of an item, the density a zoomed-out track draws, and the analyses a `Decode` runs
-on its worker come from `escapement-tickwave-present`, which has no drawing in it and builds for
-wasm32.
+side panel write of an item, the fullest of its labels that fits a box (`first_fitting`), the
+density a zoomed-out track draws, and the analyses a `Decode` runs on its worker come from
+`escapement-tickwave-present`, which has no drawing in it and builds for wasm32.
 
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once, and a worker opens the recording, binds the recipe and runs the

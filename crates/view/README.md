@@ -21,7 +21,9 @@ meets and the bundle's hand-written file, and `try_markers` reads the same and s
 read, where they don't. `markers_span`, and the extent with it, take their span from the parts
 table, with no part read. `roles` gives the paint roles the sidecar declares, in order, and
 `stored_view` its stored view (ANNOTATIONS.md, "Roles" and "The stored view"): both read the bundle
-alone, or a host's sidecar. `paints` gives every annotation that paints over a span with a declared
+alone, or a host's sidecar. So does `overlays`, which gives the channels the sidecar overlays
+(ANNOTATIONS.md, "Overlays"), each overlay's channels by index, leaving out any overlay that breaks
+a rule. `paints` gives every annotation that paints over a span with a declared
 role, from the parts the span meets, and a query's `MarkerQuery::paints` asks for those over its
 columns. A query's `MarkerQuery::notes` asks for the window's markers as an annotation lane lays
 them out (`NoteLane`). The lane takes those that meet the window, a span reaching in from before it
@@ -32,6 +34,9 @@ Of a run of spans narrower than a unit, it keeps the last to start in each unit,
 most `sub_lanes` × (`width` + 3). Its `total` counts every marker the lane takes. Its `next` is
 None: no query pages a lane. `notes::lane_x` gives the scale it was placed at. The answer's
 `notes_anywhere` says whether any annotation lies on the lane's channels anywhere in the recording.
+`Recording::try_notes` and `Recording::notes_anywhere` give the same two without a query, as a
+still image asks for them; `try_notes` takes no cancel flag, as a window holds few notes, so a host
+checks its own around the call.
 A hand-written `ref` shows once every part is read, as `load_markers`, `marker_count`,
 `markers_left_out` and a query's marker list read them, and `load_markers` says why they don't
 read, where they don't.
@@ -102,6 +107,14 @@ A column that touches a span the instrument lost is pale: the samples lost at a 
 lost before a channel's first sample and after its last. The extent reaches over those, so
 statistics count them as time no sample measured.
 
+`Recording::render_columns` reads one channel's window for a still image, as `tickwave render`
+draws it. An image is drawn once, so it reads finer than a query, which has to keep up with the
+reader. With `Oversample::By(k)`, a window that holds at most 64 × k edges or samples a column is
+read from them, exactly. A busier one is read from the coarsest overview level with at least k
+buckets a column, or the finest level where none has that many, and a bucket that straddles two
+columns is split between them in proportion. `By(64)` is the default, and `By(1)` takes the level
+a query takes. `Oversample::Exact` reads every edge or sample, however many, a block at a time.
+
 For a probe, a digital channel the query draws also comes with two things. One is its edges, one
 `SpanEdges` for each known span `around` meets, where its columns were read from the edges
 themselves and there are no more of them than columns: a pulse is measured from them. The other is
@@ -166,9 +179,9 @@ the writer can still add comes before what it has reported.
 
 | Module | Ports | Holds |
 | --- | --- | --- |
-| `readouts` | `web/src/readouts.ts` | intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes, with the digits their source carries, in exact arithmetic held to i128, a figure past it reading – as the web's does; `format_code` for an `int` channel's code, exactly |
+| `readouts` | `web/src/readouts.ts` | intervals, a source's own intervals, rates, periods, values, counts and sizes in bytes, with the digits their source carries, in exact arithmetic held to i128, a figure past it reading – as the web's does; `format_code` for an `int` channel's code, exactly; and a scale's marks, as its labels write them (`format_marks`) and as its accessible name says them (`format_marks_said`) |
 | `time` | `web/src/time.ts` | a time written as ticks or as a decimal with a unit, to ticks; `parse_span` for a span `START..END`, both ends required |
-| `scale` | `web/src/render/scale.ts` | an analog row's value range: its limits, zoom, move, fit and labels |
+| `scale` | `web/src/render/scale.ts` | an analog row's value range: its whole range, out to round steps (`rounded`); its limits, zoom, move and fit; and its marks, never on a step finer than the channel's resolution: where they fall (`range_marks`), where each one's label sits (`mark_places`), and the digits an overlaid trace's own scale labels its ends with (`edge_place`) |
 | `axis` | `web/src/render/axis.ts` | the time axis's labelled ticks |
 | `columns` | `web/src/render/columns.ts` | what each pixel column of a row shows, from edges, samples or overview buckets, and a digital column's edges and time high |
 | `shade` | `web/src/render/shade.ts` | how a digital column with edges reads: the edges a density stands for, the band's opacity from the edge rate on one fixed scale, a lone edge's stroke, each level's rail from its share of the time, and each column's look: a stroke, or a run's band and rails |
@@ -176,7 +189,8 @@ the writer can still add comes before what it has reported.
 | `runs` | `web/src/source.ts` | which sample sits at or around a tick, where a sample's time ends, and a break's lost samples |
 | `spans` | `web/src/source.ts` | where a channel's data lies, between its gaps or across its runs |
 | `roles` | `web/src/roles.ts` | a paint role's look, field by field from the host's setting, held to a declaration's bounds, then its declaration, and for its colour its place; which role draws each stretch of a row; and where a dash's phase starts |
-| `notes` | `web/src/render/notes.ts`, `web/src/render/fit.ts`'s `elide`, the lane's parts of `web/src/annotations.ts` | the annotation lane: which annotations it takes, in what order and with what text (an annotation's `number` value, then its label), where each note lies across the plot and in which sub-lane, a label cut to its room, and the span a view shows an annotation over |
+| `notes` | `web/src/render/notes.ts`, `web/src/render/fit.ts`'s `elide`, the lane's parts of `web/src/annotations.ts` | the annotation lane: which annotations it takes, in what order and with what text (an annotation's `number` value, then its label), where each note lies across the plot and in which sub-lane, a label cut to its room, the span a view shows an annotation over, and the one an inset shows it over (`inset_window`) |
+| `overlay` | `web/src/render/overlay.ts` | overlaid channels: the rows a view lays out for the channels it shows, an overlay's value ranges and scale limits, shared or each its own, the resolution each trace is rounded and marked by (`resolutions`) and its whole range (`wholes`), a gesture on an overlaid row's scale (`zoom_each`, `move_each`), a trace's colour and dash by its place in the list, the neutral dashes' tokens and fallbacks, the length of a trace's swatch in the key, and where a dash cuts a trace drawn as its columns' bands (`dash_runs`). An `Overlay` comes only from `Recording::overlays`: a host chooses among a recording's overlays, and declares none of its own |
 
 Each port takes the same inputs and gives the same outputs as its TypeScript module, and both are
 tested against the cases in `testdata/view/`.
