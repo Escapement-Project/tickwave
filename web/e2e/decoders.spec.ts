@@ -1362,6 +1362,11 @@ test("on the Open page, a capture's port dropdowns give each channel's edges and
   await port("SWDIO").selectOption("digital_3_2");
   await d.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => decoders(view)).toHaveLength(1);
+  // The page then hands the view the sidecar with the new table in it, and the view makes room for
+  // its annotation lane: the track's name moves down. A click on it before then can press on the
+  // name and release on what took its place, which opens nothing.
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText ?? "");
+  await expect.poll(handed).toContain('\n[[decode]]\nid = "swd"\ndecoder = "swd"\n');
   await row(view, "SWD").click();
   const said = d.locator("[data-pass]");
   await expect(said).toHaveText("SWDIO's channel, digital_3_2, has no edges.");
