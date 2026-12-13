@@ -305,6 +305,28 @@ const answer = (items: ItemAnswer[] | null, rows: DensityRow[] | null = null): L
   ...(rows && { density: { rows } }),
 });
 
+test("an unknown end breaks the visible right border and marks it only where there is room", () => {
+  for (const [open, provisional, start] of [[true, false, 0], [true, false, 98], [false, false, 0], [true, true, 0]] as const) {
+    const { ctx, texts } = recorder();
+    const lines: number[][] = [];
+    ctx.lineTo = (x, y) => { lines.push([x, y]); };
+    const lane = { ...answer([{ ...item(0, 0, start, 150), open, labels: ["state"] }]), provisional };
+    const boxes = drawTracks({
+      ctx, palette, rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX, alpha: 1 }],
+      answers: [{ lane, columns: { x0: 0, per: 1, count: 100 } }],
+      plotLeft: 0, plotRight: 100, view: { start: 0, end: 100 },
+      timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
+      font: () => "", labelPx: 12, roleColour: () => null, selected: null,
+    });
+    assert.equal(boxes.length, 1);
+    const mark = texts.find((t) => t.text === "?");
+    assert.equal(!!mark, open && !provisional && start === 0);
+    if (mark) assert.ok(mark.x > 85 && mark.x < 100);
+    if (!start) assert.equal(texts.find((t) => t.text === "state")?.x, 3);
+    assert.equal(lines.some(([x]) => x === 99.5), open && !provisional);
+  }
+});
+
 test("a track laid out from a window keeps only the rows it holds an item in, each as many lanes high as its items take", () => {
   // An SWD request's window: its transfer and the request, none after the acknowledge, no error.
   const swd = windowLayout(SWD, answer([item(0, 0), item(1, 1)]));

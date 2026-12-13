@@ -19,8 +19,8 @@ use escapement_tickwave_present::decoding::{
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
-    Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint, every_cell, label,
-    part_texts, spans, summary_rows, when,
+    END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
+    every_cell, hover, label, part_texts, spans, summary_rows, unknown_end,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -911,7 +911,7 @@ impl Session {
                     let labels: Vec<String> =
                         candidates(&lane.schema, &lane.labels, store, item).collect();
                     let first = label(&lane.schema, &lane.labels, store, item);
-                    let hover = format!("{first}\n{}", when(&map, tb, item.start, item.end));
+                    let hover = hover(first, &map, Some(tb), item, src.provisional);
                     let parts = match lane.reads {
                         None => parts_of(&lane.schema, &map, item, per, self.bit),
                         Some(_) => vec![],
@@ -1062,7 +1062,10 @@ impl Session {
             false => Found::reading(),
         };
         let tb = r.recording.timebase();
-        let sel = selected::selected(&analyses, &found, a, item, tb);
+        let mut sel = selected::selected(&analyses, &found, a, item, tb);
+        if unknown_end(item, r.source(a, &window).provisional) {
+            sel.status = END_UNKNOWN.to_owned();
+        }
         let spanned = item.fields.iter().filter(|f| f.span.is_some());
         let parts: Vec<Json> = (spanned.zip(&sel.parts))
             .map(|(f, p)| {

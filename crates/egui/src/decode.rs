@@ -1699,7 +1699,7 @@ fn zoomed(
         return Some(z);
     }
     let src = r.source(z.lane, window);
-    if !(src.to_counts || src.density.crowded(window, width)) || z.left == 0 {
+    if !src.counted(window, width) || z.left == 0 {
         return None;
     }
     let asked = Asked {
@@ -1794,6 +1794,10 @@ fn panel(
             .collect(),
         ask: &mut ask,
         beyond,
+        selected_provisional: state
+            .panel
+            .selected
+            .is_some_and(|(k, _)| r.lanes.get(k).is_some() && r.source(k, &window).provisional),
         step: &mut step,
         back,
     };

@@ -146,6 +146,10 @@ fn synthetic(reads: u32, spread: bool) -> Vec<u8> {
 
 /// `synthetic`, its channels quiet for `quiet` ticks after their last edge.
 fn synthetic_quiet(reads: u32, spread: bool, quiet: i64) -> Vec<u8> {
+    recorded_bits(&swd_bits(reads).0, spread, quiet)
+}
+
+fn recorded_bits(bits: &[bool], spread: bool, quiet: i64) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let digital = |n: &str| {
         DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
@@ -171,8 +175,7 @@ fn synthetic_quiet(reads: u32, spread: bool, quiet: i64) -> Vec<u8> {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         115 + i64::from(seed >> 16) % 21
     };
-    let (bits, _) = swd_bits(reads);
-    for &b in &bits {
+    for &b in bits {
         if b != level {
             wr.edge(1, at).unwrap();
             level = b;
@@ -1873,8 +1876,114 @@ fn a_chain_over_budget_leaves_the_other_chains_plan_intact() {
     }
 }
 
+fn waits(reads: usize) -> Vec<u8> {
+    let mut bits = vec![false; 8];
+    for _ in 0..reads {
+        bits.extend([
+            true, false, true, true, true, true, false, true, true, false, true, false, true,
+            false, false,
+        ]);
+    }
+    bits.resize(6108, false);
+    recorded_bits(&bits, false, PERIOD)
+}
+
+fn exact_lane(file: &[u8], recipe: &str) -> Session {
+    let (_, held) = served(recorded_every(file, recipe, 512));
+    let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
+    s.window(&window(500_000, 501_000, 970.)).unwrap();
+    step_until(&mut s, |s| !s.deriving());
+    s
+}
+
+const TAP: Key = Key {
+    kind: 0,
+    anchor: 0,
+    disc: 0,
+};
+const WAIT_RUN: Key = Key {
+    kind: 11,
+    anchor: 2135,
+    disc: 0,
+};
+
+fn unknown_end(s: &mut Session, key: Key) {
+    let a = s.answer();
+    let lane = &a[0];
+    assert_eq!(lane["provisional"], false);
+    let shown = lane["items"]
+        .as_array()
+        .expect("selectable boxes")
+        .iter()
+        .find(|i| i["key"] == json!(key))
+        .unwrap();
+    assert_eq!(shown["open"], true);
+    assert!(
+        shown["hover"]
+            .as_str()
+            .unwrap()
+            .ends_with("end not yet known")
+    );
+    let selected = s.select(0, key);
+    assert_eq!(selected["status"], "end not yet known");
+    assert!(
+        selected["text"]
+            .as_str()
+            .unwrap()
+            .contains("end not yet known")
+    );
+    assert!(!selected["when"].as_str().unwrap().contains(" for "));
+}
+
 #[test]
-fn a_sparse_window_leaves_the_chain_to_counts_until_one_block_is_visible() {
+fn exact_window_tap_state_is_selectable_until_its_complete_end_is_known() {
+    let file = channels(&["TCK", "TMS", "TDI", "TDO"], &[4000, 0, 0, 0]);
+    let mut s = exact_lane(&file, include_str!("../../decoders/recipes/jtag.toml"));
+    unknown_end(&mut s, TAP);
+    s.window(&window(0, 1_000_250, 100_000.)).unwrap();
+    let lane = &settled_answer(&mut s)[0];
+    assert_eq!(lane["items"][0]["open"], false);
+    let state = s.select(0, TAP);
+    assert_eq!(state["status"], "complete");
+    assert_eq!(state["end"], 1_000_250.);
+}
+
+#[test]
+fn exact_window_wait_run_has_no_duration_until_eof_reports_truncation() {
+    let mut s = exact_lane(&waits(400), SYNTHETIC);
+    unknown_end(&mut s, WAIT_RUN);
+    s.window(&window(0, 1_527_260, 100_000.)).unwrap();
+    let a = settled_answer(&mut s);
+    let run = a[0]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["key"]["kind"] == 11)
+        .unwrap();
+    assert_eq!(run["open"], false);
+    assert_eq!(run["end"], 1_501_510.);
+    let sel = s.select(0, WAIT_RUN);
+    assert_eq!(
+        sel["status"],
+        "incomplete: the recording ends before a retry or another request ends it"
+    );
+    assert!(sel["when"].as_str().unwrap().contains(" for "));
+}
+
+#[test]
+fn exact_window_a_wait_run_can_end_before_the_idle_gap_in_view() {
+    let mut s = exact_lane(&waits(50), SYNTHETIC);
+    unknown_end(&mut s, WAIT_RUN);
+    s.window(&window(0, 1_527_260, 100_000.)).unwrap();
+    settled_answer(&mut s);
+    assert!(s.select(0, WAIT_RUN)["end"].as_f64().unwrap() < 500_000.);
+    s.window(&window(500_000, 501_000, 970.)).unwrap();
+    let a = settled_answer(&mut s);
+    assert_eq!(a[0]["items"], json!([]));
+}
+
+#[test]
+fn exact_window_over_budget_keeps_counts_until_one_block_is_visible() {
     let recipe = include_str!("../../decoders/recipes/jtag.toml");
     let file = split_channels(&["TCK", "TMS", "TDI", "TDO"], &[8192, 0, 0, 0], 32);
     let bytes = recorded_every(&file, recipe, u64::MAX);
@@ -1894,6 +2003,10 @@ fn a_sparse_window_leaves_the_chain_to_counts_until_one_block_is_visible() {
         s.window(&w).unwrap();
         let a = settled_answer(&mut s);
         assert_eq!(a[0]["skipped"], skipped);
+        assert_eq!(a[0]["density"].is_object(), skipped);
+        if !skipped {
+            unknown_end(&mut s, TAP);
+        }
         assert!(reads.reads.lock().unwrap().is_empty());
     }
 }

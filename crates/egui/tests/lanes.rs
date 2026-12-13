@@ -329,14 +329,29 @@ fn a_long_or_open_item_from_far_before_the_window_still_draws_beside_the_short_o
     for c in &out.shapes {
         walk(&c.shape, &mut boxes);
     }
+    assert_eq!(boxes.len(), short + 1, "every short item and the long one");
     let width = boxes.iter().map(|r| r.width()).fold(0.0, f32::max);
-    let whole = boxes.iter().filter(|r| r.width() >= width - 1.0).count();
-    assert_eq!(
-        boxes.len(),
-        short + 2,
-        "every short item meeting it, and both"
+    assert!((width - 5000.0).abs() <= 1.0);
+    let broken: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Path(p) if !p.closed && p.points.len() == 6 => {
+                Some(egui::Rect::from_points(&p.points))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(broken.len(), 1);
+    assert!(
+        (broken[0].width() - width).abs() <= 1.0,
+        "the open item spans the window"
     );
-    assert_eq!(whole, 2, "the long and the open one span the window");
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "?"))
+    );
 }
 
 #[test]

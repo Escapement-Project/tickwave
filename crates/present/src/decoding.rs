@@ -1797,7 +1797,12 @@ impl Running {
                     Some(_) => Tick::MAX,
                     None => run.start_frontier(),
                 };
-                d.grow(run.store().items(), &self.lanes[k].map, condition, frontier);
+                let items = run.store().items();
+                let map = &self.lanes[k].map;
+                d.grow(items, map, condition, frontier);
+                if c.taken[k] && !c.provisional {
+                    d.note_open(items, map, frontier);
+                }
             }
         }
     }
