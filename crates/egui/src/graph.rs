@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{
@@ -16,7 +17,7 @@ use escapement_tickwave_view::scale::{
     Marks, Rounded, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
 use escapement_tickwave_view::{
-    ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution,
+    Answer, ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution, StripAnswer,
 };
 
 use crate::cursors::Cursors;
@@ -1104,17 +1105,21 @@ fn marks_of(
     }
 }
 
-/// Channel `channel`'s values over the extent in the answer held, from its columns there, the
-/// strip's or a fallback's: their least and greatest, reaching zero with `include_zero`, as the
-/// web view's `Track.wholeRange` gives them before they're rounded. None until they hold a value.
-fn raw_whole(held: &Held, channel: usize, include_zero: bool) -> Option<ValueRange> {
-    let (request, answer) = (&held.request, &held.answer);
-    let over = match request.strip {
-        Some((c, _)) if c == channel => answer.strip.as_ref(),
-        _ => (request.fallbacks.iter())
-            .position(|&(c, _)| c == channel)
-            .and_then(|i| answer.fallbacks.get(i)),
-    }?;
+/// The values over the extent of each channel `request` asks a strip or a fallback of, from its
+/// columns in `answer`: their least and greatest, as the web view's `Track.wholeRange` gives them
+/// before zero and rounding; None until they hold a value. The strip's channel first, then each
+/// fallback's: a channel takes its first. `Held` keeps them for `raw_whole`.
+pub(crate) fn wholes(request: &Request, answer: &Answer) -> Arc<[(usize, Option<ValueRange>)]> {
+    let strip = (request.strip).map(|(c, _)| (c, answer.strip.as_ref()));
+    let fallbacks =
+        (request.fallbacks.iter().enumerate()).map(|(i, &(c, _))| (c, answer.fallbacks.get(i)));
+    (strip.into_iter().chain(fallbacks))
+        .map(|(c, over)| (c, over.and_then(extremes)))
+        .collect()
+}
+
+/// An analog strip's least and greatest finite value, None where it holds none.
+fn extremes(over: &StripAnswer) -> Option<ValueRange> {
     let Drawn::Analog { columns, .. } = &over.channel else {
         return None;
     };
@@ -1129,14 +1134,21 @@ fn raw_whole(held: &Held, channel: usize, include_zero: bool) -> Option<ValueRan
         .iter()
         .filter(finite)
         .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
-    if lo > hi {
-        return None;
-    }
-    let (lo, hi) = match include_zero {
-        true => (lo.min(0.0), hi.max(0.0)),
-        false => (lo, hi),
-    };
-    Some(ValueRange { lo, hi })
+    (lo <= hi).then_some(ValueRange { lo, hi })
+}
+
+/// Channel `channel`'s values over the extent in the answer held (`wholes`), reaching zero with
+/// `include_zero`. None until they hold a value.
+fn raw_whole(held: &Held, channel: usize, include_zero: bool) -> Option<ValueRange> {
+    let (_, whole) = held.wholes.iter().find(|(c, _)| *c == channel)?;
+    let ValueRange { lo, hi } = (*whole)?;
+    Some(match include_zero {
+        true => ValueRange {
+            lo: lo.min(0.0),
+            hi: hi.max(0.0),
+        },
+        false => ValueRange { lo, hi },
+    })
 }
 
 /// The keys a focused scale takes.
@@ -3228,4 +3240,80 @@ pub(crate) fn say(ctx: &egui::Context, id: egui::Id, text: &str, secs: f64) {
         d.get_temp_mut_or_default::<Memory>(id).hint = Some(Hint::said(text, time, secs));
     });
     ctx.request_repaint();
+}
+
+#[cfg(test)]
+mod wholes {
+    use std::sync::atomic::AtomicBool;
+
+    use escapement_tickwave_view::format::model::Ratio;
+    use escapement_tickwave_view::{Cache, Recording};
+
+    use super::*;
+    use crate::tests::{EN, OVERLAID, OVERLAID_LENGTH, POWER, V3, V5};
+
+    /// The whole range held for a channel is its strip's or fallback's columns' least and
+    /// greatest finite value, as the graph folded them at each frame, and reaches zero only where
+    /// the graph asks.
+    #[test]
+    fn the_whole_range_held_is_its_columns_least_and_greatest() {
+        let rec = Recording::open(Arc::new(OVERLAID.to_vec()), Cache::new(1 << 20)).unwrap();
+        let request = Request {
+            window: Window::At(0..OVERLAID_LENGTH),
+            now: None,
+            columns: 16,
+            channels: vec![V5],
+            flags: Vec::new(),
+            strip: Some((V5, 64)),
+            fallbacks: vec![(V3, 64), (POWER, 64)],
+            selection: None,
+            markers: MarkerQuery::default(),
+        };
+        let query = request.query(rec.extent().as_ref(), false);
+        let answer = rec.query(&query, &AtomicBool::new(false)).unwrap();
+        let held = Held {
+            wholes: wholes(&request, &answer),
+            request: Arc::new(request),
+            #[cfg(feature = "live")]
+            generation: 1,
+            query: Arc::new(query),
+            answer: Arc::new(answer.clone()),
+            steps: Arc::new([Ratio::ONE; 3]),
+        };
+        let by_hand = |over: &StripAnswer| {
+            let Drawn::Analog { columns, .. } = &over.channel else {
+                panic!("not analog");
+            };
+            let finite = |v: &[f64]| {
+                v.iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .collect::<Vec<_>>()
+            };
+            let lo = finite(&columns.min)
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            let hi = finite(&columns.max)
+                .into_iter()
+                .fold(f64::NEG_INFINITY, f64::max);
+            ValueRange { lo, hi }
+        };
+        let strips = [
+            (V5, answer.strip.as_ref().unwrap()),
+            (V3, &answer.fallbacks[0]),
+            (POWER, &answer.fallbacks[1]),
+        ];
+        for (c, over) in strips {
+            let want = by_hand(over);
+            assert_eq!(raw_whole(&held, c, false), Some(want), "channel {c}");
+            let zero = ValueRange {
+                lo: want.lo.min(0.0),
+                hi: want.hi.max(0.0),
+            };
+            assert_eq!(raw_whole(&held, c, true), Some(zero), "channel {c}");
+        }
+        // V5's values lie above zero: reaching zero moves its least.
+        assert_ne!(raw_whole(&held, V5, true), raw_whole(&held, V5, false));
+        assert_eq!(raw_whole(&held, EN, false), None, "asked of neither");
+    }
 }

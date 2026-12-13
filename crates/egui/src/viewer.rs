@@ -16,12 +16,14 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::format::snapshot::Snapshot;
 use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::probe::{self, Known, Pulse};
+use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{
     Answer, Bytes, Cache, ChannelInfo, Error, MarkerQuery, Query, Recording,
 };
 
 use crate::cursors::{PendingSnap, Snap};
+use crate::graph;
 use crate::state::Window;
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
@@ -78,7 +80,7 @@ impl Request {
     /// The query, its window resolved against `extent`. A recording being written, followed,
     /// has its columns at fixed ticks, and a window of its own stays where it is, so the next
     /// snapshot's answer extends this one's.
-    fn query(&self, extent: Option<&Range<i64>>, live: bool) -> Query {
+    pub(crate) fn query(&self, extent: Option<&Range<i64>>, live: bool) -> Query {
         let window = self.window.resolve(extent, self.now);
         let mut q = Query::new(window.clone(), self.columns);
         q.statistics = std::iter::once(window)
@@ -106,6 +108,9 @@ pub(crate) struct Held {
     /// Each of the request's channels' step, the ticks one tick of its source spans: a reading's
     /// digits keep to it. 1 in a sketch, which reads nothing past the footer.
     pub steps: Arc<[Ratio]>,
+    /// The values over the extent of each channel the request asks a strip or a fallback of
+    /// (`graph::wholes`), worked out once rather than at every frame.
+    pub wholes: Arc<[(usize, Option<ValueRange>)]>,
 }
 
 /// A pulse a graph asks to have the edges it lacks found, once the pointer has rested in it. Its
@@ -344,6 +349,7 @@ impl Slot {
                 #[cfg(test)]
                 self.landed.push((job.generation, self.issued));
                 self.held = Some(Held {
+                    wholes: graph::wholes(&job.request, &answer),
                     request: job.request,
                     #[cfg(feature = "live")]
                     generation: job.generation,
@@ -1335,6 +1341,7 @@ fn sketch(shared: &Shared, job: &Job, live: bool) {
     }
     slot.sketch = Some(Held {
         steps: vec![Ratio::ONE; job.request.channels.len()].into(),
+        wholes: graph::wholes(&job.request, &answer),
         request: Arc::clone(&job.request),
         #[cfg(feature = "live")]
         generation: job.generation,
@@ -1443,6 +1450,7 @@ mod tests {
             request: Arc::clone(&follow),
             generation: 1,
             query: Arc::new(q.clone()),
+            wholes: crate::graph::wholes(&follow, &a),
             answer: Arc::new(a.clone()),
             steps: Arc::new([Ratio::ONE]),
         };
