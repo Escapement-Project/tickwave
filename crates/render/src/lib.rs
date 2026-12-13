@@ -779,9 +779,7 @@ pub fn render_with(
     }
     let laid = match &lane {
         Lane::None => None,
-        Lane::View => Some(notes::lay_out(
-            rec, &shown, &window, &l, &aliases, &text, cancel,
-        )?),
+        Lane::View => Some(notes::lay_out(rec, &shown, &window, &l, &aliases, &text)?),
         Lane::Inset(taken) => Some(notes::lay_out_inset(taken, &window, &l, &text)),
     };
     if let Some(laid) = laid {

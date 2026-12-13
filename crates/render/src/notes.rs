@@ -7,12 +7,11 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_present::decoding::cite::{Aliased, Look};
 use escapement_tickwave_view::format::annotations::Annotation;
 use escapement_tickwave_view::notes::{self, NoteIn, NoteOut};
-use escapement_tickwave_view::{MarkerQuery, NoteLane, Query, Recording};
+use escapement_tickwave_view::{NoteLane, Recording};
 
 use crate::Error;
 use crate::plot::{LABEL_PX, Layout};
@@ -73,7 +72,6 @@ pub(crate) fn lay_out(
     l: &Layout,
     aliases: &[Aliased],
     text: &Text,
-    cancel: &AtomicBool,
 ) -> Result<Lane, Error> {
     // A bundle that doesn't read places no note, and the lane says nothing of it, as a view's
     // lane says nothing where its annotations have errors.
@@ -85,13 +83,8 @@ pub(crate) fn lay_out(
         });
     }
     let width = (l.right - l.left).round().max(1.0) as u32;
-    let mut q = Query::new(window.clone(), width);
-    let mut markers = MarkerQuery::default();
-    markers.limit = SUB_LANES * (width as usize + 3);
-    markers.notes = Some(NoteLane::new(channels.to_vec(), width, SUB_LANES));
-    q.markers = markers;
-    let answer = rec.query(&q, cancel)?;
-    let page = answer.markers.window;
+    let lane = NoteLane::new(channels.to_vec(), width, SUB_LANES);
+    let page = rec.try_notes(window.clone(), &lane, SUB_LANES * (width as usize + 3))?;
     let own = (page.entries.into_iter()).map(|m| {
         let note = Note {
             start: m.annotation.start,
@@ -125,7 +118,7 @@ pub(crate) fn lay_out(
         let c = &a.annotation.channels;
         c.is_empty() || c.iter().any(|c| channels.contains(c))
     };
-    let says = answer.markers.notes_anywhere == Some(false) && !aliases.iter().any(shown);
+    let says = rec.notes_anywhere(channels) == Some(false) && !aliases.iter().any(shown);
     Ok(Lane { notes, out, says })
 }
 

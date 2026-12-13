@@ -419,8 +419,9 @@ impl Recording {
     /// (`MarkerQuery::notes`). A finished file's markers come from the annotation parts the window
     /// meets until every marker is read, as `try_markers`' do: a part's row spans every line in
     /// it, so the parts that meet the window hold every line that does. Until then a `ref` shows
-    /// nothing, and the generated annotation it names shows as itself.
-    pub(crate) fn try_notes(
+    /// nothing, and the generated annotation it names shows as itself. Unlike `query`, it takes no
+    /// cancel flag: a window holds few notes, so a host checks its own flag around the call.
+    pub fn try_notes(
         &self,
         window: Range<i64>,
         lane: &NoteLane,
@@ -470,7 +471,7 @@ impl Recording {
     /// Whether any marker, painting or not, lies on one of `channels` or on every channel
     /// (`MarkerAnswer::notes_anywhere`); None until every marker is read, or where they don't
     /// read.
-    pub(crate) fn notes_anywhere(&self, channels: &[String]) -> Option<bool> {
+    pub fn notes_anywhere(&self, channels: &[String]) -> Option<bool> {
         let m = self.markers.get()?.as_ref().ok()?;
         Some(m.list.iter().any(|x| {
             let c = &x.annotation.channels;
