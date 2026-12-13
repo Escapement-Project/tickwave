@@ -1334,6 +1334,126 @@ fn frame_times() {
     }
 }
 
+/// Latency from a settings change through the decoder dialog to the first exact answer: the frame
+/// that applies the change, then frames paced at 60 Hz until each chain draws the window exact,
+/// and the frame that draws it. On `TICKWAVE_DECODE_REC` with `TICKWAVE_DECODE_RECIPE`, at the
+/// window `TICKWAVE_DECODE_WINDOW` (`start..end`, axis ticks), the first change that takes the
+/// recipe to `TICKWAVE_DECODE_CHANGED`'s.
+#[test]
+#[ignore = "prints wall-clock latencies"]
+fn settings_change_latency() {
+    use escapement_tickwave_present::decoding::Taking;
+    let real = Real::open();
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} unset"));
+    let (from, to) = var("TICKWAVE_DECODE_WINDOW")
+        .split_once("..")
+        .map(|(a, b)| (a.parse::<i64>().unwrap(), b.parse::<i64>().unwrap()))
+        .expect("start..end");
+    let window = from..to;
+    let changed =
+        Recipe::parse(&std::fs::read_to_string(var("TICKWAVE_DECODE_CHANGED")).unwrap()).unwrap();
+    cpu_cap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1920.0, 900.0))
+        .build_ui_state(
+            |ui, v: &mut Stepped| {
+                let palette = palette();
+                v.ready = ready(v);
+                let r = ui.add(
+                    Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                        .lanes(&v.lanes)
+                        .decoded(&v.decode, &mut v.decoded)
+                        .panel(Place::Beside(360.0)),
+                );
+                v.drawn = Graph::shown(&r).map(|s| (s, 0.0));
+            },
+            {
+                let ctx = egui::Context::default();
+                Stepped {
+                    viewer: Viewer::open(&ctx, &real.path).unwrap(),
+                    state: ViewState {
+                        window: Window::At(window.clone()),
+                        ..ViewState::default()
+                    },
+                    decode: real.start(&ctx),
+                    decoded: DecodeState::default(),
+                    lanes: real.lanes.clone(),
+                    drawn: None,
+                    ready: false,
+                }
+            },
+        );
+    // Whether every chain draws `window` exact, and how far each wire analysis's pass has gone.
+    let exact = |h: &Harness<'_, Stepped>| -> (bool, Vec<Tick>) {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            return (false, vec![]);
+        };
+        let roots: Vec<usize> = (0..r.lanes.len())
+            .filter(|&k| r.lanes[k].reads.is_none() && !r.summary_chain(k))
+            .collect();
+        let drawn = roots.iter().all(|&k| {
+            r.chains[k].drawn.as_ref().is_some_and(|c| {
+                !c.provisional && c.axis.start <= window.start && window.end <= c.axis.end
+            })
+        });
+        let reached = roots
+            .iter()
+            .map(|&k| r.host.consumed(r.lanes[k].id))
+            .collect();
+        (drawn, reached)
+    };
+    let mut next = Instant::now();
+    let t = Instant::now();
+    while !(exact(&h).0 && h.state().ready) {
+        assert!(t.elapsed() < Duration::from_secs(300), "drawn at the start");
+        h.step();
+        pace(&mut next);
+    }
+    let change = {
+        let g = h.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            unreachable!("decoding");
+        };
+        let bound = Recipe::parse(real.recipe).unwrap();
+        match r.recipe_changes(&bound, &changed) {
+            Ok(Taking::Changes(c)) => c.into_iter().next().expect("a change"),
+            other => panic!("not a change of settings: {other:?}"),
+        }
+    };
+    println!("change: {change:?}");
+    h.state_mut().decoded.dialog.change = Some(change);
+    let t = Instant::now();
+    h.step();
+    let applied = t.elapsed();
+    let mut frames = 1;
+    let (mut first, mut reached) = (None, vec![]);
+    while first.is_none() {
+        assert!(
+            t.elapsed() < Duration::from_secs(600),
+            "exact after the change"
+        );
+        pace(&mut next);
+        let (drawn, at) = exact(&h);
+        if drawn {
+            first = Some((t.elapsed(), frames));
+            reached = at;
+        }
+        h.step();
+        frames += 1;
+    }
+    let drew = t.elapsed();
+    let (at, frames) = first.unwrap();
+    println!(
+        "applied in {:.1} ms; exact at {:.1} ms, {frames} frames after the change; drawn by {:.1} ms; \
+         the pass then at {reached:?}, the window at {}",
+        applied.as_secs_f64() * 1e3,
+        at.as_secs_f64() * 1e3,
+        drew.as_secs_f64() * 1e3,
+        window.start,
+    );
+}
+
 /// Latency from a press of the panel's next to the first frame whose window, graph answer and
 /// decoded window are all the new window's, frames paced at 60 Hz once the pass has finished.
 /// Each press is on the last item starting in a window of a few transfers, so its next lies past
