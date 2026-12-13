@@ -255,7 +255,7 @@ struct Slot {
     /// `annotate` calls that have asked for their recording and wait for it, for the tests.
     #[cfg(test)]
     annotating: u64,
-    /// The query thread waits with nothing to run, for the tests.
+    /// The query thread waits with nothing to run or with the file let go of, for the tests.
     #[cfg(test)]
     idle: bool,
     /// No sketch is made: for the tests of what a viewer holding nothing draws.
@@ -1020,12 +1020,20 @@ impl Viewer {
         (slot.running.as_ref()).is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
-    /// The query thread waits with nothing to run and no recording waiting to be put in place:
-    /// it runs nothing more until a request, a snapshot, a reopen, an annotate or a release.
+    /// The query thread waits with nothing to run, or with the file let go of, and no recording
+    /// waiting to be put in place: it runs nothing more until a request, a snapshot, a reopen, an
+    /// annotate or a release, and while the file is let go of, until a reopen or an annotate.
     #[cfg(test)]
     pub(crate) fn idle(&self) -> bool {
         let slot = self.shared.slot();
         slot.idle && slot.replace.is_none()
+    }
+
+    /// The query thread has taken a snapshot and puts it in place, once no read of the recording
+    /// holds it.
+    #[cfg(all(test, feature = "live"))]
+    pub(crate) fn applying(&self) -> bool {
+        self.shared.slot().applying
     }
 
     /// `release` has let go of the file, its query under way cancelled.
@@ -1071,7 +1079,15 @@ fn answer(shared: &Shared) {
                     return;
                 }
                 if slot.released && slot.replace.is_none() {
+                    #[cfg(test)]
+                    {
+                        slot.idle = true;
+                    }
                     slot = shared.wake.wait(slot).unwrap_or_else(|e| e.into_inner());
+                    #[cfg(test)]
+                    {
+                        slot.idle = false;
+                    }
                     continue;
                 }
                 if let Some((number, recording)) = slot.replace.take() {

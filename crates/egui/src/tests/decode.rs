@@ -180,7 +180,9 @@ fn a_window_few_enough_items_to_draw_apart_is_derived_and_a_crowded_one_is_not()
     drop(g);
     // The whole recording at 80 points is too crowded to draw apart: no chain for it.
     d.show(0..i64::MAX / 4, 80.0, 1e9);
-    std::thread::sleep(Duration::from_millis(50));
+    until("the worker takes the window in", || {
+        d.shown() == Some(0..i64::MAX / 4)
+    });
     let g = d.lock();
     let Phase::Running(r) = &g.phase else {
         panic!("running");

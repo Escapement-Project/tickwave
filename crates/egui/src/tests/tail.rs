@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Pos2, vec2};
 use escapement_tickwave_view::format::snapshot::Snapshot;
@@ -164,7 +164,7 @@ fn busy_holds_while_a_snapshot_is_taken() {
         });
         holding.recv().unwrap();
         v.update(live.write(3500));
-        std::thread::sleep(Duration::from_millis(50));
+        until("the query thread held at the snapshot", || v.applying());
         assert_eq!(v.snapshots(), snapshots, "still being taken");
         assert!(v.busy(), "busy while it is taken");
         go.send(()).unwrap();
@@ -192,7 +192,7 @@ fn a_snapshot_given_after_a_reopen_is_dropped() {
     });
     v.update(late);
     assert!(!v.busy(), "dropped, so nothing waits");
-    std::thread::sleep(Duration::from_millis(50));
+    until("nothing left to run", || v.idle());
     assert_eq!(v.failure(), None);
     v.request(follow(2 * SECOND));
     until("a later answer", || {
@@ -211,7 +211,7 @@ fn a_reopen_after_release_of_a_file_still_being_written_carries_on_live() {
     until("the first answer", || !v.busy() && v.answer().is_some());
     v.release();
     v.update(live.write(3500));
-    std::thread::sleep(Duration::from_millis(50));
+    until("the query thread waits", || v.idle());
     assert!(v.busy(), "the snapshot waits while the file is let go of");
     assert!(matches!(v.reopen(), Err(Error::Unfinished)));
     // The file read again: the snapshot is taken and its answer lands.
@@ -727,7 +727,7 @@ fn a_query_release_cancels_lands_nothing() {
         released.join().unwrap();
     });
     until("it stops", || !v.started());
-    std::thread::sleep(Duration::from_millis(50));
+    until("the query thread waits", || v.idle());
     assert_eq!(v.failure(), None);
     assert!(Arc::ptr_eq(&v.answer().unwrap(), &held));
 }
@@ -739,10 +739,11 @@ fn following(span: i64) -> ViewState {
     }
 }
 
-/// Steps until the answer held covers the recording to `end` and nothing is under way, then
-/// draws it.
+/// Steps, ten seconds at most, until the answer held covers the recording to `end` and nothing is
+/// under way, then draws it.
 fn landed_to(h: &mut Harness<'_, Host>, end: i64) -> Arc<Answer> {
-    for _ in 0..400 {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(10) {
         h.step();
         if !viewer(h).busy()
             && let Some(a) = viewer(h).answer()
