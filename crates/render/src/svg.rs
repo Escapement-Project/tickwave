@@ -16,13 +16,48 @@ use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace, strip_runs};
 use crate::text::font_face;
 use crate::tokens;
 
-/// A number as SVG takes it: to a thousandth of a device pixel, no trailing zeros.
-fn num(v: f64) -> String {
-    let s = format!("{v:.3}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    match s {
-        "-0" | "" => "0".to_owned(),
-        s => s.to_owned(),
+/// A number as SVG takes it: to a thousandth of a device pixel, no trailing zeros. It is written
+/// where it is formatted, with no string of its own.
+fn num(v: f64) -> Num {
+    Num(v)
+}
+
+/// A number `num` writes.
+#[derive(Clone, Copy)]
+struct Num(f64);
+
+/// Below this many thousandths every half is a float. So where `v * 1000.0` isn't a half, no half
+/// lies between it and the exact product, which it is the nearest float to: both round to the
+/// integer `{:.3}` rounds the exact value to.
+const EXACT_BELOW: f64 = (1u64 << 52) as f64;
+
+impl std::fmt::Display for Num {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let scaled = self.0 * 1000.0;
+        let r = scaled.round();
+        if r.abs() < EXACT_BELOW && (scaled - r).abs() < 0.5 {
+            let k = r as i64;
+            let sign = if k < 0 { "-" } else { "" };
+            let (whole, mut frac) = (k.unsigned_abs() / 1000, k.unsigned_abs() % 1000);
+            return match frac {
+                0 if whole == 0 => f.write_str("0"),
+                0 => write!(f, "{sign}{whole}"),
+                _ => {
+                    let mut digits = 3;
+                    while frac % 10 == 0 {
+                        (frac, digits) = (frac / 10, digits - 1);
+                    }
+                    write!(f, "{sign}{whole}.{frac:0digits$}")
+                }
+            };
+        }
+        // A half, or past `EXACT_BELOW`: `{:.3}` rounds the exact value.
+        let s = format!("{:.3}", self.0);
+        let s = s.trim_end_matches('0').trim_end_matches('.');
+        f.write_str(match s {
+            "-0" | "" => "0",
+            s => s,
+        })
     }
 }
 
@@ -327,10 +362,15 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                     num(*width)
                 );
                 if let Some(dash) = dash {
-                    let pattern: Vec<String> = dash.pattern.iter().map(|&x| num(x)).collect();
-                    let _ = write!(out, " stroke-dasharray=\"{}\"", pattern.join(" "));
-                    if num(dash.offset) != "0" {
-                        let _ = write!(out, " stroke-dashoffset=\"{}\"", num(dash.offset));
+                    out.push_str(" stroke-dasharray=\"");
+                    for (k, &x) in dash.pattern.iter().enumerate() {
+                        let gap = if k == 0 { "" } else { " " };
+                        let _ = write!(out, "{gap}{}", num(x));
+                    }
+                    out.push('"');
+                    let offset = num(dash.offset).to_string();
+                    if offset != "0" {
+                        let _ = write!(out, " stroke-dashoffset=\"{offset}\"");
                     }
                 }
                 out.push_str("/>\n");
@@ -471,11 +511,63 @@ mod tests {
 
     #[test]
     fn numbers_are_short_and_never_negative_zero() {
+        let num = |v| num(v).to_string();
         assert_eq!(num(1.0), "1");
         assert_eq!(num(1.25), "1.25");
         assert_eq!(num(-0.0001), "0");
         assert_eq!(num(2.0004), "2");
         assert_eq!(num(1234.5678), "1234.568");
+        assert_eq!(num(-0.005), "-0.005");
+        assert_eq!(num(f64::NAN), "NaN");
+    }
+
+    /// `num` writes what `{:.3}`, its zeros trimmed, writes of any value: near a half of a
+    /// thousandth, where the product by 1000 rounds across it, and past `EXACT_BELOW`.
+    #[test]
+    fn a_number_is_written_as_formatting_to_three_places_writes_it() {
+        let formatted = |v: f64| {
+            let s = format!("{v:.3}");
+            let s = s.trim_end_matches('0').trim_end_matches('.');
+            match s {
+                "-0" | "" => "0".to_owned(),
+                s => s.to_owned(),
+            }
+        };
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut checked = 0;
+        for scale in [1e-3, 1.0, 1e3, 1e6, 1e9, 1e12, 1e15] {
+            for _ in 0..20_000 {
+                let thousandths = (next() % 2_000_000) as f64 - 1_000_000.0;
+                // A half of a thousandth, a little either side, or a thousandth at random.
+                let off = match next() % 3 {
+                    0 => 0.5,
+                    1 => 0.5 + ((next() % 2001) as f64 - 1000.0) * 1e-9,
+                    _ => (next() % 1000) as f64 / 1000.0,
+                };
+                let v = (thousandths + off) / 1000.0 * scale;
+                assert_eq!(num(v).to_string(), formatted(v), "{v:e}");
+                checked += 1;
+            }
+        }
+        // The floats either side of a half, to past `EXACT_BELOW`.
+        for shift in 40..56 {
+            for _ in 0..2_000 {
+                let n = (1u64 << shift) + next() % (1u64 << shift);
+                let half = (n as f64 + 0.5) / 1000.0;
+                for step in 0..16 {
+                    let v = f64::from_bits(half.to_bits() - 8 + step);
+                    assert_eq!(num(v).to_string(), formatted(v), "{v:e}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 652_000);
     }
 
     #[test]
