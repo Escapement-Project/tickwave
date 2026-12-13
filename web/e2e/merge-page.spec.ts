@@ -148,14 +148,18 @@ async function readingAt(page: Page, view: Locator, grip: Locator, t: number): P
   const [ta, tb] = await view.evaluate((v, xs) => xs.map((x) => (v as HTMLElement & { tickAt(x: number): number }).tickAt(x)), [xa, xb]);
   const reading = view.locator('[part="reading"]');
   // From off the row, so a pointer already where it is going moves; again where a frame drawn
-  // meanwhile hid the reading.
+  // meanwhile hid the reading, or where the page scrolled meanwhile and left the pointer on another
+  // row, as it does while it still brings the first recording's view into sight.
+  let text = "";
   await expect(async () => {
     const g = (await grip.boundingBox())!;
     await page.mouse.move(xa, g.y - g.height);
     await page.mouse.move(xa + ((t + 0.5 - ta) * (xb - xa)) / (tb - ta), g.y + g.height / 2);
     await expect(reading).toBeVisible({ timeout: 1000 });
+    text = await reading.innerText();
+    expect((await grip.boundingBox())!.y, "the row moved under the pointer").toBe(g.y);
   }).toPass();
-  return (await reading.innerText()).replace(/\u00a0/g, " ").replace(/, /g, "\n");
+  return text.replace(/\u00a0/g, " ").replace(/, /g, "\n");
 }
 
 // The energy fixture's DIO0 loses its edges from 10.0 to 10.5 ms. The analyser's copy of it, made
