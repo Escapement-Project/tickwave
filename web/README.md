@@ -402,6 +402,37 @@ width. Past that it's cut with an ellipsis, and left off where fewer than six ch
 show. A name of six characters or fewer, which no cut can shorten, squeezes to 45 % of its width
 before it's left off.
 
+A scale's labels never carry a digit finer than its channel's resolution: one code step of an `int`
+channel, or the step of a derived channel of two `int` channels (FORMAT.md, "Derived channels").
+At the channel's whole range they sit at its two ends, its least and greatest values rounded out
+to steps no finer than that, so a channel that holds 100 mV all through at a 1 mV step reads
+100 mV to 101 mV. Zoomed or fitted, they sit at round values inside the range, on a step no finer
+than the channel's: two, one where only one such value falls inside, and none where none does. A
+float channel has no step, and its labels follow its range alone.
+
+Where the recording's sidecar overlays channels (ANNOTATIONS.md, "Overlays"), the view draws each
+overlay in one row, at the place of the earliest of its channels the view shows, and
+`<tickwave-inset>` draws the same rows. `channels` chooses among them as among any channels: one
+it leaves out leaves the row, and an overlay with one channel left draws it in a row of its own.
+No attribute declares an overlay. The sidecar does, so a recording downloaded with its sidecar
+bundled shows the same rows wherever it's opened. The names column gives the row's label, or its
+channels' names joined by " / ", then a key of each trace's line and name, its swatch at least one
+whole period of the trace's dash. The traces draw in the overlay's order, each over the ones
+before it. A trace takes the page's `--series-<name>` where the sidecar names its series, else the
+sidecar's `traces[].colour`, else one by its place in the list: the first the colour its channel
+would draw in a row of its own, and the rest `--ink-2`. Its dash is the sidecar's, else solid in
+the first place and `--dash-overlay-2` to `--dash-overlay-4` in the second to fourth (Styling,
+below). Traces on one scale share one set of labels. On scales of their own, each trace's labels
+give its range's two ends, stacked beside its swatch, and the names column keeps room for the
+widest. The row is never shorter than its names column needs.
+
+Over an overlaid row, the label reads every trace, each on a line of its own after its key, and
+marks the point read on each in ink. Its scale takes the gestures above: traces on one scale move
+as one, and scales of their own move together, each trace by the same share of its own range. A
+double click or Enter fits each trace, Home shows each one's whole range, and with `values="fit"`
+each trace follows its own values. A range or a height the reader sets stays when the page shows
+another set of the overlay's channels.
+
 A mouse over a row reads it at the pointer. An analog channel gives the value of the sample there
 in a label, or the smallest and largest value where one pixel covers several samples. The point
 read is marked on the trace in ink, with a dot on the sample or a bar over the range. On a digital
@@ -964,7 +995,8 @@ and fall back to system colours on a page without them:
 | `--hair`, `--rule` | dividers; control outlines |
 | `--wash` | what the pointer is on |
 | `--attention-ink` | a notice of a problem |
-| `--series-<name>` | the traces, with `series="<name>"`. Where the page doesn't set it, the recording's stored colour |
+| `--series-<name>` | the traces, with `series="<name>"`, and an overlaid trace whose sidecar names series `<name>`. Where the page doesn't set it, the recording's stored colour; an overlaid trace takes the sidecar's `traces[].colour`, else one by its place (above) |
+| `--dash-overlay-2`, `--dash-overlay-3`, `--dash-overlay-4` | the dash of an overlaid row's second, third and fourth trace where its sidecar gives none: dash and gap lengths in pixels at a 2 px line, scaled with the line's width. Where the page doesn't set them, `6 2 6 6`, `6 2 2 2 2 2` and `2 2 2 2 2 6` |
 | `--tickwave-role-<name>` | the lines paint role `<name>` draws, over the colour its declaration gives (ANNOTATIONS.md, "Roles") |
 | `--tickwave-role-<name>-weight` | CSS pixels the role's lines add to the line weight, from 0 to 4, with or without `px` |
 | `--tickwave-role-<name>-dash` | the role's dash and gap lengths, in line widths, as its declaration gives them: numbers apart by spaces or commas, in pairs, together at least 1. `none` draws a dashed role solid |

@@ -201,7 +201,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Viewer",
     markdown: readFileSync(join(site, "docs/viewer.md"), "utf8"),
-    description: "Opening and sharing a recording, moving and zooming, reading its channels, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.",
+    description: "Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.",
     source: "site/docs/viewer.md",
   },
   {

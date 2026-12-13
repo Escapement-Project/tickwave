@@ -419,6 +419,24 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await page.waitForTimeout(400);
   await still(page, page.locator("#view"), f("analog"), 0, true);
 
+  // The synthetic rails and load, which their sidecar overlays: the rails in one row on one scale,
+  // the load's current and power in another, each on its own, and the pointer on the rails reading
+  // each of their traces at 17.5 ms, while the load is on.
+  for (const n of ["overlaid.tickwave", "overlaid.annotations.toml"]) writeFileSync(join(scratch, n), readFileSync(join(web, "fixtures", n)));
+  view = await openPage(page, "src=scratch/overlaid.tickwave&annotations=scratch/overlaid.annotations.toml");
+  await settled(view);
+  const heights = await view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => h.getAttribute("aria-label")));
+  if (heights.join() !== "Height of Rails,Height of I / P,Height of EN") fail(`the overlaid fixture's rows are ${JSON.stringify(heights)}`);
+  const scales = (await view.locator(".scale").evaluateAll((ss) => ss.map((s) => s.getAttribute("aria-label") ?? ""))).map((s) => s.replace(/ /g, " ").replace(/\. Up and down.*$/, ""));
+  if (scales.join("|") !== "Scale of Rails, 1 V to 6 V|Scale of I / P, I 0 mA to 150 mA, P 0 mW to 400 mW") fail(`the overlaid rows' scales say ${JSON.stringify(scales)}`);
+  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await unfocus(page);
+  await hintGone(page);
+  await pointAt(await xOf(view, 17_500), await rowY(view, 0));
+  const traces = (await reading(view).locator(":scope > div").allInnerTexts()).map((l) => l.trim().split(/\s/)[0]);
+  if (traces.join() !== "V5,V3,V1") fail(`the rails' row reads ${JSON.stringify(traces)}, not V5, V3 and V1 a line each`);
+  await still(page, page.locator("#view"), f("overlaid"), 0, true);
+
   // A span dragged along the time axis, and the readout under the view.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave");
   await setWindow(view, 377_100_000, 377_140_000);

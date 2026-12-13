@@ -238,11 +238,45 @@ the capture only, and Fit shows the whole capture with the values still fitted.
 
 A scale zooms in no further than four steps of the instrument's resolution.
 
+Its marks never carry a digit the channel doesn't. At the channel's whole range, they sit at its
+two ends: its least and greatest values, rounded out to a step no finer than one code step. So a
+channel that holds 100 mV all through, at a 1 mV step, reads 100 mV to 101 mV. Zoomed in or fitted,
+the marks sit at round values inside the range, on a step no finer than a code step either. Where
+only one such value falls inside the range, the scale marks it once, and where none does, it has no
+marks.
+
 The view waits for every analog channel's overall range before it draws, so the scales, and the
 channel names beside them, are in place from the first frame. A recording gives the range with the
 first data the view loads. But in a merge preview at the fastest recording's rate, a channel whose
 ticks don't fall on whole ticks of that rate has no range at first. Its row shows the channel's
 name alone until the view has shown all of the channel, and then its scale.
+
+## Channels in one row
+
+A recording's sidecar can draw several analog channels in one row, as a scope overlays its traces
+([Overlays](../../ANNOTATIONS.md#overlays) in the sidecar's doc). Here three supply rails share a
+row and one scale, and a load's current and power share another, each on a scale of its own:
+
+![overlaid.tickwave on the Open page with its sidecar: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, and each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a row of its own; and the pointer on the rails while the load is on, the label reading V5, V3 and V1, each on a line of its own after its key](img/viewer/overlaid-day.webp)
+
+- **The key.** The names column gives the row's name, then its key: a short stretch of each
+  trace's line, and its channel's name. The first trace draws solid in the trace's colour, and each
+  one after it in the second ink, dashed in a pattern of its place in the list, unless the sidecar
+  or the page gives it a colour or a dash of its own. A trace draws over the ones before it.
+- **The scale.** Traces on one scale share one set of marks. Traces on scales of their own each
+  mark the two ends of their range, stacked in the names column beside the trace's line.
+- **Reading it.** Point at the row and the label reads every trace there, each on a line of its own
+  after its key, and marks the point read on each trace.
+- **Moving the values.** A scale the traces share zooms and moves as one channel's does. Scales of
+  their own move together: one gesture moves each trace by the same share of its own range. A double
+  click fits each trace to the values in view, and Home shows each one's whole range. On a page
+  that keeps its values fitted, each trace fits its own.
+- **Which channels.** The row stands where the first of its channels the view shows would stand. A
+  channel the view doesn't show is left out of it, and an overlay with one channel left draws it in
+  a row of its own. The row keeps its height and its range when the page shows another set of its
+  channels, and it's never shorter than its names column needs.
+
+The readout under the view gives each channel of the row as its own, as it does any channel.
 
 ## Cursors and spans
 
@@ -589,7 +623,8 @@ then its ⋯.
 - **A time** is never finer than the recording's tick, the time its source resolved, and a readout
   shows no more digits than the tick carries.
 - **An analog value** stored as the instrument's integer codes reads to the digit one code step
-  carries. One stored as a 32-bit float has no step, and reads to four significant figures
+  carries, and so do a scale's marks ([How the scale starts](#how-the-scale-starts)). One stored as
+  a 32-bit float has no step, and reads to four significant figures
   ([Analog channels](converter.html#analog-channels)).
 - **Several edges in one pixel, zoomed far out,** read from the recording's overview, which keeps
   each stretch's edge count to within about 19 %, and its time high to the nearest fourteenth.
@@ -663,5 +698,7 @@ Each case gives what you see, why it happens, and what to do.
 - [A worked example](worked-example.md): a long capture's citations, checked from the command
   line and in the viewer.
 - [The converter](converter.html): converting captures, and every command of `tickwave`.
+- [Rendering a figure](render.md): a window of a recording drawn as an SVG or a PNG, as the viewer
+  draws it.
 - [Elements](elements.html): putting a view, an inset or a reference in your own page.
 - [Sidecar](annotations.html): annotations, roles and decoders beside a recording.
