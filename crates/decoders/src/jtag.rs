@@ -301,11 +301,13 @@ pub fn definition() -> Arc<Definition> {
             .with_inputs([
                 InputDecl::Wire,
                 // The Standard Protocol's TMS bits, an escape's among them, and the Scan Packets,
-                // as pieces: a packet's TMS or nTDI element says where its clock was sampled.
+                // as pieces: a packet's TMS or nTDI element says where its clock was sampled, and
+                // its TMS, TDI, TDO and advance fields what it clocks.
                 UpstreamDecl::new("clocks", Mode::Pieces)
                     .from(["cjtag"])
                     .with_kinds(["jscan", "escape", "packet"])
                     .with_sequences(["tms", "ntdi"])
+                    .with_fields("packet", ["tms", "tdi", "tdo", "advance"])
                     .about("cJTAG's TMS bits and Scan Packets, a JTAG clock each.")
                     .into(),
             ])

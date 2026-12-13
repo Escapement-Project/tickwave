@@ -589,27 +589,36 @@ pub fn definition() -> Arc<Definition> {
                     .shared(),
             ])
             .with_settings(vec![
-                SettingDecl::flag("assume_qualified", false).label("TDO driven while unknown").about(
-                    "Whether the target is taken to drive TDO where the controller's counts are \
-                     not known, until a reset makes them known.",
-                ),
+                SettingDecl::flag("assume_qualified", false)
+                    .label("TDO driven while unknown")
+                    .about(
+                        "Whether the target is taken to drive TDO where the controller's counts \
+                         are not known, until a reset makes them known.",
+                    )
+                    .output_only(["driver"]),
                 SettingDecl::choice("start_up", START_UPS, 0)
                     .label("After a reset")
                     .about("Whether a reset leaves the controller online or offline."),
-                SettingDecl::time("tdo_at_least", Time::ZERO).label("Least TDO element").about(
-                    "The least time a TDO element runs from fall to fall for the target to have \
-                     driven it: a Scan Packet whose TDO element runs shorter names no driver. 0 \
-                     takes every one.",
-                ),
+                SettingDecl::time("tdo_at_least", Time::ZERO)
+                    .label("Least TDO element")
+                    .about(
+                        "The least time a TDO element runs from fall to fall for the target to \
+                         have driven it: a Scan Packet whose TDO element runs shorter names no \
+                         driver. 0 takes every one.",
+                    )
+                    .output_only(["driver"]),
                 SettingDecl::time("burst_gap", Time::ZERO).label("Gap inside a burst").about(
                     "The longest low phase of TCKC inside a burst: who drives TMSC through a Scan \
                      Packet element runs from the fall before its rise across a shorter one. 0 \
                      takes one no longer than four times the period before it.",
                 ),
-                SettingDecl::choice("pad", PAD_DRIVERS, 0).label("PAD driver").about(
-                    "Who drives TMSC through OScan6's PAD element: the probe, as reference \
-                     probes do, or nobody. The standard allows either.",
-                ),
+                SettingDecl::choice("pad", PAD_DRIVERS, 0)
+                    .label("PAD driver")
+                    .about(
+                        "Who drives TMSC through OScan6's PAD element: the probe, as reference \
+                         probes do, or nobody. The standard allows either.",
+                    )
+                    .output_only::<&str>([]),
             ]),
     )
 }
