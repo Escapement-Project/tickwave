@@ -25,12 +25,15 @@ pub(crate) enum Face {
 
 impl Face {
     pub(crate) fn bytes(self) -> &'static [u8] {
+        // Statics, each one copy: a constant's bytes go wherever this is inlined.
+        static TEXT_400: &[u8] = include_bytes!("../../desktop/fonts/HankenGrotesk-Regular.ttf");
+        static TEXT_500: &[u8] = include_bytes!("../../desktop/fonts/HankenGrotesk-Medium.ttf");
+        static FIGURES: &[u8] =
+            include_bytes!("../../desktop/fonts/MartianMono-SemiExpanded-Medium.ttf");
         match self {
-            Face::Text400 => include_bytes!("../../desktop/fonts/HankenGrotesk-Regular.ttf"),
-            Face::Text500 => include_bytes!("../../desktop/fonts/HankenGrotesk-Medium.ttf"),
-            Face::Figures => {
-                include_bytes!("../../desktop/fonts/MartianMono-SemiExpanded-Medium.ttf")
-            }
+            Face::Text400 => TEXT_400,
+            Face::Text500 => TEXT_500,
+            Face::Figures => FIGURES,
         }
     }
 
