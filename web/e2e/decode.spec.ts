@@ -129,6 +129,25 @@ test("a recording with a decode record binds from its tail and the record's head
   expect(fetched.ahead.bytes).toBeLessThan(381_708 / 2 + 32_768);
 });
 
+test("a window over the wire block budget fetches no blocks, then zooming in fetches its items", async ({ page }) => {
+  await open(page);
+  await bind(page, "a", LONG, WIRE);
+  // A width either side fits near the start. In the middle the same span needs 128 ranges.
+  const wide = { start: 14_015_714, end: 26_026_120, width: 1000 };
+  const counts = await ask<LaneAnswer[]>(page, "a", "window", wide);
+  expect(counts[0].skipped).toBe(true);
+  expect(counts[0].density).toBeDefined();
+  const fetched = await ask<Fetched>(page, "a", "fetched");
+  expect(fetched.lastWindow?.ahead).toEqual({ requests: 0, bytes: 0 });
+  expect(fetched.sync.requests).toBe(0);
+  const narrow = await ask<LaneAnswer[]>(page, "a", "window", MIDDLE);
+  expect(narrow[0].items!.length).toBeGreaterThan(0);
+  const first = await ask<LaneAnswer[]>(page, "a", "window", { ...wide, start: 0, end: wide.end - wide.start });
+  expect(first[0].skipped).toBe(false);
+  const again = await ask<LaneAnswer[]>(page, "a", "window", wide);
+  expect(again[0].skipped).toBe(true);
+});
+
 test("a crowded window answers how many of each row's items start in each column, a narrow one its items with their labels, parts and paint", async ({ page }) => {
   await open(page);
   await bind(page, "a", SWD, WIRE);
@@ -457,6 +476,12 @@ test("a local file is read synchronously where nothing was fetched ahead: its pa
 });
 
 test("a window asked ahead of the pass is pushed a lane at a time: SWD's once its own run is ready, while MEM-AP stacked on it still derives, each lane once, then answered whole", async ({ page }) => {
+  // End each worker slice after one host turn. Otherwise all three lanes can finish in 8 ms.
+  await page.route("**/tickwave-decode-worker.js", async (route) => {
+    const response = await route.fetch();
+    const clock = "let elapsed = 0; performance.now = () => (elapsed += 10);";
+    await route.fulfill({ response, body: clock + "\n" + (await response.text()) });
+  });
   await open(page);
   const stack: Analysis[] = [
     ...WIRE,

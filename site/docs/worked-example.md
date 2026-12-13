@@ -265,23 +265,19 @@ the TDO packet.
 2. Set Least TDO element to `100 ns`, and press Save. That setting is the least time a TDO element
    runs, from fall to fall, for the target to have driven it, and the sidecar's table gives 50 ns.
 
-The line over the plot then reads "cJTAG: decoding from the start, 0 %, as the decode record was
-made for other settings". The record holds cJTAG's chain with other settings, so the view decodes
-that chain again, from the recording's start, in the browser. The alias is pending until that pass
-reaches it, so its label goes pale and dashed. The window on screen decodes at once, ahead of the
-pass, from its own start. It has none of what came before it, and cJTAG frames nothing there, so
-its tracks draw empty and dashed. With no frame there, the selection goes, and the panel says "The
-decoders' change leaves no such item here.":
+The line over the plot says cJTAG is decoding from the start. The record holds the chain with
+other settings. The browser decodes the window on screen at once, ahead of the pass. It starts
+without the earlier packets, so the frame row is empty. The alias goes pale and dashed until
+the pass reaches it. The panel keeps the selected frame and its last reading in the meantime.
 
-![The same 192 ns after the change: the line saying cJTAG is decoding from the start, as the decode record was made for other settings, over the plot; the alias's label pale and dashed; the tracks of cJTAG and the analyses on it empty and dashed, and TCKC clock's from the record; and the panel saying "The decoders' change leaves no such item here."](img/worked-example/pending-day.webp)
+![The provisional tracks after Save, with the alias pale and dashed and the panel still showing the selected frame.](img/worked-example/pending-day.webp)
 
 3. Press ⋯ beside Panel and choose Use the recording's settings.
 
-The line goes, and the tracks and the alias draw from the record again at once, with no pass. The
-selection doesn't come back, so click the frame to select it again. The menu's entry then reads Use
-my settings, which puts your 100 ns back:
+The line goes away. The tracks and the alias draw from the record again at once. The frame stays
+selected. Choose Use my settings to put your 100 ns back.
 
-![The ⋯ menu beside Panel after Use the recording's settings, its entry reading Use my settings, over the tracks drawn from the record again, the alias's label solid, and the panel still saying "The decoders' change leaves no such item here."](img/worked-example/restored-day.webp)
+![The restored tracks with the frame selected and Use my settings in the menu beside Panel.](img/worked-example/restored-day.webp)
 
 ## Where next
 

@@ -564,6 +564,10 @@ const SWD_PERIOD: i64 = 250;
 
 /// SWCLK and SWDIO carrying `bits` as `swd_long` carries its own. Its length.
 fn swd_long_of(bits: &[bool]) -> (Vec<u8>, i64) {
+    swd_blocks(bits, usize::MAX)
+}
+
+fn swd_blocks(bits: &[bool], every: usize) -> (Vec<u8>, i64) {
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
@@ -584,7 +588,10 @@ fn swd_long_of(bits: &[bool]) -> (Vec<u8>, i64) {
     let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
     let mut file = w.take_output();
     let (mut level, mut at) = (false, 10);
-    for &b in bits {
+    for (i, &b) in bits.iter().enumerate() {
+        if i > 0 && i % every == 0 {
+            w.flush(at).unwrap();
+        }
         if b != level {
             w.edge(1, at).unwrap();
             level = b;
@@ -597,6 +604,21 @@ fn swd_long_of(bits: &[bool]) -> (Vec<u8>, i64) {
     file.extend(w.take_output());
     file.extend(&w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
     (file, end)
+}
+
+#[test]
+fn a_sparse_window_draws_counts_then_items_on_zoom() {
+    let mut bits = super::decode::swd_bits(2);
+    bits.resize(8192, false);
+    let (file, length) = swd_blocks(&bits, 32);
+    let mut r = bound(&decoded(&file, SWD, SPACING), SWD);
+    asked(&mut r, 0..length, 0);
+    assert!(r.chains[0].to_counts);
+    assert!(r.chains[0].pending.is_none());
+    let near = 0..32 * SWD_PERIOD;
+    asked(&mut r, near.clone(), 1000);
+    assert!(!r.chains[0].to_counts);
+    assert!(!r.source(0, &near).items.is_empty());
 }
 
 /// Zoomed far in by Ctrl and the wheel near the start of a capture whose reads run its whole

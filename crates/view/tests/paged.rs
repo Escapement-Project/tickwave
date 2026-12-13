@@ -151,6 +151,26 @@ fn open_reads_the_trailer_and_the_footer_and_no_page() {
     assert_eq!(bytes.take(), []);
 }
 
+#[test]
+fn ending_a_frame_visit_early_leaves_later_index_pages_unread() {
+    let file = recording();
+    let bytes = Counted::new(file);
+    let rec = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
+    bytes.take();
+    let mut frames = 0;
+    rec.visit_frames(D, 0..LENGTH, |_| {
+        frames += 1;
+        if frames == 97 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .unwrap();
+    assert_eq!(frames, 97);
+    assert_eq!(bytes.take().len(), 2, "only the directory and first leaf");
+}
+
 fn query(window: Range<i64>, columns: u32) -> Query {
     let mut query = Query::new(window.clone(), columns);
     query.statistics = vec![window.clone()];
