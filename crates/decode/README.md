@@ -121,7 +121,11 @@ that targets `M.m` for any `m` up to `h`, since a minor version only adds. A hos
 that targets any other when the decoder is added, never mid-run. Version 1.1 adds measures on kinds,
 a stacked kind's measure on its chain's wire port, time and decimal settings, counts with their
 thousands marked (`Notation::Grouped`), labels that name a linked item's field, and what a decode
-record needs (below). A decoder that declares any of them targets 1.1. A decoder's own major version
+record needs (below). A decoder that declares any of them targets 1.1. Version 1.2 adds the fields a
+stacked input reads of a kind (`UpstreamDecl::with_fields`), which are all the host delivers of it,
+and settings that change only what a decoder emits (`SettingDecl::output_only`). A decoder that
+declares either targets 1.2. A decoder that targets 1.2 receives its upstream's items without who
+drives each field; one that targets an earlier version receives them. A decoder's own major version
 is its output schema's: its kinds and fields keep their meaning within it. A recipe names the major
 version it binds.
 

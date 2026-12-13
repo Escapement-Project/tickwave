@@ -1104,9 +1104,14 @@ summaries and density overview where the record holds that analysis, and each an
 near or far, as the reader runs them: with the same id, decoder, major version, inputs and settings
 once bound, and with its own decoder's output version. It uses a chain's checkpoints where the
 record holds the chain's analyses, no more and no fewer, each as it runs them, with its own
-decoders' state versions as well, and where the head's host version is its own. It decodes a chain
-whose checkpoints it doesn't use as it would without a record: a window at once, provisional, with
-the forward pass behind it (DECODING.md, "Checkpoints and windows"). It says which, and why.
+decoders' state versions as well, and where the head's host version is its own. An analysis's
+settings may differ from the record's in those its decoder declares output-only (DECODING.md,
+"Settings"), where every analysis that reads it, near or far, targets version 1.2 of the decoder
+contract or later, and none that reads it directly reads a field those settings name. The reader
+then uses the chain's checkpoints, though not that analysis's summaries or density overview, nor
+those of any analysis that reads it. It decodes a chain whose checkpoints it doesn't use as it would
+without a record: a window at once, provisional, with the forward pass behind it (DECODING.md,
+"Checkpoints and windows"). It says which, and why.
 
 A view draws each row of an analysis's track zoomed out from that row's density overview, and
 derives a window of a chain from the latest of its checkpoints whose `consumed` is at or before the
