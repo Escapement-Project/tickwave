@@ -670,7 +670,8 @@ a menu or a dropdown in the panel.
 
 `Decode::selected` returns a `SelectedItem` with the item's citation, kind, start and end in
 axis ticks. Its `end` is `None` while the item is open. Once the decode finds the end, the
-next call gives `Some(tick)`. With no item selected or held, the call itself returns `None`.
+next call gives `Some(tick)`. If a gap or the recording's end cuts the item short, its
+end stays `None`. With no item selected or held, the call itself returns `None`.
 
 `Decode::step` steps from the selected item as Selected's previous and next do.
 For a stepper of your own, `Decode::can_step` tells you whether a step is available.

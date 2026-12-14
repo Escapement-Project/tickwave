@@ -954,9 +954,17 @@ An item, as an analysis's store holds it (DECODING.md, "Items"):
 | anchor | u64, its distance after the start |
 | discriminator | u32 |
 | parent | option of an id |
-| state | choice: 0, open, then u64, how far after its start the latest of its spans, elements and closed children ends, and a list of u32, one for each sequence its kind declares, in order, the elements it has had; or 1, closed, then u64, the end's distance after the start, and an option of u16, the cause where it closed incomplete |
+| state | choice: 0, open, then u64, how far after its start the latest of its spans, elements and closed children ends, and a list of u32, one for each sequence its kind declares, in order, the elements it has had; or 1, closed, then u64, the extent after the start, and an option of u16, the close code below |
 | fields | list, each: u16, the field; its value; an option of its span, as u64, its start after the item's start, and u64, its length; an option of u16, the role that drives it |
 | links | list, each: u16, the link; bool, false for an item of its own analysis and true for one of the analysis it reads; that item's id |
+
+For an observed end, the close code is absent for a complete item or the schema's
+cause index (0 to 255) for an incomplete one. A decoder targeting contract 1.2 or
+later may report a cut. Its extent then says how far to draw the item. The code
+is 0x1000 for a gap or 0x2000 for the end of the recording, plus zero for a
+complete item or one plus the cause index for an incomplete one. A reader rejects
+any other code, a cause the schema doesn't declare or a cut from an earlier target.
+It checks the decoder's output version before interpreting these codes.
 
 Fields go in the order the decoder set them, and links in the order it made them. An item holds no
 elements: the pass that writes the record keeps none (see Writing the record).
