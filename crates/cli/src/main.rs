@@ -1867,13 +1867,17 @@ fn there_already(path: &Path) -> anyhow::Error {
     )
 }
 
-/// Writes each of `files` beside `output`, each a new file, and gives their paths; or, where one
-/// can't be written, removes those it wrote and fails, naming that one.
-fn write_beside(output: &Path, files: &[(String, String)]) -> Result<Vec<PathBuf>> {
-    let mut written = Vec::new();
+/// Writes each of `files` beside `output`, each a new file, or fails naming the one it can't
+/// write. Each file it creates goes in `written`, the one it failed to fill too, for the caller to
+/// remove where the merge fails.
+fn write_beside(
+    output: &Path,
+    files: &[(String, String)],
+    written: &mut Vec<PathBuf>,
+) -> Result<()> {
     for (name, text) in files {
         let path = output.with_file_name(name);
-        let wrote = fs::OpenOptions::new()
+        fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
@@ -1881,18 +1885,13 @@ fn write_beside(output: &Path, files: &[(String, String)]) -> Result<Vec<PathBuf
                 written.push(path.clone());
                 f.write_all(text.as_bytes())?;
                 f.sync_all()
-            });
-        if let Err(e) = wrote {
-            for p in &written {
-                let _ = fs::remove_file(p);
-            }
-            return Err(match e.kind() {
+            })
+            .map_err(|e| match e.kind() {
                 std::io::ErrorKind::AlreadyExists => there_already(&path),
                 _ => anyhow::Error::new(e).context(format!("writing {}", path.display())),
-            });
-        }
+            })?;
     }
-    Ok(written)
+    Ok(())
 }
 
 fn merge_files(
@@ -1920,7 +1919,7 @@ fn merge_files(
     let merged = write_atomically(output, |file| {
         let merged = merge::merge(&open, settings, &Bars::default(), file)?;
         if let Some(files) = &merged.sidecar {
-            beside = write_beside(output, files)?;
+            write_beside(output, files, &mut beside)?;
         }
         Ok(merged)
     });
