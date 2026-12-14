@@ -1,5 +1,5 @@
 #!/bin/sh
-# Writes the zip fixtures from the committed recordings and test capture, each zip as a tool
+# Writes the zip fixtures from the committed recordings and test captures, each zip as a tool
 # people use writes it. Needs Info-ZIP's zip, 7z and uv. Run from anywhere:
 #
 #   sh web/fixtures/zip/make.sh
@@ -14,7 +14,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 export TZ=UTC
 
-mkdir -p "$work/identify-swd" "$work/set" "$work/capture" "$work/a" "$work/b"
+mkdir -p "$work/identify-swd" "$work/set" "$work/capture" "$work/a" "$work/b" "$work/export/identify-swd" "$work/session"
 cp "$repo/web/fixtures/identify-swd.tickwave" "$work/identify-swd/"
 cat > "$work/identify-swd/identify-swd.annotations.toml" <<'EOF'
 format = "tickwave-annotations/1"
@@ -30,6 +30,8 @@ EOF
 cp "$work/identify-swd/"* "$work/set/"
 cp "$repo/web/fixtures/identify-jtag.tickwave" "$work/set/"
 cp "$repo/testdata/import/demo-logic.vcd" "$work/capture/"
+cp "$repo/testdata/saleae/identify-swd/"*.bin "$work/export/identify-swd/"
+cp "$repo/testdata/import/demo-mixed.sr" "$work/session/"
 cp "$repo/web/fixtures/identify-swd.tickwave" "$work/a/"
 cp "$repo/web/fixtures/identify-swd.tickwave" "$work/b/"
 printf "A capture and its notes.\n" > "$work/README.txt"
@@ -48,6 +50,8 @@ zip -q -r "$here/set.zip" set
 zip -q -r "$here/capture.zip" capture
 zip -q -r "$here/duplicate.zip" a b
 zip -q -X "$here/nothing.zip" README.txt
+(cd "$work/export" && zip -q "$here/saleae.zip" identify-swd/ identify-swd/*.bin)
+(cd "$work/session" && zip -q "$here/sigrok.zip" demo-mixed.sr)
 
 # A streaming writer: every file with a data descriptor (flag bit 3), its sizes after its data
 # and in the central directory only. macos.zip adds what macOS's Compress adds: the files in

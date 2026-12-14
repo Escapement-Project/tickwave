@@ -114,6 +114,27 @@ fn folders_flatten_and_macos_resource_forks_are_passed_over() {
 }
 
 #[test]
+fn a_saleae_export_and_a_sigrok_session_come_out_as_they_went_in() {
+    let export = fixtures().join("../../testdata/saleae/identify-swd");
+    let files = unzipped(zip("saleae.zip"));
+    let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        ["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"]
+    );
+    for (name, bytes) in &files {
+        assert!(
+            *bytes == fs::read(export.join(name)).unwrap(),
+            "saleae.zip: {name}'s bytes"
+        );
+    }
+    let session = unzipped(zip("sigrok.zip"));
+    assert_eq!(session[0].0, "demo-mixed.sr");
+    let sr = fs::read(fixtures().join("../../testdata/import/demo-mixed.sr")).unwrap();
+    assert!(session[0].1 == sr, "sigrok.zip: demo-mixed.sr's bytes");
+}
+
+#[test]
 fn a_file_tickwave_cannot_unzip_refuses_the_zip_only_when_it_is_wanted() {
     let err = open(zip("encrypted.zip")).err().unwrap();
     assert_eq!(err.to_string(), "identify-swd.tickwave is encrypted");
