@@ -136,7 +136,7 @@ enum Command {
         /// goes by the input's own name for it. Input 1 takes an anchor where any input does, and
         /// an input takes an anchor or --align, not both.
         #[arg(long = "anchor", value_name = "[N=]ANCHOR", value_parser = anchor)]
-        anchors: Vec<(Option<usize>, String)>,
+        anchors: Vec<(Option<usize>, String, Given)>,
         /// Move an output channel, as `<name>=<time>`, in its source's own ticks: a whole number
         /// of them, or a decimal with a unit, within 0.01 of one. Positive is later.
         #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
@@ -601,9 +601,16 @@ fn stretch(s: &str) -> Result<(usize, String), String> {
     Ok((input, ratio.to_owned()))
 }
 
-/// `<anchor>` or `<input>=<anchor>`, the input counted from 1: `@<id>`, or an edge as
-/// `merge::Anchor::edge` reads one.
-fn anchor(s: &str) -> Result<(Option<usize>, String), String> {
+/// What an `--anchor` gives: an annotation's id, or an edge.
+#[derive(Clone)]
+enum Given {
+    Annotation(String),
+    Edge(merge::Anchor),
+}
+
+/// `<anchor>` or `<input>=<anchor>`, the input counted from 1, with the anchor's text: `@<id>`, or
+/// an edge as `merge::Anchor::edge` reads one.
+fn anchor(s: &str) -> Result<(Option<usize>, String, Given), String> {
     let numbered = s
         .split_once('=')
         .and_then(|(n, rest)| Some((n.parse::<usize>().ok()?, rest)));
@@ -612,14 +619,12 @@ fn anchor(s: &str) -> Result<(Option<usize>, String), String> {
         Some((n, rest)) => (Some(n), rest),
         None => (None, s),
     };
-    match text.strip_prefix('@') {
+    let given = match text.strip_prefix('@') {
         Some("") => return Err(format!("{s:?}: an annotation's anchor is @<id>")),
-        Some(_) => {}
-        None => {
-            merge::Anchor::edge(text)?;
-        }
-    }
-    Ok((input, text.to_owned()))
+        Some(id) => Given::Annotation(id.to_owned()),
+        None => Given::Edge(merge::Anchor::edge(text)?),
+    };
+    Ok((input, text.to_owned(), given))
 }
 
 fn offset(s: &str) -> Result<(String, String), String> {
@@ -1774,36 +1779,36 @@ fn sidecar_beside(path: &Path) -> PathBuf {
 /// input: an edge as given, an annotation's start found in the input's sidecar.
 fn anchor_inputs(
     inputs: &[PathBuf],
-    given: Vec<(Option<usize>, String)>,
+    given: Vec<(Option<usize>, String, Given)>,
     settings: &mut merge::Settings,
 ) -> Result<()> {
-    if given.is_empty() {
-        return Ok(());
-    }
     let mut every = None;
     let mut own = vec![None; inputs.len()];
-    for (n, text) in given {
+    for (n, text, anchor) in given {
         let slot = match n {
             None => &mut every,
             Some(n) => own.get_mut(n - 1).with_context(|| {
                 format!("--anchor {n}={text}: there are {} inputs", inputs.len())
             })?,
         };
-        if slot.replace(text).is_some() {
+        if slot.replace((text, anchor)).is_some() {
             match n {
                 Some(n) => bail!("input {n} is given an anchor twice"),
                 None => bail!("every input is given an anchor twice"),
             }
         }
     }
-    let registry = escapement_tickwave_decoders::recipe::registry();
-    for (j, (path, text)) in inputs.iter().zip(own).enumerate() {
-        let Some(text) = text.or_else(|| every.clone()) else {
+    let mut registry = None;
+    for (j, (path, mine)) in inputs.iter().zip(own).enumerate() {
+        let Some((text, given)) = mine.or_else(|| every.clone()) else {
             continue;
         };
-        let anchor = match text.strip_prefix('@') {
-            Some(id) => {
-                merge::Anchor::Tick(annotation_start(&registry, path, id).map_err(|e| {
+        let anchor = match given {
+            Given::Edge(anchor) => anchor,
+            Given::Annotation(id) => {
+                let registry =
+                    registry.get_or_insert_with(escapement_tickwave_decoders::recipe::registry);
+                merge::Anchor::Tick(annotation_start(registry, path, &id).map_err(|e| {
                     anyhow::anyhow!(
                         "input {} ({}): its anchor {text}: {e:#}",
                         j + 1,
@@ -1811,7 +1816,6 @@ fn anchor_inputs(
                     )
                 })?)
             }
-            None => merge::Anchor::edge(&text).map_err(anyhow::Error::msg)?,
         };
         settings.inputs[j].anchor = Some(anchor);
     }
