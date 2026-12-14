@@ -1,0 +1,4 @@
+{
+  "about": "tickwave-chart/1's series keys, in the order a chart file writes them. The web parser's SERIES_KEYS (web/src/chart/data.ts) and the CLI's (crates/cli/src/chart.rs), which a recipe's series pass through, are each held to this list.",
+  "series": ["id", "name", "short", "colour", "pattern", "marker", "capture", "hidden", "fails", "points"]
+}

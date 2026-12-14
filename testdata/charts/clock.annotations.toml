@@ -1,0 +1,45 @@
+format = "tickwave-annotations/1.1"
+recording = "clock.tickwave"
+recording_id = "blake3:5cd260e81a0d5517ffc0b5bfdcce9b324cf6a0693ca73dad24fccc8ce1707d86"
+
+# The clock's sessions, each 100 periods, 2 ms apart.
+[[decode]]
+id = "clocks"
+decoder = "clock"
+version = 1
+label = "Clock"
+inputs = { clock = "CLK" }
+settings = { pause = "1 ms" }
+
+# Each session's example by the clock asked for, which the wire doesn't hold: the recipe's points.
+[[annotation]]
+id = "asked-10"
+ref = "clocks/clock/1000"
+label = "10 MHz asked"
+values = { asked = "10 MHz" }
+
+[[annotation]]
+id = "asked-20"
+ref = "clocks/clock/2001000"
+label = "20 MHz asked"
+values = { asked = "20 MHz" }
+
+[[annotation]]
+id = "asked-50"
+ref = "clocks/clock/6001000"
+label = "50 MHz asked"
+values = { asked = "50 MHz" }
+
+# A session, not an example, so not a point.
+[[annotation]]
+id = "session-25"
+ref = "clocks/session/4001000"
+values = { asked = "25 MHz" }
+
+# Of the kind the recipe picks, but written by hand rather than an alias, so not a point.
+[[annotation]]
+id = "by-hand"
+start = "4.001 ms"
+end = "4.003561 ms"
+kind = "clock"
+measure = { channel = "CLK", what = "rate" }
