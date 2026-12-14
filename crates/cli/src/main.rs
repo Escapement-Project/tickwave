@@ -3138,6 +3138,58 @@ mod tests {
         );
     }
 
+    /// `--anchor`'s values read as testdata/view/persistence.json's `anchor` rows say. Its
+    /// `edge_anchor` rows hold format's split of a persistence anchor's edge to the same cases.
+    #[test]
+    fn each_anchor_reads_as_the_shared_table_says() {
+        use serde_json::{Value, json};
+        fn matches(expect: &Value, got: &Value) -> bool {
+            match (expect, got) {
+                (Value::Object(e), Value::Object(g)) => {
+                    (e.iter()).all(|(k, v)| g.get(k).is_some_and(|w| matches(v, w)))
+                }
+                _ => expect == got,
+            }
+        }
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/view/persistence.json");
+        let table: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let rows = (table["tests"].as_array().unwrap().iter())
+            .flat_map(|t| t["rows"].as_array().unwrap())
+            .filter(|row| row["fn"] == "anchor");
+        let (mut ran, mut wrong) = (0, Vec::new());
+        for row in rows {
+            let text = row["args"]["text"].as_str().unwrap();
+            let got = match anchor(text) {
+                Err(why) => json!({ "refused": why }),
+                Ok((input, text, Given::Annotation(id))) => {
+                    json!({ "input": input, "text": text, "annotation": id })
+                }
+                Ok((input, text, Given::Edge(edge))) => match edge {
+                    merge::Anchor::Edge {
+                        channel,
+                        rise,
+                        from,
+                    } => json!({
+                        "input": input, "text": text, "channel": channel, "rise": rise, "from": from
+                    }),
+                    other => json!({ "unread": other.to_string() }),
+                },
+            };
+            ran += 1;
+            if !matches(&row["expect"], &got) {
+                wrong.push(format!("{text:?}: {got}, not {}", row["expect"]));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} of {ran} rows:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+        assert!(ran >= 10, "{ran} rows");
+    }
+
     #[test]
     fn a_merge_takes_a_stretch_or_two_marks_for_an_input() {
         let dir = tempfile::tempdir().unwrap();
