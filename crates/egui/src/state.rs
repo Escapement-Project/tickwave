@@ -106,6 +106,76 @@ impl ViewState {
     }
 }
 
+/// The shape a host keeps for a `Graph` that shapes its rows (`Graph::shaping`), as it keeps a
+/// `ViewState`: each channel's move along the axis, in ticks, later where positive, and the span of
+/// its own data it keeps, in its own ticks before the move. The graph draws each row at its move
+/// and fades the parts outside its kept span; the host sets both, and so may the graph.
+///
+/// ```
+/// # use escapement_tickwave_egui::ShapeState;
+/// let mut shape = ShapeState::default();
+/// shape.set_offset(3, -1_500);
+/// shape.set_keep(3, Some(2_000..9_000));
+/// assert_eq!(shape.moves(), [(3, -1_500)]);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ShapeState {
+    offsets: BTreeMap<usize, i64>,
+    keeps: BTreeMap<usize, Range<i64>>,
+}
+
+impl ShapeState {
+    /// Channel `channel`'s move, in ticks; 0 where it has none.
+    pub fn offset(&self, channel: usize) -> i64 {
+        self.offsets.get(&channel).copied().unwrap_or(0)
+    }
+
+    /// Moves channel `channel` by `ticks` from where the recording has it, in place of the move
+    /// it had; 0 leaves it where the recording has it.
+    pub fn set_offset(&mut self, channel: usize, ticks: i64) {
+        match ticks {
+            0 => self.offsets.remove(&channel),
+            _ => self.offsets.insert(channel, ticks),
+        };
+    }
+
+    /// The span of channel `channel`'s own data it keeps, in its own ticks; None keeps all of it.
+    pub fn keep(&self, channel: usize) -> Option<Range<i64>> {
+        self.keeps.get(&channel).cloned()
+    }
+
+    /// Keeps `keep` of channel `channel`'s own data, in its own ticks, as given; None keeps all of
+    /// it.
+    pub fn set_keep(&mut self, channel: usize, keep: Option<Range<i64>>) {
+        match keep {
+            Some(k) => self.keeps.insert(channel, k),
+            None => self.keeps.remove(&channel),
+        };
+    }
+
+    /// Every channel moved, by index, with its move.
+    pub fn moves(&self) -> Vec<(usize, i64)> {
+        self.offsets.iter().map(|(&c, &d)| (c, d)).collect()
+    }
+
+    /// Every channel where the recording has it, each kept whole.
+    pub fn clear(&mut self) {
+        self.offsets.clear();
+        self.keeps.clear();
+    }
+
+    /// Each channel's kept span where its row shows it: moved with the channel.
+    pub(crate) fn kept(&self) -> Vec<(usize, Range<i64>)> {
+        (self.keeps.iter())
+            .map(|(&c, k)| {
+                let d = self.offset(c);
+                (c, k.start.saturating_add(d)..k.end.saturating_add(d))
+            })
+            .collect()
+    }
+}
+
 impl Window {
     /// The ticks on screen given the recording's extent and the host's now, at least one wide. A
     /// followed window ends at the later of the extent's end and now, or at tick 0 before any

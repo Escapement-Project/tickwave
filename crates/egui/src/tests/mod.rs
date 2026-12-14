@@ -24,6 +24,7 @@ mod record;
 mod roles;
 mod rows;
 mod select;
+mod shape;
 mod strip;
 mod tail;
 mod viewer;
@@ -599,6 +600,10 @@ pub struct Host {
         expect(dead_code, reason = "a decode view frames")
     )]
     pub frame: Option<std::ops::Range<i64>>,
+    /// The shape the rows draw at, where a test shapes them (`Graph::shaping`).
+    pub shape: Option<crate::ShapeState>,
+    /// The names the rows show channels under (`Graph::names`).
+    pub names: Vec<(usize, &'static str)>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -663,6 +668,8 @@ pub fn harness_sized(
         note_rules: false,
         overlays: None,
         frame: None,
+        shape: None,
+        names: Vec::new(),
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -737,6 +744,12 @@ pub fn harness_sized(
             }
             if let Some(overlays) = &host.overlays {
                 graph = graph.overlays(Some(overlays));
+            }
+            if let Some(shape) = &mut host.shape {
+                graph = graph.shaping(shape);
+            }
+            if !host.names.is_empty() {
+                graph = graph.names(&host.names);
             }
             #[cfg(feature = "decode")]
             if let Some(item) = host.frame.take() {
