@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Page scripts reading `selectedItem` or the detail of `tickwave-item` must check for a null
+`end` before using it as a tick. The view fires `tickwave-item` again with the same citation
+when it finds the selected item's end.
+
+Rust callers of egui's `Decode::selected` now read `SelectedItem.start` and `SelectedItem.end`
+in place of `SelectedItem.span`. The end is an `Option<i64>`, with `None` for an open item.
+
 A long item no longer disappears just because an exact window stops decoding before it closes.
 A break in the box's right edge marks the unknown end, with a question mark where it fits.
 
