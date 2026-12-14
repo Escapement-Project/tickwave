@@ -21,7 +21,8 @@ pub struct Contract {
 /// The contract this host implements. 1.1 adds measures on kinds, a stacked analysis's measures on
 /// its chain's wire ports, time-valued settings with the timeline's tick, decimal settings, grouped
 /// counts, and labels that name a linked item's field. 1.2 adds the fields an input reads, settings
-/// that change only a decoder's output, and inputs that carry no drivers.
+/// that change only a decoder's output, inputs without drivers and the reason a recording
+/// cuts an item short.
 pub const CONTRACT: Contract = Contract { major: 1, minor: 2 };
 
 /// The first contract with measures on kinds.
@@ -36,6 +37,10 @@ const SUMMARIES: Contract = Contract { major: 1, minor: 1 };
 const READS: Contract = Contract { major: 1, minor: 2 };
 
 impl Contract {
+    pub fn states_cuts(self) -> bool {
+        self.runs(Contract { major: 1, minor: 2 })
+    }
+
     /// Whether a host of this contract runs a decoder that targets `wanted`.
     pub fn runs(self, wanted: Contract) -> bool {
         wanted.major == self.major && wanted.minor <= self.minor
@@ -1387,6 +1392,8 @@ pub enum SchemaError {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Mismatch {
+    #[error("a cut requires contract 1.2")]
+    Cut,
     #[error("no kind {0:?}")]
     Kind(KindId),
     #[error("{kind:?} cannot have a {parent:?} for parent")]

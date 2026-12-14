@@ -3,7 +3,7 @@
 //! lost input, replacement, checkpoints and cooperative cancellation.
 
 use crate::{
-    output::{Id, KindId, Op, Out, Ref, SeqId, Span, Status, Tick},
+    output::{Cut, Id, KindId, Op, Out, Ref, SeqId, Span, Status, Tick},
     schema::{
         CONTRACT, Contract, Decimal, Definition, InputId, Mismatch, Name, Resolved, SchemaError,
         Setting, SettingId, SettingType, TickLength, Time,
@@ -246,6 +246,7 @@ pub struct Completed {
     pub start: Tick,
     pub end: Tick,
     pub status: Status,
+    pub cut: Option<Cut>,
     pub fields: Vec<Field>,
     pub links: Vec<(crate::LinkId, Ref)>,
     pub lengths: Vec<(SeqId, u32)>,
@@ -322,9 +323,20 @@ pub enum Delivery {
         settled: Tick,
     },
     /// The upstream run's input was lost over `span`, at this place among its output.
-    Lost { from: RunId, batch: u64, span: Span },
+    #[non_exhaustive]
+    Lost {
+        from: RunId,
+        batch: u64,
+        span: Span,
+        unfinished: Option<Tick>,
+    },
     /// The upstream run has finished: everything it emitted has been delivered.
-    End { from: RunId, end: Tick },
+    #[non_exhaustive]
+    End {
+        from: RunId,
+        end: Tick,
+        unfinished: Option<Tick>,
+    },
 }
 
 impl Delivery {
@@ -377,6 +389,8 @@ pub struct Exchange<'a> {
     upstream: Option<Tick>,
     lost: Vec<(usize, Span)>,
     received: Vec<Span>,
+    unfinished: Vec<(usize, Tick)>,
+    final_start: Option<Tick>,
     interrupt: &'a AtomicBool,
 }
 
@@ -424,6 +438,14 @@ impl Exchange<'_> {
     /// Subscribers receive it at that place. A loss received this turn must be declared again
     /// this turn, over the same stretch.
     pub fn lost(&mut self, from: Tick, to: Tick) {
+        self.lost_with(from, to, None);
+    }
+
+    /// A start after the first lost tick would overstate the contiguous input.
+    pub fn lost_with(&mut self, from: Tick, to: Tick, unfinished: Option<Tick>) {
+        if let Some(t) = unfinished {
+            self.unfinished.push((self.lost.len(), t));
+        }
         self.lost.push((
             self.out.ops.len(),
             Span {
@@ -447,6 +469,12 @@ impl Exchange<'_> {
 
     /// The decoder's input has ended at `end` and it has emitted everything.
     pub fn finish(&mut self, end: Tick) {
+        self.finish_with(end, None);
+    }
+
+    /// A subscriber can only prove a pause up to the earliest unfinished start.
+    pub fn finish_with(&mut self, end: Tick, unfinished: Option<Tick>) {
+        self.final_start = unfinished;
         self.end = Some(end);
     }
 }
@@ -539,6 +567,8 @@ struct Done {
     upstream: Option<Tick>,
     lost: Vec<(usize, Span)>,
     received: Vec<Span>,
+    unfinished: Vec<(usize, Tick)>,
+    final_start: Option<Tick>,
 }
 
 impl Turn {
@@ -565,6 +595,8 @@ impl Turn {
             upstream: None,
             lost: vec![],
             received: vec![],
+            unfinished: vec![],
+            final_start: None,
             interrupt: &self.interrupt,
         };
         let pause = self.decoder.turn(&mut ex);
@@ -584,6 +616,8 @@ impl Turn {
             upstream,
             lost,
             received,
+            unfinished,
+            final_start,
             interrupt: _,
         } = ex;
         self.done = Some(Done {
@@ -599,6 +633,8 @@ impl Turn {
             upstream,
             lost,
             received,
+            unfinished,
+            final_start,
         });
     }
 
@@ -821,6 +857,8 @@ impl Batch {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Refusal {
+    #[error("unfinished input starts after its boundary")]
+    UnfinishedPastBoundary,
     /// A batch or turn from a run that is no longer current.
     #[error("run {got:?} is no longer current: {current:?} is")]
     StaleRun { got: RunId, current: RunId },
@@ -1928,10 +1966,10 @@ impl Host {
     /// Admits a batch whole or refuses it whole: the run must be current and the batch next, every
     /// op must fit the schema, and the lifecycle must hold. Then fans it out downstream.
     pub fn submit(&mut self, b: Batch) -> Result<(), Refusal> {
-        self.admit(b).map_err(|why| self.refuse(why))
+        self.admit(b, &[]).map_err(|why| self.refuse(why))
     }
 
-    fn admit(&mut self, b: Batch) -> Result<(), Refusal> {
+    fn admit(&mut self, b: Batch, unfinished: &[(usize, Tick)]) -> Result<(), Refusal> {
         let a = b.run.analysis.index();
         let recent_at_most = self.options.recent_at_most;
         let size = b.ops.len() + b.lost.len();
@@ -1972,6 +2010,12 @@ impl Host {
             });
         }
         for (k, op) in b.ops.iter().enumerate() {
+            if matches!(op, Op::Close { cut: Some(_), .. }) && !def.contract.states_cuts() {
+                return Err(Refusal::Schema {
+                    op: k,
+                    why: Mismatch::Cut,
+                });
+            }
             def.schema
                 .check(resolved, op)
                 .map_err(|why| Refusal::Schema { op: k, why })?;
@@ -2110,7 +2154,7 @@ impl Host {
                 ops: summary,
             });
         }
-        let closed = self.fan_out(a, b.run, b.seq, b.ops, &b.lost)?;
+        let closed = self.fan_out(a, b.run, b.seq, b.ops, &b.lost, unfinished)?;
         if after != before || provisional && closed {
             let from = b.run;
             for d in self.analyses[a].downstream.clone() {
@@ -2148,6 +2192,7 @@ impl Host {
         batch: u64,
         mut ops: Vec<Op>,
         lost: &[(usize, Span)],
+        unfinished: &[(usize, Tick)],
     ) -> Result<bool, Refusal> {
         let subs: Vec<(usize, Resolution)> = self.analyses[a]
             .downstream
@@ -2208,11 +2253,21 @@ impl Host {
             .map(|r| std::mem::take(&mut r.assembling))
             .unwrap_or_default();
         let mut out = vec![];
-        let mut losses = lost.iter().peekable();
+        let mut losses = lost.iter().enumerate().peekable();
+        let mut starts = unfinished.iter().peekable();
         let mut lose = |at: usize, out: &mut Vec<(usize, Delivery)>| {
-            while let Some(&(_, span)) = losses.next_if(|l| l.0 == at) {
+            while let Some((i, &(_, span))) = losses.next_if(|(_, l)| l.0 == at) {
+                let unfinished = starts.next_if(|s| s.0 == i).map(|s| s.1);
                 for (d, _) in &subs {
-                    out.push((*d, Delivery::Lost { from, batch, span }));
+                    out.push((
+                        *d,
+                        Delivery::Lost {
+                            from,
+                            batch,
+                            span,
+                            unfinished,
+                        },
+                    ));
                 }
             }
         };
@@ -2261,6 +2316,7 @@ impl Host {
                                 start: *start,
                                 end: *start,
                                 status: Status::Complete,
+                                cut: None,
                                 fields: vec![],
                                 links: vec![],
                                 lengths: vec![],
@@ -2304,12 +2360,18 @@ impl Host {
                             c.links.push((*link, *other));
                         }
                     }
-                    Op::Close { id, end, status } => {
+                    Op::Close {
+                        id,
+                        end,
+                        status,
+                        cut,
+                    } => {
                         let Some(mut c) = asm.remove(id) else {
                             continue;
                         };
                         c.end = *end;
                         c.status = *status;
+                        c.cut = *cut;
                         let mut to = (subs.iter()).filter(|(_, s)| {
                             s.mode == Mode::Completed && s.kinds.contains(&id.kind)
                         });
@@ -2539,6 +2601,8 @@ impl Host {
             upstream,
             lost,
             received,
+            unfinished,
+            final_start,
         }) = t.done.take()
         else {
             // A turn handed back without running leaves the run as it was, its reply back too.
@@ -2569,6 +2633,11 @@ impl Host {
         let (id, seq) = (r.id, r.next_batch);
         if twice {
             return Err(self.refuse(Refusal::RequestTwice(id)));
+        }
+        if unfinished.iter().any(|&(i, t)| t > lost[i].1.start)
+            || final_start.zip(end).is_some_and(|(t, e)| t > e)
+        {
+            return Err(self.refuse(Refusal::UnfinishedPastBoundary));
         }
         if pause == Pause::Finished && end.is_none() {
             return Err(self.refuse(Refusal::FinishedWithoutEnd(id)));
@@ -2605,13 +2674,17 @@ impl Host {
             r.store.pass(to);
         }
         if !out.ops.is_empty() || moved || !lost.is_empty() {
-            self.submit(Batch {
-                run: id,
-                seq,
-                ops: out.ops,
-                frontier,
-                lost,
-            })?;
+            self.admit(
+                Batch {
+                    run: id,
+                    seq,
+                    ops: out.ops,
+                    frontier,
+                    lost,
+                },
+                &unfinished,
+            )
+            .map_err(|why| self.refuse(why))?;
         }
         if let Some(req) = request {
             // Found above, and admitting its batch removes no run.
@@ -2637,7 +2710,14 @@ impl Host {
             };
             r.finished = Some(end);
             for d in self.analyses[a].downstream.clone() {
-                self.deliver(d, Delivery::End { from: id, end })?;
+                self.deliver(
+                    d,
+                    Delivery::End {
+                        from: id,
+                        end,
+                        unfinished: final_start,
+                    },
+                )?;
             }
         }
         Ok(pause)

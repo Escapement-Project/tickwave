@@ -221,6 +221,22 @@ pub enum Status {
     Incomplete(Cause),
 }
 
+/// The boundary that stopped observation before the item ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cut {
+    Gap,
+    RecordingEnd,
+}
+
+impl Cut {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Gap => "gap",
+            Self::RecordingEnd => "recording-end",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Op {
@@ -250,6 +266,7 @@ pub enum Op {
     Close {
         id: Id,
         end: Tick,
+        cut: Option<Cut>,
         status: Status,
     },
 }
@@ -350,6 +367,20 @@ impl Out {
     }
 
     pub fn close(&mut self, id: Id, end: Tick, status: Status) {
-        self.push(Op::Close { id, end, status });
+        self.close_with(id, end, status, None);
+    }
+
+    /// A cut retains its extent for drawing and indexing.
+    pub fn cut(&mut self, id: Id, end: Tick, status: Status, cut: Cut) {
+        self.close_with(id, end, status, Some(cut));
+    }
+
+    pub fn close_with(&mut self, id: Id, end: Tick, status: Status, cut: Option<Cut>) {
+        self.push(Op::Close {
+            id,
+            end,
+            status,
+            cut,
+        });
     }
 }

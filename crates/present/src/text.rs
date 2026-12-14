@@ -129,7 +129,15 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
     }
 }
 
-/// What a reader is told where an exact window leaves an item's end unresolved.
+pub const LEGACY_ENDS: &str = "This decoder may use a recording boundary as an item's end.";
+
+pub fn cut_label(cut: escapement_tickwave_decode::Cut) -> &'static str {
+    match cut {
+        escapement_tickwave_decode::Cut::Gap => "end not recorded (gap)",
+        escapement_tickwave_decode::Cut::RecordingEnd => "end not recorded (recording ended)",
+    }
+}
+
 pub const END_UNKNOWN: &str = "end not yet known";
 
 /// Whether to mark the end as unknown. A later SWD request can close a WAIT run before the view.
@@ -147,10 +155,16 @@ pub fn hover(
     provisional: bool,
 ) -> String {
     let mut text = match timebase {
-        Some(tb) => format!("{label}\n{}", when(map, tb, item.start, item.end)),
+        Some(tb) => format!(
+            "{label}\n{}",
+            when(map, tb, item.start, item.recorded_end())
+        ),
         None => label,
     };
-    if unknown_end(item, provisional) {
+    if let Some(cut) = item.cut {
+        text.push('\n');
+        text.push_str(cut_label(cut));
+    } else if unknown_end(item, provisional) {
         text.push('\n');
         text.push_str(END_UNKNOWN);
     }

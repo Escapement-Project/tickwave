@@ -27,8 +27,8 @@
 
 use crate::{state, swd};
 use escapement_tickwave_decode::{
-    Cause, Completed, Decoder, Definition, Delivery, Exchange, Factory, FieldId, FieldType, Id,
-    InputId, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Op, Out,
+    Cause, Completed, Cut, Decoder, Definition, Delivery, Exchange, Factory, FieldId, FieldType,
+    Id, InputId, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Op, Out,
     Pause, Reason, Ref, Restorer, Schema, Setting, SettingDecl, SettingId, Span, StateError,
     Status, Tick, UpstreamDecl, Value, field, name,
 };
@@ -227,7 +227,7 @@ pub const IDR_NOT_GIVEN: i64 = -1;
 pub fn adi_definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("adiv5", 1, adi_schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_inputs([
                 ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
                 ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
@@ -343,6 +343,7 @@ pub fn ap_name(class: Option<u16>, reg: u32) -> Option<u16> {
 /// A closed SWD transfer as ADIv5 reads it.
 #[derive(Clone, Debug)]
 pub struct Closed {
+    pub cut: Option<Cut>,
     pub id: Id,
     pub start: Tick,
     pub end: Tick,
@@ -439,10 +440,10 @@ impl Adi {
     /// unknown from `to` until a SELECT write, in a context item there.
     fn gap(&mut self, from: Tick, to: Tick, out: &mut Out) {
         if let Some(p) = self.pending.take() {
-            self.unread(p, from, GAP_CUT, out);
+            self.unread(p, from, GAP_CUT, Some(Cut::Gap), out);
         }
         if let Some(ctx) = self.context.take() {
-            out.close(ctx, from, Status::Incomplete(GAP_CUT));
+            out.close_with(ctx, from, Status::Incomplete(GAP_CUT), Some(Cut::Gap));
         }
         self.select = None;
         self.unknown = LOST_SELECT;
@@ -468,11 +469,11 @@ impl Adi {
     }
 
     /// A read closed before its data came back: an IDR read takes the class known before it.
-    fn unread(&self, p: Pending, at: Tick, cause: Cause, out: &mut Out) {
+    fn unread(&self, p: Pending, at: Tick, cause: Cause, cut: Option<Cut>, out: &mut Out) {
         if let Some(ap) = p.idr {
             out.set(p.id, AP_CLASS, self.class(ap));
         }
-        out.close(p.id, at, Status::Incomplete(cause));
+        out.close_with(p.id, at, Status::Incomplete(cause), cut);
     }
 
     fn context_link(&self, id: Id, link: LinkId, out: &mut Out) {
@@ -518,7 +519,7 @@ impl Adi {
             if c.addr == 0x4 {
                 self.context_link(id, DP_CONTEXT, out);
             }
-            out.close(id, c.end, Status::Complete);
+            out.close_with(id, c.end, Status::Complete, c.cut);
             if !c.read
                 && c.addr == 0x8
                 && let Some((s, _)) = v
@@ -558,7 +559,7 @@ impl Adi {
         };
         if !c.read {
             if let Some(p) = self.pending.take() {
-                self.unread(p, c.start, NEVER_READ, out);
+                self.unread(p, c.start, NEVER_READ, None, out);
             }
             let id = Id::new(AP_WRITE, c.id.anchor);
             out.open(id, None, c.start);
@@ -566,7 +567,7 @@ impl Adi {
             Self::value(out, id, AP_VALUE, c);
             out.link(id, W_TRANSFER, Ref::Upstream(c.id));
             self.context_link(id, W_CONTEXT, out);
-            out.close(id, c.end, Status::Complete);
+            out.close_with(id, c.end, Status::Complete, c.cut);
             return;
         }
         if let Some(p) = self.pending.take() {
@@ -587,10 +588,10 @@ impl Adi {
 
     fn finish(&mut self, end: Tick, out: &mut Out) {
         if let Some(p) = self.pending.take() {
-            self.unread(p, end, ENDS_UNREAD, out);
+            self.unread(p, end, ENDS_UNREAD, Some(Cut::RecordingEnd), out);
         }
         if let Some(ctx) = self.context.take() {
-            out.close(ctx, end, Status::Complete);
+            out.close_with(ctx, end, Status::Complete, Some(Cut::RecordingEnd));
         }
     }
 
@@ -603,7 +604,7 @@ impl Adi {
             out.set(p.id, AP_CLASS, self.class(ap));
         }
         out.link(p.id, R_DATA, Ref::Upstream(c.id));
-        out.close(p.id, c.end, Status::Complete);
+        out.close_with(p.id, c.end, Status::Complete, c.cut);
     }
 
     fn piece(&mut self, op: &Op, out: &mut Out) {
@@ -643,7 +644,7 @@ impl Adi {
                     _ => {}
                 }
             }
-            Op::Close { id, end, .. } => {
+            Op::Close { id, end, cut, .. } => {
                 let Some(p) = self.building.remove(&id) else {
                     return;
                 };
@@ -660,6 +661,7 @@ impl Adi {
                     (v, span)
                 });
                 let c = Closed {
+                    cut,
                     id,
                     start: p.start,
                     end,
@@ -914,7 +916,7 @@ pub fn mem_schema() -> Schema {
 pub fn mem_definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("mem-ap", 1, mem_schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_inputs([UpstreamDecl::new("accesses", Mode::Completed)
                 .from(["adiv5"])
                 .with_kinds(["ap-read", "ap-write"])
@@ -941,6 +943,7 @@ pub fn scs_name(addr: u32) -> Option<u16> {
 /// A completed ADIv5 AP access as MEM-AP reads it.
 #[derive(Clone, Debug)]
 pub struct Access {
+    pub cut: Option<Cut>,
     pub id: Id,
     pub span: Span,
     pub write: bool,
@@ -966,6 +969,7 @@ impl Access {
         });
         Self {
             id: item.id,
+            cut: item.cut,
             span: Span {
                 start: item.start,
                 end: item.end,
@@ -1094,20 +1098,25 @@ impl Mem {
 
     fn finish(&mut self, end: Tick, out: &mut Out) {
         for (_, w) in self.wide.drain() {
-            out.close(w.id, end, Status::Incomplete(MEM_ENDS));
+            out.close_with(
+                w.id,
+                end,
+                Status::Incomplete(MEM_ENDS),
+                Some(Cut::RecordingEnd),
+            );
         }
         if let Some(ctx) = self.context.take() {
-            out.close(ctx, end, Status::Complete);
+            out.close_with(ctx, end, Status::Complete, Some(Cut::RecordingEnd));
         }
     }
 
     /// Input lost from `from`: every AP's TAR and CSW are unknown after it.
     fn gap(&mut self, from: Tick, out: &mut Out) {
         for (_, w) in self.wide.drain() {
-            out.close(w.id, from, Status::Incomplete(MEM_GAP_CUT));
+            out.close_with(w.id, from, Status::Incomplete(MEM_GAP_CUT), Some(Cut::Gap));
         }
         if let Some(ctx) = self.context.take() {
-            out.close(ctx, from, Status::Incomplete(MEM_GAP_CUT));
+            out.close_with(ctx, from, Status::Incomplete(MEM_GAP_CUT), Some(Cut::Gap));
         }
         self.csw.clear();
         self.tar.clear();
@@ -1259,7 +1268,7 @@ impl Mem {
             Some((_, span)) => out.part(id, MEM_VALUE, value, span, None),
             None => out.set(id, MEM_VALUE, value),
         }
-        out.close(id, a.span.end, Status::Complete);
+        out.close_with(id, a.span.end, Status::Complete, a.cut);
         if drw {
             self.moved(ap, tar, csw, id);
         }
@@ -1309,7 +1318,7 @@ impl Mem {
             }
             Err(why) => out.set(w.id, MEM_VALUE, unknown_value(why, None)),
         }
-        out.close(w.id, a.span.end, Status::Complete);
+        out.close_with(w.id, a.span.end, Status::Complete, a.cut);
         if let Some(tar) = w.tar {
             self.moved(ap, Some(tar), Some(w.csw), w.id);
         }

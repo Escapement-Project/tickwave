@@ -59,6 +59,7 @@ fn item_of(kind: KindId, fields: Vec<(u16, Value)>) -> Item {
         });
     }
     ops.push(Op::Close {
+        cut: None,
         id,
         end: 20,
         status: Status::Complete,
@@ -240,6 +241,7 @@ fn grouped_store(count: Value, closed: bool) -> (Store, Id, Id) {
             other: Ref::Own(g),
         },
         Op::Close {
+            cut: None,
             id: m,
             end: 20,
             status: Status::Complete,
@@ -247,6 +249,7 @@ fn grouped_store(count: Value, closed: bool) -> (Store, Id, Id) {
     ];
     if closed {
         ops.push(Op::Close {
+            cut: None,
             id: g,
             end: 30,
             status: Status::Complete,

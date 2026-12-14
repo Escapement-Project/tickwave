@@ -7,6 +7,7 @@
 // and each choice among several is one control: a dropdown, or a list filtered as the reader types.
 
 import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Ranked, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
+import { LEGACY_ENDS } from "./decoders.ts";
 import { sameKey } from "../render/decoded.ts";
 import { el, held } from "./dom.ts";
 import { Menu, Picker, type Choice } from "./menu.ts";
@@ -587,6 +588,11 @@ export class DecodePanel {
     const cite = el("div", "cite");
     cite.append(el("span", "quiet citation", s.citation), this.#selectedMenu.button);
     scroll.append(el("div", "heading", s.heading), el("div", "figures when", s.when), el("div", "status", s.status));
+    if (s.cut) {
+      const reasons = { gap: "end not recorded (gap)", "recording-end": "end not recorded (recording ended)" };
+      scroll.append(held(reasons[s.cut], Object.values(reasons), "cut"));
+    }
+    if (s.legacyEnds) scroll.append(el("div", "quiet", LEGACY_ENDS));
     if (s.marked) scroll.append(el("div", "marked", s.marked));
     scroll.append(cite);
     if (s.fields.length > 0) scroll.append(this.#grid(s.fields));

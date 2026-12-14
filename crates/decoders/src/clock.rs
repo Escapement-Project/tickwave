@@ -12,8 +12,8 @@
 
 use crate::state;
 use escapement_tickwave_decode::{
-    Bound, Cause, Decoder, Definition, Exchange, Factory, FieldId, FieldType, Id, KindDecl, KindId,
-    Label, Measure, Notation, Observed, Out, Pause, PortDecl, Request, Restorer, Schema,
+    Bound, Cause, Cut, Decoder, Definition, Exchange, Factory, FieldId, FieldType, Id, KindDecl,
+    KindId, Label, Measure, Notation, Observed, Out, Pause, PortDecl, Request, Restorer, Schema,
     SettingDecl, SettingId, StateError, Status, Tick, TickLength, Time, Value, field,
 };
 use serde::{Deserialize, Serialize};
@@ -99,7 +99,7 @@ pub fn schema() -> Schema {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("clock", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
             .with_settings(vec![
                 SettingDecl::time("pause", Time::ms(20))
@@ -349,7 +349,7 @@ impl Clock {
         let dt = t.saturating_sub(last);
         if dt > self.pause {
             self.end_burst();
-            self.close(last.saturating_add(1), Status::Complete, out);
+            self.close(last.saturating_add(1), Status::Complete, None, out);
             self.open(t, out);
         } else if dt >= self.gap {
             self.end_burst();
@@ -458,7 +458,13 @@ impl Clock {
 
     /// Closes the session at `end`: its groups merged by class of median, their shares, and an
     /// example for each merged group of at least the share setting.
-    fn close(&mut self, end: Tick, status: Status, out: &mut Out) {
+    fn cut(&self, at: Tick, boundary: Cut) -> Option<Cut> {
+        self.last
+            .filter(|&t| at.saturating_sub(t) <= self.pause)
+            .map(|_| boundary)
+    }
+
+    fn close(&mut self, end: Tick, status: Status, cut: Option<Cut>, out: &mut Out) {
         let Some(s) = self.session.take() else {
             return;
         };
@@ -512,14 +518,14 @@ impl Clock {
                 out.close(id, z.saturating_add(1), Status::Complete);
             }
         }
-        out.close(s.id, end.max(s.id.anchor.saturating_add(1)), status);
+        out.close_with(s.id, end.max(s.id.anchor.saturating_add(1)), status, cut);
     }
 
     fn lose(&mut self, at: Tick, out: &mut Out) {
         if self.lost.is_none() {
             self.lost = Some(at);
             self.end_burst();
-            self.close(at, Status::Incomplete(GAP_CUT), out);
+            self.close(at, Status::Incomplete(GAP_CUT), self.cut(at, Cut::Gap), out);
             self.last = None;
         }
     }
@@ -727,7 +733,12 @@ impl Decoder for Clock {
         if let Some(end) = self.eof {
             self.end_burst();
             let last = self.last.map_or(end, |l| l.saturating_add(1));
-            self.close(last, Status::Complete, &mut ex.out);
+            self.close(
+                last,
+                Status::Complete,
+                self.cut(end, Cut::RecordingEnd),
+                &mut ex.out,
+            );
             if let Some(from) = self.lost.take()
                 && from < end
             {
@@ -972,7 +983,7 @@ mod tests {
         ] {
             let mut c = restored(&ok).unwrap();
             c.end_burst();
-            c.close(100, Status::Complete, &mut Out::default());
+            c.close(100, Status::Complete, None, &mut Out::default());
         }
         let together = "together";
         let mut burst = session(vec![], 0, &[(10, bound), (11, 1)]);

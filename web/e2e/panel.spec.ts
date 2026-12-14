@@ -1638,6 +1638,12 @@ async function openPending(page: Page) {
           if (value?.citation && value.frameEnd !== undefined && !document.body.hasAttribute("data-closed")) {
             value.end = null;
             value.status = "end not yet known";
+            if (document.body.hasAttribute("data-cut")) {
+              value.cut = "gap";
+              value.status = "complete";
+              const n = Number(document.body.dataset.polls ?? 0);
+              document.body.dataset.polls = String(n + 1);
+            }
           }
           receive.call(this, event);
         };
@@ -1682,4 +1688,17 @@ test("an open selection reports its end once when a fresh answer finds it", asyn
   expect(closed).not.toHaveProperty("frameEnd");
   await expect(view.locator(".panel")).not.toContainText("end not yet known");
   expect(await seen(page, "items")).toEqual([pending, closed]);
+});
+
+test("a gap leaves a pending selection without an end, another event or more reads", async ({ page }) => {
+  const { view, pending } = await openPending(page);
+  await page.evaluate(() => document.body.setAttribute("data-cut", ""));
+  for (const by of [100, 200]) {
+    await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { ...READ, end: READ.end + by });
+    await settled(view);
+    await expect(view.locator(".panel .cut > span:first-child")).toHaveText("end not recorded (gap)");
+    await expect(page.locator("body")).toHaveAttribute("data-polls", "1");
+    expect(await item(view)).toEqual(pending);
+    expect(await seen(page, "items")).toEqual([pending]);
+  }
 });

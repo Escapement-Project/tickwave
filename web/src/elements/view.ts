@@ -210,7 +210,7 @@ export interface SelectedItem {
   /** Its analysis's id, as the `[[decode]]` table gives it. */
   readonly analysis: string;
   readonly kind: string;
-  /** On the recording's axis, in ticks; an open item's end is null. */
+  /** On the recording's axis, in ticks; an open or cut item's end is null. */
   readonly start: number;
   readonly end: number | null;
   /** Its fullest label. */

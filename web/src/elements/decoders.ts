@@ -22,6 +22,8 @@ export interface DecodersHost {
   rank(typed: string, choices: readonly string[]): Promise<Ranked>;
 }
 
+export const LEGACY_ENDS = "This decoder may use a recording boundary as an item's end.";
+
 // Its top fixed, so nothing in it moves as what it holds grows or shrinks. Narrower than 320 px
 // inside, as on a phone of 320, a label has too little room beside its control and goes over it.
 export const DIALOG_CSS = `
@@ -476,6 +478,7 @@ export class DecoderDialog {
       decoded.dataset.pass = String(form.analysis);
       if (info.whyNone !== null) decoded.dataset.whyNone = info.whyNone;
       out.push(what, record, decoded);
+      if (info.legacyEnds) out.push(el("div", "quiet line", LEGACY_ENDS));
     }
     let ready = true;
     let first = true;

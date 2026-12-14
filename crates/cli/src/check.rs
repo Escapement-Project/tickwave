@@ -177,6 +177,7 @@ fn item_differs(schema: &Schema, name: &str, a: &Item, b: &Item) -> Option<Strin
         |p: Option<Id>| p.map_or_else(|| "none".to_owned(), |p| citation(name, schema, &p));
     if let Some(why) = both("start", a.start.to_string(), b.start.to_string())
         .or_else(|| both("end", tick(a.end), tick(b.end)))
+        .or_else(|| both("cut", format!("{:?}", a.cut), format!("{:?}", b.cut)))
         .or_else(|| both("parent", parent(a.parent), parent(b.parent)))
         .or_else(|| {
             both(

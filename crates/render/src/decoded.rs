@@ -234,6 +234,7 @@ struct Counted {
 /// the lane it takes (None where every lane of its row holds one it overlaps), whether it is a
 /// condition, the label that fits it, and its parts.
 struct Boxed {
+    cut: bool,
     x0: f64,
     x1: f64,
     row: usize,
@@ -318,7 +319,11 @@ impl Decode {
             let (_, start, end) = ticks(item);
             let x0 = v.x(start).max(l.left);
             let x1 = (v.x(end).min(l.right)).max(x0 + 1.0);
-            let room = x1 - x0 - 2.0 * PAD;
+            let cut = item.cut.is_some() && v.x(end) <= l.right;
+            let mut room = x1 - x0 - 2.0 * PAD;
+            if cut {
+                room -= f64::from(text.width(Face::Text400, LABEL_PX as f32, "/")) + PAD;
+            }
             let label = (room > 0.0)
                 .then(|| {
                     let labels = candidates(&lane.schema, &lane.labels, store, item);
@@ -331,6 +336,7 @@ impl Decode {
                 Some(_) => vec![],
             };
             Boxed {
+                cut,
                 x0,
                 x1,
                 row: row.start,
@@ -745,7 +751,37 @@ fn items(
             true => Paint::Role("attention-ink"),
             false => Paint::Role("ink-2"),
         };
-        outlines.push(outline(item.x0, y0, item.x1 - item.x0, y1 - y0, ink));
+        if item.cut {
+            let (left, right) = ((item.x0 + 0.5) * s, (item.x1 - 0.5) * s);
+            let (top, bottom) = ((y0 + 0.5) * s, (y1 - 0.5) * s);
+            let mid = (y0 + y1) / 2.;
+            outlines.push(Drawn::Path {
+                runs: vec![vec![
+                    (right, (mid - PAD) * s),
+                    (right, top),
+                    (left, top),
+                    (left, bottom),
+                    (right, bottom),
+                    (right, (mid + PAD) * s),
+                ]],
+                width: s,
+                paint: ink,
+                dash: None,
+            });
+            let w = f64::from(text.width(Face::Text400, LABEL_PX as f32, "/"));
+            if w <= item.x1 - item.x0 - 2. * PAD {
+                put(
+                    Face::Text400,
+                    LABEL_PX,
+                    item.x1 - PAD - w,
+                    mid + 4.,
+                    "/".into(),
+                    Paint::Role("ink"),
+                );
+            }
+        } else {
+            outlines.push(outline(item.x0, y0, item.x1 - item.x0, y1 - y0, ink));
+        }
         if let Some(label) = &item.label {
             let y = (y0 + y1) / 2.0 + 4.0;
             put(
@@ -856,6 +892,7 @@ mod tests {
             roles: vec![],
         };
         let boxed = |lane| Boxed {
+            cut: false,
             x0: 100.4,
             x1: 150.0,
             row: 0,

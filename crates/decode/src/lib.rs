@@ -34,7 +34,7 @@ pub use host::{
     RunView, Seek, Source, SourceError, StateError, Stats, Turn, Window, WindowId, citation,
 };
 pub use output::{
-    BitBytes, Cause, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS,
+    BitBytes, Cause, Cut, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS,
     MAX_LINKS, MAX_TEXT, Need, Observation, Op, Out, Reason, Ref, Role, SeqId, Span, Status, Tick,
     Value,
 };

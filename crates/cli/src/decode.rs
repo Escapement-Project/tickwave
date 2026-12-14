@@ -397,6 +397,8 @@ struct Line<'a> {
     kind: &'a str,
     start: i64,
     end: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut: Option<&'static str>,
     /// Why it closed incomplete; None when it closed complete.
     incomplete: Option<&'a str>,
     parent: Option<String>,
@@ -554,6 +556,7 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
         kind: &kind.name,
         start: axis(item.start),
         end: axis(item.end.unwrap_or(item.start)),
+        cut: item.cut.map(|c| c.code()),
         incomplete: match item.status {
             Some(Status::Incomplete(c)) => Some(named(&schema.causes, c.0)),
             _ => None,

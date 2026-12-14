@@ -25,10 +25,11 @@
 use crate::cjtag::JtagOnCjtag;
 use crate::state;
 use escapement_tickwave_decode::{
-    Bound, Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldId, FieldType,
-    Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need, Notation, Observation,
-    Observed, Out, Pause, PortDecl, Reason, Request, Restorer, Schema, SeqId, Setting, SettingDecl,
-    SettingId, Span, StateError, Status, Tick, UpstreamDecl, Value, Window, field, name, seq,
+    Bound, Cause, Cut, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldId,
+    FieldType, Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need, Notation,
+    Observation, Observed, Out, Pause, PortDecl, Reason, Request, Restorer, Schema, SeqId, Setting,
+    SettingDecl, SettingId, Span, StateError, Status, Tick, UpstreamDecl, Value, Window, field,
+    name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -289,7 +290,7 @@ pub fn tdo_edge(edge: TdoEdge) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("jtag", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_ports([
                 PortDecl::new("TCK")
                     .about("The test clock. The TAP reads TMS and TDI at its rise."),
@@ -607,9 +608,9 @@ impl Tap {
     }
 
     /// Ends the current state at `at`: its item closes, or a one-clock state joins the path.
-    fn end_run(&mut self, at: Tick, out: &mut Out) {
+    fn end_run(&mut self, at: Tick, cut: Option<Cut>, out: &mut Out) {
         if let Some(id) = self.run.id.take() {
-            out.close(id, at, Status::Complete);
+            out.close_with(id, at, Status::Complete, cut);
             self.from = Some(self.value(self.run.state));
         } else if let Some(s) = self.run.state {
             let cell = Span {
@@ -634,7 +635,7 @@ impl Tap {
         }
     }
 
-    fn close_scan(&mut self, end: Tick, status: Status, out: &mut Out) {
+    fn close_scan(&mut self, end: Tick, status: Status, cut: Option<Cut>, out: &mut Out) {
         let Some(mut sc) = self.scan.take() else {
             return;
         };
@@ -660,7 +661,7 @@ impl Tap {
                 out.set(sc.id, SPLIT, unknown(reason));
             }
         }
-        out.close(sc.id, end.max(sc.latest), status);
+        out.close_with(sc.id, end.max(sc.latest), status, cut);
     }
 
     /// An IR scan of the chain's length cut into each TAP's instruction, which each TAP holds
@@ -867,7 +868,7 @@ impl Tap {
             self.open_run(out);
         }
         if changed {
-            self.end_run(c.rise, out);
+            self.end_run(c.rise, None, out);
             self.run = Run {
                 state: single(after),
                 start: c.rise,
@@ -885,16 +886,16 @@ impl Tap {
             self.instructions.fill(None);
         }
         if matches!(single(after), Some(UPDATE_DR | UPDATE_IR)) {
-            self.close_scan(c.rise, Status::Complete, out);
+            self.close_scan(c.rise, Status::Complete, None, out);
         }
     }
 
     /// Input lost from `from` to `to`: a scan it cuts closes incomplete, and the state is unknown
     /// from `to`.
     pub fn gap(&mut self, from: Tick, to: Tick, out: &mut Out) {
-        self.close_scan(from, Status::Incomplete(GAP_CUT), out);
+        self.close_scan(from, Status::Incomplete(GAP_CUT), Some(Cut::Gap), out);
         self.open_run(out);
-        self.end_run(from, out);
+        self.end_run(from, Some(Cut::Gap), out);
         self.set = ALL;
         self.lost = LOST_STATE;
         self.instructions.fill(None);
@@ -908,9 +909,14 @@ impl Tap {
     }
 
     pub fn finish(&mut self, end: Tick, out: &mut Out) {
-        self.close_scan(end, Status::Incomplete(ENDS_MID_SCAN), out);
+        self.close_scan(
+            end,
+            Status::Incomplete(ENDS_MID_SCAN),
+            Some(Cut::RecordingEnd),
+            out,
+        );
         self.open_run(out);
-        self.end_run(end, out);
+        self.end_run(end, Some(Cut::RecordingEnd), out);
     }
 
     /// Its state: what its binding doesn't give, TDO's channel, its edge and the chain.

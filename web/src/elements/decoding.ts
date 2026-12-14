@@ -637,7 +637,7 @@ export class Decoding {
   async #refreshEnd(decode: ViewDecode): Promise<void> {
     const s = this.#selectedFull;
     const picked = this.#plot.selectedItem;
-    if (!s || s.end !== null || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
+    if (!s || s.end !== null || s.cut !== null || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
     if (this.#readingEnd) {
       this.#pendingEnd = decode;
       return;

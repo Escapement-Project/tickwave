@@ -442,3 +442,46 @@ fn bundle_check_compares_a_recorders_file_with_the_copy_bundling_writes_again() 
     let (code, err) = status(&[&"bundle", &"--check", &twice, &sidecar]);
     assert_eq!(code, 0, "{err}");
 }
+
+#[test]
+fn a_cut_session_keeps_its_citation_values_and_record() {
+    const CITE: &str = "sessions/session/377095057";
+    let f = Fixture::new(&format!(
+        "{}\n[[annotation]]\nid=\"tail\"\nref=\"{CITE}\"\n",
+        TABLES.replace("20 ms", "20 s")
+    ));
+    let run = |cmd: &[&str], flags: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tickwave"));
+        c.args(cmd).arg(&f.rec);
+        if cmd == ["decode"] {
+            c.arg("--sidecar");
+        }
+        let out = c.arg(&f.sidecar).args(flags).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{err}");
+        assert!(!err.contains("WARN"), "{err}");
+        (out.stdout, err)
+    };
+    run(&["decode"], &["--record"]);
+    run(&["decode"], &["--check", "--full"]);
+    let check = ["annotations", "check"];
+    let (_, msg) = run(&check, &["--decode", "--cite", CITE]);
+    assert!(
+        msg.ends_with("resolved 1 alias of a decoded item and 1 citation from the decode record\n"),
+        "{msg}"
+    );
+    let (json, _) = run(&check, &["--decode", "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    let row = &rows[0];
+    assert_eq!(row["kind"], "session");
+    assert_eq!(row["id"], "tail");
+    assert_eq!(
+        row["values"],
+        serde_json::json!({"acks":"159 OK, 16 WAIT","bad_acks":"0","faults":"0","no_acks":"0","parities":"0","read_data":"1.0 MHz","request":"1.0 MHz","transfers":"175","waits":"16","write_data":"1.0 MHz"})
+    );
+    let (json, _) = run(&["decode"], &["--json", "--kinds", "sessions/session"]);
+    let item: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(item["citation"], CITE);
+    assert_eq!(item["end"], 389759129);
+    assert_eq!(item["cut"], "recording-end");
+}

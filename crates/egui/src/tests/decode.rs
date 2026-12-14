@@ -5415,3 +5415,21 @@ fn tab_goes_round_the_decoded_graph_by_named_stops() {
         "{stops:?}"
     );
 }
+
+#[test]
+fn the_selected_session_cut_at_eof_keeps_its_start_and_has_no_duration() {
+    use escapement_tickwave_decode::Id;
+    use escapement_tickwave_decoders::sessions::SESSION;
+    let mut h = configuring(
+        &format!("{SESSIONS}\nsettings = {{ pause = \"20 s\" }}"),
+        377_084_557..377_294_557,
+    );
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.selected = Some((1, Id::new(SESSION, 377_095_057)));
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::Selected;
+    h.run_steps(3);
+    let s = h.state().decode.selected(&h.state().decoded).unwrap();
+    assert_eq!(s.start, 377_094_557);
+    assert_eq!(s.end, None);
+    h.get_by_label("end not recorded (recording ended)");
+}

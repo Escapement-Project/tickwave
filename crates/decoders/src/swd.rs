@@ -45,7 +45,7 @@
 
 use crate::state;
 use escapement_tickwave_decode::{
-    Cause, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldDecl, FieldId,
+    Cause, Cut, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldDecl, FieldId,
     FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Notation,
     Observation, Observed, Out, Pause, PortDecl, Reason, Ref, Request, Restorer, Role, Schema,
     SeqId, Setting, SettingDecl, SettingId, Span, StateError, Status, Tick, TickLength, Value,
@@ -370,7 +370,7 @@ pub fn turnaround(cycles: u8) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("swd", 1, schema())
-            .with_versions(2, 2)
+            .with_versions(3, 2)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -524,10 +524,14 @@ impl Recogniser {
     /// A gap in the input: what the lookahead holds is framed as at the end of input, then the
     /// rest is dropped. A transfer the gap cuts is lost with it.
     pub fn gap(&mut self) {
-        self.pump(true);
-        self.bits.clear();
+        self.flush_gap();
+    }
+
+    fn flush_gap(&mut self) -> Option<Tick> {
+        let partial = self.pump(true);
         self.high = 0;
         self.after = 0;
+        partial
     }
 
     pub fn push(&mut self, at: Tick, value: bool) {
@@ -584,19 +588,36 @@ impl Recogniser {
         self.bits.len()
     }
 
-    fn pump(&mut self, flush: bool) {
+    fn pump(&mut self, flush: bool) -> Option<Tick> {
+        let mut partial = None;
         loop {
             if !flush && self.bits.len() < HELD {
-                return;
+                return None;
             }
             let trn = self.turnaround;
             let ack_at = 8 + trn;
             let header = ack_at + 3;
             if self.bits.len() < header {
                 if flush {
+                    while let Some(first) = self.bits.front() {
+                        let b = &self.bits;
+                        if first.value
+                            && b.iter().take(8).all(|x| x.run < 50)
+                            && !b.iter().any(|x| x.masked)
+                            && (b.len() < 6
+                                || (b[1].value ^ b[2].value ^ b[3].value ^ b[4].value)
+                                    == b[5].value)
+                            && b.get(6).is_none_or(|x| !x.value)
+                            && b.get(7).is_none_or(|x| x.value)
+                        {
+                            partial.get_or_insert(first.at);
+                            break;
+                        }
+                        self.bits.pop_front();
+                    }
                     self.bits.clear();
                 }
-                return;
+                return partial;
             }
             let b = &self.bits;
             let valid = b[0].value
@@ -615,12 +636,15 @@ impl Recogniser {
             let needed = rises(data_phase, trn);
             if b.len() < needed {
                 if flush {
+                    partial.get_or_insert(b[0].at);
                     let b = self.bits.pop_front();
                     self.passed(b);
                     continue;
                 }
-                return;
+                return None;
             }
+            // A later frame consumes any earlier candidate found during resynchronisation.
+            partial = None;
             let read = b[2].value;
             let data_at = header + if read { 0 } else { trn };
             // A WAIT or FAULT read's data cycles are undriven, so they hold no word.
@@ -642,7 +666,7 @@ impl Recogniser {
             self.out.push_back(t);
             self.bits.drain(..needed);
             if !flush {
-                return;
+                return None;
             }
         }
     }
@@ -1043,28 +1067,28 @@ impl Track {
 
     /// Closes the run open, cut short for `cause` at its last WAIT'd transfer's end: it holds the
     /// WAITs seen, and neither how long it lasted nor what came of it.
-    fn cut(&mut self, cause: Cause, out: &mut Out) {
+    fn cut(&mut self, cause: Cause, cut: Option<Cut>, out: &mut Out) {
         if let Some(r) = self.run.take() {
             self.waits(&r, out);
-            out.close(r.id(), r.end, Status::Incomplete(cause));
+            out.close_with(r.id(), r.end, Status::Incomplete(cause), cut);
         }
     }
 
     /// A gap: it ends the run open, and a run after it may begin unseen.
     pub fn gap(&mut self, out: &mut Out) {
-        self.cut(RUN_GAP, out);
+        self.cut(RUN_GAP, Some(Cut::Gap), out);
         self.framed = false;
     }
 
     /// The end of the input: it ends the run open.
     pub fn finish(&mut self, out: &mut Out) {
-        self.cut(RUN_ENDS, out);
+        self.cut(RUN_ENDS, Some(Cut::RecordingEnd), out);
     }
 
     /// Closes the transfer framed at `anchor` incomplete, its rises no longer held: it ends the
     /// run open, and a run after it may have begun with it.
     pub fn dropped(&mut self, anchor: Tick, out: &mut Out) {
-        self.cut(RUN_DROPPED, out);
+        self.cut(RUN_DROPPED, None, out);
         self.framed = false;
         let id = Id::new(TRANSFER, anchor);
         out.open(id, None, anchor);
@@ -1112,6 +1136,7 @@ pub struct Swd {
     data_before: Option<(Tick, Option<bool>)>,
     /// Where input became unknown, while it is.
     gap: Option<Tick>,
+    unfinished: Option<Tick>,
     /// A framed transfer's rises, kept to reuse.
     held: Vec<Rise>,
 }
@@ -1151,6 +1176,7 @@ impl Swd {
             data: None,
             data_before: None,
             gap: None,
+            unfinished: None,
             held: Vec::new(),
         }
     }
@@ -1208,11 +1234,20 @@ impl Swd {
         self.clock.is_some() && self.data.is_some()
     }
 
+    fn partial_start(&self, first: Tick) -> Tick {
+        let k = self.ring.partition_point(|r| r.at < first);
+        let prev = k.checked_sub(1).map(|j| self.ring[j].at);
+        let bound = start_bound(prev, self.floor, first);
+        self.ring
+            .get(k + 1)
+            .map_or(bound, |r| bound.max(first - (r.at - first) / 2))
+    }
+
     /// Input became unknown at `at`.
     fn lose(&mut self, at: Tick, out: &mut Out) {
         if self.gap.is_none() {
             self.gap = Some(at);
-            self.recogniser.gap();
+            self.unfinished = self.recogniser.flush_gap().map(|t| self.partial_start(t));
             self.drain(out);
             self.track.gap(out);
             self.ring.clear();
@@ -1223,8 +1258,9 @@ impl Swd {
     /// Input became known again at `at`, after a gap.
     fn regain(&mut self, at: Tick, ex: &mut Exchange<'_>) {
         if let Some(from) = self.gap.take() {
+            let unfinished = self.unfinished.take();
             if from < at {
-                ex.lost(from, at);
+                ex.lost_with(from, at, unfinished);
             }
             self.floor = at;
         }
@@ -1247,15 +1283,15 @@ impl Swd {
 impl Decoder for Swd {
     fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
         if let Some(end) = self.eof {
-            self.recogniser.finish();
+            let partial = self.recogniser.pump(true).map(|t| self.partial_start(t));
             self.drain(&mut ex.out);
             self.track.finish(&mut ex.out);
             if let Some(from) = self.gap.take()
                 && from < end
             {
-                ex.lost(from, end);
+                ex.lost_with(from, end, self.unfinished.take());
             }
-            ex.finish(end);
+            ex.finish_with(end, partial);
             return Pause::Finished;
         }
         let Some(w) = ex.reply() else {
@@ -1409,9 +1445,13 @@ struct RingRise {
 }
 
 impl Swd {
-    /// Its state; None where the recogniser holds a transfer not yet taken, or holds bits the
-    /// ring doesn't, which a turn's end never leaves.
+    /// A persistent checkpoint waits until all framed transfers and unfinished starts
+    /// have been delivered.
     fn state(&self) -> Option<State> {
+        // A loss spanning turns owes its subscriber a tick absent from state version 2.
+        if self.unfinished.is_some() {
+            return None;
+        }
         let r = &self.recogniser;
         let tail = self.ring.len().checked_sub(r.bits.len())?;
         let ring = self.ring.range(tail..);
@@ -1626,4 +1666,30 @@ mod tests {
             assert!(e.to_string().contains(why), "{e}, not {why}");
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn flushing_holds_only_a_request_prefix_that_can_still_be_valid() {
+    let flush = |bits: &[u8]| {
+        let mut r = Recogniser::new(1).unwrap();
+        for (i, &v) in bits.iter().enumerate() {
+            r.push(i as Tick, v == 1);
+        }
+        r.pump(true)
+    };
+    let request = [1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0];
+    for n in 1..=request.len() {
+        assert_eq!(flush(&request[..n]), Some(0));
+    }
+    for k in [0, 5, 6, 7] {
+        let mut bad = request;
+        bad[k] ^= 1;
+        assert_ne!(flush(&bad), Some(0));
+    }
+    assert_eq!(flush(&[0; 16]), None);
+    assert_eq!(flush(&[1; 55]), None);
+    let mut resync = request.to_vec();
+    resync.extend([1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1]);
+    assert_eq!(flush(&resync), None);
 }

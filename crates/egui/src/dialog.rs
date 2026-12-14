@@ -44,6 +44,7 @@ pub(crate) struct Configured<'a> {
     pub inputs: &'a [(String, Input)],
     /// Its track's name.
     pub label: &'a str,
+    pub legacy_ends: bool,
     pub definition: &'a Definition,
     pub bound: &'a Bound,
     /// The analysis it reads, by its place among the dialog's.
@@ -547,6 +548,9 @@ impl<'a> Dialog<'a> {
             );
             ui.add(egui::Label::new(self.quiet(said)).wrap())
                 .on_hover_text(format!("{} {}", def.name, def.version));
+            if a.legacy_ends {
+                ui.label(self.quiet(escapement_tickwave_present::LEGACY_ENDS));
+            }
             // In plain words, wrapped where the dialog is narrow rather than cut; the worker's on
             // hover.
             ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap())

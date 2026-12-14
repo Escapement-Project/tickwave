@@ -212,6 +212,7 @@ export interface Stretch {
 
 /** An analysis as bound. */
 export interface AnalysisInfo {
+  readonly legacyEnds: boolean;
   readonly id: string;
   readonly label: string;
   readonly decoder: string;
@@ -411,7 +412,10 @@ export interface PartAnswer {
   readonly elements: readonly (readonly [number, number, string])[] | null;
 }
 
+export type Cut = "gap" | "recording-end";
+
 export interface ItemAnswer {
+  readonly cut: Cut | null;
   readonly key: ItemKey;
   readonly start: number;
   readonly end: number;
@@ -463,6 +467,8 @@ export interface ItemAt {
 }
 
 export interface Selected {
+  readonly cut: Cut | null;
+  readonly legacyEnds: boolean;
   readonly analysis: number;
   readonly key: ItemKey;
   /** Only frameEnd may use the decode's settlement while the item is open. */

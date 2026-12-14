@@ -701,6 +701,7 @@ mod tests {
                     Status::Complete
                 };
                 Op::Close {
+                    cut: None,
                     id,
                     end: *at + rng.below(5) as Tick,
                     status,
@@ -926,6 +927,7 @@ mod tests {
                 other: Ref::Upstream(read),
             }));
             ops.push(Op::Close {
+                cut: None,
                 id,
                 end: id.anchor + 1,
                 status: Status::Complete,
@@ -1000,6 +1002,7 @@ mod cost {
                 });
             }
             ops.push(Op::Close {
+                cut: None,
                 id,
                 end: k * 1000 + 800,
                 status: Status::Complete,

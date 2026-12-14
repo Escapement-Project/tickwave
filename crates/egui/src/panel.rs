@@ -197,6 +197,7 @@ pub(crate) struct Spans<'a> {
     pub beyond: [bool; 2],
     /// Whether the selected item comes from a provisional window.
     pub selected_provisional: bool,
+    pub legacy_ends: bool,
     /// Previous or next pressed in the Selected tab this frame, which the decode view takes
     /// (`Decode::step`) in place of the panel's own step among the window's items.
     pub step: &'a mut Option<Step>,
@@ -1160,6 +1161,7 @@ impl<'a> Panel<'a> {
         };
         let f = self.found((a, item.id));
         let mut sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
+        sel.legacy_ends = self.spans.as_ref().is_some_and(|s| s.legacy_ends);
         if self
             .spans
             .as_ref()
@@ -1236,6 +1238,17 @@ impl<'a> Panel<'a> {
         // The status on a line of its own, so an open item closing moves nothing after it.
         ui.label(self.figures(sel.when.clone()));
         ui.label(self.text(sel.status.clone()));
+        if let Some(cut) = item.cut {
+            let widest = present::cut_label(escapement_tickwave_decode::Cut::RecordingEnd);
+            let width = self.width(ui, widest.into()).min(ui.available_width());
+            ui.add_sized(
+                [width, 0.],
+                egui::Label::new(self.text(present::cut_label(cut))).wrap(),
+            );
+        }
+        if sel.legacy_ends {
+            ui.label(self.quiet(present::LEGACY_ENDS));
+        }
         // Why the track marks it, in the ink it marks it with.
         if let Some(why) = &sel.marked {
             ui.label(self.text(why.clone()).color(self.palette.attention_ink));

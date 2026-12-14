@@ -218,6 +218,10 @@ fn transfers_decode_as_encoded() {
         "its own IDR"
     );
     assert_eq!(
+        reads[1].cut,
+        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+    );
+    assert_eq!(
         reads[1].status,
         Some(Status::Incomplete(adiv5::ENDS_UNREAD)),
         "the last read is never read back"
@@ -921,6 +925,7 @@ fn a_wide_access_cut_short_says_why_and_what_tar_is_after_it() {
             ap_write(0xC, 2),
         ];
         let got = accesses(&at_csw(csw, 0x2000_0000, &then));
+        assert_eq!(got[0].cut, None);
         assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::CSW_ENDS)));
         assert_eq!(value(&got[1], adiv5::ADDRESS), after, "CSW 0x{csw:02X}");
         assert_eq!(mem(&got[1]), Some(2));
@@ -948,6 +953,10 @@ fn a_wide_access_cut_short_says_why_and_what_tar_is_after_it() {
     }
     // The recording ends first.
     let got = accesses(&at_csw(0x14, 0x2000_0000, &[ap_write(0xC, 1)]));
+    assert_eq!(
+        got[0].cut,
+        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+    );
     assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::MEM_ENDS)));
 }
 
@@ -964,6 +973,7 @@ fn a_gap_cuts_a_wide_access_short() {
     let (mut h, [_, _, m]) = host(w, 64, None);
     run(&mut h);
     let got = of(&h, m, adiv5::MEM_WRITE);
+    assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
     assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::MEM_GAP_CUT)));
 }
 
@@ -1208,6 +1218,7 @@ fn a_transfer_whose_rises_are_not_held_closes_incomplete_rather_than_going_missi
                 start: 1_000
             },
             escapement_tickwave_decode::Op::Close {
+                cut: None,
                 id,
                 end: 1_001,
                 status: Status::Incomplete(swd::DROPPED)
@@ -1638,6 +1649,7 @@ fn a_run_the_recording_ends_in_is_cut_short() {
     let runs = kind_of(&items, "wait-run");
     assert_eq!(runs.len(), 1);
     let r = runs[0];
+    assert_eq!(r.cut, Some(escapement_tickwave_decode::Cut::RecordingEnd));
     let cause = named_in(&swd::schema().causes, "recording ends");
     assert_eq!(
         r.status,
@@ -1679,6 +1691,7 @@ fn a_gap_ends_a_run_and_no_retry_is_linked_across_it() {
     );
     let runs = kind_of(&items, "wait-run");
     assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
     let cause = named_in(&swd::schema().causes, "gap");
     assert_eq!(
         runs[0].status,

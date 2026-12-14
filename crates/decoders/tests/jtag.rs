@@ -230,6 +230,11 @@ fn the_session_decodes_its_scans_states_and_paths() {
     assert_eq!(h.finished(j), Some(s.end));
     fits_its_rows(&h, j);
     let scans = of(&h, j, &SCANS);
+    use escapement_tickwave_decode::Cut::*;
+    assert_eq!(
+        scans.iter().map(|i| i.cut).collect::<Vec<_>>(),
+        [None, None, None, None, Some(Gap), None, Some(RecordingEnd)]
+    );
     let got: Vec<_> = (scans.iter())
         .map(|i| (i.id.kind, value(i, jtag::LENGTH), i.status))
         .collect();
@@ -903,6 +908,10 @@ fn jtag_dp_reads_the_daps_parts_of_a_chain_as_transfers_adiv5_reads() {
         ]
     );
     // A read open across the next access: two transfers at once, as many as the kind's lanes.
+    assert_eq!(
+        of(&h, dp, &[jtagdp::TRANSFER]).last().unwrap().cut,
+        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+    );
     let spans: Vec<(Tick, Tick)> = (of(&h, dp, &[jtagdp::TRANSFER]).iter())
         .map(|t| (t.start, t.end.unwrap()))
         .collect();
@@ -1138,5 +1147,84 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     ];
     for ((r, &a), w) in restorers.iter().zip(&ids).zip(&written) {
         refuses_broken_states(r, h.settings(a), &w.lock().unwrap());
+    }
+}
+
+#[test]
+fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
+    use escapement_tickwave_decode::Cut;
+    use escapement_tickwave_decoders::{adiv5, jtagdp};
+    for cut in [Cut::Gap, Cut::RecordingEnd] {
+        let s = dap_session_then(|s| {
+            access(s, false, 8, 0, 2, 0);
+            dap_ir(s, 0xb);
+            access(s, false, 0, 0x2300_0052, 2, 0);
+            access(s, false, 4, 0x2000_0000, 2, 0);
+            access(s, true, 12, 0, 2, 0);
+        });
+        let mut wires = s.wires();
+        if cut == Cut::Gap {
+            wires.lines[0].gaps.push(Span {
+                start: wires.end,
+                end: wires.end + 500,
+            });
+            wires.end += 500;
+        }
+        let mut h = Host::default();
+        let j = h
+            .add(
+                name("jtag"),
+                jtag::definition(),
+                InputSpec::Wire {
+                    source: Box::new(wires),
+                    local: None,
+                },
+                jtag::Jtag::factory(64),
+                &[jtag::chain(&[4, 6])],
+                all(),
+            )
+            .unwrap();
+        let dp = h
+            .add(
+                name("dp"),
+                jtagdp::definition(),
+                InputSpec::Upstream(j),
+                jtagdp::JtagDp::factory(),
+                &[],
+                all(),
+            )
+            .unwrap();
+        let adi = h
+            .add(
+                name("adi"),
+                adiv5::adi_definition(),
+                InputSpec::Upstream(dp),
+                adiv5::Adi::factory(),
+                &[],
+                all(),
+            )
+            .unwrap();
+        let mem = h
+            .add(
+                name("mem"),
+                adiv5::mem_definition(),
+                InputSpec::Upstream(adi),
+                adiv5::Mem::factory(),
+                &[],
+                all(),
+            )
+            .unwrap();
+        h.run_until(|_| false).unwrap();
+        for (a, kind) in [
+            (dp, jtagdp::TRANSFER),
+            (adi, adiv5::AP_READ),
+            (mem, adiv5::MEM_READ),
+        ] {
+            let items = of(&h, a, &[kind]);
+            let (last, earlier) = items.split_last().unwrap();
+            assert!(earlier.iter().all(|i| i.cut.is_none()));
+            assert_eq!(last.cut, Some(cut), "{}", h.name(a));
+            assert_eq!(last.recorded_end(), None);
+        }
     }
 }

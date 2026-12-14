@@ -94,6 +94,9 @@ impl Names<'_> {
             i.start,
             i.end.map_or("-".into(), |e| e.to_string()),
         );
+        if let Some(cut) = i.cut {
+            out += &format!(" cut={}", cut.code());
+        }
         for f in &i.fields {
             let decl = kind.and_then(|k| k.fields.get(usize::from(f.field.0)));
             out += &format!(

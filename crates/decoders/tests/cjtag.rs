@@ -277,6 +277,10 @@ fn only_the_last_frame_is_cut(h: &Host, c: AnalysisId) {
     assert_eq!(kinds, [cjtag::FRAME, cjtag::TDO_PACKET], "{cut:?}");
     assert_eq!(cut[0].id, last.id);
     let ends = Some(Status::Incomplete(cjtag::RECORDING_ENDS));
+    assert!(
+        cut.iter()
+            .all(|i| i.cut == Some(escapement_tickwave_decode::Cut::RecordingEnd))
+    );
     assert!(cut.iter().all(|i| i.status == ends), "{cut:?}");
 }
 
@@ -778,9 +782,9 @@ fn lost_input_reaches_jtag_and_is_declared_again() {
         (Some(lost.start), Some(Status::Incomplete(jtag::GAP_CUT)))
     );
     assert!(
-        (of(&h, c, &[cjtag::FORMAT]).iter())
-            .any(|i| i.end == Some(lost.start)
-                && i.status == Some(Status::Incomplete(cjtag::GAP_CUT))),
+        (of(&h, c, &[cjtag::FORMAT]).iter()).any(|i| i.end == Some(lost.start)
+            && i.cut == Some(escapement_tickwave_decode::Cut::Gap)
+            && i.status == Some(Status::Incomplete(cjtag::GAP_CUT))),
         "the gap cuts the format"
     );
     // After the gap the TAP state is unknown, for that reason.
