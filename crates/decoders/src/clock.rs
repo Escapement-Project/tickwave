@@ -525,7 +525,13 @@ impl Clock {
         if self.lost.is_none() {
             self.lost = Some(at);
             self.end_burst();
-            self.close(at, Status::Incomplete(GAP_CUT), self.cut(at, Cut::Gap), out);
+            // A pause the input proves before the loss ends the session as a later rise would.
+            match (self.cut(at, Cut::Gap), self.last) {
+                (None, Some(last)) => {
+                    self.close(last.saturating_add(1), Status::Complete, None, out)
+                }
+                (cut, _) => self.close(at, Status::Incomplete(GAP_CUT), cut, out),
+            }
             self.last = None;
         }
     }

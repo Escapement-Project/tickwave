@@ -657,11 +657,14 @@ impl Decoder for Sessions {
                     span, unfinished, ..
                 } => {
                     self.reading.clear();
-                    self.close(
-                        Status::Incomplete(GAP_CUT),
-                        self.cut(unfinished.unwrap_or(span.start), Cut::Gap),
-                        &mut ex.out,
-                    );
+                    // A pause the input proves before the loss ends the session as a later
+                    // transfer would.
+                    let cut = self.cut(unfinished.unwrap_or(span.start), Cut::Gap);
+                    let status = match cut {
+                        Some(_) => Status::Incomplete(GAP_CUT),
+                        None => Status::Complete,
+                    };
+                    self.close(status, cut, &mut ex.out);
                     ex.lost(span.start, span.end);
                 }
                 _ => {}

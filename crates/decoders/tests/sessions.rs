@@ -5,7 +5,8 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Host, Id, InputSpec, Item, KindId, Ref, Setting, Span, Tick, Time, name,
+    AnalysisId, BindError, Host, Id, InputSpec, Item, KindId, Ref, Setting, Span, Status, Tick,
+    Time, name,
 };
 use escapement_tickwave_decoders::{sessions, swd};
 
@@ -678,12 +679,24 @@ fn only_a_proven_pause_before_loss_or_eof_ends_a_session() {
                     });
                 }
                 let (h, [_, a]) = run(w.clone(), &[("pause", ns(1000))]).unwrap();
+                let proven = !partial && tail > 1000;
                 for kind in [sessions::SESSION, sessions::GROUP] {
                     let items = of(&h, a, kind);
                     assert_eq!(items.len(), 1);
                     assert_eq!(
                         items[0].cut,
-                        (partial || tail <= 1000).then_some(boundary),
+                        (!proven).then_some(boundary),
+                        "{count} bits, tail {tail}, {boundary:?}"
+                    );
+                    // Complete where the pause is proven, or at the recording's end; a gap short
+                    // of one leaves it incomplete. Its end is its last transfer's either way.
+                    let status = match boundary {
+                        Gap if !proven => Status::Incomplete(sessions::GAP_CUT),
+                        _ => Status::Complete,
+                    };
+                    assert_eq!(
+                        (items[0].end, items[0].status),
+                        (Some(last), Some(status)),
                         "{count} bits, tail {tail}, {boundary:?}"
                     );
                 }

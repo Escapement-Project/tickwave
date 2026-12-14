@@ -213,7 +213,9 @@ boundaries, including when a decoder in the chain targets an earlier contract.
 the boundary. SWD supplies the earliest request it could still have framed, including
 a partial header. SWD sessions count a pause from the last transfer's end to that start,
 or to the start of the gap or end of contiguous input if sooner. A clock session counts
-from the last rise. Only a pause longer than the setting proves the session ended.
+from the last rise. Only a pause longer than the setting proves the session ended. A proven
+pause closes the session complete, with no cut, at its last transfer's end (a clock session just
+after its last rise), at a gap as at the recording's end.
 SWD skips writing a checkpoint while it holds a partial request's start across a gap.
 
 ## Stores, keeping and tallies

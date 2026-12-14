@@ -662,7 +662,21 @@ fn only_a_proven_pause_before_loss_or_eof_ends_a_clock_session() {
             let (h, a) = run_reading(w, &[("pause", Setting::Time(Time::us(10)))], 128);
             let session = of(&h, a, clock::SESSION);
             assert_eq!(session.len(), 1);
-            assert_eq!(session[0].cut, (tail <= 10000).then_some(boundary));
+            let proven = tail > 10000;
+            assert_eq!(session[0].cut, (!proven).then_some(boundary));
+            // A proven pause ends it just after its last rise, complete, wherever the input stops.
+            // Short of one, a gap ends it at the loss, incomplete; the recording's end just after
+            // its last rise.
+            let last = rises.last().unwrap() + 1;
+            let (end, status) = match boundary {
+                Gap if !proven => (at, Status::Incomplete(clock::GAP_CUT)),
+                _ => (last, Status::Complete),
+            };
+            assert_eq!(
+                (session[0].end, session[0].status),
+                (Some(end), Some(status)),
+                "tail {tail}, {boundary:?}"
+            );
         }
     }
 }
