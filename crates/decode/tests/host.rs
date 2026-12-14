@@ -3954,3 +3954,233 @@ fn provisional_settlement_follows_each_subscribers_own_items_in_order() {
 fn forward_settlement_still_waits_for_the_open_parent() {
     assert_eq!(child_deliveries(false), [('F', 10), ('I', 20), ('F', 70)]);
 }
+
+/// What a stacked analysis received: each piece's op, and each completed item.
+#[derive(Default)]
+struct Received {
+    ops: Vec<Op>,
+    items: Vec<escapement_tickwave_decode::Completed>,
+}
+
+struct Receives(Arc<Mutex<Received>>);
+
+impl Decoder for Receives {
+    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+        while let Some(d) = ex.receive() {
+            let mut got = self.0.lock().unwrap();
+            match d {
+                Delivery::Piece { piece, .. } => got.ops.push(piece.op().clone()),
+                Delivery::Item { item, .. } => got.items.push(*item),
+                _ => {}
+            }
+        }
+        if ex.more() { Pause::Work } else { Pause::Input }
+    }
+}
+
+const BEFORE_READS: Contract = Contract { major: 1, minor: 1 };
+
+/// A frame with a word, a name and a phase field the probe drives, one batch.
+fn driven_frame() -> Vec<Op> {
+    let f = frame(10);
+    vec![
+        open(f, 10),
+        set(f, V, Value::Word { value: 7, bits: 8 }),
+        set(f, N, Value::Name(1)),
+        Op::Set {
+            id: f,
+            field: P,
+            value: Value::Phase,
+            span: Some(Span { start: 10, end: 20 }),
+            driver: Some(Role(0)),
+        },
+        close(f, 20),
+    ]
+}
+
+/// An input of contract 1.2 receives no driver, and one that names the fields it reads of a kind
+/// receives only those: as pieces and as completed items, and whether or not another input of
+/// the same analysis takes drivers. The analysis's own items keep theirs.
+#[test]
+fn an_input_receives_the_fields_it_reads_and_from_contract_1_2_no_drivers() {
+    let p_driven = |driver| Op::Set {
+        id: frame(10),
+        field: P,
+        value: Value::Phase,
+        span: Some(Span { start: 10, end: 20 }),
+        driver,
+    };
+    let undriven = |ops: Vec<Op>| -> Vec<Op> {
+        (ops.into_iter())
+            .map(|op| match op {
+                Op::Set {
+                    driver: Some(_), ..
+                } => p_driven(None),
+                op => op,
+            })
+            .collect()
+    };
+    let fields = |c: &escapement_tickwave_decode::Completed| -> Vec<(FieldId, Option<Role>)> {
+        c.fields.iter().map(|f| (f.field, f.driver)).collect()
+    };
+    // Every input together, some taking drivers; then those of 1.2 alone.
+    for mixed in [true, false] {
+        let (mut h, a) = toy_host(vec![], HostOptions::default());
+        let mut add = |n: &'static str, input: UpstreamDecl, contract: Contract| {
+            let got = Arc::new(Mutex::new(Received::default()));
+            let g = got.clone();
+            let def = Definition::new(n, 1, toy_schema())
+                .with_inputs([input])
+                .with_contract(contract);
+            h.add(
+                name(n),
+                Arc::new(def),
+                InputSpec::Upstream(a),
+                Box::new(move |_, _| Box::new(Receives(g.clone()))),
+                &[],
+                all(),
+            )
+            .unwrap();
+            got
+        };
+        let pieces = || UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]);
+        let completed = || UpstreamDecl::new("in", Mode::Completed).with_kinds(["frame"]);
+        let every = add("every", pieces(), CONTRACT);
+        let word = add("word", pieces().with_fields("frame", ["v"]), CONTRACT);
+        let named = add(
+            "named",
+            completed().with_fields("frame", ["n", "p"]),
+            CONTRACT,
+        );
+        let older = mixed.then(|| {
+            (
+                add("older", pieces(), BEFORE_READS),
+                add("older items", completed(), BEFORE_READS),
+            )
+        });
+        h.submit(batch(&h, a, 0, driven_frame())).unwrap();
+        while h.step().unwrap() {}
+        assert_eq!(
+            every.lock().unwrap().ops,
+            undriven(driven_frame()),
+            "{mixed}"
+        );
+        let f = frame(10);
+        assert_eq!(
+            word.lock().unwrap().ops,
+            vec![
+                open(f, 10),
+                set(f, V, Value::Word { value: 7, bits: 8 }),
+                close(f, 20)
+            ],
+            "{mixed}: the word alone"
+        );
+        let items = &named.lock().unwrap().items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(fields(&items[0]), [(N, None), (P, None)], "{mixed}");
+        if let Some((older, older_items)) = older {
+            assert_eq!(
+                older.lock().unwrap().ops,
+                driven_frame(),
+                "before 1.2, drivers"
+            );
+            let items = &older_items.lock().unwrap().items;
+            assert_eq!(
+                fields(&items[0]),
+                [(V, None), (N, None), (P, Some(Role(0)))]
+            );
+        }
+        let own = h.store(a).items().values().next().unwrap().clone();
+        assert_eq!(
+            own.field(P).unwrap().driver,
+            Some(Role(0)),
+            "its own item's"
+        );
+    }
+}
+
+/// The fields an input reads and an output-only setting are checked when the decoder is added:
+/// each names what there is, contract 1.2 adds both, and binding finds the fields upstream.
+#[test]
+fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
+    let (mut h, a) = toy_host(vec![], HostOptions::default());
+    let mut stack = |n: &'static str, input: UpstreamDecl, contract: Contract| {
+        let def = Definition::new(n, 1, toy_schema())
+            .with_inputs([input])
+            .with_contract(contract);
+        h.add(
+            name(n),
+            Arc::new(def),
+            InputSpec::Upstream(a),
+            Box::new(|_, _| Box::new(Swallow)),
+            &[],
+            all(),
+        )
+    };
+    let pieces = || UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]);
+    assert_eq!(
+        stack("a", pieces().with_fields("child", ["v"]), CONTRACT).unwrap_err(),
+        BindError::Schema(SchemaError::FieldsKind {
+            input: name("in"),
+            kind: name("child"),
+        }),
+        "a kind it doesn't read"
+    );
+    assert!(matches!(
+        stack(
+            "b",
+            pieces()
+                .with_fields("frame", ["v"])
+                .with_fields("frame", ["n"]),
+            CONTRACT
+        ),
+        Err(BindError::Schema(SchemaError::FieldsKind { .. }))
+    ));
+    assert!(matches!(
+        stack("c", pieces().with_fields("frame", ["v"]), BEFORE_READS),
+        Err(BindError::Schema(SchemaError::Later { .. }))
+    ));
+    assert_eq!(
+        stack("d", pieces().with_fields("frame", ["nope"]), CONTRACT).unwrap_err(),
+        BindError::UnknownField {
+            upstream: name("toy"),
+            kind: name("frame"),
+            field: name("nope"),
+        }
+    );
+    assert!(stack("e", pieces().with_fields("frame", ["v", "p"]), CONTRACT).is_ok());
+    let wired = |settings: Vec<SettingDecl>, contract: Contract| {
+        let def = (*toy())
+            .clone()
+            .with_settings(settings)
+            .with_contract(contract);
+        Host::default().add(
+            name("wired"),
+            Arc::new(def),
+            InputSpec::Wire {
+                source: Box::new(Nothing::default()),
+                local: None,
+            },
+            Box::new(|_, _| Box::new(script(vec![]))),
+            &[],
+            all(),
+        )
+    };
+    let marked = |fields: Vec<&'static str>| SettingDecl::flag("f", false).output_only(fields);
+    assert!(wired(vec![marked(vec!["v", "b"])], CONTRACT).is_ok());
+    assert!(
+        wired(vec![marked(vec![])], CONTRACT).is_ok(),
+        "drivers alone"
+    );
+    assert_eq!(
+        wired(vec![marked(vec!["nope"])], CONTRACT).unwrap_err(),
+        BindError::Schema(SchemaError::OutputField {
+            setting: name("f"),
+            field: name("nope"),
+        })
+    );
+    assert!(matches!(
+        wired(vec![marked(vec!["v"])], BEFORE_READS),
+        Err(BindError::Schema(SchemaError::Later { .. }))
+    ));
+}

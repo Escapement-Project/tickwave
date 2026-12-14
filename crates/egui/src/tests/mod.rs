@@ -780,9 +780,10 @@ pub fn drawn(h: &Harness<'_, Host>) -> Shown {
     shown(&h.ctx, h.state().id.expect("a graph")).expect("a frame drawn")
 }
 
-/// Steps until an answer has landed.
+/// Steps, ten seconds at most, until an answer has landed.
 pub fn wait(h: &mut Harness<'_, Host>) -> Arc<Answer> {
-    for _ in 0..400 {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(10) {
         h.step();
         if let Some(a) = viewer(h).answer() {
             h.step();
@@ -891,9 +892,10 @@ pub fn stepped(h: &mut Harness<'_, Host>, what: &str, done: impl Fn(&Harness<'_,
     }
 }
 
-/// Steps until the answer held is for `window`, then draws it.
+/// Steps, ten seconds at most, until the answer held is for `window`, then draws it.
 pub fn answered(h: &mut Harness<'_, Host>, window: Range<i64>) -> Arc<Answer> {
-    for _ in 0..400 {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(10) {
         h.step();
         if let Some(a) = viewer(h).answer()
             && a.window == window

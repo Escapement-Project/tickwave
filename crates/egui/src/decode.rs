@@ -384,6 +384,12 @@ impl Decode {
         self.wake();
     }
 
+    /// The window of the last `show` the worker has taken in and asked for, for the tests.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> Option<Range<i64>> {
+        self.lock().shown.as_ref().map(|a| a.window.clone())
+    }
+
     /// The analyses as the view draws them, the worker kept off them until the guard drops.
     pub(crate) fn lock(&self) -> InnerGuard<'_> {
         self.shared.wants.store(true, Ordering::Release);
@@ -1693,7 +1699,7 @@ fn zoomed(
         return Some(z);
     }
     let src = r.source(z.lane, window);
-    if !(src.to_counts || src.density.crowded(window, width)) || z.left == 0 {
+    if !src.counted(window, width) || z.left == 0 {
         return None;
     }
     let asked = Asked {
@@ -1788,6 +1794,10 @@ fn panel(
             .collect(),
         ask: &mut ask,
         beyond,
+        selected_provisional: state
+            .panel
+            .selected
+            .is_some_and(|(k, _)| r.lanes.get(k).is_some() && r.source(k, &window).provisional),
         step: &mut step,
         back,
     };

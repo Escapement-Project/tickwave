@@ -152,6 +152,13 @@ more places than it takes: `share = 2` or `share = 0.5`. The decoder reads the w
 (`Bound::decimal`), 200 or 50. It holds no float, so a decoder compares it exactly, in integers. A
 value with more places than the setting takes is refused, and the refusal says how many it takes.
 
+A setting may change only what its decoder emits (`SettingDecl::output_only`). It names the fields
+whose values it may change, besides who drives each spanned field. Whatever its value, the decoder
+keeps the same state and emits the same items at the same ticks, but for those fields and drivers.
+cJTAG's `tdo_at_least`, `pad` and `assume_qualified` are such settings. Each changes who drives, and
+`tdo_at_least` and `assume_qualified` also change a Scan Packet's `driver` field. Such a setting can
+change while a decode record's checkpoints still apply (FORMAT.md, "Using a record").
+
 ## Measures
 
 A kind may declare a measure on one of its definition's wire ports: the rate or the period of the
@@ -184,6 +191,15 @@ The host delivers each in order with the rest of the upstream's output: its star
 moves, its losses at their place among its items, and its end. A stacked decoder declares each loss
 it receives again, so a gap shows on every track of the chain.
 
+An input may name the fields it reads of each kind (`UpstreamDecl::with_fields`), and the host
+delivers only those. Where it names none for a kind, it gets every field. JTAG on cJTAG reads a
+Scan Packet's TMS, TDI, TDO and advance. Who drives a field is no input to a decoder of contract 1.2:
+the host delivers its upstream's items to it without drivers.
+
+The fields an input reads, output-only settings and items delivered without drivers are part of
+version 1.2 of the contract. A decoder that declares fields or an output-only setting targets 1.2,
+and a host of 1.1 refuses it. A decoder that targets 1.1 or earlier receives drivers.
+
 ## Stores, keeping and tallies
 
 A store holds the items still open, and whole items only where they meet a span a view asked to
@@ -208,6 +224,11 @@ more will start in the window. The window chain's stores keep the window's items
 them. It reads each analysis once that analysis's own run will start nothing more in the window,
 before the analyses stacked on it get there, so the wire's items draw first. Until then an analysis
 draws what it drew before, so the tracks fill in and nothing goes blank while a window settles.
+
+An item still open when an exact window stops decoding has a break in its box's right edge
+and a question mark where it fits. The forward pass can close a summary in the same window.
+For other items, such as a TAP state or a WAIT run, the end stays unknown until a new
+window reads far enough to find it.
 
 A window the forward pass hasn't reached yet starts at its own start instead, without context. Its
 items are provisional: they say what they can't know, and the view marks them. Once the pass is past
@@ -245,6 +266,9 @@ gantt
 A checkpoint restores only onto the chain it was taken of: the same decoders, at the same versions
 and settings, reading the same input. A stacked analysis takes its upstream's output only as it
 comes, so changing an analysis's settings (`rebind`) decodes its whole chain again from the start.
+A decode record's checkpoints (below) still restore a chain whose settings changed only in
+output-only ones, where every analysis downstream targets contract 1.2 and none reads a field they
+change.
 
 A recording can carry checkpoints of its own, in its decode record ([FORMAT.md,
 "Decode record"](FORMAT.md#decode-record)). The record also holds the summaries (below), and a
@@ -371,8 +395,10 @@ a window holds a summary item open across its end, the view shows the record's c
 the record doesn't give whole decodes as it would without a record, and so does a chain whose
 checkpoint breaks as a window fetches it. A reader's change reads the record again for the analyses
 as changed: a chain changed runs its pass from the start, and one changed back takes the record
-again. An analysis's decoder dialog says what it takes from the record, and why not where it
-doesn't.
+again. A chain changed only in output-only settings keeps the record's checkpoints. Its windows are
+derived from them at once, exact, while its pass runs from the start for the counts and summaries
+of the analysis changed and those it feeds. An analysis's decoder dialog says what it takes from the
+record, and why not where it doesn't.
 
 The sidecar's aliases of decoded items ([ANNOTATIONS.md,
 "Decoded items"](ANNOTATIONS.md#decoded-items)) are markers here, read from the sidecar bundled in

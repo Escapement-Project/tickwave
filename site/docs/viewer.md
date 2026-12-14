@@ -490,8 +490,11 @@ setting is marked with what it takes, and the dialog stays open. Reset puts ever
 its default, and Cancel or Escape closes the dialog unchanged.
 
 A change decodes the analysis's chain again from the start. The window on screen decodes at once,
-ahead of that pass, and draws pale and dashed until the pass reaches it. The selection stays, and
-it's read again once the change has decoded over it.
+ahead of that pass, and draws pale and dashed until the pass reaches it. Some settings only change
+who the decoder says drives a line, such as cJTAG's Least TDO element. Where the recording has a
+decode record, a change to those alone keeps the record's checkpoints, the places a view decodes
+any stretch from, so the window draws its final items at once. The selection stays, and it's read
+again once the change has decoded over it.
 
 The ⋯ beside Panel has Use the recording's settings, which puts the decoders back as the
 recording's sidecar has them, in its order. It then reads Use my settings, which puts yours back,

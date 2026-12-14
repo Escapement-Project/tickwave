@@ -11,8 +11,8 @@ use common::*;
 use escapement_tickwave_decode::recipe::{self, Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, Decoder, Definition, Exchange, Host, HostOptions, Id, Item, Pause, Restorer, Span,
-    Tick,
+    AnalysisId, Contract, Decoder, Definition, Exchange, Host, HostOptions, Id, InputDecl, Item,
+    Pause, Restorer, Setting, Span, Tick, Time, name,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record as rec;
@@ -149,6 +149,22 @@ fn options() -> Options {
 fn written(rec: &Arc<Recording>, recipe: &Recipe, reg: &Registry) -> record::Written {
     record::write_with(rec, recipe, reg, options()).unwrap()
 }
+
+/// `written`, with checkpoints every `spacing` units of work.
+fn written_every(
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    reg: &Registry,
+    spacing: u64,
+) -> record::Written {
+    let mut o = options();
+    o.spacing = spacing;
+    record::write_with(rec, recipe, reg, o).unwrap()
+}
+
+/// The work between checkpoints of the small cJTAG recordings: three on the fixture, eleven on the
+/// session of paused packets.
+const CJTAG_SPACING: u64 = 1 << 9;
 
 fn expect(rec: &Recording) -> rec::Expect {
     rec::Expect::new(*rec.content_id().unwrap().as_bytes(), rec.length())
@@ -1749,4 +1765,301 @@ fn a_windows_open_summaries_take_the_records_closed_items_once_it_has_settled() 
     got_sorted.sort();
     assert_eq!(got_sorted, want);
     assert!(own.items().values().all(|i| i.end.is_some()) && own.open_count() == 0);
+}
+
+/// The cJTAG fixture, two OScan1 sessions, with the recipe its generated record takes: cJTAG, and
+/// JTAG on it over a 4-bit IR.
+fn cjtag() -> (Arc<Recording>, Recipe) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let file = std::fs::read(root.join("testdata/decoders/cjtag.tickwave")).unwrap();
+    let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
+    let recipe = std::fs::read_to_string(root.join("web/fixtures/cjtag.recipe.toml")).unwrap();
+    (rec, Recipe::parse(&recipe).unwrap())
+}
+
+/// The JTAG-DAP fixture with the recipe its generated record takes: JTAG, JTAG-DP, ADIv5 and
+/// MEM-AP.
+fn jtag_dap() -> (Arc<Recording>, Recipe) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let file = std::fs::read(root.join("testdata/decoders/jtag-dap.tickwave")).unwrap();
+    let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
+    let recipe = std::fs::read_to_string(root.join("web/fixtures/jtag-dap.recipe.toml")).unwrap();
+    (rec, Recipe::parse(&recipe).unwrap())
+}
+
+/// An OScan1 session whose every Scan Packet comes 10 µs after the one before, across about 33 of a
+/// decode record's 100 µs windows: where a packet starts then turns on the burst gap.
+fn cjtag_paused() -> Arc<Recording> {
+    let mut g = cjtag_wire::Gen {
+        t: 1_000,
+        line: false,
+        edges: Default::default(),
+    };
+    g.activate_oscan1();
+    for &(m, i, o) in &cjtag_wire::session_clocks() {
+        g.t += 10_000;
+        g.clock_oscan1(m, i, o);
+    }
+    let line = |k: usize| Line {
+        edges: g.edges[k].clone(),
+        ..Line::default()
+    };
+    let w = Wires {
+        lines: vec![line(0), line(1)],
+        end: g.t + 100,
+        reversed: false,
+    };
+    recording(&w, ["TCKC", "TMSC"])
+}
+
+/// `recipe` with analysis `id`'s setting `key` at `value`.
+fn setting(recipe: &Recipe, id: &str, key: &str, value: Setting) -> Recipe {
+    let mut r = recipe.clone();
+    let a = r.analyses.iter_mut().find(|a| a.id == id).unwrap();
+    a.settings.retain(|(k, _)| k != key);
+    a.settings.push((key.to_owned(), value));
+    r
+}
+
+/// Each item `seen` holds, in full, as the tests compare them.
+fn rendered(seen: &Seen) -> Vec<String> {
+    seen.values()
+        .flat_map(|items| items.values().map(shown))
+        .collect()
+}
+
+fn time(t: &str) -> Setting {
+    Setting::Time(Time::parse(t).unwrap())
+}
+
+/// cJTAG's output-only settings, each at a value other than the fixtures' default.
+fn output_only() -> [(&'static str, Setting); 3] {
+    [
+        ("tdo_at_least", time("200 ns")),
+        ("assume_qualified", Setting::Flag(true)),
+        ("pad", Setting::Name(name("nobody"))),
+    ]
+}
+
+/// The state a pass of `recipe` holds of `root`'s chain at each of record `w`'s checkpoints of it,
+/// as a record keeps it, against the record's: how many are the same, how many differ, and how
+/// many the pass passed without stopping there quiet.
+fn at_checkpoints(
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    reg: &Registry,
+    w: &record::Written,
+    root: &str,
+) -> (usize, usize, usize) {
+    let opened = rec::Opened::open_whole(&w.record, &expect(rec)).unwrap();
+    let wire = (opened.head.analyses.iter())
+        .position(|a| a.id == root)
+        .unwrap() as u32;
+    let mut targets = vec![];
+    for (f, frame) in opened.head.frames.iter().enumerate() {
+        if frame.wire != wire {
+            continue;
+        }
+        let (offset, len) = opened.frame_at(f).unwrap();
+        let bytes = &w.record[offset as usize..(offset + u64::from(len)) as usize];
+        let states = opened.checkpoints(f, bytes).unwrap();
+        targets.extend(frame.checkpoints.iter().map(|e| e.consumed).zip(states));
+    }
+    let mut h = bound(rec, recipe, reg, &[]);
+    let id = h.index(root).unwrap();
+    let mut next = targets.into_iter().peekable();
+    let (mut same, mut differ, mut missed) = (0, 0, 0);
+    while h.step().unwrap() {
+        let at = h.consumed(id);
+        while next.next_if(|(c, _)| *c < at).is_some() {
+            missed += 1;
+        }
+        if h.quiet_below(id)
+            && let Some((_, want)) = next.next_if(|(c, _)| *c == at)
+        {
+            match h.checkpoint_data(id) {
+                Ok((_, _, got)) if got == want => same += 1,
+                _ => differ += 1,
+            }
+        }
+    }
+    (same, differ, missed + next.count())
+}
+
+/// A setting cJTAG marks output-only leaves the chain's state at every one of a record's
+/// checkpoints as the record holds it, on the cJTAG fixture and on a session of paused packets,
+/// though what cJTAG emits differs. A burst gap past the pause, which moves where a paused packet
+/// starts, leaves another.
+#[test]
+fn an_output_only_setting_leaves_the_state_at_every_checkpoint_and_the_burst_gap_doesnt() {
+    let reg = registry();
+    let (fixture, recipe) = cjtag();
+    let mut controls = 0;
+    for rec in [fixture, cjtag_paused()] {
+        let w = written_every(&rec, &recipe, &reg, CJTAG_SPACING);
+        let n = w.stats.checkpoints;
+        assert!(n >= 3, "{n} checkpoints");
+        let every = rendered(&unbroken(&rec, &recipe, &reg));
+        assert_eq!(at_checkpoints(&rec, &recipe, &reg, &w, "cjtag"), (n, 0, 0));
+        for (key, value) in output_only() {
+            let other = setting(&recipe, "cjtag", key, value);
+            let got = at_checkpoints(&rec, &other, &reg, &w, "cjtag");
+            assert_eq!(got, (n, 0, 0), "{key}: the same, differing, missed");
+            if key == "tdo_at_least" {
+                assert!(
+                    rendered(&unbroken(&rec, &other, &reg)) != every,
+                    "what it emits"
+                );
+            }
+        }
+        let other = setting(&recipe, "cjtag", "burst_gap", time("20 us"));
+        controls += at_checkpoints(&rec, &other, &reg, &w, "cjtag").1;
+    }
+    assert!(controls > 0, "the burst gap leaves another state");
+}
+
+/// A record's checkpoints restore a chain whose settings differ from the record's only in those
+/// cJTAG marks output-only, every analysis that reads cJTAG at contract 1.2 and reading none of
+/// the fields they change, the packets' driver; not where a setting reaches a state, upstream or
+/// in a middle layer, nor without the mark, nor where JTAG takes drivers or reads every field of
+/// a packet. The changed analysis and what reads it take neither summaries nor an overview.
+#[test]
+fn a_chains_checkpoints_restore_where_only_output_only_settings_differ() {
+    let reg = registry();
+    let (rec, recipe) = cjtag();
+    let w = written(&rec, &recipe, &reg);
+    // Whether the chain takes all the record's checkpoints, and each analysis whether its
+    // summaries and its overview.
+    let reading = |recipe: &Recipe, reg: &Registry| {
+        let h = bound(&rec, recipe, reg, &[]);
+        let opened = rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap();
+        let r = Reading::new(opened, &h, recipe);
+        let id = |n: &str| h.index(n).unwrap();
+        let taken = r.checkpoints(id("cjtag")).map(|c| c.len());
+        let each: Vec<(bool, bool)> = ["cjtag", "jtag"]
+            .map(|n| (r.summaries(id(n)).is_ok(), r.density(id(n)).is_ok()))
+            .into();
+        (taken == Ok(w.stats.checkpoints), each)
+    };
+    let both = |b: bool| vec![(b, b); 2];
+    assert_eq!(reading(&recipe, &reg), (true, both(true)));
+    for (key, value) in output_only() {
+        let other = setting(&recipe, "cjtag", key, value);
+        assert_eq!(reading(&other, &reg), (true, both(false)), "{key}");
+    }
+    for (id, key, value) in [
+        ("cjtag", "burst_gap", time("5 us")),
+        ("cjtag", "start_up", Setting::Name(name("offline"))),
+    ] {
+        let other = setting(&recipe, id, key, value);
+        assert_eq!(reading(&other, &reg), (false, both(false)), "{key}");
+    }
+    // JTAG's chain, a middle layer: cJTAG's part stands, JTAG's and the chain's checkpoints don't.
+    let other = setting(&recipe, "jtag", "chain", Setting::List(vec![5]));
+    assert_eq!(
+        reading(&other, &reg),
+        (false, vec![(true, true), (false, false)])
+    );
+
+    let tdo = setting(&recipe, "cjtag", "tdo_at_least", time("200 ns"));
+    let pad = setting(&recipe, "cjtag", "pad", Setting::Name(name("nobody")));
+    // Without the mark.
+    let unmarked = changed(&reg, "cjtag", |d| {
+        for s in &mut d.settings {
+            s.output_only = None;
+        }
+    });
+    assert!(!reading(&tdo, &unmarked).0, "tdo_at_least unmarked");
+    // JTAG reading every field of a packet, its driver among them: the TDO threshold changes what
+    // it reads, the PAD driver only who drives.
+    let every_field = |d: &mut Definition| {
+        for i in &mut d.inputs {
+            if let InputDecl::Upstream(u) = i {
+                u.fields.clear();
+            }
+        }
+    };
+    let reads_all = changed(&reg, "jtag", every_field);
+    assert!(!reading(&tdo, &reads_all).0, "JTAG reads the driver");
+    assert!(reading(&pad, &reads_all).0, "JTAG reads no driver");
+    // JTAG of contract 1.1, which takes who drives.
+    let older = changed(&reg, "jtag", |d| {
+        every_field(d);
+        d.contract = Contract { major: 1, minor: 1 };
+    });
+    assert!(!reading(&pad, &older).0, "JTAG takes drivers");
+
+    // JTAG-DP's TAP, a middle layer of the JTAG-DAP fixture's chain.
+    let (rec, recipe) = jtag_dap();
+    let w = written(&rec, &recipe, &reg);
+    let taken = |recipe: &Recipe| {
+        let h = bound(&rec, recipe, &reg, &[]);
+        let opened = rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap();
+        let r = Reading::new(opened, &h, recipe);
+        r.checkpoints(h.index("jtag").unwrap()).is_ok()
+    };
+    assert!(taken(&recipe));
+    let dp = recipe
+        .analyses
+        .iter()
+        .find(|a| a.decoder == "jtag-dp")
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        !taken(&setting(&recipe, &dp, "tap", Setting::Int(1))),
+        "JTAG-DP's TAP"
+    );
+    assert!(!taken(&setting(
+        &recipe,
+        "jtag",
+        "chain",
+        Setting::List(vec![4, 5])
+    )));
+}
+
+/// A window derived from a record's checkpoint under a cJTAG setting the record wasn't made with,
+/// one it marks output-only, holds what a pass from the start under that setting holds there,
+/// each item in full and under the same id: on the cJTAG fixture and on a session of paused
+/// packets, in windows between each pair of checkpoints. The TDO threshold changes some of them.
+#[test]
+fn a_window_from_a_checkpoint_under_an_output_only_setting_holds_what_a_pass_under_it_holds() {
+    let reg = registry();
+    let (fixture, recipe) = cjtag();
+    for rec in [fixture, cjtag_paused()] {
+        let w = written_every(&rec, &recipe, &reg, CJTAG_SPACING);
+        let unchanged = unbroken(&rec, &recipe, &reg);
+        for (key, value) in output_only() {
+            let other = setting(&recipe, "cjtag", key, value);
+            let every = unbroken(&rec, &other, &reg);
+            let host = bound(&rec, &other, &reg, &[]);
+            let opened = rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap();
+            let r = Reading::new(opened, &host, &other);
+            let at = r
+                .checkpoints(host.index("cjtag").unwrap())
+                .unwrap()
+                .to_vec();
+            let mut changes = 0;
+            for p in at.windows(2) {
+                let (c, n) = (p[0].entry.consumed, p[1].entry.consumed);
+                for window in [
+                    Span { start: c, end: n },
+                    Span {
+                        start: (c + n) / 2,
+                        end: n,
+                    },
+                ] {
+                    let got = derived(&rec, &other, &reg, &w.record, "cjtag", window, None);
+                    if let Err(e) = alike(&got, &of_window(&every, window), &every, window) {
+                        panic!("{key} {window:?}: {e}");
+                    }
+                    let before = of_window(&unchanged, window);
+                    changes += usize::from(alike(&got, &before, &unchanged, window).is_err());
+                }
+            }
+            if key == "tdo_at_least" {
+                assert!(changes > 0, "the TDO threshold changes no window");
+            }
+        }
+    }
 }

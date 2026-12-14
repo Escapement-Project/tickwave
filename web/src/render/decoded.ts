@@ -533,9 +533,31 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const y0 = row.top + item.lane * LANE_PX + PAD;
     const y1 = row.top + (item.lane + 1) * LANE_PX - PAD;
     const picked = (s: Picked | null) => s !== null && s.analysis === k && sameKey(s.key, item.key);
-    if (picked(d.selected)) batch.stroke(p.ink, 2, x0, y0, x1 - x0, y1 - y0);
-    else batch.stroke(item.condition ? p.attention : p.ink2, 1, x0, y0, x1 - x0, y1 - y0, dashed);
-    const room = x1 - x0 - 2 * PAD;
+    const selected = picked(d.selected);
+    const colour = selected ? p.ink : item.condition ? p.attention : p.ink2;
+    const width = selected ? 2 : 1;
+    let room = x1 - x0 - 2 * PAD;
+    if (item.open && !dashed) {
+      const inset = Math.min(width, x1 - x0) / 2;
+      const mid = (y0 + y1) / 2;
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(x1 - inset, mid - PAD);
+      ctx.lineTo(x1 - inset, y0 + inset);
+      ctx.lineTo(x0 + inset, y0 + inset);
+      ctx.lineTo(x0 + inset, y1 - inset);
+      ctx.lineTo(x1 - inset, y1 - inset);
+      ctx.lineTo(x1 - inset, mid + PAD);
+      ctx.stroke();
+      const mark = d.measure("?", labelFont);
+      if (mark <= room) {
+        texts.push([labelFont, p.ink, "right", "?", x1 - PAD, mid + 4]);
+        room -= mark + PAD;
+      }
+    } else {
+      batch.stroke(colour, width, x0, y0, x1 - x0, y1 - y0, dashed && !selected);
+    }
     if (room > 0) {
       const shown = item.labels.find((text) => d.measure(text, labelFont) <= room);
       if (shown) texts.push([labelFont, p.ink, "left", shown, x0 + PAD, (y0 + y1) / 2 + 4]);

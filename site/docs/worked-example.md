@@ -265,17 +265,25 @@ the TDO packet.
 2. Set Least TDO element to `100 ns`, and press Save. That setting is the least time a TDO element
    runs, from fall to fall, for the target to have driven it, and the sidecar's table gives 50 ns.
 
-The line over the plot says cJTAG is decoding from the start. The record holds the chain with
-other settings. The browser decodes the window on screen at once, ahead of the pass. It starts
-without the earlier packets, so the frame row is empty. The alias goes pale and dashed until
-the pass reaches it. The panel keeps the selected frame and its last reading in the meantime.
+The tracks redraw at once with their final items. The frame row keeps its frames, the alias keeps
+its label over the TDO packet, and the panel keeps the selected frame. cJTAG outlines the OScan1
+packets in the attention ink, as each holds a value it couldn't know. That's who drove its TDO
+element, which runs shorter than 100 ns.
 
-![The provisional tracks after Save, with the alias pale and dashed and the panel still showing the selected frame.](img/worked-example/pending-day.webp)
+Least TDO element only decides whether the target drove a TDO element, so cJTAG reads the same
+packets and frames whatever its value. The record's checkpoints still apply, and the browser
+decodes the window from the nearest one before it. The line over the plot says cJTAG is decoding
+from the start. That pass gives the counts and summaries of cJTAG and the decoders stacked on it,
+as the record's were made with 50 ns. Press the track's name again, and its dialog says "Its items
+from the decode record, its counts from the pass".
+
+![The tracks after Save, drawn with their final items: the line over the plot says cJTAG is decoding from the start, the OScan1 packets are outlined in the attention ink, the frame row holds the selected frame, the alias's label is over the TDO packet, and the panel shows the selected frame.](img/worked-example/changed-day.webp)
 
 3. Press ⋯ beside Panel and choose Use the recording's settings.
 
-The line goes away. The tracks and the alias draw from the record again at once. The frame stays
-selected. Choose Use my settings to put your 100 ns back.
+The line goes away, and so do the packets' outlines. The tracks take everything from the record
+again, their counts included. The frame stays selected. Choose Use my settings to put your 100 ns
+back.
 
 ![The restored tracks with the frame selected and Use my settings in the menu beside Panel.](img/worked-example/restored-day.webp)
 

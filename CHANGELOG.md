@@ -53,6 +53,9 @@ view crate's `Recording::try_notes` and `Recording::notes_anywhere` are public: 
 a lane lays them out, without a query, and whether any lies on given channels anywhere in the
 recording.
 
+A long item no longer disappears just because an exact window stops decoding before it closes.
+A break in the box's right edge marks the unknown end, with a question mark where it fits.
+
 Wide views can show counts even on sparse decode tracks. Zoom in to see the items.
 
 After a decoder settings change, the tracks on screen redraw sooner, before decoding finishes.
@@ -60,6 +63,16 @@ After a decoder settings change, the tracks on screen redraw sooner, before deco
 Decoded items stay visible at the edges as you zoom in several steps in a row.
 
 After a decoder settings change, `settled()` waits for the tracks to redraw.
+
+On a recording with a decode record, changing cJTAG's least TDO element, its PAD driver or whether
+TDO counts as driven while unknown redraws the tracks on screen at once with their final items,
+rather than provisional ones until decoding catches up.
+
+The decode crate implements version 1.2 of the decoder contract. A stacked input may name the fields
+it reads of a kind (`UpstreamDecl::with_fields`), and the host delivers only those. A setting may be
+marked as changing only its decoder's output (`SettingDecl::output_only`). A decoder built with
+`Definition::new` targets 1.2 and receives its upstream's items without who drives each field. One
+that needs them targets 1.1, with `Definition::with_contract`.
 
 Views and insets stay sharp when you zoom the page or move it to another display.
 

@@ -146,6 +146,10 @@ fn synthetic(reads: u32, spread: bool) -> Vec<u8> {
 
 /// `synthetic`, its channels quiet for `quiet` ticks after their last edge.
 fn synthetic_quiet(reads: u32, spread: bool, quiet: i64) -> Vec<u8> {
+    recorded_bits(&swd_bits(reads).0, spread, quiet)
+}
+
+fn recorded_bits(bits: &[bool], spread: bool, quiet: i64) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let digital = |n: &str| {
         DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
@@ -171,8 +175,7 @@ fn synthetic_quiet(reads: u32, spread: bool, quiet: i64) -> Vec<u8> {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         115 + i64::from(seed >> 16) % 21
     };
-    let (bits, _) = swd_bits(reads);
-    for &b in &bits {
+    for &b in bits {
         if b != level {
             wr.edge(1, at).unwrap();
             level = b;
@@ -1873,8 +1876,114 @@ fn a_chain_over_budget_leaves_the_other_chains_plan_intact() {
     }
 }
 
+fn waits(reads: usize) -> Vec<u8> {
+    let mut bits = vec![false; 8];
+    for _ in 0..reads {
+        bits.extend([
+            true, false, true, true, true, true, false, true, true, false, true, false, true,
+            false, false,
+        ]);
+    }
+    bits.resize(6108, false);
+    recorded_bits(&bits, false, PERIOD)
+}
+
+fn exact_lane(file: &[u8], recipe: &str) -> Session {
+    let (_, held) = served(recorded_every(file, recipe, 512));
+    let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
+    s.window(&window(500_000, 501_000, 970.)).unwrap();
+    step_until(&mut s, |s| !s.deriving());
+    s
+}
+
+const TAP: Key = Key {
+    kind: 0,
+    anchor: 0,
+    disc: 0,
+};
+const WAIT_RUN: Key = Key {
+    kind: 11,
+    anchor: 2135,
+    disc: 0,
+};
+
+fn unknown_end(s: &mut Session, key: Key) {
+    let a = s.answer();
+    let lane = &a[0];
+    assert_eq!(lane["provisional"], false);
+    let shown = lane["items"]
+        .as_array()
+        .expect("selectable boxes")
+        .iter()
+        .find(|i| i["key"] == json!(key))
+        .unwrap();
+    assert_eq!(shown["open"], true);
+    assert!(
+        shown["hover"]
+            .as_str()
+            .unwrap()
+            .ends_with("end not yet known")
+    );
+    let selected = s.select(0, key);
+    assert_eq!(selected["status"], "end not yet known");
+    assert!(
+        selected["text"]
+            .as_str()
+            .unwrap()
+            .contains("end not yet known")
+    );
+    assert!(!selected["when"].as_str().unwrap().contains(" for "));
+}
+
 #[test]
-fn a_sparse_window_leaves_the_chain_to_counts_until_one_block_is_visible() {
+fn exact_window_tap_state_is_selectable_until_its_complete_end_is_known() {
+    let file = channels(&["TCK", "TMS", "TDI", "TDO"], &[4000, 0, 0, 0]);
+    let mut s = exact_lane(&file, include_str!("../../decoders/recipes/jtag.toml"));
+    unknown_end(&mut s, TAP);
+    s.window(&window(0, 1_000_250, 100_000.)).unwrap();
+    let lane = &settled_answer(&mut s)[0];
+    assert_eq!(lane["items"][0]["open"], false);
+    let state = s.select(0, TAP);
+    assert_eq!(state["status"], "complete");
+    assert_eq!(state["end"], 1_000_250.);
+}
+
+#[test]
+fn exact_window_wait_run_has_no_duration_until_eof_reports_truncation() {
+    let mut s = exact_lane(&waits(400), SYNTHETIC);
+    unknown_end(&mut s, WAIT_RUN);
+    s.window(&window(0, 1_527_260, 100_000.)).unwrap();
+    let a = settled_answer(&mut s);
+    let run = a[0]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["key"]["kind"] == 11)
+        .unwrap();
+    assert_eq!(run["open"], false);
+    assert_eq!(run["end"], 1_501_510.);
+    let sel = s.select(0, WAIT_RUN);
+    assert_eq!(
+        sel["status"],
+        "incomplete: the recording ends before a retry or another request ends it"
+    );
+    assert!(sel["when"].as_str().unwrap().contains(" for "));
+}
+
+#[test]
+fn exact_window_a_wait_run_can_end_before_the_idle_gap_in_view() {
+    let mut s = exact_lane(&waits(50), SYNTHETIC);
+    unknown_end(&mut s, WAIT_RUN);
+    s.window(&window(0, 1_527_260, 100_000.)).unwrap();
+    settled_answer(&mut s);
+    assert!(s.select(0, WAIT_RUN)["end"].as_f64().unwrap() < 500_000.);
+    s.window(&window(500_000, 501_000, 970.)).unwrap();
+    let a = settled_answer(&mut s);
+    assert_eq!(a[0]["items"], json!([]));
+}
+
+#[test]
+fn exact_window_over_budget_keeps_counts_until_one_block_is_visible() {
     let recipe = include_str!("../../decoders/recipes/jtag.toml");
     let file = split_channels(&["TCK", "TMS", "TDI", "TDO"], &[8192, 0, 0, 0], 32);
     let bytes = recorded_every(&file, recipe, u64::MAX);
@@ -1894,6 +2003,10 @@ fn a_sparse_window_leaves_the_chain_to_counts_until_one_block_is_visible() {
         s.window(&w).unwrap();
         let a = settled_answer(&mut s);
         assert_eq!(a[0]["skipped"], skipped);
+        assert_eq!(a[0]["density"].is_object(), skipped);
+        if !skipped {
+            unknown_end(&mut s, TAP);
+        }
         assert!(reads.reads.lock().unwrap().is_empty());
     }
 }
@@ -4262,5 +4375,124 @@ fn each_kind_of_setting_is_written_as_it_was() {
     assert_eq!(
         serde_json::to_string(&now).unwrap(),
         serde_json::to_string(&table_json_before(&a)).unwrap()
+    );
+}
+
+/// cJTAG with its TDO threshold at 200 ns: every Scan Packet of the cJTAG fixture, whose elements
+/// run 150 ns from fall to fall, names no driver.
+const CJTAG_SHORT: &str = r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+settings = { tdo_at_least = "200 ns" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }
+"#;
+
+/// Steps `s` a few at a time until it derives the window last asked for no more: how far each
+/// pass has settled then.
+fn derived_ahead(s: &mut Session) -> Vec<Value> {
+    for _ in 0..100_000 {
+        let mut left = 4;
+        s.step(&mut || {
+            left -= 1;
+            left > 0
+        })
+        .unwrap();
+        if !s.deriving() {
+            return s.progress().as_array().unwrap().clone();
+        }
+    }
+    panic!("never derived");
+}
+
+/// A cJTAG setting that changes only its output, changed, leaves the chain the record's
+/// checkpoints: the window on screen derives from the one before it at once, exact while the pass
+/// is still short of it, and answers what a session without the record answers with that setting
+/// bound, once its pass is past. JTAG's chain changed, a middle layer, the chain decodes again from
+/// its start, provisional ahead of the pass.
+#[test]
+fn an_output_only_setting_changed_derives_the_window_from_the_record_at_once() {
+    let raw = file("testdata/decoders/cjtag.tickwave");
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(1 << 20))
+        .unwrap()
+        .length();
+    // 6 µs over 8,000 points: finer than the record's overview, whose buckets are a tick wide on
+    // a recording this short, so the counts it estimates with don't crowd it.
+    let span = length * 3 / 4..length * 3 / 4 + 6_000;
+    let w = window(span.start, span.end, 8000.0);
+    let (_, held) = served(raw);
+    let mut pass = Session::bind(held, &tables(CJTAG_SHORT), vec![]).unwrap();
+    pass.window(&w).unwrap();
+    passed(&mut pass);
+    let want = drawn(settled_answer(&mut pass), &span);
+    let items = |a: &[Value]| -> usize {
+        (a.iter())
+            .map(|l| l["items"].as_array().map_or(0, Vec::len))
+            .sum()
+    };
+    assert!(items(&want) > 4, "the window holds items: {want:?}");
+
+    let recorded = recorded_every(&file("testdata/decoders/cjtag.tickwave"), CJTAG, 1 << 9);
+    let (_, held) = served(recorded.clone());
+    let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+    s.window(&w).unwrap();
+    let before = drawn(settled_answer(&mut s), &span);
+    s.change(&json!({"settings": {"analysis": 0, "values": {"tdo_at_least": "200 ns"}}}))
+        .unwrap();
+    let a = s.analyses();
+    assert_eq!(
+        a["analyses"][0]["held"], false,
+        "the pass decodes the counts"
+    );
+    let said = a["analyses"][0]["record"].as_str().unwrap().to_owned();
+    assert!(
+        said.starts_with("decode record: checkpoints only, stale, "),
+        "{said}"
+    );
+    s.window(&w).unwrap();
+    let progress = derived_ahead(&mut s);
+    let cjtag = &progress[0];
+    assert!(
+        cjtag["finished"].is_null()
+            && cjtag["settled"]
+                .as_f64()
+                .is_none_or(|t| t < span.start as f64),
+        "the pass short of the window: {cjtag}"
+    );
+    let got = drawn(s.answer().as_array().unwrap().clone(), &span);
+    for lane in &got {
+        assert_eq!(lane["provisional"], false, "{lane}");
+    }
+    assert_eq!(got, want, "as a pass under the setting answers");
+    assert_ne!(got, before, "the setting changes what the window answers");
+    // Zoomed out on the whole recording ahead of the pass, the record's overview from before the
+    // change counts it, as without the checkpoints: no chain derives it.
+    s.window(&window(0, length, 1200.0)).unwrap();
+    s.step(&mut || false).unwrap();
+    for lane in s.answer().as_array().unwrap() {
+        assert_eq!(lane["skipped"], true, "{lane}");
+    }
+
+    // JTAG's chain: no checkpoints from the record, the window ahead of the pass provisional.
+    let (_, held) = served(recorded);
+    let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+    s.window(&w).unwrap();
+    settled_answer(&mut s);
+    s.change(&json!({"settings": {"analysis": 1, "values": {"chain": ["5"]}}}))
+        .unwrap();
+    s.window(&w).unwrap();
+    derived_ahead(&mut s);
+    let got = s.answer();
+    assert!(
+        (got.as_array().unwrap().iter()).all(|l| l["provisional"] == true),
+        "{got}"
     );
 }

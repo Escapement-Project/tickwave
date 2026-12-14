@@ -659,6 +659,7 @@ impl Reading {
             })();
             matched.push(r.map_err(str::to_owned));
         }
+        let restorable = restorable(head, host, recipe, &own, record_index);
         // An analysis is taken where each one it reads, near or far, is too.
         for k in 0..n {
             let mut up = recipe.analyses[k].upstream();
@@ -718,14 +719,14 @@ impl Reading {
                 if head.host_version != HOST_VERSION {
                     return Err("the record's host version isn't this host's".to_owned());
                 }
-                let wire = matched[k].clone()?;
+                let wire = restorable[k].clone()?;
                 let theirs: Vec<usize> = (0..head.analyses.len())
                     .filter(|&m| record_root(&head.analyses, m) == wire)
                     .collect();
                 // The same analyses, by id, whatever order the tables come in.
                 let mut order: Vec<(usize, AnalysisId)> = vec![];
                 for &m in &mine {
-                    let (Ok(r), Some(a)) = (&matched[m], host_id(&recipe.analyses[m].id)) else {
+                    let (Ok(r), Some(a)) = (&restorable[m], host_id(&recipe.analyses[m].id)) else {
                         break;
                     };
                     if theirs.contains(r) && host.definition(a).state == head.analyses[*r].state {
@@ -994,6 +995,128 @@ impl Reading {
         }
         results
     }
+}
+
+/// An analysis's index in the record, and the fields its settings that differ from the record's
+/// change, where any do.
+type Differing = (usize, Option<Vec<String>>);
+
+/// For each analysis of `recipe`, the record's analysis whose state a checkpoint of its chain
+/// restores onto it, or why none: `own[k]`, its entry as `host` binds it, held by the record with
+/// the same decoder, major and output versions and inputs, and the same settings but those its
+/// definition marks output-only (`SettingDecl::output_only`). Where those differ, each analysis
+/// that reads it, near or far, receives no drivers (contract 1.2), and none that reads it directly
+/// reads a field they change: so what each saved is what it would have saved under these
+/// settings. State versions are the chain's to check.
+fn restorable(
+    head: &rec::Head,
+    host: &Host,
+    recipe: &Recipe,
+    own: &[Option<rec::Analysis>],
+    record_index: impl Fn(&str) -> Option<u32>,
+) -> Vec<Result<usize, String>> {
+    let n = recipe.analyses.len();
+    let mut changes: Vec<Result<Differing, String>> = vec![];
+    for (k, t) in recipe.analyses.iter().enumerate() {
+        changes.push((|| {
+            let mine = own[k].as_ref().ok_or("its inputs aren't the record's")?;
+            let at = record_index(&t.id).ok_or("the record doesn't hold it")? as usize;
+            let theirs = &head.analyses[at];
+            let alike = theirs.decoder == mine.decoder
+                && theirs.major == mine.major
+                && theirs.inputs == mine.inputs
+                && theirs.output == mine.output
+                && theirs.settings.len() == mine.settings.len();
+            if !alike {
+                return Err("the record holds it with another decoder or inputs".to_owned());
+            }
+            let def = host.definition(host.index(&t.id).ok_or("not bound")?);
+            let mut fields: Option<Vec<String>> = None;
+            for ((name, x), (other, y)) in theirs.settings.iter().zip(&mine.settings) {
+                if name != other {
+                    return Err("the record holds it with other settings".to_owned());
+                }
+                if x == y {
+                    continue;
+                }
+                let marked = (def.settings.iter())
+                    .find(|s| s.name == name.as_str())
+                    .and_then(|s| s.output_only.as_ref());
+                let Some(marked) = marked else {
+                    return Err(format!(
+                        "the record holds it with another {name}, which reaches its state"
+                    ));
+                };
+                (fields.get_or_insert_default()).extend(marked.iter().map(|f| f.to_string()));
+            }
+            Ok((at, fields))
+        })());
+    }
+    let id_of = |k: usize| host.index(&recipe.analyses[k].id);
+    let position = |id: &str| recipe.analyses.iter().position(|a| a.id == id);
+    let mut out: Vec<Result<usize, String>> = (changes.iter())
+        .map(|c| c.as_ref().map(|(at, _)| *at).map_err(Clone::clone))
+        .collect();
+    for (k, c) in changes.iter().enumerate() {
+        let Ok((_, Some(fields))) = c else {
+            continue;
+        };
+        let Some(up) = id_of(k) else {
+            continue;
+        };
+        let changed = &recipe.analyses[k].id;
+        let up_def = host.definition(up);
+        for d in 0..n {
+            // Whether `d` reads `k`, near or far, and whether directly.
+            let (mut up_of, mut direct, mut reads) = (d, true, false);
+            for _ in 0..n {
+                let Some(u) = recipe.analyses[up_of].upstream().and_then(position) else {
+                    break;
+                };
+                if u == k {
+                    reads = true;
+                    break;
+                }
+                (up_of, direct) = (u, false);
+            }
+            if !reads {
+                continue;
+            }
+            let Some(down) = id_of(d) else {
+                continue;
+            };
+            let def = host.definition(down);
+            let why = if def.takes_drivers() {
+                Some(format!(
+                    "{}, which reads {changed}, targets contract {}, which takes who drives",
+                    recipe.analyses[d].id, def.contract
+                ))
+            } else if direct {
+                let read = match def.upstream_input(&up_def.name) {
+                    None => Some("its output".to_owned()),
+                    Some((_, input)) => (input.kinds.iter()).find_map(|kind| {
+                        let decl = up_def.schema.kind(up_def.schema.kind_id(kind)?)?;
+                        (fields.iter())
+                            .filter(|f| decl.fields.iter().any(|d| d.name == f.as_str()))
+                            .find(|f| input.reads(kind, f))
+                            .map(|f| format!("{kind}'s {f}"))
+                    }),
+                };
+                read.map(|read| {
+                    format!(
+                        "{} reads {read}, which a setting of {changed} changes",
+                        recipe.analyses[d].id
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                out[k] = Err(why);
+            }
+        }
+    }
+    out
 }
 
 /// The index of the wire analysis under analysis `k` of `recipe`.

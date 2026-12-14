@@ -16,15 +16,22 @@
 //!   a window in the recording's middle: its frame decoded, the checkpoint held to the host's
 //!   rules and restored as a window chain.
 //! - `record_derive`: that, and the window chain run until the window settles.
+//! - `record_change`: on cJTAG's wires over 2,000 DR scans, with cJTAG and JTAG on them and the
+//!   record of both in the file, as a view binds them, a 6 µs window in the middle drawn from the
+//!   record; then cJTAG's TDO threshold changed, a setting that changes only who it says drives,
+//!   and everything until the window draws exact again.
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::sync::Arc;
 
+use escapement_tickwave_bench::{CJTAG_WIRES_HZ, cjtag_wires, digital_declaration, digital_file};
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Options, Reading, Written};
 use escapement_tickwave_decode::{Derived, Host, HostOptions, KindDecl, Schema, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::track::Density;
+use escapement_tickwave_format::auxiliary;
+use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -32,6 +39,7 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_present::decoding::{Asked, Change, DecodeOptions, Running, Taking};
 use escapement_tickwave_view::{Cache, Recording};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
@@ -297,6 +305,129 @@ fn holds_transfers((h, d, window): (Host, Derived, Span)) {
     assert!(inside >= 8, "{inside} transfers in the window");
 }
 
+const CJTAG: &str = r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }
+"#;
+
+/// The TDO threshold past the scans' 50 ns TDO elements: every Scan Packet names no driver.
+const CJTAG_CHANGED: &str = "settings = { tdo_at_least = \"60 ns\" }";
+
+/// cJTAG's wires over 2,000 DR scans, with the record of `CJTAG` placed in the file.
+fn cjtag_recorded() -> Vec<u8> {
+    let (lines, end) = cjtag_wires(2_000);
+    let names = ["TCKC", "TMSC"];
+    let declared = digital_declaration(&names, CJTAG_WIRES_HZ, "t", 6);
+    let file = digital_file(declared, &lines, end);
+    let r = Arc::new(Recording::open(Arc::new(file.clone()), Cache::new(8 << 20)).unwrap());
+    let w = written(&r, &Recipe::parse(CJTAG).unwrap(), &registry());
+    let footer = Footer::parse(&file, file.len() as u64).unwrap();
+    let (at, len) = (footer.trailer.footer_offset, footer.trailer.footer_len);
+    let footer_record = &file[at as usize..(at + u64::from(len)) as usize];
+    let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+        Ok(file[at as usize..at as usize + len as usize].to_vec())
+    };
+    let placed =
+        auxiliary::place_decode_record(footer_record, &footer, Some(&w.record), fetch).unwrap();
+    let mut out = file[..placed.keep as usize].to_vec();
+    out.extend_from_slice(&placed.tail);
+    out
+}
+
+/// Whether each chain of `r` draws `asked`'s window exact.
+fn exact(r: &Running, asked: &Asked) -> bool {
+    let w = &asked.window;
+    (0..r.lanes.len())
+        .filter(|&k| r.lanes[k].reads.is_none() && !r.summary_chain(k))
+        .all(|k| {
+            (r.chains[k].drawn.as_ref())
+                .is_some_and(|c| !c.provisional && c.axis.start <= w.start && w.end <= c.axis.end)
+        })
+}
+
+/// Steps `r`, as a view's worker does, until it draws `asked`'s window exact.
+fn until_exact(r: &mut Running, asked: &Asked) {
+    r.ask(asked).unwrap();
+    while !exact(r, asked) {
+        let ran = r.host.step().unwrap();
+        let moved = r.after_step();
+        assert!(ran || moved, "the window never drew exact");
+    }
+}
+
+/// `CJTAG` bound over the recorded file as a view binds it, its window drawn from the record: the
+/// decode, the window, and the change of the TDO threshold.
+fn to_change(_: ()) -> (Running, Asked, Change) {
+    let file = Arc::new(cjtag_recorded());
+    let open = move || -> Result<Arc<Recording>, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Arc::new(Recording::open(
+            file.clone(),
+            Cache::new(64 << 20),
+        )?))
+    };
+    let recipe = Recipe::parse(CJTAG).unwrap();
+    let mut r = Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
+    let middle = r.recording.length() / 2;
+    let asked = Asked {
+        window: middle..middle + 6_000,
+        width: 1400.0,
+        per_second: 1e9,
+    };
+    until_exact(&mut r, &asked);
+    let changed = CJTAG.replacen(
+        "inputs = { TCKC = \"TCKC\", TMSC = \"TMSC\" }",
+        &format!("inputs = {{ TCKC = \"TCKC\", TMSC = \"TMSC\" }}\n{CJTAG_CHANGED}"),
+        1,
+    );
+    let change = match r.recipe_changes(&recipe, &Recipe::parse(&changed).unwrap()) {
+        Ok(Taking::Changes(mut c)) if c.len() == 1 => c.pop().unwrap(),
+        _ => panic!("not one change of settings"),
+    };
+    (r, asked, change)
+}
+
+#[library_benchmark]
+#[bench::cjtag(args = ((),), setup = to_change, teardown = drew_packets)]
+fn record_change((mut r, asked, change): (Running, Asked, Change)) -> (Running, Asked) {
+    let (mut recipe, mut refused) = (Recipe::parse(CJTAG).unwrap(), None);
+    let rebound = r.apply(change, &mut recipe, &mut refused, &registry());
+    assert!(rebound.is_none() && refused.is_none(), "{refused:?}");
+    until_exact(&mut r, &asked);
+    (r, asked)
+}
+
+/// That the window drew Scan Packets after the change, none of them naming a driver, so the count
+/// is of a change that took and a window that drew.
+fn drew_packets((r, asked): (Running, Asked)) {
+    let w = &asked.window;
+    let source = r.source(0, w);
+    let packets: Vec<_> = (source.store.items().values())
+        .filter(|i| i.id.kind == escapement_tickwave_decoders::cjtag::PACKET)
+        .filter(|i| w.start <= i.start && i.start < w.end)
+        .collect();
+    assert!(
+        packets.len() >= 20,
+        "{} Scan Packets in the window",
+        packets.len()
+    );
+    assert!(
+        packets
+            .iter()
+            .all(|p| p.fields.iter().all(|f| f.driver.is_none())),
+        "a Scan Packet naming a driver"
+    );
+}
+
 library_benchmark_group!(
     name = decode_record,
     benchmarks = [
@@ -304,7 +435,8 @@ library_benchmark_group!(
         record_open,
         record_overview,
         record_restore,
-        record_derive
+        record_derive,
+        record_change
     ]
 );
 
