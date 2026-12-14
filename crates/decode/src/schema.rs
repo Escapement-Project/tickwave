@@ -348,6 +348,22 @@ impl Decimal {
     }
 }
 
+impl Ord for Decimal {
+    /// By number, as `Eq` has it: 2.5 is below 10, and 2.50 is 2.5.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let places = self.places.max(other.places);
+        // At most 18 places and an i64 of units: 10^18 times an i64 fits an i128.
+        let at = |d: &Self| i128::from(d.units) * 10i128.pow(u32::from(places - d.places));
+        at(self).cmp(&at(other))
+    }
+}
+
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl fmt::Display for Decimal {
     /// In as few places as write it: "0.5", "2", "-0.05".
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

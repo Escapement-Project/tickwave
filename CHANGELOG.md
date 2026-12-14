@@ -6,6 +6,8 @@
 recipe, `tickwave-chart-recipe/1`, describes it. A reader who downloads the recipe with the
 recordings can write the same charts again, and `--check` says whether published charts are current.
 
+The decode crate's `Decimal` orders by number: `2.5` is below `10`, and `20` and `20.0` are equal.
+
 Page scripts reading `selectedItem` or the detail of `tickwave-item` must check for a null
 `end` before using it as a tick. The view fires `tickwave-item` again with the same citation
 when it finds the selected item's end. A gap or the end of the recording can leave it

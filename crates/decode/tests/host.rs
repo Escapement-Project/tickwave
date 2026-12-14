@@ -2743,6 +2743,33 @@ fn a_decimal_is_held_exactly_in_its_places_and_written_in_as_few() {
     assert_eq!(d("9223372036854775807").at(1), None, "past an i64 of units");
 }
 
+/// Decimals order by number, whatever places they're written in, and as `Eq` has them: "20" is
+/// "20.0", and neither is below the other.
+#[test]
+fn decimals_order_by_number_as_eq_has_them() {
+    use escapement_tickwave_decode::Decimal;
+    use std::cmp::Ordering;
+    let d = |t: &str| Decimal::parse(t).unwrap_or_else(|| panic!("{t}"));
+    assert_eq!(d("20"), d("20.0"));
+    assert_eq!(d("20").cmp(&d("20.0")), Ordering::Equal);
+    assert_eq!(d("20.0").partial_cmp(&d("20")), Some(Ordering::Equal));
+    assert!(!(d("20") < d("20.0")) && !(d("20.0") < d("20")));
+    // 9.99 is below 10 by number, though its text sorts after and its units are more.
+    let mut v = [
+        "50", "10", "37.5", "9.99", "100", "-1", "-1.5", "0.001", "0",
+    ]
+    .map(d);
+    v.sort();
+    let sorted = [
+        "-1.5", "-1", "0", "0.001", "9.99", "10", "37.5", "50", "100",
+    ]
+    .map(d);
+    assert_eq!(v, sorted);
+    // An i64 of units against 18 places, the widest apart two decimals' places lie.
+    assert!(d("9223372036854775807") > d("0.000000000000000001"));
+    assert!(d("-9223372036854775807") < d("-0.000000000000000001"));
+}
+
 /// A decimal setting binds in units of its places: a whole number or a decimal with no more places
 /// than it takes, in its range. More places is refused, saying how many it takes.
 #[test]
