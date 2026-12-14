@@ -150,6 +150,15 @@ impl Recording {
         Ok(out)
     }
 
+    /// `span` moved back by channel `c`'s move: the ticks it asks of the channel's data.
+    #[inline]
+    pub(crate) fn back(&self, c: usize, span: Range<i64>) -> (Range<i64>, i64) {
+        match self.shift(c) {
+            0 => (span, 0),
+            d => (span.start.saturating_sub(d)..span.end.saturating_sub(d), d),
+        }
+    }
+
     /// Visits the stored blocks meeting the axis range in order. Breaking skips the rest
     /// of the index walk. Unwritten blocks of a live recording need no fetch.
     pub fn visit_frames(
@@ -159,13 +168,18 @@ impl Recording {
         mut visit: impl FnMut(BlockRef) -> ControlFlow<()>,
     ) -> Result<(), Error> {
         let cancel = AtomicBool::new(false);
+        let (axis, d) = self.back(c, axis);
         self.visit_covering(
             &Reading::new(&cancel),
             c,
             axis.start,
             axis.end,
             |b| match b.from {
-                BlockFrom::Frame(f) => visit(f),
+                BlockFrom::Frame(mut f) => {
+                    f.start = f.start.saturating_add(d);
+                    f.end = f.end.saturating_add(d);
+                    visit(f)
+                }
                 #[cfg(feature = "live")]
                 BlockFrom::Unwritten(_) => ControlFlow::Continue(()),
             },
@@ -384,6 +398,22 @@ impl Recording {
         to: i64,
         cancel: &AtomicBool,
     ) -> Result<(bool, Vec<i64>), Error> {
+        let (span, d) = self.back(channel, from..to);
+        let (level, mut ticks) = self.edges_at(channel, span.start, span.end, cancel)?;
+        if d != 0 {
+            ticks.iter_mut().for_each(|t| *t = t.saturating_add(d));
+        }
+        Ok((level, ticks))
+    }
+
+    /// `edges` read unmoved.
+    pub(crate) fn edges_at(
+        &self,
+        channel: usize,
+        from: i64,
+        to: i64,
+        cancel: &AtomicBool,
+    ) -> Result<(bool, Vec<i64>), Error> {
         let r = Reading::new(cancel);
         let place = self.place_over(&r, channel, from..to.max(from.saturating_add(1)))?;
         self.edges_in(&r, channel, &place, from, to)
@@ -410,7 +440,8 @@ impl Recording {
             }
             _ => return Err(Error::NoChannel(channel)),
         }
-        self.edges_between(&r, channel, from, to)
+        let (span, _) = self.back(channel, from..to);
+        self.edges_between(&r, channel, span.start, span.end)
     }
 
     /// `edge_count` of digital channel `channel`, within `r`.
@@ -842,6 +873,7 @@ impl Recording {
 
     /// The index of the first sample at or after `tick` of analog or derived channel `channel`.
     pub fn index_at(&self, channel: usize, tick: i64) -> Result<u64, Error> {
+        let tick = tick.saturating_sub(self.shift(channel));
         let r = Reading::new(&NEVER);
         let place = self.place_over(&r, channel, tick..tick.saturating_add(1))?;
         index_in(channel, &place, tick)

@@ -9,11 +9,11 @@ use escapement_tickwave_format::model::{Break, Grid, Sample};
 
 use super::lists::{self, BreaksAt, More};
 use super::{
-    Batch, Budget, Exact, Held, Sampled, Seen, Settled, Until, corrupt, place_of, promise_of,
-    source_of, walk,
+    Batch, Budget, Exact, Held, Sampled, Seen, Settled, Until, corrupt, moved_batch, moved_error,
+    place_of, promise_of, source_of, walk,
 };
 use crate::read::check;
-use crate::recording::{Error, Place, Recording, Revision, Store};
+use crate::recording::{Error, Place, Recording, Revision, Store, moved_map};
 
 /// What the recording states of an analog channel now, apart from its breaks. A live
 /// recording's count grows, and its first run comes with its first samples.
@@ -162,15 +162,36 @@ struct AnalogPos {
 pub struct AnalogCursor {
     channel: usize,
     source: u32,
-    map: Mapping,
+    /// The channel's mapping, which it reads its ticks by.
+    unmoved: Mapping,
     grid: Grid,
     pos: AnalogPos,
+    /// The channel's move: the cursor reads the channel's ticks unmoved, and gives them moved.
+    shift: i64,
+    /// The channel's mapping, with the move: what the cursor gives times by.
+    map: Mapping,
 }
 
 impl AnalogCursor {
     /// A cursor at the first observation at or after axis tick `t`. On a live recording `t` must
     /// be settled, else `Error::Unsettled`.
     pub fn seek(
+        rec: &Recording,
+        channel: usize,
+        t: i64,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
+        let d = rec.shift(channel);
+        let mut cur = Self::seek_at(rec, channel, t.saturating_sub(d), cancel)
+            .map_err(|e| moved_error(e, d))?;
+        cur.shift = d;
+        cur.map = moved_map(cur.unmoved, d);
+        Ok(cur)
+    }
+
+    /// `seek` to axis tick `t` of the channel's data unmoved, on a cursor that gives its ticks
+    /// unmoved.
+    fn seek_at(
         rec: &Recording,
         channel: usize,
         t: i64,
@@ -251,7 +272,7 @@ impl AnalogCursor {
         Ok(Self {
             channel: c,
             source: source_of(rec, c),
-            map: f.map,
+            unmoved: f.map,
             grid: f.grid,
             pos: AnalogPos {
                 next,
@@ -266,6 +287,8 @@ impl AnalogCursor {
                 from,
                 revision: rec.revision,
             },
+            shift: 0,
+            map: f.map,
         })
     }
 
@@ -314,7 +337,7 @@ impl AnalogCursor {
 
     /// Source tick `k` on the source's timeline: moved by the channel's offset.
     pub fn timeline(&self, k: i64) -> i64 {
-        k.saturating_add(self.map.offset())
+        k.saturating_add(self.unmoved.offset())
     }
 
     fn lost(&self, from: i128, to: i128, count: u64) -> Seen {
@@ -322,8 +345,8 @@ impl AnalogCursor {
             from,
             to,
             source_tick: self.grid.floor(from),
-            axis: axis_of(&self.map, self.grid, from),
-            to_axis: axis_of(&self.map, self.grid, to),
+            axis: axis_of(&self.unmoved, self.grid, from),
+            to_axis: axis_of(&self.unmoved, self.grid, to),
             count,
         }
     }
@@ -351,11 +374,11 @@ impl AnalogCursor {
         out: &mut Vec<Seen>,
     ) -> Result<Batch, Error> {
         let mark = out.len();
-        let r = self.run(rec, until, budget, cancel, out);
+        let r = self.run(rec, until.back(self.shift), budget, cancel, out);
         if r.is_err() {
             out.truncate(mark);
         }
-        r
+        moved_batch(r, until, out, mark, self.shift)
     }
 
     fn run(
@@ -368,7 +391,7 @@ impl AnalogCursor {
     ) -> Result<Batch, Error> {
         let c = self.channel;
         let f = facts(rec, c)?;
-        let offset = self.map.offset();
+        let offset = self.unmoved.offset();
         let limit = until.cap(settled(rec, c, &f)?, offset);
         let grid = self.grid;
         let mut p = self.pos.clone();
@@ -444,7 +467,7 @@ impl AnalogCursor {
                     index: b.index,
                     place,
                     source_tick: grid.floor(place),
-                    axis: axis_of(&self.map, grid, place),
+                    axis: axis_of(&self.unmoved, grid, place),
                     lost: b.lost,
                 });
                 p.run = Some(b);
@@ -462,7 +485,7 @@ impl AnalogCursor {
                 break limit;
             }
             let place = grid.place(run, p.next);
-            let axis = axis_of(&self.map, grid, place);
+            let axis = axis_of(&self.unmoved, grid, place);
             let source_tick = grid.floor(place);
             let at = until.key(axis, source_tick, offset);
             if at >= limit {

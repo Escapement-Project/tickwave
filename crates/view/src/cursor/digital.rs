@@ -11,10 +11,10 @@ use escapement_tickwave_format::model::Gap;
 use super::lists::{self, More};
 use super::{
     Batch, Budget, Edge, Exact, Held, Seen, Settled, Until, block_at, corrupt, hold, items_of,
-    last_block, place_of, promise_of, source_of, walk,
+    last_block, moved_batch, moved_error, place_of, promise_of, source_of, walk,
 };
 use crate::read::check;
-use crate::recording::{Error, Place, Recording, Revision, Store};
+use crate::recording::{Error, Place, Recording, Revision, Store, moved_map};
 
 #[derive(Clone, Copy, Debug)]
 struct Boundary {
@@ -137,12 +137,17 @@ struct DigitalPos {
 pub struct DigitalCursor {
     channel: usize,
     source: u32,
-    map: Mapping,
+    /// The channel's mapping, which it reads its ticks by.
+    unmoved: Mapping,
     /// The channel's start, in source ticks.
     start: i64,
     /// A finished file's channel's end.
     end: Option<Boundary>,
     pos: DigitalPos,
+    /// The channel's move: the cursor reads the channel's ticks unmoved, and gives them moved.
+    shift: i64,
+    /// The channel's mapping, with the move: what the cursor gives times by.
+    map: Mapping,
 }
 
 fn gap_bounds(gaps: &[Gap], map: &Mapping, out: &mut Vec<Boundary>) {
@@ -172,6 +177,20 @@ impl DigitalCursor {
     /// A cursor at the first observation at or after axis tick `t`, and the level there. On a
     /// live recording `t` must be settled, else `Error::Unsettled`.
     pub fn seek(
+        rec: &Recording,
+        channel: usize,
+        t: i64,
+        budget: &Budget,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
+        let d = rec.shift(channel);
+        let cur = Self::seek_at(rec, channel, t.saturating_sub(d), budget, cancel);
+        Ok(cur.map_err(|e| moved_error(e, d))?.moved_by(d))
+    }
+
+    /// `seek` to axis tick `t` of the channel's data unmoved, on a cursor that gives its ticks
+    /// unmoved.
+    fn seek_at(
         rec: &Recording,
         channel: usize,
         t: i64,
@@ -263,11 +282,20 @@ impl DigitalCursor {
         Ok(Self {
             channel: c,
             source: source_of(rec, c),
-            map,
+            unmoved: map,
             start: f.start,
             end,
             pos,
+            shift: 0,
+            map,
         })
+    }
+
+    /// It, giving its ticks moved `d` later.
+    fn moved_by(mut self, d: i64) -> Self {
+        self.shift = d;
+        self.map = moved_map(self.unmoved, d);
+        self
     }
 
     /// A cursor at the first observation at or after `u` on the source's timeline. On a live
@@ -280,18 +308,23 @@ impl DigitalCursor {
         cancel: &AtomicBool,
     ) -> Result<Self, Error> {
         let f = facts(rec, channel)?;
+        let d = rec.shift(channel);
         let k = u.saturating_sub(f.map.offset());
         let t = f.map.axis_saturating(k);
         if let Some(s) = settled(rec, channel, f.start, &f.map, cancel)?
             && k > s.source
         {
-            return Err(Error::Unsettled {
-                channel,
-                at: t,
-                settled: s.axis,
-            });
+            return Err(moved_error(
+                Error::Unsettled {
+                    channel,
+                    at: t,
+                    settled: s.axis,
+                },
+                d,
+            ));
         }
-        let mut cur = Self::seek(rec, channel, t, budget, cancel)?;
+        let cur = Self::seek_at(rec, channel, t, budget, cancel);
+        let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(d);
         // Seeking by axis tick can land on an earlier source tick that shares it.
         let mut skipped = Vec::new();
         loop {
@@ -363,7 +396,7 @@ impl DigitalCursor {
 
     /// Source tick `k` on the source's timeline: moved by the channel's offset.
     pub fn timeline(&self, k: i64) -> i64 {
-        k.saturating_add(self.map.offset())
+        k.saturating_add(self.unmoved.offset())
     }
 
     /// Observations before axis tick `until`, at most the budget's, appended to `out`.
@@ -389,11 +422,11 @@ impl DigitalCursor {
         out: &mut Vec<Seen>,
     ) -> Result<Batch, Error> {
         let mark = out.len();
-        let r = self.run(rec, until, budget, cancel, out);
+        let r = self.run(rec, until.back(self.shift), budget, cancel, out);
         if r.is_err() {
             out.truncate(mark);
         }
-        r
+        moved_batch(r, until, out, mark, self.shift)
     }
 
     fn run(
@@ -405,8 +438,8 @@ impl DigitalCursor {
         out: &mut Vec<Seen>,
     ) -> Result<Batch, Error> {
         let c = self.channel;
-        let settled = settled(rec, c, self.start, &self.map, cancel)?;
-        let offset = self.map.offset();
+        let settled = settled(rec, c, self.start, &self.unmoved, cancel)?;
+        let offset = self.unmoved.offset();
         let limit = until.cap(settled, offset);
         let mut p = self.pos.clone();
         if !p.revision.same_recording(rec.revision) {
@@ -534,7 +567,7 @@ impl DigitalCursor {
             }
             let bounds = Arc::make_mut(&mut p.bounds);
             bounds.clear();
-            gap_bounds(&w.list, &self.map, bounds);
+            gap_bounds(&w.list, &self.unmoved, bounds);
             if w.more == More::Done
                 && let Some(end) = self.end
             {
@@ -591,7 +624,10 @@ pub fn whole_line(
         items: 4096,
         ..Budget::LARGE
     };
-    let mut cur = DigitalCursor::seek(rec, c, 0, &budget, cancel)?;
+    // From the start of the channel's data, wherever its move puts it.
+    let d = rec.shift(c);
+    let cur = DigitalCursor::seek_at(rec, c, 0, &budget, cancel);
+    let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(d);
     let mut out: Vec<Stretch> = Vec::new();
     let mut open: Option<Stretch> = None;
     let mut seen = Vec::new();
@@ -640,5 +676,9 @@ pub fn timeline_map(rec: &Recording, c: usize) -> Result<Mapping, Error> {
         Place::Digital { map, .. } | Place::Analog { map, .. } => *map,
         Place::Unavailable(_) => return Err(Error::NoChannel(c)),
     };
-    Ok(Mapping::new(m.origin(), 0, m.m()))
+    Ok(Mapping::new(
+        m.origin().saturating_add(rec.shift(c)),
+        0,
+        m.m(),
+    ))
 }

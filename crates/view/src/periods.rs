@@ -26,6 +26,20 @@ pub struct Periods {
     pub gaps: Vec<Gap>,
 }
 
+impl Periods {
+    /// Its ticks moved `d` later: a moved channel's, read unmoved.
+    fn moved(mut self, d: i64) -> Self {
+        if d != 0 {
+            let by = |t: i64| t.saturating_add(d);
+            self.covered = by(self.covered.start)..by(self.covered.end);
+            for g in &mut self.gaps {
+                (g.from, g.to) = (by(g.from), by(g.to));
+            }
+        }
+        self
+    }
+}
+
 /// The most a read of a span's periods holds: distinct periods, and the edges of the blocks one
 /// group holds. A test sets them small.
 #[derive(Clone, Copy, Debug)]
@@ -79,7 +93,9 @@ impl Recording {
         span: Range<i64>,
         cancel: &AtomicBool,
     ) -> Result<Periods, Error> {
-        self.periods_within(channel, span, cancel, Limits::default(), || {})
+        let (span, d) = self.back(channel, span);
+        let periods = self.periods_within(channel, span, cancel, Limits::default(), || {})?;
+        Ok(periods.moved(d))
     }
 
     /// `periods` held to `limits`, calling `between` between the passes.
@@ -181,11 +197,16 @@ impl Recording {
         if span.is_empty() {
             return Ok(Vec::new());
         }
+        let (span, d) = self.back(channel, span);
         let place = self.place_over(&Reading::new(cancel), channel, span.clone())?;
         let Place::Digital { gaps, leading, .. } = &*place else {
             return Err(Error::NoChannel(channel));
         };
-        Ok(ends_in(leading.as_ref(), gaps, &span))
+        let mut ends = ends_in(leading.as_ref(), gaps, &span);
+        if d != 0 {
+            ends.iter_mut().for_each(|e| e.0 = e.0.saturating_add(d));
+        }
+        Ok(ends)
     }
 
     /// Whether channel `channel` is digital, or why not.

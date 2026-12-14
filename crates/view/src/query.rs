@@ -517,6 +517,37 @@ impl PartialEq for Crowded {
 }
 
 impl Drawn {
+    /// Its ticks moved `d` later: a moved channel's, read unmoved. Its columns, and a digital
+    /// channel's crowded columns, are counted on the grid it was read on, and stay.
+    pub(crate) fn moved(mut self, d: i64) -> Self {
+        if d == 0 {
+            return self;
+        }
+        let by = |t: &mut i64| *t = t.saturating_add(d);
+        let span = |r: &mut Range<i64>| {
+            by(&mut r.start);
+            by(&mut r.end);
+        };
+        match &mut self {
+            Self::Digital { gaps, edges, .. } => {
+                gaps.iter_mut().for_each(span);
+                for s in edges.iter_mut().flatten() {
+                    span(&mut s.span);
+                    s.ticks.iter_mut().for_each(by);
+                }
+            }
+            Self::Analog { samples, lost, .. } => {
+                for p in samples.iter_mut().flatten() {
+                    by(&mut p.tick);
+                    by(&mut p.end);
+                }
+                lost.iter_mut().for_each(span);
+            }
+            Self::Unavailable => {}
+        }
+        self
+    }
+
     /// Whether each of its column lists holds `count` columns.
     fn holds(&self, count: usize) -> bool {
         match self {
@@ -528,6 +559,14 @@ impl Drawn {
             Self::Digital { columns: c, .. } => c.holds(count),
             Self::Unavailable => true,
         }
+    }
+}
+
+/// `g` moved `d` ticks earlier: a moved channel's columns on its unmoved ticks.
+fn moved_back(g: &Grid, d: i64) -> Grid {
+    Grid {
+        x0: g.x0 - d as f64,
+        ..*g
     }
 }
 
@@ -655,7 +694,7 @@ impl Recording {
                         && (extent.as_ref())
                             .is_some_and(|e| e.start == h.extent.start && e.end <= around.end)
                         && h.extent.end >= around.start
-                        && changed.from(c, h.grid.per) >= around.start
+                        && changed.from(c, h.grid.per).saturating_add(self.shift(c)) >= around.start
                 })
             })
             .collect();
@@ -671,7 +710,8 @@ impl Recording {
                 return Ok(None);
             }
             // The column holding the first tick that changed is worked out again, and those after.
-            let column = now.grid.column(changed.from(c, now.grid.per));
+            let from = changed.from(c, now.grid.per).saturating_add(self.shift(c));
+            let column = now.grid.column(from);
             keep.push(Keep {
                 held: drawn,
                 from: column.min(before.grid.count),
@@ -702,7 +742,7 @@ impl Recording {
         for (i, &c) in q.channels.iter().enumerate() {
             let flag = q.flags.iter().find(|f| f.0 == c).map(|f| f.1);
             let keep = keep.get(i).copied();
-            let drawn = self.drawn(c, &grid, &around, Some(&window), flag, keep, r, how)?;
+            let drawn = self.moved_drawn(c, &grid, &around, Some(&window), flag, keep, r, how)?;
             channels.push(drawn);
         }
         let extent = match how {
@@ -716,16 +756,25 @@ impl Recording {
                 per: (extent.end - extent.start) as f64 / n as f64,
                 count: n,
             };
-            let channel = self.over_extent(c, &grid, extent, r, how)?;
+            // Over the channel's ticks unmoved, as its lane is read, then moved on: a cut part
+            // rounds a column's edge in f64, and on the moved ticks it can land a tick apart.
+            let (back, d) = self.back(c, extent.clone());
+            let (around, _) = self.back(c, around.clone());
+            let unmoved = moved_back(&grid, d);
+            let channel = self.over_extent(c, &unmoved, &back, r, how)?.moved(d);
             let mut cut = Vec::new();
-            for span in cut_parts(&grid, extent, &around) {
+            for span in cut_parts(&unmoved, &back, &around) {
                 let one = Grid {
                     x0: span.start as f64,
                     per: (span.end - span.start) as f64,
                     count: 1,
                 };
                 let channel = self.drawn(c, &one, &span, None, None, None, r, how)?;
-                cut.push(Cut { span, channel });
+                let span = span.start.saturating_add(d)..span.end.saturating_add(d);
+                cut.push(Cut {
+                    span,
+                    channel: channel.moved(d),
+                });
             }
             Ok(StripAnswer {
                 extent: extent.clone(),
@@ -846,6 +895,34 @@ impl Recording {
             });
         }
         Ok(drawn)
+    }
+
+    /// `drawn` of channel `c` where its move puts it: read over `range`, `window` and `g` moved
+    /// back by the move, and its ticks moved on.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a channel, its grid and range, what it draws with, and what it keeps"
+    )]
+    fn moved_drawn(
+        &self,
+        c: usize,
+        g: &Grid,
+        range: &Range<i64>,
+        window: Option<&Range<i64>>,
+        flag: Option<usize>,
+        keep: Option<Keep<'_>>,
+        r: &Reading,
+        how: How,
+    ) -> Result<Drawn, Error> {
+        let d = self.shift(c);
+        if d == 0 {
+            return self.drawn(c, g, range, window, flag, keep, r, how);
+        }
+        let (range, _) = self.back(c, range.clone());
+        let window = window.map(|w| self.back(c, w.clone()).0);
+        let g = moved_back(g, d);
+        let drawn = self.drawn(c, &g, &range, window.as_ref(), flag, keep, r, how)?;
+        Ok(drawn.moved(d))
     }
 
     /// Channel `c` over `range` on `g`. With a `window`, an analog channel's single samples
@@ -1365,6 +1442,14 @@ impl Recording {
         let values = self.values(r, c, place, lo, hi)?;
         let ticks: Vec<i64> = (lo..hi).map(|i| runs.tick(i)).collect();
         let flagged = match (flag, ticks.first(), ticks.last()) {
+            // The flag channel's ticks under these samples, where the two moved apart.
+            (Some(f), Some(_), Some(_)) if self.shift(f) != self.shift(c) => {
+                let d = self.shift(c).saturating_sub(self.shift(f));
+                let at: Vec<i64> = ticks.iter().map(|t| t.saturating_add(d)).collect();
+                let (a, b) = (at[0], at[at.len() - 1].saturating_add(1));
+                let flag_place = self.place_over(r, f, a..b)?;
+                self.levels_at(r, f, &flag_place, &at, a, b)?
+            }
             (Some(f), Some(&a), Some(&b)) => {
                 let flag_place = self.place_over(r, f, a..b + 1)?;
                 self.levels_at(r, f, &flag_place, &ticks, a, b + 1)?

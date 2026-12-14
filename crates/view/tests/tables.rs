@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::annotations::roles::dash_fits;
 use escapement_tickwave_format::annotations::{Annotation, Colour, OverlayScale};
@@ -20,9 +22,10 @@ use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{axis, shade, shape, time};
+use escapement_tickwave_view::{Cache, Recording, axis, shade, shape, time};
 use serde_json::{Map, Value, json};
 
+mod common;
 #[path = "common/table.rs"]
 mod table;
 
@@ -103,7 +106,7 @@ fn bit(v: &Value) -> bool {
 }
 
 /// Runs every row of `name`'s table through `call`, which gets a row's function, its arguments
-/// and, for a row's `then`, the result before it.
+/// and, for a row's `then`, the result before it. A row only the web answers is left out.
 fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
     let t = table(name);
     let mut failures = Vec::new();
@@ -111,6 +114,9 @@ fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
     for group in t["tests"].as_array().unwrap() {
         let test = group["name"].as_str().unwrap();
         for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+            if row["only"] == "web" {
+                continue;
+            }
             rows += 1;
             let at = format!("{test} [{i}] {}", row["fn"].as_str().unwrap());
             let close = row["close"].as_f64();
@@ -1259,4 +1265,55 @@ fn the_neutral_dashes_fallbacks_are_the_tokens() {
             .collect();
         assert_eq!(numbers, n.fallback, "{}", n.token);
     }
+}
+
+/// shaped.json: the table's recording read with its channels moved by each row's `offsets`.
+#[test]
+fn shaped() {
+    let file = common::tabled(&table("shaped")["recording"]);
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let never = AtomicBool::new(false);
+    run("shaped", |name, args, _| {
+        let offsets = args["offsets"].as_array().unwrap();
+        let moves: Vec<(usize, i64)> = offsets.iter().map(int).enumerate().collect();
+        let moved = rec.moved(&moves).unwrap();
+        let c = || uint(&args["channel"]) as usize;
+        let (from, to) = (|| int(&args["from"]), || int(&args["to"]));
+        match name {
+            "info" => {
+                let channels: Vec<Value> = (0..moved.channels().len())
+                    .map(|c| {
+                        let known = moved.known(c).unwrap();
+                        json!({"start": known.start(), "end": known.end()})
+                    })
+                    .collect();
+                json!({"length": moved.length(), "channels": channels})
+            }
+            "edges" => {
+                let (level, ticks) = moved.edges(c(), from(), to(), &never).unwrap();
+                json!({"level": u8::from(level), "ticks": ticks})
+            }
+            "edge_count" => json!(moved.edge_count(c(), from(), to(), &never).unwrap()),
+            "periods" => match moved.periods(c(), from()..to(), &never).unwrap().stats {
+                None => Value::Null,
+                Some(s) => json!({
+                    "count": s.count, "median": s.median, "min": s.min, "max": s.max,
+                    "used": s.used, "runs": s.runs, "span": s.span,
+                }),
+            },
+            "samples" => {
+                let first = moved.index_at(c(), from()).unwrap();
+                let end = moved.index_at(c(), to()).unwrap();
+                let mut values = Vec::new();
+                moved
+                    .each_sample(c(), first, end, &never, |_, v, _| {
+                        values.push(num(v));
+                        Ok(())
+                    })
+                    .unwrap();
+                json!({"first": first, "values": values})
+            }
+            other => panic!("shaped: no fn {other}"),
+        }
+    });
 }

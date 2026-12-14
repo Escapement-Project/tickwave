@@ -115,7 +115,7 @@ pub(crate) fn arrival(rank: usize, row: u64, line: usize) -> u64 {
 }
 
 /// What reading a finished file's markers by range needs of its annotation bundle.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct FileAnnotations {
     /// The bundle's files: the hand-written file, and each generator file's first line.
     files: BTreeMap<String, String>,
@@ -380,7 +380,7 @@ impl Recording {
         after: Option<MarkerCursor>,
         limit: usize,
     ) -> Result<Page, Error> {
-        if let Some(m) = self.markers.get() {
+        if let Some(m) = self.markers_held() {
             let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
             return Ok(page(&m.list, interval, after, limit));
         }
@@ -430,7 +430,7 @@ impl Recording {
         let channels = &lane.channels[..];
         let meets =
             |a: &Annotation| a.start < window.end && a.end.unwrap_or(a.start) >= window.start;
-        if let Some(m) = self.markers.get() {
+        if let Some(m) = self.markers_held() {
             let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
             let named: HashSet<&str> = m.named.iter().map(String::as_str).collect();
             let before = m.list.partition_point(|x| x.cursor.tick < window.end);
@@ -472,7 +472,7 @@ impl Recording {
     /// (`MarkerAnswer::notes_anywhere`); None until every marker is read, or where they don't
     /// read.
     pub fn notes_anywhere(&self, channels: &[String]) -> Option<bool> {
-        let m = self.markers.get()?.as_ref().ok()?;
+        let m = self.markers_held()?.as_ref().ok()?;
         Some(m.list.iter().any(|x| {
             let c = &x.annotation.channels;
             c.is_empty() || c.iter().any(|c| channels.contains(c))
@@ -614,7 +614,7 @@ impl Recording {
             span: a.start..a.end.unwrap_or(a.start),
             channels: a.channels.clone(),
         };
-        let mut out: Vec<Paint> = if let Some(m) = self.markers.get() {
+        let mut out: Vec<Paint> = if let Some(m) = self.markers_held() {
             let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
             m.list
                 .iter()
@@ -653,11 +653,12 @@ impl Recording {
     /// The span a finished file's own markers cover, from its hand-written annotations and its
     /// parts table, no part read, so it holds whether or not they are read: from the earliest
     /// row's start to past the latest row's end, within the length. It covers the lines the
-    /// markers leave out too. Other markers' span, a live recording's or a sidecar's. None where
-    /// there is no marker, or the bundle doesn't read (`try_markers` says why).
+    /// markers leave out too. Other markers' span, a live recording's or a sidecar's, and a moved
+    /// recording's, which reads them whole. None where there is no marker, or the bundle doesn't
+    /// read (`try_markers` says why).
     pub fn markers_span(&self) -> Option<Range<i64>> {
-        if self.bundled.is_none() {
-            return self.markers.get()?.as_ref().ok()?.span.clone();
+        if self.bundled.is_none() || self.is_moved() {
+            return self.markers_held()?.as_ref().ok()?.span.clone();
         }
         let file = self.file_annotations().ok()?;
         let mut span = None;
