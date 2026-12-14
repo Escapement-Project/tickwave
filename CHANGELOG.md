@@ -13,6 +13,16 @@ Decoded items stay visible at the edges as you zoom in several steps in a row.
 
 After a decoder settings change, `settled()` waits for the tracks to redraw.
 
+On a recording with a decode record, changing cJTAG's least TDO element, its PAD driver or whether
+TDO counts as driven while unknown redraws the tracks on screen at once with their final items,
+rather than provisional ones until decoding catches up.
+
+The decode crate implements version 1.2 of the decoder contract. A stacked input may name the fields
+it reads of a kind (`UpstreamDecl::with_fields`), and the host delivers only those. A setting may be
+marked as changing only its decoder's output (`SettingDecl::output_only`). A decoder built with
+`Definition::new` targets 1.2 and receives its upstream's items without who drives each field. One
+that needs them targets 1.1, with `Definition::with_contract`.
+
 Views and insets stay sharp when you zoom the page or move it to another display.
 
 A renamed channel's trim handles use its shown name for screen readers.

@@ -4377,3 +4377,122 @@ fn each_kind_of_setting_is_written_as_it_was() {
         serde_json::to_string(&table_json_before(&a)).unwrap()
     );
 }
+
+/// cJTAG with its TDO threshold at 200 ns: every Scan Packet of the cJTAG fixture, whose elements
+/// run 150 ns from fall to fall, names no driver.
+const CJTAG_SHORT: &str = r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+settings = { tdo_at_least = "200 ns" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }
+"#;
+
+/// Steps `s` a few at a time until it derives the window last asked for no more: how far each
+/// pass has settled then.
+fn derived_ahead(s: &mut Session) -> Vec<Value> {
+    for _ in 0..100_000 {
+        let mut left = 4;
+        s.step(&mut || {
+            left -= 1;
+            left > 0
+        })
+        .unwrap();
+        if !s.deriving() {
+            return s.progress().as_array().unwrap().clone();
+        }
+    }
+    panic!("never derived");
+}
+
+/// A cJTAG setting that changes only its output, changed, leaves the chain the record's
+/// checkpoints: the window on screen derives from the one before it at once, exact while the pass
+/// is still short of it, and answers what a session without the record answers with that setting
+/// bound, once its pass is past. JTAG's chain changed, a middle layer, the chain decodes again from
+/// its start, provisional ahead of the pass.
+#[test]
+fn an_output_only_setting_changed_derives_the_window_from_the_record_at_once() {
+    let raw = file("testdata/decoders/cjtag.tickwave");
+    let length = Recording::open(Arc::new(raw.clone()), Cache::new(1 << 20))
+        .unwrap()
+        .length();
+    // 6 µs over 8,000 points: finer than the record's overview, whose buckets are a tick wide on
+    // a recording this short, so the counts it estimates with don't crowd it.
+    let span = length * 3 / 4..length * 3 / 4 + 6_000;
+    let w = window(span.start, span.end, 8000.0);
+    let (_, held) = served(raw);
+    let mut pass = Session::bind(held, &tables(CJTAG_SHORT), vec![]).unwrap();
+    pass.window(&w).unwrap();
+    passed(&mut pass);
+    let want = drawn(settled_answer(&mut pass), &span);
+    let items = |a: &[Value]| -> usize {
+        (a.iter())
+            .map(|l| l["items"].as_array().map_or(0, Vec::len))
+            .sum()
+    };
+    assert!(items(&want) > 4, "the window holds items: {want:?}");
+
+    let recorded = recorded_every(&file("testdata/decoders/cjtag.tickwave"), CJTAG, 1 << 9);
+    let (_, held) = served(recorded.clone());
+    let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+    s.window(&w).unwrap();
+    let before = drawn(settled_answer(&mut s), &span);
+    s.change(&json!({"settings": {"analysis": 0, "values": {"tdo_at_least": "200 ns"}}}))
+        .unwrap();
+    let a = s.analyses();
+    assert_eq!(
+        a["analyses"][0]["held"], false,
+        "the pass decodes the counts"
+    );
+    let said = a["analyses"][0]["record"].as_str().unwrap().to_owned();
+    assert!(
+        said.starts_with("decode record: checkpoints only, stale, "),
+        "{said}"
+    );
+    s.window(&w).unwrap();
+    let progress = derived_ahead(&mut s);
+    let cjtag = &progress[0];
+    assert!(
+        cjtag["finished"].is_null()
+            && cjtag["settled"]
+                .as_f64()
+                .is_none_or(|t| t < span.start as f64),
+        "the pass short of the window: {cjtag}"
+    );
+    let got = drawn(s.answer().as_array().unwrap().clone(), &span);
+    for lane in &got {
+        assert_eq!(lane["provisional"], false, "{lane}");
+    }
+    assert_eq!(got, want, "as a pass under the setting answers");
+    assert_ne!(got, before, "the setting changes what the window answers");
+    // Zoomed out on the whole recording ahead of the pass, the record's overview from before the
+    // change counts it, as without the checkpoints: no chain derives it.
+    s.window(&window(0, length, 1200.0)).unwrap();
+    s.step(&mut || false).unwrap();
+    for lane in s.answer().as_array().unwrap() {
+        assert_eq!(lane["skipped"], true, "{lane}");
+    }
+
+    // JTAG's chain: no checkpoints from the record, the window ahead of the pass provisional.
+    let (_, held) = served(recorded);
+    let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
+    s.window(&w).unwrap();
+    settled_answer(&mut s);
+    s.change(&json!({"settings": {"analysis": 1, "values": {"chain": ["5"]}}}))
+        .unwrap();
+    s.window(&w).unwrap();
+    derived_ahead(&mut s);
+    let got = s.answer();
+    assert!(
+        (got.as_array().unwrap().iter()).all(|l| l["provisional"] == true),
+        "{got}"
+    );
+}

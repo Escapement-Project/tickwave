@@ -219,6 +219,8 @@ enum RecordUse {
     InUse,
     /// Its overview and summaries, its items from the pass, and why.
     Overview(Short),
+    /// Its chain's checkpoints, its counts from the pass, and why.
+    Checkpoints(Short),
     /// Nothing, and why.
     NotUsed(Short),
 }
@@ -251,7 +253,9 @@ fn use_plainly(u: &RecordUse) -> String {
         RecordUse::None => "the recording has no decode record".into(),
         RecordUse::Ignored(_) => "its decode record doesn't read".into(),
         RecordUse::InUse => "the decode record gives it".into(),
-        RecordUse::Overview(why) | RecordUse::NotUsed(why) => plainly(why),
+        RecordUse::Overview(why) | RecordUse::Checkpoints(why) | RecordUse::NotUsed(why) => {
+            plainly(why)
+        }
     }
 }
 
@@ -885,9 +889,13 @@ impl Running {
             Some(Short::Apart(self.host.name(other.id).to_owned()))
         })
         .unwrap_or(Short::Ran);
-        match l.overview {
-            Some(_) => RecordUse::Overview(why),
-            None => RecordUse::NotUsed(why),
+        // The chain's checkpoints restore under settings the record wasn't made for where those
+        // change only the analysis's output.
+        let restores = (self.checkpoints(l.root)).is_some_and(|r| r.analysis(l.id).is_err());
+        match (&l.overview, restores) {
+            (Some(_), _) => RecordUse::Overview(why),
+            (None, true) => RecordUse::Checkpoints(why),
+            (None, false) => RecordUse::NotUsed(why),
         }
     }
 
@@ -905,6 +913,9 @@ impl Running {
             RecordUse::Ignored(why) => format!("decode record: ignored, {why}"),
             RecordUse::InUse => "decode record: in use".into(),
             RecordUse::Overview(why) => format!("decode record: overview only, {}", short(&why)),
+            RecordUse::Checkpoints(why) => {
+                format!("decode record: checkpoints only, {}", short(&why))
+            }
             RecordUse::NotUsed(why) => format!("decode record: not used, {}", short(&why)),
         }
     }
@@ -929,6 +940,10 @@ impl Running {
             RecordUse::InUse => "From the recording's decode record.".into(),
             RecordUse::Overview(why) => format!(
                 "Its counts from the decode record, its items from the pass, as {}.",
+                plainly(&why)
+            ),
+            RecordUse::Checkpoints(why) => format!(
+                "Its items from the decode record, its counts from the pass, as {}.",
                 plainly(&why)
             ),
             other => format!("From the pass, as {}.", use_plainly(&other)),
@@ -1430,7 +1445,11 @@ impl Running {
                 || self.lanes[root].overview.is_some();
             want.counted = counted;
             let estimated = self.lanes[root].estimate.is_some();
-            let recorded = self.checkpoints(root).is_some();
+            let reading = self.checkpoints(root);
+            let recorded = reading.is_some();
+            // A chain that takes the record's checkpoints but not every analysis of it, as after
+            // an output-only setting changed, is counted as one without the record.
+            let taken = reading.is_some_and(|r| lanes().all(|l| r.analysis(l.id).is_ok()));
             // Too full to derive: more items than a window may hold for a chain to derive it, or
             // any where they crowd it. Counted whole, or by each bucket's share of the window,
             // from the counting `counted` picks (`Lane::counting`).
@@ -1445,7 +1464,7 @@ impl Running {
                 (lanes().map(|l| l.counting(counted).share(wide.start, wide.end))).sum::<f64>()
             };
             let own = |counted| self.lanes[root].counting(counted);
-            let skip = if recorded {
+            let skip = if taken {
                 full(whole(true), own(true).draws(window, width))
             } else if counted && self.lanes[root].overview.is_some() {
                 // The record's overview without its checkpoints, as where the record holds the
