@@ -86,7 +86,9 @@ that needs them targets 1.1, with `Definition::with_contract`.
 In 1.2 a decoder calls `Out::cut` when a gap or the recording's end cuts an item short.
 Rust callers constructing `Op::Close` supply `cut` (`None` for an observed end).
 Matches on `Delivery::Lost` and `Delivery::End` need `..`. Both now carry an optional
-`unfinished` tick and are non-exhaustive. `tickwave decode --json` keeps the numeric
+`unfinished` tick and are non-exhaustive. A decoder passes that tick with
+`Exchange::lost_with` and `Exchange::finish_with`. `Cut` is non-exhaustive, so a match on
+it needs a `_` arm. `tickwave decode --json` keeps the numeric
 extent and adds `cut` on cut items. All eight reference decoders change output version.
 Regenerate their decode records with `tickwave decode --record`.
 

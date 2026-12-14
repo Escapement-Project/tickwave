@@ -350,9 +350,9 @@ impl Fnv {
                 end, status, cut, ..
             } => {
                 match cut {
-                    Some(Cut::Gap) => self.bytes(&[2]),
-                    Some(Cut::RecordingEnd) => self.bytes(&[3]),
-                    None => {}
+                    None => self.bytes(&[0]),
+                    Some(Cut::Gap) => self.bytes(&[1]),
+                    Some(Cut::RecordingEnd) => self.bytes(&[2]),
                 }
                 self.i64(*end);
                 match status {

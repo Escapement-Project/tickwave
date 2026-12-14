@@ -441,7 +441,9 @@ impl Exchange<'_> {
         self.lost_with(from, to, None);
     }
 
-    /// A start after the first lost tick would overstate the contiguous input.
+    /// As `lost`, also giving the start of input the decoder holds but hasn't decoded, such as a
+    /// request the loss cuts part-way. The host refuses a turn whose start is after `from`
+    /// ([`Refusal::UnfinishedPastBoundary`]).
     pub fn lost_with(&mut self, from: Tick, to: Tick, unfinished: Option<Tick>) {
         if let Some(t) = unfinished {
             self.unfinished.push((self.lost.len(), t));
@@ -472,7 +474,9 @@ impl Exchange<'_> {
         self.finish_with(end, None);
     }
 
-    /// A subscriber can only prove a pause up to the earliest unfinished start.
+    /// As `finish`, also giving the start of input the decoder holds but hasn't decoded, such as a
+    /// request the end cuts part-way. The host refuses a turn whose start is after `end`
+    /// ([`Refusal::UnfinishedPastBoundary`]).
     pub fn finish_with(&mut self, end: Tick, unfinished: Option<Tick>) {
         self.final_start = unfinished;
         self.end = Some(end);
@@ -857,8 +861,6 @@ impl Batch {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Refusal {
-    #[error("unfinished input starts after its boundary")]
-    UnfinishedPastBoundary,
     /// A batch or turn from a run that is no longer current.
     #[error("run {got:?} is no longer current: {current:?} is")]
     StaleRun { got: RunId, current: RunId },
@@ -929,6 +931,10 @@ pub enum Refusal {
     /// A source's read failed; the request stays outstanding.
     #[error("run {run:?}'s read failed: {why}")]
     Read { run: RunId, why: String },
+    /// A turn that gave an unfinished start after its loss's first tick, or after the end it
+    /// finished at (`Exchange::lost_with`, `Exchange::finish_with`).
+    #[error("unfinished input starts after its boundary")]
+    UnfinishedPastBoundary,
 }
 
 /// Why a checkpoint cannot be taken or restored.

@@ -44,6 +44,7 @@ pub(crate) struct Configured<'a> {
     pub inputs: &'a [(String, Input)],
     /// Its track's name.
     pub label: &'a str,
+    /// Whether its chain has a decoder older than contract 1.2.
     pub legacy_ends: bool,
     pub definition: &'a Definition,
     pub bound: &'a Bound,

@@ -11,6 +11,7 @@
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
+import { LEGACY_ENDS } from "./ends.ts";
 
 /** What the dialog asks of the view it opens over. */
 export interface DecodersHost {
@@ -21,8 +22,6 @@ export interface DecodersHost {
   /** `choices` ranked against `typed`, as every filtered list ranks them. */
   rank(typed: string, choices: readonly string[]): Promise<Ranked>;
 }
-
-export const LEGACY_ENDS = "This decoder may use a recording boundary as an item's end.";
 
 // Its top fixed, so nothing in it moves as what it holds grows or shrinks. Narrower than 320 px
 // inside, as on a phone of 320, a label has too little room beside its control and goes over it.

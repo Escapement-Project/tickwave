@@ -456,14 +456,15 @@ impl Clock {
         self.head.clear();
     }
 
-    /// Closes the session at `end`: its groups merged by class of median, their shares, and an
-    /// example for each merged group of at least the share setting.
+    /// `boundary`, unless the input up to `at` already proves the pause since the last rise.
     fn cut(&self, at: Tick, boundary: Cut) -> Option<Cut> {
         self.last
             .filter(|&t| at.saturating_sub(t) <= self.pause)
             .map(|_| boundary)
     }
 
+    /// Closes the session at `end`: its groups merged by class of median, their shares, and an
+    /// example for each merged group of at least the share setting.
     fn close(&mut self, end: Tick, status: Status, cut: Option<Cut>, out: &mut Out) {
         let Some(s) = self.session.take() else {
             return;

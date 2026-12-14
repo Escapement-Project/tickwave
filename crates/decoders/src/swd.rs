@@ -522,11 +522,8 @@ impl Recogniser {
     }
 
     /// A gap in the input: what the lookahead holds is framed as at the end of input, then the
-    /// rest is dropped. A transfer the gap cuts is lost with it.
-    pub fn gap(&mut self) {
-        self.flush_gap();
-    }
-
+    /// rest is dropped. A transfer the gap cuts is lost with it. Gives the start of a request the
+    /// gap cuts part-way, where the bits held can still begin one.
     fn flush_gap(&mut self) -> Option<Tick> {
         let partial = self.pump(true);
         self.high = 0;
@@ -572,11 +569,6 @@ impl Recogniser {
             }
         }
         self.pump(false);
-    }
-
-    /// Frames what it holds, at the end of input.
-    pub fn finish(&mut self) {
-        self.pump(true);
     }
 
     pub fn poll(&mut self) -> Option<Transfer> {
@@ -1445,8 +1437,9 @@ struct RingRise {
 }
 
 impl Swd {
-    /// A persistent checkpoint waits until all framed transfers and unfinished starts
-    /// have been delivered.
+    /// Its state; None where the recogniser holds a transfer not yet taken or bits the ring
+    /// doesn't, which a turn's end never leaves, or while a loss's unfinished start waits to be
+    /// delivered with it.
     fn state(&self) -> Option<State> {
         // A loss spanning turns owes its subscriber a tick absent from state version 2.
         if self.unfinished.is_some() {

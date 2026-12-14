@@ -36,9 +36,15 @@ const SUMMARIES: Contract = Contract { major: 1, minor: 1 };
 /// inputs carry no drivers.
 const READS: Contract = Contract { major: 1, minor: 2 };
 
+/// The first contract whose decoders state every cut: a close at a gap or the recording's end
+/// says so, and the host admits a cut and its tagged close code only from such a decoder.
+const CUTS: Contract = Contract { major: 1, minor: 2 };
+
 impl Contract {
+    /// Whether a decoder targeting this contract states its cuts (`CUTS`). One that doesn't may
+    /// close an item at a recording boundary as if that were its end.
     pub fn states_cuts(self) -> bool {
-        self.runs(Contract { major: 1, minor: 2 })
+        self.runs(CUTS)
     }
 
     /// Whether a host of this contract runs a decoder that targets `wanted`.

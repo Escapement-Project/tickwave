@@ -223,6 +223,7 @@ pub enum Status {
 
 /// The boundary that stopped observation before the item ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Cut {
     Gap,
     RecordingEnd,
