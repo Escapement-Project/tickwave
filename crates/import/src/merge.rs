@@ -2148,7 +2148,8 @@ fn overlays(
         .filter(|&&(own, ..)| seen.insert(own))
         .filter_map(|&(own, ..)| {
             let mut mine: Vec<_> = copies.iter().filter(|c| c.0 == own).collect();
-            mine.sort_by_key(|c| c.1);
+            // An input gives a name once, so no two keys are equal.
+            mine.sort_unstable_by_key(|c| c.1);
             (mine.len() >= 2).then(|| Shared {
                 name: own.to_owned(),
                 one_unit: mine.iter().all(|c| c.3 == mine[0].3),
