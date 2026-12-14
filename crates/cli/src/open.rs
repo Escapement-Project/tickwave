@@ -164,7 +164,7 @@ pub struct Files {
 const MAX_SAVE: usize = 1 << 20;
 
 /// A path segment's characters, with everything else escaped.
-const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+pub(crate) const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
     .remove(b'_')

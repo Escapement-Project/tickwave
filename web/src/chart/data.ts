@@ -81,6 +81,12 @@ export interface ChartData {
   readonly reference: boolean;
 }
 
+/** A series' keys. The parser reads a series only through these, and testdata/charts/keys.json
+ * holds this list to the one the CLI's `tickwave chart` passes through from a recipe. */
+export const SERIES_KEYS = ["id", "name", "short", "colour", "pattern", "marker", "capture", "hidden", "fails", "points"] as const;
+export type SeriesKey = (typeof SERIES_KEYS)[number];
+type SeriesJson = { readonly [K in SeriesKey]?: unknown };
+
 const PATTERNS: readonly Pattern[] = ["solid", "second-build", "reference", "capture-second"];
 const MARKERS: readonly Marker[] = ["circle", "square", "diamond", "triangle-up", "triangle-down"];
 const SCALES: readonly Scale[] = ["linear", "log"];
@@ -105,7 +111,7 @@ export function parseChart(json: unknown): ChartData {
   }
   if (json.format !== FORMAT) problem("format", `${JSON.stringify(json.format)}, not "${FORMAT}"`);
 
-  const text = (o: Json, key: string, at: string, required = false): string | null => {
+  const text = <O extends Json>(o: O, key: keyof O & string, at: string, required = false): string | null => {
     const v = o[key];
     if (v === undefined) {
       if (required) problem(at, `no ${key}`);
@@ -156,9 +162,10 @@ export function parseChart(json: unknown): ChartData {
   const series: Series[] = [];
   if (!Array.isArray(json.series)) problem("series", "not a list");
   else
-    json.series.forEach((s, n) => {
+    json.series.forEach((raw, n) => {
       const at = `series[${n}]`;
-      if (!isObject(s)) return problem(at, "not an object");
+      if (!isObject(raw)) return problem(at, "not an object");
+      const s: SeriesJson = raw;
       const id = text(s, "id", at, true) ?? `#${n}`;
       if (s.id !== undefined && !ID.test(id)) problem(`${at}.id`, `${JSON.stringify(id)} is not letters, digits, ".", "_" and "-"`);
       if (ids.has(id)) problem(at, `id ${JSON.stringify(id)} is used twice`);

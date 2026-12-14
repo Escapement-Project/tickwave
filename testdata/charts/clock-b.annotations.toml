@@ -1,0 +1,21 @@
+format = "tickwave-annotations/1.1"
+recording = "clock.tickwave"
+recording_id = "blake3:5cd260e81a0d5517ffc0b5bfdcce9b324cf6a0693ca73dad24fccc8ce1707d86"
+
+[[decode]]
+id = "clocks"
+decoder = "clock"
+version = 1
+label = "Clock"
+inputs = { clock = "CLK" }
+settings = { pause = "1 ms" }
+
+[[annotation]]
+id = "slow"
+ref = "clocks/clock/1000"
+values = { asked = "10 MHz" }
+
+[[annotation]]
+id = "fast"
+ref = "clocks/clock/4001000"
+values = { asked = "25 MHz" }

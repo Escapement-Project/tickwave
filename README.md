@@ -41,11 +41,12 @@ reader's computer.
 - `FORMAT.md`: the recording format, version 1: how a writer streams it, and how a reader reads it
   from its end, in order, or repairs one cut off.
 - `ANNOTATIONS.md`: the sidecar annotations that sit beside a recording.
-- `CHARTS.md`: `<tickwave-chart>` and its data.
+- `CHARTS.md`: `<tickwave-chart>`, its data, and the recipes `tickwave chart` writes it from.
 - `DECODING.md`: protocol decoding: how a decoder runs in the host, what the host checks, and how
   a view gets a window's items.
 - `web/README.md`: the elements, how they read recordings, and how to run the web build and tests.
 - `testdata/view/README.md`: the cases the web's view modules and `crates/view` share.
+- `testdata/charts/README.md`: the recipe fixture `tickwave chart`'s tests and the chart's parser share.
 - `site/docs/getting-started.md`: a first sitting, from a recording in the browser to a decoded item
   cited, then a capture of your own on the command line.
 - `site/docs/viewer.md`: reading a recording in the viewer, decoding it, and the viewer's keys.

@@ -2,6 +2,7 @@
 //! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
 //! protocol decoders over one, and open one in a viewer.
 
+mod chart;
 mod check;
 mod decode;
 mod open;
@@ -297,6 +298,23 @@ enum Command {
         /// The file to write, whole once the image is drawn; standard output without it.
         #[arg(short, long)]
         output: Option<PathBuf>,
+    },
+    /// Write the `tickwave-chart/1` files a chart recipe describes, beside the recipe. Each point
+    /// is a sidecar annotation of a recording the recipe names, resolved as `annotations check
+    /// --decode` resolves it, and its figures are the annotation's values or its measure as an
+    /// inset reads it. A recording whose decode record is missing or stale is decoded instead,
+    /// with a line saying so. A problem with the recipe, a sidecar or a figure writes nothing and
+    /// exits with status 1, listing every problem found. A broken decode record, its stamps
+    /// matching and a part of it not reading, is a problem too, and where it's the only one, the
+    /// status is 4, as `annotations check --decode` gives.
+    Chart {
+        /// The recipe: a TOML file of format `tickwave-chart-recipe/1`. The recordings and
+        /// sidecars it names are found relative to it.
+        recipe: PathBuf,
+        /// Write nothing: compare each chart file with what the recipe writes, byte for byte, and
+        /// list each one stale or missing. Exits with status 3 where any is.
+        #[arg(long)]
+        check: bool,
     },
     /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
     /// copy with every whole record and a footer for them. Each annotation generator's file goes
@@ -885,6 +903,11 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 },
             )
         }
+        Command::Chart { recipe, check } => chart::run(
+            &escapement_tickwave_decoders::recipe::registry(),
+            &recipe,
+            check,
+        ),
         Command::Repair {
             file,
             output,
