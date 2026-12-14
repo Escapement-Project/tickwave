@@ -168,12 +168,27 @@ Two marks give both at once: `--align <n>=<x>@<y>,<x>@<y>`. Each mark is an even
 
 A mark has to be an event the instruments can't confuse with another. A periodic signal, such as a 100 Hz marker, lines up equally well at every whole number of its periods, so an alignment on one of its edges can be off by a period, and nothing in the recording says so. Align on an aperiodic mark, such as a burst, a reset or a single pulse, and use the periodic signal to measure the drift.
 
+`--anchor` finds the event in each recording for you, so there's no time to work out by hand. Each recording after the first moves so its anchor lands on the first recording's anchor:
+
+```sh
+tickwave merge run1.tickwave run2.tickwave run3.tickwave --anchor @trigger -o runs.tickwave
+tickwave merge pair.tickwave mso.tickwave --anchor 1=DIO3:rise@1.2s --anchor "2=digital 3.0:rise@0.8s" -o both.tickwave
+```
+
+An anchor is either an annotation or an edge. `@<id>` is the start of the annotation with that id in the recording's sidecar, bundled or beside it. It can be one written by hand, a decoder's line, or an alias of a decoded item, found as [`annotations check --decode`](#checking-what-a-sidecar-decodes) finds it. `<channel>:rise` or `<channel>:fall` is that digital channel's first rising or falling edge. Add `@<time>` to take its first one at or after that time instead. The channel goes by its name in that recording, and the time is in that recording's own time, before any move. A channel's name may hold a colon, since the anchor splits at its last one. A bare `--anchor` gives every recording the same anchor, and `--anchor <n>=<anchor>` gives recording `n` its own in its place. That's what the second example needs: each instrument names the marker line differently, and each time falls just before that recording's single pulse, so the anchor is the pulse and not an edge of the periodic marker.
+
+The first recording needs an anchor whenever another has one, and a recording takes an anchor or `--align`, not both. An anchored recording's `--stretch` still applies. The anchors land on the same merged tick, each where the merge puts any time of its recording: on the tick at or before it. The merged recording states each move as a claim, as it does an alignment.
+
+`--overlay` sets up the overlays for runs you merged. For each name that two or more recordings give an analog or derived channel, it writes an `[[overlay]]` table that draws every recording's copy in one row. They share one scale where they're in one unit, and each has its own otherwise. The merged recording's sidecar then goes beside it, not inside it: `<name>.annotations.toml` holds the overlays, and the annotations that came with the recordings sit in their generators' files next to it. Open the merged recording and you see both. `merge` won't overwrite any of those files. Where the recordings share no such name, there's nothing to overlay, so `merge` says so and keeps the annotations inside the merged recording, as it does without `--overlay`. A sidecar holds 64 overlays at most, so past that it writes the first 64 and says so.
+
 | Option | Does |
 |---|---|
 | `--channel <n>:<name>[=<new>]` | take channel `<name>` of recording `n`, named `<new>` if given. A recording with no `--channel` gives every channel |
 | `--align <n>=<time>` | move recording `n`, later when the time is positive |
 | `--align <n>=<x>@<y>,<x>@<y>` | place recording `n` by two marks, which give its alignment and its stretch |
 | `--stretch <n>=<ratio>` | lengthen recording `n`'s ticks by a ratio `a/b` or a change such as `+20ppm` |
+| `--anchor [<n>=]<anchor>` | move every recording, or recording `n`, so its anchor lands on the first recording's: `@<id>`, or `<channel>:rise` or `<channel>:fall`, then `@<time>` if given |
+| `--overlay` | overlay each analog or derived channel name the recordings share, in a sidecar beside the merged recording that holds its annotations too |
 | `--offset <name>=<time>` | move a channel, later when the time is positive, by a whole number of its own instrument's ticks |
 | `--keep <name>=<from>..<to>` | keep only that part of a channel, in its own recording's time before any move |
 | `--unit <name>=<unit>` | an analog channel's unit |
