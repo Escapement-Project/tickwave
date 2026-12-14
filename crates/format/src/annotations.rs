@@ -17,6 +17,7 @@ pub use crate::times::{ExactTicks, Time, exact_ticks, ticks};
 pub mod analyses;
 pub mod items;
 pub mod overlays;
+pub mod persistence;
 pub mod roles;
 pub mod view;
 pub use analyses::{Analysis, Input};
