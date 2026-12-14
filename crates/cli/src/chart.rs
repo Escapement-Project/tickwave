@@ -2,7 +2,7 @@
 //! each point a sidecar annotation of a recording the recipe names (CHARTS.md, "Charts from
 //! recordings").
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -301,7 +301,8 @@ fn charts(registry: &Registry, recipe_path: &Path) -> Result<Vec<(PathBuf, Strin
 /// The recipe at `path`, and its series read; or a failure, with every problem printed.
 fn read(path: &Path) -> Result<(Recipe, Vec<Series>)> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let recipe: Recipe = toml::from_str(&text).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let mut recipe: Recipe =
+        toml::from_str(&text).map_err(|e| anyhow!("{}: {e}", path.display()))?;
     let mut problems = vec![];
     if recipe.format != FORMAT {
         problems.push(format!("format {:?}, not {FORMAT:?}", recipe.format));
@@ -331,16 +332,16 @@ fn read(path: &Path) -> Result<(Recipe, Vec<Series>)> {
     if recipe.series.is_empty() {
         problems.push("no [[series]]".into());
     }
-    let series: Vec<Series> = (recipe.series.iter().enumerate())
-        .filter_map(|(n, table)| read_series(n, table, &mut problems))
-        .collect();
     // From the tables, so a series with a problem of its own still has its id.
     let mut ids = HashSet::new();
     for id in (recipe.series.iter()).filter_map(|t| t.get("id")?.as_str()) {
-        if !ids.insert(id) {
+        if !ids.insert(id.to_owned()) {
             problems.push(format!("series {id:?}: the id is used twice"));
         }
     }
+    let series: Vec<Series> = (std::mem::take(&mut recipe.series).into_iter().enumerate())
+        .filter_map(|(n, table)| read_series(n, table, &mut problems))
+        .collect();
     for (n, l) in recipe.limits.iter().enumerate() {
         if let Some(s) = &l.series
             && !ids.contains(s.as_str())
@@ -371,7 +372,7 @@ fn placed(
     let of = Of::given(&x.key, x.measure).expect("read checks it");
     let mut at = vec![];
     // Each x by its number: as the first series to give it wrote it, and that series.
-    let mut xs: HashMap<Decimal, (String, &str)> = HashMap::new();
+    let mut xs: BTreeMap<Decimal, (String, &str)> = BTreeMap::new();
     for (s, p) in series.iter().zip(picked) {
         let mut mine: HashMap<Decimal, (String, usize)> = HashMap::new();
         for (k, a) in p.annotations.iter().enumerate() {
@@ -428,8 +429,7 @@ fn placed(
         }
         at.push(mine.into_iter().map(|(n, (_, k))| (n, k)).collect());
     }
-    let mut values: Vec<_> = xs.into_iter().map(|(n, (x, _))| (n, x)).collect();
-    values.sort_by(|a, b| compare(a.0, b.0));
+    let values = xs.into_iter().map(|(n, (x, _))| (n, x)).collect();
     (at, values)
 }
 
@@ -493,12 +493,15 @@ fn reported(recipe: &Path, problems: Vec<String>, broken: usize) -> Result<()> {
 }
 
 /// `table`, the recipe's `[[series]]` table `n`, read; or None, each problem added to `problems`.
-fn read_series(n: usize, table: &toml::Table, problems: &mut Vec<String>) -> Option<Series> {
+fn read_series(n: usize, table: toml::Table, problems: &mut Vec<String>) -> Option<Series> {
     let before = problems.len();
-    let (mut keys, mut recording, mut annotations, mut points) = (vec![], None, None, vec![]);
+    let has_recording = table.contains_key("recording");
+    let (mut recording, mut annotations, mut points) = (None, None, vec![]);
+    // Each of `SERIES_KEYS` given, in its place there.
+    let mut given: [Option<serde_json::Value>; SERIES_KEYS.len()] = Default::default();
     for (key, value) in table {
         let at = format!("series[{n}].{key}");
-        let mut path = |value: &toml::Value| match value.as_str() {
+        let mut path = |value: toml::Value| match value.as_str() {
             Some(p) if relative(p) => Some(p.to_owned()),
             _ => {
                 problems.push(format!("{at}: not a path relative to the recipe"));
@@ -509,22 +512,22 @@ fn read_series(n: usize, table: &toml::Table, problems: &mut Vec<String>) -> Opt
             "recording" => recording = path(value),
             "annotations" => annotations = path(value),
             "points" => {
-                let Some(judged) = value.as_table() else {
+                let toml::Value::Table(judged) = value else {
                     problems.push(format!("{at}: not a table of points by x"));
                     continue;
                 };
                 for (x, j) in judged {
-                    let judgement = j.clone().try_into::<Judgement>();
-                    match (Decimal::parse(x), judgement) {
-                        (Some(number), Ok(j)) => points.push((x.clone(), number, j)),
+                    let judgement = j.try_into::<Judgement>();
+                    match (Decimal::parse(&x), judgement) {
+                        (Some(number), Ok(j)) => points.push((x, number, j)),
                         (None, _) => problems.push(format!("{at}.{x:?}: not a decimal")),
                         (_, Err(e)) => problems.push(format!("{at}.{x:?}: {}", e.message())),
                     }
                 }
             }
-            _ => match SERIES_KEYS.iter().find(|k| **k == key) {
-                Some(k) if !value.is_datetime() => match serde_json::to_value(value) {
-                    Ok(v) => keys.push((*k, v)),
+            _ => match SERIES_KEYS.iter().position(|k| *k == key) {
+                Some(k) if !value.is_datetime() => match serde_json::to_value(&value) {
+                    Ok(v) => given[k] = Some(v),
                     Err(e) => problems.push(format!("{at}: {e}")),
                 },
                 Some(_) => problems.push(format!("{at}: a date, which no chart key takes")),
@@ -532,7 +535,9 @@ fn read_series(n: usize, table: &toml::Table, problems: &mut Vec<String>) -> Opt
             },
         }
     }
-    keys.sort_by_key(|(k, _)| SERIES_KEYS.iter().position(|s| s == k));
+    let keys: Vec<_> = (SERIES_KEYS.into_iter().zip(given))
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect();
     let id = keys
         .iter()
         .find(|(k, _)| *k == "id")
@@ -548,7 +553,7 @@ fn read_series(n: usize, table: &toml::Table, problems: &mut Vec<String>) -> Opt
             None
         }
     };
-    if recording.is_none() && !table.contains_key("recording") {
+    if recording.is_none() && !has_recording {
         problems.push(format!("series[{n}]: no recording"));
     }
     if problems.len() > before {
@@ -805,14 +810,6 @@ fn shifted(number: &str, places: i32) -> Option<String> {
     })
 }
 
-/// How `a` and `b`, two decimals, order by number.
-fn compare(a: Decimal, b: Decimal) -> std::cmp::Ordering {
-    let places = a.places().max(b.places());
-    // At most 18 places, so 10^18 × an i64 is the most this holds.
-    let at = |d: Decimal| i128::from(d.units()) * 10i128.pow(u32::from(places - d.places()));
-    at(a).cmp(&at(b))
-}
-
 /// An x written once or two ways: "20", or "20 and 20.0".
 fn spellings(a: &str, b: &str) -> String {
     match a == b {
@@ -1011,15 +1008,6 @@ mod tests {
             x("16,910", None),
             Err("\"16,910\" is not a decimal, with one space and a unit where it has one".into())
         );
-    }
-
-    #[test]
-    fn decimals_order_by_number() {
-        let d = |t: &str| Decimal::parse(t).unwrap();
-        let mut v = ["50", "10", "37.5", "9.99", "100", "-1"].map(d).to_vec();
-        v.sort_by(|a, b| compare(*a, *b));
-        assert_eq!(v, ["-1", "9.99", "10", "37.5", "50", "100"].map(d));
-        assert_eq!(d("20"), d("20.0"), "one number however written");
     }
 
     /// A record whose stamps match the sidecars' tables and one of whose summaries its schema
