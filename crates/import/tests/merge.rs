@@ -3218,3 +3218,88 @@ fn overlay_with_no_name_shared_bundles_as_without_it_and_says_so() {
     assert_eq!(bundled(&out), bundled(&plain));
     assert!(bundled(&out).is_some());
 }
+
+/// A recording at verge's rate holding one analog channel for each of `channels`, a name and a
+/// unit.
+fn analog_only(channels: &[(&str, &str)]) -> Recording {
+    let timebase = Ratio::integer(96_000_000).unwrap();
+    let analog = |&(name, unit): &(&str, &str)| Channel {
+        name: name.into(),
+        source_name: name.to_lowercase(),
+        source: 0,
+        data: ChannelData::Analog(Analog {
+            unit: unit.into(),
+            first: 0,
+            period: Ratio::integer(960).unwrap(),
+            count: 3,
+            breaks: Vec::new(),
+            significant: None,
+            samples: Samples::F32(Box::new([1.0, 2.0, 3.0].into_iter())),
+            lost_before: 0,
+            lost_after: 0,
+            phase: None,
+        }),
+        shaping: Shaping::default(),
+    };
+    Recording {
+        timebase,
+        length: 9_600,
+        channels: channels.iter().map(analog).collect(),
+        derived: Vec::new(),
+        sources: vec![source("meter", timebase)],
+    }
+}
+
+#[test]
+fn an_overlay_holds_a_stored_and_a_derived_channel_of_one_name_in_input_order() {
+    // a's P is derived and named before b's stored P, which becomes b/P. In the merge, b's
+    // channels come before any derived one.
+    let inputs = || {
+        [
+            (file(verge("V")), "a", None),
+            (file(analog_only(&[("Q", "A"), ("P", "W")])), "b", None),
+            (file(analog_only(&[("Q", "mA")])), "c", None),
+        ]
+    };
+    let overlaid = Settings {
+        stem: "m".into(),
+        overlay: true,
+        ..settings(vec![])
+    };
+    let (out, merged) = run(&inputs(), &overlaid).unwrap();
+    let h = Footer::parse_file(&out).unwrap().header;
+    let names: Vec<&str> = (h.channels.iter().map(|c| c.name.as_str()))
+        .chain(h.derived.iter().map(|d| d.name.as_str()))
+        .collect();
+    assert_eq!(names, ["V", "I", "Q", "b/P", "c/Q", "P"]);
+    // The tables come in the order of each name's first channel in the merge, Q's before P's;
+    // each table's traces in input order, a's derived P before b's stored one.
+    let files = merged.sidecar.expect("the sidecar, to go beside the merge");
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[0].1,
+        format!(
+            "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{}\"\n\n\
+             [[overlay]]\nlabel = \"Q\"\nscale = \"own\"\ntraces = [\n  {{ channel = \"Q\" }},\n  \
+             {{ channel = \"c/Q\" }},\n]\n\n\
+             [[overlay]]\nlabel = \"P\"\nscale = \"shared\"\ntraces = [\n  {{ channel = \"P\" }},\n  \
+             {{ channel = \"b/P\" }},\n]\n",
+            merged.header.content_id
+        )
+    );
+    assert!(merged.notes.is_empty(), "{:?}", merged.notes);
+    // With a's V moved, its P is left out of the merge, and so out of P's table, which then has
+    // one trace and goes.
+    let apart = Settings {
+        offsets: vec![("V".into(), "8".into())],
+        ..overlaid
+    };
+    let (_, merged) = run(&inputs(), &apart).unwrap();
+    let hand = &merged.sidecar.expect("Q's table")[0].1;
+    assert!(hand.contains("label = \"Q\""), "{hand}");
+    assert!(!hand.contains("label = \"P\""), "{hand}");
+    assert_eq!(
+        (merged.notes.iter().map(|n| n.to_string())).collect::<Vec<_>>(),
+        ["input 1 (a): derived channel P left out: its operands I and V are moved or cut apart"]
+    );
+}

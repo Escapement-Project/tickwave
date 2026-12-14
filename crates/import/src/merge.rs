@@ -936,9 +936,8 @@ fn anchored(number: usize, input: &Input, anchor: &Anchor) -> Result<Anchored, E
 struct Plan {
     layout: Layout,
     notes: Vec<Note>,
-    /// Each of the layout's channels, then each of its derived channels: its input, counted from
-    /// 0, and its name there.
-    from_inputs: Vec<(usize, String)>,
+    /// The tables `Settings::overlay` writes.
+    overlays: Vec<Shared>,
 }
 
 fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
@@ -981,22 +980,15 @@ fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
         Err(_) => place(inputs, &chosen, fastest),
     }?;
     notes.extend(derived_notes(inputs, &chosen, &layout));
-    let from_inputs = (layout.channels.iter())
-        .map(|c| {
-            let name = &inputs[c.input].recording.channels[c.channel].name;
-            (c.input, name.clone())
-        })
-        .chain(layout.derived.iter().map(|d| {
-            let (j, _, own) = (chosen.derived.iter())
-                .find(|(_, e, _)| e.name == d.name)
-                .expect("place keeps only derived channels choose carried");
-            (*j, own.name.clone())
-        }))
-        .collect();
+    let overlays = if settings.overlay {
+        overlays(inputs, &chosen, &layout, &mut notes)
+    } else {
+        Vec::new()
+    };
     Ok(Plan {
         layout,
         notes,
-        from_inputs,
+        overlays,
     })
 }
 
@@ -2046,7 +2038,7 @@ pub fn merge<F: Write + Seek>(
     let Plan {
         mut layout,
         mut notes,
-        from_inputs,
+        overlays,
     } = plan(&inputs, settings)?;
     let (annotations, roles, heads) = carried(&inputs, &layout, &mut notes);
     // One name declared differently by two inputs' generators would leave the merged sidecar
@@ -2056,11 +2048,6 @@ pub fn merge<F: Write + Seek>(
     if !problems.is_empty() {
         return Err(Error::Roles(problems.join("; ")));
     }
-    let overlays = if settings.overlay {
-        overlays(&inputs, &layout, &from_inputs, &mut notes)
-    } else {
-        Vec::new()
-    };
     // With an overlay to write, the whole sidecar goes beside the merged recording, and nothing
     // is bundled, so nothing is stored twice.
     let (bundled, beside) = if overlays.is_empty() {
@@ -2130,26 +2117,32 @@ struct Shared {
 
 /// The tables `Settings::overlay` writes, at most `OVERLAYS_AT_MOST`, each noted where there are
 /// none or more: one for each name two or more inputs give an analog or derived channel, in the
-/// order of each one's first channel in the merge. `from_inputs` is `Plan`'s.
+/// order of each one's first channel in the merge.
 fn overlays(
     inputs: &[Input],
+    chosen: &Chosen,
     layout: &Layout,
-    from_inputs: &[(usize, String)],
     notes: &mut Vec<Note>,
 ) -> Vec<Shared> {
-    let channels = (layout.channels.iter())
-        .map(
-            |c| match &inputs[c.input].recording.channels[c.channel].data {
-                ChannelData::Analog(a) => Some((&*c.name, c.unit.as_deref().unwrap_or(&a.unit))),
-                ChannelData::Digital(_) => None,
-            },
-        )
-        .chain(layout.derived.iter().map(|d| Some((&*d.name, &*d.unit))));
-    // Each channel an overlay can hold: its name in its input, its input, its name in the merge,
-    // and its unit.
-    let copies: Vec<(&str, usize, &str, &str)> = (from_inputs.iter().zip(channels))
-        .filter_map(|((input, own), c)| c.map(|(name, unit)| (own.as_str(), *input, name, unit)))
-        .collect();
+    // Each channel an overlay can hold, in the merge's order: its name in its input, its input,
+    // its name in the merge, and its unit.
+    let stored = layout.channels.iter().filter_map(|c| {
+        let own = &inputs[c.input].recording.channels[c.channel];
+        match &own.data {
+            ChannelData::Analog(a) => Some((
+                &*own.name,
+                c.input,
+                &*c.name,
+                c.unit.as_deref().unwrap_or(&a.unit),
+            )),
+            ChannelData::Digital(_) => None,
+        }
+    });
+    // `place` keeps derived channels in the order `choose` carried them.
+    let derived = (chosen.derived.iter())
+        .filter(|(_, d, _)| layout.derived.iter().any(|e| e.name == d.name))
+        .map(|(j, d, own)| (&*own.name, *j, &*d.name, &*d.unit));
+    let copies: Vec<(&str, usize, &str, &str)> = stored.chain(derived).collect();
     let mut seen = BTreeSet::new();
     let mut shared: Vec<Shared> = (copies.iter())
         .filter(|&&(own, ..)| seen.insert(own))
