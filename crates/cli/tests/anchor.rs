@@ -309,63 +309,35 @@ fn an_annotation_anchor_is_resolved_as_annotations_check_resolves_it() {
     assert!(err.contains(&said), "{err}");
 }
 
-/// A run of the rails: I in A, V in `v_unit` where it has one, and P their product, each beside a
-/// digital marker M.
-fn rails(v_unit: Option<&str>) -> Recording {
-    let mut channels = vec![analog("I", "A"), digital("M", vec![10, 20], 100)];
-    let mut derived = Vec::new();
-    if let Some(unit) = v_unit {
-        channels.insert(1, analog("V", unit));
-        derived.push(Derived::multiply("P", "W", "V", "I"));
-    }
+/// A run of the rails: I in A, V in V, and P their product, beside a digital marker M.
+fn rails() -> Recording {
+    let channels = vec![
+        analog("I", "A"),
+        analog("V", "V"),
+        digital("M", vec![10, 20], 100),
+    ];
+    let derived = vec![Derived::multiply("P", "W", "V", "I")];
     recording(1_000_000, 100, channels, derived)
 }
 
 #[test]
-fn overlay_writes_a_new_sidecar_of_the_analog_and_derived_channels_the_inputs_share() {
+fn overlay_writes_a_new_sidecar_beside_the_merge_and_refuses_where_one_is_there() {
     let dir = tempfile::tempdir().unwrap();
-    let a = write(dir.path(), "a.tickwave", rails(Some("V")));
-    let b = write(dir.path(), "b.tickwave", rails(Some("mV")));
-    let c = write(dir.path(), "c.tickwave", rails(None));
+    let a = write(dir.path(), "a.tickwave", rails());
+    let b = write(dir.path(), "b.tickwave", rails());
     let m = dir.path().join("m.tickwave");
     let sidecar = dir.path().join("m.annotations.toml");
-    let merge = || {
-        tickwave(&[
-            "merge",
-            s(&a),
-            s(&b),
-            s(&c),
-            "-o",
-            s(&m),
-            "--level",
-            "3",
-            "--overlay",
-        ])
+    let merge = |more: &[&str]| {
+        let args = [&["merge", s(&a), s(&b), "-o", s(&m), "--overlay"][..], more].concat();
+        tickwave(&args)
     };
-    let (ok, _, err) = merge();
+    let (ok, _, err) = merge(&[]);
     assert!(ok, "{err}");
-    let id = Footer::parse_file(&fs::read(&m).unwrap())
-        .unwrap()
-        .header
-        .content_id;
-    // M is digital in each, which no overlay holds; V is in V in one input and mV in the other.
-    assert_eq!(
-        fs::read_to_string(&sidecar).unwrap(),
-        format!(
-            "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\n\n\
-             [[overlay]]\nlabel = \"I\"\nscale = \"shared\"\ntraces = [\n  {{ channel = \"I\" }},\n  \
-             {{ channel = \"b/I\" }},\n  {{ channel = \"c/I\" }},\n]\n\n\
-             [[overlay]]\nlabel = \"V\"\nscale = \"own\"\ntraces = [\n  {{ channel = \"V\" }},\n  \
-             {{ channel = \"b/V\" }},\n]\n\n\
-             [[overlay]]\nlabel = \"P\"\nscale = \"shared\"\ntraces = [\n  {{ channel = \"P\" }},\n  \
-             {{ channel = \"b/P\" }},\n]\n"
-        )
-    );
     let (ok, _, err) = tickwave(&["annotations", "check", s(&m), s(&sidecar)]);
     assert!(ok, "{err}");
     // A second merge to the same place refuses before it writes anything.
     fs::remove_file(&m).unwrap();
-    let (ok, _, err) = merge();
+    let (ok, _, err) = merge(&[]);
     assert!(!ok);
     assert!(
         err.contains(&format!(
@@ -376,96 +348,11 @@ fn overlay_writes_a_new_sidecar_of_the_analog_and_derived_channels_the_inputs_sh
     );
     assert!(!m.exists());
     // Refused before the merge looks at anything: an anchor it would refuse isn't looked for.
-    let (ok, _, err) = tickwave(&[
-        "merge",
-        s(&a),
-        s(&b),
-        s(&c),
-        "-o",
-        s(&m),
-        "--overlay",
-        "--anchor",
-        "NOPE:rise",
-    ]);
+    let (ok, _, err) = merge(&["--anchor", "NOPE:rise"]);
     assert!(
         !ok && err.contains("is there already") && !err.contains("NOPE"),
         "{err}"
     );
-    // Inputs that share only a digital channel's name: no sidecar.
-    fs::remove_file(&sidecar).unwrap();
-    let (ok, _, err) = tickwave(&[
-        "merge",
-        s(&write(
-            dir.path(),
-            "d.tickwave",
-            marker_run("M", 1_000_000, 1_250),
-        )),
-        s(&write(
-            dir.path(),
-            "e.tickwave",
-            marker_run("M", 1_000_000, 1_350),
-        )),
-        "-o",
-        s(&m),
-        "--overlay",
-    ]);
-    assert!(ok, "{err}");
-    assert!(
-        err.contains("so no overlay is written, and the sidecar is bundled"),
-        "{err}"
-    );
-    assert!(m.exists() && !sidecar.exists());
-}
-
-#[test]
-fn an_overlay_past_the_fourth_trace_dashes_and_a_sidecar_holds_64() {
-    let dir = tempfile::tempdir().unwrap();
-    let m = dir.path().join("m.tickwave");
-    let sidecar = dir.path().join("m.annotations.toml");
-    let five: Vec<PathBuf> = (0..5)
-        .map(|n| write(dir.path(), &format!("r{n}.tickwave"), rails(None)))
-        .collect();
-    let mut args = vec!["merge"];
-    args.extend(five.iter().map(|p| s(p)));
-    args.extend(["-o", s(&m), "--level", "3", "--overlay"]);
-    let (ok, _, err) = tickwave(&args);
-    assert!(ok, "{err}");
-    let text = fs::read_to_string(&sidecar).unwrap();
-    assert!(
-        text.contains(
-            "traces = [\n  { channel = \"I\" },\n  { channel = \"r1/I\" },\n  { channel = \
-             \"r2/I\" },\n  { channel = \"r3/I\" },\n  { channel = \"r4/I\", dash = [1, 2] },\n]\n"
-        ),
-        "{text}"
-    );
-    let (ok, _, err) = tickwave(&["annotations", "check", s(&m), s(&sidecar)]);
-    assert!(ok, "{err}");
-    // 65 names two inputs share: the first 64 are overlaid.
-    fs::remove_file(&sidecar).unwrap();
-    let many = || {
-        let channels = (0..65).map(|n| analog(&format!("A{n}"), "V")).collect();
-        recording(1_000_000, 100, channels, Vec::new())
-    };
-    let (ok, _, err) = tickwave(&[
-        "merge",
-        s(&write(dir.path(), "x.tickwave", many())),
-        s(&write(dir.path(), "y.tickwave", many())),
-        "-o",
-        s(&m),
-        "--level",
-        "3",
-        "--overlay",
-    ]);
-    assert!(ok, "{err}");
-    assert!(
-        err.contains("the inputs share 65 names, and a sidecar holds 64 overlays at most"),
-        "{err}"
-    );
-    let text = fs::read_to_string(&sidecar).unwrap();
-    assert_eq!(text.matches("[[overlay]]").count(), 64);
-    assert!(text.contains("label = \"A63\"") && !text.contains("\"A64\""));
-    let (ok, _, err) = tickwave(&["annotations", "check", s(&m), s(&sidecar)]);
-    assert!(ok, "{err}");
 }
 
 /// A sidecar beside the recording at `path`: generator `marks`, with one line at `start`, on
@@ -497,8 +384,8 @@ fn marks(path: &Path, start: i64) {
 #[test]
 fn overlay_puts_the_whole_sidecar_with_the_carried_annotations_beside_the_merge() {
     let dir = tempfile::tempdir().unwrap();
-    let a = write(dir.path(), "a.tickwave", rails(Some("V")));
-    let b = write(dir.path(), "b.tickwave", rails(Some("V")));
+    let a = write(dir.path(), "a.tickwave", rails());
+    let b = write(dir.path(), "b.tickwave", rails());
     marks(&a, 10);
     marks(&b, 20);
     let m = dir.path().join("m.tickwave");

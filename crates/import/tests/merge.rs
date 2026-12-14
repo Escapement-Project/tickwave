@@ -3303,3 +3303,60 @@ fn an_overlay_holds_a_stored_and_a_derived_channel_of_one_name_in_input_order() 
         ["input 1 (a): derived channel P left out: its operands I and V are moved or cut apart"]
     );
 }
+
+#[test]
+fn an_overlay_past_the_fourth_trace_dashes_and_a_sidecar_holds_64() {
+    use escapement_tickwave_format::annotations::{overlays::LABEL_BYTES, resolve};
+    let overlaid = Settings {
+        stem: "m".into(),
+        overlay: true,
+        ..settings(vec![])
+    };
+    // Each is a sidecar the checker takes.
+    let checks = |merged: &Merged| {
+        let hand = &merged.sidecar.as_ref().expect("a sidecar")[0].1;
+        assert_eq!(resolve(hand, &[], &merged.header, None).err(), None);
+        hand.clone()
+    };
+    // I in 68 inputs: from the fifth trace, dots further apart for each, at most 64 line widths.
+    let stems: Vec<String> = (0..68).map(|n| format!("r{n}")).collect();
+    let inputs: Vec<File<'_>> = (stems.iter())
+        .map(|stem| (file(analog_only(&[("I", "A")])), stem.as_str(), None))
+        .collect();
+    let hand = checks(&run(&inputs, &overlaid).unwrap().1);
+    assert!(
+        hand.contains(
+            "traces = [\n  { channel = \"I\" },\n  { channel = \"r1/I\" },\n  { channel = \
+             \"r2/I\" },\n  { channel = \"r3/I\" },\n  { channel = \"r4/I\", dash = [1, 2] },\n  \
+             { channel = \"r5/I\", dash = [1, 3] },\n"
+        ),
+        "{hand}"
+    );
+    assert!(
+        hand.ends_with(
+            "  { channel = \"r65/I\", dash = [1, 63] },\n  { channel = \"r66/I\", dash = [1, 64] \
+             },\n  { channel = \"r67/I\", dash = [1, 64] },\n]\n"
+        ),
+        "{hand}"
+    );
+    // 65 names two inputs share: the first 64 are overlaid, and the rest noted.
+    let names: Vec<String> = (0..65).map(|n| format!("A{n}")).collect();
+    let many = || {
+        let channels: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "V")).collect();
+        file(analog_only(&channels))
+    };
+    let (_, merged) = run(&[(many(), "x", None), (many(), "y", None)], &overlaid).unwrap();
+    let hand = checks(&merged);
+    assert_eq!(hand.matches("[[overlay]]").count(), 64);
+    assert!(hand.contains("label = \"A63\"") && !hand.contains("\"A64\""));
+    assert_eq!(merged.notes, [Note::OverlaysLeftOut { shared: 65 }]);
+    // A name longer than a label may be: its table goes without one.
+    let long = "L".repeat(LABEL_BYTES + 1);
+    let one = || file(analog_only(&[(&long, "V")]));
+    let (_, merged) = run(&[(one(), "x", None), (one(), "y", None)], &overlaid).unwrap();
+    let hand = checks(&merged);
+    assert!(
+        hand.contains("\n[[overlay]]\nscale = \"shared\"\n"),
+        "{hand}"
+    );
+}
