@@ -79,34 +79,21 @@ impl Check {
     /// holds `from`, and no block before it is decoded.
     pub(crate) fn first_edge(&self, c: usize, from: i64, rise: bool) -> Result<Option<i64>, Error> {
         let blocks = &*self.0;
-        let gaps = blocks.footer.gaps(c).unwrap_or_default();
-        let map = (blocks.footer.mapping(c)).expect("a parsed footer maps every channel");
         let refs = &blocks.refs[c];
         for b in &refs[refs.partition_point(|b| b.end <= from)..] {
             if b.row.items(true) == 0 {
                 continue;
             }
-            let BlockChannel::Digital {
-                initial,
-                edges,
-                source,
-            } = blocks.decode(c, b)?
+            let block = blocks.decode(c, b)?;
+            let (BlockChannel::Digital { edges, .. }, Some(directed)) =
+                (&block, blocks.footer.directed_edges(c, b, &block))
             else {
-                unreachable!("a block decodes each channel as the header has it")
+                unreachable!("a block decodes each channel as the header has it, its gaps read")
             };
-            // The block's level holds the gap ends of the blocks before it. A gap that ends in
-            // this one sets the level at its end (FORMAT.md, "Blocks").
-            let ends = &gaps[gaps.partition_point(|g| g.to < map.first_at(b.start))..];
-            let mut ends = ends.iter().peekable();
-            let mut level = initial;
-            for (&t, &k) in edges.iter().zip(source.as_deref().unwrap_or(&edges)) {
-                while let Some(g) = ends.next_if(|g| g.to < k) {
-                    level = g.level;
-                }
-                if t >= from && level != rise {
-                    return Ok(Some(k));
-                }
-                level = !level;
+            // Decoded edges are in order: those before `from` only move the level.
+            let before = edges.partition_point(|&t| t < from);
+            if let Some((k, _)) = directed.skip(before).find(|&(_, rises)| rises == rise) {
+                return Ok(Some(k));
             }
         }
         Ok(None)
