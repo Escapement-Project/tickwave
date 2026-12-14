@@ -479,6 +479,17 @@ fn main() {
                 }
             };
             c.put(target, name, &prefixed(&s));
+            // The merge, as is and anchored: a fixture of digital channels, small enough to
+            // replay quickly.
+            if target == "against" && name == "identify-swd" {
+                for (what, mode) in [("merge", 2u8), ("anchored", 5)] {
+                    c.put(
+                        target,
+                        &format!("{name}-{what}"),
+                        &[&[mode][..], &s].concat(),
+                    );
+                }
+            }
             // What this version doesn't know, and every compressed body at its kind's limit.
             if matches!(target, "footer" | "block" | "reader" | "view") {
                 for (what, flags) in [

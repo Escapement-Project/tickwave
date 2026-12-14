@@ -1,13 +1,15 @@
 //! `verify --against`: a recording's header checked against what it says it came from, rebuilt
 //! by `merge::expected` from two fixtures, or shaped by `Plan::of_header` from a capture. And a
 //! recording that opens bundled with a sidecar, and merged with a fixture, as convert-wasm's
-//! `merge` does, the merge then verified against its inputs.
+//! `merge` does, the merge then verified against its inputs. Half the merges anchor each input on
+//! its first digital channel's first rise, so a crafted recording's blocks reach the edge search.
 #![no_main]
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use escapement_tickwave_format::bundle;
 use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::header::{ChannelKind, Header};
 use escapement_tickwave_format::model::Recording;
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
@@ -35,6 +37,19 @@ fn capture() -> Recording {
     vcd::read_from(VCD, "demo-logic.vcd").unwrap().recording
 }
 
+/// An anchor on `h`'s first digital channel's first rise, where it has one.
+fn first_rise(h: &Header) -> Option<merge::Anchor> {
+    let c = (h.channels.iter()).find(|c| matches!(c.data, ChannelKind::Digital { .. }))?;
+    Some(merge::Anchor::Edge {
+        channel: c.name.clone(),
+        rise: true,
+        from: None,
+    })
+}
+
+static SWD_RISE: LazyLock<Option<merge::Anchor>> =
+    LazyLock::new(|| first_rise(&Footer::parse_file(SWD).expect("the fixture reads").header));
+
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else {
         return;
@@ -56,7 +71,19 @@ fuzz_target!(|data: &[u8]| {
                 merge::Input::read(Arc::new(SWD), "swd")?,
             ])
         };
+        // Input 2 takes an anchor only where input 1 does.
+        let anchors = (mode % 6 == 5).then(|| first_rise(h)).flatten();
+        let inputs = match anchors {
+            Some(a) => [Some(a), SWD_RISE.clone()]
+                .map(|anchor| merge::InputSettings {
+                    anchor,
+                    ..merge::InputSettings::default()
+                })
+                .to_vec(),
+            None => Vec::new(),
+        };
         let settings = merge::Settings {
+            inputs,
             level: 1,
             block_kib: 4,
             ..merge::Settings::default()

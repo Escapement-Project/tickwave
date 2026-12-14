@@ -127,6 +127,16 @@ enum Command {
         /// positive change, says its clock ran slow, so each of its ticks takes longer.
         #[arg(long = "stretch", value_name = "N=RATIO", value_parser = stretch)]
         stretches: Vec<(usize, String)>,
+        /// Move an input so its anchor lands on the tick where input 1's lies: `<anchor>` gives
+        /// every input one, and `<input>=<anchor>` one input its own, in place of that. An anchor
+        /// is `@<id>`, the start of the annotation of that id in the input's sidecar, bundled or
+        /// else beside it, resolved as `annotations check --decode` resolves one. Or it is
+        /// `<channel>:rise` or `<channel>:fall`, that digital channel's first such edge, and with
+        /// `@<time>` after it, its first at or after that time in the input's own time. A channel
+        /// goes by the input's own name for it. Input 1 takes an anchor where any input does, and
+        /// an input takes an anchor or --align, not both.
+        #[arg(long = "anchor", value_name = "[N=]ANCHOR", value_parser = anchor)]
+        anchors: Vec<(Option<usize>, String, Given)>,
         /// Move an output channel, as `<name>=<time>`, in its source's own ticks: a whole number
         /// of them, or a decimal with a unit, within 0.01 of one. Positive is later.
         #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
@@ -138,6 +148,14 @@ enum Command {
         /// An analog output channel's unit, as `<name>=<unit>`.
         #[arg(long = "unit", value_parser = pair)]
         units: Vec<(String, String)>,
+        /// Overlay the channels the inputs share: for each name two or more inputs give an analog
+        /// or derived channel, an `[[overlay]]` table of each input's, by its name in the merge.
+        /// The merged recording then bundles nothing, and its whole sidecar goes beside it: a
+        /// hand-written file, `<name>.annotations.toml`, with the tables, and the generator files
+        /// it carries. Each is a new file, and none overwrites one. Where no name is shared, the
+        /// merge bundles its sidecar as it does without --overlay.
+        #[arg(long)]
+        overlay: bool,
         #[arg(long)]
         title: Option<String>,
         /// Free metadata, as `<key>=<value>`.
@@ -583,6 +601,32 @@ fn stretch(s: &str) -> Result<(usize, String), String> {
     Ok((input, ratio.to_owned()))
 }
 
+/// What an `--anchor` gives: an annotation's id, or an edge.
+#[derive(Clone)]
+enum Given {
+    Annotation(String),
+    Edge(merge::Anchor),
+}
+
+/// `<anchor>` or `<input>=<anchor>`, the input counted from 1, with the anchor's text: `@<id>`, or
+/// an edge as `merge::Anchor::edge` reads one.
+fn anchor(s: &str) -> Result<(Option<usize>, String, Given), String> {
+    let numbered = s
+        .split_once('=')
+        .and_then(|(n, rest)| Some((n.parse::<usize>().ok()?, rest)));
+    let (input, text) = match numbered {
+        Some((0, _)) => return Err(format!("{s:?}: inputs are counted from 1")),
+        Some((n, rest)) => (Some(n), rest),
+        None => (None, s),
+    };
+    let given = match text.strip_prefix('@') {
+        Some("") => return Err(format!("{s:?}: an annotation's anchor is @<id>")),
+        Some(id) => Given::Annotation(id.to_owned()),
+        None => Given::Edge(merge::Anchor::edge(text)?),
+    };
+    Ok((input, text.to_owned(), given))
+}
+
 fn offset(s: &str) -> Result<(String, String), String> {
     let (name, time) = pair(s).map_err(|_| format!("expected <name>=<time>, got {s:?}"))?;
     check_time(&time)?;
@@ -752,9 +796,11 @@ fn execute(command: Command, max: usize) -> Result<()> {
             channels,
             aligns,
             stretches,
+            anchors,
             offsets,
             keeps,
             units,
+            overlay,
             title,
             meta,
             level,
@@ -762,6 +808,10 @@ fn execute(command: Command, max: usize) -> Result<()> {
             and_open,
         } => {
             let viewer = and_open.viewer()?;
+            let hand = sidecar_beside(&output);
+            if overlay && fs::symlink_metadata(&hand).is_ok() {
+                return Err(there_already(&hand));
+            }
             let mut settings = merge::Settings {
                 inputs: vec![merge::InputSettings::default(); inputs.len()],
                 offsets,
@@ -772,6 +822,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 level,
                 block_kib,
                 stem: stem_of(&output),
+                overlay,
             };
             for (n, name, new) in channels {
                 settings
@@ -799,6 +850,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     bail!("input {n} is given a stretch twice");
                 }
             }
+            anchor_inputs(&inputs, anchors, &mut settings)?;
             merge_files(&inputs, &output, &settings)?;
             and_open.serve(viewer, &output)
         }
@@ -1708,9 +1760,7 @@ fn merge_input(path: &Path) -> Result<merge::Input> {
     }
     let mut input = merge::Input::read(map(path)?, stem_of(path))?;
     if input.bundled.is_none() {
-        let mut name = path.file_stem().unwrap_or_default().to_owned();
-        name.push(".annotations.toml");
-        let beside = path.with_file_name(name);
+        let beside = sidecar_beside(path);
         if beside.is_file() {
             input.bundled = Some(read_sidecar(&beside)?.into_iter().collect());
         }
@@ -1718,7 +1768,141 @@ fn merge_input(path: &Path) -> Result<merge::Input> {
     Ok(input)
 }
 
-fn merge_files(inputs: &[PathBuf], output: &Path, settings: &merge::Settings) -> Result<()> {
+/// The sidecar beside the recording at `path` by the usual name, `<stem>.annotations.toml`.
+fn sidecar_beside(path: &Path) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_owned();
+    name.push(".annotations.toml");
+    path.with_file_name(name)
+}
+
+/// Each input's anchor from `--anchor`'s values, one for an input in place of one for every
+/// input: an edge as given, an annotation's start found in the input's sidecar.
+fn anchor_inputs(
+    inputs: &[PathBuf],
+    given: Vec<(Option<usize>, String, Given)>,
+    settings: &mut merge::Settings,
+) -> Result<()> {
+    let mut every = None;
+    let mut own = vec![None; inputs.len()];
+    for (n, text, anchor) in given {
+        let slot = match n {
+            None => &mut every,
+            Some(n) => own.get_mut(n - 1).with_context(|| {
+                format!("--anchor {n}={text}: there are {} inputs", inputs.len())
+            })?,
+        };
+        if slot.replace((text, anchor)).is_some() {
+            match n {
+                Some(n) => bail!("input {n} is given an anchor twice"),
+                None => bail!("every input is given an anchor twice"),
+            }
+        }
+    }
+    let mut registry = None;
+    for (j, (path, mine)) in inputs.iter().zip(own).enumerate() {
+        let Some((text, given)) = mine.or_else(|| every.clone()) else {
+            continue;
+        };
+        let anchor = match given {
+            Given::Edge(anchor) => anchor,
+            Given::Annotation(id) => {
+                let registry =
+                    registry.get_or_insert_with(escapement_tickwave_decoders::recipe::registry);
+                merge::Anchor::Tick(annotation_start(registry, path, &id).map_err(|e| {
+                    anyhow::anyhow!(
+                        "input {} ({}): its anchor {text}: {e:#}",
+                        j + 1,
+                        stem_of(path)
+                    )
+                })?)
+            }
+        };
+        settings.inputs[j].anchor = Some(anchor);
+    }
+    Ok(())
+}
+
+/// The start of the annotation `id` in the sidecar a merge takes with the recording at `path`,
+/// the one it bundles or else the one beside it, resolved as `annotations check --decode`
+/// resolves it.
+fn annotation_start(
+    registry: &escapement_tickwave_decode::recipe::Registry,
+    path: &Path,
+    id: &str,
+) -> Result<i64> {
+    let (mut file, _, footer) = read_footer(path)?;
+    let (sidecar, files, checked) = match record::bundled(path, &mut file, &footer)? {
+        Some((name, files)) => {
+            let checked = reported(&name, resolve_bundled(&footer.header, &files))?;
+            (name, files, checked)
+        }
+        None => {
+            let beside = sidecar_beside(path);
+            if !beside.is_file() {
+                bail!(
+                    "it bundles no sidecar, and has none beside it, {}",
+                    beside.display()
+                );
+            }
+            let (checked, files) = load_sidecar(&footer.header, path, &beside)?;
+            (beside, files, checked)
+        }
+    };
+    let (annotations, broken) =
+        check::resolved(registry, path, &footer, &sidecar, &files, &checked)?;
+    if broken > 0 {
+        bail!(
+            "{}: the recording's decode record is broken",
+            sidecar.display()
+        );
+    }
+    (annotations.iter())
+        .find(|a| a["id"] == id)
+        .and_then(|a| a["start"].as_i64())
+        .with_context(|| format!("{} has no annotation {id:?}", sidecar.display()))
+}
+
+/// The refusal of a merge whose sidecar would go where `path` is already.
+fn there_already(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} is there already, and --overlay writes the merged recording's sidecar beside it: \
+         move it, or merge without --overlay",
+        path.display()
+    )
+}
+
+/// Writes each of `files` beside `output`, each a new file, or fails naming the one it can't
+/// write. Each file it creates goes in `written`, the one it failed to fill too, for the caller to
+/// remove where the merge fails.
+fn write_beside(
+    output: &Path,
+    files: &[(String, String)],
+    written: &mut Vec<PathBuf>,
+) -> Result<()> {
+    for (name, text) in files {
+        let path = output.with_file_name(name);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut f| {
+                written.push(path.clone());
+                f.write_all(text.as_bytes())?;
+                f.sync_all()
+            })
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => there_already(&path),
+                _ => anyhow::Error::new(e).context(format!("writing {}", path.display())),
+            })?;
+    }
+    Ok(())
+}
+
+fn merge_files(
+    inputs: &[PathBuf],
+    output: &Path,
+    settings: &merge::Settings,
+) -> Result<merge::Merged> {
     let started = Instant::now();
     let open = || -> Result<Vec<merge::Input>, merge::Error> {
         inputs
@@ -1733,8 +1917,20 @@ fn merge_files(inputs: &[PathBuf], output: &Path, settings: &merge::Settings) ->
             })
             .collect()
     };
+    // A sidecar's files are written before the merged recording is renamed into place: it is
+    // kept only once they are, and they are removed where it isn't.
+    let mut beside = Vec::new();
     let merged = write_atomically(output, |file| {
-        Ok(merge::merge(&open, settings, &Bars::default(), file)?)
+        let merged = merge::merge(&open, settings, &Bars::default(), file)?;
+        if let Some(files) = &merged.sidecar {
+            write_beside(output, files, &mut beside)?;
+        }
+        Ok(merged)
+    });
+    let merged = merged.inspect_err(|_| {
+        for p in &beside {
+            let _ = fs::remove_file(p);
+        }
     })?;
     for note in &merged.notes {
         if note.warns() {
@@ -1752,7 +1948,11 @@ fn merge_files(inputs: &[PathBuf], output: &Path, settings: &merge::Settings) ->
         merged.header.content_id,
         started.elapsed().as_secs_f64()
     );
-    Ok(())
+    if let Some(files) = &merged.sidecar {
+        let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+        info!("its sidecar, beside it: {}", names.join(", "));
+    }
+    Ok(merged)
 }
 
 /// A sidecar's files: the hand-written TOML file's name and text, then each file it includes.
@@ -2472,9 +2672,7 @@ fn sidecar_for(
     let (path, exists) = match given {
         Some(given) => (given.to_owned(), true),
         None => {
-            let mut name = recording.file_stem().unwrap_or_default().to_owned();
-            name.push(".annotations.toml");
-            let beside = recording.with_file_name(name);
+            let beside = sidecar_beside(recording);
             match fs::metadata(&beside) {
                 Ok(m) if m.is_file() => (beside, true),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (beside, false),
@@ -2867,6 +3065,76 @@ mod tests {
                 "no channel's kept span starts at the axis's tick 0, where the recording starts"
             ),
             "{err:#}"
+        );
+    }
+
+    /// A record whose stamps match the sidecar's tables and one of whose summaries its schema
+    /// refuses, as chart's tests break one: an annotation anchor in that recording is refused, as
+    /// `tickwave chart` refuses its points, though the annotation is written by hand.
+    #[test]
+    fn an_annotation_anchor_in_a_recording_with_a_broken_decode_record_is_refused() {
+        use escapement_tickwave_format::decode_record as rec;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/charts");
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        for d in [&one, &two] {
+            fs::create_dir(d).unwrap();
+            for name in ["clock.tickwave", "clock.annotations.toml"] {
+                fs::copy(fixtures.join(name), d.join(name)).unwrap();
+            }
+        }
+        let (a, b, m) = (
+            one.join("clock.tickwave"),
+            two.join("clock.tickwave"),
+            dir.path().join("m.tickwave"),
+        );
+        let merge = || {
+            let mut args: Vec<std::ffi::OsString> = vec![
+                "merge".into(),
+                a.clone().into(),
+                b.clone().into(),
+                "-o".into(),
+                m.clone().into(),
+            ];
+            args.extend(["--level", "3", "--anchor", "@by-hand"].map(Into::into));
+            let args: Vec<&std::ffi::OsStr> = args.iter().map(|a| a.as_os_str()).collect();
+            cli(&args).map_err(|e| format!("{e:#}"))
+        };
+        // Without a record, the recording is decoded around.
+        merge().unwrap();
+        let sidecar = record::Tables::Sidecar(&two.join("clock.annotations.toml"));
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let (mut file, _, footer) = read_footer(&b).unwrap();
+        let recipe = record::recipe_of(&b, &mut file, &footer, sidecar).unwrap();
+        let open = escapement_tickwave_view::Recording::open(
+            Arc::new(file),
+            escapement_tickwave_view::Cache::new(64 << 20),
+        )
+        .unwrap();
+        let w = escapement_tickwave_decode::record::write_with(
+            &Arc::new(open),
+            &recipe,
+            &registry,
+            record::tests::options(),
+        )
+        .unwrap();
+        let mut head = w.head.clone();
+        let clocks = head.analyses.iter().position(|a| a.id == "clocks").unwrap();
+        head.analyses[clocks].summaries[0].fields.push(rec::Field {
+            field: 63,
+            value: rec::Value::Flag(true),
+            span: None,
+            driver: None,
+        });
+        let (payload, _) = rec::payload(&head, &w.density, &w.chains).unwrap();
+        record::tests::with_record(&b, Some(&rec::record(&payload)));
+        assert_eq!(
+            merge().unwrap_err(),
+            format!(
+                "input 2 (clock): its anchor @by-hand: {}: the recording's decode record is broken",
+                two.join("clock.annotations.toml").display()
+            )
         );
     }
 

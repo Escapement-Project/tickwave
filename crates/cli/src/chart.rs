@@ -18,7 +18,7 @@ use escapement_tickwave_view::readouts::{MINUS, NBSP, prefixed_units};
 use escapement_tickwave_view::{Cache, ChannelKind, Recording};
 use percent_encoding::utf8_percent_encode;
 use serde::{Deserialize, Serialize};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::{Exit, check, record};
 
@@ -611,41 +611,13 @@ fn pick(
     let sidecar = dir.join(&s.annotations);
     let (_, _, footer) = crate::read_footer(&recording)?;
     let (checked, files) = crate::load_sidecar(&footer.header, &recording, &sidecar)?;
-    let how = check::How {
-        record: true,
-        parts: false,
-    };
-    let included = crate::included(&files);
-    let d = check::decode(
-        registry,
-        &recording,
-        &footer,
-        &files[0].1,
-        &included,
-        &checked,
-        &[],
-        how,
-    )?;
-    let mut broken = 0;
-    if d.problems.iter().any(|p| check::record_exit(p).is_none()) {
-        crate::reported(&sidecar, Err(d.problems))?;
-    } else {
-        for problem in &d.problems {
-            // A missing or stale record only costs the decode. A broken one is a problem, as it
-            // is for `annotations check --decode`.
-            if check::record_exit(problem) == Some(check::NO_RECORD_EXIT) {
-                warn!("{}: {problem}", sidecar.display());
-            } else {
-                eprintln!("{}: {problem}", sidecar.display());
-                broken += 1;
-            }
-        }
-    }
+    let (resolved, broken) =
+        check::resolved(registry, &recording, &footer, &sidecar, &files, &checked)?;
     let aliases: HashSet<&str> = (checked.pending.iter())
         .map(|(_, alias)| alias.id.as_str())
         .collect();
     let mut annotations = vec![];
-    for a in d.annotations {
+    for a in resolved {
         let a: Annotation = serde_json::from_value(a)?;
         let picked = match &pick.analysis {
             Some(analysis) => {

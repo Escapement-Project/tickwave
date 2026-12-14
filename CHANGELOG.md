@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+`tickwave merge --anchor` lines recordings up by an event each one saw: the start of an annotation,
+`@<id>`, or a digital channel's first rising or falling edge, `<channel>:rise` or `<channel>:fall`,
+at or after `@<time>` where one is given. Each recording moves so its anchor lands on the first
+recording's. `--anchor <n>=<anchor>` gives one recording its own, for a line each instrument names
+differently. `--overlay` overlays the analog and derived channels the recordings share by name, and
+puts the merged recording's sidecar beside it, holding the overlays and the annotations the
+recordings carried.
+
 `tickwave` colours its messages only on a terminal, and not where `NO_COLOR` is set, so a pipe, a
 log file or CI gets plain text.
 

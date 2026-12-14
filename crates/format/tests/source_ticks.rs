@@ -4,7 +4,9 @@
 //! reader given extreme values in a header.
 
 use escapement_tickwave_format::codec::get_uleb;
-use escapement_tickwave_format::decode::{BlockChannel, Footer, Index, from_memory, inflate};
+use escapement_tickwave_format::decode::{
+    BlockChannel, BlockRef, DecodeError, Footer, Index, from_memory, inflate,
+};
 use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, Kept, Offset, SourceFormat, SourceHeader,
@@ -580,4 +582,97 @@ fn a_stretch_with_a_term_not_above_zero_is_refused() {
             .to_string();
         assert!(err.contains("expected a nonzero u64"), "{bad}: {err}");
     }
+}
+
+#[test]
+fn a_blocks_edges_rise_or_fall_by_its_level_and_the_gaps_that_end_in_it() {
+    // An edge every 10 ticks, and a gap between the 1,000th and the next that leaves D high.
+    let edges: Vec<i64> = (1..=2_000).map(|k| 10 * k).collect();
+    let mut d = digital("D", 0, edges.clone(), 30_000, Shaping::default());
+    if let ChannelData::Digital(d) = &mut d.data {
+        d.gaps = vec![Gap {
+            from: 10_003,
+            to: 10_007,
+            level: true,
+        }];
+    }
+    let v = analog("V", 0, 0, 100, vec![1.0; 10], Shaping::default());
+    let r = Recording {
+        timebase: rate(1_000_000),
+        length: 30_000,
+        channels: vec![d, v],
+        derived: Vec::new(),
+        sources: vec![source("s", 1_000_000)],
+    };
+    let mut options = Options::default();
+    options.block_bytes = 64;
+    let file = encode(r, &options).unwrap();
+    let index = Index::of_file(&file).unwrap();
+    let blocks = index.channel_blocks(&file, 0).unwrap();
+    // A block after the gap's starts low, where the gap would have left D high.
+    assert!(
+        (index.blocks[0].iter().zip(&blocks)).any(|(b, block)| b.start > 10_007
+            && matches!(block.data, BlockChannel::Digital { initial: false, .. })),
+        "{} blocks",
+        blocks.len()
+    );
+    let directed: Vec<(i64, bool)> = (index.blocks[0].iter().zip(&blocks))
+        .flat_map(|(b, block)| index.footer.directed_edges(0, b, &block.data).unwrap())
+        .collect();
+    // From low, the edges before the gap alternate rising first; after it, falling first.
+    let expected: Vec<(i64, bool)> = (edges.iter().enumerate())
+        .map(|(i, &k)| (k, if k < 10_003 { i % 2 == 0 } else { i % 2 == 1 }))
+        .collect();
+    assert_eq!(directed, expected);
+    let v_blocks = index.channel_blocks(&file, 1).unwrap();
+    assert!(
+        (index.blocks[1].iter().zip(&v_blocks))
+            .all(|(b, block)| index.footer.directed_edges(1, b, &block.data).is_none())
+    );
+}
+
+#[test]
+fn a_blocks_edges_have_no_direction_until_its_channels_gaps_in_pages_are_read() {
+    // 65 gaps, more than a header holds, so they go in list pages.
+    let mut d = digital(
+        "D",
+        0,
+        (1..=200).map(|k| 10 * k).collect(),
+        3_000,
+        Shaping::default(),
+    );
+    if let ChannelData::Digital(d) = &mut d.data {
+        d.gaps = (0..65)
+            .map(|k| Gap {
+                from: 20 * k + 13,
+                to: 20 * k + 15,
+                level: false,
+            })
+            .collect();
+    }
+    let r = Recording {
+        timebase: rate(1_000_000),
+        length: 3_000,
+        channels: vec![d],
+        derived: Vec::new(),
+        sources: vec![source("s", 1_000_000)],
+    };
+    let file = encode(r, &Options::default()).unwrap();
+    let mut footer = Footer::parse_file(&file).unwrap();
+    let refs: Vec<BlockRef> = footer
+        .block_refs::<DecodeError>(0, from_memory(&file))
+        .unwrap();
+    let b = &refs[0];
+    let frame = &file[b.row.offset as usize..][..b.row.length as usize];
+    let block = footer.decode_block(0, b, frame).unwrap();
+    assert!(footer.directed_edges(0, b, &block.data).is_none());
+    footer
+        .load_lists::<DecodeError>(from_memory(&file))
+        .unwrap();
+    let directed: Vec<(i64, bool)> = footer.directed_edges(0, b, &block.data).unwrap().collect();
+    // From low, each gap leaves D low, so the edge after one rises again.
+    assert_eq!(
+        directed[..4],
+        [(10, true), (20, true), (30, false), (40, true)]
+    );
 }
