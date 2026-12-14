@@ -15,6 +15,7 @@ use escapement_tickwave_format::parts::{self, Part, PartRow};
 use crate::bytes::read;
 use crate::cache::{Entry, Key, list_size};
 use crate::notes::{self, NoteIn};
+use crate::overlay::Overlay;
 use crate::query::NoteLane;
 use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
 
@@ -51,13 +52,15 @@ pub struct Paint {
     pub channels: Vec<String>,
 }
 
-/// The roles and the stored view a sidecar declares, and its generators' names, as a host's
-/// sidecar or a bundle gives them.
+/// The roles, the stored view and the overlays a sidecar declares, and its generators' names, as
+/// a host's sidecar or a bundle gives them.
 #[derive(Clone, Debug)]
 pub(crate) struct Declared {
     pub roles: Vec<Role>,
     /// What's wrong with the `[view]` table, where it doesn't hold.
     pub view: Result<Option<View>, String>,
+    /// Those that hold to the rules: the check names the rest.
+    pub overlays: Vec<annotations::Overlay>,
     pub generators: Vec<String>,
     pub external_analyses: Option<(Vec<Analysis>, Vec<String>)>,
 }
@@ -67,6 +70,7 @@ impl Default for Declared {
         Self {
             roles: Vec::new(),
             view: Ok(None),
+            overlays: Vec::new(),
             generators: Vec::new(),
             external_analyses: None,
         }
@@ -78,6 +82,7 @@ impl Declared {
         Self {
             roles: annotations::roles(hand, included).0,
             view: annotations::view(hand, header).map_err(|p| p.join("; ")),
+            overlays: annotations::overlays(hand, header).0,
             generators: annotations::generator_names(included),
             external_analyses: None,
         }
@@ -414,8 +419,9 @@ impl Recording {
     /// (`MarkerQuery::notes`). A finished file's markers come from the annotation parts the window
     /// meets until every marker is read, as `try_markers`' do: a part's row spans every line in
     /// it, so the parts that meet the window hold every line that does. Until then a `ref` shows
-    /// nothing, and the generated annotation it names shows as itself.
-    pub(crate) fn try_notes(
+    /// nothing, and the generated annotation it names shows as itself. Unlike `query`, it takes no
+    /// cancel flag: a window holds few notes, so a host checks its own flag around the call.
+    pub fn try_notes(
         &self,
         window: Range<i64>,
         lane: &NoteLane,
@@ -465,7 +471,7 @@ impl Recording {
     /// Whether any marker, painting or not, lies on one of `channels` or on every channel
     /// (`MarkerAnswer::notes_anywhere`); None until every marker is read, or where they don't
     /// read.
-    pub(crate) fn notes_anywhere(&self, channels: &[String]) -> Option<bool> {
+    pub fn notes_anywhere(&self, channels: &[String]) -> Option<bool> {
         let m = self.markers.get()?.as_ref().ok()?;
         Some(m.list.iter().any(|x| {
             let c = &x.annotation.channels;
@@ -577,6 +583,16 @@ impl Recording {
     /// none. Err where its `[view]` doesn't hold, or the bundle doesn't read.
     pub fn stored_view(&self) -> Result<Option<View>, Error> {
         self.declared()?.view.clone().map_err(Error::Annotations)
+    }
+
+    /// The overlays the sidecar declares (ANNOTATIONS.md, "Overlays"), in its order, their channels
+    /// by index: those that hold to the rules, as the check names the rest. No annotation part is
+    /// read. A host chooses among them, as `overlay` says; none for a live recording, or for one
+    /// with no sidecar, bundled or the host's.
+    pub fn overlays(&self) -> Result<Vec<Overlay>, Error> {
+        Ok((self.declared()?.overlays.iter())
+            .filter_map(|o| Overlay::declared(o, |name| self.channel(name)))
+            .collect())
     }
 
     /// Every annotation that paints over `interval` with a role the sidecar declares, in sidecar

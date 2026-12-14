@@ -15,6 +15,7 @@ use crate::markers::{Marker, MarkerCursor, Page, Paint};
 use crate::probe::{Bounds, Dense};
 use crate::read::index_in;
 use crate::recording::{Error, Place, Recording, Revision};
+use crate::render::Oversample;
 use crate::runs::lost_spans_in;
 use crate::spans::known_spans;
 use crate::statistics::Statistics;
@@ -291,11 +292,14 @@ pub(crate) struct Whole {
     drawn: Drawn,
 }
 
-/// Whether an answer is exact, or a sketch from each channel's coarsest level.
+/// Whether an answer is exact, or a sketch from each channel's coarsest level; or a render's
+/// columns, its window holding `items` edges or samples, read as `over` asks
+/// (`Recording::render_columns`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum How {
+pub(crate) enum How {
     Exact,
     Sketch,
+    Render { over: Oversample, items: u64 },
 }
 
 /// A query's window, `around`, and the grid over it.
@@ -527,6 +531,19 @@ impl Drawn {
     }
 }
 
+/// Combines `piece`'s columns `reached` into `cols`: only the columns the piece reaches, as the
+/// others hold another piece's, or nothing. A column's edges and time are its pieces' summed.
+pub(crate) fn put(reached: Range<usize>, piece: &DigitalColumns, cols: &mut DigitalColumns) {
+    for k in reached {
+        let (s, a) = merge((cols.state[k], cols.at[k]), (piece.state[k], piece.at[k]));
+        cols.state[k] = s;
+        cols.at[k] = a;
+        cols.edges[k] += piece.edges[k];
+        cols.high[k] += piece.high[k];
+        cols.known[k] += piece.known[k];
+    }
+}
+
 /// The tick column `k` of `g` starts in: the whole tick at or before its edge, which on an
 /// aligned grid is a tick.
 fn start_of(g: &Grid, k: usize) -> i64 {
@@ -689,7 +706,7 @@ impl Recording {
             channels.push(drawn);
         }
         let extent = match how {
-            How::Exact => self.extent(),
+            How::Exact | How::Render { .. } => self.extent(),
             How::Sketch => self.sketch_extent(),
         };
         let whole = |c: usize, n: u32, extent: &Range<i64>| -> Result<StripAnswer, Error> {
@@ -852,7 +869,7 @@ impl Recording {
         how: How,
     ) -> Result<Drawn, Error> {
         let place = match how {
-            How::Exact => self.place_over(r, c, range.clone())?,
+            How::Exact | How::Render { .. } => self.place_over(r, c, range.clone())?,
             How::Sketch => self.sketch_place(c)?,
         };
         let place = &*place;
@@ -860,6 +877,7 @@ impl Recording {
         let level = match how {
             How::Exact => self.level_for(c, g.per),
             How::Sketch => self.level_for(c, f64::INFINITY),
+            How::Render { over, items } => self.render_level(c, g, over, items),
         };
         match place {
             Place::Unavailable(_) => Ok(Drawn::Unavailable),
@@ -895,7 +913,16 @@ impl Recording {
                     if span.end > span.start {
                         let crowding = crowding.as_mut();
                         let (cols, piece) = (&mut cols, &mut piece);
-                        self.digital_span(c, place, g, span, level, cols, piece, crowding, r)?;
+                        match (how, level) {
+                            (How::Render { .. }, None) => {
+                                self.render_edges(c, place, g, span, cols, piece, r)?;
+                            }
+                            _ => {
+                                self.digital_span(
+                                    c, place, g, span, level, cols, piece, crowding, r,
+                                )?;
+                            }
+                        }
                     }
                 }
                 // A column's state is its own ticks' alone. Copied after the spans: one that
@@ -999,7 +1026,12 @@ impl Recording {
                     };
                     part.min[ks_new.clone()].fill(f64::INFINITY);
                     part.max[ks_new.clone()].fill(f64::NEG_INFINITY);
-                    self.analog_span(c, place, g, span, level, &mut part, r)?;
+                    match (how, level) {
+                        (How::Render { .. }, None) => {
+                            self.render_samples(c, place, g, span, &mut part, r)?;
+                        }
+                        _ => self.analog_span(c, place, g, span, level, &mut part, r)?,
+                    }
                     columns::connect_over(&mut part, joins);
                     let full = |k: usize| part.min[k] <= part.max[k];
                     for k in ks_new {
@@ -1032,7 +1064,9 @@ impl Recording {
                     }
                 }
                 let samples = match (window, how) {
-                    (Some(_), How::Exact) => self.points(c, place, g, range, flag, r)?,
+                    (Some(_), How::Exact | How::Render { .. }) => {
+                        self.points(c, place, g, range, flag, r)?
+                    }
                     _ => None,
                 };
                 let fit = window.and_then(|w| match &samples {
@@ -1067,6 +1101,18 @@ impl Recording {
         }
     }
 
+    /// Channel `c` over `window` on `g`, for a render: `how` is a `How::Render`.
+    pub(crate) fn rendered(
+        &self,
+        c: usize,
+        g: &Grid,
+        window: &Range<i64>,
+        r: &Reading,
+        how: How,
+    ) -> Result<Drawn, Error> {
+        self.drawn(c, g, window, Some(window), None, None, r, how)
+    }
+
     /// Widens `part` with analog channel `c`'s ranges over [from, to): from level `level` where
     /// it holds the span, each finer level for what it doesn't, and the samples past the finest.
     /// `place` is the channel's, exact over the span.
@@ -1074,7 +1120,7 @@ impl Recording {
         clippy::too_many_arguments,
         reason = "a channel's span, its place and grid, and the buffer it widens"
     )]
-    fn analog_span(
+    pub(crate) fn analog_span(
         &self,
         c: usize,
         place: &Place,
@@ -1145,18 +1191,6 @@ impl Recording {
         let mut at = span.start;
         let mut level = level;
         let mut counted = false;
-        // Only the columns the piece reaches: the others hold another piece's, or nothing. A
-        // column's edges and time are its pieces' summed.
-        let put = |reached: Range<usize>, piece: &DigitalColumns, cols: &mut DigitalColumns| {
-            for k in reached {
-                let (s, a) = merge((cols.state[k], cols.at[k]), (piece.state[k], piece.at[k]));
-                cols.state[k] = s;
-                cols.at[k] = a;
-                cols.edges[k] += piece.edges[k];
-                cols.high[k] += piece.high[k];
-                cols.known[k] += piece.known[k];
-            }
-        };
         while at < span.end {
             match level {
                 Some(l) => {

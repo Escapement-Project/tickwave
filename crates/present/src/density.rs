@@ -594,6 +594,9 @@ pub struct Density {
     /// Where it counts starts in buckets, on the axis, where it counts them only there: a window
     /// chain's axis. Every item counted is found by `meeting` wherever it starts.
     within: Option<(i64, i64)>,
+    /// Where `within` is given, the first and last start of every item counted, in buckets or not:
+    /// `long` is chosen by how thickly the items it holds lie, not the starts it buckets alone.
+    spread: Option<(i64, i64)>,
     /// The most buckets the finest level holds: `FINEST`, or `WINDOW_FINEST` over a window
     /// chain's axis.
     finest_at_most: usize,
@@ -724,6 +727,7 @@ impl Default for Density {
             classes: [0; 65],
             counted: Counted::None,
             within: None,
+            spread: None,
             finest_at_most: FINEST,
         }
     }
@@ -760,6 +764,16 @@ impl Density {
     /// Whether it counts an item starting at `start` in its buckets.
     fn holds(&self, start: i64) -> bool {
         self.within.is_none_or(|(a, b)| a <= start && start < b)
+    }
+
+    /// The span `long` is chosen over: `lo` to `hi`, the first and last start it buckets; or where
+    /// it buckets only those `within` its axis, `spread`, the first and last of every start
+    /// counted.
+    fn span(&self, spread: Option<(i64, i64)>, lo: i64, hi: i64) -> u128 {
+        match self.within {
+            None => hi.saturating_sub(lo) as u128,
+            Some(_) => spread.map_or(0, |(a, b)| b.saturating_sub(a) as u128),
+        }
     }
 
     /// The place in `rows` of kind `kind`'s row.
@@ -1054,8 +1068,10 @@ impl Density {
         let (mut classes, mut open) = (self.classes, self.open());
         let (mut lo, mut hi) = (self.lo, self.hi);
         let (mut any, mut ranged) = (self.items > 0, !self.ladder.levels.is_empty());
+        let mut spread = self.spread;
         for i in new() {
             let start = axis(i.start);
+            spread = Some(spread.map_or((start, start), |(a, b)| (a.min(start), b.max(start))));
             if self.holds(start) {
                 (lo, hi) = if ranged {
                     (lo.min(start), hi.max(start))
@@ -1070,8 +1086,11 @@ impl Density {
                 None => open += 1,
             }
         }
+        if self.within.is_some() {
+            self.spread = spread;
+        }
         if any {
-            let span = hi.saturating_sub(lo) as u128;
+            let span = self.span(spread, lo, hi);
             self.raise_long(pick_long(&classes, open, span));
             if ranged {
                 (self.lo, self.hi) = (lo, hi);
@@ -1105,8 +1124,10 @@ impl Density {
         let mut classes = self.classes;
         let (mut lo, mut hi) = (self.lo, self.hi);
         let mut ranged = !self.ladder.levels.is_empty();
+        let mut spread = self.spread;
         for c in closed {
             let start = axis(c.start);
+            spread = Some(spread.map_or((start, start), |(a, b)| (a.min(start), b.max(start))));
             if self.holds(start) {
                 (lo, hi) = if ranged {
                     (lo.min(start), hi.max(start))
@@ -1117,7 +1138,10 @@ impl Density {
             }
             classes[class(axis(c.end).saturating_sub(start)) as usize] += 1;
         }
-        let span = hi.saturating_sub(lo) as u128;
+        if self.within.is_some() {
+            self.spread = spread;
+        }
+        let span = self.span(spread, lo, hi);
         self.raise_long(pick_long(&classes, self.open(), span));
         if ranged {
             (self.lo, self.hi) = (lo, hi);
@@ -2884,6 +2908,35 @@ mod tests {
                 .collect();
             assert_eq!(found, meets, "{from}..{to}");
         }
+    }
+
+    /// A tally kept to a span chooses its long items as a tally of every start does, from how
+    /// thickly every item it counts lies, though it buckets the starts in the span alone: over
+    /// every item counted so far, an item at a time as a pass closes them. So does a density kept to
+    /// a span that grows from a store, as a window chain's does.
+    #[test]
+    fn a_tally_kept_to_a_span_holds_the_long_items_a_whole_one_does() {
+        let map = Mapping::new(
+            0,
+            0,
+            escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+        );
+        let (store, _) = grown(0x7a11, all());
+        let mut closed: Vec<Closed> = store.items().values().filter_map(Closed::of).collect();
+        closed.sort_by_key(|c| (c.end, c.id));
+        let mut whole = Density::new(&rows(3));
+        let mut kept = Density::within(&rows(3), &(0..2_000));
+        for batch in closed.chunks(1) {
+            whole.tally(batch, &map);
+            kept.tally(batch, &map);
+        }
+        assert!(kept.count(0, 2_000, 0.0).0 < whole.count(-3_000_000, 3_000_000, 0.0).0);
+        assert_eq!((kept.long, kept.held.len()), (whole.long, whole.held.len()));
+        let mut kept = Density::within(&rows(3), &(0..2_000));
+        let (_, whole) = grown_seeing(0x7a11, all(), FEW_AT_MOST, |_, items, frontier| {
+            kept.grow(items, &map, condition, frontier)
+        });
+        assert_eq!((kept.long, kept.held.len()), (whole.long, whole.held.len()));
     }
 
     /// A density tallied from a pass that keeps nothing, batch by batch in the order items close,

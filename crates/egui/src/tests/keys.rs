@@ -187,6 +187,102 @@ fn home_on_the_focused_plot_shows_the_whole_recording_and_each_traces_whole_rang
     );
 }
 
+/// Home's whole range is never finer than the channel's resolution: an I that holds 1.5 µA, read
+/// to the nanoamp, has no spread without zero. A thousandth of its value, 1.5 nA, stands in, and a
+/// quarter of that is finer than the resolution, so the range is one step of it: 1.5 µA to
+/// 1.501 µA.
+#[test]
+fn homes_whole_range_is_never_finer_than_the_resolution() {
+    let (mut h, _gate) = showing(
+        Capture::new(1000, 10_000, |_| 1500).write(),
+        at(SHOWN),
+        true,
+    );
+    h.state_mut().include_zero = false;
+    wait(&mut h);
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    let Y::Fixed { low, high } = h.state().state.y else {
+        panic!("the whole range, not {:?}", h.state().state.y);
+    };
+    assert!(
+        (low - 1.5e-6).abs() < 1e-15 && (high - 1.501e-6).abs() < 1e-15,
+        "{low}..{high}"
+    );
+}
+
+/// Home's whole range is marked at its edges, to the place it was rounded to, as the web view
+/// marks one: the fixture's I, 0 to 3 mA in steps of 1 mA, reads 3 mA and 0 mA, not marks a tenth
+/// of the range apart.
+#[test]
+fn homes_whole_range_is_marked_at_its_edges() {
+    let (mut h, _gate) = shown(false);
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.step();
+    assert_eq!(
+        super::graph::mark_texts(&h, "A"),
+        ["3\u{a0}mA", "0\u{a0}mA"]
+    );
+}
+
+/// A shared row's whole range is the one over all its traces' values, rounded once by the finest
+/// resolution among them, as the web view's: the rails, 1.78 V to 5.02 V, read to the millivolt,
+/// span 1 V to 6 V, marked 6 V and 1 V at its edges.
+#[test]
+fn homes_shared_whole_range_is_rounded_once_over_all_its_traces() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.step();
+    let Y::Fixed { low, high } = h.state().traces[0].y else {
+        panic!("the whole range, not {:?}", h.state().traces[0].y);
+    };
+    assert!(
+        (low - 1.0).abs() < 1e-9 && (high - 6.0).abs() < 1e-9,
+        "{low}..{high}"
+    );
+    let rails = super::graph::mark_texts(&h, "V");
+    assert!(
+        rails.starts_with(&["6\u{a0}V".to_owned(), "1\u{a0}V".to_owned()]),
+        "{rails:?}"
+    );
+}
+
+/// A shared row's whole range is rounded by the finest resolution among its traces: A and B both
+/// hold 100 mV, A read to the millivolt and B to ten. Home spans one of A's steps, 100 mV to
+/// 101 mV. The union of each one's own whole range would reach B's 110 mV.
+#[test]
+fn homes_shared_whole_range_is_rounded_by_the_finest_resolution() {
+    use escapement_tickwave_bench::{analog_file, overlay_sidecar};
+    let bytes = analog_file(
+        &[("A", 1000), ("B", 100)],
+        &[(0, 0, &[&[100; 1000], &[10; 1000]])],
+    );
+    let id = Footer::parse_file(&bytes).unwrap().header.content_id;
+    let sidecar = overlay_sidecar(&id.to_string(), "shared", &["B", "A"]);
+    let mut h = overlaid_in(Arc::from(bytes), Some(&sidecar), &[1, 0], &[], 0..1000);
+    focus_plot(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.step();
+    let Y::Fixed { low, high } = h.state().traces[0].y else {
+        panic!("the whole range, not {:?}", h.state().traces[0].y);
+    };
+    assert!(
+        (low - 0.1).abs() < 1e-12 && (high - 0.101).abs() < 1e-12,
+        "{low}..{high}"
+    );
+    assert_eq!(
+        super::graph::mark_texts(&h, "V"),
+        ["101\u{a0}mV", "100\u{a0}mV"]
+    );
+}
+
 /// Home's whole range, the plot's and a scale's, reaches zero where the graph includes zero: the
 /// fixture's V, a steady 3.3 V, from 0 out to round steps, 0 to 4 V. Without zero it stays by
 /// 3.3 V.

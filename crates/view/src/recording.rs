@@ -108,7 +108,8 @@ pub enum ChannelKind {
 /// The finest a channel's readings show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Resolution {
-    /// An `int` channel or an integer product: a value is `code × scale + offset` exactly, and
+    /// An `int` channel, or a derived channel of two `int` operands (`Product::step`): a value is
+    /// `code × scale + offset` for a whole code, exactly where it is stored as an integer, and
     /// one code step is |scale|. `readouts::format_code` reads it.
     Code { scale: Exact, offset: Exact },
     /// A `codes` channel's step, in its unit.
@@ -1198,27 +1199,7 @@ fn derived_info(
         kind: ChannelKind::Derived { operands },
         unit: d.unit.clone(),
         unavailable: None,
-        resolution: match product {
-            Product::Int { num, den, .. } => {
-                Exact::new(num as i64, den as i64).map(|scale| Resolution::Code {
-                    scale,
-                    offset: Exact::ZERO,
-                })
-            }
-            Product::Difference {
-                num,
-                den,
-                onum,
-                oden,
-                ..
-            } => Exact::new(num as i64, den as i64).and_then(|scale| {
-                Some(Resolution::Code {
-                    scale,
-                    offset: Exact::new(onum as i64, oden as i64)?,
-                })
-            }),
-            Product::F64 { .. } | Product::F64Difference { .. } => None,
-        },
+        resolution: (product.step()).map(|(scale, offset)| Resolution::Code { scale, offset }),
         significant: d.significant,
     }
 }

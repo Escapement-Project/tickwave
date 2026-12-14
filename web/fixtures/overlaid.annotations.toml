@@ -1,0 +1,21 @@
+# fixtures/overlaid.tickwave's rails in one row on one scale, and its load's current and power in
+# another, each on its own scale (ANNOTATIONS.md, "Overlays").
+format = "tickwave-annotations/1.2"
+recording = "overlaid.tickwave"
+recording_id = "blake3:9e71183051c6054d8da817e686ce27f3ec68d9ec9e24efcfbe9535ef8fc72493"
+
+[[overlay]]
+label = "Rails"
+scale = "shared"
+traces = [{ channel = "V5" }, { channel = "V3" }, { channel = "V1" }]
+
+[[overlay]]
+scale = "own"
+traces = [{ channel = "I", series = "verge" }, { channel = "P" }]
+
+[[annotation]]
+id = "load-on"
+start = "10 ms"
+end = "25 ms"
+channels = ["I"]
+label = "The load is on"

@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use escapement_tickwave_format::header::{
-    BlockRow, ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
+    AnalogCoding, BlockRow, ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::Ratio;
 
@@ -207,4 +207,26 @@ pub fn header(length: i64, names: [&str; 2], id: &str) -> Header {
         auxiliary: None,
         requires: Vec::new(),
     }
+}
+
+/// `header` with an analog channel `name` in `unit` added: 1,000 samples, one each 1,000 ticks.
+pub fn with_analog(mut header: Header, name: &str, unit: &str) -> Header {
+    let mut c = header.channels[0].clone();
+    c.name = name.into();
+    c.source_name = name.to_lowercase();
+    c.data = ChannelKind::Analog {
+        unit: unit.into(),
+        first: 0,
+        period: Ratio::integer(1000).unwrap(),
+        count: 1000,
+        breaks: Vec::new(),
+        break_count: None,
+        coding: AnalogCoding::F32,
+        significant: None,
+        phase: None,
+        lost_before: 0,
+        lost_after: 0,
+    };
+    header.channels.push(c);
+    header
 }

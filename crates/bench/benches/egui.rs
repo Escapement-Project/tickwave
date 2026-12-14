@@ -23,7 +23,10 @@
 //! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
 //! four lanes, each trace on its own value scale, with the pointer resting on I's scale
 //! (`scales`). Both draw as egui's graph has drawn since before it took rows' heights, so they run
-//! on a tree from before it too.
+//! on a tree from before it too. And the same three on `Capture::Overlaid`, whose sidecar overlays
+//! them in one row, each on its own scale, the pointer resting on the row's scale (`overlaid`) or
+//! in the middle of the row, reading each trace (`overlaid_read`); and both with the overlay off,
+//! a row a trace, the pointer on I's scale or in I's row (`overlaid_off`, `overlaid_off_read`).
 use std::hint::black_box;
 use std::ops::Range;
 use std::sync::Arc;
@@ -57,6 +60,8 @@ struct Host {
     /// The traces V, I and P on scales of their own, where the host draws them, in place of I's
     /// alone.
     traces: Option<Vec<TraceState>>,
+    /// The recording's overlays off: each trace in a row of its own.
+    off: bool,
 }
 
 fn frame(host: &mut Host) -> egui::FullOutput {
@@ -68,6 +73,7 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         rect,
         pointer,
         traces,
+        off,
     } = host;
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
@@ -81,6 +87,11 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         let graph = match traces {
             Some(traces) => Graph::traces(viewer, state, palette, traces),
             None => Graph::new(viewer, state, palette, 1),
+        };
+        let graph = if *off {
+            graph.overlays(Some(&[]))
+        } else {
+            graph
         };
         *rect = ui.add(graph.lanes(&[4, 5, 6, 7]).motion(false)).rect;
     })
@@ -118,6 +129,7 @@ fn landed(capture: Capture) -> Host {
         rect: Rect::NOTHING,
         pointer: None,
         traces: None,
+        off: false,
     };
     settle(&mut host);
     host
@@ -307,6 +319,7 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
             rect: Rect::NOTHING,
             pointer: None,
             traces: None,
+            off: false,
         },
         decode,
         state: DecodeState::default(),
@@ -434,9 +447,33 @@ fn scaled(capture: Capture) -> Host {
     host
 }
 
+/// `scaled`'s on `capture`, its overlays off where `off`, the pointer `across` the graph's width:
+/// at 0, on the scale in the names column, as `scaled` rests it.
+fn overlaid((capture, off, across): (Capture, bool, f32)) -> Host {
+    let mut host = landed(capture);
+    host.off = off;
+    host.traces = Some([0, 1, 8].map(TraceState::new).to_vec());
+    settle(&mut host);
+    let r = host.rect;
+    let x = if across > 0.0 {
+        r.left() + across * r.width()
+    } else {
+        r.left() + 20.0
+    };
+    host.pointer = Some(Pos2::new(x, r.top() + (r.height() - 120.0) / 2.0));
+    for _ in 0..5 {
+        frame(&mut host);
+    }
+    host
+}
+
 #[library_benchmark]
 #[bench::accesskit(args = (Capture::Verge,), setup = accessible)]
 #[bench::scales(args = (Capture::Verge,), setup = scaled)]
+#[bench::overlaid(args = ((Capture::Overlaid, false, 0.0),), setup = overlaid)]
+#[bench::overlaid_off(args = ((Capture::Overlaid, true, 0.0),), setup = overlaid)]
+#[bench::overlaid_read(args = ((Capture::Overlaid, false, 0.5),), setup = overlaid)]
+#[bench::overlaid_off_read(args = ((Capture::Overlaid, true, 0.5),), setup = overlaid)]
 fn rows_frame(mut host: Host) -> Host {
     black_box(frame(&mut host));
     host

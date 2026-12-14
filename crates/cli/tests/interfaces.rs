@@ -265,3 +265,43 @@ fn annotations_check_json_gives_an_alias_of_a_decoded_item_with_no_span() {
         })
     );
 }
+
+/// `annotations check` holds a sidecar's overlays to their rules (ANNOTATIONS.md, "Overlays"): a
+/// file whose overlays hold passes, and one that breaks a rule fails, naming the overlay.
+#[test]
+fn annotations_check_holds_overlays_to_their_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let recording = repo().join("web/fixtures/energy.tickwave");
+    let bytes = std::fs::read(&recording).unwrap();
+    let footer = escapement_tickwave_format::decode::Footer::parse_file(&bytes).unwrap();
+    let sidecar = dir.path().join("energy.annotations.toml");
+    let check = |scale: &str| {
+        std::fs::write(
+            &sidecar,
+            format!(
+                "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{}\"\n\n[[overlay]]\n\
+                 label = \"Power\"\nscale = \"{scale}\"\n\
+                 traces = [{{ channel = \"V\" }}, {{ channel = \"P\", dash = [2, 1] }}]\n",
+                footer.header.content_id
+            ),
+        )
+        .unwrap();
+        tickwave(&[
+            "annotations".as_ref(),
+            "check".as_ref(),
+            recording.as_ref(),
+            sidecar.as_ref(),
+        ])
+    };
+    let (ok, _, err) = check("own");
+    assert!(ok, "{err}");
+    let (ok, _, err) = check("shared");
+    assert!(!ok);
+    assert!(
+        err.contains(
+            "overlay 1 (\"Power\"): a shared scale takes channels of one unit: \"V\" is in \"V\", \
+             \"P\" in \"W\""
+        ),
+        "{err}"
+    );
+}

@@ -42,6 +42,9 @@ pub(crate) struct Sized {
     pub set: Option<f32>,
     /// The least an unset trace takes.
     pub least: f32,
+    /// The least the row takes once its height is set: its kind's least limit, or what an overlaid
+    /// row's names column needs.
+    pub low: f32,
 }
 
 impl Sized {
@@ -55,14 +58,27 @@ impl Sized {
             trace,
             set: set.map(held),
             least,
+            low: *limits.start(),
         }
     }
 
-    /// The least height the row takes: a lane's own, a set trace's limit, an unset trace's least.
+    /// An overlaid row, set or not, no shorter than `need`, what its names column needs: as a
+    /// trace otherwise.
+    pub(crate) fn overlaid(set: Option<f32>, least: f32, need: f32) -> Self {
+        let low = need.max(*TRACE_LIMITS.start());
+        Self {
+            trace: true,
+            set: set.map(|h| h.max(low)),
+            least: least.max(need),
+            low,
+        }
+    }
+
+    /// The least height the row takes: a lane's own, a set trace's `low`, an unset trace's least.
     pub(crate) fn floor(&self) -> f32 {
         match (self.trace, self.set) {
             (false, set) => set.unwrap_or(LANE_HEIGHT),
-            (true, Some(_)) => *TRACE_LIMITS.start(),
+            (true, Some(_)) => self.low,
             (true, None) => self.least,
         }
     }
@@ -145,10 +161,10 @@ pub(crate) fn least(rows: &[Sized], fixed: bool) -> f32 {
         .sum()
 }
 
-/// The heights row `i`, now `heights[i]`, can take. With no room, its kind's limits. In a graph
-/// whose rows share `room`, a trace trades with the row below: from 40, or its height now where
-/// that is less, to as much as the row below can give within its own limits, a trace's with no
-/// upper one there. A lane there takes from 24 to what the traces can give down to their floors,
+/// The heights row `i`, now `heights[i]`, can take. With no room, its kind's limits, an overlaid
+/// row's least its `low`. In a graph whose rows share `room`, a trace trades with the row below:
+/// from its `low`, or its height now where that is less, to as much as the row below can give
+/// within its own limits, a trace's with no upper one there. A lane there takes from 24 to what the traces can give down to their floors,
 /// with the room no row takes, up to 400.
 pub(crate) fn reach(heights: &[f32], rows: &[Sized], i: usize, room: Option<f32>) -> (f32, f32) {
     let now = heights[i];
@@ -156,11 +172,11 @@ pub(crate) fn reach(heights: &[f32], rows: &[Sized], i: usize, room: Option<f32>
     // A row's limits in a graph of a fixed height: a trace's take in its height now, and it has
     // no upper one, since the traces fill what the lanes leave.
     let held = |j: usize| match rows[j].trace {
-        true => (TRACE_LIMITS.start().min(heights[j]), f32::INFINITY),
+        true => (rows[j].low.min(heights[j]), f32::INFINITY),
         false => (*LANE_LIMITS.start(), *LANE_LIMITS.end()),
     };
     match (room, rows[i].trace) {
-        (None, _) => (*kind.start(), *kind.end()),
+        (None, _) => (rows[i].low, *kind.end()),
         (Some(_), true) => {
             let Some(&below) = heights.get(i + 1) else {
                 return (now, now);

@@ -16,10 +16,12 @@ pub use crate::times::{ExactTicks, Time, exact_ticks, ticks};
 
 pub mod analyses;
 pub mod items;
+pub mod overlays;
 pub mod roles;
 pub mod view;
 pub use analyses::{Analysis, Input};
 pub use items::{Citation, Item, Pending, joined_label, joined_values};
+pub use overlays::{Overlay, OverlayScale, OverlayTrace};
 pub use roles::{Colour, Role};
 pub use view::View;
 
@@ -27,9 +29,10 @@ pub const FORMAT: &str = "tickwave-annotations/1";
 
 /// The latest minor version of `FORMAT` this reader knows. A file that names a later one,
 /// `tickwave-annotations/1.<minor>`, may hold keys this reader doesn't, at its top level, in an
-/// annotation, a role, a `measure`, `[view]` or a `[[decode]]` table, and `measure`s of a `what`
-/// it doesn't know, which it leaves out (ANNOTATIONS.md, "Versions").
-const MINOR: u32 = 1;
+/// annotation, a role, a `measure`, `[view]`, a `[[decode]]` table, an `[[overlay]]` table or one
+/// of its traces, and `measure`s of a `what` it doesn't know, which it leaves out (ANNOTATIONS.md,
+/// "Versions").
+const MINOR: u32 = 2;
 
 /// The minor version a format names, `FORMAT` itself being minor 0: None for any other format.
 pub(crate) fn minor(format: &str) -> Option<u32> {
@@ -57,7 +60,7 @@ fn newer(format: Option<FormatOnly>) -> bool {
         .is_some_and(|m| m > MINOR)
 }
 
-const HAND_KEYS: [&str; 8] = [
+const HAND_KEYS: [&str; 9] = [
     "format",
     "recording",
     "recording_id",
@@ -65,6 +68,7 @@ const HAND_KEYS: [&str; 8] = [
     "role",
     "view",
     "decode",
+    "overlay",
     "annotation",
 ];
 const HEAD_KEYS: [&str; 5] = ["format", "source", "version", "recording_id", "role"];
@@ -78,7 +82,8 @@ type Map = serde_json::Map<String, Value>;
 
 /// What a reader leaves out of a file of a later minor version than it knows (ANNOTATIONS.md,
 /// "Versions"), each named in `left` by where it sits: the top-level keys outside `top`, and the
-/// keys it doesn't know of each annotation, role, `[view]` and `[[decode]]` table the file holds.
+/// keys it doesn't know of each annotation, role, `[view]`, `[[decode]]` and `[[overlay]]` table
+/// the file holds, and of each overlay's traces.
 fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
     file.retain(|k, _| known(top, k, "", left));
     if let Some(Value::Array(list)) = file.get_mut("annotation") {
@@ -98,6 +103,16 @@ fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
     }
     if let Some(Value::Object(v)) = file.get_mut("view") {
         v.retain(|k, _| known(&view::KEYS, k, "view.", left));
+    }
+    if let Some(Value::Array(list)) = file.get_mut("overlay") {
+        for o in list.iter_mut().filter_map(Value::as_object_mut) {
+            o.retain(|k, _| known(&overlays::KEYS, k, "overlay.", left));
+            if let Some(Value::Array(traces)) = o.get_mut("traces") {
+                for t in traces.iter_mut().filter_map(Value::as_object_mut) {
+                    t.retain(|k, _| known(&overlays::TRACE_KEYS, k, "overlay.traces.", left));
+                }
+            }
+        }
     }
 }
 
@@ -318,6 +333,9 @@ struct HandFile {
     /// Checked by `analyses::read`, which names a table in each problem.
     #[serde(default)]
     decode: Vec<serde_json::Value>,
+    /// Checked by `overlays::read`, which names a table in each problem.
+    #[serde(default)]
+    overlay: Vec<serde_json::Value>,
     #[serde(default)]
     annotation: Vec<Entry>,
 }
@@ -758,6 +776,31 @@ pub fn view(hand: &str, header: &Header) -> Result<Option<View>, Vec<String>> {
     }
 }
 
+/// A sidecar's overlays (ANNOTATIONS.md, "Overlays"), `hand` its hand-written file's TOML, held
+/// to the recording's `header`: those that hold to the rules, in the file's order, and every
+/// problem with them, as `resolve` reports them. An overlay that breaks a rule is left out.
+#[cfg(feature = "toml")]
+pub fn overlays(hand: &str, header: &Header) -> (Vec<Overlay>, Vec<String>) {
+    match hand_toml(hand) {
+        Ok(file) => {
+            let read = overlays_in(&file, header);
+            (read.kept, read.problems)
+        }
+        Err(e) => (Vec::new(), vec![format!("the TOML file: {e}")]),
+    }
+}
+
+/// As `overlays`, with the hand-written file's TOML already parsed and written out as JSON.
+pub fn overlays_json(hand: &str, header: &Header) -> (Vec<Overlay>, Vec<String>) {
+    match hand_json(hand) {
+        Ok(file) => {
+            let read = overlays_in(&file, header);
+            (read.kept, read.problems)
+        }
+        Err(e) => (Vec::new(), vec![format!("the TOML file: {e}")]),
+    }
+}
+
 /// As `view`, with the hand-written file's TOML already parsed and written out as JSON.
 pub fn view_json(hand: &str, header: &Header) -> Result<Option<View>, Vec<String>> {
     match hand_json(hand) {
@@ -954,6 +997,21 @@ fn analyses_in(file: &HandFile, included: &[Included<'_>], header: &Header) -> a
             })
         }
         _ => analyses::Read::default(),
+    }
+}
+
+/// The overlays `file` declares (ANNOTATIONS.md, "Overlays"), held to `header`: those of a file of
+/// minor version 2 or later. One of an earlier version holds none, and holding any is a problem.
+fn overlays_in(file: &HandFile, header: &Header) -> overlays::Read {
+    match minor(&file.format) {
+        Some(0 | 1) if !file.overlay.is_empty() => overlays::Read {
+            problems: vec![format!(
+                "the TOML file: [[overlay]] needs format \"{FORMAT}.2\""
+            )],
+            ..overlays::Read::default()
+        },
+        Some(2..) => overlays::read(&file.overlay, header),
+        _ => overlays::Read::default(),
     }
 }
 
@@ -1462,8 +1520,8 @@ fn find<'a>(
     }
 }
 
-/// The sidecar's own problems: its format, the recording it names, what it includes, its view and
-/// its analyses, which a reader keeps but for those that break a rule.
+/// The sidecar's own problems: its format, the recording it names, what it includes, its view, its
+/// overlays and its analyses, which a reader keeps but for those that break a rule.
 fn check_head<'a>(
     file: &HandFile,
     included: &[Included<'a>],
@@ -1514,7 +1572,9 @@ fn check_head<'a>(
     if let Some(Err(view_problems)) = file.view.as_ref().map(|v| view::view(v, header)) {
         problems.extend(view_problems.into_iter().map(|p| (Owner::Sidecar, p)));
     }
-    // A reader leaves out an analysis that breaks a rule, and keeps the rest of the file.
+    // A reader leaves out an analysis or an overlay that breaks a rule, and keeps the rest of the
+    // file.
+    problems.extend((overlays_in(file, header).problems.into_iter()).map(|p| (Owner::Sidecar, p)));
     let mut tables = analyses_in(file, included, header);
     problems.extend(tables.problems.drain(..).map(|p| (Owner::Sidecar, p)));
     let listed: BTreeSet<&str> = file.include.iter().map(String::as_str).collect();

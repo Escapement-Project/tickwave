@@ -1,0 +1,158 @@
+{
+  "about": "Overlaid channels (ANNOTATIONS.md, \"Overlays\"): which rows a view lays out for the channels it shows, each overlay's value ranges, shared or each its own, a gesture on an overlaid row's scale, a trace's colour, its dash and its key's swatch, and where a dashed band draws along x. An overlay is given as its traces' channels, in the table's order; a row's `traces` are the places in that list the row draws. Ranges and limits are as scale.json writes them. A dash is in line widths, `solid` for none; a token's numbers, and a neutral dash's fallback, are in px at a 2 px line, as tokens.css gives them. Expected values are worked by hand.",
+  "source": "web/src/render/overlay.ts",
+  "tests": [
+    {
+      "name": "rows: a channel's own row, where it is in no overlay of two or more channels shown",
+      "rows": [
+        {"fn":"rows","args":{"order":[0,1,2],"overlays":[],"unavailable":[]},"expect":[{"channel":0},{"channel":1},{"channel":2}]},
+        {"fn":"rows","args":{"order":[0,4,1],"overlays":[[2,4]],"unavailable":[]},"expect":[{"channel":0},{"channel":4},{"channel":1}],"note":"2 isn't shown, so 4 is the overlay's one channel shown: a row of its own."},
+        {"fn":"rows","args":{"order":[0,1],"overlays":[[2,4]],"unavailable":[]},"expect":[{"channel":0},{"channel":1}]}
+      ]
+    },
+    {
+      "name": "rows: an overlay's row stands where the earliest of its shown channels would, in the view's order, and holds its traces in the table's order",
+      "rows": [
+        {"fn":"rows","args":{"order":[0,4,1,2,3],"overlays":[[2,4]],"unavailable":[]},"expect":[{"channel":0},{"overlay":0,"traces":[0,1]},{"channel":1},{"channel":3}],"note":"4 comes before 2 in the view's order, so the row takes 4's place; 2 has no row."},
+        {"fn":"rows","args":{"order":[3,0,1],"overlays":[[1,3]],"unavailable":[]},"expect":[{"overlay":0,"traces":[0,1]},{"channel":0}],"note":"At 3's place, first in the view, not at 1's, first in the table."},
+        {"fn":"rows","args":{"order":[7,0,5],"overlays":[[5,6,7]],"unavailable":[]},"expect":[{"overlay":0,"traces":[0,2]},{"channel":0}],"note":"6 isn't shown: the row draws the first and third places."},
+        {"fn":"rows","args":{"order":[4,3,2,1,0],"overlays":[[1,3],[2,4]],"unavailable":[]},"expect":[{"overlay":1,"traces":[0,1]},{"overlay":0,"traces":[0,1]},{"channel":0}],"note":"The second overlay's 4 comes first, then the first's 3."}
+      ]
+    },
+    {
+      "name": "rows: a channel the view can't read keeps a row of its own and is left out of its overlay's",
+      "rows": [
+        {"fn":"rows","args":{"order":[5,6,7],"overlays":[[5,6,7]],"unavailable":[6]},"expect":[{"overlay":0,"traces":[0,2]},{"channel":6}]},
+        {"fn":"rows","args":{"order":[6,5,7],"overlays":[[5,6,7]],"unavailable":[6]},"expect":[{"channel":6},{"overlay":0,"traces":[0,2]}],"note":"6 can't be the overlay's place: the row goes at 5's."},
+        {"fn":"rows","args":{"order":[5,6],"overlays":[[5,6]],"unavailable":[6]},"expect":[{"channel":5},{"channel":6}],"note":"One channel left that the view reads: no overlay."}
+      ]
+    },
+    {
+      "name": "ranges: a shared scale gives every trace the range over all their values; each its own gives each its own",
+      "rows": [
+        {"fn":"ranges","args":{"scale":"shared","fits":[{"lo":0,"hi":2},{"lo":-1,"hi":1}]},"expect":[{"lo":-1,"hi":2},{"lo":-1,"hi":2}]},
+        {"fn":"ranges","args":{"scale":"shared","fits":[{"lo":5,"hi":6},{"lo":0,"hi":1},{"lo":2,"hi":8}]},"expect":[{"lo":0,"hi":8},{"lo":0,"hi":8},{"lo":0,"hi":8}]},
+        {"fn":"ranges","args":{"scale":"shared","fits":[{"lo":0,"hi":2},null]},"expect":[{"lo":0,"hi":2},{"lo":0,"hi":2}],"note":"A trace with no values yet shares the row's range."},
+        {"fn":"ranges","args":{"scale":"shared","fits":[{"lo":5,"hi":4},{"lo":0,"hi":2}]},"expect":[{"lo":0,"hi":2},{"lo":0,"hi":2}],"note":"A range whose low is above its high holds no value: taken in, it would reach 4."},
+        {"fn":"ranges","args":{"scale":"shared","fits":[{"lo":3,"hi":1},null]},"expect":[null,null]},
+        {"fn":"ranges","args":{"scale":"shared","fits":[null,null]},"expect":[null,null]},
+        {"fn":"ranges","args":{"scale":"own","fits":[{"lo":0,"hi":2},{"lo":-1,"hi":1}]},"expect":[{"lo":0,"hi":2},{"lo":-1,"hi":1}]},
+        {"fn":"ranges","args":{"scale":"own","fits":[null,{"lo":0,"hi":1}]},"expect":[null,{"lo":0,"hi":1}]}
+      ]
+    },
+    {
+      "name": "limits: each its own as scale_limits gives them; shared, the whole over every trace and the finest zoom any trace takes",
+      "rows": [
+        {"fn":"limits","args":{"scale":"own","wholes":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"resolutions":[0.01,null]},"expect":[{"whole":{"lo":0,"hi":10},"min_span":0.04,"max_span":40},{"whole":{"lo":-1,"hi":1},"min_span":0.0002,"max_span":8}],"close":1e-12},
+        {"fn":"limits","args":{"scale":"shared","wholes":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"resolutions":[0.01,0.001]},"expect":[{"whole":{"lo":-1,"hi":10},"min_span":0.004,"max_span":44},{"whole":{"lo":-1,"hi":10},"min_span":0.004,"max_span":44}],"close":1e-12,"note":"Eleven wide: four steps of 0.001 is the least either trace's resolution allows."},
+        {"fn":"limits","args":{"scale":"shared","wholes":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"resolutions":[0.01,null]},"expect":[{"min_span":0.0011},{"min_span":0.0011}],"close":1e-12,"note":"The second, with no resolution, zooms to a ten-thousandth of 11, finer than four steps of 0.01."},
+        {"fn":"limits","args":{"scale":"shared","wholes":[{"lo":0,"hi":10},null],"resolutions":[0.01,0.001]},"expect":[{"whole":{"lo":0,"hi":10},"min_span":0.004,"max_span":40},{"whole":{"lo":0,"hi":10},"min_span":0.004,"max_span":40}],"close":1e-12},
+        {"fn":"limits","args":{"scale":"shared","wholes":[null,null],"resolutions":[0.01,null]},"expect":[null,null]},
+        {"fn":"limits","args":{"scale":"own","wholes":[{"lo":0,"hi":10},null],"resolutions":[0.01,null]},"expect":[{"min_span":0.04},null],"close":1e-12}
+      ]
+    },
+    {
+      "name": "resolutions: under a shared scale every trace rounds and marks by the finest resolution among them; each its own by its own",
+      "rows": [
+        {"fn":"resolutions","args":{"scale":"shared","own":[1,10]},"expect":[1,1]},
+        {"fn":"resolutions","args":{"scale":"shared","own":[null,10,2]},"expect":[2,2,2],"note":"A channel with no resolution leaves the finest to the others."},
+        {"fn":"resolutions","args":{"scale":"shared","own":[null,null]},"expect":[null,null]},
+        {"fn":"resolutions","args":{"scale":"own","own":[1,10,null]},"expect":[1,10,null]}
+      ]
+    },
+    {
+      "name": "wholes: each trace's whole range out to round steps, a shared scale's over all of them by the finest resolution",
+      "rows": [
+        {"fn":"wholes","args":{"scale":"shared","raws":[{"lo":100,"hi":100},{"lo":100,"hi":100}],"own":[1,10]},"expect":[{"lo":100,"hi":101,"place":0},{"lo":100,"hi":101,"place":0}],"note":"No spread: one step of the finer resolution, 1, not 100 to 110 by the 10."},
+        {"fn":"wholes","args":{"scale":"own","raws":[{"lo":100,"hi":100},{"lo":100,"hi":100}],"own":[1,10]},"expect":[{"lo":100,"hi":101,"place":0},{"lo":100,"hi":110,"place":1}]},
+        {"fn":"wholes","args":{"scale":"shared","raws":[{"lo":100,"hi":300},null],"own":[null,1]},"expect":[{"lo":100,"hi":300,"place":1},{"lo":100,"hi":300,"place":1}],"note":"The trace with no values shares the row's range, in steps of 50: a quarter of its spread."},
+        {"fn":"wholes","args":{"scale":"shared","raws":[null,null],"own":[1,1]},"expect":[null,null]}
+      ]
+    },
+    {
+      "name": "zoom_each zooms every trace by one factor about one place in its own range, within its own limits",
+      "rows": [
+        {"fn":"zoom_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"place":0.5,"factor":0.5},"expect":[{"lo":2.5,"hi":7.5},{"lo":-0.5,"hi":0.5}],"close":1e-12,"note":"About 5 in the first and 0 in the second, each the middle of its range."},
+        {"fn":"zoom_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"place":1,"factor":0.5},"expect":[{"lo":5,"hi":10},{"lo":0,"hi":1}],"close":1e-12,"note":"About each range's top."},
+        {"fn":"zoom_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"place":0.25,"factor":2},"expect":[{"lo":-2.5,"hi":17.5},{"lo":-1.5,"hi":2.5}],"close":1e-12,"note":"Out about a quarter of the way up: 2.5 and -0.5 keep their places."},
+        {"fn":"zoom_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":0.5},{"whole":{"lo":-1,"hi":1},"resolution":null}],"place":0.5,"factor":0.1},"expect":[{"lo":4,"hi":6},{"lo":-0.1,"hi":0.1}],"close":1e-12,"note":"The first stops at four steps of 0.5; the second zooms by the whole factor."},
+        {"fn":"zoom_each","args":{"ranges":[{"lo":-1,"hi":10},{"lo":-1,"hi":10}],"limits":[{"whole":{"lo":-1,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":10},"resolution":null}],"place":0.5,"factor":0.5},"expect":[{"lo":1.75,"hi":7.25},{"lo":1.75,"hi":7.25}],"close":1e-12,"note":"A shared scale's traces hold one range and one set of limits, so they stay one."}
+      ]
+    },
+    {
+      "name": "move_each moves every trace by one share of its own span, within its own limits",
+      "rows": [
+        {"fn":"move_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"share":0.125},"expect":[{"lo":1.25,"hi":11.25},{"lo":-0.75,"hi":1.25}],"close":1e-12},
+        {"fn":"move_each","args":{"ranges":[{"lo":2,"hi":4},{"lo":0,"hi":0.5}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"share":0.5},"expect":[{"lo":3,"hi":5},{"lo":0.25,"hi":0.75}],"close":1e-12,"note":"Zoomed in: half of 2 and half of 0.5."},
+        {"fn":"move_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"share":-0.5},"expect":[{"lo":-5,"hi":5},{"lo":-2,"hi":0}],"close":1e-12},
+        {"fn":"move_each","args":{"ranges":[{"lo":0,"hi":10},{"lo":-1,"hi":1}],"limits":[{"whole":{"lo":0,"hi":10},"resolution":null},{"whole":{"lo":-1,"hi":1},"resolution":null}],"share":100},"expect":[{"lo":5,"hi":15},{"lo":0,"hi":2}],"close":1e-12,"note":"Each stops with its middle at its whole's top."}
+      ]
+    },
+    {
+      "name": "neutral: the second to fourth places' dashes, by token, and their fallbacks",
+      "rows": [
+        {"fn":"neutral","args":{"place":0},"expect":null,"note":"The first trace draws solid."},
+        {"fn":"neutral","args":{"place":1},"expect":{"token":"--dash-overlay-2","fallback":[6,2,6,6]}},
+        {"fn":"neutral","args":{"place":2},"expect":{"token":"--dash-overlay-3","fallback":[6,2,2,2,2,2]}},
+        {"fn":"neutral","args":{"place":3},"expect":{"token":"--dash-overlay-4","fallback":[2,2,2,2,2,6]}},
+        {"fn":"neutral","args":{"place":4},"expect":null,"note":"A fifth trace gives its own dash."}
+      ]
+    },
+    {
+      "name": "dash: the sidecar's dash, else solid for the first place and the neutral dash for the second to fourth, from the token where it reads",
+      "rows": [
+        {"fn":"dash","args":{"dash":[2,1],"place":1,"tokens":{}},"expect":[2,1]},
+        {"fn":"dash","args":{"dash":[2,1],"place":0,"tokens":{}},"expect":[2,1],"note":"The first trace dashes when the sidecar says so."},
+        {"fn":"dash","args":{"dash":null,"place":0,"tokens":{}},"expect":"solid"},
+        {"fn":"dash","args":{"dash":null,"place":1,"tokens":{}},"expect":[3,1,3,3],"note":"6 2 6 6 at a 2 px line is 3 1 3 3 line widths."},
+        {"fn":"dash","args":{"dash":null,"place":2,"tokens":{}},"expect":[3,1,1,1,1,1]},
+        {"fn":"dash","args":{"dash":null,"place":3,"tokens":{}},"expect":[1,1,1,1,1,3]},
+        {"fn":"dash","args":{"dash":null,"place":1,"tokens":{"--dash-overlay-2":[4,4]}},"expect":[2,2]},
+        {"fn":"dash","args":{"dash":null,"place":1,"tokens":{"--dash-overlay-3":[4,4]}},"expect":[3,1,3,3],"note":"Another place's token isn't read."},
+        {"fn":"dash","args":{"dash":null,"place":1,"tokens":{"--dash-overlay-2":[5]}},"expect":[3,1,3,3],"note":"A token that isn't (dash, gap) pairs takes the fallback."},
+        {"fn":"dash","args":{"dash":null,"place":1,"tokens":{"--dash-overlay-2":[-2,4]}},"expect":[3,1,3,3]},
+        {"fn":"dash","args":{"dash":null,"place":1,"tokens":{"--dash-overlay-2":[200,2]}},"expect":[3,1,3,3],"note":"100 line widths is past the 64 a dash may hold."},
+        {"fn":"dash","args":{"dash":null,"place":4,"tokens":{}},"expect":"solid","note":"A declared overlay gives a fifth trace a dash; one without draws solid."}
+      ]
+    },
+    {
+      "name": "colour: the host's colour for the trace's series, else its own colour on the host's face, else by its place in the list: the first the trace's colour, the rest the second ink",
+      "rows": [
+        {"fn":"colour","args":{"series":"#123456","colour":{"day":"#d9480f","night":"#ff8a50"},"place":2,"night":false},"expect":"#123456","note":"`series` stands for the host's colour for the trace's series, where it gives one."},
+        {"fn":"colour","args":{"series":null,"colour":{"day":"#d9480f","night":"#ff8a50"},"place":2,"night":false},"expect":"#d9480f"},
+        {"fn":"colour","args":{"series":null,"colour":{"day":"#d9480f","night":"#ff8a50"},"place":2,"night":true},"expect":"#ff8a50"},
+        {"fn":"colour","args":{"series":null,"colour":{"day":"#d9480f","night":"#ff8a50"},"place":0,"night":false},"expect":"#d9480f","note":"Its own colour over the trace's, in the first place too."},
+        {"fn":"colour","args":{"series":null,"colour":null,"place":0,"night":false},"expect":"trace","note":"As a channel's row takes it: the page's series, the stored view's colour, ink."},
+        {"fn":"colour","args":{"series":null,"colour":null,"place":1,"night":false},"expect":"ink2"},
+        {"fn":"colour","args":{"series":null,"colour":null,"place":3,"night":true},"expect":"ink2"},
+        {"fn":"colour","args":{"series":null,"colour":null,"place":5,"night":false},"expect":"ink2","note":"By place in the list: a row that shows the second and third draws both in the second ink."}
+      ]
+    },
+    {
+      "name": "swatch_length: a key's swatch shows at least one whole period of its dash",
+      "rows": [
+        {"fn":"swatch_length","args":{"dash":"solid","line_width":2,"at_least":12},"expect":12},
+        {"fn":"swatch_length","args":{"dash":[3,1,3,3],"line_width":2,"at_least":12},"expect":20,"note":"Overlay-2 at a 2 px line: 20 px."},
+        {"fn":"swatch_length","args":{"dash":[3,1,1,1,1,1],"line_width":2,"at_least":12},"expect":16},
+        {"fn":"swatch_length","args":{"dash":[1,1,1,1,1,3],"line_width":2,"at_least":12},"expect":16},
+        {"fn":"swatch_length","args":{"dash":[3,1,3,3],"line_width":1.5,"at_least":12},"expect":15,"note":"Scaled with the line: ten widths of 1.5 px."},
+        {"fn":"swatch_length","args":{"dash":[3,1,3,3],"line_width":2,"at_least":24},"expect":24},
+        {"fn":"swatch_length","args":{"dash":[2,1],"line_width":2,"at_least":12},"expect":12}
+      ]
+    },
+    {
+      "name": "dash_runs: a dashed band draws each dash from its start, cut at its end, and each steep run whole; runs that meet are joined",
+      "rows": [
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[]},"expect":[[100,106],[108,114],[120,126],[128,134]],"note":"6 2 6 6 px from 100, cut at 140."},
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[[103,104],[115,116]]},"expect":[[100,106],[108,114],[115,116],[120,126],[128,134]],"note":"A steep run at 115, in the gap from 114 to 120, draws; one at 103, in a dash, joins it."},
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[[112,122]]},"expect":[[100,106],[108,126],[128,134]],"note":"One bridging the gap joins the dashes either side."},
+        {"fn":"dash_runs","args":{"a":100,"b":140,"pattern":[6,2,6,6],"steep":[[114,120]]},"expect":[[100,106],[108,126],[128,134]],"note":"One that just fills the gap meets both dashes and joins them."},
+        {"fn":"dash_runs","args":{"a":0,"b":9,"pattern":[0,2,3,1],"steep":[]},"expect":[[2,5],[8,9]],"note":"A zero dash takes no room; the last dash stops at the end."},
+        {"fn":"dash_runs","args":{"a":10,"b":30,"pattern":[3,1],"steep":[[17,18]]},"expect":[[10,13],[14,21],[22,25],[26,29]],"note":"A steep run fills a gap, and the dashes it meets join it."},
+        {"fn":"dash_runs","args":{"a":0,"b":2,"pattern":[1,1],"steep":[[1.5,4],[5,6]]},"expect":[[0,1],[1.5,2]],"note":"A steep run past the band is left out; one across its end is cut there."},
+        {"fn":"dash_runs","args":{"a":0,"b":10,"pattern":[2,2],"steep":[[4,5]]},"expect":[[0,2],[4,6],[8,10]],"note":"A steep run starting with a dash lies inside it."},
+        {"fn":"dash_runs","args":{"a":0,"b":10,"pattern":[0,0],"steep":[[4,5]]},"expect":[[0,10]],"note":"A pattern with no length draws the band whole."}
+      ]
+    }
+  ]
+}

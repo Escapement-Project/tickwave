@@ -965,3 +965,205 @@ fn with_value_gestures_off_no_scale_takes_keys_and_home_shows_the_whole_recordin
         [Y::Fit, fixed]
     );
 }
+
+// Overlaid rows (ANNOTATIONS.md, "Overlays"): a shared scale's gestures as one trace's, each own
+// scale's through `overlay::zoom_each` and `move_each`.
+
+/// The overlaid fixture with its rails in one row on a shared scale and the load's two on their
+/// own, the scales in the traces' order: the rails' then the load's.
+fn overlays() -> Harness<'static, Host> {
+    let sidecar = overlaid_sidecar(RAILS);
+    overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    )
+}
+
+/// The range trace `channel` drew last.
+fn drawn_y(h: &Harness<'_, Host>, channel: usize) -> (f64, f64) {
+    (drawn(h).traces.iter())
+        .find(|(c, _)| *c == channel)
+        .unwrap()
+        .1
+}
+
+fn span(r: (f64, f64)) -> f64 {
+    r.1 - r.0
+}
+
+/// The `Y` the host holds for trace `channel`.
+fn y_of(h: &Harness<'_, Host>, channel: usize) -> Y {
+    h.state()
+        .traces
+        .iter()
+        .find(|t| t.channel == channel)
+        .unwrap()
+        .y
+}
+
+/// Whether the rails share one range, fixed where `fixed`.
+fn rails_as_one(h: &Harness<'_, Host>, fixed: bool) -> bool {
+    let ys = [V5, V3, V1].map(|c| y_of(h, c));
+    let shown = [V5, V3, V1].map(|c| drawn_y(h, c));
+    shown[1] == shown[0]
+        && shown[2] == shown[0]
+        && ys.iter().all(|y| matches!(y, Y::Fixed { .. }) == fixed)
+}
+
+#[test]
+fn a_shared_scale_zooms_its_traces_as_one_out_to_four_times_the_whole_of_them_all() {
+    let mut h = overlays();
+    let s = drawn(&h).scales[0];
+    let fit = drawn_y(&h, V5);
+    wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
+    assert!(rails_as_one(&h, true));
+    assert!(span(drawn_y(&h, V5)) < span(fit));
+    // Out as far as it goes: four times the rails' whole range together, 1.8 V to 5 V or so, far
+    // past four times V5's own.
+    for _ in 0..12 {
+        wheel(&mut h, s.center(), vec2(0.0, -400.0), Modifiers::NONE);
+    }
+    assert!(rails_as_one(&h, true));
+    let out = span(drawn_y(&h, V5));
+    assert!(out > 4.0 * 3.2 && out <= 4.0 * 5.0, "{out}");
+}
+
+#[test]
+fn own_scales_zoom_and_move_each_trace_by_its_own_span() {
+    let mut h = overlays();
+    let s = drawn(&h).scales[1];
+    let before = [LOAD, POWER].map(|c| drawn_y(&h, c));
+    let p = pos2(s.center().x, s.top() + s.height() * 0.25);
+    wheel(&mut h, p, vec2(0.0, 40.0), Modifiers::NONE);
+    let after = [LOAD, POWER].map(|c| drawn_y(&h, c));
+    let k = [0, 1].map(|i| span(after[i]) / span(before[i]));
+    assert!(k[0] < 1.0 && close(k[0], k[1], 1e-6), "{k:?}");
+    // About the pointer's place in each: a quarter down from the top.
+    let held = [0, 1].map(|i| {
+        let at = |r: (f64, f64)| r.0 + 0.75 * span(r);
+        at(after[i]) - at(before[i])
+    });
+    assert!(
+        held.iter()
+            .zip(&before)
+            .all(|(d, b)| d.abs() < span(*b) * 1e-3),
+        "{held:?}"
+    );
+    assert!(
+        matches!(y_of(&h, LOAD), Y::Fixed { .. }) && matches!(y_of(&h, POWER), Y::Fixed { .. })
+    );
+    // A drag moves each by the same share of its span.
+    drag(&mut h, s.center(), vec2(0.0, 30.0), 3);
+    let moved = [LOAD, POWER].map(|c| drawn_y(&h, c));
+    let share = [0, 1].map(|i| (moved[i].0 - after[i].0) / span(after[i]));
+    assert!(
+        share[0] > 0.0 && close(share[0], share[1], 1e-6),
+        "{share:?}"
+    );
+}
+
+#[test]
+fn an_overlaid_scales_keys_and_a_double_click_take_each_of_its_traces() {
+    let mut h = overlays();
+    let fit = drawn_y(&h, V5);
+    h.get_by_label_contains("Scale of Rails").focus();
+    h.step();
+    h.step();
+    h.key_press(egui::Key::Plus);
+    h.step();
+    assert!(rails_as_one(&h, true) && span(drawn_y(&h, V5)) < span(fit));
+    h.key_press(egui::Key::ArrowUp);
+    h.step();
+    assert!(rails_as_one(&h, true));
+    // Home: the whole of the three together.
+    h.key_press(egui::Key::Home);
+    h.step();
+    let whole = drawn_y(&h, V5);
+    assert!(
+        rails_as_one(&h, true) && whole.0 <= 1.8 && whole.1 >= 5.0,
+        "{whole:?}"
+    );
+    h.key_press(egui::Key::Enter);
+    h.step();
+    assert!(rails_as_one(&h, false));
+    h.key_press(egui::Key::Plus);
+    h.step();
+    assert!(rails_as_one(&h, true));
+    let s = drawn(&h).scales[0];
+    double_click(&mut h, s.center());
+    assert!(rails_as_one(&h, false));
+    assert_eq!(drawn_y(&h, V5), fit);
+}
+
+#[test]
+fn home_on_the_plot_gives_a_shared_row_the_whole_of_its_traces_and_own_ones_each_theirs() {
+    let mut h = overlays();
+    h.state_mut().press = Some(egui::Key::Home);
+    h.step();
+    h.step();
+    let rails = drawn_y(&h, V5);
+    assert!(
+        rails_as_one(&h, true) && rails.0 <= 1.8 && rails.1 >= 5.0,
+        "{rails:?}"
+    );
+    let (load, power) = (y_of(&h, LOAD), y_of(&h, POWER));
+    assert!(matches!(load, Y::Fixed { .. }) && matches!(power, Y::Fixed { .. }));
+    assert_ne!(load, power);
+}
+
+#[test]
+fn a_drag_on_an_overlaid_row_zoomed_in_moves_each_of_its_traces() {
+    let mut h = overlays();
+    let s = drawn(&h).scales[1];
+    wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
+    let before = [LOAD, POWER].map(|c| drawn_y(&h, c));
+    let row = drawn(&h).layout.traces[3];
+    drag(&mut h, row.center(), vec2(0.0, 30.0), 3);
+    let after = [LOAD, POWER].map(|c| drawn_y(&h, c));
+    let share = [0, 1].map(|i| (after[i].0 - before[i].0) / span(before[i]));
+    assert!(
+        share[0] > 0.0 && close(share[0], share[1], 1e-6),
+        "{share:?}"
+    );
+}
+
+#[test]
+fn a_range_set_on_a_shared_row_holds_whichever_of_its_traces_shows() {
+    let mut h = overlays();
+    let s = drawn(&h).scales[0];
+    wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
+    let set = drawn_y(&h, V5);
+    // The host stops showing V5 and keeps the rest as they are.
+    h.state_mut().traces.retain(|t| t.channel != V5);
+    h.step();
+    h.step();
+    assert_eq!(drawn_y(&h, V3), set);
+    assert_eq!(drawn_y(&h, V1), set);
+}
+
+#[test]
+fn the_value_lock_fits_an_overlaid_rows_traces_each_as_its_scale_says() {
+    let mut h = overlays();
+    let fit = [V5, LOAD, POWER].map(|c| drawn_y(&h, c));
+    for s in drawn(&h).scales {
+        wheel(&mut h, s.center(), vec2(0.0, 40.0), Modifiers::NONE);
+    }
+    // The viewer's lock: every trace fitted, and no scale takes a gesture.
+    let host = h.state_mut();
+    host.traces.iter_mut().for_each(|t| t.y = Y::Fit);
+    host.value_gestures = false;
+    h.step();
+    h.step();
+    assert!(rails_as_one(&h, false));
+    assert_eq!([V5, LOAD, POWER].map(|c| drawn_y(&h, c)), fit);
+    let s = drawn(&h).layout.traces[0];
+    let gutter = drawn(&h).layout.gutter;
+    wheel(
+        &mut h,
+        pos2(gutter.center().x, s.center().y),
+        vec2(0.0, 40.0),
+        Modifiers::NONE,
+    );
+    assert!(rails_as_one(&h, false));
+}

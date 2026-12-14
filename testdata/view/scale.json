@@ -1,5 +1,5 @@
 {
-  "about": "An analog row's value range as the reader zooms and moves it. Expected values are worked by hand; `limits` are what scale_limits gives for its `whole` and `resolution`.",
+  "about": "An analog row's whole range out to round steps, and its value range as the reader zooms and moves it. Expected values are worked by hand; `limits` are what scale_limits gives for its `whole` and `resolution`.",
   "source": "web/src/render/scale.ts",
   "tests": [
     {
@@ -48,11 +48,55 @@
       ]
     },
     {
+      "name": "rounded: an analog row's whole range, from its least to its greatest value out to round steps of a quarter of its spread, never finer than the resolution, the marks at its edges carrying the step's place",
+      "rows": [
+        {"fn":"rounded","args":{"range":{"lo":3.285,"hi":3.302},"resolution":0.001},"expect":{"lo":3.285,"hi":3.305,"place":-3},"close":1e-12,"note":"A spread of 0.017: a quarter is 0.00425, so steps of 0.005, whose last digit is the thousandths. 3.285 is on a step; 3.302 goes up to 3.305."},
+        {"fn":"rounded","args":{"range":{"lo":-2.3,"hi":1.1},"resolution":null},"expect":{"lo":-3,"hi":2,"place":0},"close":1e-12,"note":"A spread of 3.4: a quarter is 0.85, so steps of 1. -2.3 goes down to -3, 1.1 up to 2."},
+        {"fn":"rounded","args":{"range":{"lo":0,"hi":0.002},"resolution":0.001},"expect":{"lo":0,"hi":0.002,"place":-3},"close":1e-12,"note":"A spread of two resolution steps: a quarter, 0.0005, is finer than the resolution, so the steps are 0.001, the resolution's place."},
+        {"fn":"rounded","args":{"range":{"lo":0,"hi":0.001},"resolution":0.00075},"expect":{"lo":0,"hi":0.001,"place":-3},"close":1e-12,"note":"A resolution that isn't a round step: the step is the round one above it, 0.001, not a quarter of the spread's 0.0005."},
+        {"fn":"rounded","args":{"range":{"lo":1,"hi":1},"resolution":0.002},"expect":{"lo":1,"hi":1.002,"place":-3},"close":1e-12,"note":"No spread: the resolution's 0.002 stands in, more than a thousandth of 1. A quarter of it is finer than the resolution, so the range is one resolution step wide."},
+        {"fn":"rounded","args":{"range":{"lo":0.1,"hi":0.1},"resolution":0.001},"expect":{"lo":0.1,"hi":0.101,"place":-3},"close":1e-12,"note":"No spread: 100 mV at 1 mV, from 100 mV to 101 mV, the marks in whole millivolts as the channel reads."},
+        {"fn":"rounded","args":{"range":{"lo":200,"hi":200},"resolution":null},"expect":{"lo":200,"hi":200.05,"place":-2},"close":1e-9,"note":"No spread and no resolution: a thousandth of 200, 0.2, stands in; a quarter is 0.05, a step of its own."},
+        {"fn":"rounded","args":{"range":{"lo":"Infinity","hi":"-Infinity"},"resolution":null},"expect":{"lo":0,"hi":5e-13,"place":-13},"close":1e-24,"note":"Holding nothing, the range reads as 0 with no spread and nothing to stand in but 1e-12; a quarter of it rounds up to 5e-13."},
+        {"fn":"rounded","args":{"range":{"lo":-1e308,"hi":1e308},"resolution":null},"expect":null,"note":"A spread past the largest number a float holds: no range."}
+      ]
+    },
+    {
       "name": "rangeMarks labels round values inside the range, each within a quarter of it from its edge",
       "rows": [
         {"fn":"range_marks","args":{"range":{"lo":3.01,"hi":3.59}},"expect":{"top":3.5,"bottom":3.1},"close":1e-9,"note":"0.58 wide: steps of 0.1, so 3.5 at the top and 3.1 at the bottom, to one decimal place."},
         {"fn":"range_marks","args":{"range":{"lo":3.01,"hi":3.59}},"expect":{"place":-1}},
         {"fn":"range_marks","args":{"range":{"lo":3,"hi":3.6}},"expect":{"top":3.6,"bottom":3},"close":1e-9,"note":"A range on its steps labels its edges, though 3.6 / 0.2 is not quite 18 in binary."}
+      ]
+    },
+    {
+      "name": "rangeMarks never marks finer than the resolution: its step is at least it, and the marks are the step's values inside the range, two, one where they meet, or none",
+      "rows": [
+        {"fn":"range_marks","args":{"range":{"lo":-2,"hi":6},"resolution":0.001},"expect":{"top":6,"bottom":-2,"place":0},"close":1e-9,"note":"A tenth of 8 is 0.8, steps of 1, far coarser than the resolution: as without it."},
+        {"fn":"range_marks","args":{"range":{"lo":0.9995,"hi":1.0035},"resolution":0.001},"expect":{"top":1.003,"bottom":1,"place":-3},"close":1e-12,"note":"4 mV wide: a tenth is 0.4 mV, finer than the 1 mV resolution, so steps of 1 mV: 1.003 V and 1 V are the highest and lowest inside."},
+        {"fn":"range_marks","args":{"range":{"lo":0.1003,"hi":0.1013},"resolution":0.001},"expect":{"top":0.101,"bottom":0.101,"place":-3},"close":1e-12,"note":"1 mV wide, off its steps: 101 mV is the one step value inside, so top and bottom meet."},
+        {"fn":"range_marks","args":{"range":{"lo":0.1003,"hi":0.1008},"resolution":0.001},"expect":null,"note":"Half a millivolt wide, between 100 mV and 101 mV: no step value inside, so no mark."},
+        {"fn":"range_marks","args":{"range":{"lo":0,"hi":0.004},"resolution":0.00075},"expect":{"top":0.004,"bottom":0,"place":-3},"close":1e-12,"note":"A resolution that isn't a round step: the step is the round one above it, 1 mV."},
+        {"fn":"range_marks","args":{"range":{"lo":1,"hi":1},"resolution":0.001},"expect":null,"note":"A range of no width has no height to put a mark at, though 1 V is on a step of the resolution."},
+        {"fn":"range_marks","args":{"range":{"lo":0,"hi":"Infinity"},"resolution":0.001},"expect":null,"note":"An endless range has no round step a tenth of it."}
+      ]
+    },
+    {
+      "name": "edgePlace: an overlaid trace's own scale labels its set range's ends a place finer than that range's marks, never finer than the resolution's leading digit",
+      "rows": [
+        {"fn":"edge_place","args":{"range":{"lo":1,"hi":2},"resolution":null},"expect":-2,"note":"A tenth of 1 is a step of 0.1, the first decimal; a place finer is the second."},
+        {"fn":"edge_place","args":{"range":{"lo":1,"hi":1.25},"resolution":0.001},"expect":-3,"note":"Marks of 0.05, the second decimal; a place finer, the millivolts, is the resolution's own."},
+        {"fn":"edge_place","args":{"range":{"lo":0.9995,"hi":1.0035},"resolution":0.001},"expect":-3,"note":"Marks in millivolts, floored there; a place finer would be a tenth of a millivolt, which the channel doesn't hold."},
+        {"fn":"edge_place","args":{"range":{"lo":0,"hi":0.004},"resolution":0.00075},"expect":-4,"note":"Marks of 1 mV; a place finer is the tenth of a millivolt, where the resolution's leading digit, the 7 of 0.75 mV, sits."},
+        {"fn":"edge_place","args":{"range":{"lo":1,"hi":1},"resolution":null},"expect":null,"note":"A range of no width has no marks to be finer than."}
+      ]
+    },
+    {
+      "name": "markPlaces: where each mark's label sits by its rule, under it at the top and over it at the bottom; one mark's on the side that keeps it inside the range",
+      "rows": [
+        {"fn":"mark_places","args":{"range":{"lo":100,"hi":101},"marks":{"top":101,"bottom":100,"place":0}},"expect":[[101,true],[100,false]],"note":"Two: the top one's label under its rule, the bottom one's over it."},
+        {"fn":"mark_places","args":{"range":{"lo":100.7,"hi":101.7},"marks":{"top":101,"bottom":101,"place":0}},"expect":[[101,false]],"note":"One, below the middle at 101.2: its label over its rule, up into the range."},
+        {"fn":"mark_places","args":{"range":{"lo":100,"hi":101.2},"marks":{"top":101,"bottom":101,"place":0}},"expect":[[101,true]],"note":"One, above the middle at 100.6: its label under its rule, down into the range."}
       ]
     }
   ]

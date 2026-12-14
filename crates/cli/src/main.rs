@@ -6,6 +6,7 @@ mod check;
 mod decode;
 mod open;
 mod record;
+mod render;
 
 use std::cell::RefCell;
 use std::fs;
@@ -57,7 +58,7 @@ const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
 #[command(
     name = "tickwave",
     version,
-    about = "Convert, describe, verify, repair, re-cut, decode and open tickwave recordings"
+    about = "Convert, describe, verify, repair, re-cut, decode, render and open tickwave recordings"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -227,6 +228,75 @@ enum Command {
         /// record's, exiting with status 4 where the versions match and the results differ.
         #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
         full: bool,
+    },
+    /// Draw a window of a recording as an SVG or a PNG, as the web view draws it: its channels in
+    /// rows on one time axis, overlaid where its sidecar overlays them, its annotations in a lane
+    /// over the rows, and under them the tracks of any decode its sidecar's [[decode]] tables give.
+    /// The decode runs to the recording's end first, from its decode record where that is current.
+    /// An SVG follows its reader's day or night, and keeps its text as text.
+    Render {
+        recording: PathBuf,
+        /// The window, as START..END: each end a whole number of the recording's ticks or a
+        /// decimal with a unit, as `tickwave open --window` takes it, such as 8ms..27ms. Without it
+        /// or --annotation, the span the recording's stored view opens at (its sidecar's `[view]`),
+        /// else the whole recording.
+        #[arg(long, value_name = "START..END", value_parser = parse_window, conflicts_with = "annotation")]
+        window: Option<(String, String)>,
+        /// Draw the window an inset shows an annotation over: its span with 6 % of the span either
+        /// side, or for a point, the larger of 1,000 ticks and a two-thousandth of the recording
+        /// either side. Give an annotation's ID, or a decoded item's citation, such as
+        /// swd/transfer/377095057, which the recording's decode record finds where it is current
+        /// and a decode from the start finds where it isn't. The lane of notes is the inset's: one
+        /// row, of the annotations that lie inside this one's span, and none for a point or where
+        /// none does.
+        #[arg(long, value_name = "ID")]
+        annotation: Option<String>,
+        /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
+        /// bundles, as a viewer takes one: its annotations, roles, overlays, decoders and stored
+        /// view apply, and --annotation looks in it. Its includes are read from beside it. It is
+        /// checked against the recording first, and a problem stops the render.
+        #[arg(long)]
+        sidecar: Option<PathBuf>,
+        /// A channel to draw, by name. Give it once for each, in the order they draw. Without it,
+        /// the channels the recording's stored view shows, else every channel. An annotation's own
+        /// channels don't choose them, as they don't choose an inset's.
+        #[arg(long = "channel", value_name = "NAME")]
+        channels: Vec<String>,
+        /// The width the image is shown at, in CSS px. Names, axis labels and how crowded a channel
+        /// reads are decided at it.
+        #[arg(long, default_value_t = 960.0)]
+        width: f64,
+        /// Draw each channel in a row of its own, though the recording's sidecar overlays some of
+        /// them in one.
+        #[arg(long)]
+        no_overlays: bool,
+        /// The values each analog row shows, as a page's `values` attribute: `whole`, the
+        /// channel's whole range out to round steps, or `fit`, from the least to the greatest the
+        /// window shows. Fitted, the names column keeps room for the widest marks each unit takes.
+        #[arg(long, value_enum, default_value = "whole")]
+        values: render::Values,
+        /// Device pixels a CSS px, at least 0.25. A trace is read and drawn a column a device
+        /// pixel, and a PNG has a pixel for each.
+        #[arg(long, default_value_t = 2.0)]
+        scale: f64,
+        /// How finely a channel is read. One whose window holds at most 64 × K edges or samples a
+        /// device pixel is read from every one of them, and a busier one from the coarsest
+        /// overview level with at least K buckets a device pixel. A K of 1 reads as a viewer does.
+        /// `exact` reads every edge or sample, however many, with a bar for its progress.
+        #[arg(long, default_value = "64", value_name = "K|exact", value_parser = render::parse_oversample)]
+        oversample: escapement_tickwave_view::Oversample,
+        /// What to write, svg or png. Where it isn't given, -o's extension says which, .svg or
+        /// .png, and without either it's an SVG.
+        #[arg(long, value_enum)]
+        format: Option<render::Format>,
+        /// The face whose colours a PNG takes, day or night: those the SVG falls back on, as a page
+        /// that sets none of the design system's tokens shows it. Day where not given. An SVG
+        /// takes no --face: it carries both, and follows its reader's.
+        #[arg(long, value_enum)]
+        face: Option<render::Face>,
+        /// The file to write, whole once the image is drawn; standard output without it.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
     /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
     /// copy with every whole record and a footer for them. Each annotation generator's file goes
@@ -779,6 +849,41 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
                 decode::decode(&registry, &recording, recipe, &asked, &mut out)
             }
+        }
+        Command::Render {
+            recording,
+            window,
+            annotation,
+            sidecar,
+            channels,
+            width,
+            no_overlays,
+            values,
+            scale,
+            oversample,
+            format,
+            face,
+            output,
+        } => {
+            let registry = escapement_tickwave_decoders::recipe::registry();
+            render::run(
+                &registry,
+                render::Asked {
+                    recording,
+                    window,
+                    annotation,
+                    sidecar,
+                    channels,
+                    width,
+                    overlays: !no_overlays,
+                    values,
+                    scale,
+                    oversample,
+                    format,
+                    face,
+                    output,
+                },
+            )
         }
         Command::Repair {
             file,
@@ -1622,6 +1727,13 @@ fn merge_files(inputs: &[PathBuf], output: &Path, settings: &merge::Settings) ->
 /// A sidecar's files: the hand-written TOML file's name and text, then each file it includes.
 type SidecarFiles = Vec<(String, String)>;
 
+/// The files a sidecar includes, after its hand-written file, as the readers take them.
+fn included(files: &[(String, String)]) -> Vec<Included<'_>> {
+    (files[1..].iter())
+        .map(|(name, text)| Included { name, text })
+        .collect()
+}
+
 /// Reads a sidecar and checks it against the recording whose header is `header`. Prints every
 /// problem and fails if there is any.
 fn load_sidecar(
@@ -1684,10 +1796,7 @@ fn resolve_files(
     recording: &Path,
     files: &SidecarFiles,
 ) -> Result<annotations::Checked, Vec<String>> {
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = included(files);
     let file_name = recording
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
@@ -1730,10 +1839,7 @@ fn resolve_bundled(
     header: &Header,
     files: &SidecarFiles,
 ) -> Result<annotations::Checked, Vec<String>> {
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = included(files);
     annotations::resolve(&files[0].1, &included, header, None)
 }
 
@@ -1803,10 +1909,7 @@ fn check_decoded(
     cite: &[String],
     out: &mut dyn Write,
 ) -> Result<()> {
-    let included: Vec<Included<'_>> = files[1..]
-        .iter()
-        .map(|(name, text)| Included { name, text })
-        .collect();
+    let included = included(files);
     let decoded = |how| {
         check::decode(
             registry,

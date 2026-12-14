@@ -3,13 +3,10 @@
 //! the key of every declared role, the trace's stored colour, and the host's own looks over the
 //! recording's. The fixture's DIO lanes stay low, so each lane is one level line.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use egui::epaint::ColorMode;
 use egui::{Color32, Pos2, Rect, Shape};
-use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_format::writer::{Bundle, Finish};
 use escapement_tickwave_view::roles::{Dash, Host as RoleHost};
 
 use super::*;
@@ -25,25 +22,10 @@ const ROLES: &str = "[[role]]\nname = \"probe\"\ncolour = \"#00c800\"\nweight = 
                      [[role]]\nname = \"neither\"\ncolour = [\"#0000e6\", \"#e600e6\"]\ndash = [2, 1]\n\n\
                      [[role]]\nname = \"target\"\nlabel = \"target drives\"\n\n";
 
-/// `capture` written finished with a hand-written sidecar bundled whose body, after its head, is
-/// `body`, unchecked, as a writer bundles the files it is handed.
+/// `capture` written finished with a hand-written sidecar of version 1 bundled whose body, after
+/// its head, is `body` (`bundled`).
 fn painted(capture: &Capture, body: &str) -> Vec<u8> {
-    let write = |files: Option<BTreeMap<String, String>>| {
-        let (mut w, mut out) = capture.writer();
-        capture.items(&mut w, 0..capture.count);
-        out.extend(w.take_output());
-        let length = capture.length();
-        let finish = Finish::default().with_bundle(files.map(Bundle::Files));
-        out.extend(w.finish(length, &[length; 5], finish).unwrap().tail);
-        out
-    };
-    // The content id is the data's alone: a first pass gives the one the sidecar names.
-    let id = Footer::parse_file(&write(None)).unwrap().header.content_id;
-    let toml = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n{body}");
-    write(Some(BTreeMap::from([(
-        "capture.annotations.toml".to_owned(),
-        toml,
-    )])))
+    bundled(capture, "1", body)
 }
 
 /// A span painting `channel` from `from` to `to` seconds in `role`.
