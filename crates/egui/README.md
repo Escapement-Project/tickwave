@@ -622,7 +622,7 @@ With the tracks alone (`Place::Nowhere`), the names are plain text.
 
 The side panel holds the decode's results, in three tabs:
 
-- **Selected**: the selected item in full: its label, time, duration and status, its fields, its
+- **Selected**: the selected item in full: its label, time, duration where known, status, fields,
   spanned fields as sections that open to their bits, the values it couldn't know and why, its
   links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation on hover,
   and among them the items stacked on it that read it, by title, each selecting its item; for an
@@ -668,10 +668,15 @@ active, and stop at either end, and Enter selects the active row as a click does
 Tab stop, which the same keys scroll. Escape in the panel gives the plot the focus, unless it closes
 a menu or a dropdown in the panel.
 
-`Decode::selected` names the item selected, as Selected shows it: its citation, its kind's name and
-its span. `Decode::step` steps from it as Selected's previous and next do, for a stepper of your
-own, and `Decode::can_step` says whether it can. A step shows the item it selects: the panel opens
-on Selected. Where the window's items hold no other of its kind, a step looks past the window over
+`Decode::selected` returns a `SelectedItem` with the item's citation, kind, start and end in
+axis ticks. Its `end` is `None` while the item is open. Once the decode finds the end, the
+next call gives `Some(tick)`. If a gap or the recording's end cuts the item short, its
+end stays `None`. With no item selected or held, the call itself returns `None`.
+
+`Decode::step` steps from the selected item as Selected's previous and next do.
+For a stepper of your own, `Decode::can_step` tells you whether a step is available.
+A step shows the item and opens the panel on Selected. Where the window holds no other item
+of its kind, a step looks past the window over
 the frames that follow: one window after another where its row's counts say items start, 24 at
 most. The one found is selected and centred at the window's width. Where none turns up, the window
 goes back, the plot says so ("No next transfer found past this one"), and that way stays off for

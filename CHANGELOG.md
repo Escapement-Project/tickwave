@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Page scripts reading `selectedItem` or the detail of `tickwave-item` must check for a null
+`end` before using it as a tick. The view fires `tickwave-item` again with the same citation
+when it finds the selected item's end. A gap or the end of the recording can leave it
+null for good. In that case the event doesn't fire again.
+
+Rust callers of egui's `Decode::selected` now read `SelectedItem.start` and `SelectedItem.end`
+in place of `SelectedItem.span`. The end is an `Option<i64>`, with `None` for an open or cut item.
+
 `tickwave render` draws a window of a recording as an SVG or a PNG, as a view draws it, for a
 README, a paper or anything else that takes an image: the digital lanes, the analog rows with their
 value marks, the rows a sidecar overlays, a decode's tracks and the lane of notes, on one time axis.
@@ -58,6 +66,7 @@ recording.
 
 A long item no longer disappears just because an exact window stops decoding before it closes.
 A break in the box's right edge marks the unknown end, with a question mark where it fits.
+A slash means the recording doesn't show the end. Selected and the tip say why.
 
 Wide views can show counts even on sparse decode tracks. Zoom in to see the items.
 
@@ -76,6 +85,15 @@ it reads of a kind (`UpstreamDecl::with_fields`), and the host delivers only tho
 marked as changing only its decoder's output (`SettingDecl::output_only`). A decoder built with
 `Definition::new` targets 1.2 and receives its upstream's items without who drives each field. One
 that needs them targets 1.1, with `Definition::with_contract`.
+
+In 1.2 a decoder calls `Out::cut` when a gap or the recording's end cuts an item short.
+Rust callers constructing `Op::Close` supply `cut` (`None` for an observed end).
+Matches on `Delivery::Lost` and `Delivery::End` need `..`. Both now carry an optional
+`unfinished` tick and are non-exhaustive. A decoder passes that tick with
+`Exchange::lost_with` and `Exchange::finish_with`. `Cut` is non-exhaustive, so a match on
+it needs a `_` arm. `tickwave decode --json` keeps the numeric
+extent and adds `cut` on cut items. All eight reference decoders change output version.
+Regenerate their decode records with `tickwave decode --record`.
 
 Views and insets stay sharp when you zoom the page or move it to another display.
 

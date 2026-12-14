@@ -287,6 +287,7 @@ const item = (row: number, lane: number | null, start = 0, end = 10): ItemAnswer
   start,
   end,
   open: false,
+  cut: null,
   lane,
   row,
   condition: false,
@@ -306,11 +307,18 @@ const answer = (items: ItemAnswer[] | null, rows: DensityRow[] | null = null): L
 });
 
 test("an unknown end breaks the visible right border and marks it only where there is room", () => {
-  for (const [open, provisional, start] of [[true, false, 0], [true, false, 98], [false, false, 0], [true, true, 0]] as const) {
+  for (const [open, provisional, start, cut, end] of [
+    [true, false, 0, null, 150],
+    [true, false, 98, null, 150],
+    [false, false, 0, null, 150],
+    [true, true, 0, null, 150],
+    [false, false, 0, "gap", 100],
+    [false, false, 0, "recording-end", 150],
+  ] as const) {
     const { ctx, texts } = recorder();
     const lines: number[][] = [];
     ctx.lineTo = (x, y) => { lines.push([x, y]); };
-    const lane = { ...answer([{ ...item(0, 0, start, 150), open, labels: ["state"] }]), provisional };
+    const lane = { ...answer([{ ...item(0, 0, start, end), open, cut, labels: ["state"] }]), provisional };
     const boxes = drawTracks({
       ctx, palette, rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX, alpha: 1 }],
       answers: [{ lane, columns: { x0: 0, per: 1, count: 100 } }],
@@ -323,7 +331,9 @@ test("an unknown end breaks the visible right border and marks it only where the
     assert.equal(!!mark, open && !provisional && start === 0);
     if (mark) assert.ok(mark.x > 85 && mark.x < 100);
     if (!start) assert.equal(texts.find((t) => t.text === "state")?.x, 3);
-    assert.equal(lines.some(([x]) => x === 99.5), open && !provisional);
+    const slash = cut !== null && end <= 100;
+    assert.equal(texts.some((t) => t.text === "/"), slash);
+    assert.equal(lines.some(([x]) => x === 99.5), slash || (open && !provisional));
   }
 });
 

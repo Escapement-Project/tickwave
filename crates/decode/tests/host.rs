@@ -511,6 +511,7 @@ fn every_operation_is_checked_and_a_batch_commits_whole() {
         ),
         (
             Op::Close {
+                cut: None,
                 id: f,
                 end: 20,
                 status: Status::Incomplete(Cause(4)),
@@ -4183,4 +4184,92 @@ fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
         wired(vec![marked(vec!["v"])], BEFORE_READS),
         Err(BindError::Schema(SchemaError::Later { .. }))
     ));
+}
+
+#[test]
+fn a_cut_requires_contract_1_2_and_changes_only_the_close_digest_and_observed_end() {
+    use escapement_tickwave_decode::Cut::*;
+    let id = frame(10);
+    let mut digests = std::collections::BTreeSet::new();
+    for cut in [None, Some(Gap), Some(RecordingEnd)] {
+        let ops = vec![
+            open(id, 10),
+            Op::Close {
+                id,
+                end: 20,
+                status: Status::Complete,
+                cut,
+            },
+        ];
+        let (mut h, a) = toy_host(vec![], HostOptions::default());
+        h.submit(batch(&h, a, 0, ops.clone())).unwrap();
+        let item = &h.store(a).items()[&id];
+        assert_eq!(item.end, Some(20));
+        assert_eq!(item.recorded_end(), cut.is_none().then_some(20));
+        assert_eq!(
+            escapement_tickwave_decode::Closed::of(item).unwrap().cut,
+            cut
+        );
+        assert!(digests.insert(h.store(a).counts.digest));
+        let mut old = Host::default();
+        let mut def = toy();
+        Arc::make_mut(&mut def).contract = Contract { major: 1, minor: 1 };
+        let a = old
+            .add(
+                name("toy"),
+                def,
+                InputSpec::Wire {
+                    source: Box::new(Nothing::default()),
+                    local: None,
+                },
+                Box::new(|_, _| Box::new(script(vec![]))),
+                &[],
+                all(),
+            )
+            .unwrap();
+        let result = old.submit(batch(&old, a, 0, ops));
+        if cut.is_some() {
+            assert_eq!(
+                result,
+                Err(Refusal::Schema {
+                    op: 1,
+                    why: Mismatch::Cut
+                })
+            );
+            assert!(old.store(a).items().is_empty());
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
+#[test]
+fn unfinished_input_cannot_begin_after_the_loss_or_end() {
+    struct Late(bool);
+    impl Decoder for Late {
+        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
+            if self.0 {
+                ex.lost_with(5, 10, Some(6));
+            }
+            ex.finish_with(10, (!self.0).then_some(11));
+            Pause::Finished
+        }
+    }
+    for gap in [true, false] {
+        let mut h = Host::default();
+        let input = InputSpec::Wire {
+            source: Box::new(Nothing::default()),
+            local: None,
+        };
+        h.add(
+            name("late"),
+            toy(),
+            input,
+            Box::new(move |_, _| Box::new(Late(gap))),
+            &[],
+            all(),
+        )
+        .unwrap();
+        assert_eq!(h.step(), Err(Refusal::UnfinishedPastBoundary));
+    }
 }

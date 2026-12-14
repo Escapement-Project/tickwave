@@ -642,3 +642,41 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let written = written.lock().unwrap();
     refuses_broken_states(&clock::Clock::restorer(1000), h.settings(a), &written);
 }
+
+#[test]
+fn only_a_proven_pause_before_loss_or_eof_ends_a_clock_session() {
+    use escapement_tickwave_decode::Cut::*;
+    let rises = bursts(&[(10, 33)], 0);
+    for boundary in [Gap, RecordingEnd] {
+        for tail in [9999, 10000, 10001] {
+            let at = rises.last().unwrap() + tail;
+            let mut w = line(&rises);
+            w.end = at;
+            if boundary == Gap {
+                w.end += 300;
+                w.lines[0].gaps.push(Span {
+                    start: at,
+                    end: w.end,
+                });
+            }
+            let (h, a) = run_reading(w, &[("pause", Setting::Time(Time::us(10)))], 128);
+            let session = of(&h, a, clock::SESSION);
+            assert_eq!(session.len(), 1);
+            let proven = tail > 10000;
+            assert_eq!(session[0].cut, (!proven).then_some(boundary));
+            // A proven pause ends it just after its last rise, complete, wherever the input stops.
+            // Short of one, a gap ends it at the loss, incomplete; the recording's end just after
+            // its last rise.
+            let last = rises.last().unwrap() + 1;
+            let (end, status) = match boundary {
+                Gap if !proven => (at, Status::Incomplete(clock::GAP_CUT)),
+                _ => (last, Status::Complete),
+            };
+            assert_eq!(
+                (session[0].end, session[0].status),
+                (Some(end), Some(status)),
+                "tail {tail}, {boundary:?}"
+            );
+        }
+    }
+}

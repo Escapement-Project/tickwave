@@ -325,8 +325,10 @@ impl Decode {
         Some(SelectedItem {
             citation: citation(r.host.name(lane.id), &lane.schema, &id),
             kind: lane.schema.kind(id.kind)?.name.to_string(),
-            span: lane.map.axis_saturating(item.start)
-                ..lane.map.axis_saturating(item.end.unwrap_or(item.start)),
+            start: lane.map.axis_saturating(item.start),
+            end: item
+                .recorded_end()
+                .map(|tick| lane.map.axis_saturating(tick)),
         })
     }
 
@@ -786,13 +788,15 @@ impl Step {
     }
 }
 
-/// The decoded item selected: its citation, its kind's name, and its span on the axis.
+/// The decoded item selected: its citation, its kind's name, and its ticks on the axis.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SelectedItem {
     pub citation: String,
     pub kind: String,
-    pub span: Range<i64>,
+    pub start: i64,
+    /// None for an open item or one the recording cuts short.
+    pub end: Option<i64>,
 }
 
 /// A step looking past the window (`Decode::step`): its planner and what it asked last, which a
@@ -1773,7 +1777,7 @@ fn panel(
         let lane = r.lanes.get(k)?;
         let kind = lane.schema.kind(id.kind).filter(|k| k.summary)?;
         let item = analyses[k].store.items().get(&id)?;
-        let (start, end) = (item.start, item.end?);
+        let (start, end) = (item.start, item.recorded_end()?);
         let span = lane.map.axis_saturating(start)..lane.map.axis_saturating(end);
         (span.end > span.start).then(|| (kind.name.to_string(), span))
     });
@@ -1794,6 +1798,7 @@ fn panel(
             .collect(),
         ask: &mut ask,
         beyond,
+        legacy_ends: state.panel.selected.is_some_and(|(k, _)| r.legacy_ends(k)),
         selected_provisional: state
             .panel
             .selected
@@ -1884,6 +1889,7 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
                     inputs,
                     label: &l.name,
                     definition: r.host.definition(l.id),
+                    legacy_ends: r.legacy_ends(k),
                     bound: r.host.settings(l.id),
                     reads: l.reads,
                     done: r.done(k),

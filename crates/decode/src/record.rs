@@ -1178,6 +1178,7 @@ mod tests {
             id: Id::new(KindId(kind), start),
             start,
             end: start + 1,
+            cut: None,
             status: if incomplete {
                 Status::Incomplete(crate::Cause(0))
             } else {

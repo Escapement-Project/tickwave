@@ -9,6 +9,44 @@ use crate::schema::MAX_SEQUENCES;
 use crate::store::OpenState;
 use escapement_tickwave_view::format::decode_record as rec;
 
+const GAP: u16 = 0x1000;
+const RECORDING_END: u16 = 0x2000;
+
+fn encode(status: Status, cut: Option<Cut>) -> Option<u16> {
+    let index = match status {
+        Status::Complete => None,
+        Status::Incomplete(c) => Some(c.0),
+    };
+    let tag = match cut {
+        None => return index,
+        Some(Cut::Gap) => GAP,
+        Some(Cut::RecordingEnd) => RECORDING_END,
+    };
+    Some(tag | index.map_or(0, |i| i + 1))
+}
+
+fn decode(value: Option<u16>, contract: Contract) -> Result<(Status, Option<Cut>), String> {
+    let Some(raw) = value else {
+        return Ok((Status::Complete, None));
+    };
+    if raw < crate::MAX_LIST as u16 {
+        return Ok((Status::Incomplete(Cause(raw)), None));
+    }
+    let cut = match raw & 0xf000 {
+        GAP => Cut::Gap,
+        RECORDING_END => Cut::RecordingEnd,
+        _ => return Err("unknown close tag".into()),
+    };
+    let payload = raw & 0xfff;
+    if !contract.states_cuts() || payload > crate::MAX_LIST as u16 {
+        return Err("unsupported cut or cause".into());
+    }
+    let status = payload
+        .checked_sub(1)
+        .map_or(Status::Complete, |i| Status::Incomplete(Cause(i)));
+    Ok((status, Some(cut)))
+}
+
 fn none_below(t: Tick) -> Option<Tick> {
     (t != Tick::MIN).then_some(t)
 }
@@ -75,10 +113,7 @@ pub(crate) fn item_data(item: &Item, open: Option<OpenState>, seqs: usize) -> re
     let state = match (item.end, open) {
         (Some(end), _) => rec::ItemState::Closed {
             end,
-            cause: match item.status {
-                Some(Status::Incomplete(c)) => Some(c.0),
-                _ => None,
-            },
+            cause: encode(item.status.unwrap_or(Status::Complete), item.cut),
         },
         (None, Some((latest, next))) => rec::ItemState::Open {
             latest,
@@ -180,15 +215,16 @@ impl Host {
                 .iter()
                 .map(|&(link, other)| Op::Link { id, link, other }),
         );
-        let (end, status, open) = match &it.state {
+        let (end, status, cut, open) = match &it.state {
             rec::ItemState::Closed { end, cause } => {
-                let status = cause.map_or(Status::Complete, |c| Status::Incomplete(Cause(c)));
+                let (status, cut) = decode(*cause, an.def.contract)?;
                 ops.push(Op::Close {
+                    cut,
                     id,
                     end: *end,
                     status,
                 });
-                (Some(*end), Some(status), None)
+                (Some(*end), Some(status), cut, None)
             }
             rec::ItemState::Open { latest, elements } => {
                 if elements.len() != kind.sequences.len() {
@@ -198,7 +234,7 @@ impl Host {
                 }
                 let mut next = [0u32; MAX_SEQUENCES];
                 next[..elements.len()].copy_from_slice(elements);
-                (None, None, Some((*latest, next)))
+                (None, None, None, Some((*latest, next)))
             }
         };
         for op in &ops {
@@ -228,6 +264,7 @@ impl Host {
             start: it.start,
             end,
             status,
+            cut,
             fields,
             seqs: vec![],
             links,
@@ -390,6 +427,7 @@ impl Host {
                     start: i.start,
                     end: i.start,
                     status: Status::Complete,
+                    cut: None,
                     fields: i.fields.clone(),
                     links: i.links.clone(),
                     lengths,
@@ -433,5 +471,26 @@ impl Host {
             chain: self.chain(root),
             snaps,
         })
+    }
+}
+
+#[test]
+fn only_declared_close_encodings_round_trip() {
+    let old = Contract { major: 1, minor: 1 };
+    for cut in [None, Some(Cut::Gap), Some(Cut::RecordingEnd)] {
+        for status in
+            std::iter::once(Status::Complete).chain((0..256).map(|i| Status::Incomplete(Cause(i))))
+        {
+            let code = encode(status, cut);
+            assert_eq!(decode(code, CONTRACT), Ok((status, cut)));
+            assert_eq!(decode(code, old).is_ok(), cut.is_none());
+        }
+    }
+    for raw in 0..=u16::MAX {
+        assert_eq!(
+            decode(Some(raw), CONTRACT).is_ok(),
+            matches!(raw,0..=255|0x1000..=0x1100|0x2000..=0x2100),
+            "{raw:x}"
+        );
     }
 }

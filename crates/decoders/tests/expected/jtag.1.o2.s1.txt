@@ -1,10 +1,10 @@
 # The expected output of decoder jtag on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder jtag major 1 output 1 state 1
+decoder jtag major 1 output 2 state 1
 
 case identify-jtag analysis jtag
 fixture web/fixtures/identify-jtag.tickwave blake3:a60f152e38195d3a541668cd17e104d5c690b2ff422d984440e9afa1ef0828a7
-items 4796 sha256 1b47d13c762aaae77b6f76500737b37f4d5509e24f307bfb068ce70a4c2e27cf
+items 4796 sha256 825532b55e71f125853da25975749effd65ead5eb391520e2faaeb589c89af94
 kind dr-scan 290
 kind ir-scan 90
 kind path 2186
@@ -609,7 +609,7 @@ f6a00afd 3ca5b0cb b15d5b86 7871652c 732c46ff 4328fadd 26052cb0 fc05c64a
 56c28d69 a5706a00 e7a1fc92 fdd86bf5 c7d597d0 ab9e1b14 25fd6f1d d74a59c6
 4ac436f8 ea1a8964 67d6a516 36cce37d 860ee309 52803f1c 2157fc4b 49f788ac
 89d05a31 9986f647 14ef366e f0343c02 45f3d886 1f41eb45 b33a13dc 2cc84207
-beb71426 14e7a3a8 84f3537c e8c2c2fc
+beb71426 14e7a3a8 84f3537c 414acf2e
 checkpoints 22
 136400000 46 7a822c14
 273000000 46 73e1a91f
@@ -636,7 +636,7 @@ checkpoints 22
 
 case jtag-dap analysis jtag
 fixture testdata/decoders/jtag-dap.tickwave blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4
-items 82 sha256 680b52ec8cc27f65c04dfa650d65d6d113afd737b705b74fd5f50b830ebf289d
+items 82 sha256 9ccedfa4cc8e2215aa7f460e65adb9c258189d2661e5720d93276955d4c8446f
 kind data 12
 kind dr-scan 12
 kind instruction 12
@@ -654,7 +654,7 @@ e7a5374c d9f13ed7 41300e08 2f22baed f7b4f0e4 077cf465 977b185c e761a9cf
 b5b0d187 20ea71f8 fec6b79f 5547eabd f20d8a61 880896c1 dd1d2995 09fdedfb
 8db0f2ad bd79edd4 6b8fae1e e7c6fd9b c2dd7dc5 c1575f5f 4e93563f 64238d4d
 74df6565 19ac94f8 2758e7bc 184a84d4 dff91cb1 a8355590 d3ba68f8 4cba6662
-79ae360a d5544d36
+79ae360a 6f24af06
 checkpoints 6
 100000 837 14c1b4f9
 200000 507 43710c85
@@ -665,7 +665,7 @@ checkpoints 6
 
 case cjtag analysis jtag
 fixture testdata/decoders/cjtag.tickwave blake3:3c8252b064c4ab93edfd6843a3b35177c9c22456c4ef2c06ad618d914e9ef779
-items 92 sha256 be87b259f3bbfcdccb4146eee6cb70ee7ed6206620295bd42f810bb018d21e83
+items 92 sha256 2edb4c864cc9d5c1097647f83af7182bb263c72e65b1c83bb389938c65dac1c9
 kind data 4
 kind dr-scan 20
 kind instruction 4
@@ -684,7 +684,7 @@ d9a430bb 3887b07f a034ff07 09c81686 07340e9e bde0ef40 44c1715a ce9eac0d
 44dd440d 60fef44d 3270b06c f7e4ee1c b6275298 3a490289 8b753608 190025f3
 0afc2842 8252ebf6 dceb56cb b9cd7296 aa7620be 11e9cdbb fbc16700 128aedd9
 7090a09a 6b99e513 f98ffc96 0a2b2b62 673feee9 fb897636 6b4e6772 8b5cdc15
-18317d78 113f184a 85c44168 219d2c5e
+18317d78 113f184a 85c44168 a76ec0d6
 checkpoints 3
 100000 1333 3a167a67
 200000 91 b1d58056

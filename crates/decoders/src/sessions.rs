@@ -16,9 +16,9 @@
 
 use crate::{state, swd};
 use escapement_tickwave_decode::{
-    Cause, Decoder, Definition, Delivery, Exchange, Factory, Field, FieldId, FieldType, Id, Item,
-    KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Mode, Notation, Observation, Op,
-    Out, Pause, Ref, Restorer, Schema, SettingDecl, SettingId, StateError, Status, Tick,
+    Cause, Cut, Decoder, Definition, Delivery, Exchange, Factory, Field, FieldId, FieldType, Id,
+    Item, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Mode, Notation, Observation,
+    Op, Out, Pause, Ref, Restorer, Schema, SettingDecl, SettingId, StateError, Status, Tick,
     TickLength, Time, UpstreamDecl, Value, field, name,
 };
 use foldhash::HashMap;
@@ -240,7 +240,7 @@ pub fn schema() -> Schema {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("swd-sessions", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_inputs([UpstreamDecl::new("transfers", Mode::Pieces)
                 .from(["swd"])
                 .with_kinds(["transfer", "wait", "fault", "no-ack", "bad-ack", "parity"])
@@ -366,7 +366,9 @@ impl Sessions {
                     _ => {}
                 }
             }
-            Op::Close { id, end, status } => {
+            Op::Close {
+                id, end, status, ..
+            } => {
                 let Some(mut r) = self.reading.remove(id) else {
                     return;
                 };
@@ -412,7 +414,7 @@ impl Sessions {
             .as_ref()
             .is_some_and(|s| r.start.saturating_sub(s.end) > self.pause)
         {
-            self.close(Status::Complete, out);
+            self.close(Status::Complete, None, out);
         }
         let s = match &mut self.session {
             Some(s) => s,
@@ -547,8 +549,13 @@ impl Sessions {
         }
     }
 
+    fn cut(&self, at: Tick, boundary: Cut) -> Option<Cut> {
+        let s = self.session.as_ref()?;
+        (at.saturating_sub(s.end) <= self.pause).then_some(boundary)
+    }
+
     /// Closes the session open and its groups, with their counts and clocks.
-    fn close(&mut self, status: Status, out: &mut Out) {
+    fn close(&mut self, status: Status, cut: Option<Cut>, out: &mut Out) {
         let Some(s) = self.session.take() else {
             return;
         };
@@ -560,7 +567,7 @@ impl Sessions {
             out.set(g.id, VERB, Value::Name(u16::from(one)));
             out.set(g.id, COUNT, count(g.count));
             out.set(g.id, STRETCHED, count(g.stretched));
-            out.close(g.id, g.end, status);
+            out.close_with(g.id, g.end, status, cut);
         }
         out.set(s.id, TRANSFERS, count(s.transfers));
         let names = [
@@ -597,7 +604,7 @@ impl Sessions {
         for (e, (_, _, f)) in ERRORS.iter().enumerate() {
             out.set(s.id, *f, count(s.errors[e]));
         }
-        out.close(s.id, s.end, status);
+        out.close_with(s.id, s.end, status, cut);
     }
 }
 
@@ -635,14 +642,29 @@ impl Decoder for Sessions {
             match d {
                 Delivery::Piece { piece, .. } => self.piece(piece.op(), &mut ex.out),
                 Delivery::Frontier { start, .. } => self.up = Some(start),
-                Delivery::End { end, .. } => {
-                    self.close(Status::Complete, &mut ex.out);
+                Delivery::End {
+                    end, unfinished, ..
+                } => {
+                    self.close(
+                        Status::Complete,
+                        self.cut(unfinished.unwrap_or(end), Cut::RecordingEnd),
+                        &mut ex.out,
+                    );
                     ex.finish(end);
                     return Pause::Finished;
                 }
-                Delivery::Lost { span, .. } => {
+                Delivery::Lost {
+                    span, unfinished, ..
+                } => {
                     self.reading.clear();
-                    self.close(Status::Incomplete(GAP_CUT), &mut ex.out);
+                    // A pause the input proves before the loss ends the session as a later
+                    // transfer would.
+                    let cut = self.cut(unfinished.unwrap_or(span.start), Cut::Gap);
+                    let status = match cut {
+                        Some(_) => Status::Incomplete(GAP_CUT),
+                        None => Status::Complete,
+                    };
+                    self.close(status, cut, &mut ex.out);
                     ex.lost(span.start, span.end);
                 }
                 _ => {}
@@ -903,7 +925,7 @@ mod tests {
             one_group(0, 0, &[(70, bound / 2), (71, bound / 2)]),
         ] {
             let mut d = restored(&ok).unwrap();
-            d.close(Status::Complete, &mut Out::default());
+            d.close(Status::Complete, None, &mut Out::default());
         }
         let kind = "a group's kind is neither a read's nor a write's";
         refused(&one_group(u16::MAX, u16::MAX, &[]), kind);

@@ -129,7 +129,7 @@ export class TickwaveInset extends TickwaveElement {
   /** The analysis the alias cites, by its place among those bound; -1 before the bind. */
   #cited = -1;
   /** The item's span once a window holds it, and the search for it under way. */
-  #itemSpan: { start: number; end: number } | null = null;
+  #itemSpan: { start: number; end: number | null; frameEnd: number } | null = null;
   #finding: Promise<void> | null = null;
   /** The track's rows and lanes, from what the inset's span held as it first laid out; null where
    * it keeps every row its analysis declares. */
@@ -677,7 +677,7 @@ export class TickwaveInset extends TickwaveElement {
     );
     if (this.#decode !== decode) return;
     const found = c && c.analysis !== undefined ? c.selected : null;
-    this.#itemSpan = found && { start: found.start, end: found.end };
+    this.#itemSpan = found && { start: found.start, end: found.end, frameEnd: found.frameEnd };
   }
 
   /** Lays the track out from what the inset's span holds, before its first frame: only the rows
@@ -839,8 +839,9 @@ export class TickwaveInset extends TickwaveElement {
   #window(info: RecordingInfo, a = this.#annotation): { start: number; end: number } | null {
     const layout = this.#plot.layout;
     if (!a || !layout) return null;
+    const end = a.end ?? (a.id === this.#alias?.id ? this.#itemSpan?.frameEnd : null) ?? a.start;
     const pad = parsePad(this.getAttribute("pad"));
-    const padded = insetWindow(a.start, a.end, info.length, "fraction" in pad ? { share: pad.fraction } : { ticks: toTicks(pad.time, info.timebase) });
+    const padded = insetWindow(a.start, end, info.length, "fraction" in pad ? { share: pad.fraction } : { ticks: toTicks(pad.time, info.timebase) });
     const scale = parseScale(this.getAttribute("scale"));
     if (scale) {
       const perPx = (secondsValue(scale) * info.timebase.num) / info.timebase.den;

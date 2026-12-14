@@ -210,9 +210,9 @@ export interface SelectedItem {
   /** Its analysis's id, as the `[[decode]]` table gives it. */
   readonly analysis: string;
   readonly kind: string;
-  /** On the recording's axis, in ticks; an open item's end is where the decode has reached. */
+  /** On the recording's axis, in ticks; an open or cut item's end is null. */
   readonly start: number;
-  readonly end: number;
+  readonly end: number | null;
   /** Its fullest label. */
   readonly label: string;
 }
@@ -393,7 +393,7 @@ export class TickwaveView extends TickwaveElement {
         return {
           selection: sel ? [Math.min(sel.start, sel.end), Math.max(sel.start, sel.end)] : null,
           cursors: a !== null && b !== null && a !== b ? [Math.min(a, b), Math.max(a, b)] : null,
-          item: item?.summary && item.end > item.start ? { kind: item.kind, span: [item.start, item.end] } : null,
+          item: item?.summary && item.end !== null && item.end > item.start ? { kind: item.kind, span: [item.start, item.end] } : null,
         };
       },
       listSpan: (a, span) => this.#decoding.decode?.listSpan(a, span) ?? Promise.resolve(null),

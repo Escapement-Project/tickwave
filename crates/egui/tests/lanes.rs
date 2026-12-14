@@ -86,6 +86,7 @@ fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usiz
                 start,
             },
             Op::Close {
+                cut: None,
                 id,
                 end,
                 status: Status::Complete,
@@ -274,6 +275,7 @@ fn a_long_or_open_item_from_far_before_the_window_still_draws_beside_the_short_o
         start,
     };
     let close = |id, end| Op::Close {
+        cut: None,
         id,
         end,
         status: Status::Complete,
@@ -370,6 +372,7 @@ fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
                 start,
             },
             Op::Close {
+                cut: None,
                 id,
                 end: start + 10,
                 status: Status::Complete,
@@ -452,6 +455,7 @@ fn a_wire_is_painted_by_its_parts_only_where_the_track_draws_their_items_apart()
                 driver: Some(escapement_tickwave_decode::Role(0)),
             },
             Op::Close {
+                cut: None,
                 id,
                 end: start + 100,
                 status: Status::Complete,
@@ -508,6 +512,7 @@ fn shapes_on(
                 start,
             },
             Op::Close {
+                cut: None,
                 id,
                 end,
                 status: Status::Complete,
@@ -673,6 +678,7 @@ fn texts(labels: Labels, part: (Tick, Tick)) -> Vec<String> {
             driver: None,
         },
         Op::Close {
+            cut: None,
             id,
             end: 900,
             status: Status::Complete,
@@ -761,6 +767,7 @@ fn click(at: egui::Pos2, selected: Option<Id>) -> (Option<Id>, Vec<egui::Stroke>
                 start,
             },
             Op::Close {
+                cut: None,
                 id,
                 end,
                 status: Status::Complete,
@@ -1010,6 +1017,7 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
             start: 100,
         },
         Op::Close {
+            cut: None,
             id,
             end: 900,
             status: Status::Complete,
@@ -1109,6 +1117,7 @@ fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
                 other: Ref::Own(g),
             },
             Op::Close {
+                cut: None,
                 id: m,
                 end: 900,
                 status: Status::Complete,
@@ -1116,6 +1125,7 @@ fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
         ];
         if closed {
             ops.push(Op::Close {
+                cut: None,
                 id: g,
                 end: 950,
                 status: Status::Complete,
@@ -1205,6 +1215,7 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
             driver: None,
         },
         Op::Close {
+            cut: None,
             id,
             end: 108,
             status: Status::Complete,
@@ -1230,6 +1241,7 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
             driver: None,
         },
         Op::Close {
+            cut: None,
             id: unsure,
             end: 308,
             status: Status::Complete,
@@ -1308,6 +1320,7 @@ fn selection_ticks(selected: Id, provisional: bool) -> Vec<(f32, egui::Color32)>
                 start,
             },
             Op::Close {
+                cut: None,
                 id,
                 end,
                 status: Status::Complete,
@@ -1418,6 +1431,7 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
                 start: 100,
             },
             Op::Close {
+                cut: None,
                 id,
                 end: 100 + ticks,
                 status: Status::Complete,
@@ -1481,7 +1495,12 @@ fn panned(mut kept: Option<&mut Kept>) -> BTreeMap<Tick, Vec<usize>> {
         let (parent, end, status) = (None, start + 100, Status::Complete);
         let ops = [
             Op::Open { id, parent, start },
-            Op::Close { id, end, status },
+            Op::Close {
+                cut: None,
+                id,
+                end,
+                status,
+            },
         ];
         store.apply_batch(&ops, 8).unwrap();
     }

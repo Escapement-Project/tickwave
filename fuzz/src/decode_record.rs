@@ -336,6 +336,27 @@ pub fn seeds() -> Vec<Vec<u8>> {
             k = k.wrapping_add(1);
         }
     }
+    for raw in [0x1000, 0x1001, 0x2000, 0x2001, 0x1101, 0x3000, 0xffff] {
+        let mut head = f.written.head.clone();
+        let a = head
+            .analyses
+            .iter_mut()
+            .find(|a| a.id == "sessions")
+            .unwrap();
+        let rec::ItemState::Closed { cause, .. } = &mut a.summaries[0].state else {
+            unreachable!()
+        };
+        *cause = Some(raw);
+        let (bytes, _) = rec::payload(&head, &f.written.density, &f.written.chains).unwrap();
+        out.push([&[0u8][..], &bytes].concat());
+    }
     out.extend(crafted().into_iter().map(|p| [&[0u8][..], &p].concat()));
     out
+}
+
+#[test]
+fn the_record_reader_opens_or_refuses_each_seed() {
+    for input in seeds() {
+        run(&input);
+    }
 }

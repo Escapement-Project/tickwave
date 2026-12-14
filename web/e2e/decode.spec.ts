@@ -438,7 +438,7 @@ async function counted(page: Page, name: string, length: number, pieces: number)
 function expected(name: string, id: string): number {
   const dir = "../crates/decoders/tests/expected";
   for (const f of ["jtag", "jtag-dp", "adiv5", "mem-ap", "cjtag"]) {
-    const text = readFileSync(`${dir}/${f}.1.o1.s1.txt`, "utf8");
+    const text = readFileSync(`${dir}/${f}.1.o2.s1.txt`, "utf8");
     const at = text.indexOf(`case ${name} analysis ${id}\n`);
     if (at >= 0) return Number(/\nitems (\d+)/.exec(text.slice(at))![1]);
   }
