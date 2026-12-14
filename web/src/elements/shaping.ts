@@ -7,7 +7,7 @@ import { parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
-import { lowerBound } from "../search.ts";
+import { heldKeep, keyStep, snap } from "../shape-rules.ts";
 import { ShapedSource } from "../shaped-source.ts";
 import { channelStart, readingStep } from "../source.ts";
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
@@ -290,13 +290,7 @@ export class ShapingEditor {
   #setKeep(i: number, keep: { from: number; to: number } | null): void {
     const c = this.#asLoaded?.info.channels[i];
     if (!c || this.#derived(i)) return;
-    const lo = channelStart(c);
-    let kept = keep;
-    if (kept) {
-      const from = Math.min(Math.max(Math.round(kept.from), lo), c.end - 1);
-      const to = Math.max(Math.min(Math.round(kept.to), c.end), from + 1);
-      kept = from <= lo && to >= c.end ? null : { from, to };
-    }
+    const kept = keep && heldKeep({ from: Math.round(keep.from), to: Math.round(keep.to) }, { from: channelStart(c), to: c.end });
     for (const j of [i, ...this.#followers(i)]) {
       if (kept) this.#keep.set(j, kept);
       else this.#keep.delete(j);
@@ -363,31 +357,16 @@ export class ShapingEditor {
    * than now, on an edge shown of another row within `px` pixels; null where none is that near. */
   #snap(moving: ReadonlySet<number>, by: number, px = SNAP_PX): number | null {
     const { start, end } = this.#host.plot.view;
-    const limit = px * this.#host.plot.perPx;
-    let best: number | null = null;
-    for (const m of this.#host.plot.tracks) {
-      if (!moving.has(m.index) || m.tile?.kind !== "edges") continue;
-      for (const t of this.#host.plot.tracks) {
-        if (moving.has(t.index) || t.tile?.kind !== "edges") continue;
-        const theirs = t.tile.data.ticks;
-        for (const e of m.tile.data.ticks) {
-          const at = e + by;
-          if (at < start || at > end) continue;
-          const k = lowerBound(theirs, at);
-          for (const j of [k - 1, k]) {
-            if (j < 0 || j >= theirs.length) continue;
-            const d = theirs[j] - at;
-            if (Math.abs(d) <= limit && (best === null || Math.abs(d) < Math.abs(best))) best = d;
-          }
-        }
-      }
-    }
-    return best;
+    const shown = this.#host.plot.tracks.flatMap((t) => (t.tile?.kind === "edges" ? [{ index: t.index, ticks: t.tile.data.ticks }] : []));
+    const rows = (mine: boolean) => shown.filter((t) => moving.has(t.index) === mine).map((t) => t.ticks);
+    // `by` and the edges are whole ticks, so an edge moved lies in the view from ceil(start) to
+    // floor(end): a fractional `by` would need the view's own ends.
+    return snap(rows(true), rows(false), by, { from: Math.ceil(start), to: Math.floor(end) + 1 }, px * this.#host.plot.perPx);
   }
 
   /** How far a key moves a grip or a trim: about a pixel, or ten with Shift. */
   #keyStep(shift: boolean): number {
-    return Math.max(1, Math.round(this.#host.plot.perPx)) * (shift ? 10 : 1);
+    return keyStep(this.#host.plot.perPx, shift);
   }
 
   /** Each shown row's grip and trim handles, and each group's head grip, where the rows lie. */
