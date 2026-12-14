@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+`tickwave` colours its messages only on a terminal, and not where `NO_COLOR` is set, so a pipe, a
+log file or CI gets plain text.
+
 Page scripts reading `selectedItem` or the detail of `tickwave-item` must check for a null
 `end` before using it as a tick. The view fires `tickwave-item` again with the same citation
 when it finds the selected item's end. A gap or the end of the recording can leave it

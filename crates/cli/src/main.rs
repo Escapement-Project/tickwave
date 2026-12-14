@@ -630,7 +630,15 @@ fn run() -> Result<()> {
     let indicatif = IndicatifLayer::new();
     tracing_subscriber::registry()
         .with(LevelFilter::INFO)
-        .with(tracing_subscriber::fmt::layer().with_writer(indicatif.get_stderr_writer()))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(indicatif.get_stderr_writer())
+                // Colour only for a person at a terminal: a pipe, a log or CI takes the codes as text.
+                .with_ansi(
+                    std::io::stderr().is_terminal()
+                        && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+                ),
+        )
         .with(indicatif)
         .init();
     let cli = Cli::parse();
