@@ -93,6 +93,10 @@ fn a_recording_checks_on_its_own_and_one_changed_inside_a_record_is_refused() {
     let (ok, err) = verify(&path);
     assert!(ok, "{err}");
     assert!(err.contains("checks on its own"), "{err}");
+    assert!(
+        !err.contains('\x1b'),
+        "no colour codes into a pipe: {err:?}"
+    );
 
     let index = Index::of_file(&file).unwrap();
     // A byte inside one block's frame, its record's check made again.

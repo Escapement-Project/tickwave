@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+`tickwave` colours its messages only on a terminal, and not where `NO_COLOR` is set, so a pipe, a
+log file or CI gets plain text.
+
 `tickwave chart` writes a `<tickwave-chart>`'s data from the sidecar annotations of recordings, as a
 recipe, `tickwave-chart-recipe/1`, describes it. A reader who downloads the recipe with the
 recordings can write the same charts again, and `--check` says whether published charts are current.
