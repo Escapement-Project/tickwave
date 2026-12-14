@@ -68,8 +68,11 @@ target only.
 
 Each run compares with the last. To keep a reference across several changes:
 
-    cargo bench ... -- --save-baseline=before
-    cargo bench ... -- --baseline=before
+    cargo bench -p escapement-tickwave-bench --target x86_64-unknown-linux-musl --bench '*' -- --save-baseline=before
+    cargo bench -p escapement-tickwave-bench --target x86_64-unknown-linux-musl --bench '*' -- --baseline=before
+
+`--bench '*'` runs the benches alone. Without it the crate's library tests run first, and their
+harness refuses the options. A baseline's name takes letters, digits and `_`.
 
 A filter runs some benches only: `-- '*statistics*'`.
 
