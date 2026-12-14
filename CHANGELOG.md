@@ -24,6 +24,9 @@ name takes the trace's own colour. An SVG keeps its text as text, set in subsets
 fonts that it carries, and follows its reader's day or night. A PNG takes one face's colours, with
 `--face`, at `--scale` pixels a CSS px. Each release archive holds the fonts' licence texts.
 
+In an inset or a figure from `tickwave render`, a crowded track now shades columns from a
+decode record with the same bucket boundaries the full view uses.
+
 A sidecar of format `tickwave-annotations/1.2` may hold `[[overlay]]` tables. Each draws two or
 more analog or derived channels in one row, on one value range or each on its own, as a scope
 overlays its traces. A view, an inset, `tickwave-viewer` and `tickwave render` draw them. The row's
