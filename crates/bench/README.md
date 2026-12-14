@@ -39,7 +39,10 @@ has cost a round of measurement on full-size captures:
 - a synthetic `.sr` of a few MiB, with six lines and two analog channels, read, and read with
   every channel drained;
 - a file of 10,000 markers cut at 60 %, repaired and re-cut through the import crate as `tickwave
-  repair` and `tickwave recut` do, from a file to a copy.
+  repair` and `tickwave recut` do, from a file to a copy;
+- a merge of two recordings as `tickwave merge` makes one: two lines of 1.5 million edges as they
+  are and each placed by an edge anchor, two clocks as they are and with their shared channels
+  overlaid, and an edge anchor's search alone, far into a line and near its start.
 
 Once they're built, all of them run in about seven minutes. From run to run a count moves by up to
 0.2 % in egui's frames and 0.1 % in repair, and by a few hundredths of a percent or less in the
