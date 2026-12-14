@@ -24,6 +24,7 @@ pub mod roles;
 pub mod runs;
 pub mod scale;
 pub mod shade;
+pub mod shape;
 pub mod spans;
 mod statistics;
 pub mod time;

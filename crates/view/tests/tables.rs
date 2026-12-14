@@ -20,7 +20,7 @@ use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{axis, shade, time};
+use escapement_tickwave_view::{axis, shade, shape, time};
 use serde_json::{Map, Value, json};
 
 #[path = "common/table.rs"]
@@ -341,6 +341,40 @@ fn time() {
             }
         },
         other => panic!("time has no {other}"),
+    });
+}
+
+/// A span `[from, to]`, `to` left out.
+fn span(v: &Value) -> std::ops::Range<i64> {
+    int(&v[0])..int(&v[1])
+}
+
+#[test]
+fn shape() {
+    run("shape", |name, a, _| match name {
+        "snap" => {
+            let rows = |v: &Value| v.as_array().unwrap().iter().map(ticks).collect::<Vec<_>>();
+            let (moving, others) = (rows(&a["moving"]), rows(&a["others"]));
+            let moving: Vec<&[i64]> = moving.iter().map(Vec::as_slice).collect();
+            let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
+            let reach = f(&a["reach"]);
+            json!(shape::snap(
+                &moving,
+                &others,
+                int(&a["by"]),
+                span(&a["window"]),
+                reach
+            ))
+        }
+        "held_keep" => {
+            let kept = shape::held_keep(span(&a["keep"]), span(&a["data"]));
+            json!(kept.map(|k| [k.start, k.end]))
+        }
+        "key_step" => json!(shape::key_step(
+            f(&a["per_px"]),
+            a["shift"].as_bool().unwrap()
+        )),
+        other => panic!("shape has no {other}"),
     });
 }
 

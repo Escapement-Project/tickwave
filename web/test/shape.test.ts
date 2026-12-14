@@ -1,4 +1,5 @@
-// The shaping editor's rules from testdata/view/shape.json. A span is `[from, to]` there.
+// The shaping editor's rules from testdata/view/shape.json, which the Rust view core's tests read
+// too. A span is `[from, to]` there.
 
 import { heldKeep, keyStep, snap, type Span } from "../src/shape-rules.ts";
 import { runTable } from "./tables.ts";

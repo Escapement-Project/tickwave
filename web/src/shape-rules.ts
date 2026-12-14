@@ -1,5 +1,6 @@
 // The shaping editor's rules, apart from the editor: where a drag snaps, what a trim keeps, and how
-// far a key moves a grip or a trim bar. testdata/view/shape.json holds them.
+// far a key moves a grip or a trim bar. testdata/view/shape.json holds them, and the Rust view
+// core's `shape` module is held to the same cases.
 
 import { lowerBound } from "./search.ts";
 
