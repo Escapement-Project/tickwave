@@ -2668,9 +2668,7 @@ fn sidecar_for(
     let (path, exists) = match given {
         Some(given) => (given.to_owned(), true),
         None => {
-            let mut name = recording.file_stem().unwrap_or_default().to_owned();
-            name.push(".annotations.toml");
-            let beside = recording.with_file_name(name);
+            let beside = sidecar_beside(recording);
             match fs::metadata(&beside) {
                 Ok(m) if m.is_file() => (beside, true),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (beside, false),
