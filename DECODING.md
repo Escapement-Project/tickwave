@@ -353,6 +353,12 @@ start together. The items with no parent, every row's together, decide where a t
 draws so. Parts don't count there because a part lies within its item, so counting them would turn a
 decoder that emits parts to density sooner.
 
+The track groups starts into equal spans of time called buckets. It uses the widest buckets
+that fit in a column, or the finest it has if even those are wider. Each column counts every
+bucket it touches in full. A bucket that crosses the boundary between two columns counts in
+both. This holds at every zoom, whether the counts come from a decode record or a forward pass.
+Adding the columns can count the same item twice.
+
 Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
 side panel read the window chain's items. A new window can cost too much to read even where
 it holds few items. Each chain gets 768 KiB from its checkpoint or starting point through the widened

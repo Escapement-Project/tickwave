@@ -23,6 +23,48 @@ struct Level {
 }
 
 impl Level {
+    /// Sum the same aligned groups as a full ladder, including its u32 saturation
+    /// per group. A column touching part of a group counts it all.
+    fn compact_count(&self, mut at: usize, from: i64, to: i64) -> (u64, u64) {
+        let first = i128::from(self.first);
+        let last = first + self.counts.len() as i128 - 1;
+        let shift = usize::from(self.shift) + at;
+        let mut a = (i128::from(from) >> shift).max(first >> at);
+        let mut b = ((i128::from(to) - 1) >> shift).min(last >> at);
+        let mut totals = (0, 0);
+        while a <= b {
+            let mut add = |bucket: i128| {
+                let edge =
+                    |j: i128| ((j << at) - first).clamp(0, self.counts.len() as i128) as usize;
+                let (lo, hi) = (edge(bucket), edge(bucket + 1));
+                let n = self.counts[lo..hi]
+                    .iter()
+                    .copied()
+                    .fold(0u32, u32::saturating_add);
+                totals.0 += u64::from(n);
+                totals.1 += self.marked_in(lo, hi).min(u64::from(u32::MAX));
+            };
+            if (last >> at) - (first >> at) <= 1 {
+                for j in a..=b {
+                    add(j);
+                }
+                break;
+            }
+            if a & 1 == 1 {
+                add(a);
+                a += 1;
+            }
+            if b & 1 == 0 {
+                add(b);
+                b -= 1;
+            }
+            a >>= 1;
+            b >>= 1;
+            at += 1;
+        }
+        totals
+    }
+
     /// Widens the level to hold buckets `lo..=hi`.
     fn cover(&mut self, lo: i64, hi: i64) {
         if lo < self.first {
@@ -287,6 +329,20 @@ impl Ladder {
     /// level is built.
     #[inline]
     fn level(&self, per: f64) -> Option<usize> {
+        if let [fine] = self.levels.as_slice() {
+            // A compact overview omits the upper levels. Stop where widen_from would
+            // have stopped, even when a column is wider than the whole track.
+            let mut first = fine.first;
+            let mut last = first + (fine.counts.len() as i64 - 1);
+            let mut at = 0;
+            while last - first > 1 && ((1u128 << (usize::from(fine.shift) + at + 1)) as f64) <= per
+            {
+                first >>= 1;
+                last >>= 1;
+                at += 1;
+            }
+            return Some(at);
+        }
         (0..self.levels.len())
             .rev()
             .find(|&k| ((1u128 << self.levels[k].shift) as f64) <= per)
@@ -296,6 +352,11 @@ impl Ladder {
     /// Starts in `[from, to)` and how many are conditions, at level `at`.
     #[inline]
     fn count_at(&self, at: usize, from: i64, to: i64) -> (u64, u64) {
+        if let [fine] = self.levels.as_slice()
+            && fine.counts.len() > 2
+        {
+            return fine.compact_count(at, from, to);
+        }
         let shift = self.levels[at].shift;
         // Buckets `a..b` of that level, by their index from zero. A level's bucket is the sum of
         // two of the level below's, so each level takes the odd one at either end, and the rest
@@ -1613,7 +1674,7 @@ impl Density {
         RowScale {
             starts: row.and_then(|row| row.starts.level(&self.ladder, per)),
             marks: row.and_then(|row| row.marks.level(&self.ladder, per)),
-            shift: (self.ladder.level(per)).map(|k| self.ladder.levels[k].shift),
+            shift: (self.ladder.level(per)).map(|k| self.ladder.levels[0].shift + k as u8),
         }
     }
 
@@ -1994,6 +2055,75 @@ mod tests {
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
             self.0 % n.max(1)
+        }
+    }
+
+    #[test]
+    fn compact_columns_saturate_as_the_ladder_combines_buckets() {
+        let map = Mapping::IDENTITY;
+        let schema = rows(1);
+        let max = u64::from(u32::MAX);
+        let starts: Vec<_> = (3..5000)
+            .map(|k| (k, if k < 10 { max } else { 1 }))
+            .collect();
+        let record = record_of(vec![row_of(0, 0, starts.clone(), starts)]);
+        let full = Density::overview(&schema, &record, &BTreeMap::new(), &map);
+        let compact = Density::overview_finest(&schema, &record, &BTreeMap::new(), &map);
+        for (from, to) in [(0, 4), (3, 5), (7, 11), (8, 12), (9, 15)] {
+            let expected = row_count(&full, 0, from, to, 4.);
+            assert_eq!(compact.count(from, to, 4.), full.count(from, to, 4.));
+            assert_eq!(row_count(&compact, 0, from, to, 4.), expected);
+        }
+        assert_eq!(row_count(&compact, 0, 7, 11, 4.), (2 * max, 2 * max));
+    }
+
+    #[test]
+    fn compact_columns_match_the_ladder_and_tally() {
+        let map = Mapping::IDENTITY;
+        let schema = rows(1);
+        for n in [3, 5000] {
+            let ticks: Vec<i64> = [0, 7, 31].into_iter().chain(32..n + 29).collect();
+            let starts: Vec<_> = ticks.iter().map(|&x| (x as u64, 1)).collect();
+            let record = record_of(vec![row_of(0, 0, starts.clone(), starts)]);
+            let full = Density::overview(&schema, &record, &BTreeMap::new(), &map);
+            let compact = Density::overview_finest(&schema, &record, &BTreeMap::new(), &map);
+            let mut tally = Density::new(&schema);
+            let closed: Vec<_> = ticks
+                .iter()
+                .map(|&start| {
+                    let mut item = Item::new(Id::new(KindId(0), start), start);
+                    item.end = Some(start + 1);
+                    item.status = Some(Status::Incomplete(escapement_tickwave_decode::Cause(0)));
+                    Closed::of(&item).unwrap()
+                })
+                .collect();
+            tally.tally(&closed, &map);
+            assert_eq!(compact.ladder.levels.len(), 1);
+            assert_eq!(row_count(&compact, 0, 0, 6, 6.), (2, 2));
+            for per in [0., 1., 4., 6., 16., 256., 1e30] {
+                for (a, b) in [
+                    (0, 4),
+                    (0, 6),
+                    (6, 12),
+                    (-3, 1),
+                    (-7, 0),
+                    (16, 17),
+                    (31, 32),
+                    (32, 33),
+                    (4095, 4101),
+                    (i64::MIN, 1),
+                    (7, i64::MAX),
+                ] {
+                    let expected = row_count(&full, 0, a, b, per);
+                    assert_eq!(
+                        row_count(&compact, 0, a, b, per),
+                        expected,
+                        "{a}..{b} at {per}"
+                    );
+                    assert_eq!(row_count(&tally, 0, a, b, per), expected);
+                    assert_eq!(compact.count(a, b, per), full.count(a, b, per));
+                }
+            }
         }
     }
 
