@@ -368,9 +368,123 @@ tallest x takes more height than those lines, as a page's rule for the readout c
 data, and the series a reader shows, change the readout without a warning, so a page script that
 sets new data can set the property beside it.
 
-## Where a chart's figures come from
+## Charts from recordings
 
-A chart only reads chart data. The wire-clock charts plot figures that the decoders write into their
-session annotations as `values` (ANNOTATIONS.md): `asked`, `read_data`, `write_data` and `request`.
-mculink-bench's `tools/wire/wire_chart.py` reads the sidecars and writes the chart's data, with each
-point's evidence, so the page keeps the choice of what a point leads to.
+A chart only reads chart data. `tickwave chart` writes that data from recordings. Each point is an
+annotation in a recording's sidecar, and its figures are the annotation's values or its measure
+(ANNOTATIONS.md). A recipe, `tickwave-chart-recipe/1`, says which annotations are points and which
+of their figures go on the axes. It also holds what a recording can't say: each series' look, and
+the judgements on its points, such as a run that failed. Publish the recipe beside the charts and
+their recordings, and a reader who downloads them can write the same charts again.
+
+```sh
+tickwave chart wire-clock.chart.toml
+tickwave chart wire-clock.chart.toml --check
+```
+
+The first writes each chart file the recipe names, beside the recipe. With `--check` it writes
+nothing. It compares each file with what the recipe writes, byte for byte, lists each one that's
+stale or missing, and exits with status 3 if there's any. A problem with the recipe, a sidecar or a
+figure writes nothing, lists every problem found, and exits with status 1. Where the only problems
+are broken decode records (Points from annotations), the status is 4, as `tickwave annotations check
+--decode` gives. The same recipe and recordings always write the same bytes.
+
+The measurements page's wire-clock recipe, cut to one chart and one series:
+
+```toml
+format = "tickwave-chart-recipe/1"
+source = "mculink-recordings 2026-11-04: SWD, 64 KiB flash reads of an MSPM0L1306"
+reference = "y=x"
+
+[x]
+name = "SWD clock asked for"
+unit = "MHz"
+scale = "log"
+key = "asked"
+
+[pick]
+analysis = "sessions"
+kind = "session"
+
+[[chart]]
+file = "wire-clock-request.chart.json"
+y = { name = "Request clock", unit = "MHz", scale = "log", key = "request" }
+
+[[series]]
+recording = "stock-swd-reads.tickwave"
+id = "stock-v3174"
+name = "Stock V3.174"
+short = "Stock"
+colour = "nxp"
+pattern = "solid"
+marker = "circle"
+fails = "mark"
+points."20" = { failed = true }
+points."25" = { note = "the read failed partway" }
+```
+
+| Key | Means |
+|---|---|
+| `format` | `"tickwave-chart-recipe/1"` |
+| `source`, `reference` | as a chart's, written into each chart |
+| `x` | the x axis: `name`, `unit`, `scale`, `min` and `max` as a chart's, and its figure. The figures give `x.values` |
+| `pick` | which annotations are points |
+| `chart` | a chart file to write: `file`, its name, beside the recipe and ending in `.chart.json`, and `y`, the y axis: `name`, `unit`, `scale`, `max` and `step` as a chart's, and its figure. One recipe writes several charts that differ only in y |
+| `series` | a series: its recording, its look, and its judgements |
+| `limits` | as a chart's, written into each chart |
+
+Any key this section doesn't name is an error, anywhere in the recipe.
+
+### Points from annotations
+
+A series' points are annotations in its recording's sidecar. `recording` is the recording's path,
+relative to the recipe. `annotations` is the sidecar's, where it isn't the one beside the recording
+by the usual name, `<name>.annotations.toml`. The sidecar is resolved as `tickwave annotations check
+--decode` resolves it, so an alias of a decoded item takes the item's span, measure and values
+(ANNOTATIONS.md, "Decoded items"). A sidecar that doesn't check is an error. Where the recording's
+decode record is missing or stale, the command decodes the recording instead and says so in a line,
+and that isn't an error. A broken record, whose stamps match the sidecar's tables but a part of
+which doesn't read, is an error, as it is for `annotations check --decode`.
+
+`pick` picks an annotation whose `ref` names an item of analysis `pick.analysis` and kind
+`pick.kind`. In the recipe above, that's each alias of a session. A decoded item that no annotation
+names is never a point. Without `analysis`, `pick` picks each hand-written annotation that has no
+`ref` and whose `kind` is `pick.kind`. A series that picks nothing is an error.
+
+### Figures
+
+An axis reads one figure from each picked annotation. With `key`, it's the annotation's `values`
+entry of that name. With `measure = true`, it's the annotation's measure as an inset reads it,
+with the inset's digits (ANNOTATIONS.md, "Measures"). An axis gives exactly one of the two. A figure
+is a decimal, one space and a unit, or a decimal alone for a count.
+
+A picked annotation without its x figure is an error, which names its recording and its id. One
+without its y figure, or whose measure reads none, is a point with no `value`, though its evidence
+still names the annotation.
+
+A figure in the axis' `unit` is taken as written. A figure in another SI prefix of the same unit
+moves its decimal point and keeps every digit: "4000 kHz" on an axis in MHz is `"4.000"`. The
+prefixes are those the readouts write: p, n, µ, m, k, M and G. A move that would need a digit the
+figure doesn't have is an error, as "4.5 MHz" would be on an axis in kHz. So is a figure in any
+other unit, a unit on an axis without one, and a figure without one on an axis with one. No figure
+passes through floating point.
+
+The x values are the series' x figures, each once, in ascending order by number. A series with no
+point at an x has `null` there. One number written two ways, such as "20" and "20.0", is an error,
+in one series or across two. So are two picked annotations of one series at one x.
+
+### Series in a recipe
+
+A series takes tickwave-chart/1's series keys, `capture` and `hidden` included, and each chart
+writes them as they are. It adds `recording` and `annotations`, above, and `points`, its
+judgements. The chart's points come from the annotations, so the recipe's `points` holds only what a
+recording can't say: `failed`, `partial`, `verdict`, `note`, `ring` and `range`, each as a chart's
+point takes it (A point). A failed or partial point has no `value`.
+
+A key of `points` is an x, matched by number, so `points."20.0"` judges the point at `"20"`. Quote
+it: TOML reads `points.37.5` as a key `37` holding a key `5`. A key that matches none of the series'
+picked annotations is an error. A limit's `x` matches an x by number too, and each chart writes it
+as `x.values` writes it. Its `series` names a series by its `id`.
+
+Each point's `evidence` names its annotation: the recording, the sidecar and the annotation's id,
+as URLs relative to the chart file.

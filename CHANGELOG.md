@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+`tickwave chart` writes a `<tickwave-chart>`'s data from the sidecar annotations of recordings, as a
+recipe, `tickwave-chart-recipe/1`, describes it. A reader who downloads the recipe with the
+recordings can write the same charts again, and `--check` says whether published charts are current.
+
 `tickwave render` draws a window of a recording as an SVG or a PNG, as a view draws it, for a
 README, a paper or anything else that takes an image: the digital lanes, the analog rows with their
 value marks, the rows a sidecar overlays, a decode's tracks and the lane of notes, on one time axis.
