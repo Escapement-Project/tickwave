@@ -980,7 +980,7 @@ pub(crate) fn bundled_files<'a>(
     let mut files = BTreeMap::new();
     let mut include = Vec::new();
     for (source, head) in sources {
-        let name = format!("{stem}.{source}.jsonl");
+        let name = generator_file_name(stem, source);
         files.insert(name.clone(), head + "\n");
         include.push(quoted(&name));
     }
@@ -1012,6 +1012,26 @@ pub(crate) fn bundled_files<'a>(
     }
     files.insert(format!("{stem}.annotations.toml"), hand);
     files
+}
+
+/// The name a bundle gives generator `source`'s file for the recording `<stem>.tickwave`.
+pub fn generator_file_name(stem: &str, source: &str) -> String {
+    format!("{stem}.{source}.jsonl")
+}
+
+/// Generator `source`'s first line, without its newline, in a bundle the writer makes of its own
+/// annotations: the head `carried` from another recording's bundle where there is one, else its
+/// own with `roles`.
+pub fn bundled_head(
+    source: &str,
+    recording_id: ContentId,
+    carried: Option<&serde_json::Map<String, serde_json::Value>>,
+    roles: &[serde_json::Value],
+) -> String {
+    match carried {
+        Some(keys) => carried_head(source, recording_id, keys),
+        None => generator_head(source, None, recording_id, roles),
+    }
 }
 
 /// A generator file's first line, `roles` its role tables, without its newline (ANNOTATIONS.md).
@@ -3287,14 +3307,9 @@ impl Writer {
                     &stem,
                     header.content_id,
                     self.generators.iter().map(|g| {
-                        let head = match self.heads.get(&g.source) {
-                            Some(keys) => carried_head(&g.source, header.content_id, keys),
-                            None => {
-                                let roles =
-                                    self.roles.get(&g.source).map_or(&[][..], Vec::as_slice);
-                                generator_head(&g.source, None, header.content_id, roles)
-                            }
-                        };
+                        let roles = self.roles.get(&g.source).map_or(&[][..], Vec::as_slice);
+                        let carried = self.heads.get(&g.source);
+                        let head = bundled_head(&g.source, header.content_id, carried, roles);
                         (g.source.as_str(), head)
                     }),
                     view.as_ref(),

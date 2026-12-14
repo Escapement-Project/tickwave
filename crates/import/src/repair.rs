@@ -12,7 +12,9 @@ use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::recut::{RecutError, Recutter};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
-use escapement_tickwave_format::writer::{Bundle, Compression, WriteOptions, generator_file};
+use escapement_tickwave_format::writer::{
+    Bundle, Compression, WriteOptions, generator_file, generator_file_name,
+};
 
 /// What `repair_file` wrote.
 #[derive(Debug)]
@@ -382,7 +384,7 @@ fn write_generated(output: &Path) -> Result<Vec<Generated>, Error> {
                 let g = match files.iter().position(|g| g.source == source) {
                     Some(g) => g,
                     None => {
-                        let path = dir.join(format!("{stem}.{source}.jsonl"));
+                        let path = dir.join(generator_file_name(&stem, source));
                         let mut partial = path.as_os_str().to_owned();
                         partial.push(".partial");
                         let partial = PathBuf::from(partial);

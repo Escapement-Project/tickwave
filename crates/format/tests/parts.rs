@@ -978,6 +978,45 @@ fn an_annotation_record_a_parts_row_cant_hold_is_refused() {
     }
 }
 
+#[test]
+fn a_bundled_generator_files_first_line_is_its_carried_head_or_else_its_own_with_its_roles() {
+    use serde_json::json;
+    let mut w = Writer::new(declaration(), options()).unwrap();
+    w.roles("a", vec![json!({"name": "probe", "label": "probe drives"})]);
+    w.roles("b", vec![json!({"name": "target"})]);
+    let carried = json!({
+        "zz": 1,
+        "recording_id": "blake3:00",
+        "role": [{"name": "host"}],
+        "source": "old",
+        "version": "9f3c2e1",
+        "format": "tickwave-annotations/1",
+    });
+    w.head("b", carried.as_object().unwrap().clone());
+    w.annotation("a", mark("a/1", 1, None)).unwrap();
+    w.annotation("b", mark("b/1", 2, None)).unwrap();
+    let file = finished(w, 10);
+    let footer = Footer::parse_file(&file).unwrap();
+    let id = footer.header.content_id;
+    let files = footer.read_bundle(from_memory(&file)).unwrap().unwrap();
+    // a's own, with its roles; b's carried, its source and id the writer's, in the order
+    // ANNOTATIONS.md shows a first line's keys, and its roles where the writer was given others.
+    assert_eq!(
+        files["rec.a.jsonl"],
+        format!(
+            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"a\",\"recording_id\":\"{id}\",\
+             \"role\":[{{\"label\":\"probe drives\",\"name\":\"probe\"}}]}}\n"
+        )
+    );
+    assert_eq!(
+        files["rec.b.jsonl"],
+        format!(
+            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"b\",\"version\":\"9f3c2e1\",\
+             \"recording_id\":\"{id}\",\"role\":[{{\"name\":\"host\"}}],\"zz\":1}}\n"
+        )
+    );
+}
+
 /// FORMAT.md, "Annotations": the bundle holds a generator's file's first line alone, with its
 /// newline, its lines being in its parts, and that line names each key once, as the header does.
 /// A reader refuses a bundle otherwise, in order and at random: here the bundle record replaced,

@@ -23,7 +23,7 @@ use escapement_tickwave_format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_format::model::{
     Channel, ChannelData, Kept, Offset, Ratio, Recording, Shaping, Source,
 };
-use escapement_tickwave_format::writer::{carried_head, generator_head};
+use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
 
 use crate::convert::{Pass, Progress, counted};
 use crate::recording::{Check, Opened};
@@ -2186,11 +2186,9 @@ fn sidecar(
         let g = match generators.iter().position(|g| *g == source) {
             Some(g) => g,
             None => {
-                let head = match heads.iter().find(|(name, _)| *name == source) {
-                    Some((_, keys)) => carried_head(&source, id, keys),
-                    None => generator_head(&source, None, id, &[]),
-                };
-                files.push((format!("{stem}.{source}.jsonl"), head + "\n"));
+                let carried = heads.iter().find(|(name, _)| *name == source);
+                let head = bundled_head(&source, id, carried.map(|(_, keys)| keys), &[]);
+                files.push((generator_file_name(stem, &source), head + "\n"));
                 generators.push(source);
                 files.len() - 1
             }
