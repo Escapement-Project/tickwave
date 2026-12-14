@@ -15,6 +15,7 @@
 
 use std::fmt;
 use std::num::NonZeroU64;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -514,14 +515,18 @@ impl DigitalFile {
     }
 
     /// Checks every edge: on the grid, strictly increasing, inside the capture. `step` hears of
-    /// each run of `STEP` edges checked.
-    fn check(&self, rate: SampleRate, step: &mut dyn FnMut(u64)) -> Result<(), Error> {
+    /// each run of `STEP` edges checked, and where it breaks, the check stops there.
+    fn check(
+        &self,
+        rate: SampleRate,
+        step: &mut dyn FnMut(u64) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, Error> {
         let path = || self.file.path.clone();
         let end = self.end(rate);
         let mut previous = 0;
         for (index, time) in (0..).zip(self.times()) {
-            if index % STEP == STEP - 1 {
-                step(STEP);
+            if index % STEP == STEP - 1 && step(STEP).is_break() {
+                return Ok(ControlFlow::Break(()));
             }
             let exact = tick_of(time, self.begin, rate);
             let tick = exact.round();
@@ -552,7 +557,7 @@ impl DigitalFile {
             }
             previous = tick;
         }
-        Ok(())
+        Ok(ControlFlow::Continue(()))
     }
 
     fn edges(&self, rate: SampleRate) -> impl Iterator<Item = i64> + Send + use<> {
@@ -582,15 +587,17 @@ fn fits(times: impl Iterator<Item = f64>, begin: f64, rate: SampleRate) -> bool 
 /// fits as well as the capture's own, so the lowest that fits is the capture's rate or a divisor
 /// of it. With a `floor`, the rate the export's analog files record, only it and the divisors of
 /// 1 GHz it divides are tried, so the analog samples stay a whole number of ticks apart. `step`
-/// hears of each run of edges read in full passes.
+/// hears of each run of edges read in full passes, and where it breaks, the search stops there.
 fn infer_rate(
     pool: &[&DigitalFile],
     begin: f64,
     floor: Option<SampleRate>,
-    step: &mut dyn FnMut(u64),
-) -> Result<SampleRate, Error> {
+    step: &mut dyn FnMut(u64) -> ControlFlow<()>,
+) -> Result<ControlFlow<(), SampleRate>, Error> {
     if pool.iter().all(|d| d.count == 0) {
-        return floor.ok_or(Error::NoRate("the export has no edges to infer it from"));
+        return floor
+            .map(ControlFlow::Continue)
+            .ok_or(Error::NoRate("the export has no edges to infer it from"));
     }
     let mut candidates: Vec<SampleRate> = (0..10)
         .flat_map(|a| (0..10).map(move |b| 2u64.pow(a) * 5u64.pow(b)))
@@ -621,18 +628,25 @@ fn infer_rate(
             continue;
         }
         let mut read = 0;
+        let mut halted = false;
+        // The edges end where the step breaks, and the search with them.
         let mut counted = |t| {
-            read += 1;
-            if read % STEP == 0 {
-                step(STEP);
+            if halted {
+                return None;
             }
-            t
+            read += 1;
+            if read % STEP == 0 && step(STEP).is_break() {
+                halted = true;
+                return None;
+            }
+            Some(t)
         };
-        if pool
-            .iter()
-            .all(|d| fits(d.times().map(&mut counted), begin, rate))
-        {
-            return Ok(rate);
+        let fit = (pool.iter()).all(|d| fits(d.times().map_while(&mut counted), begin, rate));
+        if halted {
+            return Ok(ControlFlow::Break(()));
+        }
+        if fit {
+            return Ok(ControlFlow::Continue(rate));
         }
     }
     Err(Error::NoRate(match floor {
@@ -923,11 +937,27 @@ impl Headers {
     /// Infers the tick rate if no file records it and none was given, then reads and checks
     /// every edge. `step` hears of each run of edges read.
     pub fn check(self, step: &mut dyn FnMut(u64)) -> Result<Export, Error> {
+        let checked = self.check_until(&mut |n| {
+            step(n);
+            ControlFlow::Continue(())
+        })?;
+        Ok(checked.unwrap_or_else(|| unreachable!("a step that never breaks never stops it")))
+    }
+
+    /// `check`, stopped where `step` breaks: None then.
+    pub(crate) fn check_until(
+        self,
+        step: &mut dyn FnMut(u64) -> ControlFlow<()>,
+    ) -> Result<Option<Export>, Error> {
         let (rate, from) = match self.rate {
             Some(rate) => (rate, self.from),
             None => {
                 let pool: Vec<&DigitalFile> = self.digital().chain(&self.others).collect();
-                let rate = infer_rate(&pool, self.begin, self.fastest, step)?;
+                let ControlFlow::Continue(rate) =
+                    infer_rate(&pool, self.begin, self.fastest, step)?
+                else {
+                    return Ok(None);
+                };
                 // The edges fit the rate an analog file records: the rate is that file's.
                 match self.fastest {
                     Some(r) if r == rate => (rate, RateFrom::File),
@@ -1008,16 +1038,18 @@ impl Headers {
         }
         let trigger = trigger.map(|(t, _)| t);
         for d in self.digital() {
-            d.check(rate, step)?;
+            if d.check(rate, step)?.is_break() {
+                return Ok(None);
+            }
         }
-        Ok(Export {
+        Ok(Some(Export {
             headers: Headers { from, ..self },
             rate,
             shift,
             places,
             trigger,
             length: length.max(1),
-        })
+        }))
     }
 }
 
