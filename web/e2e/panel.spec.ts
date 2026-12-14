@@ -1631,13 +1631,14 @@ async function openPending(page: Page) {
         this.onmessage = (event) => {
           const value = event.data.value;
           if (value?.citation && value.frameEnd !== undefined && document.body.hasAttribute("data-hold")) {
-            document.addEventListener("release", () => receive.call(this, event), { once: true });
+            document.addEventListener("release", () => this.onmessage!(event), { once: true });
             document.body.setAttribute("data-held", "");
+            document.body.removeAttribute("data-hold");
             return;
           }
           if (value?.citation && value.frameEnd !== undefined && !document.body.hasAttribute("data-closed")) {
             value.end = null;
-            value.status = "end not yet known";
+            value.status = document.body.dataset.status ?? "end not yet known";
             if (document.body.hasAttribute("data-cut")) {
               value.cut = "gap";
               value.status = "complete";
@@ -1688,6 +1689,57 @@ test("an open selection reports its end once when a fresh answer finds it", asyn
   expect(closed).not.toHaveProperty("frameEnd");
   await expect(view.locator(".panel")).not.toContainText("end not yet known");
   expect(await seen(page, "items")).toEqual([pending, closed]);
+});
+
+/** The pending selection `openPending` opens, the window moved so the decode answers again, and
+ * the selection's next reply held while `answer` runs in the page, then let go. Then the plot's
+ * frames drawn since, the panel's nodes changed since, and whether `selectedItem` is the object it
+ * was. */
+async function heldAnswer(page: Page, answer: () => void) {
+  // Every whole-canvas clear on the page: a plot's frame.
+  await page.addInitScript(() => {
+    const w = window as unknown as { draws: number };
+    w.draws = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (this: CanvasRenderingContext2D, x: number, y: number, width: number, height: number) {
+      if (this.canvas.isConnected && x === 0 && y === 0 && width === this.canvas.width && height === this.canvas.height) w.draws++;
+      clear.call(this, x, y, width, height);
+    };
+  });
+  const { view, pending } = await openPending(page);
+  await page.evaluate(() => document.body.setAttribute("data-hold", ""));
+  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { ...READ, end: READ.end + 100 });
+  await expect(page.locator("body")).toHaveAttribute("data-held", "");
+  await settled(view);
+  await view.evaluate((v) => {
+    const w = window as unknown as { draws: number; drawsBefore: number; changed: Node[]; itemBefore: unknown };
+    w.drawsBefore = w.draws;
+    w.changed = [];
+    w.itemBefore = (v as unknown as { selectedItem: unknown }).selectedItem;
+    new MutationObserver((m) => w.changed.push(...m.map((r) => r.target))).observe(v.shadowRoot!.querySelector(".panel")!, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  await page.evaluate(answer);
+  await page.evaluate(() => document.dispatchEvent(new Event("release")));
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const after = await view.evaluate((v) => {
+    const w = window as unknown as { draws: number; drawsBefore: number; changed: Node[]; itemBefore: unknown };
+    const named = (n: Node) => (n instanceof Element ? n.className || n.localName : n.nodeName);
+    return { draws: w.draws - w.drawsBefore, changed: w.changed.map(named), sameItem: (v as unknown as { selectedItem: unknown }).selectedItem === w.itemBefore };
+  });
+  return { view, pending, after };
+}
+
+test("an open selection's answer that shows what the last did draws, changes and fires nothing", async ({ page }) => {
+  const { pending, after } = await heldAnswer(page, () => {});
+  expect(after).toEqual({ draws: 0, changed: [], sameItem: true });
+  expect(await seen(page, "items")).toEqual([pending]);
+});
+
+test("an open selection's answer with other words changes those alone, and draws no frame", async ({ page }) => {
+  const { view, pending, after } = await heldAnswer(page, () => void (document.body.dataset.status = "end not yet known, still decoding"));
+  expect(after).toEqual({ draws: 0, changed: ["scroll"], sameItem: false });
+  await expect(view.locator(".panel .status")).toHaveText("end not yet known, still decoding");
+  expect(await seen(page, "items")).toEqual([pending]);
 });
 
 test("a gap leaves a pending selection without an end, another event or more reads", async ({ page }) => {

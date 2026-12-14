@@ -245,6 +245,9 @@ export class DecodePanel {
    * and the citation of the item it showed. */
   #shown = "";
   #shownCitation: string | null = null;
+  /** Selected's sections as last drawn, in order: each its key, what it was drawn from, and its
+   * element. */
+  #sections: { readonly key: string; readonly from: string; readonly el: HTMLElement }[] = [];
   /** What a tab's line says it did, until `#saidUntil`. */
   #said = "";
   #saidUntil = 0;
@@ -566,89 +569,142 @@ export class DecodePanel {
 
   // Selected -------------------------------------------------------------------------------------
 
-  /** Selected drawn afresh. The control the focus is on keeps it, by its name, and for the same
-   * item, the sections the reader opened stay open, scrolled where they were. */
+  /** Selected drawn again. For the same item with the same sections, only those whose content
+   * changed are drawn again, in place; otherwise all of it, afresh. The control the focus is on
+   * keeps it, by its name, and for the same item, the sections the reader opened stay open,
+   * scrolled where they were. */
   #renderSelected(): void {
     const s = this.#selected;
     const same = s !== null && s.citation === this.#shownCitation;
     this.#shown = JSON.stringify([s, this.#why]);
     this.#shownCitation = s?.citation ?? null;
     const focused = this.#focusedKey();
-    const opened = new Set(same ? [...this.#body.querySelectorAll<HTMLElement>("details[open] > summary")].map((e) => e.dataset.key) : []);
-    const scrolled = same ? (this.#body.querySelector(".scroll")?.scrollTop ?? 0) : 0;
-    const scroll = el("div", "scroll");
     if (!s) {
+      this.#sections = [];
       this.#selectedMenu.close(false);
       const none = this.#host.decodes() ? "Select an item on a track to see it here." : "Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.";
+      const scroll = el("div", "scroll");
       scroll.append(el("p", "note", this.#why ?? none));
       this.#body.replaceChildren(scroll);
       this.#refocus(focused);
       return;
     }
-    const cite = el("div", "cite");
-    cite.append(el("span", "quiet citation", s.citation), this.#selectedMenu.button);
-    scroll.append(el("div", "heading", s.heading), el("div", "figures when", s.when), el("div", "status", s.status));
-    if (s.cut) {
-      const reasons = { gap: "end not recorded (gap)", "recording-end": "end not recorded (recording ended)" };
-      scroll.append(held(reasons[s.cut], Object.values(reasons), "cut"));
+    const sections = this.#sectionsOf(s);
+    const was = this.#sections;
+    if (same && was.length === sections.length && was.every((w, i) => w.key === sections[i].key && this.#body.contains(w.el))) {
+      const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement;
+      let lost = false;
+      this.#sections = sections.map((n, i) => {
+        const w = was[i];
+        if (n.from === w.from) return w;
+        const e = n.draw();
+        if (w.el instanceof HTMLDetailsElement && e instanceof HTMLDetailsElement) e.open = w.el.open;
+        lost ||= active !== null && w.el.contains(active);
+        w.el.replaceWith(e);
+        return { key: n.key, from: n.from, el: e };
+      });
+      if (lost) this.#refocus(focused);
+      return;
     }
-    if (s.legacyEnds) scroll.append(el("div", "quiet", LEGACY_ENDS));
-    if (s.marked) scroll.append(el("div", "marked", s.marked));
-    scroll.append(cite);
-    if (s.fields.length > 0) scroll.append(this.#grid(s.fields));
-    for (const p of s.parts) {
-      const d = el("details", "part");
-      const summary = el("summary", "figures", p.title);
-      summary.dataset.key = `part ${p.title}`;
-      d.append(summary);
-      if (p.when) d.append(el("div", "figures", p.when));
-      if (p.driver) d.append(el("div", "quiet", `driven by ${p.driver}`));
-      if (p.elements.length > 0) {
-        const g = el("div", "elements");
-        for (const [n, value, at] of p.elements) g.append(el("span", "quiet", String(n)), el("span", "figures", value), el("span", "quiet", at));
-        d.append(g);
-      }
-      if (p.more > 0) d.append(el("div", "quiet", `and ${p.more} more`));
-      scroll.append(d);
-    }
-    for (const u of s.unknowns) scroll.append(el("p", "quiet", u));
-    if (s.links.length > 0 || s.readers.length > 0) {
-      const g = el("div", "grid links");
-      for (const l of s.links) {
-        g.append(el("span", "quiet", l.role));
-        const target = l.target;
-        // The item by name where the decode holds it, its citation on hover.
-        const named = l.name === null ? el("span", "figures", l.citation) : el("span", null, l.name);
-        named.title = l.citation;
-        if (target) {
-          const b = el("button", "link");
-          b.append(named);
-          b.dataset.key = `link ${l.role} ${l.citation}`;
-          b.type = "button";
-          b.addEventListener("click", () => this.#host.go(target));
-          g.append(b);
-        } else g.append(named);
-      }
-      // Each item that reads it, by its title, which names how; selecting it shows its fields.
-      for (const r of s.readers) {
-        const b = el("button", "link whole", r.title);
-        b.dataset.key = `reader ${r.title}`;
-        b.type = "button";
-        b.title = r.fields.map(([n, v]) => `${n}: ${v}`).join("\n");
-        b.addEventListener("click", () => this.#host.go(r.at));
-        g.append(b);
-      }
-      scroll.append(g);
-    }
-    if (s.moreReaders) scroll.append(el("p", "quiet", s.moreReaders));
-    // Last, so it moves nothing when it goes.
-    if (s.reading) scroll.append(el("p", "note", "Still reading the decode: its neighbours and readers may be missing."));
+    const opened = new Set(same ? [...this.#body.querySelectorAll<HTMLElement>("details[open] > summary")].map((e) => e.dataset.key) : []);
+    const scrolled = same ? (this.#body.querySelector(".scroll")?.scrollTop ?? 0) : 0;
+    const scroll = el("div", "scroll");
+    this.#sections = sections.map((n) => ({ key: n.key, from: n.from, el: n.draw() }));
+    scroll.append(...this.#sections.map((n) => n.el));
     for (const summary of scroll.querySelectorAll<HTMLElement>("details > summary")) {
       if (opened.has(summary.dataset.key)) (summary.parentElement as HTMLDetailsElement).open = true;
     }
     this.#body.replaceChildren(scroll);
     scroll.scrollTop = scrolled;
     this.#refocus(focused);
+  }
+
+  /** Selected's sections for `s`, in order: each its key, what it is drawn from, and how. */
+  #sectionsOf(s: Selected): { readonly key: string; readonly from: string; readonly draw: () => HTMLElement }[] {
+    const out: { key: string; from: string; draw: () => HTMLElement }[] = [
+      { key: "heading", from: s.heading, draw: () => el("div", "heading", s.heading) },
+      { key: "when", from: s.when, draw: () => el("div", "figures when", s.when) },
+      { key: "status", from: s.status, draw: () => el("div", "status", s.status) },
+    ];
+    const cut = s.cut;
+    if (cut) {
+      const reasons = { gap: "end not recorded (gap)", "recording-end": "end not recorded (recording ended)" };
+      out.push({ key: "cut", from: cut, draw: () => held(reasons[cut], Object.values(reasons), "cut") });
+    }
+    if (s.legacyEnds) out.push({ key: "legacy", from: "", draw: () => el("div", "quiet", LEGACY_ENDS) });
+    const marked = s.marked;
+    if (marked) out.push({ key: "marked", from: marked, draw: () => el("div", "marked", marked) });
+    out.push({
+      key: "cite",
+      from: s.citation,
+      draw: () => {
+        const cite = el("div", "cite");
+        cite.append(el("span", "quiet citation", s.citation), this.#selectedMenu.button);
+        return cite;
+      },
+    });
+    if (s.fields.length > 0) out.push({ key: "fields", from: JSON.stringify(s.fields), draw: () => this.#grid(s.fields) });
+    s.parts.forEach((p, i) =>
+      out.push({
+        key: `part ${i}`,
+        from: JSON.stringify(p),
+        draw: () => {
+          const d = el("details", "part");
+          const summary = el("summary", "figures", p.title);
+          summary.dataset.key = `part ${p.title}`;
+          d.append(summary);
+          if (p.when) d.append(el("div", "figures", p.when));
+          if (p.driver) d.append(el("div", "quiet", `driven by ${p.driver}`));
+          if (p.elements.length > 0) {
+            const g = el("div", "elements");
+            for (const [n, value, at] of p.elements) g.append(el("span", "quiet", String(n)), el("span", "figures", value), el("span", "quiet", at));
+            d.append(g);
+          }
+          if (p.more > 0) d.append(el("div", "quiet", `and ${p.more} more`));
+          return d;
+        },
+      }),
+    );
+    s.unknowns.forEach((u, i) => out.push({ key: `unknown ${i}`, from: u, draw: () => el("p", "quiet", u) }));
+    if (s.links.length > 0 || s.readers.length > 0) {
+      out.push({
+        key: "links",
+        from: JSON.stringify([s.links, s.readers]),
+        draw: () => {
+          const g = el("div", "grid links");
+          for (const l of s.links) {
+            g.append(el("span", "quiet", l.role));
+            const target = l.target;
+            // The item by name where the decode holds it, its citation on hover.
+            const named = l.name === null ? el("span", "figures", l.citation) : el("span", null, l.name);
+            named.title = l.citation;
+            if (target) {
+              const b = el("button", "link");
+              b.append(named);
+              b.dataset.key = `link ${l.role} ${l.citation}`;
+              b.type = "button";
+              b.addEventListener("click", () => this.#host.go(target));
+              g.append(b);
+            } else g.append(named);
+          }
+          // Each item that reads it, by its title, which names how; selecting it shows its fields.
+          for (const r of s.readers) {
+            const b = el("button", "link whole", r.title);
+            b.dataset.key = `reader ${r.title}`;
+            b.type = "button";
+            b.title = r.fields.map(([n, v]) => `${n}: ${v}`).join("\n");
+            b.addEventListener("click", () => this.#host.go(r.at));
+            g.append(b);
+          }
+          return g;
+        },
+      });
+    }
+    const more = s.moreReaders;
+    if (more) out.push({ key: "more", from: more, draw: () => el("p", "quiet", more) });
+    // Last, so it moves nothing when it goes.
+    if (s.reading) out.push({ key: "reading", from: "", draw: () => el("p", "note", "Still reading the decode: its neighbours and readers may be missing.") });
+    return out;
   }
 
   #grid(fields: readonly (readonly [string, string])[]): HTMLElement {

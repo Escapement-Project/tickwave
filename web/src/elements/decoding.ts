@@ -118,6 +118,11 @@ function ordered(v: unknown): string {
   );
 }
 
+/** What selecting `s` shows the reader, as JSON: all of it but `frameEnd`. */
+function shownOf(s: Selected): string {
+  return ordered({ ...s, frameEnd: 0 });
+}
+
 export class Decoding {
   readonly #host: DecodingHost;
   readonly #root: ShadowRoot;
@@ -631,14 +636,17 @@ export class Decoding {
     if (was || always) this.#host.emit("tickwave-item", null);
   }
 
+  /** The selected open item's end: a read in flight, and the decode of one more asked for meanwhile,
+   * which the next frame sends. */
   #readingEnd = false;
   #pendingEnd: ViewDecode | null = null;
+  #endFrame = 0;
 
   async #refreshEnd(decode: ViewDecode): Promise<void> {
     const s = this.#selectedFull;
     const picked = this.#plot.selectedItem;
     if (!s || s.end !== null || s.cut !== null || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
-    if (this.#readingEnd) {
+    if (this.#readingEnd || this.#endFrame) {
       this.#pendingEnd = decode;
       return;
     }
@@ -649,28 +657,42 @@ export class Decoding {
     try {
       const again = await decode.select(s.analysis, s.key);
       if (this.#decode !== decode || seq !== this.#selectSeq || this.#selectedFull !== s || this.#plot.selectedItem !== picked) return;
-      if (again && again.citation === s.citation) this.#picked(again, info, false);
+      if (again && again.citation === s.citation) {
+        // An answer that shows what the last did changes nothing; its extent only frames the item.
+        if (shownOf(again) === shownOf(s)) this.#selectedFull = again;
+        else this.#picked(again, info, false);
+      }
     } catch (e) {
       if (!isAbort(e) && this.#decode === decode && seq === this.#selectSeq) this.#host.fail(e);
     } finally {
       this.#readingEnd = false;
-      const pending = this.#pendingEnd;
-      this.#pendingEnd = null;
-      if (pending && pending === this.#decode) void this.#refreshEnd(pending);
+      if (this.#pendingEnd) {
+        this.#endFrame = requestAnimationFrame(() => {
+          this.#endFrame = 0;
+          const pending = this.#pendingEnd;
+          this.#pendingEnd = null;
+          if (pending && pending === this.#decode) void this.#refreshEnd(pending);
+        });
+      }
     }
   }
 
   #picked(s: Selected, info: AnalysisInfo, emit: boolean): void {
     const previous = this.#selectedFull;
     const learned = previous?.citation === s.citation && previous.end === null && s.end !== null;
-    this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
-    this.#plot.invalidate();
+    // The plot outlines the item by these alone: an answer that keeps them draws nothing new.
+    const outlined = this.#plot.selectedItem;
+    if (!outlined || outlined.analysis !== s.analysis || !sameKey(outlined.key, s.key) || outlined.start !== s.start) {
+      this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
+      this.#plot.invalidate();
+    }
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
     if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
     this.#selectedFull = s;
     if (emit || learned || previous?.citation !== s.citation) this.#host.picked();
     this.#panel.setSelected(s);
-    this.#panel.marksChanged();
+    // The List's span choices hold the selected summary item's span, once it has an end.
+    if (!previous || previous.citation !== s.citation || previous.summary !== s.summary || previous.start !== s.start || previous.end !== s.end) this.#panel.marksChanged();
     if (emit || learned) this.#host.emit("tickwave-item", this.#selectedItem);
   }
 
