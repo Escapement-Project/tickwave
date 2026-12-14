@@ -1,6 +1,6 @@
 # The expected output of decoder mem-ap on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder mem-ap major 1 output 1 state 1
+decoder mem-ap major 1 output 2 state 1
 
 case identify-swd analysis mem
 fixture web/fixtures/identify-swd.tickwave blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697

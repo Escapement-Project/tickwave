@@ -37,7 +37,7 @@ mod tap7;
 use crate::jtag::{self, Clocked, Inputs, Tap, TapState};
 use crate::state;
 use escapement_tickwave_decode::{
-    Cause, Decoder, Definition, Delivery, Element, ElementType, Exchange, Factory, FieldId,
+    Cause, Cut, Decoder, Definition, Delivery, Element, ElementType, Exchange, Factory, FieldId,
     FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Observation, Observed, Op, Out,
     Pause, PortDecl, Reason, Request, Restorer, Role, Schema, SeqId, Setting, SettingDecl,
     SettingId, Span, StateError, Status, Tick, Time, Value, Window, field, name, seq,
@@ -578,7 +578,7 @@ pub fn pad(nobody: bool) -> (&'static str, Setting) {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("cjtag", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_ports([
                 PortDecl::new("TCKC").about("The clock. A bit is TMSC's level at its fall."),
                 PortDecl::new("TMSC")
@@ -930,10 +930,10 @@ impl Oscan {
         }
     }
 
-    fn close_frame(&mut self, at: Tick, status: Status, out: &mut Out) {
+    fn close_frame(&mut self, at: Tick, status: Status, cut: Option<Cut>, out: &mut Out) {
         if let Some((frame, tdo)) = self.frame.take() {
-            out.close(tdo, at, status);
-            out.close(frame, at, status);
+            out.close_with(tdo, at, status, cut);
+            out.close_with(frame, at, status, cut);
         }
     }
 
@@ -958,28 +958,28 @@ impl Oscan {
         f
     }
 
-    fn close_jscan(&mut self, at: Tick, out: &mut Out) {
+    fn close_jscan(&mut self, at: Tick, cut: Option<Cut>, out: &mut Out) {
         if let Some((id, _)) = self.jscan.take() {
-            out.close(id, at, Status::Complete);
+            out.close_with(id, at, Status::Complete, cut);
         }
     }
 
-    fn close_all(&mut self, at: Tick, status: Status, out: &mut Out) {
-        self.close_jscan(at, out);
+    fn close_all(&mut self, at: Tick, status: Status, cut: Option<Cut>, out: &mut Out) {
+        self.close_jscan(at, cut, out);
         if let Some((id, _)) = self.check.take() {
-            out.close(id, at, status);
+            out.close_with(id, at, status, cut);
         }
         if let Some((id, _)) = self.selection.take() {
-            out.close(id, at, status);
+            out.close_with(id, at, status, cut);
         }
         if let Some(id) = self.offline.take() {
-            out.close(id, at, status);
+            out.close_with(id, at, status, cut);
         }
         if let Some(id) = self.level.take() {
-            out.close(id, at, status);
+            out.close_with(id, at, status, cut);
         }
         if let Some((id, _)) = self.format.take() {
-            out.close(id, at, status);
+            out.close_with(id, at, status, cut);
         }
         self.slots.clear();
     }
@@ -995,8 +995,8 @@ impl Oscan {
                 self.tap.gap();
                 self.alert_from = None;
                 self.ssd_from = None;
-                self.close_frame(from, Status::Incomplete(GAP_CUT), out);
-                self.close_all(from, Status::Incomplete(GAP_CUT), out);
+                self.close_frame(from, Status::Incomplete(GAP_CUT), Some(Cut::Gap), out);
+                self.close_all(from, Status::Incomplete(GAP_CUT), Some(Cut::Gap), out);
                 self.toggles.clear();
                 self.high_since = clock.then_some(to);
                 self.rise_seen = false;
@@ -1011,7 +1011,7 @@ impl Oscan {
                     return;
                 }
                 if level {
-                    self.close_frame(t.saturating_add(1), Status::Complete, out);
+                    self.close_frame(t.saturating_add(1), Status::Complete, None, out);
                     self.high_since = Some(t);
                     self.rise_seen = true;
                     self.toggles.clear();
@@ -1079,13 +1079,13 @@ impl Oscan {
                 };
                 match response {
                     Some(Response::Unqualified | Response::Offline | Response::Unknown) => {
-                        self.close_jscan(start, out)
+                        self.close_jscan(start, None, out)
                     }
                     _ => {
                         if let Some((id, _)) = self.selection.take() {
                             out.close(id, start, Status::Incomplete(INTERRUPTED));
                         }
-                        self.close_all(start, Status::Complete, out);
+                        self.close_all(start, Status::Complete, None, out);
                     }
                 }
                 let id = Id::new(ESCAPE, start);
@@ -1135,7 +1135,7 @@ impl Oscan {
                 out.close(id, t, Status::Complete);
             }
             Ev::SelectionBit(v) => {
-                self.close_jscan(cell.start, out);
+                self.close_jscan(cell.start, None, out);
                 let (id, n) = match self.selection {
                     Some(s) => s,
                     None => {
@@ -1163,8 +1163,8 @@ impl Oscan {
                     Some(a) if selection => a,
                     _ => cell.start,
                 };
-                self.close_jscan(t, out);
-                self.close_all(start, Status::Complete, out);
+                self.close_jscan(t, None, out);
+                self.close_all(start, Status::Complete, None, out);
                 let id = Id::new(ALERT, start);
                 out.open(id, None, start);
                 out.set(id, ALERT_IS, Value::Name(u16::from(!selection)));
@@ -1251,7 +1251,7 @@ impl Oscan {
                 }));
             }
             Ev::CheckBit(v) => {
-                self.close_jscan(cell.start, out);
+                self.close_jscan(cell.start, None, out);
                 let (id, n) = match self.check {
                     Some(c) => c,
                     None => {
@@ -1331,7 +1331,7 @@ impl Oscan {
                 driver,
                 value,
             } => {
-                self.close_jscan(cell.start, out);
+                self.close_jscan(cell.start, None, out);
                 let from = self.stretch_from(rise, cell.start);
                 if self.slots.len() < 3 {
                     self.slots.push(Slot {
@@ -1352,8 +1352,8 @@ impl Oscan {
                 advance,
                 drive,
             } => self.packet(tdi, tms, tdo, advance, drive, out),
-            Ev::NeedContext => self.close_all(t, Status::Incomplete(NEEDS_TAP), out),
-            Ev::Unsupported(why) => self.close_all(t, Status::Incomplete(why), out),
+            Ev::NeedContext => self.close_all(t, Status::Incomplete(NEEDS_TAP), None, out),
+            Ev::Unsupported(why) => self.close_all(t, Status::Incomplete(why), None, out),
         }
     }
 
@@ -1574,8 +1574,13 @@ impl Oscan {
     }
 
     pub fn finish(&mut self, end: Tick, out: &mut Out) {
-        self.close_frame(end, Status::Incomplete(RECORDING_ENDS), out);
-        self.close_all(end, Status::Complete, out);
+        self.close_frame(
+            end,
+            Status::Incomplete(RECORDING_ENDS),
+            Some(Cut::RecordingEnd),
+            out,
+        );
+        self.close_all(end, Status::Complete, Some(Cut::RecordingEnd), out);
     }
 }
 

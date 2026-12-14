@@ -1439,10 +1439,18 @@ fn a_crowded_window_draws_its_summary_rows_items_beside_the_other_rows_counts() 
         assert!(label.starts_with("4,003 transfers"), "{from}: {label}");
         let key: Key = serde_json::from_value(session["key"].clone()).unwrap();
         let selected = s.select(1, key);
+        assert_eq!(selected["end"], json!(null));
+        assert_eq!(selected["cut"], "recording-end");
+        assert!(
+            selected["text"]
+                .as_str()
+                .unwrap()
+                .contains("end not recorded (recording ended)")
+        );
         assert!(
             selected["when"]
                 .as_str()
-                .is_some_and(|w| w.contains(" for ")),
+                .is_some_and(|w| !w.contains(" for ")),
             "{from}: {selected}"
         );
     }
@@ -1925,6 +1933,8 @@ fn unknown_end(s: &mut Session, key: Key) {
             .ends_with("end not yet known")
     );
     let selected = s.select(0, key);
+    assert_eq!(selected.get("end"), Some(&serde_json::Value::Null));
+    assert_eq!(selected["frameEnd"], shown["end"]);
     assert_eq!(selected["status"], "end not yet known");
     assert!(
         selected["text"]
@@ -1936,7 +1946,7 @@ fn unknown_end(s: &mut Session, key: Key) {
 }
 
 #[test]
-fn exact_window_tap_state_is_selectable_until_its_complete_end_is_known() {
+fn exact_window_tap_state_at_eof_is_complete_without_a_recorded_end() {
     let file = channels(&["TCK", "TMS", "TDI", "TDO"], &[4000, 0, 0, 0]);
     let mut s = exact_lane(&file, include_str!("../../decoders/recipes/jtag.toml"));
     unknown_end(&mut s, TAP);
@@ -1945,11 +1955,13 @@ fn exact_window_tap_state_is_selectable_until_its_complete_end_is_known() {
     assert_eq!(lane["items"][0]["open"], false);
     let state = s.select(0, TAP);
     assert_eq!(state["status"], "complete");
-    assert_eq!(state["end"], 1_000_250.);
+    assert_eq!(state["end"], json!(null));
+    assert_eq!(state["cut"], "recording-end");
+    assert_eq!(state["frameEnd"], 1_000_250.);
 }
 
 #[test]
-fn exact_window_wait_run_has_no_duration_until_eof_reports_truncation() {
+fn exact_window_wait_run_has_no_duration_even_after_eof() {
     let mut s = exact_lane(&waits(400), SYNTHETIC);
     unknown_end(&mut s, WAIT_RUN);
     s.window(&window(0, 1_527_260, 100_000.)).unwrap();
@@ -1962,12 +1974,20 @@ fn exact_window_wait_run_has_no_duration_until_eof_reports_truncation() {
         .unwrap();
     assert_eq!(run["open"], false);
     assert_eq!(run["end"], 1_501_510.);
+    assert_eq!(run["cut"], "recording-end");
+    let hover = run["hover"].as_str().unwrap();
+    assert!(
+        hover.contains("end not recorded (recording ended)") && !hover.contains(" for "),
+        "{hover}"
+    );
     let sel = s.select(0, WAIT_RUN);
     assert_eq!(
         sel["status"],
         "incomplete: the recording ends before a retry or another request ends it"
     );
-    assert!(sel["when"].as_str().unwrap().contains(" for "));
+    assert_eq!(sel["end"], json!(null));
+    assert_eq!(sel["cut"], "recording-end");
+    assert!(!sel["when"].as_str().unwrap().contains(" for "));
 }
 
 #[test]
@@ -1976,7 +1996,7 @@ fn exact_window_a_wait_run_can_end_before_the_idle_gap_in_view() {
     unknown_end(&mut s, WAIT_RUN);
     s.window(&window(0, 1_527_260, 100_000.)).unwrap();
     settled_answer(&mut s);
-    assert!(s.select(0, WAIT_RUN)["end"].as_f64().unwrap() < 500_000.);
+    assert!(s.select(0, WAIT_RUN)["frameEnd"].as_f64().unwrap() < 500_000.);
     s.window(&window(500_000, 501_000, 970.)).unwrap();
     let a = settled_answer(&mut s);
     assert_eq!(a[0]["items"], json!([]));

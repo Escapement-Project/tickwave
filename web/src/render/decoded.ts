@@ -537,7 +537,8 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const colour = selected ? p.ink : item.condition ? p.attention : p.ink2;
     const width = selected ? 2 : 1;
     let room = x1 - x0 - 2 * PAD;
-    if (item.open && !dashed) {
+    const cut = item.cut !== null && d.xAt(item.end) <= plotRight;
+    if (cut || (item.open && !dashed)) {
       const inset = Math.min(width, x1 - x0) / 2;
       const mid = (y0 + y1) / 2;
       ctx.strokeStyle = colour;
@@ -550,9 +551,10 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
       ctx.lineTo(x1 - inset, y1 - inset);
       ctx.lineTo(x1 - inset, mid + PAD);
       ctx.stroke();
-      const mark = d.measure("?", labelFont);
+      const symbol = cut ? "/" : "?";
+      const mark = d.measure(symbol, labelFont);
       if (mark <= room) {
-        texts.push([labelFont, p.ink, "right", "?", x1 - PAD, mid + 4]);
+        texts.push([labelFont, p.ink, "right", symbol, x1 - PAD, mid + 4]);
         room -= mark + PAD;
       }
     } else {

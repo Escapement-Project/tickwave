@@ -39,6 +39,8 @@ pub struct Selected {
     pub heading: String,
     pub when: String,
     pub status: String,
+    pub cut: Option<escapement_tickwave_decode::Cut>,
+    pub legacy_ends: bool,
     /// Why its track marks it, outlined in the attention ink and marked along its row zoomed out,
     /// where it is a condition (`condition`).
     pub marked: Option<String>,
@@ -161,8 +163,10 @@ pub fn selected(
     Selected {
         kind: (schema.kind(item.id.kind)).map_or_else(|| "item".to_owned(), |k| k.name.to_string()),
         heading: heading(schema, an.labels, an.items, item),
-        when: when(&an.map, timebase, item.start, item.end),
+        when: when(&an.map, timebase, item.start, item.recorded_end()),
         status: status(schema, item),
+        cut: item.cut,
+        legacy_ends: false,
         marked: marked(item),
         citation: citation(an.id, schema, &item.id),
         fields: flat_fields(schema, item),
@@ -260,12 +264,14 @@ impl Selected {
     /// What the tab shows as lines of text: what its sections hold when closed, and none of their
     /// elements.
     pub fn as_text(&self) -> String {
-        let mut lines = vec![
-            self.heading.clone(),
-            self.when.clone(),
-            self.status.clone(),
-            self.citation.clone(),
-        ];
+        let mut lines = vec![self.heading.clone(), self.when.clone(), self.status.clone()];
+        if let Some(cut) = self.cut {
+            lines.push(crate::cut_label(cut).into());
+        }
+        if self.legacy_ends {
+            lines.push(crate::LEGACY_ENDS.into());
+        }
+        lines.push(self.citation.clone());
         lines.extend(self.marked.iter().cloned());
         lines.extend((self.fields.iter()).map(|(n, v)| format!("{n}  {v}")));
         lines.extend(self.parts.iter().map(|p| p.title.clone()));

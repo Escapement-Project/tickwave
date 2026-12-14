@@ -999,7 +999,12 @@ fn replayed<'a>(items: impl IntoIterator<Item = &'a escapement_tickwave_decode::
         }
         ops.extend((i.links.iter()).map(|&(link, other)| Op::Link { id, link, other }));
         if let (Some(end), Some(status)) = (i.end, i.status) {
-            ops.push(Op::Close { id, end, status });
+            ops.push(Op::Close {
+                cut: None,
+                id,
+                end,
+                status,
+            });
         }
         store.apply_batch(&ops, usize::MAX).unwrap();
     }
@@ -1569,6 +1574,7 @@ fn text_decoded(
                 driver: None,
             },
             Op::Close {
+                cut: None,
                 id,
                 end: start + 800,
                 status: Status::Complete,
@@ -2185,6 +2191,7 @@ fn push(d: &mut Decoded, start: Tick, value: Option<Value>, of: Option<Id>) -> I
         });
     }
     ops.push(Op::Close {
+        cut: None,
         id,
         end: start + 800,
         status: Status::Complete,
@@ -2316,6 +2323,7 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
             other: Ref::Upstream(last),
         },
         Op::Close {
+            cut: None,
             id: rid,
             end: 3300,
             status: Status::Complete,
@@ -2369,6 +2377,7 @@ fn the_panel_lets_go_of_what_its_store_drops() {
     let rows = |h: &Harness<'_, Grown>| h.query_all_by_label_contains("  byte").count();
     assert_eq!(rows(&h), 3);
     let close = Op::Close {
+        cut: None,
         id,
         end: 3800,
         status: Status::Complete,

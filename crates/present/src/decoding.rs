@@ -800,6 +800,18 @@ impl Running {
         }
     }
 
+    /// An older decoder anywhere upstream can supply an extent as an observed end.
+    pub fn legacy_ends(&self, k: usize) -> bool {
+        let mut lane = self.lanes.get(k);
+        while let Some(l) = lane {
+            if !self.host.definition(l.id).contract.states_cuts() {
+                return true;
+            }
+            lane = l.reads.and_then(|i| self.lanes.get(i));
+        }
+        false
+    }
+
     /// Where lane `k`'s result comes from: the record, where it gives the lane's chain whole, else
     /// the forward pass, with what it takes from the record as why.
     pub fn origin(&self, k: usize) -> Origin {
@@ -2737,26 +2749,56 @@ mod tests {
         swd_with(&DecodeOptions::default())
     }
 
+    const WIRE: &str = r#"[[decode]]
+id = "wire"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#;
+
     /// `swd`, decoding as `options` say.
     fn swd_with(options: &DecodeOptions) -> (Running, Recipe) {
+        let recipe = Recipe::parse(WIRE).unwrap();
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let r = Running::bind(&swd_open, &registry, &recipe, options).unwrap();
+        (r, recipe)
+    }
+
+    fn swd_open() -> Result<Arc<Recording>, BindFailure> {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../web/fixtures/identify-swd.tickwave"
         );
         let bytes: Arc<dyn escapement_tickwave_view::Bytes> =
             Arc::new(std::fs::read(path).unwrap());
-        let open = move || -> Result<Arc<Recording>, BindFailure> {
-            let cache = escapement_tickwave_view::Cache::new(1 << 20);
-            Ok(Arc::new(Recording::open(Arc::clone(&bytes), cache)?))
-        };
-        let recipe = Recipe::parse(
-            "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
-             inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n",
-        )
-        .unwrap();
-        let registry = escapement_tickwave_decoders::recipe::registry();
-        let r = Running::bind(&open, &registry, &recipe, options).unwrap();
-        (r, recipe)
+        let cache = escapement_tickwave_view::Cache::new(1 << 20);
+        Ok(Arc::new(Recording::open(bytes, cache)?))
+    }
+
+    #[test]
+    fn a_legacy_end_warning_follows_the_chain() {
+        let sessions = r#"[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+"#;
+        let recipe = Recipe::parse(&format!("{WIRE}{sessions}")).unwrap();
+        for (older, expected) in [
+            ("", [false, false]),
+            ("swd", [true, true]),
+            ("swd-sessions", [false, true]),
+        ] {
+            let mut registry = escapement_tickwave_decoders::recipe::registry();
+            for entry in &mut registry.decoders {
+                if entry.definition.name == older {
+                    Arc::make_mut(&mut entry.definition).contract.minor = 1;
+                }
+            }
+            let r =
+                Running::bind(&swd_open, &registry, &recipe, &DecodeOptions::default()).unwrap();
+            assert_eq!([r.legacy_ends(0), r.legacy_ends(1)], expected, "{older}");
+        }
     }
 
     /// A tally kept to a span counts the items that start in it alone, as many as one of the

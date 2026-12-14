@@ -674,7 +674,7 @@ test.describe("a decoded item cited directly", () => {
       const n = i.shadowRoot!.querySelector<HTMLElement>(".decoded-note")!;
       return n.hidden ? null : n.textContent;
     });
-  const selected = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; start: number; end: number } | null }).selectedItem);
+  const selected = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; start: number; end: number | null } | null }).selectedItem);
 
   /** The captions an inset showed from its first frame on, and its heights. */
   const watchFrames = (page: Page) =>

@@ -272,14 +272,21 @@ impl Stepper {
         let Some(item) = &decoded.selected else {
             return;
         };
-        let new = (self.item.as_ref()).is_none_or(|was| was.citation != item.citation);
+        let new = (self.item.as_ref())
+            .is_none_or(|was| was.citation != item.citation || was.end != item.end);
         self.item = Some(item.clone());
         if !new || self.on_item {
             return;
         }
         let named = self.read.as_ref().and_then(|read| {
             let order = read.order(self.kind.as_deref());
-            let p = steps::named(|i| read.mark(i), order, &item.citation, &item.span)?;
+            let p = steps::named(
+                |i| read.mark(i),
+                order,
+                &item.citation,
+                item.start,
+                item.end,
+            )?;
             Some(read.mark(order[p]).id.clone())
         });
         match named {

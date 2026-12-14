@@ -15,9 +15,9 @@
 
 use crate::{jtag, state, swd};
 use escapement_tickwave_decode::{
-    Cause, Completed, Decoder, Definition, Delivery, Exchange, Factory, FieldId, FieldType, Id,
-    KindDecl, KindId, Label, Mode, Out, Pause, Reason, Restorer, Schema, SettingDecl, SettingId,
-    Span, Status, Tick, UpstreamDecl, Value, field,
+    Cause, Completed, Cut, Decoder, Definition, Delivery, Exchange, Factory, FieldId, FieldType,
+    Id, KindDecl, KindId, Label, Mode, Out, Pause, Reason, Restorer, Schema, SettingDecl,
+    SettingId, Span, Status, Tick, UpstreamDecl, Value, field,
 };
 use std::sync::Arc;
 
@@ -69,7 +69,7 @@ pub fn schema() -> Schema {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("jtag-dp", 1, schema())
-            .with_versions(1, 1)
+            .with_versions(2, 1)
             .with_inputs([UpstreamDecl::new("scans", Mode::Completed)
                 .from(["jtag"])
                 .with_kinds(["instruction", "data"])
@@ -228,9 +228,9 @@ impl JtagDp {
         }
     }
 
-    fn cut(&mut self, at: Tick, cause: Cause, out: &mut Out) {
+    fn cut(&mut self, at: Tick, cause: Cause, cut: Cut, out: &mut Out) {
         if let Some((p, _)) = self.pending.take() {
-            out.close(p, at, Status::Incomplete(cause));
+            out.cut(p, at, Status::Incomplete(cause), cut);
         }
     }
 }
@@ -246,12 +246,12 @@ impl Decoder for JtagDp {
                 }
                 Delivery::Frontier { settled, .. } => self.up = Some(settled),
                 Delivery::End { end, .. } => {
-                    self.cut(end, ENDS_UNREAD, &mut ex.out);
+                    self.cut(end, ENDS_UNREAD, Cut::RecordingEnd, &mut ex.out);
                     ex.finish(end);
                     return Pause::Finished;
                 }
                 Delivery::Lost { span, .. } => {
-                    self.cut(span.start, GAP_CUT, &mut ex.out);
+                    self.cut(span.start, GAP_CUT, Cut::Gap, &mut ex.out);
                     self.ir = None;
                     ex.lost(span.start, span.end);
                 }

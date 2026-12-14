@@ -1,6 +1,6 @@
 # The expected output of decoder swd on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder swd major 1 output 2 state 2
+decoder swd major 1 output 3 state 2
 
 case identify-swd analysis swd
 fixture web/fixtures/identify-swd.tickwave blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697
@@ -136,7 +136,7 @@ checkpoints 8
 
 case swd-wait-runs analysis swd
 fixture testdata/decoders/swd-wait-runs.tickwave blake3:d9db9858fae3b51697f70a298944a9ee3173c17ff50f24e28f4fc92365985e22
-items 232 sha256 4e5d6b226489e581e87dacd480443f17932d9fb13556b611990b53a22e8ba14d
+items 232 sha256 1f8e8e3032417b61289b70647613835cb6cea74bff1097d2527bc89ce1aab509
 kind ack 55
 kind ack-check 6
 kind data 6
@@ -174,7 +174,7 @@ baae165e 90f36814 2390f283 ea1ee4e5 f1e76c2f 0cc414c3 06870510 2c910f5c
 058f89fb 62a42d67 437fabac 7048e469 0ed490e1 2ec0afe3 10b993c6 e7a9eca2
 5251b802 a9f6ee92 1ebcae3a d04125c8 d988fc96 0021fa00 98a56d97 cc73510a
 042cd3c6 23436cf4 a616d4c9 8daf9751 ca825d71 db732204 36e9e510 843cec0c
-d61be527 305ecae0 8ec05df0 2d17d4d9 1cb17ef8 d5976426 662aa3c3 19dcdae6
+d61be527 305ecae0 a8cc3ad0 2d17d4d9 1cb17ef8 d5976426 662aa3c3 19dcdae6
 checkpoints 11
 100000 1037 6217d80f
 200000 2026 6fd62849

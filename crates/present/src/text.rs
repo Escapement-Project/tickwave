@@ -129,6 +129,21 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
     }
 }
 
+/// The note on an item, or an analysis, whose chain has a decoder older than contract 1.2: it may
+/// give a recording boundary as an item's end. Held to testdata/view/ends.json.
+pub const LEGACY_ENDS: &str = "This decoder may use a recording boundary as an item's end.";
+
+/// What a reader is told of an item's end that boundary `cut` kept out of the recording. Held to
+/// testdata/view/ends.json.
+pub fn cut_label(cut: escapement_tickwave_decode::Cut) -> &'static str {
+    match cut {
+        escapement_tickwave_decode::Cut::Gap => "end not recorded (gap)",
+        escapement_tickwave_decode::Cut::RecordingEnd => "end not recorded (recording ended)",
+        // A boundary of a later kind: its end is still not recorded.
+        _ => "end not recorded",
+    }
+}
+
 /// What a reader is told where an exact window leaves an item's end unresolved.
 pub const END_UNKNOWN: &str = "end not yet known";
 
@@ -147,10 +162,16 @@ pub fn hover(
     provisional: bool,
 ) -> String {
     let mut text = match timebase {
-        Some(tb) => format!("{label}\n{}", when(map, tb, item.start, item.end)),
+        Some(tb) => format!(
+            "{label}\n{}",
+            when(map, tb, item.start, item.recorded_end())
+        ),
         None => label,
     };
-    if unknown_end(item, provisional) {
+    if let Some(cut) = item.cut {
+        text.push('\n');
+        text.push_str(cut_label(cut));
+    } else if unknown_end(item, provisional) {
         text.push('\n');
         text.push_str(END_UNKNOWN);
     }
@@ -295,8 +316,37 @@ pub fn link_role<'s>(schema: &'s Schema, item: &Item, link: LinkId) -> &'s str {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Cause, FieldDecl, FieldId, FieldType, KindDecl, Need, Reason, Span,
+        Cause, Cut, FieldDecl, FieldId, FieldType, KindDecl, Need, Reason, Span,
     };
+
+    /// The words for an end the recording doesn't hold are testdata/view/ends.json's, which the
+    /// web viewer's copies are held to too.
+    #[test]
+    fn the_words_for_an_end_not_recorded_are_the_shared_tables() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/view/ends.json");
+        let table: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut checked = 0;
+        for group in table["tests"].as_array().unwrap() {
+            for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+                let words = match row["fn"].as_str().unwrap() {
+                    "cut_label" => {
+                        let code = row["args"]["cut"].as_str().unwrap();
+                        let cut = [Cut::Gap, Cut::RecordingEnd]
+                            .into_iter()
+                            .find(|c| c.code() == code);
+                        cut_label(cut.unwrap_or_else(|| panic!("[{i}]: no cut {code}")))
+                    }
+                    "legacy_ends" => LEGACY_ENDS,
+                    other => panic!("[{i}]: ends.json has no {other}"),
+                };
+                assert_eq!(words, row["expect"], "[{i}]");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 3);
+    }
 
     /// A box draws the fullest of its labels that fits its room, laying each out only until one
     /// does: as wide as the room fits, a point less doesn't.

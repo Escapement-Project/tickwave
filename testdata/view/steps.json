@@ -686,6 +686,67 @@
           "args": {
             "list": [
               {
+                "id": "point",
+                "start": 7,
+                "end": null,
+                "kind": "session"
+              },
+              {
+                "id": "span",
+                "start": 7,
+                "end": 10,
+                "kind": "session"
+              }
+            ],
+            "kind": "session",
+            "item": {
+              "citation": "a/state/7",
+              "start": 7,
+              "end": null
+            }
+          },
+          "expect": null,
+          "note": "An open item matches only its citation."
+        },
+        {
+          "fn": "named",
+          "args": {
+            "list": [
+              {
+                "id": "point",
+                "start": 7,
+                "end": null,
+                "kind": "session"
+              },
+              {
+                "id": "span",
+                "start": 7,
+                "end": 10,
+                "kind": "session"
+              },
+              {
+                "id": "alias",
+                "start": 10,
+                "end": 13,
+                "kind": "session",
+                "ref": "a/state/7"
+              }
+            ],
+            "kind": "session",
+            "item": {
+              "citation": "a/state/7",
+              "start": 7,
+              "end": null
+            }
+          },
+          "expect": 2,
+          "note": "An annotation whose ref is the citation still names an open item."
+        },
+        {
+          "fn": "named",
+          "args": {
+            "list": [
+              {
                 "id": "n1",
                 "start": 100,
                 "end": 200,

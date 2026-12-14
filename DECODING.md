@@ -122,8 +122,10 @@ provisional to exact, or back, its items are laid out afresh, as the track redra
 solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.
 
 A decoder says what it can't know. A field whose value depends on input the decoder hasn't seen is
-unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
-short closes incomplete, with a cause, such as a gap in the recording.
+unknown, with a reason from the schema, such as SELECT not having been written yet. An incomplete
+item names the cause. Whether the recording shows its end is a separate question. A TAP
+state can have all its fields and no recorded transition out. A write can end a pending
+read before it gets its data.
 
 A link may name an item that's still open. Each SWD WAIT names the run of WAITs it's in, for
 example, and the transfer that ends the run closes it.
@@ -200,6 +202,22 @@ The fields an input reads, output-only settings and items delivered without driv
 version 1.2 of the contract. A decoder that declares fields or an output-only setting targets 1.2,
 and a host of 1.1 refuses it. A decoder that targets 1.1 or earlier receives drivers.
 
+A decoder targeting 1.2 calls `Out::close` for an end the recording shows. If a gap or
+the recording's end cuts the item short, it calls `Out::cut` with `Gap` or `RecordingEnd`.
+The tick still says how far to draw the item. `Item::recorded_end` gives `None` for a cut
+or an open item. A stacked decoder carries the cut through when it uses that item's end.
+Earlier targets can only close items. A view warns that those ends can be recording
+boundaries, including when a decoder in the chain targets an earlier contract.
+
+`Delivery::Lost` and `Delivery::End` can carry the start of input still unfinished at
+the boundary. SWD supplies the earliest request it could still have framed, including
+a partial header. SWD sessions count a pause from the last transfer's end to that start,
+or to the start of the gap or end of contiguous input if sooner. A clock session counts
+from the last rise. Only a pause longer than the setting proves the session ended. A proven
+pause closes the session complete, with no cut, at its last transfer's end (a clock session just
+after its last rise), at a gap as at the recording's end.
+SWD skips writing a checkpoint while it holds a partial request's start across a gap.
+
 ## Stores, keeping and tallies
 
 A store holds the items still open, and whole items only where they meet a span a view asked to
@@ -229,6 +247,11 @@ An item still open when an exact window stops decoding has a break in its box's 
 and a question mark where it fits. The forward pass can close a summary in the same window.
 For other items, such as a TAP state or a WAIT run, the end stays unknown until a new
 window reads far enough to find it.
+
+A slash in place of the question mark means the recording doesn't show the end.
+The tip and Selected say “end not recorded (gap)” or “end not recorded (recording ended)”.
+Neither an open item nor a cut one shows a duration. Both have a null selection end
+in the browser and `None` in egui.
 
 A window the forward pass hasn't reached yet starts at its own start instead, without context. Its
 items are provisional: they say what they can't know, and the view marks them. Once the pass is past
@@ -628,7 +651,8 @@ kinds such labels read. Then the second writes each line, with its label read th
 | --- | --- |
 | `citation` | `<analysis>/<kind>/<anchor>`, with `.<discriminator>` where there is one, as a citation names the item |
 | `analysis`, `kind` | the analysis's id in the recipe, and the kind's name |
-| `start`, `end` | the item's span, in the recording's axis ticks |
+| `start`, `end` | the item's extent in axis ticks. On a cut item, `end` is how far the view draws it |
+| `cut` | `gap` or `recording-end` if the recording doesn't show the end. Otherwise absent |
 | `incomplete` | why it closed incomplete, the schema's cause; null when it closed complete |
 | `parent` | its parent's citation, or null |
 | `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item and the closed items it links to hold and know, and is not empty; else the kind's name |

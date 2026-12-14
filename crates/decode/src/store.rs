@@ -4,8 +4,8 @@
 //! rows of a list) takes in only what changed.
 
 use crate::output::{
-    Element, FieldId, Id, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS, MAX_LINKS, MAX_TEXT, Op, Ref,
-    Role, SeqId, Span, Status, Tick, Value,
+    Cut, Element, FieldId, Id, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS, MAX_LINKS, MAX_TEXT, Op,
+    Ref, Role, SeqId, Span, Status, Tick, Value,
 };
 use foldhash::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +107,7 @@ pub struct Closed {
     pub id: Id,
     pub start: Tick,
     pub end: Tick,
+    pub cut: Option<Cut>,
     pub status: Status,
     /// Whether a field of it holds a value it could not know.
     pub unknown: bool,
@@ -121,6 +122,7 @@ impl Closed {
             id: item.id,
             start: item.start,
             end: item.end?,
+            cut: item.cut,
             status: item.status?,
             unknown: (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. })),
             parent: item.parent,
@@ -135,6 +137,7 @@ pub struct Item {
     pub parent: Option<Id>,
     pub start: Tick,
     pub end: Option<Tick>,
+    pub cut: Option<Cut>,
     pub status: Option<Status>,
     pub fields: Vec<Field>,
     pub seqs: Vec<(SeqId, Vec<Element>)>,
@@ -142,6 +145,11 @@ pub struct Item {
 }
 
 impl Item {
+    /// The observed end. A cut has only a drawing extent.
+    pub fn recorded_end(&self) -> Option<Tick> {
+        self.end.filter(|_| self.cut.is_none())
+    }
+
     /// An item of `id` from `start`, still open and holding nothing: what a stacked decoder
     /// builds of an item it read in pieces, to label it as its own analysis would.
     pub fn new(id: Id, start: Tick) -> Self {
@@ -150,6 +158,7 @@ impl Item {
             parent: None,
             start,
             end: None,
+            cut: None,
             status: None,
             fields: vec![],
             seqs: vec![],
@@ -337,7 +346,14 @@ impl Fnv {
                     }
                 }
             }
-            Op::Close { end, status, .. } => {
+            Op::Close {
+                end, status, cut, ..
+            } => {
+                match cut {
+                    None => self.bytes(&[0]),
+                    Some(Cut::Gap) => self.bytes(&[1]),
+                    Some(Cut::RecordingEnd) => self.bytes(&[2]),
+                }
                 self.i64(*end);
                 match status {
                     Status::Complete => self.bytes(&[0]),
@@ -887,6 +903,7 @@ impl Store {
                             parent: *parent,
                             start: *start,
                             end: None,
+                            cut: None,
                             status: None,
                             fields: vec![],
                             seqs: vec![],
@@ -946,7 +963,12 @@ impl Store {
                     item.links.push((*link, *other));
                 }
             }
-            Op::Close { id, end, status } => {
+            Op::Close {
+                id,
+                end,
+                status,
+                cut,
+            } => {
                 c.closes += 1;
                 if matches!(status, Status::Incomplete(_)) {
                     c.incomplete += 1;
@@ -954,6 +976,7 @@ impl Store {
                 if let Some(item) = self.items.get_mut(id) {
                     item.end = Some(*end);
                     item.status = Some(*status);
+                    item.cut = *cut;
                     if let Some(tally) = &mut self.tally {
                         tally.extend(Closed::of(item));
                     }
@@ -1045,6 +1068,7 @@ mod tests {
                     start: anchor,
                 },
                 Op::Close {
+                    cut: None,
                     id: item(anchor),
                     end,
                     status: Status::Complete,
@@ -1136,6 +1160,7 @@ mod tests {
             driver: None,
         };
         let close = Op::Close {
+            cut: None,
             id,
             end: 160,
             status: Status::Complete,
@@ -1172,6 +1197,7 @@ mod tests {
 
     fn close(id: Id, end: Tick) -> Op {
         Op::Close {
+            cut: None,
             id,
             end,
             status: Status::Complete,

@@ -832,7 +832,8 @@ impl Track<'_> {
                 (false, false) => Stroke::new(1.0, p.ink_2),
             };
             let mut room = r.width() - 2.0 * PAD;
-            if present::unknown_end(item, self.provisional) {
+            let cut = item.cut.is_some() && s.x(end) <= s.right;
+            if cut || present::unknown_end(item, self.provisional) {
                 let edge = r.shrink((stroke.width / 2.0).min(r.width() / 2.0));
                 let mid = edge.right_center();
                 shapes.push(Shape::line(
@@ -846,9 +847,11 @@ impl Track<'_> {
                     ],
                     stroke,
                 ));
-                let mark = ui
-                    .painter()
-                    .layout_no_wrap("?".into(), p.labels.clone(), p.ink);
+                let mark = ui.painter().layout_no_wrap(
+                    if cut { "/" } else { "?" }.into(),
+                    p.labels.clone(),
+                    p.ink,
+                );
                 if mark.size().x <= room {
                     let at = Align2::RIGHT_CENTER
                         .anchor_size(r.right_center() - vec2(PAD, 0.), mark.size());
@@ -1164,6 +1167,7 @@ pub(crate) mod tests {
                     start: t,
                 },
                 Op::Close {
+                    cut: None,
                     id,
                     end: t + 1,
                     status: Status::Complete,
@@ -1251,11 +1255,13 @@ pub(crate) mod tests {
                 start: 1_900,
             },
             Op::Close {
+                cut: None,
                 id: part,
                 end: 1_950,
                 status: Status::Incomplete(Cause(0)),
             },
             Op::Close {
+                cut: None,
                 id,
                 end: 2_000,
                 status: Status::Complete,
@@ -1415,6 +1421,7 @@ pub(crate) mod tests {
                     start,
                 },
                 Op::Close {
+                    cut: None,
                     id,
                     end,
                     status: Status::Complete,
@@ -1494,15 +1501,18 @@ pub(crate) mod tests {
         let schema = Schema::new(vec![KindDecl::new("state")]);
         let palette = Palette::from_visuals(&egui::Visuals::default());
         let labels = Labels::default();
-        for (start, closed, provisional) in [
-            (0, false, false),
-            (98, false, false),
-            (0, true, false),
-            (0, false, true),
+        for (start, closed, provisional, cut) in [
+            (0, false, false, None),
+            (98, false, false, None),
+            (0, true, false, None),
+            (0, false, true, None),
+            (0, true, false, Some(90)),
+            (0, true, false, Some(120)),
         ] {
             let mut item = Item::new(Id::new(KindId(0), start), start);
             if closed {
-                item.end = Some(120);
+                item.end = Some(cut.unwrap_or(120));
+                item.cut = cut.map(|_| escapement_tickwave_decode::Cut::Gap);
                 item.status = Some(Status::Complete);
             }
             let mut other = Item::new(Id::new(KindId(0), -100), -100);
@@ -1538,7 +1548,12 @@ pub(crate) mod tests {
                 let broken = out.shapes.iter().any(
                     |s| matches!(&s.shape, Shape::Path(p) if !p.closed && p.points.len() == 6),
                 );
-                assert_eq!(broken, !closed);
+                let slash = out
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="/"));
+                assert_eq!(slash, cut == Some(90));
+                assert_eq!(broken, !closed || slash);
             }
         }
     }

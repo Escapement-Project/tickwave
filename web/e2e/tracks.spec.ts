@@ -704,9 +704,10 @@ test("the pointer washes the box it is on without a plot draw, and a click selec
   await page.mouse.click(box.x + x, box.y + top + 12);
   const items = () => page.evaluate(() => (window as unknown as { items: unknown[] }).items);
   await expect.poll(async () => (await items()).length).toBe(1);
-  const detail = (await items())[0] as { citation: string; analysis: string; kind: string; start: number; end: number; label: string };
+  const detail = (await items())[0] as { citation: string; analysis: string; kind: string; start: number; end: number | null; label: string };
   expect(detail).toMatchObject({ analysis: "wire", kind: "transfer", label: READ_LABEL });
   expect(detail.citation).toMatch(/^wire\/transfer\/377\d{6}$/);
+  if (detail.end === null) throw new Error("expected a closed transfer");
   expect(detail.start).toBeLessThan(detail.end);
   expect(await view.evaluate((v) => (v as unknown as { selectedItem: unknown }).selectedItem)).toEqual(detail);
   // The outline, two pixels of ink, darker than the box's own.

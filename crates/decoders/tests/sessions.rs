@@ -5,7 +5,8 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Host, Id, InputSpec, Item, KindId, Ref, Setting, Span, Tick, Time, name,
+    AnalysisId, BindError, Host, Id, InputSpec, Item, KindId, Ref, Setting, Span, Status, Tick,
+    Time, name,
 };
 use escapement_tickwave_decoders::{sessions, swd};
 
@@ -653,4 +654,88 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let (h, [_, a], written) = swapped(two_sessions(), &[pause()], 40, Some(1));
     let written = written[1].lock().unwrap();
     refuses_broken_states(&sessions::Sessions::restorer(), h.settings(a), &written);
+}
+
+#[test]
+fn only_a_proven_pause_before_loss_or_eof_ends_a_session() {
+    use escapement_tickwave_decode::Cut::*;
+    let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2)]);
+    for (count, partial) in [(0, false), (1, true), (4, true), (12, true), (20, true)] {
+        let n = starts[1] + count;
+        let rises: Vec<_> = (0..n).map(|k| 100 + k as Tick * 10).collect();
+        let mut w = wire(&b[..n], &rises);
+        let (h, [_, a]) = run(w.clone(), &[]).unwrap();
+        let last = of(&h, a, sessions::SESSION)[0].end.unwrap();
+        for boundary in [Gap, RecordingEnd] {
+            for tail in [999, 1000, 1001] {
+                let at = last + tail;
+                w.end = at;
+                w.lines[0].gaps.clear();
+                if boundary == Gap {
+                    w.end += 300;
+                    w.lines[0].gaps.push(Span {
+                        start: at,
+                        end: w.end,
+                    });
+                }
+                let (h, [_, a]) = run(w.clone(), &[("pause", ns(1000))]).unwrap();
+                let proven = !partial && tail > 1000;
+                for kind in [sessions::SESSION, sessions::GROUP] {
+                    let items = of(&h, a, kind);
+                    assert_eq!(items.len(), 1);
+                    assert_eq!(
+                        items[0].cut,
+                        (!proven).then_some(boundary),
+                        "{count} bits, tail {tail}, {boundary:?}"
+                    );
+                    // Complete where the pause is proven, or at the recording's end; a gap short
+                    // of one leaves it incomplete. Its end is its last transfer's either way.
+                    let status = match boundary {
+                        Gap if !proven => Status::Incomplete(sessions::GAP_CUT),
+                        _ => Status::Complete,
+                    };
+                    assert_eq!(
+                        (items[0].end, items[0].status),
+                        (Some(last), Some(status)),
+                        "{count} bits, tail {tail}, {boundary:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_partial_request_survives_a_gap_across_turns_and_checkpoint_restarts() {
+    let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2), dp_read(8, 3)]);
+    let rises: Vec<_> = (0..b.len()).map(|i| 100 + i as Tick * 10).collect();
+    let mut w = wire(&b, &rises);
+    w.lines[0].gaps.push(Span {
+        start: rises[starts[1] + 4],
+        end: rises[starts[2] - 1],
+    });
+    let settings = [("pause", ns(30))];
+    for every in [None, Some(1)] {
+        let (h, [_, a], _) = swapped(w.clone(), &settings, 16, every);
+        let got = of(&h, a, sessions::SESSION);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+        assert_eq!(got[1].cut, None);
+    }
+}
+
+#[test]
+fn an_unfinished_data_phase_uses_the_same_start_as_the_whole_transfer() {
+    let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2)]);
+    let rises: Vec<_> = (0..b.len()).map(|i| 100 + i as Tick * 10).collect();
+    let (h, [swd, _]) = run(wire(&b, &rises), &[]).unwrap();
+    let ts = of(&h, swd, swd::TRANSFER);
+    let elapsed = (ts[1].start - ts[0].end.unwrap()) as u64;
+    let n = starts[1] + 12;
+    let w = wire(&b[..n], &rises[..n]);
+    for pause in [elapsed - 1, elapsed] {
+        let (h, [_, a]) = run(w.clone(), &[("pause", ns(pause))]).unwrap();
+        let s = of(&h, a, sessions::SESSION);
+        assert_eq!(s[0].cut.is_some(), pause == elapsed);
+    }
 }

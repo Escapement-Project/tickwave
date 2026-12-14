@@ -2221,7 +2221,8 @@ fn selected_names_the_item_and_a_step_goes_among_the_windows_items() {
     let selected = h.state().decode.selected(&h.state().decoded).unwrap();
     assert_eq!(selected.citation, "swd/transfer/377095057");
     assert_eq!(selected.kind, "transfer");
-    assert_eq!(selected.span, 377_094_557..377_140_560);
+    assert_eq!(selected.start, 377_094_557);
+    assert_eq!(selected.end, Some(377_140_560));
     assert!(can(&h, Step::Next));
     step(&mut h, Step::Next);
     h.run_steps(2);
@@ -2263,7 +2264,8 @@ fn the_panels_next_looks_past_the_window_and_centres_what_it_finds() {
     h.run_steps(2);
     let found = h.state().decode.selected(&h.state().decoded).unwrap();
     assert_eq!(found.citation, "swd/transfer/384245612");
-    assert_eq!(found.span, 384_245_112..384_291_141);
+    assert_eq!(found.start, 384_245_112);
+    assert_eq!(found.end, Some(384_291_141));
     // Its middle, 384_268_126.5, less half of the window's 56_003 ticks, rounded.
     assert_eq!(h.state().state.window, Window::At(384_240_125..384_296_128));
 }
@@ -5412,4 +5414,22 @@ fn tab_goes_round_the_decoded_graph_by_named_stops() {
             .all(|l| l.as_ref().is_some_and(|l| !l.is_empty())),
         "{stops:?}"
     );
+}
+
+#[test]
+fn the_selected_session_cut_at_eof_keeps_its_start_and_has_no_duration() {
+    use escapement_tickwave_decode::Id;
+    use escapement_tickwave_decoders::sessions::SESSION;
+    let mut h = configuring(
+        &format!("{SESSIONS}\nsettings = {{ pause = \"20 s\" }}"),
+        377_084_557..377_294_557,
+    );
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.selected = Some((1, Id::new(SESSION, 377_095_057)));
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::Selected;
+    h.run_steps(3);
+    let s = h.state().decode.selected(&h.state().decoded).unwrap();
+    assert_eq!(s.start, 377_094_557);
+    assert_eq!(s.end, None);
+    h.get_by_label("end not recorded (recording ended)");
 }

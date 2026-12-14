@@ -1,10 +1,10 @@
 # The expected output of decoder cjtag on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder cjtag major 1 output 1 state 1
+decoder cjtag major 1 output 2 state 1
 
 case cjtag analysis cjtag
 fixture testdata/decoders/cjtag.tickwave blake3:3c8252b064c4ab93edfd6843a3b35177c9c22456c4ef2c06ad618d914e9ef779
-items 2234 sha256 021cf65b26685c9972b4e395f91f67199891ff244ee31f64850f9919f4162b39
+items 2234 sha256 31a1b04af9eb28ea62bf93fd8225a955082897e17f6b74742ff038cc21536b5b
 kind check 8
 kind command 10
 kind escape 2
@@ -155,7 +155,7 @@ c8b3c056 54eb7fd5 999abe5d 9925f326 befff6ea 6b70aed7 a2fd82fe f18e778b
 70be8c57 5858b60a da2c2e88 64260384 aea0dbda 774d9efe 6039572b e54c889b
 f176c05c 575ebf8d 67ee98d5 e3a59ccd 57a7564e 515113d0 b2246964 19171edb
 585c823f c8f02cd0 b377ea83 bae868d7 f8618c50 2d162c5c 611f77a9 7a3a7f08
-715a86bd d0cd6a6b 297e1048 2dd5ce67 a1d9fd6f 9cbbc140 f0f733ae fb2dff74
+715a86bd d0cd6a6b 297e1048 06aa5f5a a1d9fd6f 9cbbc140 f0f733ae fb2dff74
 50a06dbb db4fed23 ef9252e5 3c77b3a7 959d5792 59cd2dbb 61f9f705 c33c15ae
 4489d9e3 408aee06 3b4f3f56 cdf2c098 cb0ccb6a e1a4e37d 4d6f7165 e47932d5
 2298c357 0e6bb238 461d4d81 1dfa4653 cde2ab77 300c6ac0 d5688fb1 96afc173
@@ -293,8 +293,8 @@ bbec7811 b2a40ec1 1699c44c 5717b4d0 3709a750 28206ba4 2a9cc03b 541ddbb7
 02364ed6 7ee8ee09 b72c3eea 8f4e2bdb 7b3eca1c 7b45540a 51fdfb8e ec944108
 a74a5209 d655c4a7 db8cb5cf b2ca47ab 63771d39 93f7a0fc 0834b635 eb9d43ca
 dfc07aea 492dff2e 8f9f1138 1602f1ac 85226030 bf1b8612 91c1f53e 5a81d23c
-eeb7de06 5ab82216 006ab146 ef580911 62e0b446 09564b11 974aca26 25fdc532
-b7154cc0 1c160020
+eeb7de06 5ab82216 006ab146 ef580911 62e0b446 09564b11 974aca26 2898a9d8
+b7154cc0 9edd413f
 checkpoints 3
 100000 117 aec854ac
 200000 133 c0e00594

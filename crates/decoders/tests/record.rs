@@ -183,8 +183,8 @@ fn bound(rec: &Arc<Recording>, recipe: &Recipe, reg: &Registry, keep: &[Span]) -
 /// An item in full, as the tests compare it.
 fn shown(i: &Item) -> String {
     format!(
-        "{:?} {} {:?} {:?} {:?} {:?} {:?}",
-        i.id, i.start, i.end, i.status, i.fields, i.links, i.seqs
+        "{:?} {} {:?} {:?} {:?} {:?} {:?} {:?}",
+        i.id, i.start, i.end, i.status, i.cut, i.fields, i.links, i.seqs
     )
 }
 
@@ -737,6 +737,35 @@ fn each_matching_rule_takes_or_leaves_its_part() {
     want.insert("clock".into(), (true, true));
     assert_eq!(each, want);
     assert!(swd.is_err());
+
+    // Either deploy order leaves the SWD chain to a fresh pass.
+    let old = changed(&reg, "swd", |d| d.output -= 1);
+    let mut head = w.head.clone();
+    head.analyses
+        .iter_mut()
+        .find(|a| a.id == "swd")
+        .unwrap()
+        .output -= 1;
+    for a in &mut head.analyses {
+        for item in &mut a.summaries {
+            if let rec::ItemState::Closed {
+                cause: c @ Some(0x1000..),
+                ..
+            } = &mut item.state
+            {
+                *c = (c.unwrap() & 0xfff).checked_sub(1);
+            }
+        }
+    }
+    let (payload, _) = rec::payload(&head, &w.density, &w.chains).unwrap();
+    let previous = rec::record(&payload);
+    for (reader, record) in [(&old, &w.record), (&reg, &previous)] {
+        let (each, checkpoints, _) = reading(&recipe, reader, record);
+        let mut want = all(false);
+        want.insert("clock".into(), (true, true));
+        assert_eq!(each, want);
+        assert!(checkpoints.is_err());
+    }
 
     // Another output version: the analysis and what reads it are left.
     let reg2 = changed(&reg, "adiv5", |d| d.output += 1);
@@ -2062,4 +2091,47 @@ fn a_window_from_a_checkpoint_under_an_output_only_setting_holds_what_a_pass_und
             }
         }
     }
+}
+
+#[test]
+fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
+    let (rec, recipe) = swd();
+    let reg = registry();
+    let old = changed(&reg, "swd-sessions", |d| {
+        d.contract = Contract { major: 1, minor: 1 }
+    });
+    let w = written(&rec, &recipe, &reg);
+    let mut items = w
+        .head
+        .analyses
+        .iter()
+        .find(|a| a.id == "sessions")
+        .unwrap()
+        .summaries[..1]
+        .to_vec();
+    let h = bound(&rec, &recipe, &reg, &[]);
+    let a = h.index("sessions").unwrap();
+    for raw in [
+        0x1000, 0x1001, 0x2000, 0x2001, 0x1100, 0x1101, 0x3000, 0xffff,
+    ] {
+        let rec::ItemState::Closed { cause, .. } = &mut items[0].state else {
+            panic!()
+        };
+        *cause = Some(raw);
+        let decoded = h.summaries_from_data(a, &items);
+        assert_eq!(
+            decoded.is_ok(),
+            matches!(raw, 0x1000 | 0x1001 | 0x2000 | 0x2001),
+            "{raw:x}"
+        );
+    }
+    let old = bound(&rec, &recipe, &old, &[]);
+    let rec::ItemState::Closed { cause, .. } = &mut items[0].state else {
+        panic!()
+    };
+    *cause = Some(0x1000);
+    assert!(
+        old.summaries_from_data(old.index("sessions").unwrap(), &items)
+            .is_err()
+    );
 }

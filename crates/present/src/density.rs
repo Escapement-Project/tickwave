@@ -2757,7 +2757,12 @@ mod tests {
                     } else {
                         Status::Complete
                     };
-                    ops.push(Op::Close { id, end, status });
+                    ops.push(Op::Close {
+                        cut: None,
+                        id,
+                        end,
+                        status,
+                    });
                     closed[k] = true;
                 }
             }
@@ -2879,6 +2884,7 @@ mod tests {
                     });
                     ops.push(driven(p, 0, start, (start + 4).min(end), 1));
                     ops.push(Op::Close {
+                        cut: None,
                         id: p,
                         end: (start + 4).min(end),
                         status: Status::Complete,
@@ -2895,6 +2901,7 @@ mod tests {
                         ops.push(driven(id, 1, end - 3, end, 0));
                     }
                     ops.push(Op::Close {
+                        cut: None,
                         id,
                         end,
                         status: Status::Complete,
@@ -2972,6 +2979,7 @@ mod tests {
                 driver: Some(Role(0)),
             }));
             ops.push(Op::Close {
+                cut: None,
                 id,
                 end,
                 status: Status::Complete,
@@ -3302,6 +3310,7 @@ mod tests {
                             start: 10,
                         },
                         Op::Close {
+                            cut: None,
                             id,
                             end: 11,
                             status: Status::Complete,
@@ -3325,6 +3334,7 @@ mod tests {
             store
                 .apply_batch(
                     &[Op::Close {
+                        cut: None,
                         id: long,
                         end: anchor + 1,
                         status: Status::Complete,
@@ -3356,6 +3366,7 @@ mod tests {
                     start,
                 },
                 Op::Close {
+                    cut: None,
                     id,
                     end: start + len,
                     status: Status::Complete,
@@ -3406,6 +3417,7 @@ mod tests {
                     start,
                 },
                 Op::Close {
+                    cut: None,
                     id,
                     end: start + 40,
                     status: Status::Complete,
@@ -3474,7 +3486,12 @@ mod tests {
                         parent: None,
                         start,
                     },
-                    escapement_tickwave_decode::Op::Close { id, end, status },
+                    escapement_tickwave_decode::Op::Close {
+                        cut: None,
+                        id,
+                        end,
+                        status,
+                    },
                 ];
                 store.apply_batch(&ops, 8).unwrap();
             }
@@ -3531,12 +3548,14 @@ mod tests {
                     start: at,
                 });
                 ops.push(Op::Close {
+                    cut: None,
                     id: part,
                     end: at + 15,
                     status,
                 });
             }
             ops.push(Op::Close {
+                cut: None,
                 id,
                 end: start + 80,
                 status: Status::Complete,

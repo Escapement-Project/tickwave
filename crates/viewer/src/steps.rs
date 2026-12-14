@@ -99,11 +99,12 @@ pub fn named<'a>(
     mark: impl Fn(usize) -> &'a Mark,
     steps: &[usize],
     citation: &str,
-    span: &Range<i64>,
+    start: i64,
+    end: Option<i64>,
 ) -> Option<usize> {
     steps.iter().position(|&i| {
         let m = mark(i);
-        m.target.as_deref() == Some(citation) || (m.start == span.start && m.end == Some(span.end))
+        m.target.as_deref() == Some(citation) || (end.is_some() && m.start == start && m.end == end)
     })
 }
 
@@ -155,13 +156,13 @@ mod tests {
             }
             "named" => {
                 let item = &args["item"];
-                let span = item["start"].as_i64().unwrap()..item["end"].as_i64().unwrap();
                 let steps = of_kind(&list, kind);
                 json!(named(
                     |i| &list[i],
                     &steps,
                     item["citation"].as_str().unwrap(),
-                    &span
+                    item["start"].as_i64().unwrap(),
+                    item["end"].as_i64()
                 ))
             }
             "count" => json!(count(

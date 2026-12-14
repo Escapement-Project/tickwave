@@ -83,6 +83,7 @@ pub fn open(id: Id, start: Tick) -> Op {
 
 pub fn close(id: Id, end: Tick) -> Op {
     Op::Close {
+        cut: None,
         id,
         end,
         status: Status::Complete,
