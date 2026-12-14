@@ -1039,9 +1039,10 @@ pub fn generator_head(
     )
 }
 
-/// A carried generator file's first line (`Writer::head`): `keys` as they stand, with `source` and
-/// `recording_id` given, in the order ANNOTATIONS.md shows a first line's keys, the others after.
-fn carried_head(
+/// A carried generator file's first line (`Writer::head`), without its newline: `keys` as they
+/// stand, with `source` and `recording_id` given, in the order ANNOTATIONS.md shows a first line's
+/// keys, the others after.
+pub fn carried_head(
     source: &str,
     recording_id: ContentId,
     keys: &serde_json::Map<String, serde_json::Value>,

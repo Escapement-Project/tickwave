@@ -10,17 +10,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, SeekFrom, Write};
 use std::sync::Arc;
 
+use escapement_tickwave_format::annotations::overlays::{
+    LABEL_BYTES, OVERLAYS_AT_MOST, UNDASHED_AT_MOST,
+};
+use escapement_tickwave_format::annotations::roles::DASH_AT_MOST;
 use escapement_tickwave_format::annotations::{self, ExactTicks, Time};
 use escapement_tickwave_format::encode::{Bundle, EncodeError, Options, encode_to};
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Derived, Header, JSON_SAFE};
+use escapement_tickwave_format::header::{
+    AnalogCoding, ChannelKind, ContentId, Derived, Header, JSON_SAFE,
+};
 use escapement_tickwave_format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_format::model::{
     Channel, ChannelData, Kept, Offset, Ratio, Recording, Shaping, Source,
 };
+use escapement_tickwave_format::writer::{carried_head, generator_head};
 
 use crate::convert::{Pass, Progress, counted};
 use crate::recording::{Check, Opened};
-use crate::shape::{self, AnalogCut, Keep, Span, exact, off_grid, rounded};
+use crate::shape::{self, AnalogCut, Keep, Span, check_time, exact, off_grid, rounded};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -52,6 +59,20 @@ pub enum Error {
     },
     #[error("input {input} is given a stretch and two marks, which give one each")]
     TwoStretches { input: usize },
+    #[error("input {input} ({stem}) is given an anchor and an alignment, which each place it")]
+    AnchorAndAlign { input: usize, stem: String },
+    #[error(
+        "input {input} ({stem}) is given an anchor, and input 1 none: an anchored input moves so \
+         its anchor lands on input 1's"
+    )]
+    FirstUnanchored { input: usize, stem: String },
+    #[error("input {input} ({stem}): its anchor {anchor}: {why}")]
+    NoAnchor {
+        input: usize,
+        stem: String,
+        anchor: String,
+        why: String,
+    },
     /// The inputs' generators declare one paint role differently, or a declaration breaks a rule
     /// (ANNOTATIONS.md, "Roles"): every problem, joined.
     #[error("the inputs' paint roles: {0}")]
@@ -259,6 +280,73 @@ pub struct InputSettings {
     /// The channels to take, by the input's names, in order, each renamed where a name is given.
     /// None given takes every channel under its own name.
     pub channels: Vec<(String, Option<String>)>,
+    /// An anchor, which places the input as an alignment does: it moves so its anchor lands where
+    /// input 1's lies. Input 1 takes one where any input does.
+    pub anchor: Option<Anchor>,
+}
+
+/// Where an input's anchor lies, in the input's own time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    /// A tick of the input's axis, such as an annotation's start.
+    Tick(i64),
+    /// The first edge of a digital channel, by the input's own name for it, that rises, or falls,
+    /// at or after a time in the input's own time, or from its start.
+    Edge {
+        channel: String,
+        rise: bool,
+        from: Option<String>,
+    },
+}
+
+impl Anchor {
+    /// An edge as `--anchor` gives one: `<channel>:rise` or `<channel>:fall`, then `@<time>` where
+    /// it has one. It splits at the last colon, so a channel's name may hold one.
+    pub fn edge(text: &str) -> Result<Self, String> {
+        let wrong = || {
+            format!(
+                "{text:?}: an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"
+            )
+        };
+        let (channel, edge) = text.rsplit_once(':').ok_or_else(wrong)?;
+        let (edge, from) = match edge.split_once('@') {
+            Some((edge, time)) => (edge, Some(time)),
+            None => (edge, None),
+        };
+        let rise = match edge {
+            "rise" => true,
+            "fall" => false,
+            _ => return Err(wrong()),
+        };
+        if channel.is_empty() || from == Some("") {
+            return Err(wrong());
+        }
+        from.map(check_time).transpose()?;
+        Ok(Self::Edge {
+            channel: channel.to_owned(),
+            rise,
+            from: from.map(str::to_owned),
+        })
+    }
+}
+
+impl std::fmt::Display for Anchor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Anchor::Tick(t) => write!(f, "tick {t}"),
+            Anchor::Edge {
+                channel,
+                rise,
+                from,
+            } => {
+                write!(f, "{channel}:{}", if *rise { "rise" } else { "fall" })?;
+                match from {
+                    Some(t) => write!(f, "@{t}"),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -278,6 +366,11 @@ pub struct Settings {
     pub block_kib: u32,
     /// The merged file's name without its extension, which names the generator files it bundles.
     pub stem: String,
+    /// Overlay the channels the inputs share: for each name two or more inputs give an analog or
+    /// derived channel, an `[[overlay]]` table of each input's (ANNOTATIONS.md, "Overlays"). The
+    /// merged recording then bundles nothing, and `Merged::sidecar` holds its whole sidecar,
+    /// tables and carried generator files, to go beside it.
+    pub overlay: bool,
 }
 
 impl Default for Settings {
@@ -292,6 +385,7 @@ impl Default for Settings {
             level: 19,
             block_kib: 1024,
             stem: "merged".into(),
+            overlay: false,
         }
     }
 }
@@ -325,7 +419,7 @@ pub enum Note {
         stem: String,
         file: String,
     },
-    /// Generated annotations carried into the merged recording's bundle.
+    /// Generated annotations carried into the merged recording's sidecar.
     AnnotationsCarried {
         input: usize,
         stem: String,
@@ -348,6 +442,11 @@ pub enum Note {
         generator: String,
         keys: Vec<String>,
     },
+    /// No overlay to write, as no two inputs give an analog or derived channel one name: the
+    /// merged recording bundles its sidecar as it would without `Settings::overlay`.
+    NoOverlays,
+    /// More names shared than a sidecar holds overlays: the first `OVERLAYS_AT_MOST` overlaid.
+    OverlaysLeftOut { shared: usize },
 }
 
 impl Note {
@@ -358,6 +457,7 @@ impl Note {
             Note::GeneratorRenamed { .. }
                 | Note::AnnotationsCarried { .. }
                 | Note::KeysCarried { .. }
+                | Note::NoOverlays
         )
     }
 }
@@ -414,6 +514,16 @@ impl std::fmt::Display for Note {
                  version doesn't know, {}",
                 keys.join(", ")
             ),
+            Note::NoOverlays => write!(
+                f,
+                "no two inputs give an analog or derived channel one name, so no overlay is \
+                 written, and the sidecar is bundled"
+            ),
+            Note::OverlaysLeftOut { shared } => write!(
+                f,
+                "the inputs share {shared} names, and a sidecar holds {OVERLAYS_AT_MOST} overlays \
+                 at most: the first {OVERLAYS_AT_MOST} are written"
+            ),
         }
     }
 }
@@ -421,6 +531,9 @@ impl std::fmt::Display for Note {
 pub struct Merged {
     pub header: Header,
     pub notes: Vec<Note>,
+    /// The merged recording's whole sidecar where it bundles none, to go beside it: each file's
+    /// name and text, the hand-written file first. Only `Settings::overlay` gives one.
+    pub sidecar: Option<Vec<(String, String)>>,
 }
 
 fn gcd(mut a: u128, mut b: u128) -> u128 {
@@ -749,13 +862,86 @@ struct Chosen {
     /// Each output channel's kept span, in its input's ticks.
     keeps: Vec<Option<Span>>,
     units: Vec<Option<String>>,
-    /// Each input's stretch as given, and its alignment.
+    /// Each input's stretch as given, its alignment, and its anchor, found.
     stretches: Vec<Option<Ratio>>,
     aligns: Vec<Option<Alignment>>,
+    anchors: Vec<Option<Anchored>>,
 }
 
-/// The merge's plan from its settings: the layout, and what it notes.
-fn plan(inputs: &[Input], settings: &Settings) -> Result<(Layout, Vec<Note>), Error> {
+/// An input's anchor, found.
+#[derive(Clone, Copy, Debug)]
+enum Anchored {
+    /// A tick of the input's axis.
+    Axis(i64),
+    /// A tick of the input's source `source`, its channel's own offset added: where an edge lies.
+    Source { source: usize, tick: i64 },
+}
+
+/// Where input `number`'s `anchor` lies: an edge is looked for through its channel's index.
+fn anchored(number: usize, input: &Input, anchor: &Anchor) -> Result<Anchored, Error> {
+    let (channel, rise, from) = match anchor {
+        Anchor::Tick(t) => return Ok(Anchored::Axis(*t)),
+        Anchor::Edge {
+            channel,
+            rise,
+            from,
+        } => (channel, *rise, from),
+    };
+    let refused = |why: String| Error::NoAnchor {
+        input: number,
+        stem: input.stem.clone(),
+        anchor: anchor.to_string(),
+        why,
+    };
+    let r = &input.recording;
+    let Some(c) = r.channels.iter().position(|c| c.name == *channel) else {
+        if r.derived.iter().any(|d| d.name == *channel) {
+            return Err(refused(format!(
+                "{channel:?} is a derived channel, and an edge is a digital channel's"
+            )));
+        }
+        return Err(refused(format!(
+            "it has no channel {channel:?}; it has {:?}",
+            r.channels.iter().map(|c| &c.name).collect::<Vec<_>>()
+        )));
+    };
+    let ch = &r.channels[c];
+    if !matches!(ch.data, ChannelData::Digital(_)) {
+        return Err(refused(format!(
+            "{channel:?} is analog, and an edge is a digital channel's"
+        )));
+    }
+    // The first tick at or after the time: an edge lies on a tick.
+    let at = match from {
+        Some(t) => {
+            let (n, d) = signed(&exact(t, r.timebase).map_err(&refused)?);
+            (-(-n).div_euclid(d)).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+        }
+        None => i64::MIN,
+    };
+    let edge = if rise { "rising" } else { "falling" };
+    let k = input.check.first_edge(c, at, rise)?.ok_or_else(|| {
+        refused(match from {
+            Some(t) => format!("{channel:?} has no {edge} edge at or after {t}"),
+            None => format!("{channel:?} has no {edge} edge"),
+        })
+    })?;
+    Ok(Anchored::Source {
+        source: ch.source as usize,
+        tick: k + ch.shaping.offset.as_ref().map_or(0, |o| o.ticks),
+    })
+}
+
+/// The merge's plan from its settings.
+struct Plan {
+    layout: Layout,
+    notes: Vec<Note>,
+    /// Each of the layout's channels, then each of its derived channels: its input, counted from
+    /// 0, and its name there.
+    from_inputs: Vec<(usize, String)>,
+}
+
+fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
     if inputs.len() < 2 {
         return Err(Error::TooFew(inputs.len()));
     }
@@ -795,7 +981,23 @@ fn plan(inputs: &[Input], settings: &Settings) -> Result<(Layout, Vec<Note>), Er
         Err(_) => place(inputs, &chosen, fastest),
     }?;
     notes.extend(derived_notes(inputs, &chosen, &layout));
-    Ok((layout, notes))
+    let from_inputs = (layout.channels.iter())
+        .map(|c| {
+            let name = &inputs[c.input].recording.channels[c.channel].name;
+            (c.input, name.clone())
+        })
+        .chain(layout.derived.iter().map(|d| {
+            let (j, _, own) = (chosen.derived.iter())
+                .find(|(_, e, _)| e.name == d.name)
+                .expect("place keeps only derived channels choose carried");
+            (*j, own.name.clone())
+        }))
+        .collect();
+    Ok(Plan {
+        layout,
+        notes,
+        from_inputs,
+    })
 }
 
 /// The channels a merge takes and the settings resolved to them.
@@ -803,6 +1005,21 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
     let defaults = InputSettings::default();
     let input_settings = |j: usize| settings.inputs.get(j).unwrap_or(&defaults);
     let mut notes = Vec::new();
+    for (j, input) in inputs.iter().enumerate() {
+        let s = input_settings(j);
+        if s.anchor.is_some() && s.align.is_some() {
+            return Err(Error::AnchorAndAlign {
+                input: j + 1,
+                stem: input.stem.clone(),
+            });
+        }
+        if s.anchor.is_some() && input_settings(0).anchor.is_none() {
+            return Err(Error::FirstUnanchored {
+                input: j + 1,
+                stem: input.stem.clone(),
+            });
+        }
+    }
 
     // Each output channel: (input, input channel, name), named in order, an input's derived
     // channels after its stored ones.
@@ -811,6 +1028,7 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
     let mut derived = Vec::new();
     let mut stretches = Vec::with_capacity(inputs.len());
     let mut aligns = Vec::with_capacity(inputs.len());
+    let mut anchors = Vec::with_capacity(inputs.len());
     for (j, input) in inputs.iter().enumerate() {
         let number = j + 1;
         let r = &input.recording;
@@ -836,6 +1054,11 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
         }
         stretches.push(stretch);
         aligns.push(align);
+        anchors.push(
+            (s.anchor.as_ref())
+                .map(|a| anchored(number, input, a))
+                .transpose()?,
+        );
         let wanted: Vec<(usize, Option<&str>)> = if s.channels.is_empty() {
             (0..r.channels.len()).map(|c| (c, None)).collect()
         } else {
@@ -996,6 +1219,7 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
             units,
             stretches,
             aligns,
+            anchors,
         },
         notes,
     ))
@@ -1231,6 +1455,22 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
         })?;
         placements.push((stretch, q, align));
     }
+    // An anchored input moves so its anchor lands on the tick where input 1's lies.
+    if let Some(first) = chosen.anchors[0] {
+        let at = |j: usize, a: Anchored, (stretch, q, _): (Ratio, Ratio, i64)| {
+            anchor_at(&inputs[j].recording, a, stretch, q, timebase).ok_or_else(|| Error::Stretch {
+                input: j + 1,
+                stretch: stretched(stretch),
+            })
+        };
+        let target = at(0, first, placements[0])?;
+        for j in 1..inputs.len() {
+            if let Some(a) = chosen.anchors[j] {
+                let moved = target - at(j, a, placements[j])?;
+                placements[j].2 = within(|| format!("input {}'s move", j + 1), moved)?;
+            }
+        }
+    }
     let source_offsets = source_offsets(inputs.iter().map(|i| &i.recording));
 
     // Each channel's cut in its source's ticks, and where its kept span would start were the
@@ -1412,6 +1652,27 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
         channels,
         derived,
     })
+}
+
+/// Where `anchor` lies on an axis at `timebase` for its input `r`, placed by `stretch`, a tick of
+/// which is `q` of the axis's, before its alignment and the merged recording's start: where
+/// `place` puts an edge, and `carried` an annotation.
+fn anchor_at(
+    r: &Recording,
+    anchor: Anchored,
+    stretch: Ratio,
+    q: Ratio,
+    timebase: Ratio,
+) -> Option<i128> {
+    match anchor {
+        Anchored::Axis(t) => Some(scaled(t, q)),
+        Anchored::Source { source, tick } => {
+            let s = r.sources.get(source)?;
+            let m =
+                compose(s.stretch, stretch).and_then(|st| axis_ratio(st, timebase, s.timebase))?;
+            Some(scaled(s.origin, q) + scaled(tick, m))
+        }
+    }
 }
 
 /// The derived channels `choose` carried that `place` left out, as notes: their operands are
@@ -1782,7 +2043,11 @@ pub fn merge<F: Write + Seek>(
     out: &mut F,
 ) -> Result<Merged, Error> {
     let inputs = open()?;
-    let (mut layout, mut notes) = plan(&inputs, settings)?;
+    let Plan {
+        mut layout,
+        mut notes,
+        from_inputs,
+    } = plan(&inputs, settings)?;
     let (annotations, roles, heads) = carried(&inputs, &layout, &mut notes);
     // One name declared differently by two inputs' generators would leave the merged sidecar
     // refused by every reader.
@@ -1791,6 +2056,18 @@ pub fn merge<F: Write + Seek>(
     if !problems.is_empty() {
         return Err(Error::Roles(problems.join("; ")));
     }
+    let overlays = if settings.overlay {
+        overlays(&inputs, &layout, &from_inputs, &mut notes)
+    } else {
+        Vec::new()
+    };
+    // With an overlay to write, the whole sidecar goes beside the merged recording, and nothing
+    // is bundled, so nothing is stored twice.
+    let (bundled, beside) = if overlays.is_empty() {
+        ((annotations, heads), None)
+    } else {
+        ((Vec::new(), Vec::new()), Some((annotations, heads)))
+    };
     // A cut digital channel's edges kept are counted before the declaration is written.
     if layout.channels.iter().any(|c| c.cut && c.samples.is_none()) {
         count_cut_edges(&mut layout, open()?)?;
@@ -1818,10 +2095,9 @@ pub fn merge<F: Write + Seek>(
             settings.block_kib
         ));
         o.analog = analog;
-        o.bundle = (!annotations.is_empty()).then(|| Bundle::generated(settings.stem.clone()));
-        o.annotations = annotations;
+        o.bundle = (!bundled.0.is_empty()).then(|| Bundle::generated(settings.stem.clone()));
+        (o.annotations, o.heads) = bundled;
         o.carried = true;
-        o.heads = heads;
         o
     };
     let recording = apply(&layout, inputs.into_iter().map(|i| i.recording).collect());
@@ -1833,10 +2109,131 @@ pub fn merge<F: Write + Seek>(
         std::io::BufWriter::with_capacity(1 << 20, &mut *out),
     )?;
     progress.end(Pass::Encode);
+    let sidecar = beside.map(|(annotations, heads)| {
+        let id = finished.header.content_id;
+        sidecar(&settings.stem, id, &overlays, annotations, &heads)
+    });
     Ok(Merged {
         header: finished.header,
         notes,
+        sidecar,
     })
+}
+
+/// An `[[overlay]]` table `Settings::overlay` writes: the name the inputs share, whether its
+/// channels share a unit, and each input's channel by its name in the merge, in input order.
+struct Shared {
+    name: String,
+    one_unit: bool,
+    traces: Vec<String>,
+}
+
+/// The tables `Settings::overlay` writes, at most `OVERLAYS_AT_MOST`, each noted where there are
+/// none or more: one for each name two or more inputs give an analog or derived channel, in the
+/// order of each one's first channel in the merge. `from_inputs` is `Plan`'s.
+fn overlays(
+    inputs: &[Input],
+    layout: &Layout,
+    from_inputs: &[(usize, String)],
+    notes: &mut Vec<Note>,
+) -> Vec<Shared> {
+    let channels = (layout.channels.iter())
+        .map(
+            |c| match &inputs[c.input].recording.channels[c.channel].data {
+                ChannelData::Analog(a) => Some((&*c.name, c.unit.as_deref().unwrap_or(&a.unit))),
+                ChannelData::Digital(_) => None,
+            },
+        )
+        .chain(layout.derived.iter().map(|d| Some((&*d.name, &*d.unit))));
+    // Each channel an overlay can hold: its name in its input, its input, its name in the merge,
+    // and its unit.
+    let copies: Vec<(&str, usize, &str, &str)> = (from_inputs.iter().zip(channels))
+        .filter_map(|((input, own), c)| c.map(|(name, unit)| (own.as_str(), *input, name, unit)))
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut shared: Vec<Shared> = (copies.iter())
+        .filter(|&&(own, ..)| seen.insert(own))
+        .filter_map(|&(own, ..)| {
+            let mut mine: Vec<_> = copies.iter().filter(|c| c.0 == own).collect();
+            mine.sort_by_key(|c| c.1);
+            (mine.len() >= 2).then(|| Shared {
+                name: own.to_owned(),
+                one_unit: mine.iter().all(|c| c.3 == mine[0].3),
+                traces: mine.iter().map(|c| c.2.to_owned()).collect(),
+            })
+        })
+        .collect();
+    if shared.is_empty() {
+        notes.push(Note::NoOverlays);
+    } else if shared.len() > OVERLAYS_AT_MOST {
+        notes.push(Note::OverlaysLeftOut {
+            shared: shared.len(),
+        });
+        shared.truncate(OVERLAYS_AT_MOST);
+    }
+    shared
+}
+
+/// The merged recording's whole sidecar, to go beside it in place of a bundle, for the recording
+/// `id`: the hand-written file, of version 1.2, the first to hold overlays, with `overlays` and an
+/// `include` of each carried generator's file; then those files, in the order of their
+/// generators' first annotations, each named after `stem` and its first line given `id`, as the
+/// writer bundles them.
+fn sidecar(
+    stem: &str,
+    id: ContentId,
+    overlays: &[Shared],
+    annotations: Annotations,
+    heads: &Heads,
+) -> Vec<(String, String)> {
+    let mut generators: Vec<String> = Vec::new();
+    let mut files: Vec<(String, String)> = Vec::new();
+    for (source, a) in annotations {
+        let g = match generators.iter().position(|g| *g == source) {
+            Some(g) => g,
+            None => {
+                let head = match heads.iter().find(|(name, _)| *name == source) {
+                    Some((_, keys)) => carried_head(&source, id, keys),
+                    None => generator_head(&source, None, id, &[]),
+                };
+                files.push((format!("{stem}.{source}.jsonl"), head + "\n"));
+                generators.push(source);
+                files.len() - 1
+            }
+        };
+        files[g].1 += &serde_json::to_string(&a).expect("a map serialises");
+        files[g].1.push('\n');
+    }
+    // A JSON string is a TOML basic string: serde_json escapes nothing TOML lacks.
+    let quoted = |s: &str| serde_json::to_string(s).expect("a string serialises");
+    let mut hand = format!(
+        "format = \"tickwave-annotations/1.2\"\nrecording_id = {}\n",
+        quoted(&id.to_string())
+    );
+    if !files.is_empty() {
+        let include: Vec<String> = files.iter().map(|(name, _)| quoted(name)).collect();
+        hand += &format!("include = [{}]\n", include.join(", "));
+    }
+    for t in overlays {
+        hand += "\n[[overlay]]\n";
+        if t.name.len() <= LABEL_BYTES {
+            hand += &format!("label = {}\n", quoted(&t.name));
+        }
+        let scale = if t.one_unit { "shared" } else { "own" };
+        hand += &format!("scale = \"{scale}\"\ntraces = [\n");
+        for (place, channel) in t.traces.iter().enumerate() {
+            hand += &format!("  {{ channel = {}", quoted(channel));
+            // A trace past the fourth gives its own dash: dots, further apart for each later one.
+            if place >= UNDASHED_AT_MOST {
+                let gap = ((place - 2) as f64).min(DASH_AT_MOST);
+                hand += &format!(", dash = [1, {gap}]");
+            }
+            hand += " },\n";
+        }
+        hand += "]\n";
+    }
+    files.insert(0, (format!("{stem}.annotations.toml"), hand));
+    files
 }
 
 /// A source as the order check names it.

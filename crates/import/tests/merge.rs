@@ -17,7 +17,7 @@ use escapement_tickwave_format::model::{
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
 use escapement_tickwave_import::merge::{
-    Error, Input, InputSettings, Merged, Settings, expected, merge, merged_timebase,
+    Anchor, Error, Input, InputSettings, Merged, Note, Settings, expected, merge, merged_timebase,
 };
 use escapement_tickwave_import::recording::read;
 
@@ -617,6 +617,7 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
         InputSettings {
             align: None,
             stretch: None,
+            anchor: None,
             channels: vec![
                 ("V".into(), Some("I".into())),
                 ("I".into(), Some("J".into())),
@@ -639,6 +640,7 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
         InputSettings {
             align: None,
             stretch: None,
+            anchor: None,
             channels: vec![("V".into(), Some("V2".into()))],
         },
     ]);
@@ -700,6 +702,7 @@ fn every_refusal_says_plainly_what_it_refuses() {
     let take = |channels: Vec<(&str, Option<&str>)>| InputSettings {
         align: None,
         stretch: None,
+        anchor: None,
         channels: channels
             .into_iter()
             .map(|(n, m)| (n.to_owned(), m.map(str::to_owned)))
@@ -1208,6 +1211,7 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
             InputSettings {
                 align: Some("1000".into()),
                 stretch: None,
+                anchor: None,
                 channels: vec![("I".into(), None)],
             },
         ])
@@ -2737,4 +2741,480 @@ fn a_generators_roles_come_over_with_it_and_two_inputs_must_declare_a_role_alike
         why,
         "role \"probe\": input 1 (analyser): in.dec.jsonl and input 2 (probe): in.dec.jsonl declare it differently (weight)"
     );
+}
+
+/// The marker line as a run at `rate` Hz sees it over 3,000 ticks, named `name`: high for 20 ticks
+/// every 100 from tick 100, and once more, from `pulse`, for 30 ticks between two of those.
+fn marker_run(name: &str, rate: u64, pulse: i64) -> Recording {
+    let timebase = Ratio::integer(rate).unwrap();
+    let mut edges: Vec<i64> = (1..30).flat_map(|k| [100 * k, 100 * k + 20]).collect();
+    edges.extend([pulse, pulse + 30]);
+    edges.sort_unstable();
+    Recording {
+        timebase,
+        length: 3_000,
+        channels: vec![digital(name, false, edges, 3_000)],
+        derived: Vec::new(),
+        sources: vec![source("marker", timebase)],
+    }
+}
+
+/// `marker_run`'s `digital 3.0` at 500 MHz with its pulse at 2,751, converted moved 40 ticks later,
+/// as a probe's delay is, beside an unmoved EN: so on its own axis its edges lie 40 ticks after
+/// their source ticks.
+fn delayed_marker() -> Vec<u8> {
+    use escapement_tickwave_import::convert::{self, Settings as ConvertSettings};
+    let open = || {
+        let mut r = marker_run("digital 3.0", 500_000_000, 2_751);
+        r.channels.push(digital("EN", false, vec![], 3_000));
+        Ok(r)
+    };
+    let mut out = Cursor::new(Vec::new());
+    convert::convert(
+        &open,
+        &ConvertSettings {
+            level: 3,
+            offsets: vec![("digital 3.0".into(), "40".into())],
+            ..ConvertSettings::default()
+        },
+        &Quiet,
+        &mut out,
+    )
+    .unwrap();
+    out.into_inner()
+}
+
+fn edge(channel: &str, rise: bool, from: Option<&str>) -> Anchor {
+    Anchor::Edge {
+        channel: channel.into(),
+        rise,
+        from: from.map(Into::into),
+    }
+}
+
+fn anchored(anchor: Anchor) -> InputSettings {
+    InputSettings {
+        anchor: Some(anchor),
+        ..InputSettings::default()
+    }
+}
+
+#[test]
+fn an_edge_anchor_reads_its_channel_at_the_last_colon_and_its_time_after_it() {
+    assert_eq!(
+        Anchor::edge("M:0:rise@1.6ms"),
+        Ok(edge("M:0", true, Some("1.6ms")))
+    );
+    assert_eq!(
+        Anchor::edge("digital 3.0:fall"),
+        Ok(edge("digital 3.0", false, None))
+    );
+    assert_eq!(Anchor::edge("M:rise:fall"), Ok(edge("M:rise", false, None)));
+    for wrong in ["M", "M:up", ":rise", "M:rise@"] {
+        assert_eq!(
+            Anchor::edge(wrong),
+            Err(format!(
+                "{wrong:?}: an edge is <channel>:rise or <channel>:fall, then @<time> where it has \
+                 one"
+            )),
+        );
+    }
+    assert!(Anchor::edge("M:rise@soon").is_err());
+}
+
+#[test]
+fn anchors_land_on_input_1s_to_the_tick_at_rates_that_differ_and_a_stretch() {
+    // 96 MHz, 500 MHz and 3 MHz merge at 12 GHz, 125, 24 and 4,000 merged ticks a tick of each.
+    // Each anchor is its run's pulse, looked for from past the periodic pulse before it: a's from
+    // 1,221, b's from 5.49 us, its 2,745, and c's from 1,630.
+    let files = [
+        (file(marker_run("DIO3", 96_000_000, 1_250)), "a", None),
+        (
+            file(marker_run("digital 3.0", 500_000_000, 2_751)),
+            "b",
+            None,
+        ),
+        (file(marker_run("M:0", 3_000_000, 1_650)), "c", None),
+    ];
+    let (out, merged) = run(
+        &files,
+        &settings(vec![
+            anchored(edge("DIO3", true, Some("1221"))),
+            InputSettings {
+                stretch: Some("+1000ppm".into()),
+                ..anchored(edge("digital 3.0", true, Some("5.49us")))
+            },
+            anchored(edge("M:0", true, Some("1630"))),
+        ]),
+    )
+    .unwrap();
+    // a's pulse at 1,250 × 125 = 156,250. b's, stretched, at floor(2,751 × 24 × 1.001) =
+    // floor(66,090.024), so b moves by 90,160; c's at 1,650 × 4,000 = 6,600,000, so c moves
+    // 6,443,750 earlier, and starts the merged recording.
+    assert_eq!(
+        origins(&merged.header),
+        [
+            (6_443_750, None),
+            (6_533_910, Some(90_160)),
+            (0, Some(-6_443_750))
+        ]
+    );
+    let (_, (edges, _)) = items(&out);
+    for e in &edges {
+        assert!(e.contains(&6_600_000), "{e:?}");
+    }
+}
+
+#[test]
+fn an_anchors_time_is_in_its_inputs_own_time_where_its_edges_lie() {
+    // b's pulse, at its source's 2,751, lies at its own 2,791: the first rise from its own 5.58 us,
+    // 2,790. From its source's 2,790 it would be the periodic one at 2,800, and from 5.58 us of the
+    // merged recording's ticks one near its start.
+    let a = || (file(marker_run("DIO3", 96_000_000, 1_250)), "a", None);
+    let b = || (delayed_marker(), "b", None);
+    let (out, merged) = run(
+        &[a(), b()],
+        &settings(vec![
+            anchored(edge("DIO3", true, Some("1221"))),
+            anchored(edge("digital 3.0", true, Some("5.58us"))),
+        ]),
+    )
+    .unwrap();
+    // 1,250 × 125 = 156,250, and 2,791 × 24 = 66,984: b moves by 89,266.
+    assert_eq!(origins(&merged.header), [(0, None), (89_266, Some(89_266))]);
+    let (_, (edges, _)) = items(&out);
+    assert!(edges[0].contains(&156_250) && edges[1].contains(&156_250));
+    // Without a time, the first such edge: a's at 100, b's at its own 140. 100 × 125 = 12,500, and
+    // 140 × 24 = 3,360.
+    let (_, merged) = run(
+        &[a(), b()],
+        &settings(vec![
+            anchored(edge("DIO3", true, None)),
+            anchored(edge("digital 3.0", true, None)),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(origins(&merged.header), [(0, None), (9_140, Some(9_140))]);
+}
+
+#[test]
+fn an_anchor_names_its_inputs_channel_as_the_input_does_taken_or_not() {
+    let a = || (file(marker_run("DIO3", 96_000_000, 1_250)), "a", None);
+    let first = || anchored(edge("DIO3", true, Some("1221")));
+    // Taken under another name: 2,751 × 24 = 66,024, so b moves by 90,226.
+    let b = || {
+        (
+            file(marker_run("digital 3.0", 500_000_000, 2_751)),
+            "b",
+            None,
+        )
+    };
+    let renamed = |anchor| InputSettings {
+        channels: vec![("digital 3.0".into(), Some("B".into()))],
+        ..anchored(anchor)
+    };
+    let (_, merged) = run(
+        &[a(), b()],
+        &settings(vec![
+            first(),
+            renamed(edge("digital 3.0", true, Some("5.49us"))),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(origins(&merged.header), [(0, None), (90_226, Some(90_226))]);
+    let err = run(
+        &[a(), b()],
+        &settings(vec![first(), renamed(edge("B", true, None))]),
+    )
+    .err()
+    .expect("refused");
+    assert_eq!(
+        err.to_string(),
+        "input 2 (b): its anchor B:rise: it has no channel \"B\"; it has [\"digital 3.0\"]"
+    );
+    // Not taken at all: the delayed marker's EN alone, placed by its marker's pulse.
+    let (_, merged) = run(
+        &[a(), (delayed_marker(), "b", None)],
+        &settings(vec![
+            first(),
+            InputSettings {
+                channels: vec![("EN".into(), None)],
+                ..anchored(edge("digital 3.0", true, Some("5.58us")))
+            },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(origins(&merged.header), [(0, None), (89_266, Some(89_266))]);
+}
+
+#[test]
+fn an_edge_rises_or_falls_from_its_channels_level_and_one_an_input_lacks_is_refused() {
+    let a = || (file(marker_run("DIO3", 96_000_000, 1_250)), "a", None);
+    let p = || (file(probe()), "probe", None);
+    // Both at 96 MHz. The probe's CLK is high from its start: it falls at 10 and 30, and rises at
+    // 20. a's marker rises at 100 and falls at 120.
+    for (rise, moved) in [(true, 80), (false, 110)] {
+        let (_, merged) = run(
+            &[a(), p()],
+            &settings(vec![
+                anchored(edge("DIO3", rise, None)),
+                anchored(edge("CLK", rise, None)),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(origins(&merged.header), [(0, None), (moved, Some(moved))]);
+    }
+    let first = || anchored(edge("DIO3", true, None));
+    let refused = |files: &[File<'_>], inputs| {
+        run(files, &settings(inputs))
+            .err()
+            .expect("refused")
+            .to_string()
+    };
+    assert_eq!(
+        refused(&[a(), p()], vec![first(), anchored(edge("X", true, None))]),
+        "input 2 (probe): its anchor X:rise: it has no channel \"X\"; it has [\"CLK\", \"I\"]"
+    );
+    assert_eq!(
+        refused(&[a(), p()], vec![first(), anchored(edge("I", false, None))]),
+        "input 2 (probe): its anchor I:fall: \"I\" is analog, and an edge is a digital channel's"
+    );
+    assert_eq!(
+        refused(
+            &[a(), (file(verge("V")), "verge", None)],
+            vec![first(), anchored(edge("P", true, None))]
+        ),
+        "input 2 (verge): its anchor P:rise: \"P\" is a derived channel, and an edge is a digital \
+         channel's"
+    );
+    assert_eq!(
+        refused(
+            &[a(), p()],
+            vec![first(), anchored(edge("CLK", true, Some("21")))]
+        ),
+        "input 2 (probe): its anchor CLK:rise@21: \"CLK\" has no rising edge at or after 21"
+    );
+    let once = Recording {
+        channels: vec![digital("U", false, vec![50], 300)],
+        ..probe()
+    };
+    assert_eq!(
+        refused(
+            &[a(), (file(once), "once", None)],
+            vec![first(), anchored(edge("U", false, None))]
+        ),
+        "input 2 (once): its anchor U:fall: \"U\" has no falling edge"
+    );
+    assert_eq!(
+        refused(
+            &[a(), p()],
+            vec![
+                first(),
+                InputSettings {
+                    align: Some("5".into()),
+                    ..anchored(edge("CLK", true, None))
+                }
+            ]
+        ),
+        "input 2 (probe) is given an anchor and an alignment, which each place it"
+    );
+    assert_eq!(
+        refused(
+            &[a(), p()],
+            vec![InputSettings::default(), anchored(edge("CLK", true, None))]
+        ),
+        "input 2 (probe) is given an anchor, and input 1 none: an anchored input moves so its \
+         anchor lands on input 1's"
+    );
+}
+
+#[test]
+fn an_anchor_in_a_merged_input_lies_where_its_source_puts_its_edge() {
+    // The merged input ticks at 12 GHz: the probe's source has its tick 0 at 1,000, and its CLK,
+    // high from its start, rises at 20 and is moved 1 later. With a third recording at 36 GHz, a
+    // tick of the merged input is 3 merged ticks and one of the probe 375; stretched by 1.001, they
+    // are 3.003 and 375.375. So the rise lies at floor(1,000 × 3.003) + floor(21 × 375.375) =
+    // 3,003 + 7,882 = 10,885, and X's, at 10, moves by 10,875.
+    let tb = Ratio::integer(36_000_000_000).unwrap();
+    let c = Recording {
+        timebase: tb,
+        length: 3_000,
+        channels: vec![digital("X", false, vec![10], 3_000)],
+        derived: Vec::new(),
+        sources: vec![source("third", tb)],
+    };
+    let (out, merged) = run(
+        &[(merged_input(), "m", None), (file(c), "third", None)],
+        &settings(vec![
+            InputSettings {
+                stretch: Some("+1000ppm".into()),
+                ..anchored(edge("probe/CLK", true, None))
+            },
+            anchored(edge("X", true, None)),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        origins(&merged.header),
+        [(0, None), (3_003, Some(3_003)), (10_875, Some(10_875))]
+    );
+    let (h, (edges, _)) = items(&out);
+    let names: Vec<&str> = h.channels.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["CLK", "probe/CLK", "I", "X"]);
+    assert!(
+        edges[1].contains(&10_885) && edges[3] == [10_885],
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn an_anchor_is_found_in_its_inputs_own_time_whatever_the_merge_moves_its_channel_by() {
+    let a = || (file(marker_run("DIO3", 96_000_000, 1_250)), "a", None);
+    let b = || {
+        (
+            file(marker_run("digital 3.0", 500_000_000, 2_751)),
+            "b",
+            None,
+        )
+    };
+    let anchors = || {
+        settings(vec![
+            anchored(edge("DIO3", true, Some("1221"))),
+            anchored(edge("digital 3.0", true, Some("5.49us"))),
+        ])
+    };
+    // b's channel moved 5 of its ticks later, 120 merged ones: b still moves by 156,250 − 2,751 ×
+    // 24 = 90,226, and its pulse lies 120 after a's.
+    let (out, merged) = run(
+        &[a(), b()],
+        &Settings {
+            offsets: vec![("digital 3.0".into(), "5".into())],
+            ..anchors()
+        },
+    )
+    .unwrap();
+    assert_eq!(origins(&merged.header), [(0, None), (90_226, Some(90_226))]);
+    let (_, (edges, _)) = items(&out);
+    assert!(edges[0].contains(&156_250) && edges[1].contains(&156_370));
+    assert!(!edges[1].contains(&156_250), "{edges:?}");
+}
+
+/// Two runs of `verge`, each carrying a line of generator `dec`, whose first line gives its
+/// version, on one of its channels.
+fn carrying() -> [File<'static>; 2] {
+    use serde_json::json;
+    let carry = |channel: &str, start: i64| {
+        let bytes = file(verge("V"));
+        let footer = Footer::parse_file(&bytes).unwrap();
+        let id = footer.header.content_id;
+        let line = json!({"id": format!("on/{start}"), "start": start, "channels": [channel]});
+        let jsonl = escapement_tickwave_format::writer::generator_file(
+            "dec",
+            Some("9f3c2e1"),
+            id,
+            &[line.to_string()],
+        );
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"in.dec.jsonl\"]\n"
+        );
+        let files = BTreeMap::from([
+            ("in.annotations.toml".to_owned(), hand),
+            ("in.dec.jsonl".to_owned(), jsonl),
+        ]);
+        escapement_tickwave_format::bundle::bundle(&bytes, &footer, files, 3).unwrap()
+    };
+    [(carry("V", 0), "a", None), (carry("I", 10), "b", None)]
+}
+
+#[test]
+fn overlay_puts_the_whole_sidecar_beside_the_merge_and_bundles_nothing() {
+    let overlaid = Settings {
+        stem: "m".into(),
+        overlay: true,
+        ..settings(vec![])
+    };
+    let (out, merged) = run(&carrying(), &overlaid).unwrap();
+    assert_eq!(bundled(&out), None);
+    let files = merged.sidecar.expect("the sidecar, to go beside the merge");
+    let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    // The second input's generator takes its stem, as a bundle names it.
+    assert_eq!(
+        names,
+        ["m.annotations.toml", "m.dec.jsonl", "m.b-dec.jsonl"]
+    );
+    let id = merged.header.content_id;
+    assert_eq!(
+        files[0].1,
+        format!(
+            "format = \"tickwave-annotations/1.2\"\nrecording_id = \"{id}\"\ninclude = \
+             [\"m.dec.jsonl\", \"m.b-dec.jsonl\"]\n\n\
+             [[overlay]]\nlabel = \"V\"\nscale = \"shared\"\ntraces = [\n  {{ channel = \"V\" }},\n  \
+             {{ channel = \"b/V\" }},\n]\n\n\
+             [[overlay]]\nlabel = \"I\"\nscale = \"shared\"\ntraces = [\n  {{ channel = \"I\" }},\n  \
+             {{ channel = \"b/I\" }},\n]\n\n\
+             [[overlay]]\nlabel = \"P\"\nscale = \"shared\"\ntraces = [\n  {{ channel = \"P\" }},\n  \
+             {{ channel = \"b/P\" }},\n]\n"
+        )
+    );
+    // The same merge without the overlay: the same recording, and the generator files it bundles
+    // are those beside, byte for byte.
+    let (plain, without) = run(
+        &carrying(),
+        &Settings {
+            overlay: false,
+            ..overlaid
+        },
+    )
+    .unwrap();
+    assert_eq!(without.header.content_id, id);
+    assert!(without.sidecar.is_none());
+    let in_bundle = bundled(&plain).expect("bundled without the overlay");
+    for (name, text) in &files[1..] {
+        assert_eq!(in_bundle.get(name), Some(text), "{name}");
+        assert!(text.starts_with("{\"format\":\"tickwave-annotations/1\",\"source\":"));
+        assert!(text.contains(&format!(
+            "\"version\":\"9f3c2e1\",\"recording_id\":\"{id}\""
+        )));
+    }
+    assert!(
+        in_bundle["m.annotations.toml"].contains("include = [\"m.dec.jsonl\", \"m.b-dec.jsonl\"]")
+    );
+    // The sidecar checks against the merged recording, and holds both annotations.
+    let included: Vec<escapement_tickwave_format::annotations::Included<'_>> = (files[1..].iter())
+        .map(|(name, text)| escapement_tickwave_format::annotations::Included { name, text })
+        .collect();
+    let checked = escapement_tickwave_format::annotations::resolve(
+        &files[0].1,
+        &included,
+        &merged.header,
+        None,
+    )
+    .unwrap();
+    let ids: Vec<&str> = checked.annotations.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["dec/on/0", "b-dec/on/10"]);
+}
+
+#[test]
+fn overlay_with_no_name_shared_bundles_as_without_it_and_says_so() {
+    use serde_json::json;
+    let line = json!({"id": "edge/100", "start": 100, "channels": ["CLK"]});
+    let files = [
+        (bundle_of(analyser(), &[line], &[], None), "analyser", None),
+        (file(probe()), "probe", None),
+    ];
+    let s = Settings {
+        overlay: true,
+        ..settings(vec![])
+    };
+    // CLK is digital in both, and only the probe has I.
+    let (out, merged) = run(&files, &s).unwrap();
+    assert!(merged.sidecar.is_none());
+    assert!(
+        merged.notes.contains(&Note::NoOverlays),
+        "{:?}",
+        merged.notes
+    );
+    let (plain, _) = run(&files, &settings(vec![])).unwrap();
+    assert_eq!(bundled(&out), bundled(&plain));
+    assert!(bundled(&out).is_some());
 }
