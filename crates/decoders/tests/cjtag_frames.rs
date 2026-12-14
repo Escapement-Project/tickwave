@@ -614,3 +614,43 @@ fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
         }
     }
 }
+
+/// A setting cJTAG marks output-only changes only what it emits, never what it saves: in every
+/// scan format, JTAG on it holding a scan, the chain saves the same state at every step whatever
+/// the TDO threshold and the PAD driver, while what it emits differs. The burst gap moves where a
+/// packet whose first element comes 1000 after a fall starts, which the state holds: it saves
+/// another.
+#[test]
+fn an_output_only_setting_saves_the_same_state_in_every_scan_format() {
+    let ns = |t: u64| Time::ns(t);
+    let base = [cjtag::assume_qualified(true)];
+    for (format, sredge) in [(9, true), (9, false), (10, true), (13, true), (14, true)] {
+        let mut g = Gen::new(70);
+        g.first_low = 1000;
+        g.session(format, sredge);
+        let end = g.t + 200;
+        let (want, items) = chain_states(g.wires(end), 50, &base);
+        assert!(want.len() > 50, "format {format}: {} states", want.len());
+        let with = |s: (&'static str, Setting)| [base[0].clone(), s];
+        // TDO elements run 80 from fall to fall: under 100, every packet names no driver.
+        let mut cases = vec![(with(cjtag::tdo_at_least(ns(100))), true)];
+        cases.push((with(cjtag::pad(true)), format == 14));
+        cases.push((with(cjtag::burst_gap(ns(5000))), false));
+        for (settings, differs) in cases {
+            let (got, emitted) = chain_states(g.wires(end), 50, &settings);
+            let case = format!("format {format}, SREDGE {sredge}, {:?}", settings[1]);
+            if settings[1].0 == "burst_gap" {
+                assert!(got != want, "{case}: the burst gap saves another state");
+                continue;
+            }
+            assert_eq!(
+                got.keys().collect::<Vec<_>>(),
+                want.keys().collect::<Vec<_>>()
+            );
+            for (at, state) in &got {
+                assert!(*state == want[at], "{case}: the state at {at}");
+            }
+            assert_eq!(emitted != items, differs, "{case}: what it emits");
+        }
+    }
+}

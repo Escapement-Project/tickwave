@@ -20,8 +20,9 @@ pub struct Contract {
 
 /// The contract this host implements. 1.1 adds measures on kinds, a stacked analysis's measures on
 /// its chain's wire ports, time-valued settings with the timeline's tick, decimal settings, grouped
-/// counts, and labels that name a linked item's field.
-pub const CONTRACT: Contract = Contract { major: 1, minor: 1 };
+/// counts, and labels that name a linked item's field. 1.2 adds the fields an input reads, settings
+/// that change only a decoder's output, and inputs that carry no drivers.
+pub const CONTRACT: Contract = Contract { major: 1, minor: 2 };
 
 /// The first contract with measures on kinds.
 const MEASURES: Contract = Contract { major: 1, minor: 1 };
@@ -29,6 +30,10 @@ const MEASURES: Contract = Contract { major: 1, minor: 1 };
 /// The first contract with what summaries need: time-valued and decimal settings, grouped counts,
 /// and labels that name a linked item's field.
 const SUMMARIES: Contract = Contract { major: 1, minor: 1 };
+
+/// The first contract with the fields an input reads and output-only settings, whose decoders'
+/// inputs carry no drivers.
+const READS: Contract = Contract { major: 1, minor: 2 };
 
 impl Contract {
     /// Whether a host of this contract runs a decoder that targets `wanted`.
@@ -85,7 +90,8 @@ pub enum InputDecl {
 
 /// Another analysis's output as an input: the analyses that may give it, by their definition's
 /// name, and the kinds it reads of them, delivered in one mode. A pieces input names the
-/// sequences it reads; others are not delivered.
+/// sequences it reads; others are not delivered. It may name the fields it reads of a kind
+/// (contract 1.2); the others of that kind are not delivered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UpstreamDecl {
@@ -96,6 +102,8 @@ pub struct UpstreamDecl {
     pub kinds: Vec<Name>,
     pub mode: Mode,
     pub sequences: Vec<Name>,
+    /// The fields it reads of each kind it names here; every field of a kind it doesn't name.
+    pub fields: Vec<(Name, Vec<Name>)>,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
 }
@@ -109,6 +117,7 @@ impl UpstreamDecl {
             kinds: vec![],
             mode,
             sequences: vec![],
+            fields: vec![],
             about: None,
         }
     }
@@ -127,6 +136,26 @@ impl UpstreamDecl {
     pub fn with_sequences<N: Into<Name>>(mut self, sequences: impl IntoIterator<Item = N>) -> Self {
         self.sequences = names(sequences);
         self
+    }
+
+    /// Reads only these fields of `kind`, one of its kinds (contract 1.2): the host delivers no
+    /// other field of it.
+    pub fn with_fields<N: Into<Name>>(
+        mut self,
+        kind: impl Into<Name>,
+        fields: impl IntoIterator<Item = N>,
+    ) -> Self {
+        self.fields.push((kind.into(), names(fields)));
+        self
+    }
+
+    /// Whether it reads field `field` of kind `kind`: a kind it reads, and a field it names of it
+    /// or any field of a kind it names none of.
+    pub fn reads(&self, kind: &str, field: &str) -> bool {
+        self.kinds.iter().any(|k| k == kind)
+            && (self.fields.iter())
+                .find(|(k, _)| k == kind)
+                .is_none_or(|(_, fs)| fs.iter().any(|f| f == field))
     }
 
     pub fn about(mut self, about: impl Into<Name>) -> Self {
@@ -202,6 +231,10 @@ pub struct SettingDecl {
     pub notation: Option<Notation>,
     /// What each entry of a list is, a form numbering them from 0: "AP" for "AP 0", "AP 1".
     pub entries: Option<Name>,
+    /// Where it changes only the decoder's output (contract 1.2): the fields it may change, by
+    /// name, in whichever of the schema's kinds have them, besides who drives. It never reaches
+    /// what the decoder saves as its state. None for a setting that may.
+    pub output_only: Option<Vec<Name>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -747,6 +780,12 @@ impl Definition {
             .or_else(|| ups().find(|(_, u)| u.from.is_empty()))
     }
 
+    /// Whether its inputs carry who drives: a decoder of contract 1.2 and later receives no
+    /// drivers, so a setting upstream that changes only them changes nothing it reads.
+    pub fn takes_drivers(&self) -> bool {
+        !self.contract.runs(READS)
+    }
+
     /// Its wire input, if it takes the wire.
     pub fn wire_input(&self) -> Option<InputId> {
         let k = self.inputs.iter().position(|i| *i == InputDecl::Wire)?;
@@ -777,6 +816,23 @@ impl Definition {
             for n in u.from.iter().chain(&u.kinds).chain(&u.sequences) {
                 named(n)?;
             }
+            at_most(u.fields.len(), MAX_LIST, "kinds an input names fields of")?;
+            let mut named_kinds = HashSet::new();
+            for (kind, fields) in &u.fields {
+                named(kind)?;
+                at_most(
+                    fields.len(),
+                    crate::MAX_FIELDS,
+                    "fields an input reads of a kind",
+                )?;
+                fields.iter().try_for_each(named)?;
+                if !u.kinds.contains(kind) || !named_kinds.insert(kind) {
+                    return Err(SchemaError::FieldsKind {
+                        input: u.port.clone(),
+                        kind: kind.clone(),
+                    });
+                }
+            }
             any += usize::from(u.from.is_empty());
             if let Some(f) = u.from.iter().find(|f| !taken.insert(*f)) {
                 return Err(SchemaError::TakenTwice(f.clone()));
@@ -804,6 +860,18 @@ impl Definition {
             phrase(s.label.as_ref())?;
             if let Some(e) = &s.entries {
                 named(e)?;
+            }
+            if let Some(fields) = &s.output_only {
+                at_most(fields.len(), crate::MAX_FIELDS, "fields a setting changes")?;
+                for f in fields {
+                    named(f)?;
+                    if !(self.schema.kinds.iter()).any(|k| k.fields.iter().any(|d| d.name == *f)) {
+                        return Err(SchemaError::OutputField {
+                            setting: s.name.clone(),
+                            field: f.clone(),
+                        });
+                    }
+                }
             }
             if !seen.insert(&s.name) {
                 return Err(SchemaError::DuplicateSetting(s.name.clone()));
@@ -890,6 +958,24 @@ impl Definition {
                 }
             }
         }
+        if !self.contract.runs(READS) {
+            let later = |what: String| {
+                Err(SchemaError::Later {
+                    what: what.into(),
+                    targets: self.contract,
+                })
+            };
+            for i in &self.inputs {
+                if let InputDecl::Upstream(u) = i
+                    && !u.fields.is_empty()
+                {
+                    return later(format!("input {} names the fields it reads", u.port));
+                }
+            }
+            if let Some(s) = self.settings.iter().find(|s| s.output_only.is_some()) {
+                return later(format!("setting {} changes only its output", s.name));
+            }
+        }
         for k in &self.schema.kinds {
             let Some(m) = &k.measure else {
                 continue;
@@ -942,6 +1028,15 @@ impl SettingDecl {
         self
     }
 
+    /// Changes only the decoder's output (contract 1.2): who drives, and `fields`, named as its
+    /// schema's kinds name them. A promise the host relies on: whatever its value, the decoder
+    /// saves the same state, and opens and closes the same items at the same ticks. So a chain's
+    /// checkpoints taken with another value restore with this one.
+    pub fn output_only<N: Into<Name>>(mut self, fields: impl IntoIterator<Item = N>) -> Self {
+        self.output_only = Some(names(fields));
+        self
+    }
+
     pub fn applies_to(&self, input: InputId) -> bool {
         self.inputs.is_empty() || self.inputs.contains(&input)
     }
@@ -955,6 +1050,7 @@ impl SettingDecl {
             label: None,
             notation: None,
             entries: None,
+            output_only: None,
         }
     }
 
@@ -1279,6 +1375,12 @@ pub enum SchemaError {
     MeasurePort { kind: Name, port: Name },
     #[error("{what}, which contract {SUMMARIES} adds; the decoder targets {targets}")]
     Addition { what: Name, targets: Contract },
+    #[error("{what}, which contract {READS} adds; the decoder targets {targets}")]
+    Later { what: Name, targets: Contract },
+    #[error("input {input} names the fields of {kind}, which it doesn't read or names twice")]
+    FieldsKind { input: Name, kind: Name },
+    #[error("setting {setting} changes field {field}, which none of its kinds has")]
+    OutputField { setting: Name, field: Name },
 }
 
 /// An operation its analysis's schema does not allow.

@@ -517,7 +517,8 @@ such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drive
 analysis's items. Input that isn't decoded yet is hatched, and lost input is shaded. A condition is
 outlined in the attention ink. A window decoded ahead of the pass is pale and dashed, and so is its
 paint on the wire. After a change of settings, the window on screen decodes that way at once, and
-is exact once the pass has passed it. A window decoded again fills in a lane at a time: each lane
+is exact once the pass has passed it. Where the change keeps the decode record's checkpoints
+(below), it's exact at once. A window decoded again fills in a lane at a time: each lane
 draws its new items once its own decoder has decoded past the window, the wire's first, and a lane
 stacked on it keeps what it drew until its own has.
 
@@ -657,11 +658,13 @@ reader's back, and it shares what it keeps with a reference's control (below). I
 the reader's analyses differ from the recording's tables, their order included. A recording without
 tables has no settings of its own, so it's disabled there, and the form marks a setting changed from
 its decoder's default as it marks one that differs from the recording's tables. The window on screen
-decodes at once after a change, pale and dashed until the pass behind it reaches it. The panel keeps
-its place on screen: where a change adds a track, or the line on the decode record above it, the
-page scrolls by what grew. The view keeps out of the browser's scroll anchoring, which would make up
-for the same move again. The changes stay in the view until the page reloads, and each one fires
-`tickwave-recipe`.
+decodes at once after a change, pale and dashed until the pass behind it reaches it. A change only
+to settings a decoder marks output-only, such as cJTAG's least TDO element (DECODING.md,
+"Settings"), keeps the decode record's checkpoints, so the window draws its final items at once.
+The panel keeps its place on screen: where a change adds a track, or the line on the decode record
+above it, the page scrolls by what grew. The view keeps out of the browser's scroll anchoring, which
+would make up for the same move again. The changes stay in the view until the page reloads, and each
+one fires `tickwave-recipe`.
 
 A row, the stepper's ‹ and ›, a link or a reader selects its item. Where the window doesn't show the
 item whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an

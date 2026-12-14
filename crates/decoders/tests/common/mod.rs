@@ -407,6 +407,63 @@ pub fn refuses_broken_states(restorer: &Restorer, bound: &Bound, written: &[Vec<
     }
 }
 
+/// cJTAG on `w` with `settings`, and JTAG on it over a 4-bit IR, in windows of `window` ticks, run
+/// to the end: the chain as a decode record keeps a checkpoint of it, at each step after which
+/// JTAG has taken everything cJTAG gave it, by the input cJTAG had taken there; and every item
+/// each emitted, in full.
+pub fn chain_states(
+    w: Wires,
+    window: Tick,
+    settings: &[(&str, escapement_tickwave_decode::Setting)],
+) -> (
+    std::collections::BTreeMap<Tick, escapement_tickwave_format::decode_record::Checkpoint>,
+    Vec<String>,
+) {
+    use escapement_tickwave_decode::{InputSpec, name};
+    use escapement_tickwave_decoders::{cjtag, jtag};
+    let all = vec![Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }];
+    let mut h = Host::default();
+    let wire = InputSpec::Wire {
+        source: Box::new(w),
+        local: None,
+    };
+    let c = (h.add(
+        name("cjtag"),
+        cjtag::definition(),
+        wire,
+        cjtag::Cjtag::factory(window),
+        settings,
+        all.clone(),
+    ))
+    .unwrap();
+    let j = (h.add(
+        name("jtag"),
+        jtag::definition(),
+        InputSpec::Upstream(c),
+        jtag::Jtag::factory(1 << 16),
+        &[jtag::chain(&[4])],
+        all,
+    ))
+    .unwrap();
+    let mut states = std::collections::BTreeMap::new();
+    while h.step().unwrap() {
+        // A decoder holding a window part read writes no state there.
+        if h.quiet_below(c)
+            && let Ok((at, _, state)) = h.checkpoint_data(c)
+        {
+            states.entry(at).or_insert(state);
+        }
+    }
+    let items = [c, j]
+        .iter()
+        .flat_map(|&a| h.store(a).items().values().map(|i| format!("{i:?}")))
+        .collect();
+    (states, items)
+}
+
 /// cJTAG on `w` with `settings`, and JTAG on it, in windows of `window` ticks; each decoder
 /// swapped every `every`th turn for one restored from its state where `every` is given. The
 /// analyses, and the states each wrote.

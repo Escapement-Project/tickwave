@@ -1301,6 +1301,70 @@ fn a_broken_record_leaves_its_part_and_the_rest_stands() {
     );
 }
 
+/// cJTAG and JTAG on it over a 4-bit IR, as the cJTAG fixture's record holds them.
+const CJTAG: &str = r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { clocks = { analysis = "cjtag" } }
+settings = { chain = [4] }
+"#;
+
+/// A cJTAG setting that changes only who drives, changed through the decoder dialog: the chain
+/// keeps the record's checkpoints and the dialog says so, and once settled the view draws what a
+/// view of the recording without a record draws under that setting, which isn't what it drew
+/// before.
+#[test]
+fn an_output_only_setting_changed_keeps_the_records_checkpoints() {
+    use escapement_tickwave_present::decoding::Taking;
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/cjtag.tickwave");
+    let raw = std::fs::read(path).unwrap();
+    let changed = CJTAG.replacen(
+        "inputs = { TCKC = \"TCKC\", TMSC = \"TMSC\" }",
+        "inputs = { TCKC = \"TCKC\", TMSC = \"TMSC\" }\nsettings = { tdo_at_least = \"200 ns\" }",
+        1,
+    );
+    let length = open(raw.clone()).length();
+    // 900 ticks over a plot of about a thousand points: finer than the record's overview.
+    let window = length * 3 / 4..length * 3 / 4 + 900;
+    let lines = ["TCKC", "TMSC"];
+    let file = decoded(&raw, CJTAG, 1 << 9);
+    let mut a = view(&file, CJTAG, &lines, window.clone(), 1400.0);
+    stepped(&mut a, "decoded from the record", settled);
+    let before = shapes(&a);
+    let change = {
+        let g = a.state().decode.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        let to = Recipe::parse(&changed).unwrap();
+        match r.recipe_changes(&Recipe::parse(CJTAG).unwrap(), &to) {
+            Ok(Taking::Changes(mut c)) if c.len() == 1 => c.pop().unwrap(),
+            _ => panic!("not one change of settings"),
+        }
+    };
+    a.state_mut().decoded.dialog.change = Some(change);
+    stepped(&mut a, "decoded after the change", settled);
+    let s = said(&a.state().decode);
+    assert!(
+        s[0].starts_with("decode record: checkpoints only, stale, "),
+        "{s:?}"
+    );
+    let mut b = view(&raw, &changed, &lines, window.clone(), 1400.0);
+    stepped(&mut b, "decoded without a record", settled);
+    let (got, want) = (shapes(&a), shapes(&b));
+    assert!(got == want, "{}", differ(&got, &want));
+    assert!(got != before, "the setting changes what the view draws");
+}
+
 /// A clock on SWCLK: its kinds all summary kinds.
 const CLOCK: &str = r#"
 [[decode]]

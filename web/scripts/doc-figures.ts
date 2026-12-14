@@ -629,7 +629,8 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   await still(page, page.locator("#view"), f("opened"));
 
   // The cJTAG track's dialog: decoded from the record.
-  await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "cJTAG", exact: true })).click();
+  const cjtagName = view.locator(".track-name > button.name").and(view.getByRole("button", { name: "cJTAG", exact: true }));
+  await cjtagName.click();
   const dialog = view.locator("dialog.decoder-dialog");
   await dialog.waitFor();
   if (!(await dialog.innerText()).includes("From the recording's decode record.")) fail(`the cJTAG dialog says "${await dialog.innerText()}"`);
@@ -637,7 +638,8 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   if ((await tdo.inputValue()).replace(/\s/g, " ") !== "50 ns") fail(`Least TDO element reads "${await tdo.inputValue()}", not the sidecar's 50 ns`);
   await still(page, dialog, f("dialog"));
 
-  // Least TDO element at 100 ns: the chain decodes again from the start.
+  // Least TDO element at 100 ns changes only who drives: the chain keeps the record's checkpoints,
+  // so the window draws exact at once, and the pass from the start gives the counts.
   await tdo.fill("100 ns");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await line.waitFor();
@@ -648,10 +650,20 @@ async function workedExample(page: Page, face: Face): Promise<void> {
     }
   };
   await checkFrame();
+  const why = (await view.evaluate((v) => (v as unknown as { decoders: { id: string; why: string | null }[] }).decoders)).find((d) => d.id === "cjtag")?.why;
+  if (!why?.startsWith("decode record: checkpoints only, ")) fail(`after the change, cJTAG's result comes from "${why}"`);
+  await cjtagName.click();
+  await dialog.waitFor();
+  const says = (await dialog.innerText()).replace(/\s+/g, " ");
+  for (const quote of ["Its items from the decode record, its counts from the pass", "cjtag/tdo/28412491210 current, from the decode record"]) {
+    if (!says.includes(quote)) fail(`after the change, the cJTAG dialog says "${says}"`);
+  }
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
   await page.waitForTimeout(300);
   const decoding = await line.innerText();
   if (!/^cJTAG: decoding from the start, \d+ %, as the decode record was made for other settings$/.test(decoding)) fail(`the line over the plot reads "${decoding}"`);
-  await still(page, page.locator("#view"), f("pending"));
+  await still(page, page.locator("#view"), f("changed"));
 
   // The same frame stays selected when the view returns to the record.
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
@@ -660,6 +672,8 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   await line.waitFor({ state: "hidden" });
   await settled(view);
   await checkFrame();
+  const apart = (await view.evaluate((v) => (v as unknown as { decoders: { id: string; from: string }[] }).decoders)).filter((d) => d.from !== "record");
+  if (apart.length) fail(`back on the recording's settings, ${apart.map((d) => d.id).join(", ")} don't take the record whole`);
   // The whole view in the window, its ⋯ menu open over it.
   const foot = await page.locator("#view").evaluate((e) => e.getBoundingClientRect().bottom + scrollY);
   await page.setViewportSize({ width: VIEWPORT.width, height: Math.max(VIEWPORT.height, Math.ceil(foot) + 16) });

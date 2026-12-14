@@ -665,6 +665,23 @@ fn without_a_reset_the_counts_are_unknown_and_the_setting_decides() {
     }
 }
 
+/// Whether the target is taken to drive TDO while the counts are unknown changes only what cJTAG
+/// emits: the chain, JTAG on it, saves the same state at every step either way.
+#[test]
+fn assume_qualified_changes_what_cjtag_emits_and_saves_the_same_state() {
+    let mut g = Gen::new();
+    g.select(0b1100, 0b1011, None);
+    g.oscan1(&[1, 1, 0]);
+    for &(m, i, o) in &session_clocks() {
+        g.clock_oscan1(m, i, o);
+    }
+    let (want, items) = chain_states(g.wires(), 50, &[cjtag::assume_qualified(false)]);
+    let (got, emitted) = chain_states(g.wires(), 50, &[cjtag::assume_qualified(true)]);
+    assert!(want.len() > 50, "{} states", want.len());
+    assert!(got == want, "the same state at every step");
+    assert_ne!(emitted, items, "what it emits differs");
+}
+
 #[test]
 fn hosted_cjtag_feeds_jtag_as_the_direct_run_does() {
     let want = direct(synth());

@@ -384,6 +384,12 @@ impl Decode {
         self.wake();
     }
 
+    /// The window of the last `show` the worker has taken in and asked for, for the tests.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> Option<Range<i64>> {
+        self.lock().shown.as_ref().map(|a| a.window.clone())
+    }
+
     /// The analyses as the view draws them, the worker kept off them until the guard drops.
     pub(crate) fn lock(&self) -> InnerGuard<'_> {
         self.shared.wants.store(true, Ordering::Release);
