@@ -514,6 +514,7 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
                 align: i.align.clone().filter(|a| !a.is_empty()),
                 stretch: i.stretch.clone().filter(|s| !s.is_empty()),
                 channels: i.channels.clone(),
+                anchor: None,
             })
             .collect(),
         offsets: r.offsets,
@@ -524,6 +525,7 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
         level: r.level,
         block_kib: r.block_kib,
         stem: r.stem.unwrap_or_else(|| "merged".into()),
+        overlay: false,
     };
     let open = || -> Result<Vec<Input>, merge::Error> {
         r.inputs

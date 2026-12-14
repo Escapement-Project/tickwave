@@ -531,4 +531,7 @@ breaks a rule above, stop the merge, because the merged sidecar would fail its c
 
 A hand-written file's annotations aren't carried, since their times are the input's. The merge says
 how many it left out. Its roles, its stored view, its `[[decode]]` tables and its `[[overlay]]`
-tables aren't carried either.
+tables aren't carried either. `tickwave merge --overlay` puts the merged recording's sidecar beside
+it, not in a bundle: a new hand-written file of version 1.2, with an `[[overlay]]` table for each
+name two or more inputs give an analog or derived channel, and the carried generator files it
+includes.

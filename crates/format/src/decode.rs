@@ -1060,16 +1060,55 @@ fn check_shaping(c: &ChannelHeader, run: Break) -> Result<(), DecodeError> {
 /// The level after a block's edges and the gap ends in it, from `level` at its start. No edge
 /// lies at a gap's `to`.
 pub(crate) fn level_after(level: bool, edges: &[i64], gap_ends: &[Gap]) -> bool {
-    let mut level = level;
-    let mut e = 0;
-    for g in gap_ends {
-        while e < edges.len() && edges[e] < g.to {
-            level = !level;
-            e += 1;
+    DirectedEdges::new(level, edges, gap_ends).level_after()
+}
+
+/// A digital block's edges in order, each as its source tick and whether it rises (FORMAT.md,
+/// "Blocks"): each flips the level, from the block's level at its start, and a gap sets the level
+/// to its own before the first edge at or after its `to`.
+#[derive(Clone, Debug)]
+pub struct DirectedEdges<'a> {
+    level: bool,
+    edges: &'a [i64],
+    gap_ends: &'a [Gap],
+}
+
+impl<'a> DirectedEdges<'a> {
+    /// `edges` in source ticks, from `level`, with the gaps whose `to` lies in the block.
+    pub(crate) fn new(level: bool, edges: &'a [i64], gap_ends: &'a [Gap]) -> Self {
+        Self {
+            level,
+            edges,
+            gap_ends,
         }
-        level = g.level;
     }
-    level ^ ((edges.len() - e) % 2 == 1)
+
+    /// The level after the edges and gap ends not yet taken.
+    pub(crate) fn level_after(mut self) -> bool {
+        // Past the last gap end, an edge only flips the level.
+        while !self.gap_ends.is_empty() && self.next().is_some() {}
+        match self.gap_ends.last() {
+            Some(g) => g.level,
+            None => self.level ^ (self.edges.len() % 2 == 1),
+        }
+    }
+}
+
+impl Iterator for DirectedEdges<'_> {
+    type Item = (i64, bool);
+
+    fn next(&mut self) -> Option<(i64, bool)> {
+        let (&k, rest) = self.edges.split_first()?;
+        while let Some((g, more)) = self.gap_ends.split_first()
+            && g.to <= k
+        {
+            self.level = g.level;
+            self.gap_ends = more;
+        }
+        self.edges = rest;
+        self.level = !self.level;
+        Some((k, self.level))
+    }
 }
 
 /// The first edge of `edges` that lies inside one of `gaps`.
@@ -1673,6 +1712,22 @@ impl Footer {
             .ok_or_else(|| corrupt(format!("no channel {o}")))?;
         self.check_available(o)?;
         inflate(&self.strips[c.strip.clone()], c.strip_decoded as usize)
+    }
+
+    /// Block `b` of channel `c`, decoded as `block`, as its edges each with whether it rises, by
+    /// the gaps that end in it; None for an analog block, or one whose channel's gaps are in pages
+    /// not yet read (`load_list`).
+    pub fn directed_edges<'a>(
+        &'a self,
+        c: usize,
+        b: &BlockRef,
+        block: &'a BlockChannel,
+    ) -> Option<DirectedEdges<'a>> {
+        let BlockChannel::Digital { initial, .. } = block else {
+            return None;
+        };
+        let ending = gaps_ending_in(self.gaps(c)?, self.gap_ends.get(c)?, b.start, b.end);
+        Some(DirectedEdges::new(*initial, block.source_ticks()?, ending))
     }
 
     /// Channel `c`'s gaps, inline or once read; None for an analog channel, or one whose gaps
@@ -2877,6 +2932,49 @@ mod tests {
             annotation_parts: None,
             requires: Vec::new(),
             auxiliary: None,
+        }
+    }
+
+    #[test]
+    fn an_edge_rises_or_falls_by_the_level_its_block_and_the_gaps_ending_before_it_leave() {
+        let gap = |from, to, level| Gap { from, to, level };
+        // The level at the start, the edges, the gaps ending in the block, each edge's
+        // direction, and the level after.
+        type Row<'a> = (bool, &'a [i64], &'a [Gap], &'a [bool], bool);
+        let rows: [Row; 5] = [
+            (true, &[1, 2, 3], &[], &[false, true, false], false),
+            // A gap that leaves the line low: the next edge rises again.
+            (
+                false,
+                &[10, 20, 30, 40],
+                &[gap(12, 15, false), gap(32, 35, false)],
+                &[true, true, false, true],
+                true,
+            ),
+            // One before the first edge, and one after the last, which leaves the level.
+            (
+                false,
+                &[10],
+                &[gap(2, 5, true), gap(20, 25, false)],
+                &[false],
+                false,
+            ),
+            // An edge at a gap's `to`, which a reader refuses: the gap first.
+            (false, &[15], &[gap(12, 15, true)], &[false], false),
+            (true, &[], &[gap(2, 5, false)], &[], false),
+        ];
+        for (level, edges, gaps, directions, after) in rows {
+            let directed: Vec<(i64, bool)> = DirectedEdges::new(level, edges, gaps).collect();
+            let expected: Vec<(i64, bool)> = (edges.iter().copied())
+                .zip(directions.iter().copied())
+                .collect();
+            assert_eq!(directed, expected, "{edges:?} {gaps:?}");
+            // The same level after, from any number of edges taken.
+            for n in 0..=edges.len() {
+                let mut d = DirectedEdges::new(level, edges, gaps);
+                d.by_ref().take(n).for_each(drop);
+                assert_eq!(d.level_after(), after, "{edges:?} {gaps:?}, {n} taken");
+            }
         }
     }
 

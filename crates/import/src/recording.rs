@@ -73,6 +73,31 @@ impl Check {
         }
         Ok(())
     }
+
+    /// Digital channel `c`'s first edge at axis tick `from` or later that rises, or falls where
+    /// `rise` is false, as its source tick; None where it has none. The index finds the block that
+    /// holds `from`, and no block before it is decoded.
+    pub(crate) fn first_edge(&self, c: usize, from: i64, rise: bool) -> Result<Option<i64>, Error> {
+        let blocks = &*self.0;
+        let refs = &blocks.refs[c];
+        for b in &refs[refs.partition_point(|b| b.end <= from)..] {
+            if b.row.items(true) == 0 {
+                continue;
+            }
+            let block = blocks.decode(c, b)?;
+            let (BlockChannel::Digital { edges, .. }, Some(directed)) =
+                (&block, blocks.footer.directed_edges(c, b, &block))
+            else {
+                unreachable!("a block decodes each channel as the header has it, its gaps read")
+            };
+            // Decoded edges are in order: those before `from` only move the level.
+            let before = edges.partition_point(|&t| t < from);
+            if let Some((k, _)) = directed.skip(before).find(|&(_, rises)| rises == rise) {
+                return Ok(Some(k));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// The recording `input` holds: its footer, lists, bundle and every channel's index pages read,
@@ -310,5 +335,106 @@ impl Blocks {
         (0..self.refs[c].len())
             .map_while(move |i| self.decode(c, &self.refs[c][i]).ok().map(take))
             .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use escapement_tickwave_format::encode::{Options, encode};
+    use escapement_tickwave_format::model::{Gap, Ratio, Shaping, SourceFormat};
+    use std::ops::Range;
+    use std::sync::Mutex;
+
+    /// A recording's bytes as an input that keeps the spans it reads.
+    struct Counted {
+        bytes: Vec<u8>,
+        reads: Mutex<Vec<Range<u64>>>,
+    }
+
+    impl Input for Counted {
+        fn size(&self) -> u64 {
+            self.bytes.len() as u64
+        }
+        fn read_at(&self, offset: u64, buf: &mut [u8]) {
+            let span = offset..offset + buf.len() as u64;
+            self.reads.lock().unwrap().push(span);
+            buf.copy_from_slice(&self.bytes[offset as usize..][..buf.len()]);
+        }
+    }
+
+    /// A line high for 10 ticks every 100 over 1,000,000 ticks, in blocks of about 1 KiB. From
+    /// 500,015 to 500,050 its level isn't known, and after that it is high: the edge at 500,100
+    /// falls, and the pulses are low from then on.
+    fn pulses() -> Vec<u8> {
+        let edges: Vec<i64> = (1..10_000).flat_map(|k| [100 * k, 100 * k + 10]).collect();
+        let timebase = Ratio::integer(1_000_000).unwrap();
+        let digital = Digital {
+            initial: false,
+            end: 1_000_000,
+            count: edges.len() as u64,
+            edges: Box::new(edges.into_iter()),
+            gaps: vec![Gap {
+                from: 500_015,
+                to: 500_050,
+                level: true,
+            }],
+        };
+        let recording = Recording {
+            timebase,
+            length: 1_000_000,
+            channels: vec![Channel {
+                name: "M".into(),
+                source_name: "m".into(),
+                source: 0,
+                data: ChannelData::Digital(digital),
+                shaping: Shaping::default(),
+            }],
+            derived: Vec::new(),
+            sources: vec![Source::new(SourceFormat::Other("pulses".into()), timebase)],
+        };
+        let mut options = Options::default();
+        options.level = 3;
+        options.block_bytes = 1 << 10;
+        encode(recording, &options).unwrap()
+    }
+
+    #[test]
+    fn an_edge_is_found_from_the_block_holding_its_time_and_by_the_level_a_gap_leaves() {
+        let input = Arc::new(Counted {
+            bytes: pulses(),
+            reads: Mutex::default(),
+        });
+        let opened = open(input.clone()).unwrap();
+        let refs = &opened.check.0.refs[0];
+        let frames: Vec<Range<u64>> = (refs.iter())
+            .map(|b| b.row.offset..b.row.offset + u64::from(b.row.length))
+            .collect();
+        let holding = |t: i64| refs.iter().position(|b| b.start <= t && t < b.end).unwrap();
+        // The gap ends in the block the search starts in, so the search takes its level there.
+        assert_eq!(holding(500_020), holding(500_110));
+        assert!(holding(500_020) >= 5, "{} blocks", refs.len());
+        for (from, rise, found) in [
+            (500_020, true, Some(500_110)),
+            (500_020, false, Some(500_100)),
+            (500_105, true, Some(500_110)),
+            (500_111, false, Some(500_200)),
+            (500_000, true, Some(500_000)),
+            (i64::MIN, true, Some(100)),
+            (0, false, Some(110)),
+            (999_901, true, Some(999_910)),
+            (999_911, false, None),
+        ] {
+            input.reads.lock().unwrap().clear();
+            let edge = opened.check.first_edge(0, from, rise).unwrap();
+            assert_eq!(edge, found, "from {from}, rising {rise}");
+            let first = holding(from.max(0));
+            for read in input.reads.lock().unwrap().iter() {
+                let b = (frames.iter())
+                    .position(|f| read.start < f.end && f.start < read.end)
+                    .expect("a block's bytes");
+                assert!(b >= first, "from {from}: block {b} read, before {first}");
+            }
+        }
     }
 }

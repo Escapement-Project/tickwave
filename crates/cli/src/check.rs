@@ -24,7 +24,7 @@ use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
-use tracing::info_span;
+use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -1121,6 +1121,51 @@ pub fn decode(
             .map(|r| (r.name.clone(), r.schema.clone()))
             .collect(),
     })
+}
+
+/// The annotations a sidecar's `files` resolve, as `annotations check --decode` resolves them, for
+/// a command that reads them, `sidecar` naming them: a missing or stale decode record is decoded
+/// around, with one line. Any other problem is printed and fails. A broken record is printed and
+/// counted, for the caller to fail on.
+pub fn resolved(
+    registry: &Registry,
+    recording: &Path,
+    footer: &Footer,
+    sidecar: &Path,
+    files: &[(String, String)],
+    checked: &Checked,
+) -> Result<(Vec<serde_json::Value>, usize)> {
+    let how = How {
+        record: true,
+        parts: false,
+    };
+    let included = crate::included(files);
+    let d = decode(
+        registry,
+        recording,
+        footer,
+        &files[0].1,
+        &included,
+        checked,
+        &[],
+        how,
+    )?;
+    let mut broken = 0;
+    if d.problems.iter().any(|p| record_exit(p).is_none()) {
+        crate::reported(sidecar, Err(d.problems))?;
+    } else {
+        for problem in &d.problems {
+            // A missing or stale record only costs the decode. A broken one is a problem, as it
+            // is for `annotations check --decode`.
+            if record_exit(problem) == Some(NO_RECORD_EXIT) {
+                warn!("{}: {problem}", sidecar.display());
+            } else {
+                eprintln!("{}: {problem}", sidecar.display());
+                broken += 1;
+            }
+        }
+    }
+    Ok((d.annotations, broken))
 }
 
 #[cfg(test)]
