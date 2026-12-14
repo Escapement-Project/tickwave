@@ -2,6 +2,7 @@
 // testdata/import/converted.json it must write the CLI's bytes exactly, with the same settings, and
 // the facts the case pins; for every capture fixture in described.json it must offer the channels
 // the case lists. The CLI runs through cargo (crates/convert-wasm/build.sh builds the module first).
+// import's tests read both tables too.
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
