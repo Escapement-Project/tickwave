@@ -1,0 +1,49 @@
+format = "tickwave-chart-recipe/1"
+source = "a test fixture: a synthetic clock's four sessions, at 100, 50, 40 and 20 ns periods, each picked as asked for by two sidecars"
+
+[x]
+name = "Clock asked for"
+unit = "MHz"
+scale = "log"
+key = "asked"
+
+[pick]
+analysis = "clocks"
+kind = "clock"
+
+[[chart]]
+file = "clock-rate.chart.json"
+y = { name = "Clock measured", unit = "MHz", scale = "log", measure = true }
+
+[[chart]]
+file = "clock-period.chart.json"
+y = { name = "Clock period", unit = "µs", scale = "linear", key = "period" }
+
+[[series]]
+recording = "clock.tickwave"
+id = "first"
+name = "The first sidecar"
+short = "First"
+colour = "verge"
+pattern = "solid"
+marker = "circle"
+points."20" = { note = "a note from the recipe" }
+points."50.0" = { ring = true }
+
+[[series]]
+recording = "clock.tickwave"
+annotations = "clock-b.annotations.toml"
+id = "second"
+name = "The second sidecar"
+short = "Second"
+colour = "nxp"
+pattern = "second-build"
+marker = "square"
+capture = true
+fails = "mark"
+points."25" = { failed = true }
+
+[[limits]]
+x = "20"
+series = "first"
+label = "The first sidecar asks up to 20 MHz"

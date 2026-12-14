@@ -1,0 +1,31 @@
+{
+  "format": "tickwave-chart/1",
+  "source": "a test fixture: a synthetic clock's four sessions, at 100, 50, 40 and 20 ns periods, each picked as asked for by two sidecars",
+  "x": { "name": "Clock asked for", "unit": "MHz", "scale": "log", "values": ["10", "20", "25", "50"] },
+  "y": { "name": "Clock period", "unit": "µs", "scale": "linear" },
+  "series": [
+    {
+      "id": "first", "name": "The first sidecar", "short": "First",
+      "colour": "verge", "pattern": "solid", "marker": "circle",
+      "points": [
+        { "value": "0.100", "evidence": { "recording": "clock.tickwave", "annotations": "clock.annotations.toml", "annotation": "asked-10" } },
+        { "value": "0.050", "note": "a note from the recipe", "evidence": { "recording": "clock.tickwave", "annotations": "clock.annotations.toml", "annotation": "asked-20" } },
+        null,
+        { "value": "0.020", "ring": true, "evidence": { "recording": "clock.tickwave", "annotations": "clock.annotations.toml", "annotation": "asked-50" } }
+      ]
+    },
+    {
+      "id": "second", "name": "The second sidecar", "short": "Second",
+      "colour": "nxp", "pattern": "second-build", "marker": "square", "capture": true, "fails": "mark",
+      "points": [
+        { "value": "0.100", "evidence": { "recording": "clock.tickwave", "annotations": "clock-b.annotations.toml", "annotation": "slow" } },
+        null,
+        { "failed": true, "evidence": { "recording": "clock.tickwave", "annotations": "clock-b.annotations.toml", "annotation": "fast" } },
+        null
+      ]
+    }
+  ],
+  "limits": [
+    { "x": "20", "series": "first", "label": "The first sidecar asks up to 20 MHz" }
+  ]
+}
