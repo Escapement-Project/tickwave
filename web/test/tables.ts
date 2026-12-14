@@ -33,7 +33,8 @@ function groups(name: string): Group[] {
 }
 
 /** A row's call: its arguments, the result before it for a `then` row, and the group's shared
- * objects, so two rows that name the same input read one object, as two draws of one tile do. */
+ * objects, so two rows that name the same input read one object, as two draws of one tile do. A
+ * call may give a promise, which the row awaits. */
 export type Call = (args: Row["args"], context: { before?: unknown; shared: <T>(input: unknown, make: () => T) => T }) => unknown;
 
 /** `actual` holds what `expect` states, numbers equal or within `close`. An object expected of an
@@ -67,27 +68,27 @@ const VIEWS: Record<string, (result: unknown, args: Row["args"]) => unknown> = {
 /** One test a group of `name`'s table, each running its rows through `calls`. */
 export function runTable(name: string, calls: Record<string, Call>): void {
   for (const group of groups(name)) {
-    test(group.name, () => {
+    test(group.name, async () => {
       const objects = new Map<string, unknown>();
       const shared = <T>(input: unknown, make: () => T): T => {
         const key = JSON.stringify(input);
         if (!objects.has(key)) objects.set(key, make());
         return objects.get(key) as T;
       };
-      group.rows.forEach((row, i) => {
-        if (row.only === "native") return;
+      for (const [i, row] of group.rows.entries()) {
+        if (row.only === "native") continue;
         const at = `${group.name} [${i}] ${row.fn}`;
         const call = calls[row.fn];
         assert.ok(call, `${name} has no ${row.fn}`);
-        const result = call(row.args, { shared });
+        const result = await call(row.args, { shared });
         const view = row.view === undefined ? result : VIEWS[row.view](result, row.args);
         check(view, row.expect, row.close, at);
         for (const then of row.then ?? []) {
           const next = calls[then.fn];
           assert.ok(next, `${name} has no ${then.fn}`);
-          check(next(then.args, { before: result, shared }), then.expect, then.close, `${at} then ${then.fn}`);
+          check(await next(then.args, { before: result, shared }), then.expect, then.close, `${at} then ${then.fn}`);
         }
-      });
+      }
     });
   }
 }
