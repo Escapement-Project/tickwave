@@ -18,18 +18,19 @@ reader's computer.
 | --- | --- |
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
 | `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, the conversion the CLI and the browser share, and the repair the CLI and the native viewer share |
-| `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, repair and re-cut |
+| `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, render, repair and re-cut |
 | `crates/wasm` | the same decoder compiled to WASM, for the browser |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
 | `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel |
-| `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, and the web's readouts, times, value scale, time axis and point probes |
-| `crates/egui` | the native renderer: draws analog traces and digital lanes through `crates/view`, with an overview strip. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
+| `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, the rows a sidecar overlays, and the web's readouts, times, value scale, time axis and point probes |
+| `crates/egui` | the native renderer: draws analog traces, in rows of their own or overlaid, and digital lanes through `crates/view`, with an overview strip. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
+| `crates/render` | `tickwave render`'s drawing: a window of a recording laid out as the web view lays it out, through `crates/view` and `crates/present`, its text shaped in the site's fonts, written as an SVG or a PNG |
 | `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
 | `crates/desktop` | the Escapement Project's face for its desktop apps, the native viewer and Verge: the design tokens, the fonts, egui's widgets set in them, following the desktop's day or night and reduced motion, and work and file dialogs that leave the window drawing |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, and a clock's sessions and bursts on any channel |
-| `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items and a reader's changes. `crates/egui` draws from it, and it builds for wasm32 |
-| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, and reading zips and sigrok files |
+| `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items and a reader's changes. `crates/egui` and `crates/render` draw from it, and it builds for wasm32 |
+| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, `tickwave render`'s drawing, and reading zips and sigrok files |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
 | `bench` | the decode benchmark: the WASM decoder against JavaScript ones, on real recordings |
@@ -49,6 +50,7 @@ reader's computer.
   cited, then a capture of your own on the command line.
 - `site/docs/viewer.md`: reading a recording in the viewer, decoding it, and the viewer's keys.
 - `site/docs/converter.md`: every command of the converter.
+- `site/docs/render.md`: drawing a window of a recording as an SVG or a PNG, with `tickwave render`.
 - `site/docs/worked-example.md`: a published capture's citations, checked from the command line and
   in the viewer.
 - `bench/README.md` and `bench/RESULTS.md`: how the benchmark runs, and what it found.
@@ -212,6 +214,15 @@ they're drawn at. The rows follow the order the recording's stored view gives. A
 version can't read keeps its row and says so; the Channels menu lists it under Unavailable to this
 version.
 
+Channels the sidecar overlays ([ANNOTATIONS.md, "Overlays"](ANNOTATIONS.md#overlays)) draw in one
+row, at the place of the first of them shown, as in the web viewer. The names column gives the
+row's label, or its channels' names, then a key of each trace's line and name. Traces on one scale
+share its marks, and traces on scales of their own each mark their range's two ends, stacked beside
+the trace's line. Point at the row, and its reading gives every trace, each on a line of its own
+after its key, and marks the point read on each. A gesture on the row's scale moves every trace,
+each by the same share of its own range where they have scales of their own. A double click fits
+each trace, and Home shows each one's whole range.
+
 Click the waveform to place cursor A, then click again to place B. A third
 click starts a new pair. A click on a digital lane snaps to a nearby transition on that
 lane. With the plot focused, Enter places A, then B, at the middle of the window, and Shift and
@@ -355,7 +366,9 @@ to what the viewer or the Open page shows, `npm run build` and then `npm run fig
 again, in both faces. It also checks what the docs quote about those screens, such as a
 transfer's heading and citation, and stops where one no longer holds. It needs ffmpeg. Name pages
 after it, as `npm run figures -- viewer`, to take only theirs. The worked example's figures need
-its published recording, as `--worked-example=<file>`, and are skipped without it.
+its published recording, as `--worked-example=<file>`, and are skipped without it. The render
+page's figures are `tickwave render`'s own PNGs, so they need the converter built first, at
+`target/release/tickwave`, and are skipped without it.
 
 The fuzz targets build with cargo-fuzz on nightly, from `fuzz/`, and `seeds` writes each target's
 seed corpus from the fixtures and testdata. A reader target takes a structured input that it builds
@@ -417,4 +430,7 @@ License, each beside its text. The `tickwave` binary built with the `viewer` fea
 marks and those fonts, so its crate's licence is `(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1`.
 The native viewer carries the tickwave icon and fixed instances of the same fonts, under the same
 licence. The fonts are in `crates/desktop/fonts/` beside their texts, and that crate's licence is
-`(MIT OR Apache-2.0) AND OFL-1.1`.
+`(MIT OR Apache-2.0) AND OFL-1.1`. Every `tickwave` binary carries three of them, from Hanken
+Grotesk and Martian Mono, for `tickwave render`, which sets an SVG's text in subsets of them that
+keep each font's copyright and licence notice. So the render crate's licence is
+`(MIT OR Apache-2.0) AND OFL-1.1` too, and each release archive holds the fonts' licence texts.

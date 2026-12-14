@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use escapement_tickwave_format::header::{
-    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Kept, Offset, Shaping,
-    SourceFormat, SourceHeader,
+    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding, Kept,
+    Offset, Shaping, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Cache, ChannelKind, Recording};
+use escapement_tickwave_view::{Cache, ChannelKind, Recording, Resolution};
 
 mod common;
 use common::{fixture, open};
@@ -116,4 +116,57 @@ fn the_fixtures_state_their_titles() {
     );
 
     assert_eq!(open(&fixture("identify-swd.tickwave")).title(), None);
+}
+
+/// A derived channel of two `int` operands states its step (`Product::step`) whether the format
+/// keeps its result as an integer or as an f64.
+#[test]
+fn a_derived_channel_of_two_int_operands_states_its_step_however_its_result_is_kept() {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let int = |name: &str, bits, den, offset| {
+        let coding = IntCoding::new(bits, false)
+            .with_scale(Exact::new(1, den))
+            .with_offset(offset);
+        let coding = AnalogCoding::Int(coding);
+        let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), coding);
+        DeclaredChannel::new(name.into(), kind)
+    };
+    let channels = vec![
+        int("A", 40, 1_000, None),
+        int("B", 32, 1_000, None),
+        int("W", 64, 3, None),
+        int("X", 64, 2, Exact::new(1, 7)),
+    ];
+    let n = channels.len();
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let declaration = Declaration::new(timebase, channels, vec![source]).with_derived(vec![
+        // 72 bits: an f64 result.
+        Derived::multiply("AB", "V²", "A", "B"),
+        // 2 W - 3 X takes 67 bits: an f64 result.
+        Derived::subtract("WX", "V", "W", "X"),
+        // 64 bits: an integer result.
+        Derived::multiply("BB", "V²", "B", "B"),
+    ]);
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    for c in 0..n {
+        w.run(c, 0, 0).unwrap();
+    }
+    for _ in 0..10 {
+        for c in 0..n {
+            w.sample(c, 1u64).unwrap();
+        }
+    }
+    let mut bytes = w.take_output();
+    bytes.extend(w.finish(10, &[], Finish::default()).unwrap().tail);
+    let rec = Recording::open(Arc::new(bytes), Cache::new(1 << 20)).unwrap();
+    let code = |num, den, onum, oden| {
+        Some(Resolution::Code {
+            scale: Exact::new(num, den).unwrap(),
+            offset: Exact::new(onum, oden).unwrap(),
+        })
+    };
+    let resolution = |name: &str| rec.channels()[rec.channel(name).unwrap()].resolution;
+    assert_eq!(resolution("AB"), code(1, 1_000_000, 0, 1));
+    assert_eq!(resolution("WX"), code(1, 6, -1, 7));
+    assert_eq!(resolution("BB"), code(1, 1_000_000, 0, 1));
 }

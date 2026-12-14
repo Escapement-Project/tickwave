@@ -1,0 +1,26 @@
+# web/fixtures/identify-swd.tickwave decoded as SWD, with a hand-written span, an alias of a
+# transfer and one of a transfer whose anchor holds none.
+format = "tickwave-annotations/1.1"
+recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[annotation]]
+id = "read"
+ref = "swd/transfer/377095057"
+label = "The read"
+
+[[annotation]]
+id = "none"
+ref = "swd/transfer/377060000"
+label = "Nothing"
+
+[[annotation]]
+id = "span"
+start = "377.05 ms"
+end = "377.12 ms"
+label = "Hand-written"

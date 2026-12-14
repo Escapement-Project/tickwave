@@ -1,0 +1,95 @@
+# escapement-tickwave-render
+
+This crate draws a window of a recording once, as tickwave's web view draws it, for `tickwave
+render`: a still figure for a page, a README or anything else that takes an image. Every rule it
+draws by comes from the view crate and from `escapement-tickwave-present`, the code the web view and
+the native renderer draw by: a column's look, the time axis, an analog row's range and marks, the
+rows a sidecar overlays, the lane of notes and a decode's tracks. This crate lays them out and
+writes them, as an SVG or a PNG.
+
+## Drawing
+
+`render` takes a recording, an `Ask`, a cancel flag and a progress callback, and gives a `Scene`.
+Build an `Ask` with `Ask::new(window, channels)`, the window in the recording's ticks and the
+channels by index in the order they draw, then set the rest:
+
+- `width`: the width the figure shows at, in CSS px, 960 unless set. Names, labels and how crowded
+  a channel reads are decided at it.
+- `scale`: device pixels a CSS px, 2 unless set, at least a quarter. A trace is read and drawn a
+  column a device pixel, and a PNG has a pixel for each.
+- `oversample`: how finely each channel is read, as `Recording::render_columns` reads it,
+  `Oversample::default()` unless set.
+- `series`: a page's series the trace takes its colour from, as a view's `series` attribute names
+  one.
+- `overlays`: the overlays to draw, among those `Recording::overlays` gives. None, the default,
+  draws every one, and an empty list none, so each channel takes a row of its own.
+- `values`: `Values::Whole`, the default, shows each analog row's whole range, and `Values::Fit`
+  the values its window shows.
+- `decoders`: the registry the recording's `[[decode]]` tables bind through. The decode then runs
+  to the recording's end, from its decode record where that's current, and its tracks draw under
+  the rows with nothing provisional in them. Without it, no track draws.
+- `inset`: an annotation's span and ids, which draws the lane of notes an inset draws in place of
+  a view's: one sub-lane, of the annotations that lie inside the span.
+
+The channels take rows in the ask's order, but each overlay drawn takes one row, at the place of
+the earliest of its channels the ask shows (`overlay::rows`). An analog row's marks never carry a
+digit finer than its channel's resolution, as the view crate's `scale` gives them. The lane of
+notes shows over the rows where the recording has annotations or a decode's aliases of decoded
+items, and a channel this version can't read keeps its row and says so.
+
+`progress` is told, for each channel by its place in the ask, the edges or samples read so far and
+how many its window holds, while the channel is read from them. Setting the cancel flag stops the
+read, and `render` gives `Error::View` with the view crate's `Cancelled`.
+
+`render_with` draws from a `Decode` the caller binds instead of the one `decoders` binds, for a
+caller that needs the decode before it asks, as `tickwave render --annotation` finds a decoded
+item's span in it. `Decode::bind` binds the recording's tables, given the window the render will
+draw or a citation to watch for; `from_start` names the first analysis the decode record doesn't
+give, which `run` then decodes from the recording's start; and after `run`, `item` gives the span
+of an alias or the citation watched for. Given a window, the decode tallies its items only there
+and a width either side (`DecodeOptions::tally_within`), not over the whole recording. A decode
+bound over another recording, even one of the same file, is refused with `Error::Decode`.
+
+## Writing
+
+A `Scene` is a list of rects, stroked paths and text in device pixels, each in a colour and an
+opacity, some under a clip. Both writers take the same list, so a PNG shows what its SVG shows.
+
+`Scene::svg` writes an SVG that stands alone, shown at the scene's size in CSS px, its coordinates
+device pixels. Each colour is one of the design system's roles, written as the page's token with
+the role's value from `site/tokens.css` after it: `var(--ink-2, …)`. Those values are the day's,
+and the night's under `prefers-color-scheme: dark`. So the image follows its reader's day or night,
+and set inline in a page of the project it takes that page's tokens. A trace's series colour falls
+back the same way, on the series' value in `site/tokens.css`, and on the trace's own colour where
+that names no such series. None of the roles it draws with is one the reader's contrast setting
+changes.
+
+`Scene::png`, with the `png` feature, on by default, writes a PNG of one face, `Colours::Day` or
+`Colours::Night`: a pixel for each device pixel, in the colours the SVG falls back on for that
+face, as a page that sets none of the tokens shows it. tiny-skia draws it and the png crate writes
+it, three bytes a pixel where every pixel is opaque.
+
+## Text and fonts
+
+Text is set in the site's faces: Hanken Grotesk, at the weights a row's name and the time axis
+take, and Martian Mono for a decoded part's values and bits. The crate carries them from
+`crates/desktop/fonts/` and shapes each string with harfrust, so a label's width is its glyphs'
+advances, kerned, and its fit is decided as a browser would lay it out. An SVG embeds a subset of
+each face it uses, holding the characters it draws, as a data URI under a family name of its own,
+so no font on a page stands in for it. Its text stays text and loads nothing. Each subset keeps the
+font's copyright and its licence's description and address, as the SIL Open Font License asks of
+a font carried in a document. A PNG fills each glyph from its outline, unhinted, where the shaping
+placed it.
+
+`LICENCES` gives each family's licence text, which ships with any binary that carries the faces,
+so the crate's licence is `(MIT OR Apache-2.0) AND OFL-1.1`.
+
+## Tests
+
+`tests/svg.rs` draws the synthetic fixtures and holds each SVG to its file in `tests/expected/`,
+with the fonts' data left out, as a subset's bytes are the subsetter's and a test of their own
+holds them. It then reads each one back for what a reader would see: the rows' order, an edge's
+place, the axis marks, the colours' fallbacks, an analog row's bands, marks and washes, and a
+decode's tracks. `TICKWAVE_EXPECTED=write` writes the expected files again. The sidecars it draws
+the decoders' fixtures with are in `tests/sidecars/`. `crates/bench`'s `render` bench counts the
+instructions a scene and each writer take.

@@ -124,7 +124,7 @@ export async function readAnnotations(recording: URL, annotations: string | null
   const kept = readable(list, (await infoFor(recording)).channels, errors);
   decode = { ...decode, pending: placedAmong(decode.pending, list, kept) };
   list = kept;
-  return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view }, notes, decode);
+  return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view, overlays: declared.overlays }, notes, decode);
 }
 
 export abstract class TickwaveElement extends HTMLElement {

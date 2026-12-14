@@ -1,0 +1,28 @@
+# testdata/decoders/jtag-dap.tickwave decoded as web/fixtures/jtag-dap.recipe.toml decodes it.
+format = "tickwave-annotations/1.1"
+recording_id = "blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4"
+
+[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI", TDO = "TDO" }
+settings = { chain = [4, 6] }
+
+[[decode]]
+id = "dp"
+decoder = "jtag-dp"
+version = 1
+inputs = { scans = { analysis = "jtag" } }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "dp" } }
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = { accesses = { analysis = "adi" } }

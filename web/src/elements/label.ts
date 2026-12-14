@@ -4,12 +4,17 @@
 import { place, tall, type Rect } from "../placement.ts";
 import type { Probed } from "../prober.ts";
 import type { Box } from "../render/decoded.ts";
-import type { Plot } from "../render/plot.ts";
+import { swatchLength } from "../render/overlay.ts";
+import { KEY_SWATCH, type Plot } from "../render/plot.ts";
+
+/** A trace's look in an overlaid row's reading. */
+type TraceLook = NonNullable<Extract<Probed, { kind: "text" }>["traces"]>[number];
 
 /** Between the hover label and the row it reads, in CSS pixels. */
 const LABEL_GAP = 6;
 /** The lines of a digital row's tallest reading: a measured pulse's level and width, period, duty,
- * frequency and 1/width, and its edges lost on one side. An analog row's is its one value. */
+ * frequency and 1/width, and its edges lost on one side. An analog row's is its one value, an
+ * overlaid row's a value a trace. */
 const TALLEST_DIGITAL = 6;
 
 /** What the label needs of the view it labels. */
@@ -78,7 +83,7 @@ export class PointerLabel {
       return;
     }
     if (r.kind === "text") {
-      this.#showProbe(r.lines, p, r.row);
+      this.#showProbe(r.lines, p, r.row, null, r.traces);
       return;
     }
     const { figures: f, mark, on } = r;
@@ -99,13 +104,43 @@ export class PointerLabel {
   #filled: { box: HTMLElement; text: string } | null = null;
 
   /** The label's lines in the box, or on one line, joined. Lines the box holds already stay, so a
-   * label read again as the pointer moves, as the zoom tip is, lays nothing out to be measured. */
-  #fill(box: HTMLElement, lines: readonly string[], one: boolean): void {
-    const texts = one ? [lines.join(", ")] : lines;
-    const text = texts.join("\n");
+   * label read again as the pointer moves, as the zoom tip is, lays nothing out to be measured. An
+   * overlaid row's lines each begin with their trace's swatch and name, from `traces`. */
+  #fill(box: HTMLElement, lines: readonly string[], one: boolean, traces?: readonly TraceLook[]): void {
+    const texts = traces ? lines.map((l, k) => `${traces[k].name} ${l}`) : lines;
+    // A single line builds the same box in either form. Keyed on the form, it would be rebuilt
+    // at every move where placement measures the one-line form.
+    const joined = one && texts.length > 1;
+    const text = [joined, ...texts, ...(traces ?? []).map((t) => `${t.colour} ${t.dash}`)].join("\n");
     if (this.#filled?.box === box && this.#filled.text === text) return;
     this.#filled = { box, text };
-    box.replaceChildren(...texts.map((text, i) => Object.assign(document.createElement("div"), { textContent: text, className: i > 0 ? "more" : "" })));
+    const part = (k: number) => [...(traces ? [this.#swatch(traces[k])] : []), texts[k]];
+    if (one) {
+      const div = document.createElement("div");
+      texts.forEach((_, k) => div.append(...(k > 0 ? [", "] : []), ...part(k)));
+      box.replaceChildren(div);
+    } else {
+      box.replaceChildren(...texts.map((_, k) => {
+        // An overlaid row's traces read alike; any other reading's first line leads.
+        const div = Object.assign(document.createElement("div"), { className: k > 0 && !traces ? "more" : "" });
+        div.append(...part(k));
+        return div;
+      }));
+    }
+  }
+
+  /** A trace's swatch, a short line as the trace draws, at least one whole period of its dash. */
+  #swatch(look: TraceLook): SVGSVGElement {
+    const ns = "http://www.w3.org/2000/svg";
+    const lw = this.#host.plot.palette?.lineWeight ?? 1.5;
+    const w = swatchLength(look.dash, lw, KEY_SWATCH);
+    const svg = document.createElementNS(ns, "svg");
+    for (const [k, v] of [["width", String(w)], ["height", "8"], ["aria-hidden", "true"], ["class", "swatch"]]) svg.setAttribute(k, v);
+    const line = document.createElementNS(ns, "line");
+    for (const [k, v] of [["x1", "0"], ["x2", String(w)], ["y1", "4"], ["y2", "4"], ["stroke", look.colour], ["stroke-width", String(lw)]]) line.setAttribute(k, v);
+    if (look.dash) line.setAttribute("stroke-dasharray", look.dash.map((d) => d * lw).join(" "));
+    svg.append(line);
+    return svg;
   }
 
   /** A decoded box's label and its time at the pointer, inside the plot's width: above the box,
@@ -128,20 +163,20 @@ export class PointerLabel {
 
   /** The reading of row `row`, placed by placement.ts's rule under the pulse it measures (`span`)
    * or the pointer. */
-  #showProbe(lines: readonly string[], p: { x: number; y: number }, row: number, span: { x0: number; x1: number } | null = null): void {
+  #showProbe(lines: readonly string[], p: { x: number; y: number }, row: number, span: { x0: number; x1: number } | null = null, traces?: readonly TraceLook[]): void {
     const box = this.#probeBox();
     const l = this.#host.plot.layout!;
     const r = l.rows[row];
     box.hidden = false;
-    const isTall = tall(r.height, this.#tallest(box, r.track.channel.kind === "digital" ? TALLEST_DIGITAL : 1));
-    this.#fill(box, lines, false);
+    const isTall = tall(r.height, this.#tallest(box, r.track.channel.kind === "digital" ? TALLEST_DIGITAL : (r.overlay?.traces.length ?? 1)));
+    this.#fill(box, lines, false, traces);
     const size = { w: box.offsetWidth, h: box.offsetHeight };
     let measured: { w: number; h: number } | null = null;
     const one = () => {
       if (!measured) {
-        this.#fill(box, lines, true);
+        this.#fill(box, lines, true, traces);
         measured = { w: box.offsetWidth, h: box.offsetHeight };
-        this.#fill(box, lines, false);
+        this.#fill(box, lines, false, traces);
       }
       return measured;
     };
@@ -163,7 +198,7 @@ export class PointerLabel {
       under: span ? (span.x0 + span.x1) / 2 : null,
       trace: (x0, x1) => this.#host.plot.traceSpans(row, x0, x1),
     });
-    if (where.one) this.#fill(box, lines, true);
+    if (where.one) this.#fill(box, lines, true, traces);
     putAt(box, where.x, where.y);
   }
 

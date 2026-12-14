@@ -25,6 +25,8 @@ function palette(name: string, host: Partial<RoleTokens>, night: boolean): Palet
     fontFigures: "",
     lineWeight: 1.5,
     roleTokens: (n) => ({ colour: null, weight: null, dash: null, ...(n === name ? host : {}) }),
+    seriesColour: () => null,
+    dashToken: () => null,
   };
 }
 

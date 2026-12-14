@@ -35,7 +35,7 @@ import {
   type Samples,
   type SourceHeader,
 } from "../source.ts";
-import type { Analysis, CoreAnnotation, StoredView, Waiting } from "../annotations.ts";
+import type { Analysis, CoreAnnotation, DeclaredOverlay, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
 import { HttpBytes, join, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
@@ -249,9 +249,11 @@ export interface AnnotationsRead {
   /** Whether every part is read: until then a hand-written `ref` and the bundle's own problems
    * wait, since a ref resolves only once every part is read. */
   readonly complete: boolean;
-  /** The roles and the stored view the bundle declares, whole before any part is read. */
+  /** The roles, the stored view and the overlays the bundle declares, whole before any part is
+   * read. */
   readonly roles: Role[];
   readonly view: StoredView | null;
+  readonly overlays: DeclaredOverlay[];
   /** The analyses the bundle's `[[decode]]` tables give, whole before any part is read. */
   readonly analyses: Analysis[];
   /** The hand-written file's aliases of decoded items, each at the index it takes in `list`. */
@@ -1316,6 +1318,7 @@ export class Opened {
       notes: string[];
       roles: Role[];
       view: StoredView | null;
+      overlays: DeclaredOverlay[];
     };
     if (complete) problems.push(...apart.problems);
     const placed = apart.annotations.sort((x, y) => x.place - y.place);
@@ -1323,7 +1326,7 @@ export class Opened {
     // From its place in the hand-written file to the index it takes in the list, as a sidecar
     // resolved whole gives it.
     const pending = apart.pending.map((w, before) => ({ place: placed.filter((h) => h.place < w.place).length + before, alias: w.alias }));
-    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view, analyses: apart.analyses, pending, generators: apart.generators };
+    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view, overlays: apart.overlays, analyses: apart.analyses, pending, generators: apart.generators };
   }
 
   /** Resolves a sidecar (the hand-written file as JSON, and the files it includes) against this recording. */

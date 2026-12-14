@@ -180,6 +180,10 @@ pub struct DecodeOptions {
     pub ladders: bool,
     /// The most items a span the List decodes for itself may hold (`Running::list_span`).
     pub list_at_most: u64,
+    /// The span on the axis each forward pass's tally counts, where a host draws no window outside
+    /// it, as a render draws one: the tally's finest buckets are a window chain's, over this span
+    /// alone. None counts the whole recording.
+    pub tally_within: Option<Range<i64>>,
 }
 
 impl Default for DecodeOptions {
@@ -190,6 +194,7 @@ impl Default for DecodeOptions {
             cite_on_bind: true,
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
+            tally_within: None,
         }
     }
 }
@@ -275,6 +280,8 @@ pub struct Running {
     ladders: bool,
     /// The most items a span the List decodes may hold (`DecodeOptions::list_at_most`).
     list_at_most: u64,
+    /// The span each pass's tally counts (`DecodeOptions::tally_within`).
+    tally_within: Option<Range<i64>>,
     /// What the panel reads where no chain meets the window, as the tracks draw nothing there.
     empty: Store,
     pub record: Record,
@@ -481,6 +488,7 @@ impl Running {
             budget: options.checkpoint_budget,
             ladders: options.ladders,
             list_at_most: options.list_at_most,
+            tally_within: options.tally_within.clone(),
             empty: Store::default(),
             record: Record::None,
             broken: BTreeMap::new(),
@@ -999,7 +1007,7 @@ impl Running {
             id: a.id,
             name: a.label,
             map: a.map,
-            tally: Density::new(&schema),
+            tally: tally(&schema, self.tally_within.as_ref()),
             schema,
             labels: Labels::default(),
             run: self.host.run_id(a.id),
@@ -1087,7 +1095,8 @@ impl Running {
     fn restarted(&mut self, root: usize, whole: bool) {
         for l in self.lanes.iter_mut().filter(|l| l.root == root) {
             // A fresh tally knows the schema's rows: one that doesn't counts items but draws none.
-            let counted = std::mem::replace(&mut l.tally, Density::new(&l.schema));
+            let fresh = tally(&l.schema, self.tally_within.as_ref());
+            let counted = std::mem::replace(&mut l.tally, fresh);
             if whole {
                 l.estimate = Some(counted);
             }
@@ -1701,7 +1710,7 @@ impl Running {
         for l in &mut self.lanes {
             let run = self.host.run_id(l.id);
             if run != l.run {
-                (l.tally, l.run) = (Density::new(&l.schema), run);
+                (l.tally, l.run) = (tally(&l.schema, self.tally_within.as_ref()), run);
                 l.passed = Store::default();
             }
             let closed = self.host.closed(l.id);
@@ -1906,6 +1915,14 @@ fn shown_item<'a>(
     match held {
         Some(i) if i.end.is_some() => Some(i),
         _ => summary.or(held),
+    }
+}
+
+/// An empty tally of an analysis of `schema`, of the whole recording or only of `within`.
+fn tally(schema: &Schema, within: Option<&Range<i64>>) -> Density {
+    match within {
+        Some(w) => Density::within(schema, w),
+        None => Density::new(schema),
     }
 }
 
@@ -2717,6 +2734,11 @@ mod tests {
 
     /// SWD bound over tickwave's own capture, as a view binds it.
     fn swd() -> (Running, Recipe) {
+        swd_with(&DecodeOptions::default())
+    }
+
+    /// `swd`, decoding as `options` say.
+    fn swd_with(options: &DecodeOptions) -> (Running, Recipe) {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../web/fixtures/identify-swd.tickwave"
@@ -2733,8 +2755,47 @@ mod tests {
         )
         .unwrap();
         let registry = escapement_tickwave_decoders::recipe::registry();
-        let r = Running::bind(&open, &registry, &recipe, &DecodeOptions::default()).unwrap();
+        let r = Running::bind(&open, &registry, &recipe, options).unwrap();
         (r, recipe)
+    }
+
+    /// A tally kept to a span counts the items that start in it alone, as many as one of the
+    /// whole recording counts there, in less memory; and so does the tally of a pass a change of
+    /// settings starts again.
+    #[test]
+    fn a_tally_kept_to_a_span_counts_the_items_starting_in_it_alone() {
+        let span = 380_000_000..400_000_000;
+        // Its count over the whole recording and over the span, and its bytes, decoded with the
+        // settings as given and then, where `changed`, again with a turnaround of 2.
+        let tallied = |within: Option<Range<i64>>, changed: bool| {
+            let options = DecodeOptions {
+                tally_within: within,
+                ..DecodeOptions::default()
+            };
+            let (mut r, mut recipe) = swd_with(&options);
+            while r.host.step().unwrap() | r.after_step() {}
+            if changed {
+                let registry = escapement_tickwave_decoders::recipe::registry();
+                let turnaround = vec![("turnaround".to_owned(), Setting::Int(2))];
+                let change = Change::Settings(0, turnaround);
+                r.apply(change, &mut recipe, &mut None, &registry);
+                while r.host.step().unwrap() | r.after_step() {}
+            }
+            let t = &r.lanes[0].tally;
+            let all = t.count(0, r.recording.length(), 0.0).0;
+            (all, t.count(span.start, span.end, 0.0).0, t.heap().0)
+        };
+        for changed in [false, true] {
+            let (whole, kept) = (tallied(None, changed), tallied(Some(span.clone()), changed));
+            assert_eq!((whole.0, whole.1), (191, 155), "changed: {changed}");
+            assert_eq!((kept.0, kept.1), (155, 155), "changed: {changed}");
+            assert!(
+                kept.2 < whole.2,
+                "{} bytes, the whole's {}",
+                kept.2,
+                whole.2
+            );
+        }
     }
 
     /// A change of an analysis the decode doesn't hold is refused, whatever it changes, and

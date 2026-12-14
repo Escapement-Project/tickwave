@@ -1200,3 +1200,645 @@ fn a_lit_span_washes_the_plot_between_hairlines() {
     edges.sort_by(f32::total_cmp);
     assert_eq!(edges, [band.left(), band.right()]);
 }
+
+// Overlaid rows (ANNOTATIONS.md, "Overlays"), on the web's overlaid fixture.
+
+const GREEN: Color32 = Color32::from_rgb(0, 200, 0);
+const BLUE: Color32 = Color32::from_rgb(0, 0, 230);
+const MAGENTA: Color32 = Color32::from_rgb(230, 0, 230);
+
+/// The rails overlaid alone, each trace as `traces` gives it in the sidecar's terms, on a shared
+/// scale.
+fn rails(traces: &str) -> String {
+    overlaid_sidecar(&format!(
+        "[[overlay]]\nlabel = \"Rails\"\nscale = \"shared\"\ntraces = [{traces}]\n"
+    ))
+}
+
+/// The x spans of the triangles of `colour` whose corners all are, in the meshes clipped to `clip`,
+/// as `spans_of`, for any clip inside `clip`.
+fn spans_in(h: &Harness<'_, Host>, clip: Rect, colour: Color32) -> Vec<(f32, f32)> {
+    let mut out = Vec::new();
+    for s in shapes(h) {
+        let Shape::Mesh(mesh) = &s.shape else {
+            continue;
+        };
+        if !clip.contains_rect(s.clip_rect) {
+            continue;
+        }
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let v = t.map(|i| mesh.vertices[i as usize]);
+            if v.iter().all(|v| v.color == colour) {
+                let xs = v.map(|v| v.pos.x);
+                out.push((
+                    xs.iter().copied().fold(f32::INFINITY, f32::min),
+                    xs.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn an_overlays_shown_traces_take_one_row_where_the_earliest_of_them_is() {
+    use crate::probe::Row;
+    let sidecar = overlaid_sidecar(RAILS);
+    let all = [V5, V3, V1, LOAD, POWER];
+    let mut h = overlaid(Some(&sidecar), &all, 0..OVERLAID_LENGTH);
+    let l = drawn(&h).layout;
+    assert_eq!(l.order, [Row::Trace(0), Row::Trace(3), Row::Lane(0)]);
+    let traces: Vec<_> = l.overlaid.iter().map(|o| o.traces.clone()).collect();
+    assert_eq!(traces, [vec![(0, 0), (1, 1), (2, 2)], vec![(3, 0), (4, 1)]]);
+    assert!(l.traces[0] == l.traces[1] && l.traces[0] == l.traces[2]);
+    assert!(l.traces[3] == l.traces[4] && l.traces[0] != l.traces[3]);
+    // In the host's order, at the place of the earliest of its traces there, named by its first.
+    h.state_mut().order = vec![EN, V1, LOAD, V5, V3, POWER];
+    h.step();
+    assert_eq!(
+        drawn(&h).layout.order,
+        [Row::Lane(0), Row::Trace(0), Row::Trace(3)]
+    );
+    // Showing V3 and V1 of the rails, and I alone of the load's: one row of two, and I's own.
+    h.state_mut().order = Vec::new();
+    h.state_mut().traces = [V3, V1, LOAD].map(TraceState::new).into();
+    h.step();
+    let l = drawn(&h).layout;
+    assert_eq!(l.order, [Row::Trace(0), Row::Trace(2), Row::Lane(0)]);
+    assert_eq!(l.overlaid.len(), 1);
+    assert_eq!(l.overlaid[0].traces, [(0, 1), (1, 2)]);
+    // The host's choice of the declared ones: the load's alone, then none.
+    let declared = viewer(&h).recording(|r| r.overlays().unwrap());
+    h.state_mut().traces = all.map(TraceState::new).into();
+    h.state_mut().overlays = Some(declared[1..].to_vec());
+    h.step();
+    let l = drawn(&h).layout;
+    assert_eq!(l.order.len(), 5, "{:?}", l.order);
+    assert_eq!(l.overlaid[0].traces, [(3, 0), (4, 1)]);
+    h.state_mut().overlays = Some(Vec::new());
+    h.step();
+    let l = drawn(&h).layout;
+    assert_eq!(l.order.len(), 6);
+    assert!(l.overlaid.is_empty());
+}
+
+/// Escapement's pin (PARITY-REVIEW.md, item 6): one trace, on a recording whose sidecar overlays
+/// its channel with another and gives it a colour and a dash, draws exactly as without the
+/// declaration: `Graph::new`'s trace, and `Graph::traces`'s one with its own name, no key and no
+/// stacked marks.
+#[test]
+fn one_trace_of_an_overlay_draws_as_a_channel_row_as_without_the_declaration() {
+    let sidecar = overlaid_sidecar(
+        "[[overlay]]\nscale = \"own\"\ntraces = [{ channel = \"V5\" }, \
+         { channel = \"V3\", colour = \"#00c800\", dash = [2, 1] }]\n",
+    );
+    for named in [false, true] {
+        let frame = |sidecar: Option<&str>| {
+            let mut h = overlaid(sidecar, &[], 5_000..30_000);
+            let host = h.state_mut();
+            match named {
+                true => host.traces = vec![TraceState::new(V3)],
+                false => host.trace = Some(V3),
+            }
+            // Until the answer held was asked with V3, and nothing more is asked.
+            stepped(&mut h, "V3's answer", |h| {
+                let (held, asking) = viewer(h).held_asking();
+                !asking && held.is_some_and(|x| x.request.channels.contains(&V3))
+            });
+            h.step();
+            h.step();
+            let layout = drawn(&h).layout;
+            let traced = !vertices_of(&h, layout.traces[0], palette().trace.unwrap()).is_empty();
+            (shapes(&h), layout, traced)
+        };
+        let (declared, layout, traced) = frame(Some(&sidecar));
+        let (plain, ..) = frame(None);
+        assert!(layout.overlaid.is_empty());
+        assert!(traced, "named {named}: V3 drawn in the trace's colour");
+        assert!(declared == plain, "named {named}: the frames differ");
+    }
+}
+
+#[test]
+fn an_overlaid_traces_colour_is_its_series_else_its_own_else_its_places() {
+    let sidecar = rails(
+        "{ channel = \"V5\" }, { channel = \"V3\", series = \"verge\" }, \
+         { channel = \"V1\", colour = \"#00c800\" }",
+    );
+    let mut h = overlaid(Some(&sidecar), &[V5, V3, V1], 0..OVERLAID_LENGTH);
+    h.state_mut().palette.series.insert("verge".into(), MAGENTA);
+    h.step();
+    let row = drawn(&h).layout.traces[0];
+    let p = palette();
+    for (colour, what) in [
+        (p.trace.unwrap(), "the first in the trace's colour"),
+        (MAGENTA, "the series' colour"),
+        (GREEN, "its own colour"),
+    ] {
+        assert!(!vertices_of(&h, row, colour).is_empty(), "{what}");
+    }
+    assert!(vertices_of(&h, row, p.ink_2).is_empty());
+    // With no colour for its series the second takes its place's: the second ink.
+    h.state_mut().palette.series.clear();
+    h.step();
+    assert!(vertices_of(&h, row, MAGENTA).is_empty());
+    assert!(!vertices_of(&h, row, p.ink_2).is_empty());
+}
+
+#[test]
+fn an_overlaid_rows_traces_draw_the_later_over_the_earlier() {
+    let sidecar = rails(
+        "{ channel = \"V5\", colour = \"#0000e6\" }, { channel = \"V3\", colour = \"#00c800\" }, \
+         { channel = \"V1\", colour = \"#e600e6\" }",
+    );
+    // The host's traces in another order: the sidecar's list sets the order they draw in.
+    let h = overlaid(Some(&sidecar), &[V1, V5, V3], 0..OVERLAID_LENGTH);
+    let row = drawn(&h).layout.traces[0];
+    let first = |colour: Color32| {
+        shapes(&h).iter().position(|s| match &s.shape {
+            Shape::Mesh(m) => s.clip_rect == row && m.vertices.iter().any(|v| v.color == colour),
+            _ => false,
+        })
+    };
+    let at = [BLUE, GREEN, MAGENTA].map(|c| first(c).expect("each trace drawn"));
+    assert!(at[0] < at[1] && at[1] < at[2], "{at:?}");
+}
+
+/// The dash runs from `left`, each `(from, to)` along x, of `pattern` within `left` to `right`.
+fn runs_of(left: f32, right: f32, pattern: &[f32]) -> Vec<(f32, f32)> {
+    let mut out = Vec::new();
+    let (mut x, mut k) = (left, 0);
+    while x < right {
+        if k % 2 == 0 {
+            out.push((x, (x + pattern[k]).min(right)));
+        }
+        x += pattern[k];
+        k = (k + 1) % pattern.len();
+    }
+    out
+}
+
+/// Whether span `(a, b)` lies inside one of `runs`, give or take a hundredth.
+fn inside_runs(runs: &[(f32, f32)], (a, b): (f32, f32)) -> bool {
+    runs.iter().any(|r| a >= r.0 - 0.01 && b <= r.1 + 0.01)
+}
+
+#[test]
+fn an_overlaid_traces_dash_is_its_places_and_cuts_its_bands_along_x_from_the_rows_start() {
+    let sidecar = rails(
+        "{ channel = \"V5\", colour = \"#0000e6\" }, { channel = \"V3\", colour = \"#00c800\" }, \
+         { channel = \"V1\", colour = \"#e600e6\" }",
+    );
+    // The load's row too, so the rails' is short enough that their ripple, 8 mV, stays under the
+    // line's width: their columns are flat but where the load comes on and goes off.
+    for host_dash in [None, Some(vec![4.0, 4.0])] {
+        let mut h = overlaid(
+            Some(&sidecar),
+            &[V5, V3, V1, LOAD, POWER],
+            0..OVERLAID_LENGTH,
+        );
+        if let Some(d) = &host_dash {
+            h.state_mut()
+                .palette
+                .dashes
+                .insert("--dash-overlay-2".into(), d.clone());
+            h.step();
+        }
+        let s = drawn(&h);
+        let row = s.layout.traces[0];
+        // The second's pattern, in points at the palette's line weight of 1: the view's, 6 2 6 6
+        // at a 2 point line, or the host's.
+        let pattern: Vec<f32> = match &host_dash {
+            None => vec![3.0, 1.0, 3.0, 3.0],
+            Some(d) => d.iter().map(|x| x / 2.0).collect(),
+        };
+        let runs = runs_of(row.left(), row.right(), &pattern);
+        // Away from the steps where the load comes on and goes off, which draw whole.
+        let x = |t: i64| x_of(&h, t);
+        let steps = [x(LOAD_ON.0), x(LOAD_ON.1)];
+        let flat = |&(a, b): &(f32, f32)| steps.iter().all(|&e| b < e - 4.0 || a > e + 4.0);
+        let fill = GREEN.gamma_multiply(palette().fill);
+        for colour in [GREEN, fill] {
+            let spans: Vec<_> = spans_in(&h, row, colour).into_iter().filter(flat).collect();
+            assert!(spans.len() > 20, "{host_dash:?}: {spans:?}");
+            let out: Vec<_> = spans.iter().filter(|s| !inside_runs(&runs, **s)).collect();
+            assert!(out.is_empty(), "{host_dash:?}: {out:?} past the dashes");
+        }
+        // The first draws solid: its band draws in the second's gaps.
+        let gaps: Vec<(f32, f32)> = runs
+            .windows(2)
+            .map(|w| (w[0].1, w[1].0))
+            .filter(flat)
+            .collect();
+        let solid = spans_in(&h, row, BLUE.gamma_multiply(palette().fill));
+        let filled = (gaps.iter())
+            .filter(|g| solid.iter().any(|s| s.0 < g.1 - 0.01 && s.1 > g.0 + 0.01))
+            .count();
+        assert!(
+            filled * 10 >= gaps.len() * 9,
+            "{host_dash:?}: {filled} of {}",
+            gaps.len()
+        );
+    }
+}
+
+#[test]
+fn a_dashed_bands_steep_column_draws_whole_in_a_gap_of_its_dash() {
+    let sidecar = rails(
+        "{ channel = \"V5\", colour = \"#0000e6\" }, { channel = \"V3\", colour = \"#00c800\" }, \
+         { channel = \"V1\", colour = \"#e600e6\" }",
+    );
+    // The load's row too, so the rails' columns are flat but at the load's steps.
+    let mut h = overlaid(Some(&sidecar), &[V5, V3, V1, LOAD, POWER], 0..30_000);
+    let row = drawn(&h).layout.traces[0];
+    // V3's pattern 3 1 3 3 points from where its band starts: the row's left, in a window that
+    // starts after the data does. Its last gap is 7 to 10 into a period. A window 30,000 ticks
+    // wide that puts the step at 10,000 halfway along such a gap, 8.5 in.
+    let per = 30_000.0 / f64::from(row.width());
+    let start = (10_000.0 - (8.5 + 10.0 * 20.0) * per).round() as i64;
+    assert!(start > 0);
+    h.state_mut().state.window = crate::Window::At(start..start + 30_000);
+    answered(&mut h, start..start + 30_000);
+    let step = x_of(&h, LOAD_ON.0);
+    let into = (step - row.left()).rem_euclid(10.0);
+    assert!((7.5..9.5).contains(&into), "the step {into} into a period");
+    let near = |x: f32| move |s: &(f32, f32)| s.1 > x - 0.5 && s.0 < x + 0.5;
+    let green = spans_in(&h, row, GREEN);
+    assert!(
+        green.iter().any(near(step)),
+        "the step in a gap of the dash"
+    );
+    // The same gap a few periods either side, flat, is empty.
+    for k in [-3.0, -2.0, 2.0, 3.0] {
+        assert!(
+            !green.iter().any(near(step + 10.0 * k)),
+            "a gap {k} periods off"
+        );
+    }
+}
+
+#[test]
+fn a_dashed_traces_line_through_samples_dashes_along_it_beside_the_strips_cut_bands() {
+    // V first, which the strip draws, and dashed by the sidecar: 2 line widths on, 4 off.
+    let body = "[[overlay]]\nscale = \"own\"\n\
+                traces = [{ channel = \"V\", dash = [2, 4] }, { channel = \"I\" }]\n";
+    let window = 5 * SECOND..5 * SECOND + 200 * MS;
+    let (mut h, gate) = showing(bundled(&fixture(), "1.2", body), at(window.clone()), false);
+    let _opens = Opens(Arc::clone(&gate));
+    h.state_mut().traces = [0, I].map(TraceState::new).into();
+    let a = answered(&mut h, window);
+    let Drawn::Analog {
+        samples: Some(_), ..
+    } = &a.channels[0]
+    else {
+        panic!("single samples");
+    };
+    // The answer holds samples a window's width either side of it. With its reads held, a window
+    // past that on both sides draws the strip's bands, the samples' line, and the strip's bands
+    // again, all in V's one row; the samples too many across it for dots.
+    gate.close();
+    let held = (5 * SECOND - 200 * MS, 5 * SECOND + 400 * MS);
+    h.state_mut().state.window = Window::At(4 * SECOND..6 * SECOND);
+    for _ in 0..3 {
+        h.step();
+    }
+    let row = drawn(&h).layout.traces[0];
+    let p = palette();
+    let (from, to) = (x_of(&h, held.0), x_of(&h, held.1));
+    let runs = |colour: Color32, keep: &dyn Fn(&(f32, f32)) -> bool| {
+        let mut spans: Vec<(f32, f32)> =
+            spans_in(&h, row, colour).into_iter().filter(keep).collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut runs: Vec<(f32, f32)> = Vec::new();
+        for s in spans {
+            match runs.last_mut() {
+                Some(r) if s.0 <= r.1 + 0.5 => r.1 = r.1.max(s.1),
+                _ => runs.push(s),
+            }
+        }
+        runs
+    };
+    let trace = p.trace.unwrap();
+    let line = runs(trace, &|s| s.0 > from + 2.0 && s.1 < to - 2.0);
+    assert!(
+        line.len() > 10,
+        "the line in {} dashes: {line:?}",
+        line.len()
+    );
+    // The strip's bands, fill and edges, cut along x either side.
+    for colour in [trace, trace.gamma_multiply(p.fill)] {
+        let (before, after) = (runs(colour, &|s| s.1 < from), runs(colour, &|s| s.0 > to));
+        assert!(
+            before.len() > 10 && after.len() > 10,
+            "{colour:?} in {} runs before, {} after",
+            before.len(),
+            after.len()
+        );
+    }
+}
+
+#[test]
+fn an_overlaid_row_shades_where_any_of_its_traces_lost_data_once() {
+    let mut capture = fixture();
+    capture.lost = std::iter::once(2000..2100).collect();
+    let body =
+        "[[overlay]]\nscale = \"own\"\ntraces = [{ channel = \"V\" }, { channel = \"I\" }]\n";
+    let (mut h, gate) = showing(bundled(&capture, "1.2", body), at(0..10 * SECOND), true);
+    gate.open();
+    h.state_mut().traces = [0, I].map(TraceState::new).into();
+    wait(&mut h);
+    h.step();
+    let row = drawn(&h).layout.traces[0];
+    let p = palette();
+    let shaded = rects_of(&h, row, shade(&p));
+    assert_eq!(shaded.len(), 1, "{shaded:?}");
+    let (a, b) = (x_of(&h, 2 * SECOND), x_of(&h, 2 * SECOND + 100 * MS));
+    assert!((shaded[0].left() - a).abs() < 1.0 && (shaded[0].right() - b).abs() < 1.0);
+}
+
+#[test]
+fn an_overlaid_rows_names_column_holds_its_label_its_key_and_its_marks_apart() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    // At a line weight of 2 the second's pattern, 10 line widths a period, is 20 points long:
+    // longer than the key's least, 18. The others' are 18.
+    h.state_mut().palette.line_weight = 2.0;
+    h.step();
+    let l = drawn(&h).layout;
+    let (rails, load) = (l.traces[0], l.traces[3]);
+    let in_row = |row: Rect| {
+        let gutter = Rect::from_x_y_ranges(l.gutter.x_range(), row.y_range());
+        let mut t: Vec<(String, Rect)> = texts(&h)
+            .into_iter()
+            .filter(|(_, r)| gutter.contains_rect(*r))
+            .collect();
+        t.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+        t
+    };
+    fn words(t: &[(String, Rect)]) -> Vec<&str> {
+        t.iter().map(|(w, _)| w.as_str()).collect()
+    }
+    let left = l.gutter.left() + 6.0;
+    // The label and a line a trace at the left, its name after its swatch.
+    let r = in_row(rails);
+    let key: Vec<_> = r
+        .iter()
+        .filter(|(_, rect)| rect.left() < l.gutter.center().x)
+        .cloned()
+        .collect();
+    assert_eq!(words(&key), ["Rails", "V5", "V3", "V1"]);
+    assert!((key[0].1.left() - left).abs() < 0.5);
+    for ((_, rect), swatch) in key[1..].iter().zip([18.0, 20.0, 18.0]) {
+        let at = left + swatch + crate::graph::KEY_GAP;
+        assert!(
+            (rect.left() - at).abs() < 0.5,
+            "{rect:?} after a swatch {swatch} long"
+        );
+    }
+    // Under the shared scale its marks, two, at the right, clear of the key.
+    let marks: Vec<_> = r
+        .iter()
+        .filter(|(_, rect)| rect.left() >= l.gutter.center().x)
+        .collect();
+    assert_eq!(marks.len(), 2, "{r:?}");
+    let key_right = key.iter().map(|(_, r)| r.right()).fold(0.0, f32::max);
+    assert!(
+        marks
+            .iter()
+            .all(|(_, m)| m.left() >= key_right + crate::graph::MARKS_GAP - 0.5)
+    );
+    // Each its own: the load's two marks a trace, stacked from the row's top and foot, I's
+    // outermost, a swatch before each.
+    let r = in_row(load);
+    let marks: Vec<_> = r
+        .iter()
+        .filter(|(_, rect)| rect.left() >= l.gutter.center().x)
+        .collect();
+    assert_eq!(marks.len(), 4, "{r:?}");
+    let line = l.figure_row;
+    assert!((marks[0].1.top() - (load.top() + 1.0)).abs() < 0.5);
+    assert!((marks[1].1.top() - (load.top() + 1.0 + line)).abs() < 0.5);
+    assert!((marks[3].1.bottom() - (load.bottom() - 1.0)).abs() < 0.5);
+    assert!((marks[2].1.bottom() - (load.bottom() - 1.0 - line)).abs() < 0.5);
+    let key: Vec<_> = r
+        .iter()
+        .filter(|(_, rect)| rect.left() < l.gutter.center().x)
+        .collect();
+    assert_eq!(
+        words(&key.iter().map(|x| (*x).clone()).collect::<Vec<_>>()),
+        ["I / P", "I", "P"]
+    );
+    let swatches = (shapes(&h).iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Path(p) => Some(p.points.clone()),
+            _ => None,
+        })
+        .filter(|p| p.len() == 2 && p[0].y == p[1].y && load.y_range().contains(p[0].y))
+        .filter(|p| p[0].x > key_right)
+        .count();
+    assert!(swatches >= 4, "{swatches} swatches beside the load's marks");
+}
+
+#[test]
+fn an_overlaid_row_set_short_is_as_tall_as_its_names_column_needs() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    let host = h.state_mut();
+    host.state
+        .overlay_heights
+        .extend([(V5, 40.0), (LOAD, 1000.0)]);
+    h.step();
+    let l = drawn(&h).layout;
+    // The label and three keys, or two marks.
+    let need = (4.0 * l.label_row).max(2.0 * l.figure_row) + 12.0;
+    assert!(need.ceil() > 40.0);
+    assert!(
+        (l.traces[0].height() - need.ceil()).abs() < 0.01,
+        "{} against {}",
+        l.traces[0].height(),
+        need.ceil()
+    );
+}
+
+#[test]
+fn an_overlaid_rows_height_is_kept_by_its_overlay_whichever_of_its_traces_show() {
+    use egui_kittest::kittest::Queryable;
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    h.get_by_label("Height of Rails").focus();
+    h.step();
+    h.key_press(egui::Key::ArrowDown);
+    h.step();
+    h.step();
+    let state = &h.state().state;
+    assert!(state.heights.is_empty(), "{:?}", state.heights);
+    assert_eq!(
+        state.overlay_heights.keys().copied().collect::<Vec<_>>(),
+        [V5, LOAD]
+    );
+    let set = drawn(&h).layout.traces[0].height();
+    // V3 and V1 alone of the rails: the row keeps its height, and its handle keeps it where it
+    // did. In a graph of a fixed height an unset row takes what the set ones leave, so the keys
+    // tell where it is kept.
+    h.state_mut().traces = [V3, V1, LOAD, POWER].map(TraceState::new).into();
+    h.step();
+    h.step();
+    assert!((drawn(&h).layout.traces[0].height() - set).abs() < 0.01);
+    h.get_by_label("Height of Rails").focus();
+    h.step();
+    h.key_press(egui::Key::ArrowDown);
+    h.step();
+    h.step();
+    let state = &h.state().state;
+    assert_eq!(
+        state.overlay_heights.keys().copied().collect::<Vec<_>>(),
+        [V5, LOAD]
+    );
+    assert!((drawn(&h).layout.traces[0].height() - set - 4.0).abs() < 0.01);
+}
+
+#[test]
+fn an_overlaid_rows_traces_share_a_scale_or_each_take_their_own() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    let s = drawn(&h);
+    let y = |s: &Shown, c: usize| s.traces.iter().find(|(t, _)| *t == c).unwrap().1;
+    // The rails share the fit over them all, from V1's lowest to V5's highest.
+    let rails = y(&s, V5);
+    assert!(y(&s, V3) == rails && y(&s, V1) == rails);
+    assert!(rails.0 < 1.78 && rails.1 > 5.008, "{rails:?}");
+    // The load's each fit their own.
+    assert!(y(&s, LOAD) != y(&s, POWER));
+    assert!(y(&s, LOAD).1 < 1.0 && y(&s, POWER).1 < 1.0);
+    // A range fixed on one of the rails holds for all: the first fixed in the list.
+    h.state_mut().traces[1].y = Y::Fixed {
+        low: 3.0,
+        high: 3.5,
+    };
+    h.step();
+    let s = drawn(&h);
+    assert!([V5, V3, V1].iter().all(|&c| y(&s, c) == (3.0, 3.5)));
+    h.state_mut().traces[0].y = Y::Fixed {
+        low: 4.0,
+        high: 6.0,
+    };
+    h.step();
+    let s = drawn(&h);
+    assert!([V5, V3, V1].iter().all(|&c| y(&s, c) == (4.0, 6.0)));
+}
+
+#[test]
+fn an_overlaid_rows_scale_names_its_traces() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let sidecar = overlaid_sidecar(RAILS);
+    let h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    let said: Vec<String> = (h.query_all_by_label_contains("Scale of "))
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].starts_with("Scale of Rails (V5, V3, V1), "),
+        "{said:?}"
+    );
+    assert!(said[1].starts_with("Scale of I / P, I "), "{said:?}");
+    assert!(said[1].contains(", P "), "{said:?}");
+}
+
+/// The mark labels painted in the names column, top to bottom: texts in a unit, left of the plot.
+pub(super) fn mark_texts(h: &Harness<'_, Host>, unit: &str) -> Vec<String> {
+    let left = plot(h).left();
+    let mut marks: Vec<(String, Rect)> = (texts(h).into_iter())
+        .filter(|(t, r)| r.right() <= left && t.contains('\u{a0}') && t.ends_with(unit))
+        .collect();
+    marks.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    marks.into_iter().map(|(t, _)| t).collect()
+}
+
+/// A set range's marks never carry a digit the channel doesn't: I holds 1.5 µA, read to the
+/// nanoamp. Set 4 nA wide, a tenth of it is finer than a nanoamp, so the marks step by 1 nA; 1 nA
+/// wide and off its steps, one nanoamp falls inside and one mark draws; half a nanoamp between two,
+/// none.
+#[test]
+fn a_set_ranges_marks_keep_to_the_channels_digits_one_or_none_where_the_steps_are_wide() {
+    let marks = |low: f64, high: f64| {
+        let (mut h, _gate) = showing(
+            Capture::new(1000, 10_000, |_| 1500).write(),
+            at(SECOND..2 * SECOND),
+            true,
+        );
+        h.state_mut().state.y = Y::Fixed { low, high };
+        wait(&mut h);
+        mark_texts(&h, "A")
+    };
+    assert_eq!(marks(1.5e-6, 1.504e-6), ["1.504\u{a0}µA", "1.500\u{a0}µA"]);
+    assert_eq!(marks(1.5003e-6, 1.5013e-6), ["1.501\u{a0}µA"]);
+    assert_eq!(marks(1.5003e-6, 1.5008e-6), Vec::<String>::new());
+}
+
+/// An overlaid trace's own scale labels its set range's ends to its channel's digits: I, read to
+/// a tenth of a milliamp, set 0.1 mA wide, labels 100.1 mA and 100.0 mA, not to the hundredth a
+/// place finer than its marks would give.
+#[test]
+fn an_own_scales_ends_keep_to_the_channels_digits() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    h.state_mut().traces[3].y = Y::Fixed {
+        low: 0.10003,
+        high: 0.10013,
+    };
+    h.step();
+    let load = mark_texts(&h, "mA");
+    assert_eq!(load, ["100.1\u{a0}mA", "100.0\u{a0}mA"]);
+}
+
+/// A shared scale set narrow marks by the finest resolution among its traces, and its name says
+/// the one value where its marks meet: the rails, read to the millivolt, set 1 mV wide off their
+/// steps, mark 1.001 V once.
+#[test]
+fn a_shared_scale_set_narrow_marks_one_value_and_says_it_once() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    h.state_mut().traces[0].y = Y::Fixed {
+        low: 1.0003,
+        high: 1.0013,
+    };
+    h.step();
+    assert_eq!(mark_texts(&h, "V"), ["1.001\u{a0}V"]);
+    let said: Vec<String> = (h.query_all_by_label_contains("Scale of Rails"))
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("Scale of Rails (V5, V3, V1), 1.001\u{a0}V."),
+        "{said:?}"
+    );
+}

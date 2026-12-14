@@ -6,11 +6,13 @@ import { around, citesItem, indexAnnotations, ofKind, stepCount, stepFrom, stepK
 import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
-import { formatInterval, formatMarks } from "../readouts.ts";
+import { formatInterval, formatMarksSaid } from "../readouts.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
-import { channelIndices, EASE_MS, Plot } from "../render/plot.ts";
-import { clampRange, fitRange, moveRange, scaleLimits, zoomRange, type ScaleLimits, type ValueRange } from "../render/scale.ts";
+import { channelIndex, channelIndices, EASE_MS, Plot, type Row, type RowRange } from "../render/plot.ts";
+import type { Track } from "../render/track.ts";
+import type { ValueRange } from "../render/scale.ts";
+import { moveEach, overlaysIn, zoomEach } from "../render/overlay.ts";
 import { named, readingStep, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
 import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
@@ -97,6 +99,7 @@ canvas { display: block; }
   background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); color: var(--ink, CanvasText);
   font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .reading .more { color: var(--ink-2, GrayText); }
+.reading .swatch { vertical-align: -1px; margin-right: 6px; }
 .scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
 .scale.dragging { cursor: grabbing; }
 .scale:focus-visible { outline-offset: -2px; border-radius: 4px; }
@@ -195,8 +198,8 @@ interface Drag {
   readonly selects: boolean;
   readonly row: number;
   readonly view: { start: number; end: number };
-  /** The values of a zoomed-in analog row under a mouse or pen, which the drag moves too. */
-  readonly values: ValueRange | null;
+  /** The values of a zoomed-in analog row's traces under a mouse or pen, which the drag moves too. */
+  readonly values: ValueRange[] | null;
   moved: boolean;
 }
 
@@ -1046,6 +1049,7 @@ export class TickwaveView extends TickwaveElement {
     }
     this.#renderKinds();
     this.#decoding.decodeFor(l);
+    if (fresh || annotated) this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));
     this.#layout(fresh || annotated);
     this.#describeLane();
     const w = this.getAttribute("window");
@@ -1143,6 +1147,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.selection = null;
     this.#plot.focus = null;
     this.#plot.heights.clear();
+    this.#plot.overlayHeights.clear();
     this.#plot.ranges.clear();
     this.#nextCursor = "a";
     this.#stepIndex = -1;
@@ -1230,10 +1235,10 @@ export class TickwaveView extends TickwaveElement {
     }
     l.rows.forEach((r, i) => {
       const h = this.#handles[i];
-      const [min, max] = ROW_LIMITS[r.track.channel.kind];
+      const [min, max] = this.#heightLimits(i);
       h.style.top = `${r.top + r.height}px`;
       h.style.width = `${l.plotLeft}px`;
-      h.setAttribute("aria-label", `Height of ${this.#plot.shownName(r.track.channel)}`);
+      h.setAttribute("aria-label", `Height of ${this.#plot.rowName(r)}`);
       h.setAttribute("aria-valuenow", String(Math.round(r.height)));
       h.setAttribute("aria-valuemin", String(min));
       h.setAttribute("aria-valuemax", String(max));
@@ -1279,7 +1284,7 @@ export class TickwaveView extends TickwaveElement {
     h.addEventListener("keydown", (e) => {
       const r = this.#plot.layout?.rows[row];
       if (!r || browserKey(e)) return;
-      const [min, max] = ROW_LIMITS[r.track.channel.kind];
+      const [min, max] = this.#heightLimits(row);
       const step = ROW_STEP[e.shiftKey ? 1 : 0];
       let to: number | null;
       if (e.key === "ArrowUp") to = r.height - step;
@@ -1295,13 +1300,23 @@ export class TickwaveView extends TickwaveElement {
     return h;
   }
 
-  /** Gives row `row` a height, within its kind's limits, or its default for null. */
+  /** Row `row`'s least and greatest height: its kind's, and no less than an overlaid row's names
+   * column needs. */
+  #heightLimits(row: number): readonly [number, number] {
+    const r = this.#plot.layout?.rows[row];
+    const [min, max] = ROW_LIMITS[r?.track.channel.kind ?? "analog"];
+    return [Math.max(min, this.#plot.rowLeast(row) ?? 0), max];
+  }
+
+  /** Gives row `row` a height, within its limits, or its default for null. An overlaid row's is the
+   * overlay's, whichever of its channels the view shows. */
   #setHeight(row: number, height: number | null): void {
-    const t = this.#plot.tracks[row];
-    if (!t) return;
-    const [min, max] = ROW_LIMITS[t.channel.kind];
-    if (height === null) this.#plot.heights.delete(t.index);
-    else this.#plot.heights.set(t.index, Math.round(Math.max(min, Math.min(max, height))));
+    const r = this.#plot.layout?.rows[row];
+    if (!r) return;
+    const [min, max] = this.#heightLimits(row);
+    const [heights, key] = r.overlay ? [this.#plot.overlayHeights, r.overlay.index] : [this.#plot.heights, r.track.index];
+    if (height === null) heights.delete(key);
+    else heights.set(key, Math.round(Math.max(min, Math.min(max, height))));
     this.#layout(true);
   }
 
@@ -1329,12 +1344,28 @@ export class TickwaveView extends TickwaveElement {
       s.style.width = `${l.plotLeft}px`;
       s.tabIndex = this.#valuesFit ? -1 : 0;
       s.classList.toggle("fitted", this.#valuesFit);
-      const m = r.range.marks;
-      const [topLabel, bottomLabel] = formatMarks(m.top, m.bottom, m.place, c.unit);
       const keys = this.#valuesFit ? "" : " Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, Home shows the whole range.";
-      s.setAttribute("aria-label", `Scale of ${this.#plot.shownName(c)}, ${bottomLabel} to ${topLabel}.${keys}`);
+      const says = this.#scaleSays(r);
+      s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r)}${says ? `, ${says}` : ""}.${keys}`);
     });
     for (const s of this.#scales.splice(l.rows.length)) s?.remove();
+  }
+
+  /** What analog row `r`'s scale labels, bottom to top: an own scale's each trace's, by its name. */
+  #scaleSays(r: Row): string {
+    const labels = (range: RowRange, unit: string) => {
+      const m = range.marks;
+      return m && formatMarksSaid(m.top, m.bottom, m.place, unit);
+    };
+    const o = r.overlay;
+    const unit = (t: Track) => (t.channel.kind === "analog" ? t.channel.unit : "");
+    if (!o || o.overlay.scale === "shared") return labels(r.range!, unit(r.track)) ?? "";
+    return o.traces
+      .flatMap((t) => {
+        const said = t.range && labels(t.range, unit(t.track));
+        return said ? [`${this.#plot.shownName(t.track.channel)} ${said}`] : [];
+      })
+      .join(", ");
   }
 
   /**
@@ -1347,24 +1378,28 @@ export class TickwaveView extends TickwaveElement {
     s.setAttribute("role", "group");
     s.setAttribute("aria-roledescription", "scale");
     const rowOf = () => this.#plot.layout?.rows[row];
+    /** Where `y`, in the plot box's pixels, sits in the row's range: 0 at its foot, 1 at its top. */
+    const placeAt = (r: Row, y: number) => (r.top + r.height - 6 - y) / (r.height - 12);
     const pointers = new Map<number, number>();
-    let drag: { y: number; range: ValueRange } | null = null;
-    let pinch: { distance: number; anchor: number; range: ValueRange } | null = null;
+    let drag: { y: number; ranges: ValueRange[] } | null = null;
+    let pinch: { distance: number; place: number; ranges: ValueRange[] } | null = null;
     // The plot's own handlers pan, measure and place cursors: none of that while on a scale.
     s.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       const r = rowOf();
-      if (e.button !== 0 || !r?.range) return;
+      const traces = this.#plot.rowTraces(row);
+      if (e.button !== 0 || !r || !traces) return;
       s.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, e.clientY);
       this.#prober.hide();
+      const ranges = traces.map((t) => t.range);
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const top = this.#plotBox.getBoundingClientRect().top;
-        pinch = { distance: Math.abs(a - b) || 1, anchor: this.#plot.valueAt(r, (a + b) / 2 - top), range: r.range };
+        pinch = { distance: Math.abs(a - b) || 1, place: placeAt(r, (a + b) / 2 - top), ranges };
         drag = null;
       } else if (pointers.size === 1) {
-        drag = { y: e.clientY, range: r.range };
+        drag = { y: e.clientY, ranges };
         s.classList.add("dragging");
       }
     });
@@ -1374,18 +1409,18 @@ export class TickwaveView extends TickwaveElement {
       e.stopPropagation();
       pointers.set(e.pointerId, e.clientY);
       const r = rowOf();
-      const lim = this.#limits(row);
-      if (!r?.range || !lim) return;
-      const px = r.height - 12;
+      const traces = this.#plot.rowTraces(row);
+      if (!r || !traces) return;
+      const limits = traces.map((t) => t.limits);
       if (pinch && pointers.size === 2) {
+        // Each trace zooms about the value that was under the fingers' middle, which follows the
+        // middle as it moves.
         const [a, b] = [...pointers.values()];
-        const span = Math.min(lim.maxSpan, Math.max(lim.minSpan, ((pinch.range.hi - pinch.range.lo) * pinch.distance) / (Math.abs(a - b) || 1)));
-        const mid = (a + b) / 2 - this.#plotBox.getBoundingClientRect().top;
-        const f = (r.top + r.height - 6 - mid) / px;
-        this.#setRange(row, { lo: pinch.anchor - f * span, hi: pinch.anchor - f * span + span });
+        const now = placeAt(r, (a + b) / 2 - this.#plotBox.getBoundingClientRect().top);
+        const zoomed = zoomEach(pinch.ranges, limits, pinch.place, pinch.distance / (Math.abs(a - b) || 1));
+        this.#setRanges(row, moveEach(zoomed, limits, pinch.place - now));
       } else if (drag) {
-        const by = ((e.clientY - drag.y) * (drag.range.hi - drag.range.lo)) / px;
-        this.#setRange(row, { lo: drag.range.lo + by, hi: drag.range.hi + by });
+        this.#setRanges(row, moveEach(drag.ranges, limits, (e.clientY - drag.y) / (r.height - 12)));
       }
     });
     const end = (e: PointerEvent) => {
@@ -1409,13 +1444,13 @@ export class TickwaveView extends TickwaveElement {
         // capture or says how to zoom.
         if (!(e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey))) return;
         const r = rowOf();
-        const lim = this.#limits(row);
-        if (!r?.range || !lim) return;
+        const traces = this.#plot.rowTraces(row);
+        if (!r || !traces) return;
         e.preventDefault();
         e.stopPropagation();
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-        const at = this.#plot.valueAt(r, this.#local(e).y);
-        this.#setRange(row, zoomRange(r.range, at, Math.exp(e.deltaY * unit * 0.004), lim));
+        const place = placeAt(r, this.#local(e).y);
+        this.#setRanges(row, zoomEach(traces.map((t) => t.range), traces.map((t) => t.limits), place, Math.exp(e.deltaY * unit * 0.004)));
       },
       { passive: false },
     );
@@ -1426,18 +1461,16 @@ export class TickwaveView extends TickwaveElement {
         e.stopPropagation();
         return;
       }
-      const r = rowOf();
-      const lim = this.#limits(row);
-      if (!r?.range || !lim || browserKey(e)) return;
-      const span = r.range.hi - r.range.lo;
-      const mid = (r.range.lo + r.range.hi) / 2;
+      const traces = this.#plot.rowTraces(row);
+      if (!traces || browserKey(e)) return;
+      const [ranges, limits] = [traces.map((t) => t.range), traces.map((t) => t.limits)];
       // Up moves the trace up, as a drag up does: the values shown move down.
-      if (e.key === "ArrowUp") this.#setRange(row, moveRange(r.range, -span * (e.shiftKey ? 0.5 : 0.125), lim));
-      else if (e.key === "ArrowDown") this.#setRange(row, moveRange(r.range, span * (e.shiftKey ? 0.5 : 0.125), lim));
-      else if (e.key === "+" || e.key === "=") this.#setRange(row, zoomRange(r.range, mid, 1 / 1.6, lim));
-      else if (e.key === "-" || e.key === "_" || e.key === "−") this.#setRange(row, zoomRange(r.range, mid, 1.6, lim));
+      if (e.key === "ArrowUp") this.#setRanges(row, moveEach(ranges, limits, e.shiftKey ? -0.5 : -0.125));
+      else if (e.key === "ArrowDown") this.#setRanges(row, moveEach(ranges, limits, e.shiftKey ? 0.5 : 0.125));
+      else if (e.key === "+" || e.key === "=") this.#setRanges(row, zoomEach(ranges, limits, 0.5, 1 / 1.6));
+      else if (e.key === "-" || e.key === "_" || e.key === "−") this.#setRanges(row, zoomEach(ranges, limits, 0.5, 1.6));
       else if (e.key === "Enter") this.#fitScale(row);
-      else if (e.key === "Home") this.#setRange(row, null);
+      else if (e.key === "Home") this.#setRanges(row, null);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -1445,28 +1478,18 @@ export class TickwaveView extends TickwaveElement {
     return s;
   }
 
-  /** Analog row `row`'s values, where they are zoomed in from its whole range; else null. */
-  #zoomedIn(row: number): ValueRange | null {
-    const range = this.#plot.layout?.rows[row]?.range;
-    const lim = this.#limits(row);
-    if (!range || !lim) return null;
-    return range.hi - range.lo < (lim.whole.hi - lim.whole.lo) * (1 - 1e-9) ? { lo: range.lo, hi: range.hi } : null;
+  /** Analog row `row`'s traces' ranges, where any is zoomed in from its whole range; else null. */
+  #zoomedIn(row: number): ValueRange[] | null {
+    const traces = this.#plot.rowTraces(row);
+    if (!traces) return null;
+    const zoomed = traces.some((t) => t.range.hi - t.range.lo < (t.limits.whole.hi - t.limits.whole.lo) * (1 - 1e-9));
+    return zoomed ? traces.map((t) => t.range) : null;
   }
 
-  /** Analog row `row`'s scale's limits; null before its whole range is known. */
-  #limits(row: number): ScaleLimits | null {
-    const t = this.#plot.tracks[row];
-    const whole = t && this.#plot.wholeRange(t);
-    return whole && t.channel.kind === "analog" ? scaleLimits(whole, t.channel.resolution) : null;
-  }
-
-  /** Gives analog row `row` a range of values, within its limits, or its whole range for null. */
-  #setRange(row: number, range: ValueRange | null): void {
-    const t = this.#plot.tracks[row];
-    const lim = this.#limits(row);
-    if (!t || !lim) return;
-    if (range === null) this.#plot.ranges.delete(t.index);
-    else this.#plot.ranges.set(t.index, clampRange(range, lim));
+  /** Gives analog row `row`'s traces ranges, within their limits, or their whole ranges for null
+   * (`Plot.setRowRanges`). */
+  #setRanges(row: number, ranges: readonly ValueRange[] | null): void {
+    this.#plot.setRowRanges(row, ranges);
     // A new range can widen its labels, and with them the names column.
     this.#layout(true);
   }
@@ -1485,30 +1508,25 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Under `values="fit"`, each analog row's range fits the values it drew last, within its
-   * limits; where one moves, the plot is laid out and drawn again. */
+   * limits, each trace's of an overlaid row (`Plot.fitRanges`); where one moves, the plot is laid
+   * out and drawn again. */
   #followFit(): void {
     if (!this.#valuesFit) return;
     let moved = false;
-    this.#plot.tracks.forEach((t, row) => {
-      const lim = this.#limits(row);
-      const shown = this.#plot.shownRange(t.index);
-      const to = lim && shown ? fitRange(shown.lo, shown.hi, lim) : null;
-      const now = this.#plot.ranges.get(t.index);
-      if (to && (now?.lo !== to.lo || now?.hi !== to.hi)) {
-        this.#plot.ranges.set(t.index, to);
-        moved = true;
-      }
+    this.#plot.layout?.rows.forEach((_, row) => {
+      const now = this.#plot.rowTraces(row);
+      const to = this.#plot.fitRanges(row);
+      if (!now || !to || to.every((r, k) => r.lo === now[k].range.lo && r.hi === now[k].range.hi)) return;
+      this.#plot.setRowRanges(row, to);
+      moved = true;
     });
     if (moved) this.#layout(true);
   }
 
-  /** Fits analog row `row`'s range to the least and greatest values it drew last. */
+  /** Fits analog row `row`'s traces' ranges to the values they drew last. */
   #fitScale(row: number): void {
-    const t = this.#plot.tracks[row];
-    const lim = this.#limits(row);
-    const shown = t ? this.#plot.shownRange(t.index) : null;
-    const to = lim && shown ? fitRange(shown.lo, shown.hi, lim) : null;
-    if (to) this.#setRange(row, to);
+    const to = this.#plot.fitRanges(row);
+    if (to) this.#setRanges(row, to);
   }
 
   // Window ---------------------------------------------------------------------------------------
@@ -1902,9 +1920,9 @@ export class TickwaveView extends TickwaveElement {
           const per = (d.view.end - d.view.start) / (this.#plot.layout!.plotRight - this.#plot.layout!.plotLeft);
           this.#plot.view = { start: d.view.start - (p.x - d.x) * per, end: d.view.end - (p.x - d.x) * per };
           const r = this.#plot.layout!.rows[d.row];
-          if (d.values && r) {
-            const by = ((p.y - d.y) * (d.values.hi - d.values.lo)) / (r.height - 12);
-            this.#setRange(d.row, { lo: d.values.lo + by, hi: d.values.hi + by });
+          const traces = this.#plot.rowTraces(d.row);
+          if (d.values && r && traces) {
+            this.#setRanges(d.row, moveEach(d.values, traces.map((t) => t.limits), (p.y - d.y) / (r.height - 12)));
           }
           this.#viewChanged();
         }
@@ -2121,7 +2139,7 @@ export class TickwaveView extends TickwaveElement {
   /** The tick at `x`, or the nearest edge of row `row` within a few pixels of it. */
   #snapped(x: number, row: number): number {
     let tick = Math.round(this.#plot.tickAt(x));
-    const tile = this.#plot.tracks[row]?.tile;
+    const tile = this.#plot.trackOf(row)?.tile;
     if (tile?.kind === "edges") {
       const t = tile.data.ticks;
       const i = lowerBound(t, this.#plot.tickAt(x));

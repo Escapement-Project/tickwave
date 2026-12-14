@@ -52,7 +52,10 @@ fn mul_wide(a: u128, b: u128) -> (u128, u128) {
     (hi, lo)
 }
 
+// Inline, as are `partial_cmp` and `eq`: the merge of a forward pass compares at every edge it
+// takes, and the compiler keeps the comparison out of line without the hint.
 impl Ord for Exact {
+    #[inline]
     fn cmp(&self, o: &Self) -> Ordering {
         if self.den == o.den {
             return self.num.cmp(&o.num);
@@ -73,12 +76,14 @@ impl Ord for Exact {
 }
 
 impl PartialOrd for Exact {
+    #[inline]
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
     }
 }
 
 impl PartialEq for Exact {
+    #[inline]
     fn eq(&self, o: &Self) -> bool {
         self.cmp(o) == Ordering::Equal
     }

@@ -810,3 +810,49 @@ fn the_editor_reads_a_recipe_as_a_recipe_file_is_read() {
         cases.len()
     );
 }
+
+/// Overlays are edited in the TOML, not the editor: a `Decode` op, and each annotation edit, leaves
+/// their tables byte for byte, comments and inline traces included, and a 1.2 file stays 1.2.
+#[test]
+fn edits_leave_the_overlay_tables_alone() {
+    const OVERLAY: &str = "\n# Both rails.\n[[overlay]]\nlabel = \"Rails\"   # the row's name\nscale = \"own\"\n\
+                           traces = [ { channel = \"V\" }, { channel = \"I\", dash = [2, 1] } ]\n";
+    const LATER: &str = "\n[[overlay]]\nscale = \"shared\"\n\n[[overlay.traces]]\nchannel = \"A\"\n\n\
+                         [[overlay.traces]]\nchannel = \"B\"\n";
+    let head = HEAD.replace("\"tickwave-annotations/1\"", "\"tickwave-annotations/1.2\"");
+    let text = [head.as_str(), OVERLAY, A, B, LATER, C, TAIL].concat();
+    let keeps = |op: &str, out: &str| {
+        assert!(out.starts_with(&head), "{op}: the format changed:\n{out}");
+        assert_eq!(out.matches(OVERLAY).count(), 1, "{op}:\n{out}");
+        assert_eq!(out.matches(LATER).count(), 1, "{op}:\n{out}");
+    };
+    for op in [
+        decode_op(SWD_TABLE),
+        decode_op(""),
+        r#"{"op": "insert", "index": 0, "fields": {"id": "new", "start": 1}}"#.to_owned(),
+        r#"{"op": "remove", "index": 1}"#.to_owned(),
+        r#"{"op": "move", "from": 2, "to": 0}"#.to_owned(),
+    ] {
+        let out = edit_json(&text, &op).unwrap_or_else(|e| panic!("{op}: {e}"));
+        keeps(&op, &out);
+    }
+    // The recipe's tables go before the first annotation, after the overlay before it; taken out
+    // again, the file is as it was.
+    let with = ok(&text, &decode_op(SWD_TABLE));
+    assert_eq!(
+        with,
+        [
+            head.as_str(),
+            OVERLAY,
+            "\n",
+            SWD_TABLE,
+            A,
+            B,
+            LATER,
+            C,
+            TAIL
+        ]
+        .concat()
+    );
+    assert_eq!(ok(&with, &decode_op("")), text);
+}

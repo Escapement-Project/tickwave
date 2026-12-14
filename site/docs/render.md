@@ -1,0 +1,145 @@
+# Rendering a figure
+
+`tickwave render` draws a window of a recording as an image, the way the viewer draws it: each
+channel in its row with its name, on one time axis, with the value marks, the overlaid rows, the
+decoded tracks and the annotations the viewer would show there. It writes an SVG or a PNG. Reach for
+it where a page can't run tickwave's elements, such as a README, a paper or a slide, or where a
+still figure says all the reader needs. Where the reader should move along the capture and read
+it, put the capture in the page instead
+([Publishing a recording](converter.md#publishing-a-recording)).
+
+![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the annotation "The load is on" over the rows from 10 ms to 25 ms; the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
+
+```sh
+tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --width 720 -o rails.svg
+```
+
+That's the repository's synthetic recording of three supply rails and a load,
+`web/fixtures/overlaid.tickwave`, drawn with the sidecar beside it. The figures on this page are
+`tickwave render`'s own PNGs, taken at the page's width by day and by night.
+
+It draws by the viewer's own rules, so a figure shows what a reader sees when they open the
+recording at that window. The rest of the viewer stays out: there's no pointer,
+toolbar or panel in a figure.
+
+## The window and the channels
+
+`--window` gives the window as `START..END`, as `tickwave open --window` takes it: each end a whole
+number of the recording's ticks, or a decimal with a unit.
+
+```sh
+tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --window 8ms..27ms -o load.svg
+```
+
+`--annotation` gives an annotation's id, or a decoded item's citation, and draws the window an
+inset shows it over: its span with 6 % of the span either side, or for a point, the larger of 1,000
+ticks and a two-thousandth of the recording either side. That's tighter than the window the
+viewer's `--at` opens at, which leaves a quarter of the span either side. The lane of
+notes is the inset's too: one row, of the annotations that lie inside this one's span, and no lane
+where none does. A citation is found through the recording's decode record where it's current, and
+by decoding the recording where it isn't.
+
+With neither, the window is the span the recording's stored view opens at (its sidecar's
+[`[view]`](../../ANNOTATIONS.md#the-stored-view)), else the whole recording.
+
+`--channel` names a channel to draw. Give it once for each, in the order they draw. Without it,
+render draws the channels the stored view shows, else every channel. That holds with
+`--annotation` too: as with an inset, the annotation's own channels don't choose them.
+
+`--sidecar` draws the recording with a sidecar's hand-written file in place of the one it bundles,
+as the viewer takes one: its annotations, roles, overlays, decoders and stored view all apply, and
+`--annotation` looks in it. Its includes are read from beside it. It's checked against the
+recording first, and a sidecar with problems stops the render, listing them. A bundled sidecar that
+doesn't read doesn't stop the render, which draws every channel in a row of its own.
+
+## SVG or PNG
+
+`--format` chooses `svg` or `png`. Without it, `-o`'s extension does, `.svg` or `.png`, and any
+other is refused. Without either, the render is an SVG. Without `-o` it goes to standard output.
+The file is written whole once it's drawn, so Ctrl-C during a render leaves nothing behind.
+
+An SVG stands alone and loads nothing. Its text stays text, set in subsets of the site's fonts,
+Hanken Grotesk and Martian Mono, that the file carries. Every colour is one of the design system's
+roles, written as the page's token with the design system's value after it, by day, and by night
+where the reader's system asks for dark. So an SVG shown as an image follows its reader's day or
+night, and one set inline in a page of the project takes that page's tokens. A trace's series
+colour, such as the load current's `verge`, falls back the same way: the page's `--series-verge`,
+else the design system's value of it. A series the design system doesn't name takes the trace's own
+colour instead.
+
+A PNG takes one face's colours, the ones the SVG falls back on: `--face day`, the default, or
+`--face night`. An SVG takes no `--face`, as it carries both. A PNG has a pixel for each device
+pixel, and `--scale` gives how many device pixels make a CSS px, 2 unless you give it. So
+`--width 720 --scale 3` writes a PNG 2,160 pixels wide, sharp at 720 CSS px on a screen of three
+device pixels a CSS px. Both formats draw from one list of shapes, so a PNG shows what its SVG
+shows on that face.
+
+## Width, scale and busy channels
+
+`--width` is the width the image is shown at, in CSS px, 960 unless you give it. Names, axis labels
+and how crowded a channel reads are all decided at it, so give the width the figure will show at.
+The figures here are 720 px wide, this page's column.
+
+A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px. Where a
+digital channel's edges come closer together than a device pixel, its lane shades the band between
+its levels instead, as the viewer's does ([Where edges crowd](viewer.md#where-edges-crowd)).
+
+`--oversample` sets how finely a channel is read for those shades: the larger the number, the
+finer, and 64 unless you give one. `--oversample 1` reads as the viewer reads, the quickest.
+`--oversample exact` reads every edge or sample, however many, and shows a bar while it does.
+
+## Analog rows and overlays
+
+An analog row shows its channel's whole range, from its least to its greatest value out to round
+steps, with a mark at each end. `--values fit` shows the values the window holds instead, as a
+page's `values="fit"` does, and keeps room in the names column for the widest marks each unit
+takes. A mark never carries a digit finer than the channel's resolution
+([How the scale starts](viewer.md#how-the-scale-starts)).
+
+A sidecar's `[[overlay]]` tables draw several analog channels in one row
+([Overlays](../../ANNOTATIONS.md#overlays)), and render draws them as the viewer does. The row's
+names column holds its label, or its channels' names, and a key of each trace's line and name. In
+the figure at the top, the rails share one scale, marked once for all three, and the load's current
+and power each keep their own, their marks stacked beside each trace's line. `--no-overlays` draws
+each channel in a row of its own instead.
+
+## Decoded tracks
+
+Where the recording's sidecar holds `[[decode]]` tables ([Decoding](../../ANNOTATIONS.md#decoding)),
+render runs them and draws each analysis as a track under the rows, as the viewer draws it
+([Reading the tracks](viewer.md#reading-the-tracks)). Here is one SWD transfer of the decoders'
+synthetic fixture, `testdata/decoders/swd-wait-runs.tickwave`, drawn by its citation, with a sidecar
+holding one SWD `[[decode]]` table:
+
+```sh
+tickwave render swd-wait-runs.tickwave --sidecar swd.annotations.toml \
+    --annotation swd/transfer/23510 --width 720 -o transfer.svg
+```
+
+![tickwave render's drawing of the SWD transfer swd/transfer/23510, SWCLK and SWDIO over the SWD track: the transfers row holds "Read AP 0x0C: OK, 0x24770011", the parts row Request, OK and "Data and parity", the WAIT runs row the end of the run before it, and the bits row the request as 0x9F, then the data's bits, each part filled by who drives it; the time axis from 25 µs to 70 µs](img/render/transfer-day.webp)
+
+Over a wider window, each box takes the fullest of its item's labels that fits, and one with room
+for none stays bare. Here is the whole fixture:
+
+![tickwave render's drawing of the whole of swd-wait-runs.tickwave, 1.04 ms: SWCLK shaded as a busy lane, SWDIO's bursts, and the SWD track's rows, the transfers labelled AP or DP where those fit and bare where they don't, the WAIT runs row holding the run of 40 as "Read AP 0x0C: 40 WAIT in 600 µs, then OK", and the bits row's parts filled by who drives them, too narrow to show their values; the time axis from 0.1 ms to 1.0 ms](img/render/whole-day.webp)
+
+Where a row's items crowd closer than its boxes can be drawn, it shades the columns where they start
+instead, as the viewer's does.
+
+An image has nothing provisional in it, so render runs the decode to the recording's end before it
+draws. Where the recording holds a decode record that's current for its tables, the record gives
+the tracks at once. Without one, render says so first: it names an analysis it decodes from the
+start, and the command that writes a record, `tickwave decode <recording> --record`, with
+`--sidecar` where you gave one. Then it decodes the whole recording from its start, which takes a
+while for a long capture. So write the record once
+([Writing the decode into the recording](converter.md#writing-the-decode-into-the-recording)), then
+render as many figures from it as you like.
+
+The sidecar's aliases of decoded items join the lane of notes at their anchors, as in the viewer.
+One whose item the decode doesn't hold draws dashed in the attention ink.
+
+## Where next
+
+- [The viewer](viewer.md): what each row, scale and track shows, which a figure shows the same way.
+- [The converter](converter.md): every other command of `tickwave`.
+- [Sidecar](../../ANNOTATIONS.md): the stored view, overlays and decoders a figure draws by.

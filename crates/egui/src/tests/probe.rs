@@ -11,6 +11,9 @@ use std::sync::Arc;
 use egui::Pos2;
 use escapement_tickwave_view::readouts::format_value;
 
+use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::writer::{Bundle, Finish};
+
 use super::*;
 use crate::{Reading, Window};
 use escapement_tickwave_view::Drawn;
@@ -1094,7 +1097,7 @@ fn a_level_word_is_set_as_wide_as_high() {
     let palette = palette();
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
         let width = |line: &str| {
-            crate::probe::lay_out(ui, &[line.to_owned()], &palette, false)[0]
+            crate::probe::lay_out(ui, &[line.to_owned()], &palette, false, false)[0]
                 .size()
                 .x
         };
@@ -2114,12 +2117,14 @@ fn a_reading_beside_the_pointer_goes_left_unless_the_left_has_no_room() {
         name: "DIO0".into(),
         reading: Reading {
             channel: 3,
+            traces: vec![3],
             tick: 0,
             lines: vec!["high".into(), "measuring…".into()],
             measuring: true,
         },
         mark: None,
-        spot: None,
+        spots: Vec::new(),
+        swatches: Vec::new(),
         under: p.x,
         wants: None,
         stale: None,
@@ -2184,8 +2189,10 @@ fn placing() -> crate::graph::Layout {
         ],
         axis: r(100.0, 360.0, 1000.0, 384.0),
         label_row: 0.0,
+        figure_row: 0.0,
         notes: None,
         key: None,
+        overlaid: Vec::new(),
     }
 }
 
@@ -2197,12 +2204,14 @@ fn probed_in(row: crate::probe::Row, rect: Rect, under: f32) -> crate::probe::Pr
         name: "row".into(),
         reading: Reading {
             channel: 0,
+            traces: vec![0],
             tick: 0,
             lines: vec!["high".into(), "1.000 µs".into()],
             measuring: false,
         },
         mark: None,
-        spot: None,
+        spots: Vec::new(),
+        swatches: Vec::new(),
         under,
         wants: None,
         stale: None,
@@ -2327,8 +2336,10 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
         order: vec![Row::Lane(0)],
         axis: Rect::from_min_max(Pos2::new(100.0, 30.0), Pos2::new(1000.0, 54.0)),
         label_row: 0.0,
+        figure_row: 0.0,
         notes: None,
         key: None,
+        overlaid: Vec::new(),
     };
     let cut = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 40.0));
     let p = Pos2::new(500.0, 15.0);
@@ -2350,4 +2361,281 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
         &[],
     );
     assert_eq!(r.left(), narrow.left(), "{r:?} in {narrow:?}");
+}
+
+// Overlaid rows (ANNOTATIONS.md, "Overlays"): a line a trace, a spot on each.
+
+/// Two rails, A and B, in volts, a sample every 10 ticks of a microsecond to 40,000; A from the
+/// start at 3.3 V, B from 20,000 at 1.8 V; with a sidecar overlaying them on one scale bundled.
+fn late_second() -> Vec<u8> {
+    use escapement_tickwave_format::header::{
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
+        SourceHeader,
+    };
+    let write = |files: Option<BTreeMap<String, String>>| {
+        let timebase = Ratio::integer(1_000_000).unwrap();
+        let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
+        let rail = |name: &str| {
+            let kind = DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), coding);
+            DeclaredChannel::new(name.into(), kind).with_source_name(name.to_lowercase())
+        };
+        let source = SourceHeader::new(SourceFormat::Other("synthetic".into()), timebase);
+        let declaration = Declaration::new(timebase, vec![rail("A"), rail("B")], vec![source]);
+        let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+        w.run(0, 0, 0).unwrap();
+        w.run(1, 20_000, 0).unwrap();
+        for i in 0..4000 {
+            w.sample(0, 3300u64).unwrap();
+            if i >= 2000 {
+                w.sample(1, 1800u64).unwrap();
+            }
+        }
+        let mut out = w.take_output();
+        let finish = Finish::default().with_bundle(files.map(Bundle::Files));
+        out.extend(w.finish(40_000, &[], finish).unwrap().tail);
+        out
+    };
+    let id = Footer::parse_file(&write(None)).unwrap().header.content_id;
+    let toml = escapement_tickwave_bench::overlay_sidecar(&id.to_string(), "shared", &["A", "B"]);
+    write(Some(BTreeMap::from([(
+        "late.annotations.toml".to_owned(),
+        toml,
+    )])))
+}
+
+/// The probe's point at tick `t` in the middle of the first row, as last drawn.
+fn at_tick(h: &Harness<'_, Host>, t: i64) -> Pos2 {
+    let s = drawn(h);
+    let row = s.layout.traces[0];
+    let w = &s.window;
+    let x = row.left() + ((t - w.start) as f64 / (w.end - w.start) as f64) as f32 * row.width();
+    Pos2::new(x, row.center().y)
+}
+
+#[test]
+fn an_overlaid_rows_reading_reads_each_trace_in_its_lists_order() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let sidecar = overlaid_sidecar(RAILS);
+    // The host's traces in an order of its own: the list sets the reading's. Close enough that a
+    // column holds a sample at most.
+    let mut h = overlaid(Some(&sidecar), &[V1, V5, V3, LOAD, POWER], 4_000..6_000);
+    h.event(egui::Event::PointerMoved(at_tick(&h, 5_000)));
+    h.step();
+    let reading = drawn(&h).reading.expect("a reading");
+    assert_eq!(reading.channel, V5);
+    assert_eq!(reading.traces, [V5, V3, V1]);
+    let names: Vec<&str> = (reading.lines.iter())
+        .map(|l| l.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(names, ["V5", "V3", "V1"], "{:?}", reading.lines);
+    // Each its value, 5.0, 3.3 and 1.8 V or so, with a little ripple.
+    for (line, volts) in reading.lines.iter().zip([5.0, 3.3, 1.8]) {
+        let value = line
+            .split(' ')
+            .nth(1)
+            .unwrap()
+            .split('\u{a0}')
+            .next()
+            .unwrap();
+        let value: f64 = value.parse().unwrap();
+        assert!(
+            (value - volts).abs() < 0.02 && line.ends_with('V'),
+            "{line}"
+        );
+    }
+    let said = (h.query_all_by_label_contains("Rails: "))
+        .filter_map(|n| n.accesskit_node().value())
+        .collect::<Vec<_>>();
+    assert_eq!(said, [format!("Rails: {}", reading.lines.join(", "))]);
+    // A lane reads its own channel.
+    let lane = drawn(&h).layout.lanes[0];
+    h.event(egui::Event::PointerMoved(lane.center()));
+    h.step();
+    assert_eq!(drawn(&h).reading.unwrap().traces, [EN]);
+}
+
+#[test]
+fn a_trace_of_an_overlaid_row_with_no_value_reads_a_dash() {
+    let state = ViewState {
+        window: Window::At(0..40_000),
+        ..ViewState::default()
+    };
+    let (mut h, gate) = showing(late_second(), state, true);
+    gate.open();
+    let host = h.state_mut();
+    (host.trace, host.flag, host.lanes) = (None, None, Vec::new());
+    host.traces = [0, 1].map(TraceState::new).into();
+    wait(&mut h);
+    h.step();
+    h.event(egui::Event::PointerMoved(at_tick(&h, 10_000)));
+    h.step();
+    let reading = drawn(&h).reading.expect("a reading");
+    assert_eq!(reading.lines, ["A 3.300\u{a0}V", "B –"]);
+    h.event(egui::Event::PointerMoved(at_tick(&h, 30_000)));
+    h.step();
+    assert_eq!(
+        drawn(&h).reading.unwrap().lines,
+        ["A 3.300\u{a0}V", "B 1.800\u{a0}V"]
+    );
+}
+
+#[test]
+fn an_overlaid_rows_reading_marks_each_trace_in_ink() {
+    let sidecar = overlaid_sidecar(RAILS);
+    // Close enough that each reads a sample's value, marked by a dot.
+    let mut h = overlaid(Some(&sidecar), &[V5, V3, V1, LOAD, POWER], 4_000..6_000);
+    let p = at_tick(&h, 5_000);
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    let s = drawn(&h);
+    let row = s.layout.traces[0];
+    let ink = palette().ink;
+    let spots: Vec<Pos2> = (shapes(&h).iter())
+        .filter(|c| c.clip_rect == row)
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Circle(dot) if dot.fill == ink => Some(dot.center),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(spots.len(), 3, "{spots:?}");
+    assert!(spots.iter().all(|q| (q.x - p.x).abs() < 0.01));
+    // On each trace: at its value on the rails' shared range, V5's highest.
+    let (lo, hi) = s.traces[0].1;
+    let y = |v: f64| row.bottom() - ((v - lo) / (hi - lo)) as f32 * row.height();
+    let mut ys: Vec<f32> = spots.iter().map(|q| q.y).collect();
+    ys.sort_by(f32::total_cmp);
+    for (got, volts) in ys.iter().zip([5.0, 3.3, 1.8]) {
+        assert!((got - y(volts)).abs() < 3.0, "{got} against {}", y(volts));
+    }
+}
+
+#[test]
+fn an_overlaid_rows_reading_puts_each_traces_swatch_before_its_line() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(
+        Some(&sidecar),
+        &[V5, V3, V1, LOAD, POWER],
+        0..OVERLAID_LENGTH,
+    );
+    // At a line weight of 2 the second's swatch is 20 long, the others' 18.
+    h.state_mut().palette.line_weight = 2.0;
+    h.step();
+    let p = at_tick(&h, 5_000);
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    let s = drawn(&h);
+    let placed = s.placed.expect("a reading placed");
+    let lines = s.reading.unwrap().lines;
+    let mut boxes: Vec<(String, Rect)> = texts(&h)
+        .into_iter()
+        .filter(|(_, r)| placed.contains_rect(*r))
+        .collect();
+    boxes.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    assert_eq!(
+        boxes.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(),
+        lines
+    );
+    let lefts: Vec<f32> = boxes
+        .iter()
+        .map(|(_, r)| r.left() - placed.left())
+        .collect();
+    assert!((lefts[1] - lefts[0] - 2.0).abs() < 0.01, "{lefts:?}");
+    assert!((lefts[2] - lefts[0]).abs() < 0.01, "{lefts:?}");
+    let first = lefts[0] - 18.0 - crate::graph::KEY_GAP;
+    assert!((0.0..=8.0).contains(&first), "{lefts:?}");
+    let swatches = (shapes(&h).iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Path(path) => Some(path.points.clone()),
+            _ => None,
+        })
+        .filter(|q| q.len() == 2 && placed.contains(q[0]) && placed.contains(q[1]))
+        .count();
+    assert!(swatches >= 3, "{swatches} swatches in the reading");
+}
+
+#[test]
+fn an_overlaid_rows_reading_on_one_line_keeps_each_swatch_before_its_part() {
+    let sidecar = overlaid_sidecar(RAILS);
+    let mut h = overlaid(Some(&sidecar), &[V5, V3, V1], 0..OVERLAID_LENGTH);
+    // One short row and no lane: no room above or below it, so the reading goes over the time
+    // axis on one line.
+    h.state_mut().lanes = Vec::new();
+    h.state_mut().height = Some(120.0);
+    h.step();
+    h.step();
+    h.event(egui::Event::PointerMoved(at_tick(&h, 5_000)));
+    h.step();
+    let s = drawn(&h);
+    assert_eq!(s.layout.order.len(), 1);
+    let placed = s.placed.expect("a reading placed");
+    // The reading's parts, over the axis's labels.
+    let parts: Vec<(String, Rect)> = texts(&h)
+        .into_iter()
+        .filter(|(t, r)| placed.contains_rect(*r) && t.starts_with('V'))
+        .collect();
+    assert_eq!(parts.len(), 3, "{parts:?}");
+    assert!(
+        parts
+            .iter()
+            .all(|(_, r)| (r.top() - parts[0].1.top()).abs() < 0.01)
+    );
+    assert!(parts[0].0.starts_with("V5 ") && parts[0].0.ends_with(", "));
+    assert!(parts[2].0.starts_with("V1 ") && !parts[2].0.ends_with(", "));
+    // Each after its swatch: 18 and the gap after the part before it.
+    for w in parts.windows(2) {
+        let gap = w[1].1.left() - w[0].1.right();
+        assert!((gap - 18.0 - crate::graph::KEY_GAP).abs() < 0.01, "{gap}");
+    }
+}
+
+#[test]
+fn an_overlaid_rows_tallest_reading_is_a_line_a_trace() {
+    use crate::probe::{Row, tallest};
+    let ctx = egui::Context::default();
+    let palette = palette();
+    let mut heights = (0.0, 0.0, 0.0);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let row = Row::Trace(0);
+        heights = (
+            tallest(ui, row, 1, None, &palette),
+            tallest(ui, row, 3, None, &palette),
+            tallest(ui, row, 3, Some("under range"), &palette),
+        );
+    });
+    out.textures_delta.clear();
+    let (one, three, worded) = heights;
+    let line = (three - one) / 2.0;
+    assert!(line > 5.0, "{one} and {three}");
+    // The host's word goes on its trace's line, not one of its own.
+    assert_eq!(worded, three);
+}
+
+#[test]
+fn a_reading_inside_an_overlaid_row_keeps_clear_of_each_of_its_traces() {
+    const GREEN: egui::Color32 = egui::Color32::from_rgb(0, 200, 0);
+    const MAGENTA: egui::Color32 = egui::Color32::from_rgb(230, 0, 230);
+    let sidecar = overlaid_sidecar(
+        "[[overlay]]\nscale = \"shared\"\ntraces = [{ channel = \"V5\", colour = \"#0000e6\" }, \
+         { channel = \"V3\", colour = \"#00c800\" }, { channel = \"V1\", colour = \"#e600e6\" }]\n",
+    );
+    let h0 = overlaid(Some(&sidecar), &[V5, V3, V1], 4_000..6_000);
+    let s = drawn(&h0);
+    let row = s.layout.traces[0];
+    let (lo, hi) = s.traces[0].1;
+    let y = |v: f64| row.bottom() - ((v - lo) / (hi - lo)) as f32 * row.height();
+    // The pointer on V3: a reading at its height would cover V3, so it moves clear of all three.
+    for volts in [3.3, 1.8] {
+        let mut h = overlaid(Some(&sidecar), &[V5, V3, V1], 4_000..6_000);
+        let p = Pos2::new(row.center().x, y(volts));
+        h.event(egui::Event::PointerMoved(p));
+        h.step();
+        let placed = drawn(&h).placed.expect("a reading placed").shrink(1.0);
+        assert!(row.contains_rect(placed), "inside the row");
+        for colour in [egui::Color32::from_rgb(0, 0, 230), GREEN, MAGENTA] {
+            let over = vertices_of(&h, row, colour)
+                .into_iter()
+                .any(|q| placed.contains(q));
+            assert!(!over, "{volts} V: {placed:?} over a trace");
+        }
+    }
 }

@@ -403,6 +403,7 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
     "Getting started",
     "Viewer",
     "Converter",
+    "Render",
     "Worked example",
     "Elements",
     "Charts",
@@ -475,7 +476,7 @@ test("the docs' index lists each doc with what it covers, in the project's marku
   await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await page.locator(".doc-groups > div").evaluateAll((ds) => ds.map((d) => d.id))).toEqual(["using-it", "in-your-page", "the-files", "for-authors", "building-it"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Converter", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Building"]);
+  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Building"]);
   await expect(items.first().locator("p")).toHaveText("A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.");
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
@@ -562,6 +563,7 @@ test("the search's index holds each doc's sections, as the project defines one",
     ["Getting started", "getting-started.html"],
     ["Viewer", "viewer.html"],
     ["Converter", "converter.html"],
+    ["Render", "render.html"],
     ["Worked example", "worked-example.html"],
     ["Elements", "elements.html"],
     ["Charts", "charts.html"],
@@ -750,7 +752,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     }
   }
   expect(failures).toEqual([]);
-  // The fourteen pages, each reached by a link.
+  // The fifteen pages, each reached by a link.
   expect([...pages.keys()].map((u) => u.slice(u.indexOf(SITE) + SITE.length)).sort()).toEqual([
     "docs/annotations.html",
     "docs/building.html",
@@ -762,6 +764,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     "docs/format.html",
     "docs/getting-started.html",
     "docs/index.html",
+    "docs/render.html",
     "docs/viewer.html",
     "docs/worked-example.html",
     "index.html",
@@ -806,6 +809,7 @@ const PAGES = [
   ["format", "docs/format.html"],
   ["sidecar", "docs/annotations.html"],
   ["converter", "docs/converter.html"],
+  ["render", "docs/render.html"],
   ["worked-example", "docs/worked-example.html"],
   ["decoding", "docs/decoding.html"],
   ["egui", "docs/egui.html"],

@@ -33,6 +33,11 @@ export interface Palette {
   readonly lineWeight: number;
   /** What the page's tokens say of a paint role's look (`roleLook` takes the rest). */
   roleTokens(name: string): RoleTokens;
+  /** The page's colour for series `name`, `--series-<name>`; null where the page sets none. */
+  seriesColour(name: string): string | null;
+  /** A line pattern's numbers as the page's token `name` gives them, such as `--dash-overlay-2`;
+   * null where the page sets none or they don't read as numbers. */
+  dashToken(name: string): readonly number[] | null;
 }
 
 /** The traces' line where the page sets no weight, in CSS pixels. */
@@ -128,6 +133,25 @@ export function resolvePalette(probe: HTMLElement, series: string | null, stored
     }
     return t;
   };
+  const seriesColours = new Map<string, string | null>();
+  const seriesColour = (name: string): string | null => {
+    let c = seriesColours.get(name);
+    if (c === undefined) {
+      const set = getComputedStyle(probe).getPropertyValue(`--series-${name}`).trim() !== "";
+      c = set ? read(`var(--series-${name})`, ink) : null;
+      seriesColours.set(name, c);
+    }
+    return c;
+  };
+  const dashTokens = new Map<string, readonly number[] | null>();
+  const dashToken = (name: string): readonly number[] | null => {
+    let d = dashTokens.get(name);
+    if (d === undefined) {
+      d = parseDash(getComputedStyle(probe).getPropertyValue(name));
+      dashTokens.set(name, d);
+    }
+    return d;
+  };
   const font = (expr: string) => {
     probe.style.fontFamily = expr;
     return getComputedStyle(probe).fontFamily;
@@ -146,6 +170,8 @@ export function resolvePalette(probe: HTMLElement, series: string | null, stored
     fontFigures: font("var(--font-figures, ui-monospace, monospace)"),
     lineWeight: lineWeight(getComputedStyle(probe).getPropertyValue("--tickwave-line-weight")),
     roleTokens,
+    seriesColour,
+    dashToken,
   };
   return palette;
 }

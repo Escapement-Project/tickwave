@@ -1,7 +1,7 @@
 // The page's side of the decoder: a Source for each .tickwave recording, answered by one worker that
 // holds the WASM module. The worker starts when something first needs a recording.
 
-import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
+import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type DeclaredOverlay, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
@@ -202,7 +202,7 @@ export class WasmSource implements Source {
       const read = base === null ? await call<AnnotationsRead | null>({ op: "bundledText", key: this.#key, hand: text }) : null;
       if (read) {
         if (read.problems.length > 0) throw new Error(read.problems.join("\n"));
-        return { annotations: read.list.map(fromCore), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view) };
+        return { annotations: read.list.map(fromCore), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view, read.overlays) };
       }
       json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
     }
@@ -243,7 +243,7 @@ export class WasmSource implements Source {
         problems: read.problems,
         notes: read.notes,
         complete: read.complete,
-        declared: declaredFromCore(read.roles, read.view),
+        declared: declaredFromCore(read.roles, read.view, read.overlays),
         analyses: read.analyses,
         pending: read.pending,
         generators: read.generators,
@@ -254,8 +254,8 @@ export class WasmSource implements Source {
 
 /** A sidecar as the decoder resolves it whole (`Recording.resolveAnnotations`). */
 function sidecarFromCore(json: string): Sidecar {
-  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null };
-  return { annotations: s.annotations.map(fromCore), notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view) };
+  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null; overlays: DeclaredOverlay[] };
+  return { annotations: s.annotations.map(fromCore), notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view, s.overlays) };
 }
 
 function abortOf(signal: AbortSignal): Promise<never> {

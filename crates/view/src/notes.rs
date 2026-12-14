@@ -276,3 +276,34 @@ pub fn around(start: i64, end: Option<i64>, length: i64, closest: i64) -> Range<
     let to = (end.unwrap_or(start) as f64 + pad).ceil();
     from as i64..to as i64
 }
+
+/// The padding an inset keeps either side of its annotation's span: a share of the span, or a
+/// time in ticks. A share's default is 6 % (web/src/attributes.ts, `DEFAULT_PAD`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Pad {
+    Share(f64),
+    Ticks(i64),
+}
+
+impl Default for Pad {
+    fn default() -> Self {
+        Self::Share(0.06)
+    }
+}
+
+/// The ticks an inset shows an annotation over (web/src/elements/inset.ts, `#window`): its span
+/// with `pad` either side. A share of a point, or of a span of no length, is the larger of 1,000
+/// ticks and a two-thousandth of `length`, the recording's, either side. Out to whole ticks, and
+/// at least one wide.
+pub fn inset_window(start: i64, end: Option<i64>, length: i64, pad: Pad) -> Range<i64> {
+    let span = end.map_or(0, |e| e.saturating_sub(start)) as f64;
+    let pad = match pad {
+        Pad::Share(_) if span == 0.0 => (length as f64 / 2000.0).max(1000.0),
+        Pad::Share(share) => share * span,
+        Pad::Ticks(ticks) => ticks as f64,
+    };
+    let from = (start as f64 - pad).floor();
+    let to = (end.unwrap_or(start) as f64 + pad).ceil().max(from + 1.0);
+    from as i64..to as i64
+}

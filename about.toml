@@ -1,0 +1,18 @@
+# cargo-about's settings for THIRD-PARTY-LICENSES.md, the notices of the crates a release's
+# `tickwave` binary is built from (about.hbs). Only these licences are accepted, so CI fails on a
+# dependency under any other: tickwave ships permissive licences alone.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+# The release's targets.
+targets = ["x86_64-unknown-linux-musl", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# tickwave's own crates, whose licences ship beside the binary already.
+private = { ignore = true }

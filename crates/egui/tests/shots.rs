@@ -421,3 +421,131 @@ fn decoded() {
         }
     }
 }
+
+/// What a host keeps for a graph of the overlaid fixture: its traces, or `Graph::new`'s one.
+struct Overlaid {
+    viewer: Option<Viewer>,
+    state: ViewState,
+    face: Face,
+    traces: Vec<escapement_tickwave_egui::TraceState>,
+    single: Option<usize>,
+}
+
+/// Pictures of the web's overlaid fixture with its sidecar, fixtures/overlaid.annotations.toml:
+/// its rails in one row on a shared scale and the load's current and power in another, each on its
+/// own scale, over EN's lane, in the day and the night face; the same zoomed in to where the traces
+/// draw as lines; the pointer resting on the rails, at one and two device pixels a point; and V3
+/// alone, `Graph::new`'s one trace, which the sidecar overlays and which draws as a channel's row:
+///
+///     TICKWAVE_SHOTS=DIR cargo test -p escapement-tickwave-egui --features face --test shots \
+///         -- --ignored overlays
+#[test]
+#[ignore = "renders overlaid rows with wgpu into TICKWAVE_SHOTS"]
+fn overlays() {
+    use escapement_tickwave_egui::TraceState;
+    let dir = PathBuf::from(std::env::var("TICKWAVE_SHOTS").expect("TICKWAVE_SHOTS"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+    let sidecar = std::fs::read_to_string(fixtures.join("overlaid.annotations.toml")).unwrap();
+    let path = fixtures.join("overlaid.tickwave");
+    let harness = |ppp: f32, window: Range<i64>, single: Option<usize>| {
+        let host = Overlaid {
+            viewer: None,
+            state: {
+                let mut state = ViewState::default();
+                state.window = Window::At(window);
+                state
+            },
+            face: overlay_face(false),
+            traces: Vec::new(),
+            single,
+        };
+        let mut h = Harness::builder()
+            .with_size(SIZE)
+            .with_pixels_per_point(ppp)
+            .with_context_setup(escapement_tickwave_desktop::install)
+            .with_theme(theme(false))
+            .wgpu()
+            .build_ui_state(
+                |ui, host: &mut Overlaid| {
+                    let Some(viewer) = &host.viewer else { return };
+                    ui.painter()
+                        .rect_filled(ui.ctx().content_rect(), 0.0, host.face.page);
+                    let p = &host.face.palette;
+                    let graph = match host.single {
+                        Some(t) => Graph::new(viewer, &mut host.state, p, t),
+                        None => Graph::traces(viewer, &mut host.state, p, &mut host.traces),
+                    };
+                    let en = [4];
+                    ui.add(graph.motion(false).lanes(&en));
+                },
+                host,
+            );
+        let viewer = Viewer::open_annotated(&h.ctx, &path, &sidecar, &[]).unwrap();
+        let host = h.state_mut();
+        host.traces = [0, 1, 2, 3, 5].map(TraceState::new).to_vec();
+        host.viewer = Some(viewer);
+        h
+    };
+    let settled = |h: &mut Harness<'_, Overlaid>| {
+        for _ in 0..2000 {
+            h.step();
+            let host = h.state();
+            if let Some(a) = host.viewer.as_ref().unwrap().answer() {
+                let window = host.state.window.resolve(a.extent.as_ref(), None);
+                if a.window == window && !host.viewer.as_ref().unwrap().busy() {
+                    h.step();
+                    h.step();
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no answer");
+    };
+    let take = |h: &mut Harness<'_, Overlaid>, name: &str, faces: &[bool]| {
+        for &night in faces {
+            h.state_mut().face = overlay_face(night);
+            h.ctx.set_theme(theme(night));
+            h.step();
+            h.step();
+            let face = if night { "night" } else { "day" };
+            h.render()
+                .unwrap()
+                .save(dir.join(format!("{name}-{face}.png")))
+                .unwrap();
+        }
+    };
+    let mut h = harness(1.0, 0..40_000, None);
+    settled(&mut h);
+    take(&mut h, "overlaid", &[false, true]);
+    let mut h = harness(1.0, 9_000..11_500, None);
+    settled(&mut h);
+    take(&mut h, "overlaid-zoomed", &[false, true]);
+    for (ppp, name) in [(1.0, "overlaid-reading"), (2.0, "overlaid-reading-2x")] {
+        let mut h = harness(ppp, 0..40_000, None);
+        settled(&mut h);
+        // On the rails, a third of the way across, between V5 and V3.
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE);
+        h.event(egui::Event::PointerMoved(egui::pos2(
+            rect.width() * 0.4,
+            rect.height() * 0.2,
+        )));
+        h.step();
+        h.step();
+        take(&mut h, name, &[false]);
+    }
+    let mut h = harness(1.0, 0..40_000, Some(1));
+    settled(&mut h);
+    take(&mut h, "one-trace-v3", &[false, true]);
+}
+
+/// The desktop face as a page draws the overlaid fixture: its own series colours, the trace in
+/// ink as the recording stores none.
+fn overlay_face(night: bool) -> Face {
+    let face = if night { &NIGHT } else { &DAY };
+    Face {
+        page: face.page,
+        palette: Palette::from(face),
+    }
+}
