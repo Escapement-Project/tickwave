@@ -5,7 +5,12 @@
 //! `Markers` over a second, 1,000 of its 36,000 markers in the window, and over all 36 s;
 //! the plain one moved past what its answer covers, the viewer let go of its file so nothing is
 //! asked, its lanes drawn from their columns over the extent; and the plain one with the pointer
-//! resting in the trace's row, and on DIO0, where the probe reads, and moved a point in each.
+//! resting in the trace's row, and on DIO0, where the probe reads, and moved a point in each. And
+//! the painted one shaped (`Graph::shaping`): I moved 0.25 s later and DIO1 0.1 s earlier, I and
+//! DIO2 each kept to a second of its own and faded past it, its moved answer landed (`shaped`);
+//! and the same moves while the answer held was read unmoved, the viewer let go of its file so
+//! nothing is asked, each moved row drawn from that answer moved, as frames draw while a grip
+//! drags (`shifted`).
 //!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
@@ -38,8 +43,8 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::track::ROW;
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Progress, TraceState, ViewState,
-    Viewer, Window,
+    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Progress, ShapeState, TraceState,
+    ViewState, Viewer, Window,
 };
 use escapement_tickwave_view::{Cache, Recording};
 use gungraun::prelude::*;
@@ -62,6 +67,8 @@ struct Host {
     traces: Option<Vec<TraceState>>,
     /// The recording's overlays off: each trace in a row of its own.
     off: bool,
+    /// The moves and kept spans the rows draw at, where the host shapes them.
+    shape: Option<ShapeState>,
 }
 
 fn frame(host: &mut Host) -> egui::FullOutput {
@@ -74,6 +81,7 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         pointer,
         traces,
         off,
+        shape,
     } = host;
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
@@ -92,6 +100,10 @@ fn frame(host: &mut Host) -> egui::FullOutput {
             graph.overlays(Some(&[]))
         } else {
             graph
+        };
+        let graph = match shape {
+            Some(shape) => graph.shaping(shape),
+            None => graph,
         };
         *rect = ui.add(graph.lanes(&[4, 5, 6, 7]).motion(false)).rect;
     })
@@ -130,6 +142,7 @@ fn landed(capture: Capture) -> Host {
         pointer: None,
         traces: None,
         off: false,
+        shape: None,
     };
     settle(&mut host);
     host
@@ -183,6 +196,37 @@ fn past_around(capture: Capture) -> Host {
     host
 }
 
+/// I 0.25 s later and DIO1 0.1 s earlier; I and DIO2 each kept from 4.5 s to 5.5 s of its own.
+fn shape() -> ShapeState {
+    let mut shape = ShapeState::default();
+    shape.set_offset(1, SECOND / 4);
+    shape.set_offset(5, -SECOND / 10);
+    for c in [1, 6] {
+        shape.set_keep(c, Some(4 * SECOND + SECOND / 2..5 * SECOND + SECOND / 2));
+    }
+    shape
+}
+
+/// `landed`'s, shaped, its moved answer landed.
+fn shaped(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.shape = Some(shape());
+    settle(&mut host);
+    host
+}
+
+/// `landed`'s, its viewer let go of the file, then shaped: the answer held, read unmoved, draws
+/// each moved row moved, and nothing is asked.
+fn shifted(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.viewer.release();
+    host.shape = Some(shape());
+    for _ in 0..5 {
+        frame(&mut host);
+    }
+    host
+}
+
 // The host is returned, so dropping it, and the viewer's thread with it, isn't counted.
 #[library_benchmark]
 #[bench::plain(args = (Capture::Verge,), setup = landed)]
@@ -194,6 +238,8 @@ fn past_around(capture: Capture) -> Host {
 #[bench::pointed_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = pointed)]
 #[bench::moved_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = moved)]
 #[bench::moved_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = moved)]
+#[bench::shaped(args = (Capture::Painted,), setup = shaped)]
+#[bench::shifted(args = (Capture::Painted,), setup = shifted)]
 fn graph_frame(mut host: Host) -> Host {
     black_box(frame(&mut host));
     host
@@ -320,6 +366,7 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
             pointer: None,
             traces: None,
             off: false,
+            shape: None,
         },
         decode,
         state: DecodeState::default(),
