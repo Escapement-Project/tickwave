@@ -329,7 +329,8 @@ An alias of a generated annotation joins nothing: its own fields replace the ann
 A hand-written file of version 1.3 or later may hold `[[persistence]]` tables, at most 64. Each one
 is a persistence view: a window of the recording around each occurrence of an anchor, laid over the
 others, as a scope's persistence display lays its sweeps. Each point is shaded by the share of
-occurrences that pass through it.
+occurrences that pass through it. A page shows a table by its id, in place of the timeline, and
+`tickwave render --persistence` draws one.
 
 ```toml
 [[persistence]]
@@ -391,8 +392,9 @@ the latest in sidecar order wins, as in a view (Roles). Where two analyses' item
 the later analysis's wins. Analyses run in the order of their `[[decode]]` tables, each after the
 analyses it reads. The role is one the sidecar declares. Where the file keeps a `[[decode]]` table,
 it may be any role instead, because a decoder may declare it. `check --decode` holds such a role to
-the decoders, and so does `tickwave render --persistence` once the analyses bind: a render of a
-table whose role no decoder declares fails, naming the role, and draws nothing.
+the decoders, and so do a view and `tickwave render --persistence` once the analyses bind. A view of
+a table whose role no decoder declares says so, naming the role, and folds nothing, and a render of
+one fails, naming the role, and draws nothing.
 
 A table takes no other field, its `paint` no other and a trace no other. A reader leaves out a
 table that breaks a rule, and keeps every other. A table it leaves out takes no id, so a later one
@@ -526,8 +528,9 @@ the prose cites breaks the build instead of the page. It checks that:
   keeps, a window around the occurrence, a span in the capture or naming an annotation the sidecar
   holds, a `paint` on a channel annotations can paint with a role the sidecar declares or leaves to
   its analyses, 1 to 16 traces on the recording's channels with a channel once under each anchor, a
-  scale where two or more traces are analog or derived and none where fewer, and a dash for a fifth
-  of those and later; a file holds at most 64, and a file of minor version 0 to 2 holds none;
+  scale where two or more traces are analog or derived and none where fewer, a dash for a fifth of
+  those and later, and for a shared scale one unit; a file holds at most 64, and a file of minor
+  version 0 to 2 holds none;
 - with `--decode`: each analysis binds (its decoder is known, its major available, its inputs and
   settings fit), each decoded item a `ref` names exists and is of its kind, each persistence view's
   `<analysis>/<kind>` anchor names a kind its decoder declares, each `paint` role the sidecar
