@@ -15,7 +15,7 @@ import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
 import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
-import { timeText } from "./editor-fields.ts";
+import { settingTime, timeText } from "./editor-fields.ts";
 import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type MergeInput, type MergeSettings, type Pass, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -997,8 +997,8 @@ function openPage(): void {
     for (const [source, s] of Object.entries(shape)) {
       const name = named.get(source);
       if (!name || !tb) continue;
-      if (s.offset !== 0) offsets.push([name, timeOf(s.offset, tb)]);
-      if (s.keep) keeps.push([name, timeOf(s.keep.from, tb), timeOf(s.keep.to, tb)]);
+      if (s.offset !== 0) offsets.push([name, settingTime(s.offset, tb)]);
+      if (s.keep) keeps.push([name, settingTime(s.keep.from, tb), settingTime(s.keep.to, tb)]);
     }
     return { ...chosen, offsets, keeps };
   }
@@ -1291,7 +1291,7 @@ function openPage(): void {
     const shape = v.shape;
     const aligns = v.aligns;
     const info = m.mergedInfo;
-    const out: MergeInput[] = inputs.map((i) => ({ file: i.file, stem: i.stem, align: aligns[i.name] ? timeOf(aligns[i.name], tb) : null, channels: [], sidecar: i.sidecar }));
+    const out: MergeInput[] = inputs.map((i) => ({ file: i.file, stem: i.stem, align: aligns[i.name] ? settingTime(aligns[i.name], tb) : null, channels: [], sidecar: i.sidecar }));
     const names: string[] = [];
     const units: [string, string][] = [];
     const offsets: [string, string][] = [];
@@ -1313,14 +1313,14 @@ function openPage(): void {
       const own = channelIndex >= 0 ? info.sources?.[info.channels[channelIndex].source ?? 0] : undefined;
       if (s && s.offset !== 0 && own) {
         const step = readingStep(info, [channelIndex]);
-        offsets.push([to, timeOf(Math.round((s.offset * step.den) / step.num), { num: own.timebase[0], den: own.timebase[1] })]);
-      } else if (s && s.offset !== 0) offsets.push([to, timeOf(s.offset, tb)]);
+        offsets.push([to, settingTime(Math.round((s.offset * step.den) / step.num), { num: own.timebase[0], den: own.timebase[1] })]);
+      } else if (s && s.offset !== 0) offsets.push([to, settingTime(s.offset, tb)]);
       // A kept span is in the input's own ticks: the nearest.
       if (s?.keep) {
         const q = m.ratios[k];
         const own = inputs[k].info.timebase;
         const back = (t: number) => Math.round((t * q.den) / q.num);
-        keeps.push([to, timeOf(back(s.keep.from), own), timeOf(back(s.keep.to), own)]);
+        keeps.push([to, settingTime(back(s.keep.from), own), settingTime(back(s.keep.to), own)]);
       }
     }
     const empty = out.findIndex((i) => i.channels.length === 0);

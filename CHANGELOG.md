@@ -16,6 +16,9 @@ view is missing, left out or has no occurrence. `tickwave-persistences` tells a 
 views, and `tickwave-persistence` when one's fold starts and completes. tickwave 0.2.0 and earlier
 read such a sidecar without its persistence views, and say so in a note.
 
+Save on the Open page takes a channel's move and a merge's alignment of any number of ticks, at
+any sample rate.
+
 `tickwave merge --anchor` lines recordings up by an event each one saw: the start of an annotation,
 `@<id>`, or a digital channel's first rising or falling edge, `<channel>:rise` or `<channel>:fall`,
 at or after `@<time>` where one is given. Each recording moves so its anchor lands on the first
