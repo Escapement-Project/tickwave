@@ -30,6 +30,34 @@ export interface DeclaredOverlay {
   }[];
 }
 
+/** A persistence view's anchor as the Rust reader gives it (ANNOTATIONS.md, "Persistence"). */
+export type PersistenceAnchor =
+  | { readonly by: "edge"; readonly channel: string; readonly edge: "rise" | "fall" | "either" }
+  | { readonly by: "decoded"; readonly analysis: string; readonly kind: string }
+  | { readonly by: "kind"; readonly kind: string };
+
+/** A persistence view a sidecar declares (ANNOTATIONS.md, "Persistence"): its channels by name, as
+ * the Rust reader gives it, one that holds to the rules. Times in ticks: `around` from the
+ * occurrence, `span` on the recording's axis. */
+export interface DeclaredPersistence {
+  readonly id: string;
+  readonly label: string | null;
+  readonly anchor: PersistenceAnchor;
+  readonly around: readonly [number, number];
+  readonly span: { readonly by: "ticks"; readonly start: number; readonly end: number } | { readonly by: "annotation"; readonly id: string } | null;
+  readonly paint: { readonly channel: string; readonly role: string } | null;
+  readonly scale: "shared" | "own" | null;
+  readonly traces: readonly {
+    readonly channel: string;
+    readonly series: string | null;
+    readonly colour: Colour | null;
+    /** (dash, gap) pairs in line widths. */
+    readonly dash: readonly number[] | null;
+    /** Its own anchor, in place of the table's. */
+    readonly anchor: PersistenceAnchor | null;
+  }[];
+}
+
 /** What a sidecar declares beside its annotations. */
 export interface Declared {
   readonly roles: readonly Role[];

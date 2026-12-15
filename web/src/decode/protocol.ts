@@ -2,7 +2,7 @@
 // what crates/decode-wasm's `Session` writes, as data the page draws as it is: the page fits text
 // to its widths and paints, and decodes nothing itself.
 
-import type { Analysis, CoreAnnotation, Waiting } from "../annotations.ts";
+import type { Analysis, CoreAnnotation, DeclaredPersistence, Waiting } from "../annotations.ts";
 import type { FileTail } from "../wasm/client.ts";
 
 /** Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`. */
@@ -32,6 +32,53 @@ export interface ItemKey {
   readonly anchor: number;
   readonly kind: number;
   readonly disc: number;
+}
+
+/** A persistence view's grid as the page lays it out: the window in ticks from the occurrence, its
+ * columns, and each row's top and height in device px with each trace's value range, the rows in
+ * the order a view lays the table's out (a digital trace's own, then one of the rest). */
+export interface PersistGrid {
+  readonly window: readonly [number, number];
+  readonly columns: number;
+  readonly rows: readonly { readonly top: number; readonly height: number; readonly values?: readonly (readonly [number, number] | null)[] }[];
+}
+
+/** A trace's look on the page's face, by its place in the table: its colour, and its dash in
+ * device px, dash and gap lengths, where it has one. */
+export interface PersistLook {
+  readonly rgb: readonly [number, number, number];
+  readonly dash: readonly number[] | null;
+}
+
+/** What the page resolved for a fold: the span `@<id>` names where it is one of the page's
+ * annotations, each `#<kind>` anchor's starts by its place among the table's anchors, the
+ * annotation paint on the paint filter's channel with each annotation's place in sidecar order,
+ * the roles the sidecar declares, and whether the view's decode session feeds the fold. */
+export interface PersistGiven {
+  readonly span?: readonly [number, number] | null;
+  readonly occurrences?: readonly (readonly [number, readonly number[]])[];
+  readonly paint?: readonly { readonly span: readonly [number, number]; readonly role: string; readonly arrival: number }[];
+  readonly roles?: readonly string[];
+  readonly decode?: boolean;
+}
+
+/** Where a fold stands, its counts by its table's anchors: the occurrences folded, their totals
+ * where known, the key's words while it waits, why its walk of the decode failed, and why it
+ * can't fold, in the words a check gives. */
+export interface PersistState {
+  readonly folded: readonly number[];
+  readonly total: readonly (number | null)[];
+  readonly complete: boolean;
+  readonly waiting: string | null;
+  readonly failed: string | null;
+  readonly refused: string | null;
+}
+
+/** A trace's count at a pixel, and the occurrences its anchor has folded. */
+export interface CountAt {
+  readonly trace: number;
+  readonly count: number;
+  readonly folded: number;
 }
 
 /** What a reader changes: an analysis's settings, analyses added as `[[decode]]` tables or as a
@@ -142,7 +189,34 @@ export type DecodeRequest =
   /** The reads the worker has made for the recording: `Fetched`. */
   | { id: number; op: "fetched"; key: string }
   /** Lets the recording go. */
-  | { id: number; op: "close"; key: string };
+  | { id: number; op: "close"; key: string }
+  /** Starts a persistence view's fold of `table` over the recording at `url` or in `file`, as
+   * `bind` reads it and sharing its bytes, replacing the fold `key` had. `decode`, the key of the
+   * view's decode session, feeds it where the table needs decoded items. Answers null once it
+   * starts; `persisted` pushes say how it grows. */
+  | {
+      id: number;
+      op: "persist";
+      key: string;
+      url?: string;
+      tail?: FileTail;
+      file?: File;
+      timeout?: number;
+      keepBytes?: number;
+      decode?: string;
+      table: DeclaredPersistence;
+      grid: PersistGrid;
+      colours: readonly PersistLook[];
+      given: PersistGiven;
+    }
+  /** More of what the page resolved for fold `key`. */
+  | { id: number; op: "persistGiven"; key: string; given: PersistGiven }
+  /** The traces' looks on another face: the fold's image shaded again, with no refold. */
+  | { id: number; op: "persistColours"; key: string; colours: readonly PersistLook[] }
+  /** Each trace's count at device pixel (x, y) of fold `key`'s grid: `CountAt[]`. */
+  | { id: number; op: "persistAt"; key: string; x: number; y: number }
+  /** Stops fold `key` and lets it go. */
+  | { id: number; op: "persistStop"; key: string };
 
 export type ToDecodeWorker = DecodeRequest | { op: "abort"; id: number };
 
@@ -159,8 +233,12 @@ export type DecodePush =
   | { push: "decoders"; key: string; analyses: Analyses }
   /** Window `gen` again, when what it draws changed after its answer. */
   | { push: "window"; key: string; gen: number; lanes: LaneAnswer[] }
-  /** A pass stopped: a read failed. The next request tries the read again. */
-  | { push: "failed"; key: string; name: string; message: string };
+  /** A pass stopped: a read failed. The next request tries the read again. A fold stopped by a
+   * read is told so under its own key, and folds no more. */
+  | { push: "failed"; key: string; name: string; message: string }
+  /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: its
+   * grid's pixels shaded, transferred, null for a grid of none; and where it stands. */
+  | ({ push: "persisted"; key: string; bitmap: ImageBitmap | null } & PersistState);
 
 export type FromDecodeWorker = DecodeReply | DecodePush;
 
