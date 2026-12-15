@@ -4,10 +4,11 @@
 //! and a failure there comes back as the call's error.
 
 use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
+use crate::persist::Persist;
 use crate::session::{BindWith, Key, Session, Window};
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
-use js_sys::Uint8Array;
+use js_sys::{Uint8Array, Uint8ClampedArray};
 use serde::Deserialize;
 use std::io;
 use std::sync::Arc;
@@ -357,5 +358,77 @@ impl DecodeSession {
     pub fn change(&mut self, change: &str) -> Result<(), JsError> {
         let change = serde_json::from_str(change).map_err(err)?;
         self.s.change(&change).map_err(err)
+    }
+}
+
+/// A persistence view's fold over a recording the worker holds (`persist::Persist`).
+#[wasm_bindgen]
+pub struct PersistSession {
+    p: Persist,
+}
+
+#[wasm_bindgen]
+impl PersistSession {
+    /// `table` as the sidecar's answer's `persistences` gives it, folded over `file` into `grid`
+    /// and shaded in `colours`, each trace's `{rgb, dash}` on the page's face, each a JSON.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        file: &DecodeFile,
+        table: &str,
+        grid: &str,
+        colours: &str,
+    ) -> Result<PersistSession, JsError> {
+        let held = Arc::clone(&file.held);
+        let p = Persist::new(held, file.cache.clone(), table, grid, colours).map_err(err)?;
+        Ok(PersistSession { p })
+    }
+
+    /// What the page resolved (`Persist::give`), as JSON.
+    pub fn give(&mut self, given: &str) -> Result<(), JsError> {
+        self.p.give(given).map_err(err)
+    }
+
+    /// Takes what the view's decode session has walked since the last call, starting its walk on
+    /// the first (`Persist::feed`).
+    pub fn feed(&mut self, decode: &mut DecodeSession) -> Result<(), JsError> {
+        self.p.feed(&mut decode.s);
+        Ok(())
+    }
+
+    /// The bytes the fold's next stretch reads that the file doesn't hold yet, as [offset,
+    /// length, ...] (`Persist::plan`); empty once there are none to fetch.
+    pub fn plan(&mut self) -> Result<Vec<f64>, JsError> {
+        let planned = self.p.plan().map_err(err)?;
+        let ranges = planned["ranges"].as_array().cloned().unwrap_or_default();
+        Ok(ranges
+            .iter()
+            .filter_map(|r| Some([r[0].as_f64()?, r[1].as_f64()?]))
+            .flatten()
+            .collect())
+    }
+
+    /// Folds for at most `ms` milliseconds; where it stands, as JSON (`Persist::step`).
+    pub fn step(&mut self, ms: f64) -> Result<String, JsError> {
+        let until = now() + ms;
+        let mut more = || now() < until;
+        Ok(self.p.step(&mut more).map_err(err)?.to_string())
+    }
+
+    /// The shaded raster, RGBA, the grid's columns wide and to the foot of its lowest row high,
+    /// for `createImageBitmap`.
+    pub fn image(&self) -> Uint8ClampedArray {
+        Uint8ClampedArray::from(&self.p.image()[..])
+    }
+
+    /// The traces' looks on another face, the counts shaded again with no refold.
+    #[wasm_bindgen(js_name = setColours)]
+    pub fn set_colours(&mut self, colours: &str) -> Result<(), JsError> {
+        self.p.set_looks(colours).map_err(err)
+    }
+
+    /// Each trace's count at device pixel (`x`, `y`) of the grid, as JSON (`Persist::count_at`).
+    #[wasm_bindgen(js_name = countAt)]
+    pub fn count_at(&self, x: u32, y: u32) -> String {
+        self.p.count_at(x, y).to_string()
     }
 }

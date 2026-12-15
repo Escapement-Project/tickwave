@@ -218,6 +218,11 @@ impl Session {
         &self.running
     }
 
+    /// The analyses bound, for a persistence view's fold to walk (`persist::Persist::feed`).
+    pub fn running_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
+
     /// The analyses as bound, for the page to lay out its tracks and its decoder dialog.
     pub fn analyses(&self) -> Json {
         let r = &self.running;
