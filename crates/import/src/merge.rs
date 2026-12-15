@@ -606,13 +606,10 @@ pub fn merged_timebase(rates: &[Ratio]) -> Result<Ratio, Error> {
 
 /// The fastest of `rates`, one rate at least.
 pub fn fastest_rate(rates: &[Ratio]) -> Ratio {
-    let faster = |a: Ratio, b: Ratio| {
-        u128::from(a.num()) * u128::from(b.den()) > u128::from(b.num()) * u128::from(a.den())
-    };
     rates
         .iter()
         .copied()
-        .reduce(|a, b| if faster(b, a) { b } else { a })
+        .reduce(|a, b| if a.less_than(b) { b } else { a })
         .expect("at least one rate")
 }
 
