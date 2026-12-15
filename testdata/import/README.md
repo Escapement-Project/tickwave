@@ -1,9 +1,9 @@
 # Capture fixtures
 
-The captures here are sigrok sessions and VCD files, which import's tests, the CLI's and the web's
-convert. A session's `.oracle.txt` is what libsigrok reads from it, and each `.vcd` beside a `.sr`
-is sigrok-cli's VCD of it. `make-oracles.py` writes both, and says where each session and CSV came
-from. The Saleae exports are in `testdata/saleae/`.
+The captures here are sigrok sessions and VCD files, which import's tests, the CLI's, the web's and
+the native viewer's convert. A session's `.oracle.txt` is what libsigrok reads from it, and each
+`.vcd` beside a `.sr` is sigrok-cli's VCD of it. `make-oracles.py` writes both, and says where each
+session and CSV came from. The Saleae exports are in `testdata/saleae/`.
 
 Four files hold cases that every converter or merge reads, so each is held to the same answers:
 
