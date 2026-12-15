@@ -30,7 +30,7 @@ import { roleLook, swatch, type Colour } from "../roles.ts";
 import { edgesWithGaps, isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
 import { secondsValue, toTicks } from "../time.ts";
 import { browserKey } from "../keys.ts";
-import { tableLabel } from "../persistence.ts";
+import { tableLabel, windowAtScale } from "../persistence.ts";
 import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
 import type { TickwaveView } from "./view.ts";
@@ -564,16 +564,13 @@ export class TickwaveInset extends TickwaveElement {
     return tables.map((t) => ({ id: t.id, label: tableLabel(t, (name) => this.#plot.shownName({ name })) }));
   }
 
-  /** The window a table shows: `around`, or under `scale` the plot's width at that scale, centred
-   * on the anchor and clipped to `around`. Where `around` lies wholly to one side of the anchor,
-   * that width from its start. */
+  /** The window a table shows: `around`, or under `scale` as much time as the plot's `width` holds
+   * at that scale (`windowAtScale`). */
   #persistHome(around: { start: number; end: number }, width: number): { start: number; end: number } {
     const scale = parseScale(this.getAttribute("scale"));
     const l = this.#loaded;
     if (!scale || !l) return around;
-    const half = (width * secondsValue(scale) * l.info.timebase.num) / l.info.timebase.den / 2;
-    const [start, end] = [Math.max(around.start, -half), Math.min(around.end, half)];
-    return end > start ? { start, end } : { start: around.start, end: Math.min(around.end, around.start + 2 * half) };
+    return windowAtScale(around, (width * secondsValue(scale) * l.info.timebase.num) / l.info.timebase.den);
   }
 
   /** The decode a table's decoded anchors, alias span or paint come from, bound once asked. */

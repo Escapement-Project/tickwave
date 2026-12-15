@@ -258,3 +258,30 @@ test("an inset tells its persistence views once its sidecar is read, none includ
   ];
   await expect.poll(told).toEqual([{ detail: tables, property: tables }]);
 });
+
+test("scale holds its time a pixel where around lies more to one side: the window slides inside around, as two insets at one scale read", async ({ page }) => {
+  // The plot's 375 px or so hold 750 ns at 2 ns a pixel. `clock`'s around, −300 to 600 ns, holds
+  // that but not centred; `transfers`', −1 to 12 µs, holds it centred.
+  const inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=clock&scale=2ns/px");
+  await page.evaluate(() => {
+    const first = document.querySelector("#i")!;
+    const other = first.cloneNode() as HTMLElement;
+    other.id = "j";
+    other.setAttribute("persistence", "transfers");
+    first.after(other);
+  });
+  const other = page.locator("#j");
+  await expect.poll(() => other.evaluate((i) => (i as Inset).persistences.length), { timeout: 20_000 }).toBe(3);
+  await other.evaluate((i) => (i as Inset).settled());
+  const pers: number[] = [];
+  for (const i of [inset, other]) {
+    const right = await timeAt(page, i, 13);
+    pers.push((right - (await timeAt(page, i, 113))) / 100);
+  }
+  for (const per of pers) expect(Math.abs(per - 2), JSON.stringify(pers)).toBeLessThanOrEqual(0.05);
+  // `clock`'s window starts at its around's: −300 ns at the plot's left end, nothing past it.
+  const right = await timeAt(page, inset, 13);
+  const left = (right + 300) / 2;
+  expect(Math.abs((await timeAt(page, inset, 13 + left - 5)) - (-300 + 10))).toBeLessThanOrEqual(3);
+  expect(await readsAt(page, inset, 13 + left + 15)).toBe(false);
+});

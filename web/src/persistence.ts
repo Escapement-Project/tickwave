@@ -114,6 +114,15 @@ export function rows(digital: readonly boolean[]): PersistenceRow[] {
 /** The share of the shade a pixel one occurrence passed through takes, of all of them's. */
 const FLOOR = 0.2;
 
+/** The window a table shows at a fixed scale, `span` ticks across the plot: centred on the anchor,
+ * slid along to lie inside `around` where centring would cross it, so the scale holds; all of
+ * `around` where it is shorter than `span`. */
+export function windowAtScale(around: { start: number; end: number }, span: number): { start: number; end: number } {
+  if (!(span < around.end - around.start)) return { start: around.start, end: around.end };
+  const start = Math.min(Math.max(-span / 2, around.start), around.end - span);
+  return { start, end: start + span };
+}
+
 /** Where a plot from `left` to `right`, CSS px, showing ticks `start` to `end` from the anchor,
  * draws the anchor's rule across its rows: the middle of the pixel tick 0 falls in, so a line one
  * pixel wide is crisp; null where that pixel is off the plot, or the window holds no time. The

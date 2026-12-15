@@ -857,7 +857,7 @@ hiding, it doesn't sweep again. A reader who prefers reduced motion sees it draw
 | `annotation` | the annotation to show, by id, or a decoded item's citation. Set it to switch |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the annotation (below). It wins over `annotation`. Set, changed or removed at any time |
 | `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time. None with `persistence` |
-| `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare. With `persistence`, the window the inset shows first: as much time as the plot's width holds at that scale, centred on the anchor and cut to the table's `around` |
+| `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare. With `persistence`, the window the inset shows first: as much time as the plot's width holds at that scale, centred on the anchor, or slid along to lie inside the table's `around` where centring would cross it. Where `around` is shorter than that, the inset shows all of `around`, at the scale it fits |
 | `sweep` | `off` to draw at once. A persistence view never sweeps |
 | `for` | the id of a `<tickwave-view>` to open at a note |
 | `href` | a page to open the recording on at a note, such as tickwave's Open page |
