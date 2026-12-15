@@ -2,8 +2,11 @@
 //! counts; digital and analog traces folded together, their scale shared and own, through a
 //! line and through columns; an occurrence counted once in a pixel however often its trace
 //! crosses it; an empty view; what a host owes and gives, with the key's waiting words; a window
-//! too dense to read exactly, read from the overview; and the grids a fold refuses.
+//! too dense to read exactly, read from the overview; channels this version can't read; what a
+//! step reads and examines at most, and an edge anchor's total counted across steps; and the
+//! grids a fold refuses.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -11,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_bench::{
     analog_file, digital_declaration, digital_file, digital_file_with,
 };
-use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::decode::{Footer, Index};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, SourceFormat, SourceHeader,
 };
@@ -884,6 +887,175 @@ fn a_step_examines_a_bounded_number_of_given_occurrences() {
         steps,
         [Folded(0), Folded(0), Folded(0), Folded(1), Complete]
     );
+}
+
+/// D in `n` known spans 100 ticks apart and longer: in each, `edges` edges 10 ticks apart from
+/// low, an odd number ending it high, then 20 ticks on; each but the last followed by a gap of
+/// 50 ticks, low after it. The last ends the recording.
+fn known_spans_of(n: i64, edges: i64, options: WriteOptions) -> Vec<u8> {
+    let mut w = Writer::new(digital_declaration(&["D"], GHZ, "test", 6), options).unwrap();
+    let mut file = w.take_output();
+    let long = 10 * edges + 20;
+    let mut base = 0;
+    for k in 0..n {
+        for j in 1..=edges {
+            w.promise(base + 10 * j).unwrap();
+            w.edge(0, base + 10 * j).unwrap();
+        }
+        if k + 1 < n {
+            w.gap(0, Gap::from((base + long, base + long + 50, false)))
+                .unwrap();
+        }
+        file.extend(w.take_output());
+        base += long + 50;
+    }
+    let length = base - 50;
+    file.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+    file
+}
+
+const RISES_OF_D: &str = "[[persistence]]\nid = \"d\"\nanchor = \"D:rise\"\n\
+                          around = \"-4ns..4ns\"\ntraces = [{ channel = \"D\" }]\n";
+
+/// Each of D's 10 known spans holds 10,001 rises over about 5 of its 4 KiB blocks. A step
+/// counts the total a known span at a time within its reads, so the first step reads no more
+/// of D's blocks than a step reads at most, 8, and the total comes a few steps on, before the
+/// fold completes.
+#[test]
+fn a_total_over_ten_known_spans_comes_before_the_fold_completes() {
+    let file = known_spans_of(
+        10,
+        20_001,
+        WriteOptions::default().with_block_bytes(4 << 10),
+    );
+    let index = Index::of_file(&file).unwrap();
+    let blocks: HashSet<u64> = index.blocks[0].iter().map(|b| b.row.offset).collect();
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    let hand =
+        format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n{RISES_OF_D}");
+    let bytes = Counted::new(file);
+    let rec = Recording::open(bytes.clone(), Cache::new(64 << 20))
+        .unwrap()
+        .with_sidecar(&hand, &[])
+        .unwrap();
+    let mut fold = small(&table(&rec, "d"));
+    let read =
+        |reads: Vec<Range<u64>>| (reads.iter()).filter(|r| blocks.contains(&r.start)).count();
+    bytes.take();
+    let cancel = AtomicBool::new(false);
+    assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+    let first = read(bytes.take());
+    let mut steps = 1;
+    while fold.total(0).is_none() {
+        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+        steps += 1;
+        assert!(steps <= 10, "no total after {steps} steps");
+    }
+    assert!(!fold.complete());
+    assert_eq!(fold.total(0), Some(100_010));
+    assert!(
+        first <= 8 && blocks.len() > 40,
+        "the first step read {first} of D's {} blocks; the total came at step {steps}",
+        blocks.len()
+    );
+    to_end(&mut fold, &rec);
+    assert_eq!(fold.folded(0), 100_010);
+}
+
+/// Steps a fold of D's rises over `spans` known spans, two rises each, one occurrence a step:
+/// the step whose total came first, and whether the fold was complete then.
+fn total_comes(spans: i64) -> (u32, bool) {
+    let rec = opened(
+        known_spans_of(spans, 3, WriteOptions::default()),
+        RISES_OF_D,
+    );
+    let mut fold = small(&table(&rec, "d"));
+    let cancel = AtomicBool::new(false);
+    let mut came = None;
+    for step in 1.. {
+        let progress = fold.step(&rec, 1, &cancel).unwrap();
+        if came.is_none() && fold.total(0).is_some() {
+            came = Some((step, fold.complete()));
+        }
+        if progress == Progress::Complete {
+            break;
+        }
+    }
+    assert_eq!(fold.total(0), Some(2 * spans as u64));
+    came.unwrap()
+}
+
+/// Up to 1,024 known spans in the span, a step counts two, and the total comes at step 512 of
+/// a fold of 2,048; past that it waits for the fold to complete.
+#[test]
+fn past_1024_known_spans_a_total_waits_for_the_fold_to_complete() {
+    assert_eq!(total_comes(1024), (512, false));
+    let (step, complete) = total_comes(1025);
+    assert!(
+        complete,
+        "past 1,024 known spans the total came at step {step}"
+    );
+}
+
+/// D's 4,199 gaps fill a page of 4,096 and part of another. A span from inside known span 4,000
+/// to inside 4,199 crosses from one page to the next, and its total counts each known span's
+/// rises from its own level: one in the first, two in each of 198, one in the last.
+#[test]
+fn a_total_counts_each_known_span_across_a_page_of_gaps() {
+    let rec = opened(
+        known_spans_of(4200, 3, WriteOptions::default()),
+        &format!("{RISES_OF_D}span = \"400015ns..419925ns\"\n"),
+    );
+    let mut fold = small(&table(&rec, "d"));
+    let cancel = AtomicBool::new(false);
+    while fold.total(0).is_none() {
+        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+    }
+    assert!(!fold.complete());
+    assert_eq!(fold.total(0), Some(398));
+    to_end(&mut fold, &rec);
+    assert_eq!(fold.folded(0), 398);
+}
+
+/// E's 600 known spans hold no edge, so its anchor, counted first, completes in the first step
+/// and stops counting there. D's anchor, of one known span, has its total in the second step,
+/// long before its 101 rises are folded one a step.
+#[test]
+fn an_anchor_that_completes_stops_counting_its_total() {
+    let mut w = Writer::new(
+        digital_declaration(&["D", "E"], GHZ, "test", 6),
+        WriteOptions::default(),
+    )
+    .unwrap();
+    let mut file = w.take_output();
+    for t in 1..=201 {
+        w.edge(0, 10 * t).unwrap();
+    }
+    for k in 0..599 {
+        w.gap(1, Gap::from((100 * k + 20, 100 * k + 100, false)))
+            .unwrap();
+    }
+    file.extend(w.take_output());
+    let length = 100 * 599 + 20;
+    file.extend(
+        w.finish(length, &[length, length], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    let rec = opened(
+        file,
+        "[[persistence]]\nid = \"t\"\nanchor = \"E:rise\"\naround = \"-4ns..4ns\"\n\
+         traces = [{ channel = \"E\" }, { channel = \"D\", anchor = \"D:rise\" }]\n",
+    );
+    let p = table(&rec, "t");
+    let grid = Grid::new(-4..4, 4, vec![RowGrid::new(0, 3, vec![]); 2]);
+    let mut fold = Fold::new(&p, grid).unwrap();
+    let cancel = AtomicBool::new(false);
+    for _ in 0..2 {
+        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+    }
+    assert_eq!((fold.total(0), fold.total(1)), (Some(0), Some(101)));
+    assert!(!fold.complete());
 }
 
 /// A decoded item's anchor owes the decode, in the waiting words before the host has the

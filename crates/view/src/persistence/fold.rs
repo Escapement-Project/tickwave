@@ -34,10 +34,15 @@ const BATCH_ITEMS: u64 = 1 << 16;
 /// Occurrences a batch holds at most.
 const BATCH_OCCURRENCES: usize = 1 << 12;
 /// An edge anchor's channel's known spans in the span past which its total is left until the
-/// fold ends: the first step reads up to three blocks for each.
-const TOTAL_SPANS: usize = 4;
+/// fold ends.
+const TOTAL_SPANS: usize = 1024;
 /// Blocks of its edge anchors' channels a step reads at most.
 const READS_A_STEP: usize = 8;
+/// Of those, the blocks a step reads at most counting totals, so the fold has the rest.
+const COUNT_READS: usize = READS_A_STEP / 2;
+/// Blocks counting a known span's edges reads at most: the one holding its start and the one
+/// holding its end.
+const SPAN_READS: usize = 2;
 /// Occurrences a step examines at most, those its span or paint filter leaves out included.
 const EXAMINED_A_STEP: usize = 1 << 16;
 /// Markers `annotation_given` reads a page.
@@ -88,7 +93,17 @@ struct Anchored {
     last: Option<i64>,
     folded: u64,
     total: Option<u64>,
+    /// An edge anchor's total being counted.
+    count: Option<Count>,
     sweep: Sweep,
+}
+
+/// An edge anchor's total as its steps count it, a known span of its channel at a time.
+struct Count {
+    /// The span's ticks before this are counted.
+    to: i64,
+    sum: u64,
+    spans: usize,
 }
 
 /// One occurrence's columns of a trace, reused.
@@ -239,6 +254,7 @@ impl Fold {
                 last: None,
                 folded: 0,
                 total: None,
+                count: None,
                 sweep: Sweep::default(),
             })
             .collect();
@@ -348,9 +364,10 @@ impl Fold {
     /// Folds whole batches until `at_most` occurrences are in, at least one where any can be:
     /// edge anchors' read from `rec`, the rest from what was given, the anchor furthest behind
     /// first. Its other work is bounded too: it reads at most `READS_A_STEP` blocks of its edge
-    /// anchors' channels and examines at most `EXAMINED_A_STEP` occurrences, so where a span or a
-    /// paint filter leaves most out it can return `Progress::Folded(0)`: step again. Err on a
-    /// read that fails, `Error::Cancelled` once `cancel` is raised.
+    /// anchors' channels, counting their totals included, and examines at most `EXAMINED_A_STEP`
+    /// occurrences, so where a span or a paint filter leaves most out it can return
+    /// `Progress::Folded(0)`: step again. Err on a read that fails, `Error::Cancelled` once
+    /// `cancel` is raised.
     pub fn step(
         &mut self,
         rec: &Recording,
@@ -367,10 +384,19 @@ impl Fold {
         let end = match self.end {
             Some(end) => end,
             None => {
+                // A paint filter leaves out occurrences the edges don't say, and a live
+                // recording's edges grow.
+                let counted = self.paint.is_none() && rec.finished().is_some();
                 for an in &mut self.anchors {
                     an.read_to = span.start.max(0);
+                    if counted && an.edge.is_some() {
+                        an.count = Some(Count {
+                            to: an.read_to,
+                            sum: 0,
+                            spans: 0,
+                        });
+                    }
                 }
-                self.totals(rec, &span, cancel)?;
                 let end = span.end.min(rec.length());
                 self.end = Some(end);
                 end
@@ -378,6 +404,7 @@ impl Fold {
         };
         let want = at_most.max(1);
         let (mut folded, mut work) = (0, Work::default());
+        self.count(rec, end, &mut work, cancel)?;
         while folded < want && !work.spent() {
             check(cancel)?;
             let Some(a) = self.next(end) else {
@@ -404,8 +431,10 @@ impl Fold {
         self.anchors.get(anchor).map_or(0, |a| a.folded)
     }
 
-    /// How many occurrences anchor `anchor` folds in all, where that is known: from the start for
-    /// an edge anchor of a finished recording with no paint filter, and once it completes for any.
+    /// How many occurrences anchor `anchor` folds in all, where that is known: for an edge anchor
+    /// of a finished recording with no paint filter, once its steps have counted its channel's
+    /// edges a known span at a time, where the span holds 1,024 known spans of it at most; and
+    /// once it completes for any.
     pub fn total(&self, anchor: usize) -> Option<u64> {
         let a = self.anchors.get(anchor)?;
         match self.end {
@@ -838,21 +867,51 @@ impl Fold {
         Ok(())
     }
 
-    /// Computes each edge anchor's total over `span`, where the recording is finished and no
-    /// paint filter leaves occurrences out.
-    fn totals(
+    /// Counts edge anchors' totals on, a known span of the anchor's channel at a time, while
+    /// `work` has read no more than `COUNT_READS` blocks. An anchor that has ended stops
+    /// counting, as does one whose channel holds more than `TOTAL_SPANS` known spans before
+    /// `end`; one counted to `end` has its total.
+    fn count(
         &mut self,
         rec: &Recording,
-        span: &Range<i64>,
+        end: i64,
+        work: &mut Work,
         cancel: &AtomicBool,
     ) -> Result<(), Error> {
-        if self.paint.is_some() || rec.finished().is_none() {
-            return Ok(());
-        }
         let r = Reading::new(cancel);
-        for an in &mut self.anchors {
-            if let Some((c, edge)) = an.edge {
-                an.total = edge_total(rec, &r, c, edge, span)?;
+        for a in 0..self.anchors.len() {
+            let ended = self.ended(a, end);
+            let an = &mut self.anchors[a];
+            let Some((c, edge)) = an.edge else {
+                continue;
+            };
+            if ended {
+                an.count = None;
+            }
+            while let Some(n) = &mut an.count {
+                check(cancel)?;
+                if n.to >= end {
+                    an.total = Some(n.sum);
+                    an.count = None;
+                    break;
+                }
+                if work.reads + SPAN_READS > COUNT_READS {
+                    break;
+                }
+                let place = rec.place_at_pulse(&r, c, n.to..n.to.saturating_add(1))?;
+                let Some(s) = first_known(&place, n.to, end) else {
+                    an.total = Some(n.sum);
+                    an.count = None;
+                    break;
+                };
+                if n.spans == TOTAL_SPANS {
+                    an.count = None;
+                    break;
+                }
+                n.sum += span_edges(rec, &r, c, &place, edge, &s)?;
+                n.spans += 1;
+                n.to = s.end;
+                work.reads += SPAN_READS;
             }
         }
         Ok(())
@@ -995,39 +1054,50 @@ fn takes(edge: Edge, rise: bool) -> bool {
     }
 }
 
-/// Edge anchor `edge` on channel `c`'s occurrences over `span`: each known span's edges, which
-/// alternate from its level; none on a channel this version can't read. None for a channel of
-/// more known spans there than `TOTAL_SPANS`.
-fn edge_total(
+/// The first known span of digital channel place `place` in [from, end): none past its last, and
+/// none for a place of another kind, such as an unavailable channel's. `place` holds the gap
+/// `from` lies in, if any, and the one after.
+fn first_known(place: &Place, from: i64, end: i64) -> Option<Range<i64>> {
+    let Place::Digital {
+        start,
+        end: last,
+        gaps,
+        ..
+    } = place
+    else {
+        return None;
+    };
+    let mut at = from.max(*start);
+    let mut k = gaps.partition_point(|g| g.to <= at);
+    while let Some(g) = gaps.get(k).filter(|g| g.from <= at) {
+        at = at.max(g.to);
+        k += 1;
+    }
+    let stop = end.min(*last);
+    let to = gaps.get(k).map_or(stop, |g| g.from.min(stop));
+    (at < to).then_some(at..to)
+}
+
+/// Edge anchor `edge`'s occurrences in known span `s` of digital channel `c`, whose edges
+/// alternate from its level at the span's start; `place` exact there.
+fn span_edges(
     rec: &Recording,
     r: &Reading,
     c: usize,
+    place: &Place,
     edge: Edge,
-    span: &Range<i64>,
-) -> Result<Option<u64>, Error> {
-    let (from, to) = (span.start.max(0), span.end.min(rec.length()));
-    if to <= from {
-        return Ok(Some(0));
-    }
-    let place = rec.place_over(r, c, from..to)?;
-    let spans = known_spans(&place.known(), from, to);
-    if spans.len() > TOTAL_SPANS {
-        return Ok(None);
-    }
-    let mut total = 0;
-    for s in spans {
-        let edges = rec.edges_between(r, c, s.start, s.end)?;
-        let rises = match rec.edges_in(r, c, &place, s.start, s.start + 1)?.0 {
-            true => edges / 2,
-            false => edges.div_ceil(2),
-        };
-        total += match edge {
-            Edge::Rise => rises,
-            Edge::Fall => edges - rises,
-            _ => edges,
-        };
-    }
-    Ok(Some(total))
+    s: &Range<i64>,
+) -> Result<u64, Error> {
+    let edges = rec.edges_between(r, c, s.start, s.end)?;
+    let rises = match rec.edges_in(r, c, place, s.start, s.start + 1)?.0 {
+        true => edges / 2,
+        false => edges.div_ceil(2),
+    };
+    Ok(match edge {
+        Edge::Rise => rises,
+        Edge::Fall => edges - rises,
+        _ => edges,
+    })
 }
 
 /// The edges or samples channel `c` holds in `span`: a finished file's edges counted from its
