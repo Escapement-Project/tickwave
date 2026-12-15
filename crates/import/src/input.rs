@@ -45,6 +45,23 @@ pub fn read_all(input: &dyn Input) -> Vec<u8> {
 /// Bytes read to take a file's items a run at a time.
 const CHUNK: usize = 1 << 20;
 
+/// An input read in order from its start, a chunk at a time, for a reader of text.
+pub(crate) fn in_order(input: &dyn Input) -> impl io::BufRead + '_ {
+    struct InOrder<'a> {
+        input: &'a dyn Input,
+        at: u64,
+    }
+    impl io::Read for InOrder<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = (self.input.size() - self.at).min(buf.len() as u64) as usize;
+            self.input.read_at(self.at, &mut buf[..n]);
+            self.at += n as u64;
+            Ok(n)
+        }
+    }
+    io::BufReader::with_capacity(CHUNK, InOrder { input, at: 0 })
+}
+
 /// A run of `N`-byte items at the end of an input, read a chunk at a time.
 pub(crate) struct Items<const N: usize> {
     input: Arc<dyn Input>,
@@ -131,5 +148,35 @@ mod tests {
             let rest: Vec<_> = items.collect();
             assert_eq!(rest, whole[1..], "{per_chunk} a chunk");
         }
+    }
+
+    /// An input over two and a half chunks, read in order by lines as the VCD reader reads it:
+    /// every byte, once, in place, across each chunk's end.
+    #[test]
+    fn an_input_in_order_reads_every_byte_across_chunks() {
+        let bytes: Vec<u8> = (0..CHUNK * 5 / 2)
+            .map(|i| {
+                if i % 97 == 96 {
+                    b'\n'
+                } else {
+                    b'a' + (i % 26) as u8
+                }
+            })
+            .collect();
+        let mut read = Vec::new();
+        let mut lines = 0;
+        let mut reader = in_order(&bytes);
+        let mut line = Vec::new();
+        while io::BufRead::read_until(&mut reader, b'\n', &mut line).unwrap() > 0 {
+            read.append(&mut line);
+            lines += 1;
+        }
+        assert_eq!(lines, bytes.len().div_ceil(97));
+        assert!(
+            read == bytes,
+            "{} bytes read of {}",
+            read.len(),
+            bytes.len()
+        );
     }
 }

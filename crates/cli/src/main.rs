@@ -34,15 +34,16 @@ use escapement_tickwave_format::verify::verify_limited;
 #[cfg(test)]
 use escapement_tickwave_format::writer::generator_file;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
+use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{
-    self, Keep, Pass, Progress, Settings, Step, counted, select, set_units,
+    self, Keep, Pass, Progress, Settings, Step, counted, set_units,
 };
-use escapement_tickwave_import::input::map;
+use escapement_tickwave_import::input::{Input, map};
+use escapement_tickwave_import::saleae;
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::{Plan, check_time};
 use escapement_tickwave_import::sigrok::Skipped;
 use escapement_tickwave_import::{drift, merge, repair};
-use escapement_tickwave_import::{saleae, sigrok, vcd};
 use indicatif::ProgressStyle;
 use tracing::span::EnteredSpan;
 use tracing::{info, info_span, warn};
@@ -722,22 +723,8 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 },
         } => {
             let viewer = and_open.viewer()?;
-            let export =
-                convert::check_saleae(saleae_headers(&dir, &channels, rate)?, &Bars::default())
-                    .map_err(|e| match e {
-                        convert::Error::Saleae(saleae::Error::NoRate(_)) => {
-                            anyhow::anyhow!("{e}, with --rate")
-                        }
-                        e => e.into(),
-                    })?;
-            let recording = export.recording();
-            if recording.sources[0].rate == Some(RateOrigin::Inferred) {
-                info!(
-                    "sample rate {} Hz, inferred from the edges",
-                    recording.timebase.num()
-                );
-            }
-            convert(&|| Ok(export.recording()), &output, &common)?;
+            let capture = Capture::Saleae(saleae::export_files(&dir)?);
+            convert(&capture, &channels, rate, &output, &common)?;
             and_open.serve(viewer, &output)
         }
         Command::Convert {
@@ -751,12 +738,10 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 },
         } => {
             let viewer = and_open.viewer()?;
-            report_skipped(&sigrok::read(&file)?.skipped);
-            convert(
-                &|| select(sigrok::read(&file)?.recording, &channels),
-                &output,
-                &common,
-            )?;
+            let (name, input) = capture_file(&file)?;
+            let capture = Capture::Sigrok { name, input };
+            report_skipped(&capture.describe()?.skipped);
+            convert(&capture, &channels, None, &output, &common)?;
             and_open.serve(viewer, &output)
         }
         Command::Convert {
@@ -770,12 +755,10 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 },
         } => {
             let viewer = and_open.viewer()?;
-            report_skipped(&vcd::read(&file)?.skipped);
-            convert(
-                &|| select(vcd::read(&file)?.recording, &channels),
-                &output,
-                &common,
-            )?;
+            let (name, input) = capture_file(&file)?;
+            let capture = Capture::Vcd { name, input };
+            report_skipped(&capture.describe()?.skipped);
+            convert(&capture, &channels, None, &output, &common)?;
             and_open.serve(viewer, &output)
         }
         Command::Info { file, json, drift } => {
@@ -1021,19 +1004,6 @@ fn execute(command: Command, max: usize) -> Result<()> {
     }
 }
 
-/// Reads the headers of the named channels' files in a Saleae export's directory.
-fn saleae_headers(
-    dir: &Path,
-    channels: &[(String, String)],
-    rate: Option<SampleRate>,
-) -> Result<saleae::Headers> {
-    Ok(saleae::Headers::read(
-        saleae::export_files(dir)?,
-        channels,
-        rate,
-    )?)
-}
-
 /// Draws each pass as a span with a bar, and logs inside it.
 #[derive(Default)]
 struct Bars {
@@ -1082,17 +1052,40 @@ impl Common {
     }
 }
 
-/// Converts what `open` reads and writes it.
+/// The sigrok session or VCD file at `path`: its name, which goes into the recording's source,
+/// and its bytes.
+fn capture_file(path: &Path) -> Result<(String, Arc<dyn Input>)> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((name, map(path)?))
+}
+
+/// Converts `channels` of `capture` and writes them to `output`. `rate` is a Saleae export's, as
+/// given.
 fn convert(
-    open: &dyn Fn() -> Result<Recording, convert::Error>,
+    capture: &Capture,
+    channels: &[(String, String)],
+    rate: Option<SampleRate>,
     output: &Path,
     common: &Common,
 ) -> Result<()> {
     let started = Instant::now();
     let settings = common.settings();
     let converted = write_atomically(output, |file| {
-        Ok(convert::convert(open, &settings, &Bars::default(), file)?)
+        let converted = capture.convert(channels, rate, &settings, &Bars::default(), file);
+        converted.map_err(|e| match e {
+            convert::Error::Saleae(saleae::Error::NoRate(_)) => anyhow::anyhow!("{e}, with --rate"),
+            e => e.into(),
+        })
     })?;
+    if converted.header.sources[0].rate == Some(RateOrigin::Inferred) {
+        info!(
+            "sample rate {} Hz, inferred from the edges",
+            converted.header.timebase.num()
+        );
+    }
     for (name, bits) in &converted.codes {
         match bits {
             Some(bits) => info!("{name}: {bits}-bit codes"),
@@ -1645,26 +1638,30 @@ fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
         .map(|c| (c.source_name.clone(), c.name.clone()))
         .collect();
     let stated = &h.sources[source];
-    let saleae = |rate| -> Result<Recording> {
-        Ok(
-            convert::check_saleae(saleae_headers(against, &wanted, rate)?, &Bars::default())?
-                .recording(),
-        )
-    };
-    let recording = match &stated.format {
-        SourceFormat::SaleaeBinary1 => saleae(None)?,
+    let (capture, rate) = match &stated.format {
+        SourceFormat::SaleaeBinary1 => (Capture::Saleae(saleae::export_files(against)?), None),
         // A version 0 export's digital files don't record the rate the recording was made at.
-        SourceFormat::SaleaeBinary0 => saleae(Some(
-            SampleRate::of_timebase(stated.timebase)
-                .context("the source's timebase is not a whole number of hertz")?,
-        ))?,
-        SourceFormat::SigrokSr => select(sigrok::read(against)?.recording, &wanted)?,
-        SourceFormat::Vcd => select(vcd::read(against)?.recording, &wanted)?,
+        SourceFormat::SaleaeBinary0 => (
+            Capture::Saleae(saleae::export_files(against)?),
+            Some(
+                SampleRate::of_timebase(stated.timebase)
+                    .context("the source's timebase is not a whole number of hertz")?,
+            ),
+        ),
+        SourceFormat::SigrokSr => {
+            let (name, input) = capture_file(against)?;
+            (Capture::Sigrok { name, input }, None)
+        }
+        SourceFormat::Vcd => {
+            let (name, input) = capture_file(against)?;
+            (Capture::Vcd { name, input }, None)
+        }
         SourceFormat::Other(name) => bail!(
             "{}: verifying against {name} sources is not supported; give its .tickwave",
             against.display()
         ),
     };
+    let recording = capture.read(&wanted, rate, &Bars::default())?;
     let units: Vec<(String, String)> = h
         .channels
         .iter()
@@ -2767,6 +2764,18 @@ mod tests {
     use super::*;
     use escapement_tickwave_format::header::{ChannelHeader, SourceHeader};
 
+    /// The sigrok session at `path`, as `tickwave convert sigrok` takes it.
+    fn sigrok_at(path: &Path) -> Capture {
+        let (name, input) = capture_file(path).unwrap();
+        Capture::Sigrok { name, input }
+    }
+
+    /// The VCD file at `path`, as `tickwave convert vcd` takes it.
+    fn vcd_at(path: &Path) -> Capture {
+        let (name, input) = capture_file(path).unwrap();
+        Capture::Vcd { name, input }
+    }
+
     /// A recording's header at 1 GS/s, 1 ms long, with digital SWCLK and SWDIO.
     pub(crate) fn header() -> Header {
         let digital = |name: &str| ChannelHeader {
@@ -2988,10 +2997,10 @@ mod tests {
         let source =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-logic.sr");
         let output = dir.path().join("out.tickwave");
-        let open = || Ok(sigrok::read(&source)?.recording);
+        let session = sigrok_at(&source);
         let run = |flags: &[&str]| {
             let common = common(&[&["sigrok", "x.sr", "-o", "x.tickwave"], flags].concat());
-            convert(&open, &output, &common)
+            convert(&session, &[], None, &output, &common)
         };
         let err = run(&["--offset", "D0=5", "--offset", "D0=6"]).expect_err("refused");
         assert_eq!(err.to_string(), r#""D0" is given an offset twice"#);
@@ -3150,13 +3159,17 @@ mod tests {
         let logic = testdata.join("demo-logic.sr");
         let mixed = testdata.join("demo-mixed.vcd");
         convert(
-            &|| Ok(sigrok::read(&logic)?.recording),
+            &sigrok_at(&logic),
+            &[],
+            None,
             &a,
             &common(&["sigrok", "x.sr", "-o", "x"]),
         )
         .unwrap();
         convert(
-            &|| Ok(vcd::read(&mixed)?.recording),
+            &vcd_at(&mixed),
+            &[],
+            None,
             &b,
             &common(&["vcd", "x.vcd", "-o", "x"]),
         )
@@ -3762,7 +3775,7 @@ mod tests {
             dir.path().join("m.tickwave"),
         );
         // A conversion moved and cut, and one whole.
-        let open_logic = || Ok(sigrok::read(&logic)?.recording);
+        let logic_session = sigrok_at(&logic);
         let common_a = common(&[
             "sigrok",
             "x.sr",
@@ -3773,9 +3786,16 @@ mod tests {
             "--keep",
             "D1=10..100",
         ]);
-        convert(&open_logic, &a, &common_a).unwrap();
-        let open_mixed = || Ok(vcd::read(&mixed)?.recording);
-        convert(&open_mixed, &b, &common(&["vcd", "x.vcd", "-o", "x"])).unwrap();
+        convert(&logic_session, &[], None, &a, &common_a).unwrap();
+        let mixed_vcd = vcd_at(&mixed);
+        convert(
+            &mixed_vcd,
+            &[],
+            None,
+            &b,
+            &common(&["vcd", "x.vcd", "-o", "x"]),
+        )
+        .unwrap();
         let os = |s: &Path| s.as_os_str().to_owned();
         let arg = |s: &str| std::ffi::OsString::from(s);
         cli(&[
@@ -3936,11 +3956,25 @@ mod tests {
             dir.path().join("m.tickwave"),
         );
         let logic = testdata.join("demo-logic.sr");
-        let open_logic = || Ok(sigrok::read(&logic)?.recording);
-        convert(&open_logic, &a, &common(&["sigrok", "x.sr", "-o", "x"])).unwrap();
+        let logic_session = sigrok_at(&logic);
+        convert(
+            &logic_session,
+            &[],
+            None,
+            &a,
+            &common(&["sigrok", "x.sr", "-o", "x"]),
+        )
+        .unwrap();
         let mixed = testdata.join("demo-mixed.vcd");
-        let open_mixed = || Ok(vcd::read(&mixed)?.recording);
-        convert(&open_mixed, &b, &common(&["vcd", "x.vcd", "-o", "x"])).unwrap();
+        let mixed_vcd = vcd_at(&mixed);
+        convert(
+            &mixed_vcd,
+            &[],
+            None,
+            &b,
+            &common(&["vcd", "x.vcd", "-o", "x"]),
+        )
+        .unwrap();
         let (_, _, head) = read_footer(&b).unwrap();
         let id = head.header.content_id;
         // B's sidecar beside it: a generator's file, and a hand-written annotation of its own.
@@ -4043,7 +4077,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let open = || Ok(sigrok::read(&source)?.recording);
+        let session = sigrok_at(&source);
         let converted = |name: &str, flags: &[&str]| {
             let path = dir.path().join(name);
             // Small blocks, so a file cut off part way still holds whole ones.
@@ -4054,7 +4088,7 @@ mod tests {
                 ]
                 .concat(),
             );
-            convert(&open, &path, &common).unwrap();
+            convert(&session, &[], None, &path, &common).unwrap();
             fs::read(path).unwrap()
         };
         let shaped = converted(
@@ -4155,10 +4189,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let open = || Ok(sigrok::read(&source)?.recording);
+        let session = sigrok_at(&source);
         let whole = dir.path().join("whole.tickwave");
         let common = common(&["sigrok", "x.sr", "-o", "x.tickwave"]);
-        convert(&open, &whole, &common).unwrap();
+        convert(&session, &[], None, &whole, &common).unwrap();
         let mut file = fs::read(&whole).unwrap();
         let footer = Footer::parse_file(&file).unwrap();
         file.truncate(footer.trailer.footer_offset as usize);
@@ -4198,10 +4232,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let open = || Ok(sigrok::read(&source)?.recording);
+        let session = sigrok_at(&source);
         let whole = dir.path().join("whole.tickwave");
         let common = common(&["sigrok", "x.sr", "-o", "x.tickwave"]);
-        convert(&open, &whole, &common).unwrap();
+        convert(&session, &[], None, &whole, &common).unwrap();
         let mut cut = fs::read(&whole).unwrap();
         let footer = Footer::parse_file(&cut).unwrap();
         cut.truncate(footer.trailer.footer_offset as usize);
@@ -4247,10 +4281,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let open = || Ok(sigrok::read(&source)?.recording);
+        let session = sigrok_at(&source);
         let whole = dir.path().join("whole.tickwave");
         let common = common(&["sigrok", "x.sr", "-o", "x.tickwave"]);
-        convert(&open, &whole, &common).unwrap();
+        convert(&session, &[], None, &whole, &common).unwrap();
         let mut cut = fs::read(&whole).unwrap();
         let footer = Footer::parse_file(&cut).unwrap();
         cut.truncate(footer.trailer.footer_offset as usize);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use escapement_tickwave_format::model::{ChannelData, Recording};
 
 use crate::convert::{self, Converted, Progress, Settings, select};
-use crate::input::{Input, read_all};
+use crate::input::{Input, in_order, read_all};
 use crate::saleae::{self, SampleRate};
 use crate::sigrok::{self, Skipped};
 use crate::vcd;
@@ -100,8 +100,7 @@ impl Capture {
                 }
             }
             Self::Vcd { name, input } => {
-                let bytes = read_all(&**input);
-                let import = vcd::read_from(&bytes[..], name)?;
+                let import = vcd::read_from(in_order(&**input), name)?;
                 Described {
                     channels: offered(&import.recording),
                     skipped: import.skipped,
@@ -124,26 +123,50 @@ impl Capture {
         progress: &dyn Progress,
         out: &mut F,
     ) -> Result<Converted, convert::Error> {
-        match self {
+        let open = self.opener(channels, rate, progress)?;
+        convert::convert(&open, settings, progress, out)
+    }
+
+    /// Its channels `channels` as `convert` reads them, a Saleae export's edges checked first and
+    /// reported to `progress` as `Pass::Check`. `channels` and `rate` are as `convert` takes them.
+    /// `tickwave verify` holds a recording to what this gives.
+    pub fn read(
+        &self,
+        channels: &[(String, String)],
+        rate: Option<SampleRate>,
+        progress: &dyn Progress,
+    ) -> Result<Recording, convert::Error> {
+        self.opener(channels, rate, progress)?()
+    }
+
+    /// What reads its channels afresh for each of a conversion's passes. A Saleae export's edges
+    /// are checked once, before it is returned.
+    fn opener<'a>(
+        &'a self,
+        channels: &'a [(String, String)],
+        rate: Option<SampleRate>,
+        progress: &dyn Progress,
+    ) -> Result<Box<dyn Fn() -> Result<Recording, convert::Error> + 'a>, convert::Error> {
+        Ok(match self {
             Self::Saleae(files) => {
                 let headers = saleae::Headers::read(files.clone(), channels, rate)?;
                 let export = convert::check_saleae(headers, progress)?;
-                convert::convert(&|| Ok(export.recording()), settings, progress, out)
+                Box::new(move || Ok(export.recording()))
             }
             Self::Sigrok { name, input } => {
                 let bytes: Arc<[u8]> = read_all(&**input).into();
-                let open = || {
+                Box::new(move || {
                     let import = sigrok::read_bytes(Arc::clone(&bytes), name)?;
                     select(import.recording, channels)
-                };
-                convert::convert(&open, settings, progress, out)
+                })
             }
-            Self::Vcd { name, input } => {
-                let bytes = read_all(&**input);
-                let open = || select(vcd::read_from(&bytes[..], name)?.recording, channels);
-                convert::convert(&open, settings, progress, out)
-            }
-        }
+            Self::Vcd { name, input } => Box::new(move || {
+                select(
+                    vcd::read_from(in_order(&**input), name)?.recording,
+                    channels,
+                )
+            }),
+        })
     }
 }
 

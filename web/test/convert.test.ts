@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { failed } from "../../site/capture.ts";
 import { convertFiles, describeFiles } from "../scripts/node-convert.ts";
 import type { Settings, SourceKind } from "../src/convert/protocol.ts";
 import { v0Copy } from "./saleae-v0.ts";
@@ -134,7 +135,11 @@ test("a source's problem comes back as its message, and a channel not there name
 test("a version 0 export with no edges asks for its rate, and a rate that isn't one is refused", () => {
   const paths = readdirSync(SWD50_V0).map((f) => join(SWD50_V0, f));
   assert.throws(() => convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]] }), /no edges to infer it from: give the rate the capture ran at$/);
-  assert.throws(() => convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]], rate: "50x" }), /expected a rate in hertz/);
+  // The page says it in the viewer's words (crates/viewer/src/tests/saving.rs), which read the rate natively.
+  assert.throws(
+    () => convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]], rate: "50x" }),
+    (e: Error) => failed(e.message, false) === 'The conversion failed: expected a rate in hertz, such as 50000000, 50M or 12.5M; got "50x"' || assert.fail(failed(e.message, false)),
+  );
   const { file } = convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]], rate: "1G" });
   assert.ok(file.length > 0);
 });

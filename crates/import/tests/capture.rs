@@ -1,5 +1,5 @@
 //! `capture` against testdata/import/described.json and converted.json, which web/test/convert.test.ts
-//! holds convert-wasm and the CLI to as well.
+//! holds convert-wasm and the CLI to as well, and crates/cli/tests/convert.rs the CLI.
 
 mod common;
 
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use common::v1_to_v0;
 use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
 use escapement_tickwave_import::capture::Capture;
-use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
+use escapement_tickwave_import::convert::{self, Keep, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::input::{self, Input};
 use escapement_tickwave_import::saleae::SampleRate;
 use serde::Deserialize;
@@ -187,22 +187,27 @@ fn every_capture_fixture_offers_what_described_json_says() {
     report(wrong, cases.len());
 }
 
+/// The converter's settings a case asks for.
+fn settings(a: &Asked) -> Settings {
+    let defaults = Settings::default();
+    Settings {
+        title: a.title.clone(),
+        meta: a.meta.iter().cloned().collect(),
+        level: a.level.unwrap_or(defaults.level),
+        block_kib: a.block_kib.unwrap_or(defaults.block_kib),
+        units: a.units.clone(),
+        offsets: a.offsets.clone(),
+        keeps: a.keeps.clone(),
+    }
+}
+
 #[test]
 fn every_case_converts_to_the_facts_converted_json_pins() {
     let cases: Vec<Converted> = cases("converted.json");
     let mut wrong = Vec::new();
     for case in &cases {
         let a = &case.settings;
-        let defaults = Settings::default();
-        let settings = Settings {
-            title: a.title.clone(),
-            meta: a.meta.iter().cloned().collect(),
-            level: a.level.unwrap_or(defaults.level),
-            block_kib: a.block_kib.unwrap_or(defaults.block_kib),
-            units: a.units.clone(),
-            offsets: a.offsets.clone(),
-            keeps: a.keeps.clone(),
-        };
+        let settings = settings(a);
         let mut out = Cursor::new(Vec::new());
         let converted = capture(&case.source)
             .convert(&a.channels, a.rate, &settings, &Quiet, &mut out)
@@ -252,6 +257,30 @@ fn every_case_converts_to_the_facts_converted_json_pins() {
         }
         if !differs.is_empty() {
             wrong.push(format!("{}: {}", case.source.name, differs.join("; ")));
+        }
+    }
+    report(wrong, cases.len());
+}
+
+/// What `read` gives, `tickwave verify`'s reading of a capture, is what the conversion reads: every
+/// case converted from it, read afresh for each pass, has the content id the case pins.
+#[test]
+fn every_case_read_converts_to_the_content_id_converted_json_pins() {
+    let cases: Vec<Converted> = cases("converted.json");
+    let mut wrong = Vec::new();
+    for case in &cases {
+        let a = &case.settings;
+        let capture = capture(&case.source);
+        let open = || capture.read(&a.channels, a.rate, &Quiet);
+        let mut out = Cursor::new(Vec::new());
+        let converted = convert::convert(&open, &settings(a), &Quiet, &mut out)
+            .unwrap_or_else(|e| panic!("{}: {e}", case.source.name));
+        let id = converted.header.content_id.to_string();
+        if id != case.expect.content_id {
+            wrong.push(format!(
+                "{}: {id}, expected {}",
+                case.source.name, case.expect.content_id
+            ));
         }
     }
     report(wrong, cases.len());
