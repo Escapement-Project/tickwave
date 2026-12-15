@@ -417,6 +417,56 @@ pub enum Capture {
     /// D0 alone at `LINES_HZ`, a clock with jitter: `jittered_edges`, in blocks of 32 KiB
     /// decoded: 46 of them.
     Jittered,
+    /// `persist`'s clock and its ringing, at `LINES_HZ`: D0 the first `PERSIST_EDGES` of
+    /// `jittered_edges`, 10,000 rises; and A in volts, a sample every 4 ticks, 0.5 V while D0 is
+    /// low and 3.3 V while high, ringing for 12 ticks after each edge.
+    Persist,
+}
+
+/// How many of `jittered_edges` `Capture::Persist` takes.
+pub const PERSIST_EDGES: usize = 20_000;
+
+/// `Capture::Persist`'s recording.
+fn persist() -> Vec<u8> {
+    let edges = &jittered_edges()[..PERSIST_EDGES];
+    let timebase = Ratio::integer(LINES_HZ).unwrap();
+    let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
+    let channels = vec![
+        DeclaredChannel::new("D0".into(), DeclaredKind::digital(false))
+            .with_source_name("d0".into()),
+        DeclaredChannel::new(
+            "A".into(),
+            DeclaredKind::analog("V".into(), Ratio::integer(4).unwrap(), coding),
+        )
+        .with_source_name("a".into()),
+    ];
+    let source = SourceHeader::new(SourceFormat::Other("bench".into()), timebase);
+    let d = Declaration::new(timebase, channels, vec![source]).with_overview_shift(12);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    w.run(1, 0, 0).unwrap();
+    let length = edges[edges.len() - 1] + 10;
+    let mut next = 0;
+    for t in (0..length).step_by(4) {
+        while edges.get(next).is_some_and(|&e| e <= t) {
+            w.edge(0, edges[next]).unwrap();
+            next += 1;
+        }
+        // In mV: the level, and a ring after the last edge, over it after a rise and under it
+        // after a fall.
+        let high = next % 2 == 1;
+        let since = next.checked_sub(1).map_or(i64::MAX, |k| t - edges[k]);
+        let ring = (12 - since).max(0) * 40 * if since % 8 < 4 { 1 } else { -1 };
+        let mv = if high { 3300 } else { 500 } + if high { ring } else { -ring };
+        w.sample(1, mv as u64).unwrap();
+    }
+    while let Some(&e) = edges.get(next) {
+        w.edge(0, e).unwrap();
+        next += 1;
+    }
+    file.extend(w.take_output());
+    file.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+    file
 }
 
 /// Irregular's and Shared's timebase: 1 GHz.
@@ -774,6 +824,7 @@ impl Capture {
             Self::Irregular => "irregular",
             Self::Shared => "shared",
             Self::Jittered => "jittered",
+            Self::Persist => "persist",
         }
     }
 
@@ -850,6 +901,7 @@ impl Capture {
                 let options = WriteOptions::default().with_block_bytes(32 << 10);
                 digital_file_with(d, &[edges], end, options)
             }
+            Self::Persist => persist(),
         }
     }
 

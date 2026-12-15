@@ -70,3 +70,7 @@ harness = false
 [[bench]]
 name = "persistence"
 harness = false
+
+[[bench]]
+name = "persist"
+harness = false
