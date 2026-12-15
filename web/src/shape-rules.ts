@@ -1,8 +1,11 @@
-// The shaping editor's rules, apart from the editor: where a drag snaps, what a trim keeps, and how
-// far a key moves a grip or a trim bar. testdata/view/shape.json holds them, and the Rust view
-// core's `shape` module is held to the same cases.
+// The shaping editor's rules, apart from the editor: where a drag snaps, what a trim keeps, how
+// far a key moves a grip or a trim bar, and what a grip says of the move it makes.
+// testdata/view/shape.json holds them, and the Rust view core's `shape` module is held to its cases
+// for drags, trims and keys.
 
+import { formatInterval } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
+import type { Ratio } from "./source.ts";
 
 /** A span of ticks, `to` left out. */
 export interface Span {
@@ -49,3 +52,21 @@ export function heldKeep(keep: Span, data: Span): Span | null {
 export function keyStep(perPx: number, shift: boolean): number {
   return Math.max(1, Math.round(perPx)) * (shift ? 10 : 1);
 }
+
+/** Where a channel or a recording lies, `moved` ticks from where it was recorded, `step` the ticks
+ * one tick of its source spans. */
+function movedText(moved: number, timebase: Ratio, step: Ratio): string {
+  return moved === 0 ? "where it was recorded" : `${formatInterval(Math.abs(moved), timebase, step)} ${moved > 0 ? "later" : "earlier"} than recorded`;
+}
+
+/** A grip's accessible name: a channel's, or where `group`, a recording's on its head band. */
+export function gripLabel(name: string, moved: number, timebase: Ratio, step: Ratio, group: boolean): string {
+  const where = movedText(moved, timebase, step);
+  return group
+    ? `Move ${name}, now ${where}. Left and right move all its channels in time, with Shift further.`
+    : `Move ${name}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`;
+}
+
+/** What a recording's grip says beside the pointer as it drags: its alignment, in the Merging
+ * table's words, and where `snapped`, that it lies on an edge. */
+export const alignedBy = (aligned: number, timebase: Ratio, step: Ratio, snapped: boolean) => `Aligned by ${formatInterval(aligned, timebase, step)}${snapped ? ", on an edge" : ""}`;

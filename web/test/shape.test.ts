@@ -1,8 +1,8 @@
 // The shaping editor's rules from testdata/view/shape.json, which the Rust view core's tests read
 // too. A span is `[from, to]` there.
 
-import { heldKeep, keyStep, snap, type Span } from "../src/shape-rules.ts";
-import { runTable } from "./tables.ts";
+import { alignedBy, gripLabel, heldKeep, keyStep, snap, type Span } from "../src/shape-rules.ts";
+import { ratio, runTable } from "./tables.ts";
 
 const span = ([from, to]: [number, number]): Span => ({ from, to });
 
@@ -13,4 +13,6 @@ runTable("shape", {
     return kept && [kept.from, kept.to];
   },
   key_step: (a) => keyStep(a.per_px, a.shift),
+  grip_label: (a) => gripLabel(a.name, a.moved, ratio(a.timebase), ratio(a.step), a.group),
+  aligned_by: (a) => alignedBy(a.aligned, ratio(a.timebase), ratio(a.step), a.snapped),
 });
