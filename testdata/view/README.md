@@ -1,12 +1,12 @@
 # The view's shared cases
 
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
-does the same work. The web's unit tests in `web/test/` read every file but `persistence.json`,
-whose rules the page doesn't apply: the WASM module reads a sidecar's tables for it. On the Rust
-side, the view core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode
-view reads `seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json` and
-`files.json`, `present` reads `ends.json`, and format and the CLI read `persistence.json`. So
-each pair of implementations is held to one set of cases.
+does the same work. The web's unit tests in `web/test/` read every file, and of `persistence.json`
+only its words: the WASM module reads a sidecar's tables for the page. On the Rust side, the view
+core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode view reads
+`seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json` and `files.json`,
+`present` reads `ends.json`, and format, the CLI and the view core read `persistence.json`, each
+its own groups. So each pair of implementations is held to one set of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ each pair of implementations is held to one set of cases.
 | `explain.json` | why a recording didn't open, in the Open page's words, by case, those only one side meets marked `only`: a cross-origin read and an address that doesn't end in `.tickwave` for the web, a cut-off recording read by its address or in a zip for the native viewer; and a file that isn't a recording, a row for each side | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
 | `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not; and, in rows marked `only`, what the native viewer takes while a recording is shown (`shown`), where a sidecar dropped alone is read over it, and where there's nothing to open, a row for each side | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
 | `ends.json` | what a viewer says of an item's end the recording doesn't hold: a cut's words by the boundary that made it, and the note on a decoder older than contract 1.2 | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label` and `LEGACY_ENDS`, `crates/present/src/text.rs`; its tests |
-| `persistence.json` | a persistence table's anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`'s anchor, whose edge is split as `edge_anchor` splits a persistence anchor's, so rows of each hold the same splits | none | format's `annotations::persistence`, `crates/format/src/annotations/persistence.rs`; its tests. The CLI's `anchor`, `crates/cli/src/main.rs`; its tests |
+| `persistence.json` | a persistence table's anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; `tickwave merge --anchor`'s anchor, whose edge is split as `edge_anchor` splits a persistence anchor's, so rows of each hold the same splits; the role painting a paint filter's channel at an occurrence's tick; a pixel's shade by the share of occurrences that passed through it; and a persistence view's key and pointer readout in words | `web/src/persistence.ts`, the words; `persistence.test.ts` | format's `annotations::persistence`, `crates/format/src/annotations/persistence.rs`; its tests. The CLI's `anchor`, `crates/cli/src/main.rs`; its tests. The view core's `persistence`, the paint, the shade and the words; `tables.rs` |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 

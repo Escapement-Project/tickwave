@@ -387,8 +387,10 @@ ticks. `around`'s may be negative. Each lies within 2^53 ticks of 0.
 
 Where a table has `paint`, an occurrence counts where the channel is painted that role at its tick.
 An annotation's paint there wins over a decoded item's, whatever their order, and among annotations
-the latest in sidecar order wins, as in a view (Roles). The role is one the sidecar declares. Where
-the file keeps a `[[decode]]` table, it may be any role instead, because a decoder may declare it.
+the latest in sidecar order wins, as in a view (Roles). Where two analyses' items paint it there,
+the later analysis's wins. Analyses run in the order of their `[[decode]]` tables, each after the
+analyses it reads. The role is one the sidecar declares. Where the file keeps a `[[decode]]` table,
+it may be any role instead, because a decoder may declare it.
 
 A table takes no other field, its `paint` no other and a trace no other. A reader leaves out a
 table that breaks a rule, and keeps every other. A table it leaves out takes no id, so a later one

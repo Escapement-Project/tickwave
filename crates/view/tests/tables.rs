@@ -14,6 +14,7 @@ use escapement_tickwave_view::columns::{
 };
 use escapement_tickwave_view::notes::{self, NoteIn};
 use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
+use escapement_tickwave_view::persistence::{self, PaintFrom, PaintSpan};
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
@@ -105,11 +106,24 @@ fn bit(v: &Value) -> bool {
 /// Runs every row of `name`'s table through `call`, which gets a row's function, its arguments
 /// and, for a row's `then`, the result before it.
 fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
+    run_groups(name, None, call);
+}
+
+/// `run`, over the groups `only` names where it names any: a file whose other groups another
+/// crate reads.
+fn run_groups(
+    name: &str,
+    only: Option<&[&str]>,
+    call: impl Fn(&str, &Value, Option<&Value>) -> Value,
+) {
     let t = table(name);
     let mut failures = Vec::new();
     let mut rows = 0;
     for group in t["tests"].as_array().unwrap() {
         let test = group["name"].as_str().unwrap();
+        if only.is_some_and(|only| !only.contains(&test)) {
+            continue;
+        }
         for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
             rows += 1;
             let at = format!("{test} [{i}] {}", row["fn"].as_str().unwrap());
@@ -1225,4 +1239,55 @@ fn the_neutral_dashes_fallbacks_are_the_tokens() {
             .collect();
         assert_eq!(numbers, n.fallback, "{}", n.token);
     }
+}
+
+/// A paint span as the table writes it: `{span: [start, end], role, from}`, `from` an analysis's
+/// place or an annotation's arrival.
+fn paint_span(v: &Value) -> PaintSpan {
+    let from = &v["from"];
+    PaintSpan {
+        span: int(&v["span"][0])..int(&v["span"][1]),
+        role: v["role"].as_str().unwrap().to_owned(),
+        from: match from["by"].as_str().unwrap() {
+            "decoded" => PaintFrom::Decoded {
+                analysis: usize::try_from(uint(&from["analysis"])).unwrap(),
+            },
+            "sidecar" => PaintFrom::Sidecar {
+                arrival: uint(&from["arrival"]),
+            },
+            other => panic!("no paint from {other}"),
+        },
+    }
+}
+
+fn count32(v: &Value) -> u32 {
+    u32::try_from(uint(v)).unwrap()
+}
+
+#[test]
+fn persistence() {
+    let groups: &[&str] = &["paint_at", "shade", "words"];
+    run_groups("persistence", Some(groups), |name, a, _| match name {
+        "paint_at" => {
+            let spans: Vec<PaintSpan> = (a["paint"].as_array().unwrap().iter())
+                .map(paint_span)
+                .collect();
+            json!(persistence::paint_at(&spans, int(&a["tick"])))
+        }
+        "shade" => json!(persistence::shade(count32(&a["count"]), uint(&a["folded"]))),
+        "key_words" => json!(persistence::key_words(
+            uint(&a["folded"]),
+            opt(&a["total"], uint),
+            bit(&a["complete"]),
+            bit(&a["spanned"]),
+        )),
+        "reading_words" => json!(persistence::reading_words(
+            int(&a["from_anchor"]),
+            ratio(&a["timebase"]),
+            step(a),
+            count32(&a["count"]),
+            uint(&a["folded"]),
+        )),
+        other => panic!("persistence: no function {other}"),
+    });
 }

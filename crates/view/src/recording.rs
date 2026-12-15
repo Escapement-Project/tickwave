@@ -1602,6 +1602,8 @@ impl Recording {
                 let header = &f.footer().header;
                 let mut declared = crate::markers::Declared::from_sidecar(hand, included, header);
                 declared.external_analyses = Some(annotations::analyses(hand, included, header));
+                declared.external_persistences =
+                    Some(annotations::persistences(hand, included, header).0);
                 (annotations::resolve(hand, included, header, None), declared)
             }
             #[cfg(feature = "live")]

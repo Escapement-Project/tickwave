@@ -1,5 +1,5 @@
 {
-  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}.",
+  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; and words, the key's and the pointer readout's.",
   "source": "crates/format/src/annotations/persistence.rs",
   "tests": [
     {
@@ -111,6 +111,81 @@
         {"fn":"span","args":{"text":"1s..1s","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"1s..1s\": ticks 1000000000 to 1000000000 fall outside the capture, 0..1000000000"},"note":"Its end doesn't pass the recording's, but its start is the recording's end. The capture is checked before the order, as [view] checks them."},
         {"fn":"span","args":{"text":"100..200","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"100..200\": its start: \"100\": no unit"}},
         {"fn":"span","args":{"text":"100ms","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"100ms\": a span is START..END, each a time with its unit, or @<id>"}}
+      ]
+    },
+    {
+      "name": "paint_at",
+      "rows": [
+        {"fn":"paint_at","args":{"paint":[],"tick":5},"expect":null,"note":"Nothing paints the channel."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":15},"expect":"target","note":"One analysis's span holds the tick."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":10},"expect":"target","note":"A span holds its start."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":20},"expect":null,"note":"A span stops before its end: half-open."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":9},"expect":null,"note":"Before the span."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"sidecar","arrival":3}}],"tick":50},"expect":"probe","note":"An annotation's paint wins over a decoded item's."},
+        {"fn":"paint_at","args":{"paint":[{"span":[40,60],"role":"probe","from":{"by":"sidecar","arrival":3}},{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":50},"expect":"probe","note":"Whatever the list's order: the annotation still wins."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"sidecar","arrival":3}}],"tick":60},"expect":"target","note":"Past the annotation's end, the decoded paint under it shows."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":5}},{"span":[0,10],"role":"probe","from":{"by":"sidecar","arrival":0}}],"tick":0},"expect":"probe","note":"The first annotation in sidecar order still wins over the sixth analysis."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":2}},{"span":[40,60],"role":"neither","from":{"by":"sidecar","arrival":7}}],"tick":50},"expect":"neither","note":"Of two annotations, the later in sidecar order wins."},
+        {"fn":"paint_at","args":{"paint":[{"span":[40,60],"role":"neither","from":{"by":"sidecar","arrival":7}},{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":2}}],"tick":50},"expect":"neither","note":"By sidecar order, not the list's."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":2}},{"span":[40,60],"role":"neither","from":{"by":"sidecar","arrival":7}}],"tick":30},"expect":"probe","note":"Where only the earlier annotation paints, it does."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"sidecar","arrival":17592186044419}},{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":5}}],"tick":1},"expect":"target","note":"A generator's line comes after every hand-written annotation in sidecar order: rank 1, row 0, line 3 is 2^44 + 3, past the hand-written file's sixth, 5."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[50,50],"role":"neither","from":{"by":"sidecar","arrival":9}}],"tick":50},"expect":"target","note":"A span of no length holds no tick, so it paints nothing."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":1}}],"tick":50},"expect":"probe","note":"Of two analyses, the later one's paint wins: the second over the first."},
+        {"fn":"paint_at","args":{"paint":[{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":1}},{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":50},"expect":"probe","note":"By the analyses' order, not the list's."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":1}}],"tick":70},"expect":"target","note":"Where the later analysis paints nothing, the earlier one's paint shows, as egui draws it."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":0}}],"tick":50},"expect":"probe","note":"Two spans of one analysis: the later in the list wins, as a view's stretches take them."}
+      ]
+    },
+    {
+      "name": "shade",
+      "rows": [
+        {"fn":"shade","args":{"count":0,"folded":10},"expect":0,"note":"No occurrence passed through: transparent."},
+        {"fn":"shade","args":{"count":0,"folded":0},"expect":0,"note":"Nothing folded yet."},
+        {"fn":"shade","args":{"count":3,"folded":0},"expect":0,"note":"A count with nothing folded is nothing to shade."},
+        {"fn":"shade","args":{"count":1,"folded":1},"expect":255,"note":"One occurrence folded: every pixel it passed through is all of them, level 1."},
+        {"fn":"shade","args":{"count":1,"folded":2},"expect":51,"note":"One of two: level ln 1 / ln 2 = 0, the floor, 0.2 × 255 = 51."},
+        {"fn":"shade","args":{"count":1,"folded":3},"expect":51,"note":"One of any number is the floor."},
+        {"fn":"shade","args":{"count":1,"folded":1000},"expect":51,"note":"One of a thousand still shows, at the floor."},
+        {"fn":"shade","args":{"count":2,"folded":2},"expect":255,"note":"All of them: level 1, 255."},
+        {"fn":"shade","args":{"count":1000,"folded":1000},"expect":255,"note":"All of a thousand."},
+        {"fn":"shade","args":{"count":2,"folded":4},"expect":153,"note":"ln 2 / ln 4 = 1/2; 0.2 + 0.8 × 1/2 = 0.6; × 255 = 153."},
+        {"fn":"shade","args":{"count":10,"folded":100},"expect":153,"note":"ln 10 / ln 100 = 1/2: 153."},
+        {"fn":"shade","args":{"count":65536,"folded":4294967296},"expect":153,"note":"2^16 of 2^32: 1/2, past what a u32 holds of folded."},
+        {"fn":"shade","args":{"count":10,"folded":1000},"expect":119,"note":"ln 10 / ln 1000 = 1/3; 0.2 + 0.8/3 = 0.4667; × 255 = 119."},
+        {"fn":"shade","args":{"count":2,"folded":8},"expect":119,"note":"ln 2 / ln 8 = 1/3: 119."},
+        {"fn":"shade","args":{"count":100,"folded":1000},"expect":187,"note":"2/3; 0.2 + 1.6/3 = 0.7333; × 255 = 187."},
+        {"fn":"shade","args":{"count":4,"folded":8},"expect":187,"note":"ln 4 / ln 8 = 2/3: 187."},
+        {"fn":"shade","args":{"count":3,"folded":10},"expect":148,"note":"ln 3 / ln 10 = 0.47712; 0.2 + 0.8 × 0.47712 = 0.58170; × 255 = 148.33, 148."},
+        {"fn":"shade","args":{"count":999,"folded":1000},"expect":255,"note":"ln 999 / ln 1000 = 0.999855; 0.2 + 0.8 × 0.999855 = 0.999884; × 255 = 254.97, 255."},
+        {"fn":"shade","args":{"count":5,"folded":3},"expect":255,"note":"A count past what was folded is taken as all of them."},
+        {"fn":"shade","args":{"count":4294967295,"folded":4294967295},"expect":255,"note":"The most a count holds, all of them."}
+      ]
+    },
+    {
+      "name": "words",
+      "rows": [
+        {"fn":"key_words","args":{"folded":18330,"total":18330,"complete":true,"spanned":false},"expect":"share of 18,330 occurrences","note":"Complete: the count, grouped in threes."},
+        {"fn":"key_words","args":{"folded":1,"total":1,"complete":true,"spanned":true},"expect":"share of 1 occurrence","note":"One occurrence, the singular."},
+        {"fn":"key_words","args":{"folded":4096,"total":18330,"complete":false,"spanned":false},"expect":"share of 4,096 so far, of 18,330","note":"Growing, with the total known."},
+        {"fn":"key_words","args":{"folded":4096,"total":null,"complete":false,"spanned":false},"expect":"share of 4,096 so far","note":"Growing, the total not yet known: a paint filter, or a decoded anchor before its walk ends."},
+        {"fn":"key_words","args":{"folded":0,"total":null,"complete":false,"spanned":false},"expect":"share of 0 so far","note":"Started, nothing folded yet, the total not known."},
+        {"fn":"key_words","args":{"folded":0,"total":18330,"complete":false,"spanned":false},"expect":"share of 0 so far, of 18,330","note":"Started, the total known."},
+        {"fn":"key_words","args":{"folded":0,"total":0,"complete":true,"spanned":false},"expect":"no occurrence in the recording","note":"Empty, the table giving no span: Escapement's words."},
+        {"fn":"key_words","args":{"folded":0,"total":0,"complete":true,"spanned":true},"expect":"no occurrence in its span","note":"Empty, the table giving a span."},
+        {"fn":"key_words","args":{"folded":0,"total":null,"complete":true,"spanned":false},"expect":"no occurrence in the recording","note":"Complete with none, the total never given."},
+        {"fn":"key_words","args":{"folded":0,"total":0,"complete":false,"spanned":true},"expect":"no occurrence in its span","note":"A total of none is empty before the host says complete."},
+        {"fn":"key_words","args":{"folded":4294967295,"total":9007199254740991,"complete":false,"spanned":false},"expect":"share of 4,294,967,295 so far, of 9,007,199,254,740,991","note":"The widest a key reaches: a fold stops at 2^32 \u2212 1 occurrences an anchor, and a total of 2^53 \u2212 1 is the most JavaScript holds exactly."},
+        {"fn":"key_words","args":{"folded":4294967295,"total":4294967295,"complete":true,"spanned":false},"expect":"share of 4,294,967,295 occurrences","note":"The widest complete key."},
+        {"fn":"reading_words","args":{"from_anchor":1240,"timebase":[100000000000,1],"count":571,"folded":18330},"expect":"+12.40\u00a0ns from the anchor · 571 of 18,330 occurrences, 3.1\u00a0%","note":"Section 5.1's example: 1240 ticks of 10 ps, two decimals of ns; 571 / 18330 = 3.115 %, to a tenth."},
+        {"fn":"reading_words","args":{"from_anchor":-20,"timebase":[1000000000,1],"count":3,"folded":12},"expect":"\u221220\u00a0ns from the anchor · 3 of 12 occurrences, 25.0\u00a0%","note":"Before the anchor: the minus sign, U+2212."},
+        {"fn":"reading_words","args":{"from_anchor":0,"timebase":[1000000000,1],"count":12,"folded":12},"expect":"0\u00a0ns from the anchor · 12 of 12 occurrences, 100.0\u00a0%","note":"At the anchor: no sign."},
+        {"fn":"reading_words","args":{"from_anchor":5,"timebase":[1000000000,1],"count":1,"folded":1},"expect":"+5\u00a0ns from the anchor · 1 of 1 occurrence, 100.0\u00a0%","note":"One folded: the singular."},
+        {"fn":"reading_words","args":{"from_anchor":-1,"timebase":[1000000000,1],"count":1,"folded":16},"expect":"\u22121\u00a0ns from the anchor · 1 of 16 occurrences, 6.3\u00a0%","note":"100 × 1/16 = 6.25 exactly, a tie, which toFixed takes up: 6.3."},
+        {"fn":"reading_words","args":{"from_anchor":250,"timebase":[1000000000,1],"count":1,"folded":18330},"expect":"+250\u00a0ns from the anchor · 1 of 18,330 occurrences, 0.0\u00a0%","note":"A share under 0.05 % reads 0.0 %, as the probe's shares do; the count says it isn't none."},
+        {"fn":"reading_words","args":{"from_anchor":10,"timebase":[1000000000,1],"count":0,"folded":0},"expect":"+10\u00a0ns from the anchor · 0 of 0 occurrences","note":"Nothing folded: no share to give."},
+        {"fn":"reading_words","args":{"from_anchor":1234,"timebase":[1000000000,1],"count":2,"folded":5,"step":[10,1]},"expect":"+1.23\u00a0µs from the anchor · 2 of 5 occurrences, 40.0\u00a0%","note":"A source ticking every 10 of the recording's ticks: its last digit is at 10 ns, so 1234 ns is 1.23 µs."},
+        {"fn":"reading_words","args":{"from_anchor":-2200,"timebase":[1000000,1],"count":9,"folded":10},"expect":"\u22122.200\u00a0ms from the anchor · 9 of 10 occurrences, 90.0\u00a0%","note":"1 µs ticks, 2.2 ms before the anchor, to the microsecond."},
+        {"fn":"reading_words","args":{"from_anchor":-123456789,"timebase":[1000000000,1],"count":4294967295,"folded":4294967295},"expect":"\u2212123.456789\u00a0ms from the anchor · 4,294,967,295 of 4,294,967,295 occurrences, 100.0\u00a0%","note":"The widest counts a fold reaches."}
       ]
     }
   ]

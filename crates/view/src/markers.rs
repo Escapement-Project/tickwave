@@ -16,6 +16,7 @@ use crate::bytes::read;
 use crate::cache::{Entry, Key, list_size};
 use crate::notes::{self, NoteIn};
 use crate::overlay::Overlay;
+use crate::persistence::Persistence;
 use crate::query::NoteLane;
 use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
 
@@ -63,6 +64,9 @@ pub(crate) struct Declared {
     pub overlays: Vec<annotations::Overlay>,
     pub generators: Vec<String>,
     pub external_analyses: Option<(Vec<Analysis>, Vec<String>)>,
+    /// A host's sidecar's persistence views, read when it was given; a bundle's are read when
+    /// asked for.
+    pub external_persistences: Option<Vec<annotations::Persistence>>,
 }
 
 impl Default for Declared {
@@ -73,6 +77,7 @@ impl Default for Declared {
             overlays: Vec::new(),
             generators: Vec::new(),
             external_analyses: None,
+            external_persistences: None,
         }
     }
 }
@@ -85,6 +90,7 @@ impl Declared {
             overlays: annotations::overlays(hand, header).0,
             generators: annotations::generator_names(included),
             external_analyses: None,
+            external_persistences: None,
         }
     }
 }
@@ -593,6 +599,29 @@ impl Recording {
         Ok((self.declared()?.overlays.iter())
             .filter_map(|o| Overlay::declared(o, |name| self.channel(name)))
             .collect())
+    }
+
+    /// The persistence views the sidecar declares that hold to the rules, channels by index, in
+    /// file order (ANNOTATIONS.md, "Persistence"): none for a live recording or one with no
+    /// sidecar. A bundle's are read on each call, so a host that shows none reads none.
+    pub fn persistences(&self) -> Result<Vec<Persistence>, Error> {
+        let index = |name: &str| self.channel(name);
+        if let Some(tables) = (self.declared.get()).and_then(|d| d.external_persistences.as_ref()) {
+            return Ok(tables
+                .iter()
+                .filter_map(|p| Persistence::declared(p, index))
+                .collect());
+        }
+        let file = self.file_annotations()?;
+        Ok(match (self.finished(), bundled(&file.files)) {
+            (Some(f), Ok((hand, included))) => {
+                let (tables, _) = annotations::persistences(hand, &included, &f.footer().header);
+                (tables.iter())
+                    .filter_map(|p| Persistence::declared(p, index))
+                    .collect()
+            }
+            _ => Vec::new(),
+        })
     }
 
     /// Every annotation that paints over `interval` with a role the sidecar declares, in sidecar
