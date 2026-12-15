@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Save on the Open page takes a channel's move and a merge's alignment of any number of ticks, at
+any sample rate.
+
 `tickwave-viewer` merges recordings as the Open page does. Add…, after Open's controls, takes
 another recording, a zip or a capture to merge with the one shown, and its ▾ an export's folder.
 The merge opens shaped. Each recording's rows sit under a band with its name, whose grip moves the
