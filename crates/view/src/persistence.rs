@@ -42,21 +42,25 @@ pub enum Anchor {
 }
 
 impl Anchor {
-    /// The anchor as the sidecar writes it, its channel by its name among `channels`.
+    /// The anchor as the sidecar writes it, its channel by its name among `channels`: "?" for a
+    /// channel `channels` doesn't have.
     pub fn text(&self, channels: &[ChannelInfo]) -> String {
-        match self {
-            Anchor::Edge { channel, edge } => {
-                let name = channels.get(*channel).map_or("?", |c| c.name.as_str());
-                let word = match edge {
-                    Edge::Rise => "rise",
-                    Edge::Fall => "fall",
-                    _ => "edge",
-                };
-                format!("{name}:{word}")
-            }
-            Anchor::Decoded { analysis, kind } => format!("{analysis}/{kind}"),
-            Anchor::Kind(kind) => format!("#{kind}"),
-        }
+        use annotations::persistence::Anchor as Given;
+        let given = match self {
+            Anchor::Edge { channel, edge } => Given::Edge {
+                channel: channels
+                    .get(*channel)
+                    .map_or("?", |c| c.name.as_str())
+                    .into(),
+                edge: *edge,
+            },
+            Anchor::Decoded { analysis, kind } => Given::Decoded {
+                analysis: analysis.clone(),
+                kind: kind.clone(),
+            },
+            Anchor::Kind(kind) => Given::Kind { kind: kind.clone() },
+        };
+        given.to_string()
     }
 
     /// `a` with its channel by index; None where `index` knows it by none.
@@ -469,7 +473,8 @@ pub fn waiting_words(needs: &Needs, decode: Option<&str>) -> Option<String> {
 /// Why decoded anchor `analysis/kind` can't fold: no analysis of that name binds. Each host that
 /// binds the decoders says it in these words.
 pub fn unbound_analysis_words(analysis: &str, kind: &str) -> String {
-    format!("anchor \"{analysis}/{kind}\": no analysis {analysis:?} binds")
+    let anchor = format!("{analysis}/{kind}");
+    format!("anchor {anchor:?}: no analysis {analysis:?} binds")
 }
 
 /// Why decoded anchor `analysis/kind` can't fold: its analysis's decoder, `decoder`, declares no
@@ -485,4 +490,53 @@ pub fn undeclared_role_words(role: &str) -> String {
     format!(
         "paint: no role {role:?}: neither the sidecar nor a decoder of its analyses declares it"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ChannelKind;
+    use annotations::persistence::Anchor as Given;
+
+    fn channel(name: &str) -> ChannelInfo {
+        ChannelInfo {
+            name: name.into(),
+            kind: ChannelKind::Digital,
+            unit: String::new(),
+            resolution: None,
+            significant: None,
+            unavailable: None,
+        }
+    }
+
+    #[test]
+    fn an_anchors_text_parses_back_to_the_anchor_it_was_read_from() {
+        let channels = [channel("D"), channel("a:b"), channel("SW DIO")];
+        let index = |name: &str| channels.iter().position(|c| c.name == name);
+        for text in [
+            "D:rise",
+            "D:fall",
+            "a:b:edge",
+            "SW DIO:rise",
+            "wire/transfer",
+            "#write",
+        ] {
+            let given = Given::parse(text).unwrap();
+            let anchor = Anchor::declared(&given, &index).unwrap();
+            assert_eq!(Given::parse(&anchor.text(&channels)), Ok(given), "{text}");
+        }
+        let lost = Anchor::Edge {
+            channel: 9,
+            edge: Edge::Rise,
+        };
+        assert_eq!(lost.text(&channels), "?:rise");
+    }
+
+    #[test]
+    fn the_bind_time_words_quote_an_anchor_alike() {
+        let (analysis, kind) = ("w\"i\\re", "transfer");
+        let quoted = format!("anchor {:?}: ", format!("{analysis}/{kind}"));
+        assert!(unbound_analysis_words(analysis, kind).starts_with(&quoted));
+        assert!(undeclared_kind_words(analysis, kind, "swd").starts_with(&quoted));
+    }
 }
