@@ -103,6 +103,8 @@ function openPage(): void {
   const facts = byId("facts");
   const share = byId("share");
   const here = byId("view");
+  const tables = byId("tables");
+  const table = byId<HTMLSelectElement>("table");
   const attached = byId("attached");
   const attachedLink = byId<HTMLAnchorElement>("attached-link");
   const attachedFile = byId<HTMLInputElement>("attached-file");
@@ -203,8 +205,17 @@ function openPage(): void {
     settingsForm.hidden = true;
     stage.hidden = true;
     adding.hidden = true;
+    tables.hidden = true;
     here.replaceChildren();
   };
+
+  // The view's persistence view, chosen among its sidecar's tables, or none: the timeline.
+  table.addEventListener("change", () => {
+    const view = here.querySelector("tickwave-view");
+    if (!view) return;
+    if (table.value) view.setAttribute("persistence", table.value);
+    else view.removeAttribute("persistence");
+  });
 
   /** Opens `src`, with its sidecar at `annotations` or a local recording's own, at annotation `at`
    * if one is given, over `span` ("1000 2000" in ticks, or times) if that is. A converted recording
@@ -252,6 +263,17 @@ function openPage(): void {
       } else say(explain(error, src, name));
     });
     here.append(view);
+    // The sidecar's tables, once it is in, where it holds any: one dropdown, None its first choice.
+    view.addEventListener(
+      "tickwave-ready",
+      () => {
+        if (token !== opened) return;
+        const listed = (view as TickwaveView).persistences;
+        table.replaceChildren(new Option("None", ""), ...listed.map((t) => new Option(t.label, t.id)));
+        tables.hidden = listed.length === 0;
+      },
+      { once: true },
+    );
     const recording = link ? decodeURIComponent(new URL(src, location.href).pathname.split("/").pop() || "recording.tickwave") : name;
     // A recording the page converts or merges has its sidecar saved by Save's control; one from this
     // computer as it came, by the editor's, which can put it in the recording too.

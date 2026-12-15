@@ -153,6 +153,10 @@ tickwave-view { margin: 12px 0; }
 /* Its alignment and Remove keep together, the field narrower on a phone so they fit. */
 .channels tr.input .controls { white-space: nowrap; overflow-wrap: normal; }
 @media (max-width: 520px) { .channels tr.input .align { width: 6em; } }
+/* Under the view, so it moves nothing as the sidecar's tables come in. */
+.tables { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 12px 0 0; }
+.tables[hidden] { display: none; }
+.tables select { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
 .adding { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0; }
 .adding[hidden] { display: none; }
 .stage.over { outline: 2px dashed var(--ink); outline-offset: 4px; }

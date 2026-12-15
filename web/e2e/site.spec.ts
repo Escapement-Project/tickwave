@@ -121,6 +121,34 @@ test.describe("the viewer", () => {
     await expect(page.locator("#problem")).toBeHidden();
   });
 
+  test("picks one of the recording's persistence views from one dropdown, changes it, and goes back to the timeline", async ({ page }) => {
+    // The stage's controls, the view's own aside.
+    const controls = () => page.locator("#stage").evaluate((s) => [...s.querySelectorAll("button, input, select, textarea, a[href], summary")].filter((e) => (e as HTMLElement).checkVisibility()).length);
+    await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
+    await viewReady(page);
+    // A sidecar without tables: no dropdown.
+    await expect(page.locator("#tables")).toBeHidden();
+    const without = await controls();
+
+    await page.goto(`${SITE}open.html?src=${encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave")}`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const table = page.getByLabel("Persistence view", { exact: true });
+    await expect(table.locator("option")).toHaveText(["None", "V5 / V3 / EN / V1", "The load"]);
+    await expect(table).toHaveValue("");
+    // One control more than a recording without tables shows.
+    expect(await controls()).toBe(without + 1);
+    await table.selectOption({ label: "V5 / V3 / EN / V1" });
+    await expect(view).toHaveAttribute("persistence", "rails");
+    await expect(view.locator(".persistence")).toBeVisible();
+    await table.selectOption({ label: "The load" });
+    await expect(view).toHaveAttribute("persistence", "load");
+    await table.selectOption({ label: "None" });
+    await expect(view).not.toHaveAttribute("persistence");
+    await expect(view.locator(".persistence")).toHaveCount(0);
+    await expect(page.locator("#problem")).toBeHidden();
+  });
+
   test("served by tickwave open (?local), shows the recording without the forms or a link to share, from the first paint", async ({ page }) => {
     // The forms' display when the parser first adds them: hidden before anything is drawn.
     await page.addInitScript(() => {
