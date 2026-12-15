@@ -4,8 +4,9 @@
 //! out in.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use escapement_tickwave_format::annotations::{Included, OverlayScale};
+use escapement_tickwave_format::annotations::{self, Included, OverlayScale};
 use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, SourceFormat, SourceHeader,
@@ -299,4 +300,87 @@ fn a_hosts_sidecar_gives_its_tables_in_place_of_the_bundles() {
 fn a_sidecar_of_minor_version_2_holds_none() {
     let rec = common::open(&written(".2"));
     assert_eq!(rec.persistences().unwrap(), []);
+}
+
+/// A host that reads its sidecar apart gives its tables alone (`with_persistences`), in place of
+/// the bundle's. Of `with_sidecar` and `with_persistences`, the one called last gives the tables,
+/// whatever the order. A table naming a channel this recording lacks is left out, and a recording
+/// still being written takes neither.
+#[test]
+fn tables_given_alone_replace_those_declared_before_and_the_last_given_win() {
+    let file = written(".3");
+    let header = Footer::parse_file(&file).unwrap().header;
+    let id = header.content_id;
+    let text = |body: &str| {
+        format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n{body}")
+    };
+    let given = text(
+        "[[persistence]]\nid = \"given\"\nanchor = \"C:rise\"\naround = \"-1ms..1ms\"\n\
+         traces = [{ channel = \"D\" }]\n",
+    );
+    let (given, problems) = annotations::persistences(&given, &[], &header);
+    assert!(problems.is_empty(), "{problems:?}");
+    let own = text(
+        "[[persistence]]\nid = \"own\"\nanchor = \"C:fall\"\naround = \"-1ms..1ms\"\n\
+         traces = [{ channel = \"V1\" }]\n",
+    );
+    let ids = |rec: &Recording| -> Vec<String> {
+        (rec.persistences().unwrap().iter())
+            .map(|p| p.id().to_owned())
+            .collect()
+    };
+    let none: [&str; 0] = [];
+
+    let alone = common::open(&file)
+        .with_persistences(given.clone())
+        .unwrap();
+    assert_eq!(ids(&alone), ["given"]);
+    let got = alone.persistences().unwrap();
+    assert_eq!(
+        got[0].anchors(),
+        [Anchor::Edge {
+            channel: 1,
+            edge: Edge::Rise
+        }]
+    );
+    assert_eq!(traces(&got[0]), [(0, 0, None, None)]);
+
+    let after = (common::open(&file).with_sidecar(&own, &[] as &[Included<'_>]))
+        .unwrap()
+        .with_persistences(given.clone())
+        .unwrap();
+    assert_eq!(ids(&after), ["given"]);
+    let before = (common::open(&file).with_persistences(given.clone()))
+        .unwrap()
+        .with_sidecar(&own, &[] as &[Included<'_>])
+        .unwrap();
+    assert_eq!(ids(&before), ["own"]);
+    let twice = (common::open(&file).with_persistences(given.clone()))
+        .unwrap()
+        .with_persistences(vec![])
+        .unwrap();
+    assert_eq!(ids(&twice), none);
+
+    // One written for another recording, whose channel Q this one lacks.
+    let mut other = given.clone();
+    other[0].traces[0].channel = "Q".into();
+    let rec = common::open(&file).with_persistences(other).unwrap();
+    assert_eq!(ids(&rec), none);
+
+    let live = || {
+        let mut w = Writer::new(declaration(), WriteOptions::default()).unwrap();
+        let mut bytes = w.take_output();
+        let snapshot = w.snapshot();
+        bytes.extend(w.take_output());
+        Recording::live(snapshot, Arc::new(bytes), Cache::new(1 << 20)).unwrap()
+    };
+    let refused = live().with_persistences(given).err().expect("refused");
+    let sidecar = (live().with_sidecar(&own, &[] as &[Included<'_>]))
+        .err()
+        .expect("refused");
+    assert_eq!(refused.to_string(), sidecar.to_string());
+    assert!(
+        refused.to_string().contains("still being written"),
+        "{refused}"
+    );
 }

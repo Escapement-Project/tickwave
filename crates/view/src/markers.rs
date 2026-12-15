@@ -66,9 +66,6 @@ pub(crate) struct Declared {
     pub overlays: Vec<annotations::Overlay>,
     pub generators: Vec<String>,
     pub external_analyses: Option<(Vec<Analysis>, Vec<String>)>,
-    /// A host's sidecar's persistence views, read when it was given; a bundle's are read when
-    /// asked for.
-    pub external_persistences: Option<Vec<annotations::Persistence>>,
 }
 
 impl Default for Declared {
@@ -79,7 +76,6 @@ impl Default for Declared {
             overlays: Vec::new(),
             generators: Vec::new(),
             external_analyses: None,
-            external_persistences: None,
         }
     }
 }
@@ -92,7 +88,6 @@ impl Declared {
             overlays: annotations::overlays(hand, header).0,
             generators: annotations::generator_names(included),
             external_analyses: None,
-            external_persistences: None,
         }
     }
 }
@@ -605,7 +600,9 @@ impl Recording {
 
     /// The persistence views the sidecar declares that hold to the rules, channels by index, in
     /// file order (ANNOTATIONS.md, "Persistence"): none for a live recording or one with no
-    /// sidecar. A bundle's are read on each call, so a host that shows none reads none.
+    /// sidecar. A host's, given with its sidecar or alone (`with_persistences`), take the bundle's
+    /// place, and a table naming a channel the recording lacks is left out. A bundle's are read on
+    /// each call, so a host that shows none reads none.
     pub fn persistences(&self) -> Result<Vec<Persistence>, Error> {
         let index = |name: &str| self.channel(name);
         let digital = |c: usize| {
@@ -614,7 +611,7 @@ impl Recording {
                 Some(ChannelKind::Digital)
             )
         };
-        if let Some(tables) = (self.declared.get()).and_then(|d| d.external_persistences.as_ref()) {
+        if let Some(tables) = &self.given_persistences {
             return Ok(tables
                 .iter()
                 .filter_map(|p| Persistence::declared(p, index, digital))
