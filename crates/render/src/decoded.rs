@@ -106,7 +106,7 @@ fn named_rows(schema: &Schema, rows: &[Range<usize>]) -> Vec<(usize, String)> {
 /// A recording's `[[decode]]` tables bound over it, for a render to draw their tracks from
 /// (`render_with`): one decode that a caller also finds a decoded item's span in.
 pub struct Decode {
-    running: Running,
+    pub(crate) running: Running,
     pub(crate) specs: Vec<Spec>,
 }
 

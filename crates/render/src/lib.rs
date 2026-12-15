@@ -10,7 +10,8 @@
 //! in an SVG.
 //!
 //! This version draws digital and analog channels, the channels a recording overlays in one row,
-//! a decode's tracks, the lane of notes, and the time axis.
+//! a decode's tracks, the lane of notes, and the time axis; or in their place a persistence view
+//! (`Ask::fold`).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -20,6 +21,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
+use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::{ValueRange, scale_limits};
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
@@ -31,6 +33,7 @@ mod analog;
 mod decoded;
 mod notes;
 mod overlaid;
+mod persist;
 mod plot;
 #[cfg(feature = "png")]
 mod png;
@@ -65,7 +68,14 @@ pub enum Error {
     /// A PNG wasn't written: an image too large, or a colour it can't take.
     #[error("the PNG: {0}")]
     Png(String),
+    /// A persistence view wasn't drawn: what it needs that the render doesn't have.
+    #[error("the persistence view: {0}")]
+    Persistence(String),
 }
+
+/// Why a build without the `png` feature draws no persistence view.
+pub(crate) const NO_PNG: &str =
+    "this build leaves out the PNG encoder a persistence SVG embeds; build with the png feature";
 
 /// The design system's colours a raster takes for one face, by day or by night, where an SVG
 /// follows the reader's.
@@ -99,6 +109,7 @@ pub struct Ask {
     values: Values,
     decoders: Option<Registry>,
     inset: Option<notes::Inset>,
+    fold: Option<Persistence>,
 }
 
 impl Ask {
@@ -116,6 +127,22 @@ impl Ask {
             values: Values::Whole,
             decoders: None,
             inset: None,
+            fold: None,
+        }
+    }
+
+    /// A table's fold, its whole `around` over the width, in place of a window and its channels
+    /// (ANNOTATIONS.md, "Persistence"). It folds to the end, a decode's walk feeding it where the
+    /// table needs decoded items. Of the rest asked, the width, scale, series and decoders apply;
+    /// the fold reads as it does whatever the oversampling, an occurrence busier than 64 edges or
+    /// samples a column from an overview. `progress` is told each anchor's occurrences folded and
+    /// how many there are, 0 until that is known, under the anchor's place among the table's
+    /// anchors.
+    pub fn fold(table: Persistence) -> Self {
+        let window = table.around();
+        Self {
+            fold: Some(table),
+            ..Self::new(window, vec![])
         }
     }
 
@@ -660,8 +687,10 @@ pub fn render(
     progress: &dyn Fn(usize, u64, u64),
 ) -> Result<Scene, Error> {
     let window = ask.window.start..ask.window.end.max(ask.window.start + 1);
+    // A fold's walk splits its span by counts of the whole recording.
+    let counted = ask.fold.is_none().then_some(&window);
     let decode = match &ask.decoders {
-        Some(registry) => Decode::bind(rec, registry, Some(&window), None)?,
+        Some(registry) => Decode::bind(rec, registry, counted, None)?,
         None => None,
     };
     render_with(rec, ask, decode, cancel, progress)
@@ -680,6 +709,9 @@ pub fn render_with(
 ) -> Result<Scene, Error> {
     if decode.as_ref().is_some_and(|d| !d.over(rec)) {
         return Err(Error::Decode("bound over another recording".into()));
+    }
+    if let Some(table) = &ask.fold {
+        return persist::scene(rec, ask, table, decode, cancel, progress);
     }
     let s = ask.scale.max(0.25);
     let width = ask.width;

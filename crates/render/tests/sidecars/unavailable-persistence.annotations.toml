@@ -1,0 +1,17 @@
+# web/fixtures/unavailable.tickwave's persistence views: one anchored on E, a channel this version
+# can't read, and one tracing V, another.
+format = "tickwave-annotations/1.3"
+recording_id = "blake3:ea4051b21b9f0b885bfdf6015ebe2c615f344cb333790007b7acd94429428513"
+
+[[persistence]]
+id = "e"
+anchor = "E:rise"
+around = "-2us..8us"
+traces = [{ channel = "D" }, { channel = "E" }]
+
+[[persistence]]
+id = "d"
+anchor = "D:rise"
+around = "-2us..8us"
+scale = "own"
+traces = [{ channel = "D" }, { channel = "V" }, { channel = "I" }]
