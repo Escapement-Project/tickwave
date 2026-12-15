@@ -727,6 +727,137 @@ mod tests {
         assert_eq!(r.walked(), None);
     }
 
+    /// SWD and its sessions over tickwave's own capture, as web/scripts/generate.ts binds them.
+    const SESSIONS: &str = r#"[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "sessions"
+decoder = "swd-sessions"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+"#;
+
+    /// web/fixtures' `name`, opened, or None where it isn't there, saying the test skips: some of
+    /// its files web/scripts/generate.ts writes rather than commits.
+    fn fixture(name: &str) -> Option<Arc<Recording>> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/fixtures")
+            .join(name);
+        let Ok(bytes) = std::fs::read(&path) else {
+            eprintln!(
+                "skipped: {} is missing; run `npm run generate` in web/ first",
+                path.display()
+            );
+            return None;
+        };
+        let bytes: Arc<dyn Bytes> = Arc::new(bytes);
+        Some(Arc::new(
+            Recording::open(bytes, Cache::new(64 << 20)).unwrap(),
+        ))
+    }
+
+    /// Steps `r`'s pass to its end, has the List decode the whole recording, and gives the starts
+    /// of lane `k`'s items of `kind` there, as the pass and one chain give them.
+    fn listed_starts(r: &mut Running, k: usize, kind: KindId) -> Vec<i64> {
+        while r.host.step().unwrap() | r.after_step() {}
+        let root = r.lanes[k].root;
+        r.list_span(root, 0..r.recording.length()).unwrap();
+        while r.listed() != Some(Listing::Listed) {
+            r.host.step().unwrap();
+            r.after_step();
+        }
+        let lane = &r.lanes[k];
+        let mut starts: Vec<i64> = (r.listed_store(k).unwrap().items().values())
+            .filter(|i| i.id.kind == kind)
+            .map(|i| lane.map.axis_saturating(i.start))
+            .collect();
+        starts.sort_unstable();
+        starts
+    }
+
+    /// With the record current, a walk derives its pieces from the record's checkpoints: the SWD
+    /// chain is held at its start, so no pass runs. Its transfers' starts match those of the pass
+    /// and the List over the capture without a record. Skips without web/fixtures/swd-long.tickwave
+    /// and swd-long.record.tickwave.
+    #[test]
+    fn a_walk_derives_its_pieces_from_a_current_records_checkpoints() {
+        let (Some(plain), Some(rec)) = (
+            fixture("swd-long.tickwave"),
+            fixture("swd-long.record.tickwave"),
+        ) else {
+            return;
+        };
+        let mut whole = bound(&plain, &DecodeOptions::default());
+        let transfer = whole.lanes[0].schema.kind_id("transfer").unwrap();
+        let want = listed_starts(&mut whole, 0, transfer);
+        assert!(want.len() > 1000, "{}", want.len());
+
+        let options = DecodeOptions {
+            list_at_most: 600,
+            ..DecodeOptions::default()
+        };
+        let mut r = bound(&rec, &options);
+        assert!(
+            r.checkpoints(0).is_some() && r.whole(0),
+            "{:?}",
+            r.record_line()
+        );
+        r.walk_span(0..rec.length(), &[(0, transfer)], None)
+            .unwrap();
+        let (mut got, mut chains) = (vec![], vec![]);
+        walk_to_end(&mut r, |r, w| {
+            if let Some((id, _)) = r.walk.as_ref().unwrap().pieces[0].deriving
+                && chains.last() != Some(&id)
+            {
+                chains.push(id);
+            }
+            got.extend(w.starts.into_iter().flat_map(|(_, s)| s));
+        });
+        assert!(r.host.held(r.lanes[0].id), "no pass ran");
+        assert!(chains.len() >= 3, "{} pieces", chains.len());
+        assert_eq!(got, want);
+    }
+
+    /// With the record current, a walk takes the sessions, a summary kind, from the record's
+    /// summaries at once, before any step, as the pass over the capture without a record hands
+    /// them over. Skips without web/fixtures/sessions.record.tickwave.
+    #[test]
+    fn a_walk_takes_a_summary_kind_from_a_current_record_at_once() {
+        let Some(rec) = fixture("sessions.record.tickwave") else {
+            return;
+        };
+        let plain = fixture("identify-swd.tickwave").unwrap();
+        let mut whole = bound_to(&plain, SESSIONS, &DecodeOptions::default());
+        let transfer = whole.lanes[0].schema.kind_id("transfer").unwrap();
+        let session = whole.lanes[1].schema.kind_id("session").unwrap();
+        let transfers = listed_starts(&mut whole, 0, transfer);
+        let lane = &whole.lanes[1];
+        let sessions: Vec<i64> = (whole.summaries_of(1).unwrap().items().values())
+            .filter(|i| i.id.kind == session)
+            .map(|i| lane.map.axis_saturating(i.start))
+            .collect();
+        assert!(transfers.len() > 100 && !sessions.is_empty());
+
+        let mut r = bound_to(&rec, SESSIONS, &DecodeOptions::default());
+        assert!(r.checkpoints(0).is_some() && r.lanes[1].summaries.is_some());
+        let kinds = [(0, transfer), (1, session)];
+        r.walk_span(0..rec.length(), &kinds, None).unwrap();
+        assert_eq!(r.walked().unwrap().starts, [(1, sessions)], "at once");
+        let mut got = vec![];
+        walk_to_end(&mut r, |_, w| {
+            for (i, s) in w.starts {
+                assert_eq!(i, 0);
+                got.extend(s);
+            }
+        });
+        assert_eq!(got, transfers);
+    }
+
     /// A settings change decodes the chain again, and the walk over it is let go: what it handed
     /// over is of the chain as it was.
     #[test]
