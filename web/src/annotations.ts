@@ -30,14 +30,44 @@ export interface DeclaredOverlay {
   }[];
 }
 
+/** A persistence view's anchor as the Rust reader gives it (ANNOTATIONS.md, "Persistence"). */
+export type PersistenceAnchor =
+  | { readonly by: "edge"; readonly channel: string; readonly edge: "rise" | "fall" | "either" }
+  | { readonly by: "decoded"; readonly analysis: string; readonly kind: string }
+  | { readonly by: "kind"; readonly kind: string };
+
+/** A persistence view a sidecar declares (ANNOTATIONS.md, "Persistence"): its channels by name, as
+ * the Rust reader gives it, one that holds to the rules. Times in ticks: `around` from the
+ * occurrence, `span` on the recording's axis. */
+export interface DeclaredPersistence {
+  readonly id: string;
+  readonly label: string | null;
+  readonly anchor: PersistenceAnchor;
+  readonly around: readonly [number, number];
+  readonly span: { readonly by: "ticks"; readonly start: number; readonly end: number } | { readonly by: "annotation"; readonly id: string } | null;
+  readonly paint: { readonly channel: string; readonly role: string } | null;
+  readonly scale: "shared" | "own" | null;
+  readonly traces: readonly {
+    readonly channel: string;
+    readonly series: string | null;
+    readonly colour: Colour | null;
+    /** (dash, gap) pairs in line widths. */
+    readonly dash: readonly number[] | null;
+    /** Its own anchor, in place of the table's. */
+    readonly anchor: PersistenceAnchor | null;
+  }[];
+}
+
 /** What a sidecar declares beside its annotations. */
 export interface Declared {
   readonly roles: readonly Role[];
   readonly view: StoredView | null;
   readonly overlays: readonly DeclaredOverlay[];
+  /** The persistence views that hold to the rules, in file order. */
+  readonly persistences: readonly DeclaredPersistence[];
 }
 
-export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [] };
+export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [], persistences: [] };
 
 /** A sidecar's annotations as a reader resolves them, and what it declares. */
 export interface Sidecar extends Declared {
@@ -167,8 +197,8 @@ export interface Resolved {
   /** A bundled sidecar read a range at a time, with some of its annotations still to read: a
    * hand-written `ref`, and the bundle's own problems, wait for every one. */
   readonly partial: boolean;
-  /** The roles the sidecar declares, in order, the stored view and the overlays: a bundle's whole
-   * before any of its parts is read. */
+  /** The roles the sidecar declares, in order, the stored view, the overlays and the persistence
+   * views: a bundle's whole before any of its parts is read. */
   readonly declared: Declared;
   /** Its `[[decode]]` tables and its aliases of decoded items: a bundle's whole before any of its
    * parts is read. */
@@ -239,8 +269,13 @@ export function byTime(a: Annotation, b: Annotation): number {
 }
 
 /** What the Rust resolver says a sidecar declares, as the page holds it. */
-export function declaredFromCore(roles: readonly Role[] | undefined, view: StoredView | null | undefined, overlays: readonly DeclaredOverlay[] | undefined): Declared {
-  return { roles: roles ?? [], view: view ?? null, overlays: overlays ?? [] };
+export function declaredFromCore(
+  roles: readonly Role[] | undefined,
+  view: StoredView | null | undefined,
+  overlays: readonly DeclaredOverlay[] | undefined,
+  persistences: readonly DeclaredPersistence[] | undefined,
+): Declared {
+  return { roles: roles ?? [], view: view ?? null, overlays: overlays ?? [], persistences: persistences ?? [] };
 }
 
 /** One annotation as the Rust resolver serialises it. */

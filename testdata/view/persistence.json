@@ -1,0 +1,261 @@
+{
+  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: rows, the rows a view lays a table out in, from which of its traces are digital: a digital trace's own, {\"digital\": its place in the table}, or the one every other trace shares, {\"analog\": their places}; paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; words, the key's and the pointer readout's; readout, the lines under the plot for its cursors and its selection, as the web's and egui's give them; limits, the most pixels a fold counts; and rule, where a plot showing a window draws the anchor's rule across its rows, in CSS px, or null for none.",
+  "source": "crates/format/src/annotations/persistence.rs",
+  "tests": [
+    {
+      "name": "anchors",
+      "rows": [
+        {"fn":"edge_anchor","args":{"text":"SWCLK:rise"},"expect":{"channel":"SWCLK","edge":"rise","at":null},"note":"A digital channel's rises."},
+        {"fn":"edge_anchor","args":{"text":"SWCLK:fall"},"expect":{"channel":"SWCLK","edge":"fall","at":null}},
+        {"fn":"edge_anchor","args":{"text":"SWCLK:edge"},"expect":{"channel":"SWCLK","edge":"either","at":null},"note":":edge takes rises and falls both."},
+        {"fn":"edge_anchor","args":{"text":"SWCLK:rise@3 ms"},"expect":{"channel":"SWCLK","edge":"rise","at":"3 ms"},"note":"`tickwave merge --anchor`'s first edge at or after a time. The caller reads the time."},
+        {"fn":"edge_anchor","args":{"text":"run1/CLK:rise"},"expect":{"channel":"run1/CLK","edge":"rise","at":null},"note":"A merged recording's channel names hold '/'. The edge's word alone tells this from an analysis's kind."},
+        {"fn":"edge_anchor","args":{"text":"a:b:fall"},"expect":{"channel":"a:b","edge":"fall","at":null},"note":"Split at the last colon, so a channel's name may hold one, as `tickwave merge --anchor` splits it."},
+        {"fn":"edge_anchor","args":{"text":"CLK@x:rise"},"expect":{"channel":"CLK@x","edge":"rise","at":null},"note":"An @ before the last colon is part of the channel's name."},
+        {"fn":"edge_anchor","args":{"text":"CLK:rise@3ms@4ms"},"expect":{"channel":"CLK","edge":"rise","at":"3ms@4ms"},"note":"The first @ after the edge's word splits. Reading the time is the caller's, which refuses this one."},
+        {"fn":"edge_anchor","args":{"text":"I (verge):rise"},"expect":{"channel":"I (verge)","edge":"rise","at":null},"note":"A channel's name may hold spaces and brackets. Whether the channel is digital is the read's to check."},
+        {"fn":"edge_anchor","args":{"text":"CLK"},"expect":{"refused":"\"CLK\": an edge is <channel>:rise, <channel>:fall or <channel>:edge, then @<time> where it has one"},"note":"No colon."},
+        {"fn":"edge_anchor","args":{"text":"CLK:high"},"expect":{"refused":"\"CLK:high\": an edge is <channel>:rise, <channel>:fall or <channel>:edge, then @<time> where it has one"}},
+        {"fn":"edge_anchor","args":{"text":"CLK:Rise"},"expect":{"refused":"\"CLK:Rise\": an edge is <channel>:rise, <channel>:fall or <channel>:edge, then @<time> where it has one"},"note":"The edge's word is lower case, as `tickwave merge --anchor` takes it."},
+        {"fn":"edge_anchor","args":{"text":":rise"},"expect":{"refused":"\":rise\": an edge is <channel>:rise, <channel>:fall or <channel>:edge, then @<time> where it has one"},"note":"No channel."},
+        {"fn":"edge_anchor","args":{"text":"CLK:rise@"},"expect":{"refused":"\"CLK:rise@\": an edge is <channel>:rise, <channel>:fall or <channel>:edge, then @<time> where it has one"},"note":"An @ with no time after it."},
+
+        {"fn":"Anchor::parse","args":{"text":"SWCLK:rise"},"expect":{"by":"edge","channel":"SWCLK","edge":"rise"},"note":"read-eye-50's anchor."},
+        {"fn":"Anchor::parse","args":{"text":"DIO3:rise"},"expect":{"by":"edge","channel":"DIO3","edge":"rise"},"note":"current-at-mark's anchor."},
+        {"fn":"Anchor::parse","args":{"text":"SWCLK:fall"},"expect":{"by":"edge","channel":"SWCLK","edge":"fall"}},
+        {"fn":"Anchor::parse","args":{"text":"SWCLK:edge"},"expect":{"by":"edge","channel":"SWCLK","edge":"either"}},
+        {"fn":"Anchor::parse","args":{"text":"run1/CLK:rise"},"expect":{"by":"edge","channel":"run1/CLK","edge":"rise"},"note":"The edge's word tells it from swd/transfer."},
+        {"fn":"Anchor::parse","args":{"text":"a:b:edge"},"expect":{"by":"edge","channel":"a:b","edge":"either"}},
+        {"fn":"Anchor::parse","args":{"text":"I (verge):fall"},"expect":{"by":"edge","channel":"I (verge)","edge":"fall"},"note":"Whitespace is refused in an analysis's kind, not in a channel's name."},
+        {"fn":"Anchor::parse","args":{"text":"swd/transfer"},"expect":{"by":"decoded","analysis":"swd","kind":"transfer"},"note":"The start of every SWD transfer."},
+        {"fn":"Anchor::parse","args":{"text":"sessions/session"},"expect":{"by":"decoded","analysis":"sessions","kind":"session"},"note":"A summary kind, which a current decode record holds whole."},
+        {"fn":"Anchor::parse","args":{"text":"run1/CLK"},"expect":{"by":"decoded","analysis":"run1","kind":"CLK"},"note":"No edge's word, so this reads as an analysis's kind. Where the sidecar has no analysis run1, the read names the channel run1/CLK in its problem."},
+        {"fn":"Anchor::parse","args":{"text":"run1/CLK:rising"},"expect":{"by":"decoded","analysis":"run1","kind":"CLK:rising"},"note":"rising is no edge's word, so this is an analysis's kind too. A citation's kind may hold a colon."},
+        {"fn":"Anchor::parse","args":{"text":"#misread"},"expect":{"by":"kind","kind":"misread"},"note":"The start of every annotation of kind misread."},
+        {"fn":"Anchor::parse","args":{"text":"#bus error"},"expect":{"by":"kind","kind":"bus error"},"note":"An annotation's kind is a free word, and nothing refuses its whitespace, so an anchor doesn't either."},
+        {"fn":"Anchor::parse","args":{"text":"#misread:rise"},"expect":{"by":"kind","kind":"misread:rise"},"note":"# is read before an edge's word, as `tickwave merge --anchor` reads @ before one."},
+        {"fn":"Anchor::parse","args":{"text":"#"},"expect":{"refused":"\"#\": a #<kind> anchor names a kind"}},
+        {"fn":"Anchor::parse","args":{"text":"@session-50"},"expect":{"refused":"\"@session-50\": a persistence anchor takes no @<id> or @<time>; span narrows the occurrences"},"note":"`tickwave merge --anchor`'s annotation anchor names one occurrence. A persistence table names an annotation in its span."},
+        {"fn":"Anchor::parse","args":{"text":"@SWCLK:rise"},"expect":{"refused":"\"@SWCLK:rise\": a persistence anchor takes no @<id> or @<time>; span narrows the occurrences"},"note":"@ is read first, as `tickwave merge --anchor` reads it."},
+        {"fn":"Anchor::parse","args":{"text":"SWCLK:rise@3 ms"},"expect":{"refused":"\"SWCLK:rise@3 ms\": a persistence anchor takes no @<id> or @<time>; span narrows the occurrences"},"note":"`tickwave merge --anchor`'s time after an edge."},
+        {"fn":"Anchor::parse","args":{"text":"SWCLK:rise@"},"expect":{"refused":"\"SWCLK:rise@\": a persistence anchor takes no @<id> or @<time>; span narrows the occurrences"}},
+        {"fn":"Anchor::parse","args":{"text":":rise"},"expect":{"refused":"\":rise\": an edge anchor names its channel before its :rise, :fall or :edge"}},
+        {"fn":"Anchor::parse","args":{"text":"SWCLK"},"expect":{"refused":"\"SWCLK\": an anchor is <channel>:rise, <channel>:fall or <channel>:edge; <analysis>/<kind>; or #<kind>"}},
+        {"fn":"Anchor::parse","args":{"text":"SWCLK:high"},"expect":{"refused":"\"SWCLK:high\": an anchor is <channel>:rise, <channel>:fall or <channel>:edge; <analysis>/<kind>; or #<kind>"}},
+        {"fn":"Anchor::parse","args":{"text":""},"expect":{"refused":"\"\": an anchor is <channel>:rise, <channel>:fall or <channel>:edge; <analysis>/<kind>; or #<kind>"}},
+        {"fn":"Anchor::parse","args":{"text":"/transfer"},"expect":{"refused":"\"/transfer\": its analysis is empty"},"note":"A citation's parts and its words for them (ANNOTATIONS.md, Decoded items)."},
+        {"fn":"Anchor::parse","args":{"text":"swd/"},"expect":{"refused":"\"swd/\": its kind is empty"}},
+        {"fn":"Anchor::parse","args":{"text":"s wd/transfer"},"expect":{"refused":"\"s wd/transfer\": its analysis holds whitespace"}},
+        {"fn":"Anchor::parse","args":{"text":"swd/read data"},"expect":{"refused":"\"swd/read data\": its kind holds whitespace"}},
+        {"fn":"Anchor::parse","args":{"text":"swd/transfer/412093311"},"expect":{"refused":"\"swd/transfer/412093311\": its kind holds a '/': an <analysis>/<kind> anchor names a kind, not an item"},"note":"A citation names one item. An anchor names every item of a kind."},
+
+        {"fn":"anchor","args":{"text":"SWCLK:rise"},"expect":{"input":null,"text":"SWCLK:rise","channel":"SWCLK","rise":true,"from":null},"note":"Every input's anchor: its first rise."},
+        {"fn":"anchor","args":{"text":"SWCLK:fall@3 ms"},"expect":{"input":null,"text":"SWCLK:fall@3 ms","channel":"SWCLK","rise":false,"from":"3 ms"},"note":"Its first fall at or after 3 ms, in the input's own time."},
+        {"fn":"anchor","args":{"text":"2=SWCLK:rise@1000"},"expect":{"input":2,"text":"SWCLK:rise@1000","channel":"SWCLK","rise":true,"from":"1000"},"note":"Input 2's own anchor. A whole number of ticks is a time here."},
+        {"fn":"anchor","args":{"text":"run1/CLK:rise"},"expect":{"input":null,"text":"run1/CLK:rise","channel":"run1/CLK","rise":true,"from":null}},
+        {"fn":"anchor","args":{"text":"a:b:fall"},"expect":{"input":null,"text":"a:b:fall","channel":"a:b","rise":false,"from":null},"note":"Split at the last colon, as edge_anchor splits it."},
+        {"fn":"anchor","args":{"text":"x=CLK:rise"},"expect":{"input":null,"text":"x=CLK:rise","channel":"x=CLK","rise":true,"from":null},"note":"Only a number before = names an input. Anything else is part of the channel's name."},
+        {"fn":"anchor","args":{"text":"@by-hand"},"expect":{"input":null,"text":"@by-hand","annotation":"by-hand"},"note":"An annotation's start, by its id."},
+        {"fn":"anchor","args":{"text":"1=@session-50"},"expect":{"input":1,"text":"@session-50","annotation":"session-50"}},
+        {"fn":"anchor","args":{"text":"@SWCLK:rise"},"expect":{"input":null,"text":"@SWCLK:rise","annotation":"SWCLK:rise"},"note":"@ is read first: this is an annotation's id."},
+        {"fn":"anchor","args":{"text":"CLK:edge"},"expect":{"refused":"\"CLK:edge\": an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"},"note":"`tickwave merge --anchor` takes a first rise or a first fall, not either."},
+        {"fn":"anchor","args":{"text":"CLK"},"expect":{"refused":"\"CLK\": an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"}},
+        {"fn":"anchor","args":{"text":":rise"},"expect":{"refused":"\":rise\": an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"}},
+        {"fn":"anchor","args":{"text":"CLK:rise@"},"expect":{"refused":"\"CLK:rise@\": an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"}},
+        {"fn":"anchor","args":{"text":"CLK:rise@3 parsecs"},"expect":{"refused":"\"3 parsecs\": unknown unit \"parsecs\""},"note":"The time after an edge is read as ANNOTATIONS.md's Times read one."},
+        {"fn":"anchor","args":{"text":"@"},"expect":{"refused":"\"@\": an annotation's anchor is @<id>"}},
+        {"fn":"anchor","args":{"text":"0=CLK:rise"},"expect":{"refused":"\"0=CLK:rise\": inputs are counted from 1"}},
+        {"fn":"anchor","args":{"text":"swd/transfer"},"expect":{"refused":"\"swd/transfer\": an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"},"note":"`tickwave merge --anchor` has no decoded item's anchor."},
+        {"fn":"anchor","args":{"text":"#misread"},"expect":{"refused":"\"#misread\": an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"},"note":"`tickwave merge --anchor` has no annotation kind's anchor."}
+      ]
+    },
+    {
+      "name": "around",
+      "rows": [
+        {"fn":"around","args":{"text":"-20ns..80ns","timebase":[1000000000,1]},"expect":[-20,80],"note":"read-eye-50's window, at 1 GHz."},
+        {"fn":"around","args":{"text":"-200us..2ms","timebase":[100000,1]},"expect":[-20,200],"note":"current-at-mark's window at 100 kHz, 10 µs a tick."},
+        {"fn":"around","args":{"text":"-20 ns .. 80 ns","timebase":[1000000000,1]},"expect":[-20,80],"note":"Whitespace around either time is ignored, as in ANNOTATIONS.md's Times."},
+        {"fn":"around","args":{"text":"-20ns..80ns","timebase":[300000000,1]},"expect":[-6,24],"note":"300 MHz: 20 ns is 6 ticks exactly."},
+        {"fn":"around","args":{"text":"-10ns..10ns","timebase":[1000000000,3]},"expect":[-3,3],"note":"1/3 GHz: 10 ns is 3.33 ticks, to the nearest 3."},
+        {"fn":"around","args":{"text":"-7.5ns..7.5ns","timebase":[1000000000,5]},"expect":[-2,2],"note":"200 MHz: 7.5 ns is 1.5 ticks, half away from zero on both sides."},
+        {"fn":"around","args":{"text":"0ns..1ms","timebase":[1000000000,1]},"expect":[0,1000000],"note":"START may be the occurrence's own tick."},
+        {"fn":"around","args":{"text":"0.4ns..80ns","timebase":[1000000000,1]},"expect":[0,80],"note":"0.4 ns rounds to tick 0: the rule holds of each end once it is a tick."},
+        {"fn":"around","args":{"text":"-20ns...5ns","timebase":[1000000000,1]},"expect":[-20,1],"note":"The first .. splits, so END may be a decimal starting with its point. 0.5 ns rounds up to 1."},
+        {"fn":"around","args":{"text":"-2µs..2µs","timebase":[1000000000,1]},"expect":[-2000,2000],"note":"Micro is U+00B5."},
+        {"fn":"around","args":{"text":"-1ms..0.4ns","timebase":[1000000000,1]},"expect":{"refused":"\"-1ms..0.4ns\": ends at or before the occurrence, at tick 0 from it; END is after it"},"note":"0.4 ns rounds to the occurrence's own tick, so the window holds nothing after it."},
+        {"fn":"around","args":{"text":"1ns..2ns","timebase":[1000000000,1]},"expect":{"refused":"\"1ns..2ns\": starts after the occurrence, at tick 1 from it; START is zero or less"}},
+        {"fn":"around","args":{"text":"-5ns..-1ns","timebase":[1000000000,1]},"expect":{"refused":"\"-5ns..-1ns\": ends at or before the occurrence, at tick -1 from it; END is after it"}},
+        {"fn":"around","args":{"text":"-20..80","timebase":[1000000000,1]},"expect":{"refused":"\"-20..80\": its start: \"-20\": no unit"},"note":"In a string a time takes its unit (ANNOTATIONS.md, Times)."},
+        {"fn":"around","args":{"text":"-20ns","timebase":[1000000000,1]},"expect":{"refused":"\"-20ns\": a window is START..END, each a time with its unit, such as -20ns..80ns"}},
+        {"fn":"around","args":{"text":"-20ns..80 parsecs","timebase":[1000000000,1]},"expect":{"refused":"\"-20ns..80 parsecs\": its end: \"80 parsecs\": unknown unit \"parsecs\""}},
+        {"fn":"around","args":{"text":"-20μs..80ns","timebase":[1000000000,1]},"expect":{"refused":"\"-20μs..80ns\": its start: \"-20μs\": unknown unit \"μs\""},"note":"Greek mu, U+03BC, is not micro."},
+        {"fn":"around","args":{"text":"-10000000s..1s","timebase":[1000000000,1]},"expect":{"refused":"\"-10000000s..1s\": its start: \"-10000000s\": out of range"},"note":"10^16 ticks: a time lies within 2^53 of 0 (ANNOTATIONS.md, Times)."}
+      ]
+    },
+    {
+      "name": "span",
+      "rows": [
+        {"fn":"span","args":{"text":"100ms..200ms","timebase":[1000000000,1],"length":1000000000},"expect":{"by":"ticks","start":100000000,"end":200000000}},
+        {"fn":"span","args":{"text":"100 ms .. 200 ms","timebase":[1000000000,1],"length":1000000000},"expect":{"by":"ticks","start":100000000,"end":200000000}},
+        {"fn":"span","args":{"text":"1ms..2ms","timebase":[100000,1],"length":1000},"expect":{"by":"ticks","start":100,"end":200},"note":"At 100 kHz."},
+        {"fn":"span","args":{"text":"0ms..1s","timebase":[1000000000,1],"length":1000000000},"expect":{"by":"ticks","start":0,"end":1000000000},"note":"A span may run to the recording's end: its end is exclusive."},
+        {"fn":"span","args":{"text":"@session-50","timebase":[1000000000,1],"length":1000000000},"expect":{"by":"annotation","id":"session-50"},"note":"read-eye-50's span: the extent of one session's alias."},
+        {"fn":"span","args":{"text":"@wire_swd/misread/412093311","timebase":[1000000000,1],"length":1000000000},"expect":{"by":"annotation","id":"wire_swd/misread/412093311"},"note":"A generated annotation's full id holds '/'."},
+        {"fn":"span","args":{"text":"@","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"@\": @ names no annotation; give its id, @<id>"}},
+        {"fn":"span","args":{"text":"@session 50","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"@session 50\": an annotation's id holds no whitespace"}},
+        {"fn":"span","args":{"text":"200ms..100ms","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"200ms..100ms\": ends at or before its start"}},
+        {"fn":"span","args":{"text":"100ms..100ms","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"100ms..100ms\": ends at or before its start"},"note":"A span holds at least one tick."},
+        {"fn":"span","args":{"text":"0ms..2s","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"0ms..2s\": ticks 0 to 2000000000 fall outside the capture, 0..1000000000"},"note":"[view]'s words for a span outside the capture."},
+        {"fn":"span","args":{"text":"-1ms..1ms","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"-1ms..1ms\": ticks -1000000 to 1000000 fall outside the capture, 0..1000000000"}},
+        {"fn":"span","args":{"text":"1s..1.5s","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"1s..1.5s\": ticks 1000000000 to 1500000000 fall outside the capture, 0..1000000000"},"note":"It starts at the recording's end, which no tick of it reaches."},
+        {"fn":"span","args":{"text":"1s..1s","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"1s..1s\": ticks 1000000000 to 1000000000 fall outside the capture, 0..1000000000"},"note":"Its end doesn't pass the recording's, but its start is the recording's end. The capture is checked before the order, as [view] checks them."},
+        {"fn":"span","args":{"text":"100..200","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"100..200\": its start: \"100\": no unit"}},
+        {"fn":"span","args":{"text":"100ms","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"100ms\": a span is START..END, each a time with its unit, or @<id>"}}
+      ]
+    },
+    {
+      "name": "rows",
+      "rows": [
+        {"fn":"rows","args":{"digital":[true]},"expect":[{"digital":0}],"note":"One digital trace: its own row."},
+        {"fn":"rows","args":{"digital":[false]},"expect":[{"analog":[0]}],"note":"One analog trace: the shared row, alone."},
+        {"fn":"rows","args":{"digital":[true,false,true,false]},"expect":[{"digital":0},{"analog":[1,3]},{"digital":2}],"note":"The analog row takes the place of its first trace, after the digital trace before it and before the one after it."},
+        {"fn":"rows","args":{"digital":[false,true,false,false]},"expect":[{"analog":[0,2,3]},{"digital":1}],"note":"The first trace is analog: every analog trace in the first row, and the digital trace between them after it."},
+        {"fn":"rows","args":{"digital":[true,true,true]},"expect":[{"digital":0},{"digital":1},{"digital":2}],"note":"Digital traces each a row of their own, in the table's order."},
+        {"fn":"rows","args":{"digital":[false,false]},"expect":[{"analog":[0,1]}],"note":"Two analog traces share one row."},
+        {"fn":"rows","args":{"digital":[true,false,false,true,false,true]},"expect":[{"digital":0},{"analog":[1,2,4]},{"digital":3},{"digital":5}],"note":"Analog traces apart in the table still share the one row."}
+      ]
+    },
+    {
+      "name": "paint_at",
+      "rows": [
+        {"fn":"paint_at","args":{"paint":[],"tick":5},"expect":null,"note":"Nothing paints the channel."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":15},"expect":"target","note":"One analysis's span holds the tick."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":10},"expect":"target","note":"A span holds its start."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":20},"expect":null,"note":"A span stops before its end: half-open."},
+        {"fn":"paint_at","args":{"paint":[{"span":[10,20],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":9},"expect":null,"note":"Before the span."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"sidecar","arrival":3}}],"tick":50},"expect":"probe","note":"An annotation's paint wins over a decoded item's."},
+        {"fn":"paint_at","args":{"paint":[{"span":[40,60],"role":"probe","from":{"by":"sidecar","arrival":3}},{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":50},"expect":"probe","note":"Whatever the list's order: the annotation still wins."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"sidecar","arrival":3}}],"tick":60},"expect":"target","note":"Past the annotation's end, the decoded paint under it shows."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":5}},{"span":[0,10],"role":"probe","from":{"by":"sidecar","arrival":0}}],"tick":0},"expect":"probe","note":"The first annotation in sidecar order still wins over the sixth analysis."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":2}},{"span":[40,60],"role":"neither","from":{"by":"sidecar","arrival":7}}],"tick":50},"expect":"neither","note":"Of two annotations, the later in sidecar order wins."},
+        {"fn":"paint_at","args":{"paint":[{"span":[40,60],"role":"neither","from":{"by":"sidecar","arrival":7}},{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":2}}],"tick":50},"expect":"neither","note":"By sidecar order, not the list's."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":2}},{"span":[40,60],"role":"neither","from":{"by":"sidecar","arrival":7}}],"tick":30},"expect":"probe","note":"Where only the earlier annotation paints, it does."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"sidecar","arrival":17592186044419}},{"span":[0,100],"role":"probe","from":{"by":"sidecar","arrival":5}}],"tick":1},"expect":"target","note":"A generator's line comes after every hand-written annotation in sidecar order: rank 1, row 0, line 3 is 2^44 + 3, past the hand-written file's sixth, 5."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[50,50],"role":"neither","from":{"by":"sidecar","arrival":9}}],"tick":50},"expect":"target","note":"A span of no length holds no tick, so it paints nothing."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":1}}],"tick":50},"expect":"probe","note":"Of two analyses, the later one's paint wins: the second over the first."},
+        {"fn":"paint_at","args":{"paint":[{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":1}},{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}}],"tick":50},"expect":"probe","note":"By the analyses' order, not the list's."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":1}}],"tick":70},"expect":"target","note":"Where the later analysis paints nothing, the earlier one's paint shows, as egui draws it."},
+        {"fn":"paint_at","args":{"paint":[{"span":[0,100],"role":"target","from":{"by":"decoded","analysis":0}},{"span":[40,60],"role":"probe","from":{"by":"decoded","analysis":0}}],"tick":50},"expect":"probe","note":"Two spans of one analysis: the later in the list wins, as a view's stretches take them."}
+      ]
+    },
+    {
+      "name": "shade",
+      "rows": [
+        {"fn":"shade","args":{"count":0,"folded":10},"expect":0,"note":"No occurrence passed through: transparent."},
+        {"fn":"shade","args":{"count":0,"folded":0},"expect":0,"note":"Nothing folded yet."},
+        {"fn":"shade","args":{"count":3,"folded":0},"expect":0,"note":"A count with nothing folded is nothing to shade."},
+        {"fn":"shade","args":{"count":1,"folded":1},"expect":255,"note":"One occurrence folded: every pixel it passed through is all of them, level 1."},
+        {"fn":"shade","args":{"count":1,"folded":2},"expect":51,"note":"One of two: level ln 1 / ln 2 = 0, the floor, 0.2 × 255 = 51."},
+        {"fn":"shade","args":{"count":1,"folded":3},"expect":51,"note":"One of any number is the floor."},
+        {"fn":"shade","args":{"count":1,"folded":1000},"expect":51,"note":"One of a thousand still shows, at the floor."},
+        {"fn":"shade","args":{"count":2,"folded":2},"expect":255,"note":"All of them: level 1, 255."},
+        {"fn":"shade","args":{"count":1000,"folded":1000},"expect":255,"note":"All of a thousand."},
+        {"fn":"shade","args":{"count":2,"folded":4},"expect":153,"note":"ln 2 / ln 4 = 1/2; 0.2 + 0.8 × 1/2 = 0.6; × 255 = 153."},
+        {"fn":"shade","args":{"count":10,"folded":100},"expect":153,"note":"ln 10 / ln 100 = 1/2: 153."},
+        {"fn":"shade","args":{"count":65536,"folded":4294967296},"expect":153,"note":"2^16 of 2^32: 1/2, past what a u32 holds of folded."},
+        {"fn":"shade","args":{"count":10,"folded":1000},"expect":119,"note":"ln 10 / ln 1000 = 1/3; 0.2 + 0.8/3 = 0.4667; × 255 = 119."},
+        {"fn":"shade","args":{"count":2,"folded":8},"expect":119,"note":"ln 2 / ln 8 = 1/3: 119."},
+        {"fn":"shade","args":{"count":100,"folded":1000},"expect":187,"note":"2/3; 0.2 + 1.6/3 = 0.7333; × 255 = 187."},
+        {"fn":"shade","args":{"count":4,"folded":8},"expect":187,"note":"ln 4 / ln 8 = 2/3: 187."},
+        {"fn":"shade","args":{"count":3,"folded":10},"expect":148,"note":"ln 3 / ln 10 = 0.47712; 0.2 + 0.8 × 0.47712 = 0.58170; × 255 = 148.33, 148."},
+        {"fn":"shade","args":{"count":999,"folded":1000},"expect":255,"note":"ln 999 / ln 1000 = 0.999855; 0.2 + 0.8 × 0.999855 = 0.999884; × 255 = 254.97, 255."},
+        {"fn":"shade","args":{"count":5,"folded":3},"expect":255,"note":"A count past what was folded is taken as all of them."},
+        {"fn":"shade","args":{"count":4294967295,"folded":4294967295},"expect":255,"note":"The most a count holds, all of them."}
+      ]
+    },
+    {
+      "name": "words",
+      "rows": [
+        {"fn":"key_words","args":{"folded":18330,"total":18330,"complete":true,"spanned":false},"expect":"share of 18,330 occurrences","note":"Complete: the count, grouped in threes."},
+        {"fn":"key_words","args":{"folded":1,"total":1,"complete":true,"spanned":true},"expect":"share of 1 occurrence","note":"One occurrence, the singular."},
+        {"fn":"key_words","args":{"folded":4096,"total":18330,"complete":false,"spanned":false},"expect":"share of 4,096 so far, of 18,330","note":"Growing, with the total known."},
+        {"fn":"key_words","args":{"folded":4096,"total":null,"complete":false,"spanned":false},"expect":"share of 4,096 so far","note":"Growing, the total not yet known: a paint filter, or a decoded anchor before its walk ends."},
+        {"fn":"key_words","args":{"folded":0,"total":null,"complete":false,"spanned":false},"expect":"share of 0 so far","note":"Started, nothing folded yet, the total not known."},
+        {"fn":"key_words","args":{"folded":0,"total":18330,"complete":false,"spanned":false},"expect":"share of 0 so far, of 18,330","note":"Started, the total known."},
+        {"fn":"key_words","args":{"folded":0,"total":0,"complete":true,"spanned":false},"expect":"no occurrence in the recording","note":"Empty, the table giving no span: Escapement's words."},
+        {"fn":"key_words","args":{"folded":0,"total":0,"complete":true,"spanned":true},"expect":"no occurrence in its span","note":"Empty, the table giving a span."},
+        {"fn":"key_words","args":{"folded":0,"total":null,"complete":true,"spanned":false},"expect":"no occurrence in the recording","note":"Complete with none, the total never given."},
+        {"fn":"key_words","args":{"folded":0,"total":0,"complete":false,"spanned":true},"expect":"no occurrence in its span","note":"A total of none is empty before the host says complete."},
+        {"fn":"key_words","args":{"folded":4294967295,"total":9007199254740991,"complete":false,"spanned":false},"expect":"share of 4,294,967,295 so far, of 9,007,199,254,740,991","note":"The widest a key reaches: a fold stops at 2^32 \u2212 1 occurrences an anchor, and a total of 2^53 \u2212 1 is the most JavaScript holds exactly."},
+        {"fn":"key_words","args":{"folded":4294967295,"total":4294967295,"complete":true,"spanned":false},"expect":"share of 4,294,967,295 occurrences","note":"The widest complete key."},
+        {"fn":"reading_words","args":{"from_anchor":1240,"timebase":[100000000000,1],"count":571,"folded":18330},"expect":"+12.40\u00a0ns from the anchor · 571 of 18,330 occurrences, 3.1\u00a0%","note":"Section 5.1's example: 1240 ticks of 10 ps, two decimals of ns; 571 / 18330 = 3.115 %, to a tenth."},
+        {"fn":"reading_words","args":{"from_anchor":-20,"timebase":[1000000000,1],"count":3,"folded":12},"expect":"\u221220\u00a0ns from the anchor · 3 of 12 occurrences, 25.0\u00a0%","note":"Before the anchor: the minus sign, U+2212."},
+        {"fn":"reading_words","args":{"from_anchor":0,"timebase":[1000000000,1],"count":12,"folded":12},"expect":"0\u00a0ns from the anchor · 12 of 12 occurrences, 100.0\u00a0%","note":"At the anchor: no sign."},
+        {"fn":"reading_words","args":{"from_anchor":5,"timebase":[1000000000,1],"count":1,"folded":1},"expect":"+5\u00a0ns from the anchor · 1 of 1 occurrence, 100.0\u00a0%","note":"One folded: the singular."},
+        {"fn":"reading_words","args":{"from_anchor":-1,"timebase":[1000000000,1],"count":1,"folded":16},"expect":"\u22121\u00a0ns from the anchor · 1 of 16 occurrences, 6.3\u00a0%","note":"100 × 1/16 = 6.25 exactly, a tie, which toFixed takes up: 6.3."},
+        {"fn":"reading_words","args":{"from_anchor":250,"timebase":[1000000000,1],"count":1,"folded":18330},"expect":"+250\u00a0ns from the anchor · 1 of 18,330 occurrences, 0.0\u00a0%","note":"A share under 0.05 % reads 0.0 %, as the probe's shares do; the count says it isn't none."},
+        {"fn":"reading_words","args":{"from_anchor":10,"timebase":[1000000000,1],"count":0,"folded":0},"expect":"+10\u00a0ns from the anchor · 0 of 0 occurrences","note":"Nothing folded: no share to give."},
+        {"fn":"reading_words","args":{"from_anchor":1234,"timebase":[1000000000,1],"count":2,"folded":5,"step":[10,1]},"expect":"+1.23\u00a0µs from the anchor · 2 of 5 occurrences, 40.0\u00a0%","note":"A source ticking every 10 of the recording's ticks: its last digit is at 10 ns, so 1234 ns is 1.23 µs."},
+        {"fn":"reading_words","args":{"from_anchor":-2200,"timebase":[1000000,1],"count":9,"folded":10},"expect":"\u22122.200\u00a0ms from the anchor · 9 of 10 occurrences, 90.0\u00a0%","note":"1 µs ticks, 2.2 ms before the anchor, to the microsecond."},
+        {"fn":"reading_words","args":{"from_anchor":-123456789,"timebase":[1000000000,1],"count":4294967295,"folded":4294967295},"expect":"\u2212123.456789\u00a0ms from the anchor · 4,294,967,295 of 4,294,967,295 occurrences, 100.0\u00a0%","note":"The widest counts a fold reaches."}
+      ]
+    },
+    {
+      "name": "readout",
+      "rows": [
+        {"fn":"readout_words","args":{"a":1240,"b":null,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","+1.240\u00a0µs from the anchor"]]],"note":"Cursor A alone, after the anchor: its plus sign, to the source's tick, 1 ns."},
+        {"fn":"readout_words","args":{"a":-20,"b":30,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","\u221220\u00a0ns from the anchor"],["B","+30\u00a0ns from the anchor"],["B \u2212 A","50\u00a0ns"]]],"note":"Both cursors, A before the anchor with the minus sign, U+2212, and B after it; B \u2212 A between them."},
+        {"fn":"readout_words","args":{"a":0,"b":-5,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","0\u00a0ns from the anchor"],["B","\u22125\u00a0ns from the anchor"],["B \u2212 A","\u22125\u00a0ns"]]],"note":"A at the anchor, no sign; B before A, so B \u2212 A is negative."},
+        {"fn":"readout_words","args":{"a":null,"b":null,"selection":[-100,250],"timebase":[1000000000,1]},"expect":[[["start","\u2212100\u00a0ns from the anchor"],["end","+250\u00a0ns from the anchor"],["duration","350\u00a0ns"]]],"note":"A selection across the anchor: its ends from it, and how long it is."},
+        {"fn":"readout_words","args":{"a":null,"b":null,"selection":[250,-100],"timebase":[1000000000,1]},"expect":[[["start","\u2212100\u00a0ns from the anchor"],["end","+250\u00a0ns from the anchor"],["duration","350\u00a0ns"]]],"note":"Dragged right to left: the same selection, the earlier end its start."},
+        {"fn":"readout_words","args":{"a":10,"b":null,"selection":[20,40],"timebase":[1000000000,1]},"expect":[[["A","+10\u00a0ns from the anchor"]],[["start","+20\u00a0ns from the anchor"],["end","+40\u00a0ns from the anchor"],["duration","20\u00a0ns"]]],"note":"A cursor and a selection: the cursors' line first."},
+        {"fn":"readout_words","args":{"a":null,"b":null,"selection":null,"timebase":[1000000000,1]},"expect":[],"note":"Nothing placed: no line."},
+        {"fn":"readout_words","args":{"a":1234,"b":null,"selection":null,"timebase":[1000000000,1],"step":[10,1]},"expect":[[["A","+1.23\u00a0µs from the anchor"]]],"note":"A source ticking every 10 of the recording's ticks: its time to the source's 10 ns, as reading_words gives it."}
+      ]
+    },
+    {
+      "name": "limits",
+      "rows": [
+        {"fn":"pixels_at_most","args":{},"expect":16777216,"note":"The most pixels a fold counts over its traces' rows, 2^24: the view core's and the web's one bound."}
+      ]
+    },
+    {
+      "name": "rule",
+      "rows": [
+        {"fn":"anchor_rule","args":{"window":[-100,700],"left":120,"right":520},"expect":170.5,"note":"The anchor an eighth of the way along 400 px from 120: the pixel from 170, at its middle."},
+        {"fn":"anchor_rule","args":{"window":[-1,1],"left":0,"right":5},"expect":3.5,"note":"The anchor at 2.5, on two pixels' edge: up to the pixel from 3, as Math.round takes a tie."},
+        {"fn":"anchor_rule","args":{"window":[0,100],"left":50,"right":150},"expect":50.5,"note":"The window starts at the anchor: the plot's first pixel."},
+        {"fn":"anchor_rule","args":{"window":[-100,0],"left":50,"right":150},"expect":null,"note":"The window ends at the anchor: its pixel, from 150, lies past the plot."},
+        {"fn":"anchor_rule","args":{"window":[10,100],"left":50,"right":150},"expect":null,"note":"A window that starts after the anchor: no rule."},
+        {"fn":"anchor_rule","args":{"window":[-100,-10],"left":50,"right":150},"expect":null,"note":"A window that ends before the anchor: no rule."},
+        {"fn":"anchor_rule","args":{"window":[5,5],"left":50,"right":150},"expect":null,"note":"A window that holds no time: no rule."}
+      ]
+    },
+    {
+      "name": "fold",
+      "rows": [
+        {"fn":"fold","args":{"channels":{"R":[10,15,30,35,50,55,70,75],"J":[10,18,32,38,52,58,75,78]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":null,"trace":"J","window":[-4,12],"columns":8,"height":3},"expect":{"folded":4,"total":4,"complete":true,"counts":[[0,0,1,3,4,4,4,0],[0,0,1,2,1,0,4,0],[4,4,4,3,1,0,4,4]]},"note":"1 GHz, columns of 2 ticks from \u22124: J rises 0, 2, 2 and 5 ticks after each of R's rises and falls 8 after. Column 2 ([0, 2)) holds the first rise, column 3 the next two, column 4 the last; a column before an occurrence's rise holds it low, one after it high. Rows are the high rail, between, and the low rail: a rise marks all three."},
+        {"fn":"fold","args":{"channels":{"R":[20,25,60,65],"J":[20,21,60,66]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":null,"trace":"J","window":[-4,12],"columns":8,"height":3},"expect":{"folded":2,"total":2,"complete":true,"counts":[[0,0,2,1,1,1,0,0],[0,0,2,0,0,1,0,0],[2,2,2,1,1,2,2,2]]},"note":"A glitch: J rises and falls in column 2 after the first rise, so the column is busy, and rises there after the second. Each occurrence marks a pixel once: the busy column's two edges and the rise make 2, not the 3 a count of crossings gives."},
+        {"fn":"fold","args":{"channels":{"R":[10,15,30,35,50,55,70,75],"J":[10,18,32,38,52,58,75,78]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":"25ns..80ns","trace":"J","window":[-4,12],"columns":8,"height":3},"expect":{"folded":3,"total":3,"complete":true,"counts":[[0,0,0,2,3,3,3,0],[0,0,0,2,1,0,3,0],[3,3,3,3,1,0,3,3]]},"note":"The first row's channels, the span from 25 ns to 80 ns: R's rises at 30, 50 and 70 alone."},
+        {"fn":"fold","args":{"channels":{"R":[10,15,30,35,50,55,70,75],"J":[10,18,32,38,52,58,75,78]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":"12ns..80ns","trace":"J","window":[-4,12],"columns":8,"height":3},"expect":{"folded":3,"total":3,"complete":true,"counts":[[0,0,0,2,3,3,3,0],[0,0,0,2,1,0,3,0],[3,3,3,3,1,0,3,3]]},"note":"The span from 12 ns, while R is high: its 7 edges there alternate from a fall, so 3 are rises, at 30, 50 and 70, and the total, from the start, says 3."},
+        {"fn":"fold","args":{"channels":{"R":[10,15,30,35,50,55,70,75]},"length":100,"anchor":"R:fall","around":"-4ns..12ns","span":null,"trace":"R","window":[-4,12],"columns":8,"height":3},"expect":{"folded":4,"total":4,"complete":true,"counts":[[4,4,4,0,0,0,0,0],[0,0,4,0,0,0,0,0],[0,0,4,4,4,4,4,4]]},"note":"The anchor's own channel around its falls: high before, the fall in column 2 each time, low after, the next rise past the window."},
+        {"fn":"fold","args":{"channels":{"R":[2,6,96]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":null,"trace":"R","window":[-4,12],"columns":8,"height":3},"expect":{"folded":2,"total":2,"complete":true,"counts":[[0,0,2,2,1,0,0,0],[0,0,2,0,1,0,0,0],[1,2,2,0,1,1,1,1]]},"note":"The recording's ends: the window around the rise at 2 starts at \u22122, so column 0 lies before the recording and marks nothing; the one around the rise at 96 ends at 108, so columns 4 on lie past its end, 100, and mark nothing."},
+        {"fn":"fold","args":{"channels":{"R":[10,15,30,35]},"length":50,"anchor":"R:edge","around":"-4ns..12ns","span":null,"trace":"R","window":[-4,12],"columns":8,"height":3},"expect":{"folded":4,"total":4,"complete":true,"counts":[[2,2,4,2,2,0,0,0],[0,0,4,0,2,0,0,0],[2,2,4,2,4,4,4,4]]},"note":":edge, rises and falls both: around each rise, low, the rise and high to the fall at 5; around each fall, high, the fall and low."},
+        {"fn":"fold","args":{"channels":{"R":[10,15,30,35,50,55,70,75],"J":[10,18,32,38,52,58,75,78]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":"80ns..90ns","trace":"J","window":[-4,12],"columns":8,"height":3},"expect":{"folded":0,"total":0,"complete":true,"counts":[[0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0]]},"note":"A span holding no occurrence: complete with none folded."},
+        {"fn":"fold","args":{"channels":{"R":[20,25,60,65],"J":[20,21,60,66]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":null,"trace":"J","window":[-4,12],"columns":8,"height":1},"expect":{"folded":2,"total":2,"complete":true,"counts":[[2,2,2,2,2,2,2,2]]},"note":"The glitch's row one pixel high: both rails on it, every column known, each occurrence marking it once."},
+        {"fn":"fold","args":{"channels":{"R":[10,15,30,35,50,55,70,75],"J":[10,18,32,38,52,58,75,78]},"length":100,"anchor":"R:rise","around":"-4ns..12ns","span":null,"trace":"J","window":[-4,12],"columns":6,"height":3},"expect":{"folded":4,"total":4,"complete":true,"counts":[[0,1,3,4,4,0],[0,1,2,1,4,0],[4,4,3,1,4,4]]},"note":"The first row's channels over 6 columns of 2⅔ ticks, their edges at \u22124, \u22121⅓, 1⅓, 4, 6⅔ and 9⅓ as f64 places them: the rise at 0 in column 1, those at 2 in column 2, the one at 5 in column 3, every fall, at 8, in column 4."}
+      ]
+    },
+    {
+      "name": "waiting",
+      "rows": [
+        {"fn":"waiting_words","args":{"needs":{},"decode":null},"expect":null,"note":"It owes nothing: no waiting words, whatever the host decodes."},
+        {"fn":"waiting_words","args":{"needs":{},"decode":"pass 1 of 2"},"expect":null,"note":"Owing nothing, a decode running is no reason to wait."},
+        {"fn":"waiting_words","args":{"needs":{"paint":true},"decode":"pass 1 of 2: 4,096 of 18,330 items"},"expect":"waiting for the decode: pass 1 of 2: 4,096 of 18,330 items","note":"The paint, which the host's decode gives: the decode's own words."},
+        {"fn":"waiting_words","args":{"needs":{"anchors":[1],"decoded":true},"decode":null},"expect":"waiting for the decode","note":"A decoded item's anchor, before the host has words for its decode."},
+        {"fn":"waiting_words","args":{"needs":{"anchors":[0]},"decode":null},"expect":"reading the annotations","note":"A kind's anchor: the host reads its annotations."},
+        {"fn":"waiting_words","args":{"needs":{"span":"first"},"decode":null},"expect":"reading the annotations","note":"An annotation's span, not yet resolved."}
+      ]
+    }
+  ]
+}

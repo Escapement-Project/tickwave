@@ -776,10 +776,10 @@ test("a sidecar of a later minor version resolves as this one, with a note of wh
   const resolve = (toml: string) =>
     JSON.parse(r.resolveAnnotations(handJson(toml, "hand.toml").json, ["identify-swd.swd.jsonl"], [jsonl], "identify-swd.tickwave")) as { annotations: unknown[]; notes: string[] };
   const known = resolve(toml);
-  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.3"') + '\n[[chart]]\nid = "swd"\n');
+  const later = resolve(toml.replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.9"') + '\n[[chart]]\nid = "swd"\n');
   assert.deepEqual(later.annotations, known.annotations);
   assert.deepEqual(known.notes, []);
-  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.3" is newer than this reader, which leaves out chart']);
+  assert.deepEqual(later.notes, ['the TOML file: "tickwave-annotations/1.9" is newer than this reader, which leaves out chart']);
 });
 
 test("a 1.2 sidecar's overlays come through, and one that breaks a rule is a problem", async () => {

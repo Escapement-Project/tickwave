@@ -1,9 +1,10 @@
 //! Sidecars: the hand-written file and its included files, resolved against a fixture's header as
-//! TOML and as JSON, leniently, their roles, their stored view, their analyses and their overlays,
-//! each alias of a decoded item joined with an annotation the sidecar gives as its item, the
-//! hand-written file read as a recipe, and the helpers that read one file alone. Overlays are read
-//! against unavailable's header too, whose analog and derived channels an overlay may name, some
-//! of them in one unit.
+//! TOML and as JSON, leniently, their roles, their stored view, their analyses, their overlays and
+//! their persistence views, each alias of a decoded item joined with an annotation the sidecar
+//! gives as its item, the hand-written file read as a recipe, and the helpers that read one file
+//! alone. Overlays are read against unavailable's header too, whose analog and derived channels an
+//! overlay may name, some of them in one unit; persistence views against each header, one as TOML
+//! and the other as JSON.
 #![no_main]
 
 use std::sync::LazyLock;
@@ -59,6 +60,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = annotations::view_json(hand, &HEADER);
     let _ = annotations::overlays(hand, &ANALOG);
     let _ = annotations::overlays_json(hand, &ANALOG);
+    let _ = annotations::persistences(hand, &included, &ANALOG);
+    let _ = annotations::persistences_json(hand, &included, &HEADER);
     let _ = annotations::resolve(hand, &included, &HEADER, Some("identify-swd.tickwave"));
     let _ = annotations::resolve_json(hand, &included, &HEADER, None);
     let _ = annotations::hand_written_count(hand);
@@ -69,5 +72,6 @@ fuzz_target!(|data: &[u8]| {
     for line in hand.lines().take(8) {
         let _ = annotations::ticks(&annotations::Time::Text(line.into()), HEADER.timebase);
         let _ = annotations::Citation::parse(line);
+        let _ = annotations::persistence::Anchor::parse(line);
     }
 });

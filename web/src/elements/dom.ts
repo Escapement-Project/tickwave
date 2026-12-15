@@ -1,5 +1,6 @@
 // Small DOM pieces: an element with a class and its text, a word set as wide as the widest of its
-// forms, so it holds its place as it changes, and the element that scrolls one into view.
+// forms, so it holds its place as it changes, the element that scrolls one into view, and the
+// element with the focus.
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | null, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -29,4 +30,11 @@ export function scroller(from: Element): Element | null {
     e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host ?? null);
   }
   return document.scrollingElement;
+}
+
+/** The element with the focus, inside whatever shadow roots hold it. */
+export function deepActiveElement(): Element | null {
+  let a = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  return a;
 }

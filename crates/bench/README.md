@@ -42,7 +42,11 @@ has cost a round of measurement on full-size captures:
   repair` and `tickwave recut` do, from a file to a copy;
 - a merge of two recordings as `tickwave merge` makes one: two lines of 1.5 million edges as they
   are and each placed by an edge anchor, two clocks as they are and with their shared channels
-  overlaid, and an edge anchor's search alone, far into a line and near its start.
+  overlaid, and an edge anchor's search alone, far into a line and near its start;
+- a sidecar's 64 persistence views read, from TOML and from JSON; and a persistence view's fold of a
+  jittered clock and an analog channel ringing at its edges around 10,000 of its rises, cold and
+  warm; each alone, the clock's level lines across many columns, the channel's line through its
+  samples and its samples many to a column; and the decode worker's image of the fold.
 
 Once they're built, all of them run in about seven minutes. From run to run a count moves by up to
 0.2 % in egui's frames and 0.1 % in repair, and by a few hundredths of a percent or less in the
@@ -68,8 +72,11 @@ target only.
 
 Each run compares with the last. To keep a reference across several changes:
 
-    cargo bench ... -- --save-baseline=before
-    cargo bench ... -- --baseline=before
+    cargo bench -p escapement-tickwave-bench --target x86_64-unknown-linux-musl --bench '*' -- --save-baseline=before
+    cargo bench -p escapement-tickwave-bench --target x86_64-unknown-linux-musl --bench '*' -- --baseline=before
+
+`--bench '*'` runs the benches alone. Without it the crate's library tests run first, and their
+harness refuses the options. A baseline's name takes letters, digits and `_`.
 
 A filter runs some benches only: `-- '*statistics*'`.
 

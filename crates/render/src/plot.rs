@@ -18,7 +18,7 @@ pub(crate) const LABEL_PX: f64 = 12.0;
 pub(crate) const AXIS_PX: f64 = 11.0;
 /// A digital row's height in a view, its levels this far inside it (`valueY`'s 6 px).
 pub(crate) const ROW: f64 = 28.0;
-const LEVEL_INSET: f64 = 6.0;
+pub(crate) const LEVEL_INSET: f64 = 6.0;
 const AXIS_HEIGHT: f64 = 24.0;
 const RIGHT_PAD: f64 = 10.0;
 /// Between axis labels, as the web's `timeAxis` keeps them.

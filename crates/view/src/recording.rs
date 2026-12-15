@@ -89,6 +89,9 @@ pub enum Error {
     /// A merge bounded on a source's timeline whose ports aren't all on that one source.
     #[error("a bound on a source's timeline needs every port on that source")]
     Timeline,
+    /// A grid a persistence view's fold refuses (`persistence::Fold::new`).
+    #[error("the persistence view's grid: {0}")]
+    Grid(String),
 }
 
 /// What a channel holds.
@@ -1010,6 +1013,8 @@ pub struct Recording {
     /// The roles and the view its sidecar declares: a host's sidecar's, set with it, else a
     /// finished file's bundle's, read when first asked for.
     pub(crate) declared: OnceLock<crate::markers::Declared>,
+    /// The persistence views a host gave, with its sidecar or alone, in place of the bundle's.
+    pub(crate) given_persistences: Option<Vec<annotations::Persistence>>,
     pub(crate) sources: Vec<SourceHeader>,
     /// The header's title and metadata, or a writer's declaration's.
     title: Option<String>,
@@ -1580,6 +1585,7 @@ impl Recording {
             bundle: OnceLock::new(),
             bundled: Some(footer.bundle.is_some()),
             declared: OnceLock::new(),
+            given_persistences: None,
             extent: OnceLock::new(),
             sketch_extent: OnceLock::new(),
             wholes: Default::default(),
@@ -1602,6 +1608,7 @@ impl Recording {
                 let header = &f.footer().header;
                 let mut declared = crate::markers::Declared::from_sidecar(hand, included, header);
                 declared.external_analyses = Some(annotations::analyses(hand, included, header));
+                self.given_persistences = Some(annotations::persistences(hand, included, header).0);
                 (annotations::resolve(hand, included, header, None), declared)
             }
             #[cfg(feature = "live")]
@@ -1626,6 +1633,25 @@ impl Recording {
         markers.decoded = resolved.pending;
         self.markers = OnceLock::from(Ok(markers));
         self.bundled = None;
+        Ok(self)
+    }
+
+    /// The persistence views `tables`, as a host reads them from a sidecar apart from the recording
+    /// (`annotations::persistences_json`), in place of those the recording declares. They replace
+    /// the tables an earlier `with_sidecar` or `with_persistences` declared, as `with_sidecar`
+    /// replaces a bundle's: whichever is called last wins. `persistences` holds them to the
+    /// recording's channels.
+    pub fn with_persistences(
+        mut self,
+        tables: Vec<annotations::Persistence>,
+    ) -> Result<Self, Error> {
+        #[cfg(feature = "live")]
+        if let Store::Live(_) = &self.store {
+            return Err(Error::Annotations(
+                "a recording still being written takes its writer's annotations".into(),
+            ));
+        }
+        self.given_persistences = Some(tables);
         Ok(self)
     }
 
@@ -1728,6 +1754,7 @@ impl Recording {
             bundle: OnceLock::new(),
             bundled: None,
             declared: OnceLock::from(crate::markers::Declared::default()),
+            given_persistences: None,
             extent: OnceLock::new(),
             sketch_extent: OnceLock::new(),
             wholes: Default::default(),

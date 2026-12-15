@@ -247,6 +247,49 @@ pub fn overlay_sidecar(id: &str, scale: &str, traces: &[&str]) -> String {
     )
 }
 
+/// A hand-written file naming the recording `id` that holds the most `[[persistence]]` tables a
+/// file may, 64, over the bench crate's layout: four shapes in turn. An edge's anchor with a span
+/// in times, a paint filter and two digital and two analog traces on their own scales; a kind's
+/// anchor with a digital trace and a coloured analog one; a clock decoder's item anchor over an
+/// annotation's span; and five traces, two of one channel under two anchors and a dashed fifth
+/// analog one.
+pub fn persistence_sidecar(id: &str) -> String {
+    let mut toml = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+         [[role]]\nname = \"probe\"\n\n[[decode]]\nid = \"clk\"\ndecoder = \"clock\"\n\
+         version = 1\ninputs = {{ clock = \"DIO0\" }}\n\n\
+         [[annotation]]\nid = \"m1\"\nstart = \"100 ms\"\nend = \"200 ms\"\n"
+    );
+    for k in 0..64 {
+        let shape = match k % 4 {
+            0 => {
+                "anchor = \"DIO0:rise\"\naround = \"-1us..4us\"\nspan = \"100ms..900ms\"\n\
+                  paint = { channel = \"DIO1\", role = \"probe\" }\nscale = \"own\"\n\
+                  traces = [{ channel = \"DIO0\" }, { channel = \"DIO1\" }, { channel = \"V\" }, \
+                  { channel = \"I\" }]\n"
+            }
+            1 => {
+                "anchor = \"#mark\"\naround = \"0s..10us\"\n\
+                  traces = [{ channel = \"DIO2\" }, { channel = \"V\", colour = [\"#d9480f\", \
+                  \"#ff8a50\"] }]\n"
+            }
+            2 => {
+                "anchor = \"clk/clock\"\naround = \"-2us..2us\"\nspan = \"@m1\"\n\
+                  traces = [{ channel = \"DIO0\", series = \"verge\" }]\n"
+            }
+            _ => {
+                "anchor = \"DIO0:fall\"\naround = \"-500ns..500ns\"\nscale = \"own\"\n\
+                  traces = [{ channel = \"DIO0\" }, { channel = \"DIO0\", anchor = \"DIO0:rise\" }, \
+                  { channel = \"V\" }, { channel = \"I\" }, { channel = \"P\", dash = [3, 1] }]\n"
+            }
+        };
+        toml.push_str(&format!(
+            "\n[[persistence]]\nid = \"t{k}\"\nlabel = \"Table {k}\"\n{shape}"
+        ));
+    }
+    toml
+}
+
 /// A recording of analog channels in volts at 1 MHz, a sample a tick, `channels` giving each its
 /// name and how many of its codes make a volt. Each of `runs` starts at its tick after that many
 /// samples lost, with channel k's codes the run's `k`th, taken a sample of each channel in turn.
@@ -374,6 +417,56 @@ pub enum Capture {
     /// D0 alone at `LINES_HZ`, a clock with jitter: `jittered_edges`, in blocks of 32 KiB
     /// decoded: 46 of them.
     Jittered,
+    /// `persist`'s clock and its ringing, at `LINES_HZ`: D0 the first `PERSIST_EDGES` of
+    /// `jittered_edges`, 10,000 rises; and A in volts, a sample every 4 ticks, 0.5 V while D0 is
+    /// low and 3.3 V while high, ringing for 12 ticks after each edge.
+    Persist,
+}
+
+/// How many of `jittered_edges` `Capture::Persist` takes.
+pub const PERSIST_EDGES: usize = 20_000;
+
+/// `Capture::Persist`'s recording.
+fn persist() -> Vec<u8> {
+    let edges = &jittered_edges()[..PERSIST_EDGES];
+    let timebase = Ratio::integer(LINES_HZ).unwrap();
+    let coding = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
+    let channels = vec![
+        DeclaredChannel::new("D0".into(), DeclaredKind::digital(false))
+            .with_source_name("d0".into()),
+        DeclaredChannel::new(
+            "A".into(),
+            DeclaredKind::analog("V".into(), Ratio::integer(4).unwrap(), coding),
+        )
+        .with_source_name("a".into()),
+    ];
+    let source = SourceHeader::new(SourceFormat::Other("bench".into()), timebase);
+    let d = Declaration::new(timebase, channels, vec![source]).with_overview_shift(12);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    w.run(1, 0, 0).unwrap();
+    let length = edges[edges.len() - 1] + 10;
+    let mut next = 0;
+    for t in (0..length).step_by(4) {
+        while edges.get(next).is_some_and(|&e| e <= t) {
+            w.edge(0, edges[next]).unwrap();
+            next += 1;
+        }
+        // In mV: the level, and a ring after the last edge, over it after a rise and under it
+        // after a fall.
+        let high = next % 2 == 1;
+        let since = next.checked_sub(1).map_or(i64::MAX, |k| t - edges[k]);
+        let ring = (12 - since).max(0) * 40 * if since % 8 < 4 { 1 } else { -1 };
+        let mv = if high { 3300 } else { 500 } + if high { ring } else { -ring };
+        w.sample(1, mv as u64).unwrap();
+    }
+    while let Some(&e) = edges.get(next) {
+        w.edge(0, e).unwrap();
+        next += 1;
+    }
+    file.extend(w.take_output());
+    file.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+    file
 }
 
 /// Irregular's and Shared's timebase: 1 GHz.
@@ -731,6 +824,7 @@ impl Capture {
             Self::Irregular => "irregular",
             Self::Shared => "shared",
             Self::Jittered => "jittered",
+            Self::Persist => "persist",
         }
     }
 
@@ -807,6 +901,7 @@ impl Capture {
                 let options = WriteOptions::default().with_block_bytes(32 << 10);
                 digital_file_with(d, &[edges], end, options)
             }
+            Self::Persist => persist(),
         }
     }
 
@@ -827,6 +922,18 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The persistence bench's sidecar is one the reader keeps whole: 64 tables and no problem.
+    #[test]
+    fn the_persistence_sidecar_holds_64_tables_the_reader_keeps() {
+        use escapement_tickwave_format::annotations::{persistences, resolve};
+        let file = Capture::Clock.write();
+        let header = Footer::parse_file(&file).unwrap().header;
+        let text = persistence_sidecar(&header.content_id.to_string());
+        let (kept, problems) = persistences(&text, &[], &header);
+        assert_eq!((kept.len(), problems), (64, Vec::<String>::new()));
+        assert!(resolve(&text, &[], &header, None).is_ok());
+    }
 
     /// The overlay the egui bench's `overlaid` cases draw is one the reader keeps.
     #[test]

@@ -90,6 +90,15 @@ fn series_fits(name: &str) -> bool {
         && name.len() <= NAME_BYTES
 }
 
+/// A trace's channel, as the table gives it, or why it gives none.
+pub(super) fn trace_channel(fields: &serde_json::Map<String, Value>) -> Result<String, String> {
+    match fields.get("channel") {
+        Some(Value::String(c)) => Ok(c.clone()),
+        Some(_) => Err("a trace's channel is a name".into()),
+        None => Err("a trace names no channel".into()),
+    }
+}
+
 /// One trace, as the table gives it, with its channel's unit, or why it doesn't hold.
 fn trace(v: &Value, header: &Header) -> Result<(OverlayTrace, Option<String>), String> {
     let Some(fields) = v.as_object() else {
@@ -100,12 +109,24 @@ fn trace(v: &Value, header: &Header) -> Result<(OverlayTrace, Option<String>), S
             "a trace: unknown field {key:?}; a trace takes channel, series, colour and dash"
         ));
     }
-    let channel = match fields.get("channel") {
-        Some(Value::String(c)) => c.clone(),
-        Some(_) => return Err("a trace's channel is a name".into()),
-        None => return Err("a trace names no channel".into()),
-    };
+    let channel = trace_channel(fields)?;
     let unit = unit_of(header, &channel)?.map(str::to_owned);
+    let (series, colour, dash) = look(fields, &channel)?;
+    let t = OverlayTrace {
+        channel,
+        series,
+        colour,
+        dash,
+    };
+    Ok((t, unit))
+}
+
+/// A trace's series, colour and dash.
+pub(super) type Look = (Option<String>, Option<Colour>, Option<Vec<f64>>);
+
+/// A trace's look as `fields` give it, or why it doesn't hold, named by its `channel`: an
+/// overlay's trace and a persistence table's are held to the same.
+pub(super) fn look(fields: &serde_json::Map<String, Value>, channel: &str) -> Result<Look, String> {
     let who = |problem: &str| format!("{channel:?}: {problem}");
     let series = match fields.get("series") {
         None => None,
@@ -135,13 +156,7 @@ fn trace(v: &Value, header: &Header) -> Result<(OverlayTrace, Option<String>), S
         },
         Some(_) => return Err(who("dash is a list of numbers")),
     };
-    let t = OverlayTrace {
-        channel,
-        series,
-        colour,
-        dash,
-    };
-    Ok((t, unit))
+    Ok((series, colour, dash))
 }
 
 /// One table, as the file gives it, or every problem with it. `taken` holds the channels the

@@ -37,6 +37,30 @@ fn decoded(fixtures: &Path) -> Vec<u8> {
     out
 }
 
+/// The SWD fixture with a sidecar of persistence views bundled: an edge's anchor with a trace of
+/// its own anchor, and a kind's.
+fn persistence_bundle(fixtures: &Path) -> Vec<u8> {
+    use escapement_tickwave_format::bundle::{Tail, bundled_tail};
+    use escapement_tickwave_format::decode::from_memory;
+    let bytes = fs::read(fixtures.join("identify-swd.tickwave")).unwrap();
+    let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
+    let at = f.trailer.footer_offset as usize;
+    let record = &bytes[at..at + f.trailer.footer_len as usize];
+    let hand = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{}\"\n\n\
+         [[persistence]]\nid = \"eye\"\nanchor = \"SWCLK:rise\"\naround = \"-20ns..80ns\"\n\
+         traces = [{{ channel = \"SWDIO\" }}, {{ channel = \"SWDIO\", anchor = \"SWCLK:fall\" }}]\n\n\
+         [[persistence]]\nid = \"attach\"\nanchor = \"#attach\"\naround = \"0s..1us\"\n\
+         span = \"377ms..378ms\"\ntraces = [{{ channel = \"SWCLK\" }}]\n",
+        f.header.content_id
+    );
+    let files = BTreeMap::from([("identify-swd.annotations.toml".to_owned(), hand)]);
+    match bundled_tail(record, &f, files, 3, from_memory(&bytes)).unwrap() {
+        Tail::Append { keep, tail } => [&bytes[..keep as usize], &tail[..]].concat(),
+        Tail::Recut(_) => panic!("identify-swd's parts don't lie among its data"),
+    }
+}
+
 /// `len` bytes of a fixed stream from `seed`: a structured target reads any bytes as an input.
 fn noise(seed: u64, len: usize) -> Vec<u8> {
     let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
@@ -448,6 +472,7 @@ fn main() {
             .map(|p| (stem(p), fs::read(p).unwrap(), true)),
     );
     recordings.push(("revision".into(), revision(), false));
+    recordings.push(("persistence".into(), persistence_bundle(&fixtures), false));
 
     for (name, bytes, crafted) in &recordings {
         let (name, bytes, crafted) = (name.as_str(), &bytes[..], *crafted);
@@ -667,6 +692,70 @@ fn main() {
             "\n[[overlay]]\nscale = \"own\"\ntraces = [{ channel = \"I\" }, { channel = \"P\" }]\n",
         )
         .as_bytes(),
+    );
+    // A 1.3 file's persistence views, read against unavailable's header: an edge anchor on D with
+    // a span, a paint filter, a shared scale and a trace of its own anchor; a kind's anchor over
+    // an annotation's span, its traces as tables; and a decoded item's anchor. Then each rule
+    // broken: an analog channel's edge, a window after the occurrence, a span past the capture,
+    // a role nobody declares, no scale, a channel twice under one anchor, a fifth analog trace
+    // without a dash, an id given twice and a key unknown; and a 1.2 file that holds one. Then
+    // the same views as JSON, read against identify-swd's header.
+    let persistence = overlaid(
+        ".3",
+        "\n[[role]]\nname = \"probe\"\n\n[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+         inputs = { SWCLK = \"D\", SWDIO = \"D\" }\n\n[[persistence]]\nid = \"eye\"\n\
+         label = \"Eye\"\nanchor = \"D:rise\"\naround = \"-20ns..80ns\"\nspan = \"0s..50us\"\n\
+         paint = { channel = \"D\", role = \"probe\" }\nscale = \"shared\"\n\
+         traces = [{ channel = \"I\", series = \"verge\", colour = [\"#d9480f\", \"#ff8a50\"] }, \
+         { channel = \"J\", dash = [2, 1] }, { channel = \"D\", anchor = \"D:fall\" }]\n\n\
+         [[persistence]]\nid = \"attach\"\nanchor = \"#attach\"\naround = \"0s..1us\"\n\
+         span = \"@attach\"\n\n[[persistence.traces]]\nchannel = \"D\"\n\n\
+         [[persistence.traces]]\nchannel = \"V\"\n\n[[persistence]]\nid = \"transfers\"\n\
+         anchor = \"wire/transfer\"\naround = \"-1us..1us\"\nscale = \"own\"\n\
+         traces = [{ channel = \"V\" }, { channel = \"P\" }]\n",
+    );
+    c.put("annotations", "persistence", persistence.as_bytes());
+    let broken = overlaid(
+        ".3",
+        "\n[[persistence]]\nid = \"a\"\nanchor = \"V:rise\"\naround = \"-20ns..80ns\"\n\
+         traces = [{ channel = \"D\" }]\n\n[[persistence]]\nid = \"b\"\nanchor = \"D:edge\"\n\
+         around = \"10ns..80ns\"\nspan = \"0s..1s\"\npaint = { channel = \"D\", role = \"host\" }\n\
+         traces = [{ channel = \"D\" }]\n\n[[persistence]]\nid = \"c\"\nanchor = \"D:fall\"\n\
+         around = \"-1us..1us\"\ntraces = [{ channel = \"I\" }, { channel = \"J\" }, \
+         { channel = \"D\" }, { channel = \"D\" }]\n\n[[persistence]]\nid = \"d\"\n\
+         anchor = \"#attach\"\naround = \"0s..1us\"\nscale = \"own\"\ntraces = [{ channel = \"I\" }, \
+         { channel = \"J\" }, { channel = \"S\" }, { channel = \"V\" }, { channel = \"P\" }]\n\n\
+         [[persistence]]\nid = \"d\"\nanchor = \"nope/kind\"\naround = \"0s..1us\"\nstride = 2\n\
+         traces = [{ channel = \"D\", width = 2 }]\n",
+    );
+    c.put("annotations", "persistence-broken", broken.as_bytes());
+    c.put(
+        "annotations",
+        "persistence-1.2",
+        overlaid(
+            ".2",
+            "\n[[persistence]]\nid = \"eye\"\nanchor = \"D:rise\"\naround = \"-20ns..80ns\"\n\
+             traces = [{ channel = \"D\" }]\n",
+        )
+        .as_bytes(),
+    );
+    let json = serde_json::json!({
+        "format": "tickwave-annotations/1.3",
+        "recording_id": "blake3:00",
+        "decode": [{"id": "wire", "decoder": "swd", "version": 1,
+                    "inputs": {"SWCLK": "SWCLK", "SWDIO": "SWDIO"}}],
+        "persistence": [
+            {"id": "eye", "anchor": "SWCLK:rise", "around": "-20ns..80ns",
+             "traces": [{"channel": "SWDIO"}, {"channel": "SWCLK", "anchor": "SWCLK:fall"}]},
+            {"id": "reads", "anchor": "wire/transfer", "around": "-1us..4us",
+             "span": "377ms..378ms", "paint": {"channel": "SWDIO", "role": "target"},
+             "traces": [{"channel": "SWDIO", "dash": [2, 1]}]},
+        ],
+    });
+    c.put(
+        "annotations",
+        "persistence-json",
+        &serde_json::to_vec(&json).unwrap(),
     );
     for (name, op) in [
         (

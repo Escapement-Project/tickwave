@@ -14,6 +14,7 @@ mod markers;
 pub mod notes;
 pub mod overlay;
 mod periods;
+pub mod persistence;
 pub mod probe;
 mod query;
 mod read;

@@ -1,0 +1,70 @@
+// A plot's cursors and selection: the rules across its rows and the cursors' flags in its axis
+// band, as a view's timeline and a persistence view draw them alike.
+
+import type { Palette } from "../palette.ts";
+
+/** A plot that holds cursors A and B, in ticks, and a selection; none placed where null. */
+export interface Marked {
+  readonly cursors: { readonly a: number | null; readonly b: number | null };
+  readonly selection: { readonly start: number; readonly end: number } | null;
+  xAt(tick: number): number;
+  measure(text: string, font: string): number;
+}
+
+/** The part of a plot's layout the marks keep to, CSS px. */
+export interface MarksLayout {
+  readonly plotLeft: number;
+  readonly plotRight: number;
+  readonly axisTop: number;
+}
+
+/** A cursor's flag in the axis band: its name, its left edge and its width, CSS px. */
+export interface Flag {
+  readonly name: string;
+  readonly x: number;
+  readonly w: number;
+}
+
+/** Where `m`'s cursor flags go, their names in `font`: kept inside the plot's right edge, and none
+ * for a cursor off the plot. */
+export function flagsOf(m: Marked, l: MarksLayout, font: string): Flag[] {
+  const out: Flag[] = [];
+  for (const [name, tick] of [["A", m.cursors.a], ["B", m.cursors.b]] as const) {
+    if (tick === null) continue;
+    const x = Math.round(m.xAt(tick)) + 0.5;
+    if (x < l.plotLeft || x > l.plotRight) continue;
+    const w = m.measure(name, font) + 8;
+    out.push({ name, x: Math.min(x - 0.5, l.plotRight - w), w });
+  }
+  return out;
+}
+
+/** `m`'s rules in ink from `top` to `bottom`, and with `flags`, its cursors' flags in `font` at the
+ * axis band's top: ink, their names in the page's colour. A plot without an axis passes no flags,
+ * and its font is left as it was. */
+export function drawMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, l: MarksLayout, top: number, bottom: number, flags: { flags: readonly Flag[]; font: string } | null): void {
+  const vline = (tick: number) => {
+    const x = Math.round(m.xAt(tick)) + 0.5;
+    if (x < l.plotLeft || x > l.plotRight) return;
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = p.ink;
+  ctx.lineWidth = 1;
+  if (m.selection) {
+    vline(m.selection.start);
+    vline(m.selection.end);
+  }
+  for (const tick of [m.cursors.a, m.cursors.b]) if (tick !== null) vline(tick);
+  if (!flags) return;
+  ctx.font = flags.font;
+  ctx.textAlign = "left";
+  for (const f of flags.flags) {
+    ctx.fillStyle = p.ink;
+    ctx.fillRect(f.x, l.axisTop + 2, f.w, 16);
+    ctx.fillStyle = p.page;
+    ctx.fillText(f.name, f.x + 4, l.axisTop + 14);
+  }
+}

@@ -41,7 +41,8 @@ The page's address names the recording as `?src=` and its sidecar as `?annotatio
 `?annotation=` too, and it opens at that annotation, or at the decoded item a citation names
 ([Citing a decoded item](#citing-a-decoded-item)). `?window=` gives a span to show as two tick
 counts, such as `?window=377113809+377124212`, and that's how a zoomed-in figure links to the span
-it shows.
+it shows. `?persistence=` names one of the sidecar's persistence views to show in place of the
+timeline ([Persistence views](#persistence-views)).
 
 A recording on another site only opens if that site lets other sites read its files, so its server
 has to answer with an `Access-Control-Allow-Origin` header (CORS).
@@ -548,6 +549,82 @@ decodes from that. Otherwise it decodes from the recording's start, and decodes 
 screen ahead of that pass. A line over the plot says where the record doesn't give an analysis, and
 [how decoding works](../../DECODING.md#checkpoints-and-windows) says the rest.
 
+## Persistence views
+
+A scope's persistence display draws each sweep over the ones before it. Where most sweeps pass, the
+trace is dark, and where few pass, it's faint. A persistence view does the same with a recording. It
+takes a window around each occurrence of an anchor, such as each rise of SWCLK, and lays every
+window over the others. So a clock's jitter, a level that sags now and then, or a rare glitch shows
+at a glance.
+
+A recording's sidecar declares each persistence view in a `[[persistence]]` table
+([Persistence](annotations.html#persistence) in the sidecar's doc). This one lays both lines of the
+SWD example over each other at every rise of SWCLK:
+
+```toml
+[[persistence]]
+id = "rises"
+label = "SWCLK and SWDIO at each SWCLK rise"
+anchor = "SWCLK:rise"
+around = "-500ns..1.5us"
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
+```
+
+An anchor can also be the start of each decoded item of a kind, such as `swd/transfer`, or of each
+annotation of a kind. `span` takes the occurrences from one stretch of the recording, and `paint`
+keeps only those where a channel is painted a role, such as the bits the target drives.
+
+### Opening one
+
+On the Open page, a recording whose sidecar declares persistence views gets a Persistence view
+dropdown under the view. Choose one, and it takes the timeline's place, at the timeline's height,
+so nothing under the view moves. Where a persistence view needs more room than that, the view grows
+to fit it and keeps that height. Choose None to go back to the timeline as you left it.
+
+[![The Open page on the SWD example, its sidecar declaring the table above. The Persistence view dropdown under the view goes from None to "SWCLK and SWDIO at each SWCLK rise", and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, and the key "share of 7,643 occurrences". Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
+
+The page's address, and its link to share, name the view you chose, as `?persistence=rises`, so the
+link opens on it. A page shows one with the view's `persistence` attribute
+([Elements](elements.html)).
+
+### Reading one
+
+- **The rows.** The time axis gives the time from the anchor, and a rule across the rows marks 0,
+  where each occurrence lies. Each digital trace has a row of its own. The analog and derived
+  traces share one row, with a key and a scale, as [channels in one row](#channels-in-one-row) do.
+- **The shade.** A pixel's shade is the share of the occurrences whose trace passes through it. One
+  occurrence gives the faintest shade and all of them the trace's full colour, on a log scale in
+  between. An occurrence counts once in a pixel, however often it crosses it.
+- **The key.** On the toolbar, where the roles' key sits, each trace's swatch shades from one
+  occurrence to all of them, and the words say how many occurrences are in. The view folds them in
+  from the recording's start, each over the ones before, and grows denser as the key counts up, from
+  "share of 1,024 so far, of 7,643" to "share of 7,643 occurrences". A view with none says so.
+- **The pointer.** Point at a trace, and the label gives the time from the anchor and how many of
+  the occurrences passed through that pixel, with their share.
+
+![The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key on the toolbar reads "share of 7,643 occurrences", and the pointer on SWCLK's high level just past 0.5 µs reads "+553 ns from the anchor · 296 of 7,643 occurrences, 3.9 %"](img/viewer/persistence-day.webp)
+
+A view whose anchor, `paint` or `span` needs decoded items waits for the decode, and its key says
+so.
+
+### Moving and measuring
+
+A persistence view takes the timeline's gestures and keys, inside the window around each
+occurrence.
+
+- **Zoom and move** as on the timeline. The view stretches what it shows at once, then folds again
+  at the new zoom once you stop.
+- **Home**, or Fit the window around each occurrence in the ⋯ menu, shows the whole window again,
+  and each analog trace's whole range.
+- **Cursors and spans** are placed as on the timeline, but a cursor doesn't snap to an edge. They
+  measure time from the anchor: the readout gives cursors A and B from the anchor and B − A, and a
+  span's start and end from the anchor and its duration.
+- **The analog row's scale** zooms and moves as an overlaid row's does. Enter or a double click
+  fits it to the values the fold has met in the window.
+
+The stepper and the Panel button hide while a persistence view shows. Back on the timeline, its
+window, cursors and selection are as you left them.
+
 ## Editing annotations
 
 On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
@@ -624,6 +701,9 @@ Tab reaches the panel's tabs after the plot, with the readout between them where
 beside the plot. It reaches each decoded track's name after the rows' lower edges, then its grip,
 then its ⋯.
 
+A persistence view's plot takes the same keys, inside the window around each occurrence. There,
+Home shows that whole window, with each analog trace's whole range, and Enter only places cursors.
+
 ## What a reading can be trusted to
 
 - **A time** is never finer than the recording's tick, the time its source resolved, and a readout
@@ -653,6 +733,10 @@ then its ⋯.
 - **A decoded item** from a window the decoder's pass hasn't reached is provisional: it says what it
   couldn't know, and draws pale and dashed until the pass makes it exact. A decoded item's or an
   annotation's measure keeps to the digits the recording supports.
+- **A persistence view's count** is exact while each occurrence's window holds at most 64 edges or
+  samples a pixel column. Zoomed out past that, an occurrence draws from the recording's overview,
+  whose stretches lie where the recording puts them, not where the occurrence does. A pixel there
+  counts the occurrences whose overview reaches it.
 
 ## When a recording won't open or convert
 
@@ -696,7 +780,12 @@ Each case gives what you see, why it happens, and what to do.
 - **"The decoders' change can't go into the sidecar: …"** This shows on the Open page, beside Edit
   annotations. The view decodes as you changed it, but the sidecar's file can't take the tables,
   and the rest of the line says why, such as where the file writes its `decode` tables as an inline
-  array. Edit the file's `[[decode]]` tables by hand ([Decoding](annotations.html#decoding)).
+  array, or where a persistence view's anchor needs an analysis the change removes. Edit the file's
+  `[[decode]]` tables by hand ([Decoding](annotations.html#decoding)).
+- **"persistence "…": the sidecar has no [[persistence]] table "…""** The page's address, or the
+  link you followed, names a persistence view the sidecar doesn't declare. The view shows the
+  timeline instead, and the Persistence view dropdown lists the views the sidecar has
+  ([Persistence views](#persistence-views)).
 
 ## Where next
 

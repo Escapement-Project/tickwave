@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt::Write;
 
+use base64::Engine;
 use escapement_tickwave_view::overlay::{self, TraceColour};
 use escapement_tickwave_view::roles::{self, Host, LookColour};
 
@@ -239,7 +240,8 @@ fn uses(items: &[Item], out: &mut BTreeSet<(Paint, Use)>) {
             | Item::Text { paint, .. }
             | Item::Strip { paint, .. }
             | Item::Area { paint, .. }
-            | Item::Dots { paint, .. } => {
+            | Item::Dots { paint, .. }
+            | Item::Shade { paint, .. } => {
                 out.insert((*paint, Use::Fill));
             }
             Item::Path { paint, .. } | Item::Outline { paint, .. } => {
@@ -286,7 +288,8 @@ fn style(scene: &Scene) -> Result<String, Error> {
     Ok(css)
 }
 
-fn items(out: &mut String, items: &[Item], clips: &mut usize) {
+/// `items` written to `out`, `ids` the clips and masks written before them.
+fn items(out: &mut String, items: &[Item], ids: &mut usize) -> Result<(), Error> {
     for item in items {
         match item {
             Item::Rect {
@@ -461,8 +464,8 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                 rects,
                 items: inner,
             } => {
-                *clips += 1;
-                let id = *clips;
+                *ids += 1;
+                let id = *ids;
                 let _ = write!(out, "<clipPath id=\"c{id}\">");
                 for (x, y, w, h) in rects {
                     let _ = write!(
@@ -475,11 +478,59 @@ fn items(out: &mut String, items: &[Item], clips: &mut usize) {
                     );
                 }
                 let _ = writeln!(out, "</clipPath>\n<g clip-path=\"url(#c{id})\">");
-                self::items(out, inner, clips);
+                self::items(out, inner, ids)?;
                 out.push_str("</g>\n");
+            }
+            Item::Shade {
+                left,
+                top,
+                width,
+                height,
+                alpha,
+                paint,
+            } => {
+                // A rect in the trace's class under a mask of the shade's opacities, so its colour
+                // still follows the reader's face.
+                *ids += 1;
+                let id = *ids;
+                let png = mask_png(*width, *height, alpha)?;
+                let (x, y, w, h) = (
+                    num(*left),
+                    num(*top),
+                    num(*width as f64),
+                    num(*height as f64),
+                );
+                let place = format!(r#"x="{x}" y="{y}" width="{w}" height="{h}""#);
+                let _ = write!(
+                    out,
+                    r#"<mask id="m{id}" maskUnits="userSpaceOnUse" {place}><image {place} "#
+                );
+                let _ = write!(
+                    out,
+                    r#"preserveAspectRatio="none" image-rendering="optimizeSpeed" "#
+                );
+                let _ = writeln!(
+                    out,
+                    r#"href="data:image/png;base64,{}"/></mask>"#,
+                    base64::engine::general_purpose::STANDARD.encode(png)
+                );
+                let class = class(*paint, Use::Fill);
+                let _ = writeln!(out, r#"<rect {place} class="{class}" mask="url(#m{id})"/>"#);
             }
         }
     }
+    Ok(())
+}
+
+/// A shade's opacities as a PNG whose alpha is each, for a mask.
+#[cfg(feature = "png")]
+fn mask_png(width: u32, height: u32, alpha: &[u8]) -> Result<Vec<u8>, Error> {
+    crate::png::mask(width, height, alpha)
+}
+
+#[cfg(not(feature = "png"))]
+fn mask_png(_: u32, _: u32, _: &[u8]) -> Result<Vec<u8>, Error> {
+    Err(Error::Persistence(crate::NO_PNG.into()))
 }
 
 impl Scene {
@@ -499,7 +550,7 @@ impl Scene {
             num(self.height * s)
         );
         let _ = writeln!(out, "<style>\n{}\n</style>", style(self)?);
-        items(&mut out, &self.items, &mut 0);
+        items(&mut out, &self.items, &mut 0)?;
         out.push_str("</svg>\n");
         Ok(out)
     }

@@ -1,0 +1,63 @@
+# fixtures/identify-swd.tickwave's persistence views from a host's sidecar: a span as times and as a
+# hand-written annotation's id, which fold the same rises; a decoded anchor over an alias's span; a
+# paint filter on the decoded role; and a decoded kind its decoder doesn't declare.
+format = "tickwave-annotations/1.3"
+recording = "identify-swd.tickwave"
+recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[annotation]]
+id = "read"
+ref = "swd/transfer/377095057"
+label = "The read"
+
+[[annotation]]
+id = "span"
+start = "377.05 ms"
+end = "377.12 ms"
+label = "Hand-written"
+
+[[persistence]]
+id = "times"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "377.05ms..377.12ms"
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
+
+[[persistence]]
+id = "hand"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "@span"
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
+
+[[persistence]]
+id = "alias"
+anchor = "swd/transfer"
+around = "-2us..60us"
+span = "@read"
+traces = [{ channel = "SWDIO" }]
+
+[[persistence]]
+id = "target"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+paint = { channel = "SWDIO", role = "target" }
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "whole"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "kind"
+anchor = "swd/transfr"
+around = "-1us..3us"
+traces = [{ channel = "SWCLK" }]

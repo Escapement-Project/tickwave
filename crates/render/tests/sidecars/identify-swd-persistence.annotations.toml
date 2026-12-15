@@ -1,0 +1,109 @@
+# web/fixtures/identify-swd.tickwave's persistence views: a span as times, as a hand-written
+# annotation's id, a generated one's and an alias's; a decoded anchor, a paint filter, a dash, and
+# a kind and a role no decoder declares.
+format = "tickwave-annotations/1.3"
+recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+include = ["identify-swd-persistence.marks.jsonl"]
+
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[annotation]]
+id = "read"
+ref = "swd/transfer/377095057"
+label = "The read"
+
+[[annotation]]
+id = "none"
+ref = "swd/transfer/377060000"
+label = "Nothing"
+
+[[annotation]]
+id = "span"
+start = "377.05 ms"
+end = "377.12 ms"
+label = "Hand-written"
+
+[[persistence]]
+id = "times"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "377.05ms..377.12ms"
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
+
+[[persistence]]
+id = "hand"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "@span"
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "generated"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "@marks/window/1"
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "whole"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "alias"
+anchor = "swd/transfer"
+around = "-2us..60us"
+span = "@read"
+traces = [{ channel = "SWDIO" }]
+
+[[persistence]]
+id = "missing"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "@none"
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "target"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+paint = { channel = "SWDIO", role = "target" }
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "dashed"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+traces = [{ channel = "SWCLK", dash = [2, 1] }]
+
+[[persistence]]
+id = "kind"
+anchor = "swd/transfr"
+around = "-1us..3us"
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "role"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+paint = { channel = "SWDIO", role = "targt" }
+traces = [{ channel = "SWCLK" }]
+
+[[persistence]]
+id = "swapped"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "377.05ms..377.12ms"
+traces = [{ channel = "SWDIO" }, { channel = "SWCLK" }]
+
+[[persistence]]
+id = "mixed"
+anchor = "SWCLK:rise"
+around = "-1us..3us"
+span = "@read"
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO", anchor = "swd/transfer" }]

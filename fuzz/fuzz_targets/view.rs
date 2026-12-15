@@ -1,14 +1,19 @@
 //! The view's `Recording::open` on any file, and on a file that opens: queries, an extend, the
-//! statistics, the markers by range and whole, edges read and counted, and the readers' helpers,
-//! at spans and columns the input picks.
+//! statistics, the markers by range and whole, edges read and counted, its persistence views,
+//! their rows and a short fold of each, and the readers' helpers, at spans and columns the input
+//! picks.
 #![no_main]
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use arbitrary::{Arbitrary, Unstructured};
+use escapement_tickwave_view::persistence::{Fold, Grid, Persistence, Progress, Row, RowGrid};
+use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{
-    Cache, MarkerCursor, MarkerQuery, Query, Recording, probe, readouts, runs, spans,
+    Cache, ChannelKind, MarkerCursor, MarkerQuery, Query, Recording, persistence, probe, readouts,
+    runs, spans,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -40,6 +45,51 @@ struct Asks {
     moved: u16,
     stats: (At, At),
     index: u64,
+}
+
+/// A short fold of table `p`: its rows on a grid of a few columns over its window, the
+/// annotations its host would give over `span`, and a few steps of at most `a.limit` occurrences.
+fn fold(rec: &Recording, p: &Persistence, a: &Asks, span: Range<i64>, cancel: &AtomicBool) {
+    let digital = |c: usize| {
+        matches!(
+            rec.channels().get(c).map(|ch| &ch.kind),
+            Some(ChannelKind::Digital)
+        )
+    };
+    let mut top = 0;
+    let rows = (persistence::rows(p, digital).iter())
+        .map(|row| {
+            let values = match row {
+                Row::Analog { traces } => {
+                    vec![Some(ValueRange { lo: -1.0, hi: 1.0 }); traces.len()]
+                }
+                _ => Vec::new(),
+            };
+            top += 4;
+            RowGrid::new(top - 4, 4, values)
+        })
+        .collect();
+    let grid = Grid::new(p.around(), u32::from(a.columns % 64) + 1, rows);
+    let Ok(mut fold) = Fold::new(p, grid) else {
+        return;
+    };
+    if let Ok(given) = persistence::annotation_given(rec, p, span) {
+        fold.give(given);
+    }
+    for _ in 0..8 {
+        match fold.step(rec, u64::from(a.limit) + 1, cancel) {
+            Ok(Progress::Folded(_)) => {}
+            _ => break,
+        }
+    }
+    let _ = persistence::waiting_words(&fold.needs(), None);
+    let _ = (
+        fold.total(0),
+        fold.complete(),
+        fold.counts(0),
+        fold.values(0),
+        fold.at(0, 1),
+    );
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -103,6 +153,20 @@ fuzz_target!(|data: &[u8]| {
     let _ = readouts::format_interval(to.saturating_sub(from), rec.timebase(), step);
     let _ = readouts::format_brief(to.saturating_sub(from), rec.timebase(), step);
     let _ = readouts::format_rate(3, to.saturating_sub(from), rec.timebase(), 1, step);
+    if let Ok(tables) = rec.persistences() {
+        for p in &tables {
+            let _ = persistence::rows(p, |c| c < n);
+            fold(&rec, p, &a, from..to, &cancel);
+        }
+    }
+    let _ = persistence::shade(u32::from(a.columns), a.index);
+    let _ = persistence::reading_words(
+        to.saturating_sub(from),
+        rec.timebase(),
+        step,
+        u32::from(a.limit),
+        a.index,
+    );
     for c in 0..=n {
         let _ = rec.edges(c, from, to, &cancel);
         let _ = rec.edge_count(c, from, to, &cancel);

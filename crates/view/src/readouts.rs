@@ -436,11 +436,16 @@ pub fn format_code(
 
 /// `n` with its digits grouped in threes, as `Intl.NumberFormat("en")` writes an integer.
 pub fn format_count(n: i64) -> String {
-    let digits = n.unsigned_abs().to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
-    if n < 0 {
-        out.push('-');
+    match n < 0 {
+        true => format!("-{}", grouped(n.unsigned_abs())),
+        false => grouped(n.unsigned_abs()),
     }
+}
+
+/// `format_count` of a count no sign can come with.
+pub(crate) fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');

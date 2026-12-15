@@ -1,7 +1,7 @@
 // The page's side of decoding: one decode worker a page, started from beside this module the first
 // time a recording is bound for decoding, and a `Decoding` for each recording bound in it.
 
-import type { Analysis, Waiting } from "../annotations.ts";
+import type { Analysis, DeclaredPersistence, Waiting } from "../annotations.ts";
 import { aborted } from "../source.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { startWorker } from "../wasm/start.ts";
@@ -11,6 +11,7 @@ import type {
   Bound,
   Change,
   Cited,
+  CountAt,
   DecodePush,
   DecodeRequest,
   DecodeWindow,
@@ -19,6 +20,9 @@ import type {
   ItemKey,
   LaneAnswer,
   ListPage,
+  PersistGiven,
+  PersistGrid,
+  PersistLook,
   Ranked,
   Selected,
   SpanListed,
@@ -226,5 +230,64 @@ export class Decoding {
   async close(): Promise<void> {
     listeners.delete(this.key);
     await call({ op: "close", key: this.key });
+  }
+}
+
+/** What a fold pushes: its image as it grows, or the read that stopped it. */
+export type FoldPush = Extract<DecodePush, { push: "persisted" } | { push: "failed" }>;
+
+/** A persistence view's fold, in the decode worker beside the recording's decode. */
+export class Persisting {
+  readonly key: string;
+
+  private constructor(key: string) {
+    this.key = key;
+  }
+
+  /** Starts the fold of `table` over a recording, into `grid`, shaded in `colours`, with what the
+   * page resolved. `decoding`, the view's decode, feeds it where the table needs decoded items.
+   * `onPush` hears its image as it grows. */
+  static async start(
+    target: { readonly url: string; readonly tail?: FileTail } | { readonly file: File },
+    table: DeclaredPersistence,
+    grid: PersistGrid,
+    colours: readonly PersistLook[],
+    given: PersistGiven,
+    decoding: Decoding | null,
+    onPush: (p: FoldPush) => void,
+    options: { readonly timeout?: number; readonly keepBytes?: number; readonly signal?: AbortSignal } = {},
+  ): Promise<Persisting> {
+    const key = `persisting-${nextKey++}`;
+    listeners.set(key, (p) => {
+      if (p.push === "persisted" || p.push === "failed") onPush(p);
+    });
+    const { signal, ...rest } = options;
+    try {
+      await call({ op: "persist", key, ...target, ...rest, decode: decoding?.key, table, grid, colours, given }, signal);
+      return new Persisting(key);
+    } catch (e) {
+      listeners.delete(key);
+      throw e;
+    }
+  }
+
+  /** More of what the page resolved. */
+  give(given: PersistGiven): Promise<null> {
+    return call({ op: "persistGiven", key: this.key, given });
+  }
+
+  /** The traces' looks on another face: the image comes again shaded so, with no refold. */
+  colours(colours: readonly PersistLook[]): Promise<null> {
+    return call({ op: "persistColours", key: this.key, colours });
+  }
+
+  /** Each trace's count at device pixel (`x`, `y`) of the grid. */
+  at(x: number, y: number, signal?: AbortSignal): Promise<CountAt[]> {
+    return call({ op: "persistAt", key: this.key, x, y }, signal);
+  }
+
+  async stop(): Promise<void> {
+    listeners.delete(this.key);
+    await call({ op: "persistStop", key: this.key });
   }
 }

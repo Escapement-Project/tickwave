@@ -21,15 +21,15 @@ reader's computer.
 | `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, render, repair and re-cut |
 | `crates/wasm` | the same decoder compiled to WASM, for the browser |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
-| `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel |
-| `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, the rows a sidecar overlays, and the web's readouts, times, value scale, time axis and point probes |
+| `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel, and folding its persistence views |
+| `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, the rows a sidecar overlays, the fold of a persistence view, and the web's readouts, times, value scale, time axis and point probes |
 | `crates/egui` | the native renderer: draws analog traces, in rows of their own or overlaid, and digital lanes through `crates/view`, with an overview strip. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
-| `crates/render` | `tickwave render`'s drawing: a window of a recording laid out as the web view lays it out, through `crates/view` and `crates/present`, its text shaped in the site's fonts, written as an SVG or a PNG |
+| `crates/render` | `tickwave render`'s drawing: a window of a recording, or one of its persistence views, laid out as the web view lays it out, through `crates/view` and `crates/present`, its text shaped in the site's fonts, written as an SVG or a PNG |
 | `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
 | `crates/desktop` | the Escapement Project's face for its desktop apps, the native viewer and Verge: the design tokens, the fonts, egui's widgets set in them, following the desktop's day or night and reduced motion, and work and file dialogs that leave the window drawing |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, and a clock's sessions and bursts on any channel |
-| `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items and a reader's changes. `crates/egui` and `crates/render` draw from it, and it builds for wasm32 |
+| `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items, a reader's changes and the spans a persistence view walks. `crates/egui` and `crates/render` draw from it, and it builds for wasm32 |
 | `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, `tickwave render`'s drawing, and reading zips and sigrok files |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
@@ -49,7 +49,8 @@ reader's computer.
 - `testdata/charts/README.md`: the recipe fixture `tickwave chart`'s tests and the chart's parser share.
 - `site/docs/getting-started.md`: a first sitting, from a recording in the browser to a decoded item
   cited, then a capture of your own on the command line.
-- `site/docs/viewer.md`: reading a recording in the viewer, decoding it, and the viewer's keys.
+- `site/docs/viewer.md`: reading a recording in the viewer, decoding it, its persistence views, and
+  the viewer's keys.
 - `site/docs/converter.md`: every command of the converter.
 - `site/docs/render.md`: drawing a window of a recording as an SVG or a PNG, with `tickwave render`.
 - `site/docs/worked-example.md`: a published capture's citations, checked from the command line and

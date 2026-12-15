@@ -201,7 +201,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Viewer",
     markdown: readFileSync(join(site, "docs/viewer.md"), "utf8"),
-    description: "Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.",
+    description: "Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, persistence views, the keys, and what to do when a recording won't open.",
     source: "site/docs/viewer.md",
   },
   {
@@ -217,7 +217,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Render",
     markdown: readFileSync(join(site, "docs/render.md"), "utf8"),
-    description: "A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays and decoded tracks.",
+    description: "A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays, decoded tracks and persistence views.",
     source: "site/docs/render.md",
   },
   {

@@ -24,6 +24,8 @@ const web = fileURLToPath(new URL("..", import.meta.url));
 const site = join(web, "dist", "site");
 const imgRoot = join(web, "..", "site", "docs", "img");
 const check = process.argv.includes("--check");
+/** The content id of the SWD example, identify-swd.tickwave, which a sidecar written for it names. */
+const IDENTIFY_SWD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
  * taken at, the docs' column width (720 px) at most, so a 960 px page keeps the UI's text close to
@@ -353,7 +355,7 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
 
 /** The viewer (site/docs/viewer.md): the Open page's ways in, a GitHub attachment's two steps, a
  * channel read under the pointer, a span measured, annotations, SWD decoded into tracks, the List,
- * a track's dialog and the annotation editor. */
+ * a track's dialog, the annotation editor and a persistence view. */
 async function viewer(page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "viewer");
   mkdirSync(dir, { recursive: true });
@@ -547,6 +549,109 @@ async function viewer(page: Page, face: Face): Promise<void> {
   if ((await view.locator('[part~="panel"] select').nth(1).locator("option", { hasText: "the window" }).count()) !== 1) fail("the List's second dropdown offers no window to list");
   await page.waitForTimeout(500);
   await still(page, view.locator('[part~="panel"]'), f("list"));
+
+  await persistenceViews(page, f);
+}
+
+/** The viewer's persistence views (site/docs/viewer.md, "Persistence views"): the doc's table, in a
+ * sidecar of the SWD example, chosen from the Open page's dropdown and zoomed into, as a clip; then
+ * the whole window, folded, with the pointer reading a pixel. */
+async function persistenceViews(page: Page, f: (name: string, ext?: string) => string): Promise<void> {
+  const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8");
+  const table = /^## Persistence views$[\s\S]*?^```toml\n([\s\S]*?)^```$/m.exec(doc)?.[1];
+  if (!table) fail("the viewer's doc has no table under Persistence views");
+  const id = /^id = "([^"]+)"$/m.exec(table)?.[1];
+  const label = /^label = "([^"]+)"$/m.exec(table)?.[1];
+  if (!id || !label) fail("the viewer's table has no id or label");
+  if (!doc.includes(`\`?persistence=${id}\``)) fail(`the viewer's doc doesn't give the link's ?persistence=${id}`);
+  swdToScratch();
+  writeFileSync(
+    join(scratch, "persistence.annotations.toml"),
+    `format = "tickwave-annotations/1.3"\nrecording = "identify-swd.tickwave"\nrecording_id = "${IDENTIFY_SWD_ID}"\n\n${table}`,
+  );
+  const view = await openPage(page, "src=scratch/identify-swd.tickwave&annotations=scratch/persistence.annotations.toml");
+  await settled(view);
+  const picker = page.getByLabel("Persistence view", { exact: true });
+  await picker.waitFor();
+  const options = await picker.locator("option").allTextContents();
+  if (options.join("|") !== `None|${label}`) fail(`the Persistence view dropdown offers ${JSON.stringify(options)}`);
+  const key = view.locator('[part="key"]');
+  const complete = async () => {
+    await page.waitForFunction((v) => /^share of [\d,]+ occurrences$/.test((v.shadowRoot!.querySelector('[part="key"]') as HTMLElement).innerText.trim()), await view.elementHandle(), { timeout: 30_000 });
+    await settled(view);
+  };
+
+  // The table chosen from the dropdown, the view folding in the timeline's place, then a zoom in
+  // about the rise at 0, which stretches what it showed and folds again.
+  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await unfocus(page);
+  await hintGone(page);
+  const height = (await boxOf(view.locator(".plot"))).height;
+  const region = async () => {
+    const [v, t] = [await boxOf(page.locator("#view")), await boxOf(page.locator("#tables"))];
+    return { x: v.x, y: v.y, width: v.width, height: Math.min(t.y + t.height - v.y + 8, VIEWPORT.height - v.y) };
+  };
+  await clip(page, region, f("persistence-open", "mp4"), async () => {
+    const t = await boxOf(picker);
+    await page.mouse.move(t.x - 40, t.y + 30, { steps: 1 });
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 });
+    await page.waitForTimeout(400);
+    await picker.selectOption(id);
+    await complete();
+    await page.waitForTimeout(600);
+    const plot = await boxOf(view.locator(".persistence"));
+    // The rise at 0 lies a quarter of the way along the window, -500 ns to 1.5 µs, which starts
+    // past the names column.
+    const [x, y] = [plot.x + plot.width * 0.28, plot.y + plot.height * 0.4];
+    await page.mouse.move(x, y, { steps: 16 });
+    await page.keyboard.down("Control");
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.wheel(0, -120);
+      await page.waitForTimeout(60);
+    }
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(400);
+    await complete();
+    await page.mouse.move(x + 40, y + 200, { steps: 8 });
+  });
+  if ((await view.getAttribute("persistence")) !== id) fail(`choosing "${label}" sets the view's persistence to ${await view.getAttribute("persistence")}`);
+  if ((await boxOf(view.locator(".plot"))).height !== height) fail("the plot's height changes as the persistence view takes the timeline's place");
+  const shared = new URL((await page.locator("#share a").getAttribute("href"))!).searchParams.get("persistence");
+  if (shared !== id) fail(`the link to share names persistence ${shared}`);
+
+  // The whole window again, from the ⋯ menu, folded; the pointer on SWCLK's high level after its
+  // usual fall, where only the occurrences whose next fall comes late pass.
+  await view.locator('[part~="toolbar-menu-button"]').click();
+  const fit = view.getByRole("menuitem", { name: "Fit the window around each occurrence" });
+  await fit.waitFor();
+  await fit.click();
+  await complete();
+  const said = await key.innerText();
+  if (!/^share of [\d,]+ occurrences$/.test(said.trim())) fail(`the persistence view's key reads "${said}"`);
+  if (!doc.includes(`"${said.trim()}"`)) fail(`the viewer's doc doesn't quote the key, "${said.trim()}"`);
+  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await unfocus(page);
+  await hintGone(page);
+  const reading = view.locator('.persistence [part="reading"]');
+  const plot = await boxOf(view.locator(".persistence"));
+  let read = "";
+  for (let x = plot.x + plot.width * 0.55; x < plot.x + plot.width * 0.8 && !read; x += 4) {
+    for (let y = plot.y + 4; y < plot.y + plot.height * 0.3; y += 2) {
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(40);
+      const text = (await reading.isVisible()) ? (await reading.innerText()).trim() : "";
+      const share = /, ([\d.]+)\s%$/u.exec(text)?.[1];
+      if (share && Number(share) > 2 && Number(share) < 50) {
+        read = text;
+        break;
+      }
+    }
+  }
+  if (!/^\+[\d.]+\s[µn]s from the anchor · [\d,]+ of [\d,]+ occurrences, [\d.]+\s%$/u.test(read)) fail(`no pixel on SWCLK past its fall reads as a share of the occurrences: "${read}"`);
+  // The figure's alt text quotes it, with plain spaces.
+  if (!doc.includes(`"${read.replace(/\s/gu, " ")}"`)) fail(`the viewer's doc doesn't quote the pointer's reading, "${read}"`);
+  await page.waitForTimeout(400);
+  await still(page, page.locator("#view"), f("persistence"), 0, true);
 }
 
 /** The converter (site/docs/converter.md): a Saleae export converted on the Open page, two of its
@@ -791,7 +896,7 @@ async function elements(page: Page, face: Face): Promise<void> {
   // sidecar's table: its popover's line on where the item stands, and the button.
   writeFileSync(join(scratch, "decode.annotations.toml"), `format = "tickwave-annotations/1.1"
 recording = "identify-swd.tickwave"
-recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+recording_id = "${IDENTIFY_SWD_ID}"
 
 [[decode]]
 id = "swd"
@@ -951,12 +1056,13 @@ async function readme(page: Page, face: Face): Promise<void> {
   await page.setViewportSize(VIEWPORT);
 }
 
-/** Rendering a figure (site/docs/render.md): `tickwave render`'s own PNGs of synthetic fixtures, at
- * the docs' column width and SCALE, in the face's colours, kept as lossless WebP as the other
- * figures are, so their pixels are the PNG's: the overlaid rails and load whole; one SWD transfer
- * by its citation, as an inset shows it; and the whole SWD fixture, each box's label the fullest
- * that fits. Each is drawn as an SVG too, whose text holds what the doc quotes. They need the
- * converter built (target/release/tickwave), and are skipped without it. */
+/** Rendering a figure (site/docs/render.md): `tickwave render`'s own PNGs of the fixtures, at the
+ * docs' column width and SCALE, in the face's colours, kept as lossless WebP as the other figures
+ * are, so their pixels are the PNG's: the overlaid rails and load whole; one SWD transfer by its
+ * citation, as an inset shows it; the whole SWD fixture, each box's label the fullest that fits;
+ * and the doc's persistence view of the SWD example. Each is drawn as an SVG too, whose text holds
+ * what the doc quotes. They need the converter built (target/release/tickwave), and are skipped
+ * without it. */
 async function renderFigures(_page: Page, face: Face): Promise<void> {
   const repo = join(web, "..");
   const cli = join(repo, "target", "release", "tickwave");
@@ -967,10 +1073,17 @@ async function renderFigures(_page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "render");
   mkdirSync(dir, { recursive: true });
   const swd = ["testdata/decoders/swd-wait-runs.tickwave", "--sidecar", "crates/render/tests/sidecars/swd-wait-runs.annotations.toml"];
+  // The doc's sidecar of the SWD example, its tables under the head every sidecar of it takes.
+  const doc = readFileSync(join(repo, "site", "docs", "render.md"), "utf8");
+  const tables = /^## Persistence views$[\s\S]*?^```toml\n([\s\S]*?)^```$/m.exec(doc)?.[1];
+  if (!tables) fail("the render doc has no sidecar under Persistence views");
+  const target = join(scratch, "target.annotations.toml");
+  writeFileSync(target, `format = "tickwave-annotations/1.3"\nrecording = "identify-swd.tickwave"\nrecording_id = "${IDENTIFY_SWD_ID}"\n\n${tables}`);
   const figures: { name: string; args: string[]; quotes: string[] }[] = [
     { name: "rails", args: ["web/fixtures/overlaid.tickwave", "--sidecar", "web/fixtures/overlaid.annotations.toml"], quotes: ["The load is on", "Rails", "V5", "V3", "V1", "6 V", "1 V", "I / P", "150 mA", "400 mW", "EN"] },
     { name: "transfer", args: [...swd, "--annotation", "swd/transfer/23510"], quotes: ["Read AP 0x0C: OK, 0x24770011", "Request", "OK", "Data and parity", "0x9F"] },
     { name: "whole", args: swd, quotes: ["Read AP 0x0C: 40 WAIT in 600 µs, then OK", "AP", "DP", "WAIT runs", "bits"] },
+    { name: "target", args: ["web/fixtures/identify-swd.tickwave", "--sidecar", target, "--persistence", "target"], quotes: ["SWCLK", "SWDIO", "share of 4,716 occurrences", "−100 ns", "0 ns", "700 ns"] },
   ];
   // A figure and its unit are joined by a no-break space, which the quotes write as a space.
   const unescape = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/ /g, " ");

@@ -27,7 +27,7 @@ use crate::text::{Face, Text};
 pub(crate) const ROW: f64 = 72.0;
 pub(crate) const ABOVE: f64 = 8.0;
 /// A value range spans its row less this at either end (`valueY`).
-const INSET: f64 = 6.0;
+pub(crate) const INSET: f64 = 6.0;
 /// The samples stand this far apart, in CSS px, before each takes a dot.
 const DOTS_APART: f64 = 8.0;
 
