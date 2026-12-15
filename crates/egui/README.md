@@ -31,7 +31,8 @@ their heights again as the graph grows. A handle moved while they give way keeps
 height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
-the graph's height is fixed, the time axis, the key, and the lane of notes where it shows.
+the graph's height is fixed, the head bands of a shaped graph's groups ([Shaping](#shaping)), the
+time axis, the key, and the lane of notes where it shows.
 
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
@@ -479,6 +480,59 @@ longer than a frame at 60 Hz.
 
 The strip has a time axis along its foot. A click or a drag on it centres the window. A handle
 at each end of the window drags that end, at least one tick short of the other.
+
+## Shaping
+
+`Graph::shaping` shapes the rows as the web view's shaping editor does, from a `ShapeState` the host
+keeps as it keeps a `ViewState`. The state holds each channel's move along the axis, in ticks, later
+where positive (`offset`, `set_offset`), and the span of its own data it keeps, in its own ticks
+before the move (`keep`, `set_keep`). Each row draws at its channel's move, and the parts of its
+data outside the kept span fade under the surface.
+
+A grip at the left of each row's name moves its channel. A drag sideways moves it in time, an edge
+of it landing on another row's edge shown within 6 points unless Alt is held, and a drag up or down
+over another row moves its row there. A bar at each end of the kept span trims it: a drag moves that
+end, landing on the channel's own edge shown within 6 points, else on the nearest whole tick. An
+edge is shown where the answer held reads the channel's columns from its edges, so a window too
+crowded for that snaps to none. With a grip's focus, ← and → move the channel about a point's worth,
+ten with Shift, and ↑ and ↓ move its row; with a bar's, ← and → move its end, and Home a start bar
+and End an end bar back to the data's own. A grip washes under the pointer and draws its own ring in
+ink with the keys' focus, and a bar shows at full ink while it is pointed at, dragged or focused.
+AccessKit reads a grip as a group named for what it moves and where that lies now, and a bar as a
+slider at its end's time. A derived channel's row, an overlaid row and the row of a channel this
+version can't read have neither.
+
+The graph changes the host's `ShapeState` itself and says what a frame changed in
+`Shown::shape_change`: `ShapeChange::Moved`, `Trimmed`, `Reordered` or `Aligned`, one a frame. A
+frame that both moves a row's channel and its row says it reordered it. The rows stay in the host's
+`Graph::order`: a row moves among them once the host puts its channel where `Reordered` says, and
+its grip stays under the pointer meanwhile.
+
+`ShapeState::set_groups` puts channels in groups, as a merge's recordings are. A band with each
+group's name heads each run of its rows in the host's order, and a channel's grip moves its row only
+among its group's rows. Every channel of a group draws at the group's alignment on top of its own
+move (`align`, `set_align`). A grip on each group's first band aligns the group: a drag sideways
+moves it by the ticks the pointer crosses, an edge of it landing on another row's edge shown within
+6 points, and on its let-go within 24, unless Alt is held. Beside the pointer it says the alignment,
+and held at the plot's edge, or past it, it scrolls the window that way. With its focus, ← and →
+move the group about a point's worth, ten with Shift. It comes before its rows' grips in the focus
+order, and reports `ShapeChange::Aligned`. `ShapeState::moves` gives every channel moved with its
+whole move, its own and its group's alignment, and `clear` puts every channel back where the
+recording has it, keeping the groups.
+
+A frame whose moves differ from those the graph last gave its viewer gives them, and the viewer
+reads its recording moved (`Recording::moved`) from its next query on; while a drag holds a grip or
+a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its
+channel's move since, with a note or a paint on that one channel, so a drag never waits for a query.
+The probe reads none of those rows meanwhile, nor anything while a grip or a bar drags.
+
+`Graph::names` shows the channels listed under names the host gives, in the names column, the
+probe's reading and AccessKit's labels, as the web view shows a name as it is typed. What names a
+channel to the recording keeps its own name: the lane of notes takes the annotations on it, and a
+row draws the paints on it.
+
+The grips' words, what AccessKit reads of a grip and what a group's grip says beside the pointer,
+are held to `testdata/view/shape.json`, which the web's shaping editor reads too.
 
 ## The palette
 

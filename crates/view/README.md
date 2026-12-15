@@ -83,6 +83,16 @@ the source's `m`, origin and the channel's offset, for a readout exact to the so
 as its header states them. `title` and `meta` give the title and metadata the recording states, and
 `sources` the sources it was converted from.
 
+`Recording::moved` gives the recording with each listed channel moved along the axis by its ticks,
+later where positive, read through the same bytes and cache, as the web's convert flow previews a
+move (`web/src/shaped-source.ts`). Every per-channel read answers at the moved ticks: a query's
+columns, edges, gaps, lost spans and samples, `edges`, `edge_count`, `gap_ends`, `known`, `runs`,
+`mapping`, the statistics, and the probe's and the cursors' reads. A read of a span asks the
+channel's data over the span moved back, and nothing is resampled. A channel moved before tick 0
+reaches below it, and `length` and `extent` reach the latest moved end. An annotation on one moved
+channel moves with it, and one on none or several stays. A move replaces the one the recording had,
+so `moved(&[])` reads it unmoved again. `testdata/view/shaped.json` holds its reads to the web's.
+
 `periods` gives a digital channel's periods over a span, as the web viewer's readout counts them:
 how many, the least, median and most, and the running clock. It reads the span's blocks a group at
 a time and never joins their edges, so a span of any length takes bounded memory, and it keeps a
@@ -191,6 +201,7 @@ the writer can still add comes before what it has reported.
 | `roles` | `web/src/roles.ts` | a paint role's look, field by field from the host's setting, held to a declaration's bounds, then its declaration, and for its colour its place; which role draws each stretch of a row; and where a dash's phase starts |
 | `notes` | `web/src/render/notes.ts`, `web/src/render/fit.ts`'s `elide`, the lane's parts of `web/src/annotations.ts` | the annotation lane: which annotations it takes, in what order and with what text (an annotation's `number` value, then its label), where each note lies across the plot and in which sub-lane, a label cut to its room, the span a view shows an annotation over, and the one an inset shows it over (`inset_window`) |
 | `overlay` | `web/src/render/overlay.ts` | overlaid channels: the rows a view lays out for the channels it shows, an overlay's value ranges and scale limits, shared or each its own, the resolution each trace is rounded and marked by (`resolutions`) and its whole range (`wholes`), a gesture on an overlaid row's scale (`zoom_each`, `move_each`), a trace's colour and dash by its place in the list, the neutral dashes' tokens and fallbacks, the length of a trace's swatch in the key, and where a dash cuts a trace drawn as its columns' bands (`dash_runs`). An `Overlay` comes only from `Recording::overlays`: a host chooses among a recording's overlays, and declares none of its own |
+| `shape` | `web/src/shape-rules.ts` | the shaping editor's rules: the least further move that lands an edge of the rows being moved on another row's edge (`snap`), the part of a channel a trim keeps, inside its data and a tick long at least (`held_keep`), and how far a key moves a grip or a trim bar (`key_step`) |
 
 Each port takes the same inputs and gives the same outputs as its TypeScript module, and both are
 tested against the cases in `testdata/view/`.
