@@ -282,3 +282,37 @@ fn save_with_its_sidecar_bundles_the_notes() {
     press(&mut app, &ctx, "Shape again");
     assert!(capture(&mut app).shaping.is_some(), "no ask");
 }
+
+/// In a window narrow enough that the toolbar takes two rows, the line it says once Save has
+/// written the recording ("New sidecar, not saved yet") comes on its last row and leaves it as
+/// tall as it was: Shape again stands where Save did. The editor is open on the capture, so the
+/// toolbar says nothing of it before.
+#[test]
+fn shape_again_stands_where_save_did_in_a_narrow_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("narrow.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
+    press(&mut app, &ctx, "Edit");
+    let narrow = egui::vec2(1280.0, 800.0);
+    let at = |app: &mut App, label: &str| {
+        let mut nodes = Vec::new();
+        for _ in 0..3 {
+            nodes = run_until(app, &ctx, narrow, "a narrow frame", |_| true);
+        }
+        let found = nodes.iter().find(|(l, _)| l == label);
+        found.unwrap_or_else(|| panic!("{label} in {nodes:?}")).1
+    };
+    let save = at(&mut app, "Save swd50-cut.tickwave");
+    let face = at(
+        &mut app,
+        "Day or night: as the desktop is set, or always one of them",
+    );
+    assert!(face.top() > 40.0, "on the toolbar's second row: {face:?}");
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    assert!(capture(&mut app).unsaved(), "a line to say");
+    let said = at(&mut app, "New sidecar, not saved yet");
+    assert!(said.top() > 40.0, "said on the second row: {said:?}");
+    assert_eq!(at(&mut app, "Shape again"), save);
+}

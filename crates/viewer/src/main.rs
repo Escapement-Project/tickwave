@@ -1429,10 +1429,12 @@ fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) ->
 /// comes and goes with it never start a row of their own, so the toolbar keeps its height. A
 /// line in it is cut to what is left (`line`).
 fn rest_of_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    // As tall as the row's controls so far, so what comes in it lines up with them.
+    // As tall as the row's controls so far, so what comes in it lines up with them: the row the
+    // cursor is on, not every row the toolbar has wrapped to, which the toolbar would grow by.
+    let row = Some(ui.cursor().height()).filter(|h| h.is_finite());
     let room = egui::vec2(
         ui.available_size_before_wrap().x.max(0.0),
-        ui.min_rect().height().max(ui.spacing().interact_size.y),
+        row.unwrap_or(0.0).max(ui.spacing().interact_size.y),
     );
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     ui.allocate_ui_with_layout(room, layout, add).inner
