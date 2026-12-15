@@ -390,7 +390,9 @@ An annotation's paint there wins over a decoded item's, whatever their order, an
 the latest in sidecar order wins, as in a view (Roles). Where two analyses' items paint it there,
 the later analysis's wins. Analyses run in the order of their `[[decode]]` tables, each after the
 analyses it reads. The role is one the sidecar declares. Where the file keeps a `[[decode]]` table,
-it may be any role instead, because a decoder may declare it.
+it may be any role instead, because a decoder may declare it. `check --decode` holds such a role to
+the decoders, and so does `tickwave render --persistence` once the analyses bind: a render of a
+table whose role no decoder declares fails, naming the role, and draws nothing.
 
 A table takes no other field, its `paint` no other and a trace no other. A reader leaves out a
 table that breaks a rule, and keeps every other. A table it leaves out takes no id, so a later one
@@ -527,12 +529,20 @@ the prose cites breaks the build instead of the page. It checks that:
   scale where two or more traces are analog or derived and none where fewer, and a dash for a fifth
   of those and later; a file holds at most 64, and a file of minor version 0 to 2 holds none;
 - with `--decode`: each analysis binds (its decoder is known, its major available, its inputs and
-  settings fit), each decoded item a `ref` names exists and is of its kind, and the recording's
-  decode record is present and up to date. Anything else exits non-zero.
+  settings fit), each decoded item a `ref` names exists and is of its kind, each persistence view's
+  `<analysis>/<kind>` anchor names a kind its decoder declares, each `paint` role the sidecar
+  doesn't declare is one a decoder declares, and the recording's decode record is present and up
+  to date. Anything else exits non-zero.
 
 `--cite <citation>` checks a citation a page makes directly, as `--decode` checks a `ref`: the
 decoded item exists and is of the kind the citation names. Give it once for each citation. With
 `--json`, it prints each one's kind and span.
+
+`--persistence <id>` checks a persistence view a page shows: the file has the table, keeps it, and
+each of its anchors has an occurrence in its span. Give it once for each table. It decodes as
+`--decode` does where an anchor, the `paint` or `@<id>` needs decoded items. It stops once each
+anchor has an occurrence, so it counts none. With `--json`, it lists the tables it checked beside
+the annotations, as `--cite` lists its citations.
 
 `--full` decodes as `--decode` does, then resolves each alias and citation again by a pass from the
 recording's start, and compares the two items whole: span, parent, status, fields, links and parts.
