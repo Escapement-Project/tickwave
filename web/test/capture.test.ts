@@ -1,7 +1,7 @@
 // What the Open page says of a capture as it converts it, from testdata/view/capture.json, which
 // the native viewer's tests read too.
 
-import { SELECT_FIRST, badTime, captureFacts, captureName, channelAbout, failed, leftOut, metaOf, noChannels, passCount, passLabel, stored, takenProblem, ticksOf, timeOf, took, unread } from "../../site/capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, removeLabel, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "../../site/capture.ts";
 import { runTable } from "./tables.ts";
 
 runTable("capture", {
@@ -28,4 +28,15 @@ runTable("capture", {
     const m = metaOf(a.text);
     return typeof m === "string" ? { refuse: m } : m;
   },
+  merging_heading: (a) => mergingHeading(a.n),
+  merging_facts: (a) => mergingFacts(a.inputs),
+  input_name: (a) => inputName(a.name, a.names),
+  merged_name: (a) => mergedName(a.stems),
+  align_label: (a) => alignLabel(a.name),
+  remove_label: (a) => removeLabel(a.name),
+  not_added: (a) => notAdded(a.message),
+  unread_to_add: (a) => unreadToAdd(a.name, a.message),
+  added_unopened: (a) => addedUnopened(a.name, a.message),
+  not_merged: (a) => notMerged(a.message),
+  merge_not_ready: () => MERGE_NOT_READY,
 });

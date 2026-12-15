@@ -4,14 +4,14 @@
 
 import { previewMerge, recordingInfo, registerFile, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { parseWindow } from "../web/src/attributes.ts";
-import { formatSourceInterval } from "../web/src/readouts.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { SELECT_FIRST, badTime, captureFacts, captureName, channelAbout, failed, leftOut, metaOf, noChannels, passCount, passLabel, stored, takenProblem, ticksOf, timeOf, took, unread } from "./capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, removeLabel, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
-import { CAPTURE, NOTHING_HERE, RECORDING, SIDECAR, ZIP, capture as captureFiles, pickTitle, taken } from "./files.ts";
+import { NOTHING_HERE, RECORDING, ZIP, added, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
+import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
 import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
@@ -952,9 +952,7 @@ function openPage(): void {
   async function inputOf(name: string, file: File, sidecar: File[], from: FromCapture | null): Promise<Input> {
     const src = registerFile(file, sidecar);
     const info = await recordingInfo(src);
-    let unique = name;
-    for (let n = 2; inputs.some((i) => i.name === unique); n++) unique = `${name} (${n})`;
-    return { name: unique, stem: file.name.replace(RECORDING, ""), file, sidecar, src, info, from };
+    return { name: inputName(name, inputs.map((i) => i.name)), stem: file.name.replace(RECORDING, ""), file, sidecar, src, info, from };
   }
 
   /** Files added to merge with what the stage shows: a recording joins as it is, with its
@@ -962,9 +960,9 @@ function openPage(): void {
   async function add(list: File[], folder: string | null): Promise<void> {
     if (!leaveEdits()) return;
     clear();
-    const zips = list.filter((f) => ZIP.test(f.name));
-    if (zips.length > 0) {
-      unpack(zips, list.filter((f) => !zips.includes(f)), folder, (files, name) => void add(files, name));
+    const a = added(list.map((f) => f.name), folder);
+    if (a.add === "unzip") {
+      unpack(a.zips.map((i) => list[i]), a.rest.map((i) => list[i]), folder, (files, name) => void add(files, name));
       return;
     }
     const saved = tableFields();
@@ -978,44 +976,37 @@ function openPage(): void {
         if (!onStage) return;
         inputs = [await inputOf(onStage.name, onStage.file, onStage.sidecar, onStage.from)];
       }
-      const sidecar = list.filter((f) => SIDECAR.test(f.name));
-      const tomls = sidecar.filter((f) => /\.toml$/i.test(f.name));
-      const jsonl = sidecar.filter((f) => !tomls.includes(f));
-      const recordings = list.filter((f) => RECORDING.test(f.name));
-      for (const r of recordings) {
-        const hand = tomls.find((t) => t.name.toLowerCase() === r.name.replace(RECORDING, ".annotations.toml").toLowerCase()) ?? (recordings.length === 1 && tomls.length === 1 ? tomls[0] : null);
-        inputs = [...inputs, await inputOf(r.name, r, hand ? [hand, ...jsonl] : [], null)];
+      if (a.add === "refuse") {
+        giveUp(a.say);
+        return;
       }
-      const captures = list.filter((f) => CAPTURE.test(f.name));
-      if (captures.length > 0) convertToAdd(captures, folder, saved, before);
-      else if (recordings.length > 0) await showMerge(saved, before);
-      else giveUp("There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, or a sigrok .sr or .vcd file.");
+      for (const { recording, sidecar } of a.recordings) {
+        const r = list[recording];
+        inputs = [...inputs, await inputOf(r.name, r, sidecar.map((i) => list[i]), null)];
+      }
+      if (a.capture) convertToAdd(list, a.capture, saved, before);
+      else await showMerge(saved, before);
     } catch (e) {
-      giveUp(`That can't be added: ${e instanceof Error ? e.message : e}`);
+      giveUp(notAdded(e instanceof Error ? e.message : String(e)));
     }
   }
 
   /** A capture to add, converted whole, every channel under its own name, as the first capture is. */
-  function convertToAdd(captures: File[], folder: string | null, saved: ReturnType<typeof tableFields>, before: Input[]): void {
-    const sr = captures.filter((f) => /\.sr$/i.test(f.name));
-    const vcd = captures.filter((f) => /\.vcd$/i.test(f.name));
-    const bin = captures.filter((f) => /\.bin$/i.test(f.name));
-    const singles = [...sr, ...vcd];
+  function convertToAdd(list: File[], c: CaptureFiles, saved: ReturnType<typeof tableFields>, before: Input[]): void {
     const giveUp = (lead: string) => {
       end();
       inputs = before;
       say(lead);
     };
-    if (singles.length > 1 || (singles.length === 1 && bin.length > 0)) {
-      giveUp("Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file.");
+    if ("refuse" in c) {
+      giveUp(c.refuse);
       return;
     }
-    const k: SourceKind = singles.length === 0 ? "saleae" : sr.length > 0 ? "sigrok" : "vcd";
-    const fs = singles.length === 0 ? bin : singles;
-    const name = singles.length === 0 ? (folder ?? "capture") : singles[0].name;
-    const own = singles.length === 0 ? name : name.replace(/\.(sr|vcd)$/i, "");
+    const k = c.kind;
+    const fs = c.files.map((i) => list[i]);
+    const name = captureName(k, c.stem, fs[0].name);
     job({ op: "describe", kind: k, files: fs }, (m) => {
-      if (m.op === "failed") giveUp(`${name} couldn't be read: ${m.message}`);
+      if (m.op === "failed") giveUp(unreadToAdd(name, m.message));
       if (m.op !== "described") return;
       end();
       const described = m.described;
@@ -1026,21 +1017,21 @@ function openPage(): void {
       const chosen: Settings = { ...DEFAULTS, channels: described.channels.map((c) => [c.name, c.name]) };
       work({ op: "convert", kind: k, files: fs, settings: chosen }, (done) => {
         if (done.op !== "converted") return;
-        const file = new File([done.file], `${own}.tickwave`);
+        const file = new File([done.file], `${c.stem}.tickwave`);
         const converted = { file, codes: done.codes, seconds: done.seconds, settings: chosen };
         inputOf(name, file, [], { kind: k, files: fs, described, converted }).then(
           (i) => {
             inputs = [...inputs, i];
             return showMerge(saved, before);
           },
-          (e) => giveUp(`${name} was converted, but it won't open: ${e instanceof Error ? e.message : e}`),
+          (e) => giveUp(addedUnopened(name, e instanceof Error ? e.message : String(e))),
         );
       });
     });
   }
 
   /** The merged recording's name, without .tickwave. */
-  const mergedName = () => inputs.map((i) => i.stem).join("+");
+  const mergedStem = () => mergedName(inputs.map((i) => i.stem));
 
   /** The recordings being merged, on one time axis in the view, which shapes them, and the table
    * that follows it. Where they can't share an axis, the page goes back to `before`. */
@@ -1050,7 +1041,7 @@ function openPage(): void {
       preview = await previewMerge(inputs.map((i) => ({ src: i.src, stem: i.stem })));
     } catch (e) {
       inputs = before;
-      say(`These recordings can't be merged: ${e instanceof Error ? e.message : e}`);
+      say(notMerged(e instanceof Error ? e.message : String(e)));
       return;
     }
     const m = preview.merged;
@@ -1076,7 +1067,7 @@ function openPage(): void {
         fillAligns(d.aligns);
       });
       byId("edit").parentElement!.hidden = true;
-      save.textContent = `Save ${mergedName()}.tickwave`;
+      save.textContent = `Save ${mergedStem()}.tickwave`;
       byId("took").textContent = "";
       found.textContent = "";
       save.focus();
@@ -1087,9 +1078,8 @@ function openPage(): void {
    * comes with its operands, and has no row. */
   function mergeTable(info: RecordingInfo, m: MergedSource): void {
     merging(true);
-    byId("source").textContent = `Merging ${inputs.length} recordings`;
-    const ticks = inputs.map((i) => `${i.name}, ${formatSourceInterval(1, i.info.timebase, readingStep(i.info))}`);
-    byId("source-facts").textContent = `On one time axis, each at its own tick: ${ticks.join("; ")}.`;
+    byId("source").textContent = mergingHeading(inputs.length);
+    byId("source-facts").textContent = mergingFacts(inputs.map((i) => ({ name: i.name, timebase: i.info.timebase, step: readingStep(i.info) })));
     rows.replaceChildren(
       ...inputs.flatMap((recording, k) => {
         const head = document.createElement("tr");
@@ -1097,12 +1087,12 @@ function openPage(): void {
         head.dataset.input = String(k);
         head.dataset.name = recording.name;
         const th = Object.assign(document.createElement("th"), { colSpan: 5, scope: "colgroup" });
-        const align = field("align", `Align ${recording.name} by`, "", 11);
+        const align = field("align", alignLabel(recording.name), "", 11);
         align.addEventListener("change", () => alignRow(head));
         const label = document.createElement("label");
         label.append("Aligned by ", align);
         const remove = Object.assign(document.createElement("button"), { type: "button", className: "button", textContent: "Remove" });
-        remove.setAttribute("aria-label", `Remove ${recording.name}`);
+        remove.setAttribute("aria-label", removeLabel(recording.name));
         remove.addEventListener("click", () => removeInput(k));
         // Its alignment and Remove keep together, so neither wraps onto a line alone.
         const controls = Object.assign(document.createElement("span"), { className: "controls" });
@@ -1184,58 +1174,45 @@ function openPage(): void {
     const v = shapedView;
     const tb = recordingTimebase;
     const m = merged;
-    if (!v || !tb || !m) return "The merge isn't ready yet.";
+    if (!v || !tb || !m) return MERGE_NOT_READY;
     const shape = v.shape;
     const aligns = v.aligns;
     const info = m.mergedInfo;
-    const out: MergeInput[] = inputs.map((i) => ({ file: i.file, stem: i.stem, align: aligns[i.name] ? timeOf(aligns[i.name], tb) : null, channels: [], sidecar: i.sidecar }));
-    const names: string[] = [];
-    const units: [string, string][] = [];
-    const offsets: [string, string][] = [];
-    const keeps: [string, string | null, string | null][] = [];
-    for (const tr of rowsOf()) {
-      if (!input(tr, "take")!.checked) continue;
-      const k = Number(tr.dataset.input);
+    const table: MergingRow[] = rowsOf().map((tr) => {
       const key = tr.dataset.source!;
-      const to = input(tr, "name")!.value.trim();
-      if (!to) return `Give ${key} a name.`;
-      out[k].channels.push([tr.dataset.own!, to]);
-      names.push(to);
-      const c = info.channels.find((c) => c.name === key);
-      const u = input(tr, "unit")?.value.trim() ?? "";
-      if (c?.kind === "analog" && u && u !== c.unit) units.push([to, u]);
+      const i = info.channels.findIndex((c) => c.name === key);
+      const c = i >= 0 ? info.channels[i] : undefined;
+      const source = c ? info.sources?.[c.source ?? 0] : undefined;
       const s = shape[key];
-      // A move is in the channel's source's own ticks, on its grid: the nearest one.
-      const channelIndex = info.channels.findIndex((c) => c.name === key);
-      const own = channelIndex >= 0 ? info.sources?.[info.channels[channelIndex].source ?? 0] : undefined;
-      if (s && s.offset !== 0 && own) {
-        const step = readingStep(info, [channelIndex]);
-        offsets.push([to, timeOf(Math.round((s.offset * step.den) / step.num), { num: own.timebase[0], den: own.timebase[1] })]);
-      } else if (s && s.offset !== 0) offsets.push([to, timeOf(s.offset, tb)]);
-      // A kept span is in the input's own ticks: the nearest.
-      if (s?.keep) {
-        const q = m.ratios[k];
-        const own = inputs[k].info.timebase;
-        const back = (t: number) => Math.round((t * q.den) / q.num);
-        keeps.push([to, timeOf(back(s.keep.from), own), timeOf(back(s.keep.to), own)]);
-      }
-    }
-    const empty = out.findIndex((i) => i.channels.length === 0);
-    if (empty >= 0) return `Take at least one channel of ${inputs[empty].name}, or remove it.`;
-    const twice = names.find((n, i) => names.indexOf(n) !== i);
-    if (twice) return `Two channels are named ${twice}: each needs its own name.`;
+      return {
+        key,
+        input: Number(tr.dataset.input),
+        own: tr.dataset.own!,
+        unit: c?.kind === "analog" ? (c.unit ?? "") : null,
+        source: source ? { timebase: { num: source.timebase[0], den: source.timebase[1] }, step: readingStep(info, [i]) } : null,
+        take: input(tr, "take")!.checked,
+        name: input(tr, "name")!.value,
+        typedUnit: input(tr, "unit")?.value ?? "",
+        offset: s?.offset ?? 0,
+        keep: s?.keep ?? null,
+      };
+    });
+    const chosen = mergeChoice(inputs.map((i, k) => ({ name: i.name, timebase: i.info.timebase, q: m.ratios[k], align: aligns[i.name] ?? 0 })), tb, table);
+    if (typeof chosen === "string") return chosen;
     const meta = metaField();
     if (typeof meta === "string") return meta;
     if (typeof blockKib === "string") return blockKib;
     const title = byId<HTMLInputElement>("title").value.trim() || null;
-    return { inputs: out, settings: { stem: mergedName(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
+    const out: MergeInput[] = inputs.map((i, k) => ({ file: i.file, stem: i.stem, ...chosen.inputs[k], sidecar: i.sidecar }));
+    const { units, offsets, keeps } = chosen;
+    return { inputs: out, settings: { stem: mergedStem(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }
 
   /** Merges the inputs as `chosen` says, and saves the merge, with its sidecar where `bundle`. */
   function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }, bundle: boolean): void {
     work({ op: "merge", ...chosen }, (done) => {
       if (done.op !== "merged") return;
-      const file = new File([done.file], `${mergedName()}.tickwave`);
+      const file = new File([done.file], `${mergedStem()}.tickwave`);
       if (!bundle) download(file);
       void showSaved(file, [], done.seconds, done.report, null, bundle);
     });

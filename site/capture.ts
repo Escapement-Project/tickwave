@@ -1,9 +1,11 @@
 // What the Open page says of a capture as it converts and shapes it: what the capture holds and
 // leaves out, each pass under way, what the conversion found, why one didn't happen, and a channel's
-// move and trim as its Time fields write and read them. The native viewer says the same, both held
-// to testdata/view/capture.json.
+// move and trim as its Time fields write and read them; and of a merge, its table and why a
+// recording couldn't be added. The native viewer says the same, both held to
+// testdata/view/capture.json.
 
-import { formatBytes } from "../web/src/readouts.ts";
+import { formatBytes, formatSourceInterval } from "../web/src/readouts.ts";
+import type { Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
 import { timeText } from "./editor-fields.ts";
@@ -113,3 +115,41 @@ export function stored(codes: readonly (readonly [string, number | null])[]): st
     .filter(Boolean)
     .join(" ");
 }
+
+/** The Merging table's heading over `n` recordings. */
+export const mergingHeading = (n: number) => `Merging ${n} recordings`;
+
+/** The Merging table's facts: each recording by its name, with one tick of its own, `timebase` its
+ * ticks a second and `step` the ticks of it one tick of its finest source spans. */
+export const mergingFacts = (inputs: readonly { readonly name: string; readonly timebase: Ratio; readonly step: Ratio }[]) =>
+  `On one time axis, each at its own tick: ${inputs.map((i) => `${i.name}, ${formatSourceInterval(1, i.timebase, i.step)}`).join("; ")}.`;
+
+/** A recording's name in a merge: `name`, or `name (2)`, `name (3)` and on, the first that none of
+ * the recordings already in it, named `names`, has. */
+export function inputName(name: string, names: readonly string[]): string {
+  let unique = name;
+  for (let n = 2; names.includes(unique); n++) unique = `${name} (${n})`;
+  return unique;
+}
+
+/** The merged recording's name, without .tickwave: the recordings' stems, joined by +. */
+export const mergedName = (stems: readonly string[]) => stems.join("+");
+
+/** The accessible names of a recording's alignment field and its Remove, on its head row. */
+export const alignLabel = (name: string) => `Align ${name} by`;
+export const removeLabel = (name: string) => `Remove ${name}`;
+
+/** Files that couldn't be added, `message` saying why. */
+export const notAdded = (message: string) => `That can't be added: ${message}`;
+
+/** A capture to add, as its name has it, that its reader refused. */
+export const unreadToAdd = (name: string, message: string) => `${name} couldn't be read: ${message}`;
+
+/** A capture to add whose conversion won't open. */
+export const addedUnopened = (name: string, message: string) => `${name} was converted, but it won't open: ${message}`;
+
+/** Recordings that can't share a time axis. */
+export const notMerged = (message: string) => `These recordings can't be merged: ${message}`;
+
+/** Save asked of a merge before its preview is shown. */
+export const MERGE_NOT_READY = "The merge isn't ready yet.";

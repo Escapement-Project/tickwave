@@ -293,7 +293,8 @@ mod tests {
             .collect()
     }
 
-    /// Every row of testdata/view/capture.json, which site/capture.ts is held to too.
+    /// Every row of testdata/view/capture.json, which site/capture.ts is held to too, those the
+    /// web alone meets aside.
     #[test]
     fn the_words_are_the_open_pages() {
         let path =
@@ -302,6 +303,9 @@ mod tests {
         let (mut checked, mut failures) = (0, Vec::new());
         for group in table["tests"].as_array().unwrap() {
             for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+                if row["only"] == "web" {
+                    continue;
+                }
                 let a = &row["args"];
                 let s = |k: &str| a[k].as_str().unwrap();
                 let b = |k: &str| a[k].as_bool().unwrap();

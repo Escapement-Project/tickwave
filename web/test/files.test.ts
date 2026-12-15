@@ -1,7 +1,7 @@
 // What a set of files opens as, from testdata/view/files.json, which the native viewer's tests read
 // too. The rule gives files by their places in the set; the table names them.
 
-import { capture, taken, type Taken } from "../../site/files.ts";
+import { added, capture, taken, type Added, type Taken } from "../../site/files.ts";
 import { runTable } from "./tables.ts";
 
 /** `t` with each place given as the name there. */
@@ -19,6 +19,25 @@ function named(t: Taken, names: readonly string[]): unknown {
   }
 }
 
+/** `a` with each place given as the name there. */
+function addedNamed(a: Added, names: readonly string[]): unknown {
+  const n = (i: number) => names[i];
+  switch (a.add) {
+    case "unzip":
+      return { add: a.add, zips: a.zips.map(n), rest: a.rest.map(n) };
+    case "join": {
+      const c = a.capture;
+      return {
+        add: a.add,
+        recordings: a.recordings.map((r) => ({ recording: n(r.recording), sidecar: r.sidecar.map(n) })),
+        capture: c === null || "refuse" in c ? c : { ...c, files: c.files.map(n) },
+      };
+    }
+    default:
+      return a;
+  }
+}
+
 runTable("files", {
   taken: (a) => named(taken(a.names), a.names),
   order: (a) => {
@@ -30,4 +49,5 @@ runTable("files", {
     const c = capture(a.names, a.folder);
     return "refuse" in c ? c : { ...c, files: c.files.map((i) => a.names[i]) };
   },
+  added: (a) => addedNamed(added(a.names, a.folder), a.names),
 });
