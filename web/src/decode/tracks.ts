@@ -137,6 +137,12 @@ export class ViewDecode {
     );
   }
 
+  /** The recording's analyses in the decode worker, once bound: what a persistence view's fold is
+   * fed from. */
+  get decoding(): Decoding | null {
+    return this.#decoding;
+  }
+
   get bound(): Bound | null {
     return this.#bound;
   }
@@ -534,7 +540,7 @@ function outside(spans: readonly (readonly [number, number, number])[], windows:
 
 /** `target` with the viewer worker's copy of the file's end, where the page's source for it has
  * read one: the decode worker takes it in place of reading the tail again. */
-async function withTail(target: DecodeTarget): Promise<DecodeTarget> {
+export async function withTail(target: DecodeTarget): Promise<DecodeTarget> {
   if (!("url" in target)) return target;
   const source = await sourceFor(new URL(target.url)).catch(() => null);
   const tail = source instanceof WasmSource ? await source.tail().catch(() => null) : null;

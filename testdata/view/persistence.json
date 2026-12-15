@@ -1,5 +1,5 @@
 {
-  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: rows, the rows a view lays a table out in, from which of its traces are digital: a digital trace's own, {\"digital\": its place in the table}, or the one every other trace shares, {\"analog\": their places}; paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; and words, the key's and the pointer readout's.",
+  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: rows, the rows a view lays a table out in, from which of its traces are digital: a digital trace's own, {\"digital\": its place in the table}, or the one every other trace shares, {\"analog\": their places}; paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; words, the key's and the pointer readout's; readout, the lines under the plot for its cursors and its selection, as the web's and egui's give them; and limits, the most pixels a fold counts.",
   "source": "crates/format/src/annotations/persistence.rs",
   "tests": [
     {
@@ -198,6 +198,25 @@
         {"fn":"reading_words","args":{"from_anchor":1234,"timebase":[1000000000,1],"count":2,"folded":5,"step":[10,1]},"expect":"+1.23\u00a0µs from the anchor · 2 of 5 occurrences, 40.0\u00a0%","note":"A source ticking every 10 of the recording's ticks: its last digit is at 10 ns, so 1234 ns is 1.23 µs."},
         {"fn":"reading_words","args":{"from_anchor":-2200,"timebase":[1000000,1],"count":9,"folded":10},"expect":"\u22122.200\u00a0ms from the anchor · 9 of 10 occurrences, 90.0\u00a0%","note":"1 µs ticks, 2.2 ms before the anchor, to the microsecond."},
         {"fn":"reading_words","args":{"from_anchor":-123456789,"timebase":[1000000000,1],"count":4294967295,"folded":4294967295},"expect":"\u2212123.456789\u00a0ms from the anchor · 4,294,967,295 of 4,294,967,295 occurrences, 100.0\u00a0%","note":"The widest counts a fold reaches."}
+      ]
+    },
+    {
+      "name": "readout",
+      "rows": [
+        {"fn":"readout_words","args":{"a":1240,"b":null,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","+1.240\u00a0µs from the anchor"]]],"note":"Cursor A alone, after the anchor: its plus sign, to the source's tick, 1 ns."},
+        {"fn":"readout_words","args":{"a":-20,"b":30,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","\u221220\u00a0ns from the anchor"],["B","+30\u00a0ns from the anchor"],["B \u2212 A","50\u00a0ns"]]],"note":"Both cursors, A before the anchor with the minus sign, U+2212, and B after it; B \u2212 A between them."},
+        {"fn":"readout_words","args":{"a":0,"b":-5,"selection":null,"timebase":[1000000000,1]},"expect":[[["A","0\u00a0ns from the anchor"],["B","\u22125\u00a0ns from the anchor"],["B \u2212 A","\u22125\u00a0ns"]]],"note":"A at the anchor, no sign; B before A, so B \u2212 A is negative."},
+        {"fn":"readout_words","args":{"a":null,"b":null,"selection":[-100,250],"timebase":[1000000000,1]},"expect":[[["start","\u2212100\u00a0ns from the anchor"],["end","+250\u00a0ns from the anchor"],["duration","350\u00a0ns"]]],"note":"A selection across the anchor: its ends from it, and how long it is."},
+        {"fn":"readout_words","args":{"a":null,"b":null,"selection":[250,-100],"timebase":[1000000000,1]},"expect":[[["start","\u2212100\u00a0ns from the anchor"],["end","+250\u00a0ns from the anchor"],["duration","350\u00a0ns"]]],"note":"Dragged right to left: the same selection, the earlier end its start."},
+        {"fn":"readout_words","args":{"a":10,"b":null,"selection":[20,40],"timebase":[1000000000,1]},"expect":[[["A","+10\u00a0ns from the anchor"]],[["start","+20\u00a0ns from the anchor"],["end","+40\u00a0ns from the anchor"],["duration","20\u00a0ns"]]],"note":"A cursor and a selection: the cursors' line first."},
+        {"fn":"readout_words","args":{"a":null,"b":null,"selection":null,"timebase":[1000000000,1]},"expect":[],"note":"Nothing placed: no line."},
+        {"fn":"readout_words","args":{"a":1234,"b":null,"selection":null,"timebase":[1000000000,1],"step":[10,1]},"expect":[[["A","+1.23\u00a0µs from the anchor"]]],"note":"A source ticking every 10 of the recording's ticks: its time to the source's 10 ns, as reading_words gives it."}
+      ]
+    },
+    {
+      "name": "limits",
+      "rows": [
+        {"fn":"pixels_at_most","args":{},"expect":16777216,"note":"The most pixels a fold counts over its traces' rows, 2^24: the view core's and the web's one bound."}
       ]
     },
     {

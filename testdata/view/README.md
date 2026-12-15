@@ -2,12 +2,12 @@
 
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
 does the same work. The web's unit tests in `web/test/` read every file, and of `persistence.json`
-only its rows, shade and words: the WASM module reads a sidecar's tables for the page. On the Rust
-side, the view core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode
-view reads `seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json` and
-`files.json`, `present` reads `ends.json`, and format, the CLI and the view core read
-`persistence.json`, each its own groups. So each pair of implementations is held to one set of
-cases.
+only its rows, shade, words, readout and limits: the WASM module reads a sidecar's tables for the
+page. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
+modules, egui's decode view reads `seek.json`, the native viewer reads `steps.json`, `facts.json`,
+`explain.json` and `files.json`, `present` reads `ends.json`, and format, the CLI and the view core
+read `persistence.json`, each its own groups. So each pair of implementations is held to one set
+of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ cases.
 | `explain.json` | why a recording didn't open, in the Open page's words, by case, those only one side meets marked `only`: a cross-origin read and an address that doesn't end in `.tickwave` for the web, a cut-off recording read by its address or in a zip for the native viewer; and a file that isn't a recording, a row for each side | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
 | `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not; and, in rows marked `only`, what the native viewer takes while a recording is shown (`shown`), where a sidecar dropped alone is read over it, and where there's nothing to open, a row for each side | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
 | `ends.json` | what a viewer says of an item's end the recording doesn't hold: a cut's words by the boundary that made it, and the note on a decoder older than contract 1.2 | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label` and `LEGACY_ENDS`, `crates/present/src/text.rs`; its tests |
-| `persistence.json` | a persistence table's anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; `tickwave merge --anchor`'s anchor, whose edge is split as `edge_anchor` splits a persistence anchor's, so rows of each hold the same splits; the rows a view lays a table out in; the role painting a paint filter's channel at an occurrence's tick; a pixel's shade by the share of occurrences that passed through it; a persistence view's key and pointer readout in words, and the key's while it waits on its host; and small folds of a digital trace, worked by hand: the counts in each pixel | `web/src/persistence.ts`, the rows, the shade and the key's and the readout's words; `persistence.test.ts` | format's `annotations::persistence`, `crates/format/src/annotations/persistence.rs`; its tests. The CLI's `anchor`, `crates/cli/src/main.rs`; its tests. The view core's `persistence`, the rows, the paint, the shade, the words and the fold; `tables.rs` |
+| `persistence.json` | a persistence table's anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; `tickwave merge --anchor`'s anchor, whose edge is split as `edge_anchor` splits a persistence anchor's, so rows of each hold the same splits; the rows a view lays a table out in; the role painting a paint filter's channel at an occurrence's tick; a pixel's shade by the share of occurrences that passed through it; a persistence view's key and pointer readout in words, and the key's while it waits on its host; the readout's lines under the plot for its cursors and its selection; the most pixels a fold counts; and small folds of a digital trace, worked by hand: the counts in each pixel | `web/src/persistence.ts`, the rows, the shade, the key's, the pointer readout's and the readout's words, and the pixel bound; `persistence.test.ts` | format's `annotations::persistence`, `crates/format/src/annotations/persistence.rs`; its tests. The CLI's `anchor`, `crates/cli/src/main.rs`; its tests. The view core's `persistence`, the rows, the paint, the shade, the words, the pixel bound and the fold; `tables.rs` |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 
