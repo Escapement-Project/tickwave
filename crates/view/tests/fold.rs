@@ -1329,7 +1329,7 @@ fn a_traces_values_are_the_overlaid_rows_fit_over_the_same_window() {
     assert!(values.is_some());
     assert_eq!(values, fit);
 
-    // Through the overview: a window of 4,000 samples on 4 columns, past what a column reads
+    // Through the overview: a window of 2,000 samples on 4 columns, past what a column reads
     // exactly.
     let spike = |t: i64| {
         if t == 1500 {

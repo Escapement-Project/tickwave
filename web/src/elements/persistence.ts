@@ -1,9 +1,9 @@
 // A view's or an inset's persistence view (ANNOTATIONS.md, "Persistence"): the table its
 // `persistence` attribute names, drawn in the plot's box over the timeline, which it puts aside as
-// it was. The fold runs in
-// the decode worker. This side lays the rows out, sends the grid and the colours, draws each image
-// the worker sends, and gives the key, the pointer's reading, the cursors' and the selection's
-// readout, the zoom and pan inside the table's window, and the analog row's value scale.
+// it was. The fold runs in the decode worker. This side lays the rows out, sends the grid and the
+// colours, draws each image the worker sends, and gives the key, the pointer's reading, the
+// cursors' and the selection's readout, the zoom and pan inside the table's window, and the analog
+// row's value scale.
 
 import type { DeclaredPersistence, PersistenceAnchor, Resolved } from "../annotations.ts";
 import { Persisting, type FoldPush } from "../decode/client.ts";
