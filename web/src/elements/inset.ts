@@ -33,6 +33,7 @@ import { browserKey } from "../keys.ts";
 import { tableLabel, windowAtScale } from "../persistence.ts";
 import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
+import { deepActiveElement } from "./dom.ts";
 import type { TickwaveView } from "./view.ts";
 
 const CSS = `
@@ -140,6 +141,11 @@ export class TickwaveInset extends TickwaveElement {
   readonly #hit: HTMLAnchorElement;
   readonly #opensAt: HTMLElement;
   readonly #open: HTMLAnchorElement;
+  /** The persistence view's name for the frame while a table shows; null while none does. */
+  #tableSaid: string | null = null;
+  /** What Enter on the frame opens while a table shows, as Open does, in the frame's name: empty
+   * where nothing opens. */
+  #tableOpens = "";
   readonly #line: HTMLElement;
   readonly #reading: HTMLElement;
   readonly #said: HTMLElement;
@@ -331,23 +337,21 @@ export class TickwaveInset extends TickwaveElement {
       shownName: (name) => this.#plot.shownName({ name }),
       timelineKey: () => this.#renderKey(),
       label: (said) => {
-        // The frame takes the keys while a table shows, the timeline's link under it hidden: a
-        // group, as a view's plot is.
-        if (said === null) {
-          for (const a of ["aria-label", "tabindex", "role", "aria-roledescription"]) this.#frame.removeAttribute(a);
-        } else {
-          this.#frame.setAttribute("aria-label", said);
-          this.#frame.setAttribute("role", "group");
-          this.#frame.setAttribute("aria-roledescription", "capture");
-          this.#frame.tabIndex = 0;
-        }
+        this.#tableSaid = said;
+        this.#labelFrame();
       },
       hint: () => {},
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
     this.#frame.addEventListener("keydown", (e) => {
-      if (e.target === this.#frame && this.#persistence.keydown(e)) e.stopPropagation();
+      if (e.target !== this.#frame) return;
+      if (this.#persistence.keydown(e)) e.stopPropagation();
+      else if ((e.key === "Enter" || e.key === " ") && this.#tableOpens !== "") {
+        // As Open does: the `for` view, the link, or the reference whose popover holds the inset.
+        e.preventDefault();
+        this.#open.click();
+      }
     });
     this.#resize = new ResizeObserver(() => this.#sized());
     this.#intersect = new IntersectionObserver((seen) => {
@@ -1254,6 +1258,8 @@ export class TickwaveInset extends TickwaveElement {
     hit.classList.toggle("opens", opens);
     const open = this.#open;
     open.hidden = (table ? !this.#readable : hit.hidden) || !opens;
+    this.#tableOpens = !table || open.hidden ? "" : address ? "Enter opens it on its page." : "Enter opens it in the view.";
+    this.#labelFrame();
     if (address) {
       open.href = address;
       open.removeAttribute("role");
@@ -1501,12 +1507,28 @@ export class TickwaveInset extends TickwaveElement {
       void view.reveal(id);
       return;
     }
+    // The view's plot takes the focus once it has drawn, unless the focus has moved meanwhile, as
+    // `reveal` has it: from the frame, from Open, or from nothing where a click focuses no link.
+    const from = deepActiveElement();
     view.open = true;
     view.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-    // The view's plot takes the focus once it has drawn, unless the reader has moved it meanwhile.
     void view.settled().then(() => {
-      if (document.activeElement === this && this.root.activeElement === this.#open) view.focus();
+      if (deepActiveElement() === from) view.focus({ preventScroll: true });
     });
+  }
+
+  /** The frame's name and role while a table shows, when it takes the keys and the timeline's link
+   * under it hides: a group, as a view's plot is, its name saying what Enter opens. */
+  #labelFrame(): void {
+    const frame = this.#frame;
+    if (this.#tableSaid === null) {
+      for (const a of ["aria-label", "tabindex", "role", "aria-roledescription"]) frame.removeAttribute(a);
+      return;
+    }
+    frame.setAttribute("aria-label", this.#tableOpens ? `${this.#tableSaid} ${this.#tableOpens}` : this.#tableSaid);
+    frame.setAttribute("role", "group");
+    frame.setAttribute("aria-roledescription", "capture");
+    frame.tabIndex = 0;
   }
 
   #clicked(e: MouseEvent): void {

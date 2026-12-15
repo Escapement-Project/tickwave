@@ -391,3 +391,57 @@ test("Open under a table links to `href` with the table named, beside the inset'
   expect(q).toMatchObject({ annotation: "load-on", persistence: "rails" });
   expect(q).not.toHaveProperty("window");
 });
+
+/** The ids or parts along the focus, from the document down through each shadow root. */
+const focusPath = (page: Page) =>
+  page.evaluate(() => {
+    const path: string[] = [];
+    for (let a = document.activeElement; a; a = a.shadowRoot?.activeElement ?? null) path.push(a.id || a.getAttribute("part") || a.localName);
+    return path;
+  });
+
+test("Enter on a table inset with a `for` view opens the table there and puts the focus on its plot, from the page or inside a shadow root", async ({ page }) => {
+  for (const [query, before, after] of [
+    ["src=fixtures/persistence.bundle.tickwave&persistence=data&for", ["i", "frame"], ["v", "plot"]],
+    ["src=fixtures/persistence.bundle.tickwave&persistence=data&for&shadow", ["host", "i", "frame"], ["v", "plot"]],
+  ] as const) {
+    await page.goto(`/e2e/pages/inset.html?${query}`);
+    const inset = page.locator("#i");
+    await expect.poll(() => inset.evaluate((i) => (i as Inset).persistences.length), { timeout: 20_000 }).toBeGreaterThan(0);
+    await inset.evaluate((i) => (i as Inset).settled());
+    const frame = inset.locator(".frame");
+    await expect(frame).toHaveAttribute("aria-label", /\. Enter opens it in the view\.$/);
+    await frame.focus();
+    expect(await focusPath(page), query).toEqual(before);
+    await page.keyboard.press("Enter");
+    const view = page.locator("#v");
+    await expect(view).toHaveAttribute("persistence", "data");
+    await view.evaluate((v) => (v as unknown as Inset).settled());
+    await expect(view).toBeInViewport();
+    await expect.poll(() => focusPath(page), { message: query }).toEqual(after);
+  }
+});
+
+test("Space on a table inset over an annotation opens the table in its `for` view at the annotation", async ({ page }) => {
+  const inset = await open(page, "src=fixtures/persistence-analog.bundle.tickwave&annotation=load-on&persistence=rails&for");
+  await inset.locator(".frame").focus();
+  await page.keyboard.press("Space");
+  const view = page.locator("#v");
+  await expect(view).toHaveAttribute("persistence", "rails");
+  await view.evaluate((v) => (v as unknown as Inset).settled());
+  await expect(view).toBeInViewport();
+  await expect.poll(() => focusPath(page)).toEqual(["v", "plot"]);
+});
+
+test("Enter on a table inset with `href` follows Open's link, and an inset that opens nothing says nothing of Enter", async ({ page }) => {
+  let inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=data");
+  const frame = () => inset.locator(".frame");
+  await expect(frame()).toHaveAttribute("aria-label", /whole range\.$/);
+  await frame().focus();
+  await page.keyboard.press("Enter");
+  expect(page.url()).toContain("/e2e/pages/inset.html");
+  inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=data&href=/dist/site/open.html");
+  await expect(frame()).toHaveAttribute("aria-label", /\. Enter opens it on its page\.$/);
+  await frame().focus();
+  await Promise.all([page.waitForURL(/\/dist\/site\/open\.html\?.*persistence=data/), page.keyboard.press("Enter")]);
+});

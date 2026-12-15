@@ -27,7 +27,7 @@ import { rank } from "../decode/client.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
-import { scroller } from "./dom.ts";
+import { deepActiveElement, scroller } from "./dom.ts";
 import { PointerLabel } from "./label.ts";
 import { Readout } from "./readout.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
@@ -244,13 +244,6 @@ function sameItem(a: Picked | null, b: Picked | null): boolean {
 }
 
 export type { ChannelGroup, ChannelShape } from "./shaping.ts";
-
-/** The element with the focus, inside whatever shadow roots hold it. */
-function deepActiveElement(): Element | null {
-  let a = document.activeElement;
-  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
-  return a;
-}
 
 export class TickwaveView extends TickwaveElement {
   static observedAttributes = VIEW_ATTRIBUTES;

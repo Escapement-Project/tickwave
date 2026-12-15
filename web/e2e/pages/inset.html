@@ -7,6 +7,7 @@
   ?src= and ?annotations= relative to web/, ?annotation= the id to show, ?sweep to let it sweep in.
   ?channels=, ?href=, ?pad=, ?scale=, ?series=, ?persistence=, ?style= as the inset's attributes
   ?for  a view of the same recording after the inset, #v, which the inset opens
+  ?shadow  the inset inside an open shadow root, #host's, as a chart's popover holds one
   ?firstRead=N  the decoder's first read of the head, in bytes
   ?tag=, ?after=N&stall=MS and the rest passed on to the server with the recording's URL, as on view.html
 -->
@@ -23,7 +24,12 @@ if (q.has("annotation")) inset.setAttribute("annotation", q.get("annotation"));
 if (!q.has("sweep")) inset.setAttribute("sweep", "off");
 for (const name of ["channels", "href", "pad", "scale", "series", "persistence", "style"]) if (q.has(name)) inset.setAttribute(name, q.get(name));
 inset.style.maxWidth = "440px";
-document.body.append(inset);
+if (q.has("shadow")) {
+  const host = document.createElement("div");
+  host.id = "host";
+  host.attachShadow({ mode: "open" }).append(inset);
+  document.body.append(host);
+} else document.body.append(inset);
 if (q.has("for")) {
   const view = document.createElement("tickwave-view");
   view.id = "v";
