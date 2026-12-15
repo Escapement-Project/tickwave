@@ -282,7 +282,8 @@ fn aligned_by_and_the_heads_grip_set_one_alignment() {
 
 /// A recording that is itself a merge is one tick of its finest source in the facts: identify-swd
 /// and the energy fixture merged tick at 12 GHz, and identify-swd's 1 GHz source gives the digit,
-/// as capture.json's row has it.
+/// as capture.json's row has it. Its channels are one recording's, by its run of two sources in
+/// the merge's header, which holds `merge::channels` to what the merge wrote.
 #[test]
 fn the_facts_give_a_merged_recordings_finest_tick() {
     use escapement_tickwave_import::convert::{Pass, Progress, Step};
@@ -314,6 +315,24 @@ fn the_facts_give_a_merged_recordings_finest_tick() {
                  energy.tickwave, 10 ns.";
     let all = nodes(&mut app, &ctx);
     assert!(all.iter().any(|n| n.value == facts), "{facts}");
+    // The merged file's two sources make one recording's run: its channels are the first
+    // recording's, the energy fixture's after them named apart by its stem, by their own names.
+    let merging = app.capture.as_ref().unwrap().merging.as_ref().unwrap();
+    let got: Vec<(String, usize, String, bool)> = (merging.channels.iter())
+        .map(|c| (c.name.clone(), c.input, c.own.clone(), c.derived))
+        .collect();
+    let stored = ["V", "I", "range", "under_range", "DIO0"];
+    let first = ["SWCLK", "SWDIO"]
+        .iter()
+        .chain(&stored)
+        .map(|n| (n.to_string(), 0, n.to_string(), false));
+    let second = stored.map(|n| (format!("energy/{n}"), 1, n.to_owned(), false));
+    let derived = [
+        ("P".to_owned(), 0, "P".to_owned(), true),
+        ("energy/P".to_owned(), 1, "P".to_owned(), true),
+    ];
+    let want: Vec<_> = first.chain(second).chain(derived).collect();
+    assert_eq!(got, want);
 }
 
 /// A derived channel shows while both its operands are taken, as the page shows P: taking V out
