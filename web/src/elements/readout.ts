@@ -29,7 +29,7 @@ export interface ReadoutHost {
 
 /** A readout line of `parts`, a space between each, which the flex gap draws: without it, the
  * live region reads them run together. */
-function lineOf(parts: (string | Node)[]): HTMLElement {
+export function lineOf(parts: (string | Node)[]): HTMLElement {
   const div = document.createElement("div");
   div.className = "line";
   div.append(...parts.flatMap((part, i) => (i > 0 ? [" ", part] : [part])));
@@ -42,18 +42,22 @@ function fig(text: string | Node): HTMLElement {
   return s;
 }
 
-function item(name: string, value: string | Node): HTMLElement {
+export function item(name: string, value: string | Node): HTMLElement {
   const s = document.createElement("span");
   s.append(`${name} `, fig(value));
   return s;
 }
 
-/** `text` in the place `widest` would take, which isn't read out. */
-function held(text: string, widest: string): HTMLElement {
-  const s = Object.assign(document.createElement("span"), { className: "held" });
-  const w = Object.assign(document.createElement("span"), { className: "widest", textContent: widest });
-  w.setAttribute("aria-hidden", "true");
-  s.append(Object.assign(document.createElement("span"), { textContent: text }), w);
+/** `text` in the place the widest of `forms` would take, which isn't read out; `className` beside
+ * `held`. */
+export function held(text: string, forms: readonly string[], className = ""): HTMLElement {
+  const s = Object.assign(document.createElement("span"), { className: className ? `held ${className}` : "held" });
+  s.append(Object.assign(document.createElement("span"), { textContent: text }));
+  for (const f of forms) {
+    const w = Object.assign(document.createElement("span"), { className: "widest", textContent: f });
+    w.setAttribute("aria-hidden", "true");
+    s.append(w);
+  }
   return s;
 }
 
@@ -91,7 +95,7 @@ function periodItems(stats: PeriodStats, tb: Ratio, step: Ratio): (string | Node
   return [
     item("count", formatCount(stats.count)),
     item("min", formatInterval(stats.min, tb, step)),
-    item("median", stats.median === null ? held("\u2013", formatInterval(stats.max, tb, step)) : formatInterval(stats.median, tb, step)),
+    item("median", stats.median === null ? held("\u2013", [formatInterval(stats.max, tb, step)]) : formatInterval(stats.median, tb, step)),
     item("max", formatInterval(stats.max, tb, step)),
     item("clock", formatClockRate(stats, tb, step)),
     clockNote(stats),

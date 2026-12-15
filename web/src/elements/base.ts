@@ -25,6 +25,18 @@ button:disabled { opacity: .45; cursor: default; background: transparent; }
   font-weight: var(--figures-weight, 500); font-variant-numeric: tabular-nums; font-size: 12px; }
 `;
 
+/** The pointer's reading over a plot, at `selector`: a box that follows the pointer, as a view's
+ * timeline and a persistence view draw it. */
+export const readingCss = (selector: string) => `${selector} { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; padding: 3px 7px;
+  border-radius: 5px; background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); color: var(--ink, CanvasText);
+  font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+${selector} .swatch { vertical-align: -1px; margin-right: 6px; }`;
+
+/** An analog row's value scale over its names column, a view's or a persistence view's. */
+export const SCALE_CSS = `.scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
+.scale.dragging { cursor: grabbing; }
+.scale:focus-visible { outline-offset: -2px; border-radius: 4px; }`;
+
 /** A press that moves this far, in CSS pixels, is a drag rather than a click. */
 export const DRAG_PX = 4;
 

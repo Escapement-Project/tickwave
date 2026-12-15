@@ -12,10 +12,10 @@ import { lowerBound } from "../search.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, type Row, type RowRange } from "../render/plot.ts";
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
-import { moveEach, overlaysIn, zoomEach } from "../render/overlay.ts";
+import { moveEach, overlaysIn } from "../render/overlay.ts";
 import { named, readingStep, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
-import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
@@ -38,6 +38,7 @@ import { SUMMARY_CSS } from "./summary-style.ts";
 import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
 import { tableLabel } from "../persistence.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
+import { valueScale } from "./value-scale.ts";
 
 const CSS = `
 /* The view keeps its panel in place itself as a track comes in above it (readerChange in
@@ -97,14 +98,9 @@ canvas { display: block; }
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
-.reading { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; padding: 3px 7px; border-radius: 5px;
-  background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); color: var(--ink, CanvasText);
-  font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+${readingCss(".reading")}
 .reading .more { color: var(--ink-2, GrayText); }
-.reading .swatch { vertical-align: -1px; margin-right: 6px; }
-.scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
-.scale.dragging { cursor: grabbing; }
-.scale:focus-visible { outline-offset: -2px; border-radius: 4px; }
+${SCALE_CSS}
 .scale.fitted { pointer-events: none; }
 .row-handle { position: absolute; left: 0; height: 8px; margin-top: -4px; cursor: row-resize; touch-action: none; }
 @media (pointer: coarse) { .row-handle { height: 24px; margin-top: -12px; } }
@@ -1443,114 +1439,24 @@ export class TickwaveView extends TickwaveElement {
       .join(", ");
   }
 
-  /**
-   * The scale over analog row `row`'s labels. Ctrl or Cmd with the wheel zooms its values about the
-   * pointer, a drag moves them, two fingers zoom them, and a double click fits them to what the view
-   * shows. Up and down move them, plus and minus zoom, Enter fits and Home shows the whole range.
-   */
+  /** The scale over analog row `row`'s labels (`valueScale`): its values fit to what the view
+   * shows. */
   #scale(row: number): HTMLElement {
-    const s = Object.assign(document.createElement("div"), { className: "scale", tabIndex: 0 });
-    s.setAttribute("role", "group");
-    s.setAttribute("aria-roledescription", "scale");
-    const rowOf = () => this.#plot.layout?.rows[row];
-    /** Where `y`, in the plot box's pixels, sits in the row's range: 0 at its foot, 1 at its top. */
-    const placeAt = (r: Row, y: number) => (r.top + r.height - 6 - y) / (r.height - 12);
-    const pointers = new Map<number, number>();
-    let drag: { y: number; ranges: ValueRange[] } | null = null;
-    let pinch: { distance: number; place: number; ranges: ValueRange[] } | null = null;
-    // The plot's own handlers pan, measure and place cursors: none of that while on a scale.
-    s.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-      const r = rowOf();
-      const traces = this.#plot.rowTraces(row);
-      if (e.button !== 0 || !r || !traces) return;
-      s.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, e.clientY);
-      this.#prober.hide();
-      const ranges = traces.map((t) => t.range);
-      if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        const top = this.#plotBox.getBoundingClientRect().top;
-        pinch = { distance: Math.abs(a - b) || 1, place: placeAt(r, (a + b) / 2 - top), ranges };
-        drag = null;
-      } else if (pointers.size === 1) {
-        drag = { y: e.clientY, ranges };
-        s.classList.add("dragging");
-      }
-    });
-    s.addEventListener("pointermove", (e) => {
-      // A pointer passing over lights the row, through the plot's handlers.
-      if (!pointers.has(e.pointerId)) return;
-      e.stopPropagation();
-      pointers.set(e.pointerId, e.clientY);
-      const r = rowOf();
-      const traces = this.#plot.rowTraces(row);
-      if (!r || !traces) return;
-      const limits = traces.map((t) => t.limits);
-      if (pinch && pointers.size === 2) {
-        // Each trace zooms about the value that was under the fingers' middle, which follows the
-        // middle as it moves.
-        const [a, b] = [...pointers.values()];
-        const now = placeAt(r, (a + b) / 2 - this.#plotBox.getBoundingClientRect().top);
-        const zoomed = zoomEach(pinch.ranges, limits, pinch.place, pinch.distance / (Math.abs(a - b) || 1));
-        this.#setRanges(row, moveEach(zoomed, limits, pinch.place - now));
-      } else if (drag) {
-        this.#setRanges(row, moveEach(drag.ranges, limits, (e.clientY - drag.y) / (r.height - 12)));
-      }
-    });
-    const end = (e: PointerEvent) => {
-      if (!pointers.delete(e.pointerId)) return;
-      e.stopPropagation();
-      // The finger left down after two moves nothing.
-      if (pinch) drag = null;
-      if (pointers.size < 2) pinch = null;
-      if (pointers.size === 0) s.classList.remove("dragging");
-    };
-    s.addEventListener("pointerup", end);
-    s.addEventListener("pointercancel", end);
-    s.addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      this.#fitScale(row);
-    });
-    s.addEventListener(
-      "wheel",
-      (e) => {
-        // Without Ctrl or Cmd, before a press in the plot, the plot's handler moves along the
-        // capture or says how to zoom.
-        if (!(e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey))) return;
-        const r = rowOf();
+    return valueScale({
+      place: () => this.#plot.layout?.rows[row] ?? null,
+      inset: 6,
+      traces: () => {
         const traces = this.#plot.rowTraces(row);
-        if (!r || !traces) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-        const place = placeAt(r, this.#local(e).y);
-        this.#setRanges(row, zoomEach(traces.map((t) => t.range), traces.map((t) => t.limits), place, Math.exp(e.deltaY * unit * 0.004)));
+        return traces && { ranges: traces.map((t) => t.range), limits: traces.map((t) => t.limits) };
       },
-      { passive: false },
-    );
-    s.addEventListener("keydown", (e) => {
-      // Under values="fit" no key does anything from a scale a script gave the focus, the plot's
-      // keys included, as no scale is a Tab stop.
-      if (this.#valuesFit) {
-        e.stopPropagation();
-        return;
-      }
-      const traces = this.#plot.rowTraces(row);
-      if (!traces || browserKey(e)) return;
-      const [ranges, limits] = [traces.map((t) => t.range), traces.map((t) => t.limits)];
-      // Up moves the trace up, as a drag up does: the values shown move down.
-      if (e.key === "ArrowUp") this.#setRanges(row, moveEach(ranges, limits, e.shiftKey ? -0.5 : -0.125));
-      else if (e.key === "ArrowDown") this.#setRanges(row, moveEach(ranges, limits, e.shiftKey ? 0.5 : 0.125));
-      else if (e.key === "+" || e.key === "=") this.#setRanges(row, zoomEach(ranges, limits, 0.5, 1 / 1.6));
-      else if (e.key === "-" || e.key === "_" || e.key === "−") this.#setRanges(row, zoomEach(ranges, limits, 0.5, 1.6));
-      else if (e.key === "Enter") this.#fitScale(row);
-      else if (e.key === "Home") this.#setRanges(row, null);
-      else return;
-      e.preventDefault();
-      e.stopPropagation();
+      boxTop: () => this.#plotBox.getBoundingClientRect().top,
+      wheelZooms: () => this.#wheelZooms,
+      frozen: () => this.#valuesFit,
+      pressed: () => this.#prober.hide(),
+      set: (ranges) => this.#setRanges(row, ranges),
+      ended: () => {},
+      fit: () => this.#fitScale(row),
     });
-    return s;
   }
 
   /** Analog row `row`'s traces' ranges, where any is zoomed in from its whole range; else null. */

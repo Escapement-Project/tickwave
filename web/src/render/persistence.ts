@@ -11,6 +11,7 @@ import { formatMarks } from "../readouts.ts";
 import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
 import { fitName } from "./fit.ts";
+import { drawMarks, flagsOf, type Flag } from "./marks.ts";
 import { swatchLength } from "./overlay.ts";
 import { KEY_SWATCH } from "./plot.ts";
 import type { Rounded } from "./scale.ts";
@@ -436,45 +437,11 @@ export class PersistencePlot {
   }
 
   /** Where the cursor flags go, in the axis band. */
-  #flags(l: PersistLayout): { name: string; x: number; w: number }[] {
-    const font = this.#font(AXIS_PX, 600);
-    const out: { name: string; x: number; w: number }[] = [];
-    for (const [name, tick] of [["A", this.cursors.a], ["B", this.cursors.b]] as const) {
-      if (tick === null) continue;
-      const x = Math.round(this.xAt(tick)) + 0.5;
-      if (x < l.plotLeft || x > l.plotRight) continue;
-      const w = this.measure(name, font) + 8;
-      out.push({ name, x: Math.min(x - 0.5, l.plotRight - w), w });
-    }
-    return out;
+  #flags(l: PersistLayout): Flag[] {
+    return flagsOf(this, l, this.#font(AXIS_PX, 600));
   }
 
   #drawMarks(l: PersistLayout, p: Palette): void {
-    const ctx = this.#ctx;
-    const top = l.rows[0]?.top ?? 0;
-    const vline = (tick: number) => {
-      const x = Math.round(this.xAt(tick)) + 0.5;
-      if (x < l.plotLeft || x > l.plotRight) return;
-      ctx.beginPath();
-      ctx.moveTo(x, top);
-      ctx.lineTo(x, l.axisTop);
-      ctx.stroke();
-    };
-    ctx.strokeStyle = p.ink;
-    ctx.lineWidth = 1;
-    const sel = this.selection;
-    if (sel) {
-      vline(sel.start);
-      vline(sel.end);
-    }
-    for (const tick of [this.cursors.a, this.cursors.b]) if (tick !== null) vline(tick);
-    ctx.font = this.#font(AXIS_PX, 600);
-    ctx.textAlign = "left";
-    for (const f of this.#flags(l)) {
-      ctx.fillStyle = p.ink;
-      ctx.fillRect(f.x, l.axisTop + 2, f.w, 16);
-      ctx.fillStyle = p.page;
-      ctx.fillText(f.name, f.x + 4, l.axisTop + 14);
-    }
+    drawMarks(this.#ctx, p, this, l, l.rows[0]?.top ?? 0, l.axisTop, { flags: this.#flags(l), font: this.#font(AXIS_PX, 600) });
   }
 }

@@ -31,7 +31,7 @@ import { edgesWithGaps, isAbort, named, readingStep, type RecordingInfo } from "
 import { secondsValue, toTicks } from "../time.ts";
 import { browserKey } from "../keys.ts";
 import { tableLabel } from "../persistence.ts";
-import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
 import type { TickwaveView } from "./view.ts";
 
@@ -105,6 +105,10 @@ figure.persisting > .text, figure.persisting .line, figure.persisting .open { vi
 figure.persisting .key > span { display: flex; align-items: center; min-width: 0; }
 figure.persisting .key .held { min-width: 0; grid-template-columns: minmax(0, max-content); }
 figure.persisting .key .held > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The persistence view's reading and value scale, styled as a view styles them; the foot's own
+   reading is a line of text. */
+${readingCss(".persistence .reading")}
+${SCALE_CSS}
 ${PERSISTENCE_CSS}`;
 
 const HTML = `<figure part="inset"><figcaption part="label"></figcaption><p class="text" part="text" hidden></p>

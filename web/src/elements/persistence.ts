@@ -13,22 +13,23 @@ import { rgba, type Palette } from "../palette.ts";
 import { anchorsOf, keyWords, readingWords, readoutWords, rows, shade, tableLabel } from "../persistence.ts";
 import { formatMarksSaid } from "../readouts.ts";
 import {
+  dashRuns,
   limits as overlayLimits,
-  moveEach,
   ranges as overlayRanges,
   resolutions as overlayResolutions,
   swatchLength,
   traceColour,
   traceDash,
   wholes,
-  zoomEach,
 } from "../render/overlay.ts";
-import { INSET, PersistencePlot, type PersistLayoutRow, type PersistTrace } from "../render/persistence.ts";
-import { KEY_SWATCH } from "../render/plot.ts";
+import { INSET, PersistencePlot, type PersistTrace } from "../render/persistence.ts";
+import { KEY_SWATCH, leastSpan } from "../render/plot.ts";
 import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
+import { held, item, lineOf } from "./readout.ts";
+import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
 /* Over the plot's box, which keeps the timeline's height; the timeline's own parts stay where they
@@ -46,14 +47,6 @@ export const PERSISTENCE_CSS = `
 .key .held > span { grid-area: 1 / 1; }
 .key .held > .widest { visibility: hidden; }
 .key canvas { display: inline-block; vertical-align: middle; margin-right: 5px; }
-/* The pointer's reading and the value scale, as the view styles its timeline's, for an inset too. */
-.persistence .reading { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; padding: 3px 7px; border-radius: 5px;
-  background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); color: var(--ink, CanvasText);
-  font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.persistence .reading .swatch { vertical-align: -1px; margin-right: 6px; }
-.persistence .scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
-.persistence .scale.dragging { cursor: grabbing; }
-.persistence .scale:focus-visible { outline-offset: -2px; border-radius: 4px; }
 `;
 
 /** What the persistence view needs of the view or inset it draws in. */
@@ -90,8 +83,6 @@ export interface PersistenceHost {
 /** After the last wheel step, how long a zoom or a pan waits before it folds again, ms: as an
  * ease's step. */
 const SETTLE_MS = 150;
-/** The closest zoom, as the timeline's: this many CSS pixels a tick. */
-const MAX_PX_PER_TICK = 40;
 /** A key's swatch's height, CSS px. */
 const SWATCH_HEIGHT = 8;
 /** The pointer's reading, off the pointer. */
@@ -681,7 +672,7 @@ export class PersistenceView {
       const most = (n: number) => "9".repeat(String(n).length);
       const top = Number(most(Math.max(folded, total ?? 0)));
       const forms = [said, keyWords(top, top, false, spanned), keyWords(top, top, true, spanned), keyWords(top, null, false, spanned)];
-      item.append(held(said, forms));
+      item.append(held(said, forms, "counted"));
       lines.push(said);
       return item;
     });
@@ -706,9 +697,9 @@ export class PersistenceView {
     c.setAttribute("aria-hidden", "true");
     if (folded === 0) return c;
     const ctx = c.getContext("2d")!;
-    const period = t.dash ? t.dash.reduce((x, y) => x + y, 0) * p.lineWeight * d : 0;
+    const dashes = dashRuns(0, w, t.dash?.map((v) => v * p.lineWeight * d) ?? [], []);
     for (let x = 0; x < w; x++) {
-      if (t.dash && period > 0 && !inDash(x + 0.5, t.dash.map((v) => v * p.lineWeight * d))) continue;
+      if (!dashes.some(([a, b]) => x + 0.5 >= a && x + 0.5 < b)) continue;
       const count = Math.max(1, Math.round(folded ** (x / Math.max(1, w - 1))));
       ctx.globalAlpha = shade(count, folded) / 255;
       ctx.fillStyle = t.colour;
@@ -726,7 +717,7 @@ export class PersistenceView {
     const sel = this.#plot.selection;
     const tick = (t: number | null) => (t === null ? null : Math.round(t));
     const said = readoutWords(tick(a), tick(b), sel && [Math.round(sel.start), Math.round(sel.end)], l.info.timebase, readingStep(l.info));
-    const lines = said.map((parts) => line(parts.map(([name, value]) => item(name, value))));
+    const lines = said.map((parts) => lineOf(parts.map(([name, value]) => item(name, value))));
     if (lines.length > 0) {
       const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
       clear.setAttribute("part", "clear-button");
@@ -791,15 +782,11 @@ export class PersistenceView {
 
   // Controls -----------------------------------------------------------------------------------
 
-  #minSpan(): number {
-    const l = this.#plot.layout;
-    return l ? Math.max(2, (l.plotRight - l.plotLeft) / MAX_PX_PER_TICK) : 2;
-  }
-
   /** `w` held inside the home window, no narrower than the closest zoom. */
   #clamped(w: { start: number; end: number }): { start: number; end: number } {
     const a = this.#home();
-    const span = Math.min(a.end - a.start, Math.max(this.#minSpan(), w.end - w.start));
+    const l = this.#plot.layout;
+    const span = Math.min(a.end - a.start, Math.max(l ? leastSpan(l.plotRight - l.plotLeft) : 2, w.end - w.start));
     const start = Math.min(Math.max(w.start, a.start), a.end - span);
     return { start, end: start + span };
   }
@@ -943,110 +930,23 @@ export class PersistenceView {
     s.setAttribute("aria-label", `Scale of ${this.#plot.label}${says ? `, ${says}` : ""}.${keys}`);
   }
 
-  /**
-   * The analog row's value scale, as an overlaid row's on the timeline: Ctrl or Cmd with the wheel
-   * zooms its values about the pointer, a drag moves them, two fingers zoom them, and a double
-   * click fits them to what the fold shows. Up and down move them, plus and minus zoom, Enter fits
-   * and Home shows the whole range. A gesture folds again once it ends, a wheel or key step once
-   * the steps settle.
-   */
+  /** The analog row's value scale, as an overlaid row's on the timeline (`valueScale`): its values
+   * fit to what the fold shows. A gesture folds again once it ends, a wheel or key step once the
+   * steps settle. */
   #makeScale(): HTMLElement {
-    const s = Object.assign(document.createElement("div"), { className: "scale", tabIndex: 0, hidden: true });
-    s.setAttribute("role", "group");
-    s.setAttribute("aria-roledescription", "scale");
-    const rowOf = () => this.#plot.layout?.rows.find((r) => !r.digital) ?? null;
-    /** Where `y`, in the overlay's pixels, sits in the row's values: 0 at its foot, 1 at its top. */
-    const placeAt = (r: PersistLayoutRow, y: number) => (r.top + r.height - INSET - y) / (r.height - 2 * INSET);
-    const top = () => this.#overlay.getBoundingClientRect().top;
-    const pointers = new Map<number, number>();
-    let drag: { y: number; ranges: ValueRange[] } | null = null;
-    let pinch: { distance: number; place: number; ranges: ValueRange[] } | null = null;
-    let moved = false;
-    // The plot's own handlers pan, select and place cursors: none of that from the scale.
-    s.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-      const r = rowOf();
-      const t = this.#rowTraces();
-      if (e.button !== 0 || !r || !t) return;
-      s.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, e.clientY);
-      this.#reading.hidden = true;
-      if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        pinch = { distance: Math.abs(a - b) || 1, place: placeAt(r, (a + b) / 2 - top()), ranges: t.ranges };
-        drag = null;
-      } else if (pointers.size === 1) {
-        drag = { y: e.clientY, ranges: t.ranges };
-        s.classList.add("dragging");
-      }
+    const s = valueScale({
+      place: () => this.#plot.layout?.rows.find((r) => !r.digital) ?? null,
+      inset: INSET,
+      traces: () => this.#rowTraces(),
+      boxTop: () => this.#overlay.getBoundingClientRect().top,
+      wheelZooms: () => this.#wheelZooms,
+      frozen: () => false,
+      pressed: () => (this.#reading.hidden = true),
+      set: (ranges, step) => this.#setRanges(ranges, step === "gesture" ? null : step === "step" ? SETTLE_MS : 0),
+      ended: () => this.#refoldIn(0),
+      fit: () => this.#fitScale(),
     });
-    s.addEventListener("pointermove", (e) => {
-      if (!pointers.has(e.pointerId)) return;
-      e.stopPropagation();
-      pointers.set(e.pointerId, e.clientY);
-      const r = rowOf();
-      const t = this.#rowTraces();
-      if (!r || !t) return;
-      if (pinch && pointers.size === 2) {
-        // Each trace zooms about the value that was under the fingers' middle, which follows the
-        // middle as it moves.
-        const [a, b] = [...pointers.values()];
-        const now = placeAt(r, (a + b) / 2 - top());
-        const zoomed = zoomEach(pinch.ranges, t.limits, pinch.place, pinch.distance / (Math.abs(a - b) || 1));
-        this.#setRanges(moveEach(zoomed, t.limits, pinch.place - now), null);
-        moved = true;
-      } else if (drag) {
-        this.#setRanges(moveEach(drag.ranges, t.limits, (e.clientY - drag.y) / (r.height - 2 * INSET)), null);
-        moved = true;
-      }
-    });
-    const end = (e: PointerEvent) => {
-      if (!pointers.delete(e.pointerId)) return;
-      e.stopPropagation();
-      // The finger left down after two moves nothing.
-      if (pinch) drag = null;
-      if (pointers.size < 2) pinch = null;
-      if (pointers.size > 0) return;
-      s.classList.remove("dragging");
-      if (moved) this.#refoldIn(0);
-      moved = false;
-    };
-    s.addEventListener("pointerup", end);
-    s.addEventListener("pointercancel", end);
-    s.addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      this.#fitScale();
-    });
-    s.addEventListener(
-      "wheel",
-      (e) => {
-        // Without Ctrl or Cmd, before a press in the plot, the plot's handler pans or says how to
-        // zoom.
-        if (!(e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey))) return;
-        const r = rowOf();
-        const t = this.#rowTraces();
-        if (!r || !t) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-        this.#setRanges(zoomEach(t.ranges, t.limits, placeAt(r, this.#local(e).y), Math.exp(e.deltaY * unit * 0.004)), SETTLE_MS);
-      },
-      { passive: false },
-    );
-    s.addEventListener("keydown", (e) => {
-      const t = this.#rowTraces();
-      if (!t || browserKey(e)) return;
-      // Up moves the trace up, as a drag up does: the values shown move down.
-      if (e.key === "ArrowUp") this.#setRanges(moveEach(t.ranges, t.limits, e.shiftKey ? -0.5 : -0.125), SETTLE_MS);
-      else if (e.key === "ArrowDown") this.#setRanges(moveEach(t.ranges, t.limits, e.shiftKey ? 0.5 : 0.125), SETTLE_MS);
-      else if (e.key === "+" || e.key === "=") this.#setRanges(zoomEach(t.ranges, t.limits, 0.5, 1 / 1.6), SETTLE_MS);
-      else if (e.key === "-" || e.key === "_" || e.key === "−") this.#setRanges(zoomEach(t.ranges, t.limits, 0.5, 1.6), SETTLE_MS);
-      else if (e.key === "Enter") this.#fitScale();
-      else if (e.key === "Home") this.#setRanges(null, 0);
-      else return;
-      e.preventDefault();
-      e.stopPropagation();
-    });
+    s.hidden = true;
     return s;
   }
 
@@ -1168,41 +1068,4 @@ export class PersistenceView {
       { passive: false },
     );
   }
-}
-
-/** Whether `x` falls in a dash of `pattern`, dash and gap lengths from 0. */
-function inDash(x: number, pattern: readonly number[]): boolean {
-  const period = pattern.reduce((a, b) => a + b, 0);
-  let at = x % period;
-  for (let k = 0; k < pattern.length; k++) {
-    if (at < pattern[k]) return k % 2 === 0;
-    at -= pattern[k];
-  }
-  return false;
-}
-
-/** `text` in the place the widest of `forms` would take, which isn't read out. */
-function held(text: string, forms: readonly string[]): HTMLElement {
-  const s = Object.assign(document.createElement("span"), { className: "held counted" });
-  s.append(Object.assign(document.createElement("span"), { textContent: text }));
-  for (const f of forms) {
-    const w = Object.assign(document.createElement("span"), { className: "widest", textContent: f });
-    w.setAttribute("aria-hidden", "true");
-    s.append(w);
-  }
-  return s;
-}
-
-function item(name: string, value: string): HTMLElement {
-  const s = document.createElement("span");
-  const f = Object.assign(document.createElement("span"), { className: "figures", textContent: value });
-  s.append(`${name} `, f);
-  return s;
-}
-
-function line(parts: HTMLElement[]): HTMLElement {
-  const div = document.createElement("div");
-  div.className = "line";
-  div.append(...parts.flatMap((p, i) => (i > 0 ? [" ", p] : [p])));
-  return div;
 }
