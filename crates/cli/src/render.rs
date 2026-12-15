@@ -305,7 +305,7 @@ fn fold(
         );
     }
     let anchors: Vec<String> = (table.anchors().iter())
-        .map(|a| crate::persistence::text(rec, a))
+        .map(|a| a.text(rec.channels()))
         .collect();
     let id = table.id().to_owned();
     let ask = Ask::fold(table).width(asked.width).scale(asked.scale);

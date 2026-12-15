@@ -22,6 +22,7 @@ use escapement_tickwave_format::annotations::{self, Annotation, Checked, Citatio
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::persistence::{undeclared_kind_words, undeclared_role_words};
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
 use tracing::{info_span, warn};
@@ -385,9 +386,9 @@ pub fn persistence_bound(
             };
             if schema.kind_id(kind).is_none() && seen.insert((analysis, kind)) {
                 let decoder = decoder(analysis).unwrap_or_default();
-                let anchor = format!("{analysis}/{kind}");
                 problems.push(format!(
-                    "{which}: anchor {anchor:?}: decoder {decoder} declares no kind {kind:?}"
+                    "{which}: {}",
+                    undeclared_kind_words(analysis, kind, &decoder)
                 ));
             }
         }
@@ -396,11 +397,7 @@ pub fn persistence_bound(
             && !roles.iter().any(|r| r.name == paint.role)
             && !(schemas.iter()).any(|(_, s)| s.roles.iter().any(|n| n.as_ref() == paint.role))
         {
-            problems.push(format!(
-                "{which}: paint: no role {:?}: neither the sidecar nor a decoder of its analyses \
-                 declares it",
-                paint.role
-            ));
+            problems.push(format!("{which}: {}", undeclared_role_words(&paint.role)));
         }
     }
     problems

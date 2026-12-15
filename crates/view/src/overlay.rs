@@ -397,3 +397,15 @@ pub fn dash_runs(
     }
     out
 }
+
+/// Which of `columns` pixel columns from 0 a dashed band draws (`dash_runs`, no steep runs): a
+/// column where its middle falls in a dash. A `pattern` that isn't a dash draws every column.
+pub fn dash_columns(columns: usize, pattern: &[f64]) -> Vec<bool> {
+    let runs = dash_runs(0.0, columns as f64, pattern, std::iter::empty());
+    (0..columns)
+        .map(|x| {
+            let mid = x as f64 + 0.5;
+            runs.iter().any(|&(a, b)| a <= mid && mid < b)
+        })
+        .collect()
+}

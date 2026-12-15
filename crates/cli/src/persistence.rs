@@ -10,7 +10,7 @@ use anyhow::Result;
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::annotations::persistence as table;
 use escapement_tickwave_render::{Ask, Decode, Error, render_with};
-use escapement_tickwave_view::persistence::{Anchor, Edge, SpanOf, key_words};
+use escapement_tickwave_view::persistence::{Anchor, SpanOf, key_words};
 use escapement_tickwave_view::{ChannelKind, Recording};
 
 /// Whether `[[persistence]]` table `t` needs the decode: an anchor of decoded items, a `paint` an
@@ -86,7 +86,10 @@ pub fn check(
                     };
                     problems.push(match table.anchors().len() {
                         1 => format!("--persistence {id}: {why}"),
-                        _ => format!("--persistence {id}: anchor {}: {why}", text(rec, anchor)),
+                        _ => format!(
+                            "--persistence {id}: anchor {}: {why}",
+                            anchor.text(rec.channels())
+                        ),
                     });
                 }
             }
@@ -120,27 +123,6 @@ fn unavailable(rec: &Recording, anchor: &Anchor) -> Option<String> {
     };
     let c = rec.channels().get(*channel)?;
     matches!(c.kind, ChannelKind::Unavailable).then(|| c.name.clone())
-}
-
-/// An anchor as the sidecar writes it, its channel by name.
-pub fn text(rec: &Recording, anchor: &Anchor) -> String {
-    match anchor {
-        Anchor::Edge { channel, edge } => {
-            let name = rec
-                .channels()
-                .get(*channel)
-                .map_or("?", |c| c.name.as_str());
-            let word = match edge {
-                Edge::Rise => "rise",
-                Edge::Fall => "fall",
-                _ => "edge",
-            };
-            format!("{name}:{word}")
-        }
-        Anchor::Decoded { analysis, kind } => format!("{analysis}/{kind}"),
-        Anchor::Kind(kind) => format!("#{kind}"),
-        _ => String::new(),
-    }
 }
 
 #[cfg(test)]

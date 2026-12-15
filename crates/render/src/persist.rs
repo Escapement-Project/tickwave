@@ -15,8 +15,9 @@ use escapement_tickwave_present::decoding::Walked;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
-    Anchor, Edge, Fold, Given, Grid, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid,
-    SpanOf, annotation_given, key_words, rows, shade,
+    Anchor, Fold, Given, Grid, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid, SpanOf,
+    annotation_given, key_words, rows, shade, unbound_analysis_words, undeclared_kind_words,
+    undeclared_role_words,
 };
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::ValueRange;
@@ -164,7 +165,7 @@ pub(crate) fn scene(
         let said = said(unreadable, failed, counted);
         let said = match p.anchors().len() {
             1 => said,
-            _ => format!("{}: {said}", anchor_text(anchor, infos)),
+            _ => format!("{}: {said}", anchor.text(infos)),
         };
         let traces = (p.traces().iter().enumerate())
             .filter(|(_, t)| t.anchor() == a && !is_unavailable(infos, t.channel()))
@@ -337,34 +338,10 @@ fn keys<'a>(
         .collect()
 }
 
-/// The anchor as the sidecar writes it.
-fn anchor_text(anchor: &Anchor, infos: &[ChannelInfo]) -> String {
-    match anchor {
-        Anchor::Edge { channel, edge } => {
-            let name = infos.get(*channel).map_or("?", |c| c.name.as_str());
-            let word = match edge {
-                Edge::Rise => "rise",
-                Edge::Fall => "fall",
-                _ => "edge",
-            };
-            format!("{name}:{word}")
-        }
-        Anchor::Decoded { analysis, kind } => format!("{analysis}/{kind}"),
-        Anchor::Kind(kind) => format!("#{kind}"),
-        _ => String::new(),
-    }
-}
-
 /// Zeroes each column of `alpha`, rows of `columns`, that `dash`, in line widths, leaves out.
 fn cut(alpha: &mut [u8], columns: usize, dash: &[f64], s: f64) {
     let pattern: Vec<f64> = dash.iter().map(|w| w * LINE_WEIGHT * s).collect();
-    let runs = overlay::dash_runs(0.0, columns as f64, &pattern, std::iter::empty());
-    let kept: Vec<bool> = (0..columns)
-        .map(|x| {
-            let mid = x as f64 + 0.5;
-            runs.iter().any(|&(a, b)| a <= mid && mid < b)
-        })
-        .collect();
+    let kept = overlay::dash_columns(columns, &pattern);
     for row in alpha.chunks_mut(columns.max(1)) {
         for (a, &keep) in row.iter_mut().zip(&kept) {
             if !keep {
@@ -515,21 +492,6 @@ fn span_of(
     }
 }
 
-/// Why decoded anchor `analysis/kind` can't fold: its analysis's decoder, `decoder`, declares no
-/// such kind. `annotations check --decode` reports it in the same words.
-fn undeclared_kind(analysis: &str, kind: &str, decoder: &str) -> String {
-    let anchor = format!("{analysis}/{kind}");
-    format!("anchor {anchor:?}: decoder {decoder} declares no kind {kind:?}")
-}
-
-/// Why a paint filter's `role` can't fold: neither the sidecar nor a bound decoder declares it.
-/// `annotations check --decode` reports it in the same words.
-fn undeclared_role(role: &str) -> String {
-    format!(
-        "paint: no role {role:?}: neither the sidecar nor a decoder of its analyses declares it"
-    )
-}
-
 /// The decoded anchors' kinds as the walk looks for them, each with its place among `p.anchors()`;
 /// Err for a kind its decoder doesn't declare, and for a paint role neither the sidecar nor a
 /// decoder declares.
@@ -542,12 +504,13 @@ fn kinds(rec: &Recording, p: &Persistence, d: &Decode) -> Result<Vec<Looked>, Er
         };
         let lanes = &running.lanes;
         let Some(k) = (0..lanes.len()).find(|&k| running.host.name(lanes[k].id) == analysis) else {
-            let why = format!("anchor \"{analysis}/{kind}\": no analysis {analysis:?} binds");
-            return Err(Error::Persistence(why));
+            return Err(Error::Persistence(unbound_analysis_words(analysis, kind)));
         };
         let Some(id) = lanes[k].schema.kind_id(kind) else {
             let decoder = &running.host.definition(lanes[k].id).name;
-            return Err(Error::Persistence(undeclared_kind(analysis, kind, decoder)));
+            return Err(Error::Persistence(undeclared_kind_words(
+                analysis, kind, decoder,
+            )));
         };
         out.push((a, (k, id)));
     }
@@ -556,7 +519,7 @@ fn kinds(rec: &Recording, p: &Persistence, d: &Decode) -> Result<Vec<Looked>, Er
         let lanes = &running.lanes;
         let decoded = (lanes.iter()).any(|l| l.schema.roles.iter().any(|n| n == role));
         if !declared && !decoded {
-            return Err(Error::Persistence(undeclared_role(role)));
+            return Err(Error::Persistence(undeclared_role_words(role)));
         }
     }
     Ok(out)

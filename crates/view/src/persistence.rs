@@ -16,6 +16,7 @@ pub use escapement_tickwave_format::annotations::persistence::{Edge, SpanOf};
 use escapement_tickwave_format::annotations::{self, Colour, OverlayScale};
 use escapement_tickwave_format::model::Ratio;
 
+use crate::ChannelInfo;
 use crate::probe::percent;
 use crate::readouts::{format_interval, grouped};
 use crate::scale::ValueRange;
@@ -41,6 +42,23 @@ pub enum Anchor {
 }
 
 impl Anchor {
+    /// The anchor as the sidecar writes it, its channel by its name among `channels`.
+    pub fn text(&self, channels: &[ChannelInfo]) -> String {
+        match self {
+            Anchor::Edge { channel, edge } => {
+                let name = channels.get(*channel).map_or("?", |c| c.name.as_str());
+                let word = match edge {
+                    Edge::Rise => "rise",
+                    Edge::Fall => "fall",
+                    _ => "edge",
+                };
+                format!("{name}:{word}")
+            }
+            Anchor::Decoded { analysis, kind } => format!("{analysis}/{kind}"),
+            Anchor::Kind(kind) => format!("#{kind}"),
+        }
+    }
+
     /// `a` with its channel by index; None where `index` knows it by none.
     fn declared(
         a: &annotations::persistence::Anchor,
@@ -446,4 +464,25 @@ pub fn waiting_words(needs: &Needs, decode: Option<&str>) -> Option<String> {
         (None, true) => "waiting for the decode".into(),
         (None, false) => "reading the annotations".into(),
     })
+}
+
+/// Why decoded anchor `analysis/kind` can't fold: no analysis of that name binds. Each host that
+/// binds the decoders says it in these words.
+pub fn unbound_analysis_words(analysis: &str, kind: &str) -> String {
+    format!("anchor \"{analysis}/{kind}\": no analysis {analysis:?} binds")
+}
+
+/// Why decoded anchor `analysis/kind` can't fold: its analysis's decoder, `decoder`, declares no
+/// such kind. `annotations check --decode` says it in these words too.
+pub fn undeclared_kind_words(analysis: &str, kind: &str, decoder: &str) -> String {
+    let anchor = format!("{analysis}/{kind}");
+    format!("anchor {anchor:?}: decoder {decoder} declares no kind {kind:?}")
+}
+
+/// Why a paint filter's `role` can't fold: neither the sidecar nor a bound decoder declares it.
+/// `annotations check --decode` says it in these words too.
+pub fn undeclared_role_words(role: &str) -> String {
+    format!(
+        "paint: no role {role:?}: neither the sidecar nor a decoder of its analyses declares it"
+    )
 }

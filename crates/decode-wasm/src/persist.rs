@@ -14,7 +14,8 @@ use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
     Anchor, Fold, Given, Grid, PIXELS_AT_MOST, PaintFrom, PaintSpan, Persistence, Progress, Row,
-    RowGrid, SpanOf, rows, shade, waiting_words,
+    RowGrid, SpanOf, rows, shade, unbound_analysis_words, undeclared_kind_words,
+    undeclared_role_words, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Recording};
@@ -352,16 +353,11 @@ impl Persist {
             };
             let lanes = &r.lanes;
             let Some(k) = (0..lanes.len()).find(|&k| r.host.name(lanes[k].id) == analysis) else {
-                return Err(format!(
-                    "anchor \"{analysis}/{kind}\": no analysis {analysis:?} binds"
-                ));
+                return Err(unbound_analysis_words(analysis, kind));
             };
             let Some(id) = lanes[k].schema.kind_id(kind) else {
                 let decoder = &r.host.definition(lanes[k].id).name;
-                let anchor = format!("{analysis}/{kind}");
-                return Err(format!(
-                    "anchor {anchor:?}: decoder {decoder} declares no kind {kind:?}"
-                ));
+                return Err(undeclared_kind_words(analysis, kind, decoder));
             };
             out.push((a, (k, id)));
         }
@@ -369,10 +365,7 @@ impl Persist {
             let declared = self.roles.iter().any(|r| r == role);
             let decoded = (r.lanes.iter()).any(|l| l.schema.roles.iter().any(|n| n == role));
             if !declared && !decoded {
-                return Err(format!(
-                    "paint: no role {role:?}: neither the sidecar nor a decoder of its analyses \
-                     declares it"
-                ));
+                return Err(undeclared_role_words(role));
             }
         }
         Ok(out)
@@ -438,7 +431,7 @@ impl Persist {
             };
             let counts = self.fold.counts(k);
             let folded = self.fold.folded(t.anchor());
-            let kept = kept_columns(w, look.dash.as_deref());
+            let kept = overlay::dash_columns(w, look.dash.as_deref().unwrap_or_default());
             for (j, line) in counts.chunks(w.max(1)).enumerate() {
                 let y = row.top as usize + j;
                 if y >= h {
@@ -574,21 +567,6 @@ impl Persist {
         }
         out
     }
-}
-
-/// Which of `columns` a dash, dash and gap lengths in device px from the left, draws: a column
-/// where its middle falls in a dash. Every column where there's none.
-fn kept_columns(columns: usize, dash: Option<&[f64]>) -> Vec<bool> {
-    let Some(pattern) = dash else {
-        return vec![true; columns];
-    };
-    let runs = overlay::dash_runs(0.0, columns as f64, pattern, std::iter::empty());
-    (0..columns)
-        .map(|x| {
-            let mid = x as f64 + 0.5;
-            runs.iter().any(|&(a, b)| a <= mid && mid < b)
-        })
-        .collect()
 }
 
 /// `rgb` at opacity `a` of 255 over the RGBA pixel `px`, which is not premultiplied.
