@@ -146,9 +146,9 @@ and →, and Home on the start bar or End on the end bar keeps the channel's dat
 its end again. Time, at the end of a row, opens the channel's move and the span it keeps as fields,
 in ticks or as times such as `-40 ns`. They follow the grips and bars, and a time typed into one
 moves or trims the channel. Trim to the selection, on the bar under the toolbar, trims every channel
-to the span selected. A name typed for a channel shows in the plot as you type it, and a channel you
-don't take leaves the plot. Take none, over the list, unticks every channel, and Take all ticks them
-again.
+to the span selected. A name typed for a channel shows in the plot and in the decoder dialog's
+channel choosers as you type it, and a channel you don't take leaves the plot. Take none, over the
+list, unticks every channel, and Take all ticks them again.
 
 Save, at the start of the bar, asks where to write the recording. It offers `<stem>.tickwave` beside
 the capture first, then wherever the last Save wrote. With the list and the plot as the capture
@@ -167,9 +167,10 @@ written. Save carries the notes and decoders into a new sidecar for the saved re
 channel under its new name, and the bar says what it carried and what it left out: notes outside the
 recording or on channels you didn't take, names of decoded items, and decoders reading a channel you
 didn't take. The new sidecar opens with the recording, not saved yet, and the editor's Save writes
-it beside the recording. Save with its sidecar, in Save's ▾ once there are notes or decoders to
-carry, writes the recording with the sidecar bundled in it instead, and the recording opens with it
-as its own. Shape again asks before it drops notes on the saved recording that aren't saved.
+it beside the recording, asking first where a file is already there. Save with its sidecar, in
+Save's ▾ once there are notes or decoders to carry, writes the recording with the sidecar bundled in
+it instead, the recording opens with it as its own, and the bar says the sidecar saved in it holds
+what it carried. Shape again asks before it drops notes on the saved recording that aren't saved.
 
 Add…, after Open's controls on the toolbar, merges another recording with the one shown, as the Open
 page's Add does. Choose one or more recordings with their sidecars' files, a zip, or one capture;
@@ -369,7 +370,8 @@ uses that match what you type. Each edit you apply shows at once in the plot, th
 Annotations panel, before any save. While the editor is open the lane stays over the first row, and
 where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
 the channels shown". Save sidecar writes the active TOML, or creates one beside the recording, and
-the view stays where it is. A sidecar read by its address or from a zip has no file on disk to write
+the view stays where it is. Where it would write over a file other than the sidecar the editor
+read, it asks first. A sidecar read by its address or from a zip has no file on disk to write
 to, and nor has a new one for a recording read either way, so the first Save sidecar asks where,
 offering `<name>.annotations.toml` in your Downloads folder. Discard changes… puts the sidecar back
 as it was last saved, its decoders too. With the editor closed, the toolbar gives the editor's words

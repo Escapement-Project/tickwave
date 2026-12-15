@@ -527,9 +527,9 @@ channel's move since, with a note or a paint on that one channel, so a drag neve
 The probe reads none of those rows meanwhile, nor anything while a grip or a bar drags.
 
 `Graph::names` shows the channels listed under names the host gives, in the names column, the
-probe's reading and AccessKit's labels, as the web view shows a name as it is typed. What names a
-channel to the recording keeps its own name: the lane of notes takes the annotations on it, and a
-row draws the paints on it.
+probe's reading, AccessKit's labels and the decoder dialog's channel choosers, as the web view
+shows a name as it is typed. What names a channel to the recording keeps its own name: the lane of
+notes takes the annotations on it, a row draws the paints on it, and a decoder reads it.
 
 The grips' words, what AccessKit reads of a grip and what a group's grip says beside the pointer,
 are held to `testdata/view/shape.json`, which the web's shaping editor reads too.
