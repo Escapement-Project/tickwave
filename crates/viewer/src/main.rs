@@ -15,6 +15,7 @@ mod files;
 mod http;
 mod lines;
 mod measurements;
+mod merge;
 mod navigation;
 mod save;
 mod settings;
@@ -47,7 +48,7 @@ use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
 use explain::Failure;
-use files::{Set, Taken};
+use files::{Added, Set, Taken};
 use http::Http;
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
@@ -65,8 +66,12 @@ const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, wi
                     these opens too.";
 /// The most the pick list takes of the window's height; past it, it scrolls.
 const PICK_HEIGHT: f32 = 160.0;
-/// The names Open… offers: a recording, its sidecar's files, a capture's, and a zip of them.
+/// The names Open… and Add… offer: a recording, its sidecar's files, a capture's, and a zip of
+/// them.
 const PICKED: [&str; 7] = ["tickwave", "toml", "jsonl", "zip", "sr", "vcd", "bin"];
+/// What Add… does, on hover and for a screen reader: the page's words for its control.
+const ADD: &str = "Add a capture or recording to merge with this one";
+const MORE_TO_ADD: &str = "More ways to add";
 const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 /// Open an address…: the desktop's open-location key.
@@ -138,11 +143,12 @@ struct Repairing {
     result: Pending<Result<(), String>>,
 }
 
-/// Zips being unzipped, `names` theirs, before their files are taken with the rest of a set:
-/// a Saleae export among them is named after `folder`.
+/// Zips being unzipped, `names` theirs, before their files are taken with the rest of a set, or
+/// added to a merge where `adding`: a Saleae export among them is named after `folder`.
 struct Unzipping {
     names: String,
     folder: Option<String>,
+    adding: bool,
     result: Pending<Result<Vec<Item>, String>>,
 }
 
@@ -173,6 +179,10 @@ enum Dialog {
         bundle: bool,
         picked: Pending<Option<PathBuf>>,
     },
+    /// Files to add to merge with the recording shown.
+    Add(Pending<Option<Vec<PathBuf>>>),
+    /// A folder whose own files to add.
+    AddFolder(Pending<Option<PathBuf>>),
 }
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
@@ -195,6 +205,10 @@ enum Next {
     ShapeAgain,
     /// Repair a copy… of the file the last open found cut off, which then opens.
     Repair,
+    /// Files to add to merge with the recording shown, or a folder's where `folder`.
+    Add {
+        folder: bool,
+    },
     /// A recording by its address, with its sidecar's: an address or a path.
     Address {
         recording: String,
@@ -224,8 +238,9 @@ impl Dialog {
             (picked.poll()).map(|answer| answer.map(|path| path.map(|p| vec![p])))
         };
         match self {
-            Dialog::Open(picked) => picked.poll(),
+            Dialog::Open(picked) | Dialog::Add(picked) => picked.poll(),
             Dialog::Folder(picked)
+            | Dialog::AddFolder(picked)
             | Dialog::Annotations { picked, .. }
             | Dialog::Export { picked, .. }
             | Dialog::Repair { picked, .. }
@@ -573,30 +588,31 @@ impl App {
                 Ok(chosen) => self.convert(ctx, chosen, items),
                 Err(say) => self.error = Some(say.into()),
             },
-            Taken::Unzip { zips, rest } => {
-                let zips = (zips.iter())
-                    .filter_map(|&z| match &items[z].at {
-                        At::Path(path) => Some(path.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                let rest = rest.iter().map(|&r| items[r].clone()).collect();
-                self.unzip(ctx, zips, rest, folder);
-            }
+            Taken::Unzip { zips, rest } => self.unzip(ctx, &items, &zips, &rest, folder, false),
             Taken::Refuse(say) => self.error = Some(say.into()),
         }
     }
 
-    /// Unzips `zips` on a worker, their deflated files into spool files; their files are then
-    /// taken with `rest`, as the Open page's unzip worker hands them on, named after `folder` or
+    /// Unzips the zips at places `zips` of `items` on a worker, their deflated files into spool
+    /// files; their files are then taken, or added to the merge where `adding`, with the items
+    /// at places `rest`, as the Open page's unzip worker hands them on, named after `folder` or
     /// else the first zip.
     fn unzip(
         &mut self,
         ctx: &Context,
-        zips: Vec<PathBuf>,
-        rest: Vec<Item>,
+        items: &[Item],
+        zips: &[usize],
+        rest: &[usize],
         folder: Option<String>,
+        adding: bool,
     ) {
+        let zips: Vec<PathBuf> = (zips.iter())
+            .filter_map(|&z| match &items[z].at {
+                At::Path(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        let rest: Vec<Item> = rest.iter().map(|&r| items[r].clone()).collect();
         let stem = |z: &PathBuf| z.file_stem().map(|s| s.to_string_lossy().into_owned());
         let folder = folder.or_else(|| zips.first().and_then(stem));
         let names = zips
@@ -618,6 +634,7 @@ impl App {
                 self.unzipping = Some(Unzipping {
                     names,
                     folder,
+                    adding,
                     result,
                 });
             }
@@ -631,6 +648,7 @@ impl App {
             return;
         };
         match done {
+            Ok(Ok(items)) if unzipping.adding => self.add_items(ctx, items, unzipping.folder),
             Ok(Ok(items)) => self.take_items(ctx, items, unzipping.folder),
             Ok(Err(words)) => self.error = Some(words),
             Err(Stopped) => {
@@ -645,10 +663,7 @@ impl App {
     fn convert(&mut self, ctx: &Context, chosen: files::CaptureFiles, items: Vec<Item>) {
         let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
         let name = capture_words::capture_name(chosen.kind, &chosen.stem, first);
-        #[cfg(not(test))]
-        let progress = convert::Progress::new(ctx);
-        #[cfg(test)]
-        let progress = convert::Progress::gated(ctx, self.conversion_gate.clone());
+        let progress = self.progress(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
             convert::open(ctx, &chosen, &items, &spools, &worker, cancelled)
@@ -656,6 +671,77 @@ impl App {
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
         }
+    }
+
+    /// Add…'s dialog, files to add, or with `folder` its ▾'s, a folder whose own files to add.
+    fn pick_add(&mut self, ctx: &Context, frame: &eframe::Frame, folder: bool) {
+        let dialog = AsyncFileDialog::new().set_parent(frame);
+        if folder {
+            let dialog = dialog.set_title("Add a Saleae export's folder to merge with this one");
+            let picked = picker::pick_folder(ctx, self.folder(dialog));
+            self.ask(picked.map(Dialog::AddFolder));
+        } else {
+            let dialog = (dialog.set_title("Add a capture or recording to merge with this one"))
+                .add_filter("tickwave recording, sidecar, capture or zip", &PICKED);
+            let picked = picker::pick_files(ctx, self.folder(dialog));
+            self.ask(picked.map(Dialog::Add));
+        }
+    }
+
+    /// Adds the files at `paths` to merge with what is shown, as the Open page's Add takes them
+    /// (`files::added`): a recording joins as it is, a capture converts whole first, zips are
+    /// unzipped first; or says why not, leaving what is shown. `folder` names the folder they
+    /// are the files of, where one was chosen.
+    fn add(&mut self, ctx: &Context, paths: Vec<PathBuf>, folder: Option<String>) {
+        self.add_items(ctx, paths.into_iter().map(Item::path).collect(), folder);
+    }
+
+    /// `add` over a set's files, files from a zip among them, `folder` the name of the folder or
+    /// zip they came from. The merge goes on a worker as the open under way, the toolbar saying
+    /// how far each pass has got; Cancel puts it away and leaves what is shown.
+    fn add_items(&mut self, ctx: &Context, items: Vec<Item>, folder: Option<String>) {
+        let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+        let (recordings, capture) = match files::added(&names, folder.as_deref()) {
+            Added::Unzip { zips, rest } => {
+                return self.unzip(ctx, &items, &zips, &rest, folder, true);
+            }
+            Added::Refuse(say)
+            | Added::Join {
+                capture: Some(Err(say)),
+                ..
+            } => {
+                self.error = Some(say.into());
+                return;
+            }
+            Added::Join {
+                recordings,
+                capture,
+            } => (recordings, capture.and_then(Result::ok)),
+        };
+        let Some(shown) = &self.capture else { return };
+        let adding = merge::Adding {
+            inputs: shown.merged_so_far(),
+            recordings: recordings.into_iter().map(|(r, _)| r).collect(),
+            capture,
+            items,
+        };
+        let name = format!("{}.tickwave", adding.name());
+        let progress = self.progress(ctx);
+        let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
+        self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
+            merge::add(ctx, adding, &spools, &worker, cancelled)
+        });
+        if let Some(opening) = &mut self.opening {
+            opening.converting = Some(convert::Converting(progress));
+        }
+    }
+
+    /// The progress of a conversion or a merge, which a test holds at `conversion_gate`.
+    fn progress(&self, ctx: &Context) -> Arc<convert::Progress> {
+        #[cfg(not(test))]
+        return convert::Progress::new(ctx);
+        #[cfg(test)]
+        return convert::Progress::gated(ctx, self.conversion_gate.clone());
     }
 
     /// The pick list under the toolbar while a set of several recordings is taken: the web's
@@ -761,23 +847,27 @@ impl App {
                 return;
             }
         };
-        if let Dialog::Open(_) = dialog {
-            self.take(ctx, paths, None);
-            return;
-        }
-        if let Dialog::Folder(_) = dialog {
-            let folder = paths.pop().unwrap_or_default();
-            match own_files(&folder) {
-                Ok(paths) => self.take(ctx, paths, folder_name(&folder)),
-                Err(why) => {
-                    self.error = Some(format!("Could not read {}: {why}", folder.display()))
+        match dialog {
+            Dialog::Open(_) => return self.take(ctx, paths, None),
+            Dialog::Add(_) => return self.add(ctx, paths, None),
+            Dialog::Folder(_) | Dialog::AddFolder(_) => {
+                let folder = paths.pop().unwrap_or_default();
+                match own_files(&folder) {
+                    Ok(paths) if matches!(dialog, Dialog::AddFolder(_)) => {
+                        self.add(ctx, paths, folder_name(&folder))
+                    }
+                    Ok(paths) => self.take(ctx, paths, folder_name(&folder)),
+                    Err(why) => {
+                        self.error = Some(format!("Could not read {}: {why}", folder.display()))
+                    }
                 }
+                return;
             }
-            return;
+            _ => {}
         }
         let Some(path) = paths.pop() else { return };
         match dialog {
-            Dialog::Open(_) | Dialog::Folder(_) => {}
+            Dialog::Open(_) | Dialog::Folder(_) | Dialog::Add(_) | Dialog::AddFolder(_) => {}
             Dialog::Annotations { capture, .. } => {
                 self.open_source(ctx, capture, Some(Hand::Path(path)), OpenAt::default())
             }
@@ -817,10 +907,7 @@ impl App {
     /// Saves the shaped capture to `destination`, with the sidecar it carries where `bundle`, the
     /// toolbar's line saying why where it can't.
     fn start_save(&mut self, ctx: &Context, destination: PathBuf, bundle: bool) {
-        #[cfg(not(test))]
-        let progress = convert::Progress::new(ctx);
-        #[cfg(test)]
-        let progress = convert::Progress::gated(ctx, self.conversion_gate.clone());
+        let progress = self.progress(ctx);
         if let Some(capture) = &mut self.capture {
             capture.start_save(ctx, destination, bundle, progress);
         }
@@ -888,6 +975,8 @@ impl App {
         // On a capture shaped, its notes go with the list's settings, moves and trims.
         let capture = (self.capture.as_ref()).is_some_and(|c| c.shaping.is_some());
         let (words, go) = match (leave, capture) {
+            // The list's settings, moves and trims go into the merge; the notes don't.
+            (Leave::Open(Next::Add { .. }), _) => (LOSE_ON_OPEN, "Add without saving"),
             (Leave::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
             (Leave::Open(_), true) => (LOSE_CAPTURE_ON_OPEN, "Open without saving"),
             (Leave::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
@@ -947,6 +1036,7 @@ impl App {
                 self.open_address(ctx, recording, sidecar, OpenAt::default())
             }
             Next::ShapeAgain => self.shape_again(ctx),
+            Next::Add { folder } => self.pick_add(ctx, frame, folder),
         }
     }
 
@@ -1118,6 +1208,7 @@ impl App {
                             egui::Button::new("Open annotations…"),
                         )
                         .clicked();
+                    (pressed.add, pressed.add_folder) = self.add_buttons(ui, idle);
                     ui.separator();
                     if let Some(capture) = &mut self.capture {
                         capture.controls(ui, &self.palettes[theme]);
@@ -1147,9 +1238,33 @@ impl App {
         pressed
     }
 
+    /// Add…, the page's "Add a capture or recording", and its ▾, which holds Add an export's
+    /// folder…: on while what is shown can take another to merge with and nothing is opening,
+    /// and off, in its place, otherwise. Whether each was pressed.
+    fn add_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
+        let takes = (self.capture.as_ref()).is_some_and(Capture::takes_another);
+        let on = idle && takes && self.opening.is_none();
+        let mut pressed = (false, false);
+        ui.add_enabled_ui(on, |ui| {
+            let add = ui.button("Add…");
+            ui.ctx()
+                .accesskit_node_builder(add.id, |node| node.set_label(ADD));
+            pressed.0 = add.on_hover_text(ADD).clicked();
+            let more = ui.menu_button("▾", |ui| {
+                pressed.1 = ui.button("Add an export's folder…").clicked();
+            });
+            // Its own name, where Open's ▾ is ▾ alone.
+            ui.ctx()
+                .accesskit_node_builder(more.response.id, |node| node.set_label(MORE_TO_ADD));
+            more.response.on_hover_text(MORE_TO_ADD);
+        });
+        pressed
+    }
+
     /// What the reader asked to open this frame, the first of: the files `dropped`, the pick
     /// list's `member`, then what was `pressed`: Open… or its key, ▾'s folder, Open
-    /// annotations…, Repair a copy…; else the address form's `addressed`.
+    /// annotations…, Add… or its ▾'s folder, Repair a copy…; else the address form's
+    /// `addressed`.
     fn next(
         &mut self,
         dropped: Vec<PathBuf>,
@@ -1177,6 +1292,11 @@ impl App {
         }
         if pressed.annotations {
             return Some(Next::Annotations);
+        }
+        if pressed.add || pressed.add_folder {
+            return Some(Next::Add {
+                folder: pressed.add_folder,
+            });
         }
         // The copy opens in place of what is shown: the ask comes at the press, as for every
         // other open, so a declined repair writes nothing.
@@ -1296,6 +1416,9 @@ struct Pressed {
     /// Open an address…, or its key.
     address: bool,
     annotations: bool,
+    /// Add…, and its ▾'s Add an export's folder….
+    add: bool,
+    add_folder: bool,
     repair: bool,
     /// Stop, while an address opens, or Cancel, while a capture converts.
     stop: bool,
@@ -1598,8 +1721,12 @@ impl eframe::App for App {
             && let Some(next) = next
         {
             // Another capture, or annotations in place of these, asks first where it would lose
-            // their changes.
-            match unsaved {
+            // their changes; an Add, where it would lose the annotations'.
+            let loses = match next {
+                Next::Add { .. } => (self.capture.as_ref()).is_some_and(Capture::editing_changed),
+                _ => unsaved,
+            };
+            match loses {
                 true => self.leaving = Some(Leave::Open(next)),
                 false => self.go(&ctx, frame, next),
             }
@@ -3106,7 +3233,7 @@ mod tests {
         ctx.enable_accesskit();
         let shown = Capture::open(&ctx, fixtures.join("energy.tickwave"), None).unwrap();
         let mut app = app(Some(shown));
-        let size = egui::vec2(1400.0, 700.0);
+        let size = egui::vec2(1500.0, 700.0);
         let drawn = |app: &mut App| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -3210,7 +3337,7 @@ mod tests {
         ctx.enable_accesskit();
         let shown = Capture::open(&ctx, fixtures.join("energy.tickwave"), None).unwrap();
         let mut app = app(Some(shown));
-        let size = egui::vec2(1400.0, 700.0);
+        let size = egui::vec2(1500.0, 700.0);
         let at = |nodes: &[(String, egui::Rect)], label: &str| {
             (nodes.iter())
                 .find(|(l, _)| l.starts_with(label))
@@ -3525,6 +3652,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
+    mod adding;
     mod carrying;
     mod converting;
     mod saving;

@@ -25,17 +25,19 @@ pub enum Source {
     /// One reader for the address, which the view, the decode and the editor share, and with it
     /// the pages it keeps.
     Url(Arc<Http>),
-    /// A capture converted as it opened.
+    /// A capture converted as it opened, or recordings merged as one was added.
     Converted(Arc<Converted>),
 }
 
-/// A capture's recording, converted into a spool file, which goes with the last source holding it.
+/// A recording a conversion or a merge wrote into a spool file, which goes with the last source
+/// holding it.
 #[derive(Debug)]
 pub struct Converted {
     pub spool: NamedTempFile,
-    /// `<stem>.tickwave`, as the Open page names the file it converts.
+    /// `<stem>.tickwave`, as the Open page names the file it converts or merges.
     pub name: String,
-    /// The folder the capture is in: a Saleae export's folder's, a file's or a zip's.
+    /// The folder the capture is in, a Saleae export's folder's, a file's or a zip's; or the
+    /// first merged recording's.
     pub beside: PathBuf,
 }
 
@@ -116,6 +118,27 @@ impl Source {
             },
             Source::Url(http) => Ok(Arc::clone(http) as Arc<dyn Bytes>),
             Source::Converted(c) => Ok(Arc::new(c.spool.reopen()?)),
+        }
+    }
+
+    /// Its bytes as import reads them: a file mapped, a zip's stored file as its part of the zip
+    /// mapped, or a spool file mapped. An address's aren't on this computer to map.
+    pub fn input(&self) -> io::Result<Arc<dyn Input>> {
+        match self {
+            Source::File(path) => input::map(path),
+            Source::Zipped(z) => match &z.data {
+                Entry::Stored { start, size } => Ok(Arc::new(Part {
+                    input: input::map(&z.zip)?,
+                    start: *start,
+                    size: *size,
+                })),
+                Entry::Spooled(spool) => input::map(spool.path()),
+            },
+            Source::Converted(c) => input::map(c.spool.path()),
+            Source::Url(http) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("{} is read by its address", http.name()),
+            )),
         }
     }
 }
@@ -239,14 +262,7 @@ impl Item {
     pub fn input(&self) -> io::Result<(PathBuf, Arc<dyn Input>)> {
         let input = match &self.at {
             At::Path(path) => input::map(path)?,
-            At::Zipped(Source::Zipped(z)) => match &z.data {
-                Entry::Stored { start, size } => Arc::new(Part {
-                    input: input::map(&z.zip)?,
-                    start: *start,
-                    size: *size,
-                }),
-                Entry::Spooled(spool) => input::map(spool.path())?,
-            },
+            At::Zipped(source @ Source::Zipped(_)) => source.input()?,
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,

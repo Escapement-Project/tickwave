@@ -502,6 +502,16 @@ impl Shaping {
         pressed
     }
 
+    /// The capture as the list's heading names it.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// A Save is under way.
+    pub fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
     /// Cancels a Save under way and waits, a few seconds at most, for its worker to stop, so
     /// its partial file goes before the process does.
     pub fn stop_save(&mut self) {

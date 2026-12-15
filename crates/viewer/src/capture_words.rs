@@ -209,6 +209,45 @@ pub fn meta_of(text: &str) -> Result<Vec<(String, String)>, String> {
     Ok(meta)
 }
 
+/// A recording's name in a merge: `name`, or `name (2)`, `name (3)` and on, the first that none of
+/// the recordings already in it, named `names`, has.
+pub fn input_name<S: AsRef<str>>(name: &str, names: &[S]) -> String {
+    let taken = |n: &str| names.iter().any(|t| t.as_ref() == n);
+    let mut unique = name.to_owned();
+    let mut n = 2;
+    while taken(&unique) {
+        unique = format!("{name} ({n})");
+        n += 1;
+    }
+    unique
+}
+
+/// The merged recording's name, without .tickwave: the recordings' stems, joined by +.
+pub fn merged_name<S: AsRef<str>>(stems: &[S]) -> String {
+    let stems: Vec<&str> = stems.iter().map(AsRef::as_ref).collect();
+    stems.join("+")
+}
+
+/// Files that couldn't be added, `message` saying why.
+pub fn not_added(message: &str) -> String {
+    format!("That can't be added: {message}")
+}
+
+/// A capture to add, as its name has it, that its reader refused.
+pub fn unread_to_add(name: &str, message: &str) -> String {
+    format!("{name} couldn't be read: {message}")
+}
+
+/// A capture to add whose conversion won't open.
+pub fn added_unopened(name: &str, message: &str) -> String {
+    format!("{name} was converted, but it won't open: {message}")
+}
+
+/// Recordings that can't share a time axis.
+pub fn not_merged(message: &str) -> String {
+    format!("These recordings can't be merged: {message}")
+}
+
 /// The recording's size, and the seconds its conversion or merge took.
 pub fn took(size: u64, seconds: f64, merged: bool) -> String {
     let what = if merged { "merged" } else { "converted" };
@@ -370,6 +409,12 @@ mod tests {
                         Ok(meta) => serde_json::json!(meta),
                         Err(refuse) => serde_json::json!({ "refuse": refuse }),
                     },
+                    "input_name" => input_name(s("name"), &strings(&a["names"])).into(),
+                    "merged_name" => merged_name(&strings(&a["stems"])).into(),
+                    "not_added" => not_added(s("message")).into(),
+                    "unread_to_add" => unread_to_add(s("name"), s("message")).into(),
+                    "added_unopened" => added_unopened(s("name"), s("message")).into(),
+                    "not_merged" => not_merged(s("message")).into(),
                     other => panic!("[{i}]: capture.json has no {other}"),
                 };
                 if got != row["expect"] {
@@ -378,7 +423,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 89, "{checked} rows");
+        assert!(checked >= 101, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

@@ -89,13 +89,7 @@ pub fn taken(names: &[String], shown: bool) -> Taken {
     let jsonl: Vec<usize> = (sidecars.iter().copied())
         .filter(|i| !tomls.contains(i))
         .collect();
-    // The recording's own sidecar, named after it; or the only one, beside the only recording.
-    let hand_of = |r: usize| {
-        let own = own_sidecar(&names[r]);
-        (tomls.iter().copied())
-            .find(|&t| names[t].to_lowercase() == own)
-            .or((recordings.len() == 1 && tomls.len() == 1).then(|| tomls[0]))
-    };
+    let hand_of = |r: usize| hand_written(names, r, &recordings, &tomls);
     if let &[r] = recordings.as_slice() {
         let sidecar = match hand_of(r) {
             Some(hand) => [vec![hand], jsonl].concat(),
@@ -112,6 +106,21 @@ pub fn taken(names: &[String], shown: bool) -> Taken {
         members: ordered.into_iter().map(|r| (r, hand_of(r))).collect(),
         jsonl,
     }
+}
+
+/// Recording `r`'s hand-written sidecar, of the `.toml` files `tomls` among the files named
+/// `names`: the one named after it, in any case; or the only one, beside the only recording of
+/// `recordings`.
+fn hand_written(
+    names: &[String],
+    r: usize,
+    recordings: &[usize],
+    tomls: &[usize],
+) -> Option<usize> {
+    let own = own_sidecar(&names[r]);
+    (tomls.iter().copied())
+        .find(|&t| names[t].to_lowercase() == own)
+        .or((recordings.len() == 1 && tomls.len() == 1).then(|| tomls[0]))
 }
 
 /// `<stem>.annotations.toml` for a recording named `name`, in lower case: the web's
@@ -205,6 +214,15 @@ pub struct CaptureFiles {
 /// or .vcd file, named after itself, or a Saleae export's .bin files, named after their folder; or
 /// why the set isn't one capture.
 pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &'static str> {
+    capture_of(names, folder, ONE_CAPTURE)
+}
+
+/// `capture`, saying `refuse` where the files hold more than one.
+fn capture_of(
+    names: &[String],
+    folder: Option<&str>,
+    refuse: &'static str,
+) -> Result<CaptureFiles, &'static str> {
     let at = |end: &str| -> Vec<usize> {
         (0..names.len())
             .filter(|&i| ends(&names[i], &[end]))
@@ -213,7 +231,7 @@ pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &
     let (sr, vcd, bin) = (at(".sr"), at(".vcd"), at(".bin"));
     let singles = [sr.as_slice(), vcd.as_slice()].concat();
     if singles.len() > 1 || (singles.len() == 1 && !bin.is_empty()) {
-        return Err(ONE_CAPTURE);
+        return Err(refuse);
     }
     if let &[one] = singles.as_slice() {
         let name = &names[one];
@@ -235,6 +253,58 @@ pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &
         files: bin,
         stem: folder.unwrap_or("capture").to_owned(),
     })
+}
+
+pub const NOTHING_TO_ADD: &str = "There's nothing here to add. Add a .tickwave recording, or a \
+                                  capture: a Saleae export's folder, or a sigrok .sr or .vcd \
+                                  file.";
+pub const ONE_CAPTURE_TO_ADD: &str =
+    "Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+
+/// What a set added to a merge brings, its files by their places in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// Unzip `zips` first, then add their files with `rest`.
+    Unzip {
+        zips: Vec<usize>,
+        rest: Vec<usize>,
+    },
+    /// The recordings join in the set's order, each with its sidecar's files: its hand-written
+    /// one, then every `.jsonl` of the set; none where it has no hand-written one. Then the
+    /// capture converts whole and joins, where there is one.
+    Join {
+        recordings: Vec<(usize, Vec<usize>)>,
+        capture: Option<Result<CaptureFiles, &'static str>>,
+    },
+    Refuse(&'static str),
+}
+
+/// What the files named `names`, `folder` the folder or zip they came from, add to a merge.
+pub fn added(names: &[String], folder: Option<&str>) -> Added {
+    let at = |test: &dyn Fn(&str) -> bool| -> Vec<usize> {
+        (0..names.len()).filter(|&i| test(&names[i])).collect()
+    };
+    let zips = at(&|n| ends(n, &[".zip"]));
+    if !zips.is_empty() {
+        let rest = at(&|n| !ends(n, &[".zip"]));
+        return Added::Unzip { zips, rest };
+    }
+    let recordings = at(&recording);
+    let captures = at(&|n| ends(n, &[".sr", ".vcd", ".bin"]));
+    if recordings.is_empty() && captures.is_empty() {
+        return Added::Refuse(NOTHING_TO_ADD);
+    }
+    let tomls = at(&toml);
+    let jsonl = at(&|n| ends(n, &[".jsonl"]));
+    Added::Join {
+        recordings: (recordings.iter())
+            .map(|&r| match hand_written(names, r, &recordings, &tomls) {
+                Some(hand) => (r, [vec![hand], jsonl.clone()].concat()),
+                None => (r, Vec::new()),
+            })
+            .collect(),
+        capture: (!captures.is_empty()).then(|| capture_of(names, folder, ONE_CAPTURE_TO_ADD)),
+    }
 }
 
 /// A recording of a set, to open with its sidecar's hand-written file.
@@ -306,6 +376,18 @@ mod tests {
         }
     }
 
+    /// A capture's files as files.json names them, or its refusal.
+    fn captured(c: Result<CaptureFiles, &str>, names: &[String]) -> Value {
+        match c {
+            Ok(c) => json!({
+                "kind": format!("{:?}", c.kind).to_lowercase(),
+                "files": c.files.iter().map(|&i| json!(names[i])).collect::<Vec<_>>(),
+                "stem": c.stem,
+            }),
+            Err(say) => json!({"refuse": say}),
+        }
+    }
+
     /// Every row of testdata/view/files.json, which site/files.ts is held to too, those the web
     /// alone meets aside.
     #[test]
@@ -324,19 +406,27 @@ mod tests {
                     .map(|n| n.as_str().unwrap().to_owned())
                     .collect();
                 let t = taken(&names, a["shown"].as_bool().unwrap_or(false));
+                let all =
+                    |is: &[usize]| Value::Array(is.iter().map(|&i| json!(names[i])).collect());
                 let got = match row["fn"].as_str().unwrap() {
                     "taken" => named(&t, &names),
-                    "capture" => {
-                        let folder = a["folder"].as_str();
-                        match capture(&names, folder) {
-                            Ok(c) => json!({
-                                "kind": format!("{:?}", c.kind).to_lowercase(),
-                                "files": c.files.iter().map(|&i| json!(names[i])).collect::<Vec<_>>(),
-                                "stem": c.stem,
-                            }),
-                            Err(say) => json!({"refuse": say}),
+                    "capture" => captured(capture(&names, a["folder"].as_str()), &names),
+                    "added" => match added(&names, a["folder"].as_str()) {
+                        Added::Unzip { zips, rest } => {
+                            json!({"add": "unzip", "zips": all(&zips), "rest": all(&rest)})
                         }
-                    }
+                        Added::Join {
+                            recordings,
+                            capture,
+                        } => json!({
+                            "add": "join",
+                            "recordings": (recordings.iter())
+                                .map(|(r, sidecar)| json!({"recording": names[*r], "sidecar": all(sidecar)}))
+                                .collect::<Vec<_>>(),
+                            "capture": capture.map(|c| captured(c, &names)),
+                        }),
+                        Added::Refuse(say) => json!({"add": "refuse", "say": say}),
+                    },
                     "order" => match &t {
                         Taken::Pick { members, .. } => {
                             Value::Array(members.iter().map(|&(r, _)| json!(names[r])).collect())
@@ -351,7 +441,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 20, "{checked} rows");
+        assert!(checked >= 52, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

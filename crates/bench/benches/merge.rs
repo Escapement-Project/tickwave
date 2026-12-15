@@ -1,7 +1,8 @@
 //! A merge of two recordings, as `tickwave merge` makes one, from files in memory to a file in
 //! memory at zstd level 1: two lines of 1.5 million edges each, as they are and each placed by an
 //! edge 18 ms in, and two of the bench crate's clocks as they are and with V, I and P overlaid.
-//! Each of those copies its inputs' blocks. And the lines and the clocks each stretched by 1 ppm,
+//! Each of those copies its inputs' blocks. The lines and the clocks as the viewer's Add previews
+//! them, their bundled annotations left out. And the lines and the clocks each stretched by 1 ppm,
 //! which encodes every channel from its items.
 //! And an edge anchor's search alone, 18 ms into the 46 blocks of a line and 1 ms in: a merge
 //! refused once input 1's edge is found, against one refused before any search. As instructions
@@ -70,6 +71,24 @@ fn plain(bytes: Arc<[u8]>) {
     black_box(merged(&bytes, Vec::new(), false).unwrap());
 }
 
+// As the viewer's Add previews a merge: every channel of each, none of their annotations.
+#[library_benchmark]
+#[bench::jittered(args = (Capture::Jittered,), setup = read)]
+#[bench::clocks(args = (Capture::Clock,), setup = read)]
+fn preview(bytes: Arc<[u8]>) {
+    let unbundled = |stem: &str| -> Result<Input, Error> {
+        let mut input = Input::read(Arc::new(Arc::clone(&bytes)), stem)?;
+        input.bundled = None;
+        Ok(input)
+    };
+    let open = || Ok(vec![unbundled("a")?, unbundled("b")?]);
+    let settings = Settings {
+        level: 1,
+        ..Settings::default()
+    };
+    black_box(merge(&open, &settings, &Quiet, &mut Cursor::new(Vec::new())).unwrap());
+}
+
 #[library_benchmark]
 #[bench::jittered(args = (Capture::Jittered,), setup = read)]
 fn at_an_edge(bytes: Arc<[u8]>) {
@@ -126,6 +145,7 @@ library_benchmark_group!(
     name = merge_group,
     benchmarks = [
         plain,
+        preview,
         at_an_edge,
         overlaid,
         re_encoded,

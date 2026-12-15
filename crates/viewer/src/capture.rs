@@ -25,6 +25,7 @@ use crate::explain::Failure;
 use crate::facts;
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
+use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
 use crate::save::{Carry, Carrying, Written};
 use crate::sidecar::Sidecar;
@@ -49,6 +50,8 @@ pub struct Capture {
     pub shaping: Option<Shaping>,
     /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
     pub saved: Option<Saved>,
+    /// The recordings this one merged as they were added: a merge being made, not saved yet.
+    pub merging: Option<Merging>,
     /// The sidecar Save carried into this recording from the capture it was written from, saved
     /// nowhere yet: the document opens with it over a new sidecar's text.
     carried_in: Option<String>,
@@ -166,6 +169,9 @@ fn detail(label: &str, value: &str, palette: &Palette) -> egui::RichText {
 /// The lane's words while editing where no annotation lies on a channel shown: the web's
 /// `EMPTY_LANE`.
 const EMPTY_LANE: &str = "No annotations on the channels shown";
+/// Why Edit is off on a merge being made, which the page hides its editor's control for.
+pub const MERGE_UNEDITED: &str =
+    "A merge being made has no annotations to edit: Save it, then edit the recording Save writes.";
 
 /// The web's lead over a sidecar's problems.
 const PROBLEMS_LEAD: &str =
@@ -385,6 +391,7 @@ impl Capture {
             source,
             shaping: None,
             saved: None,
+            merging: None,
             carried_in: None,
             placed,
             busy_since: None,
@@ -1006,7 +1013,10 @@ impl Capture {
             }
         });
         ui.toggle_value(&mut self.navigation.open, "Annotations");
-        if ui.toggle_value(&mut self.editor_open, "Edit").clicked() {
+        let edit = ui.add_enabled_ui(self.merging.is_none(), |ui| {
+            ui.toggle_value(&mut self.editor_open, "Edit")
+        });
+        if edit.inner.on_disabled_hover_text(MERGE_UNEDITED).clicked() {
             self.toggle_editor(ui.ctx());
         }
         let select =
@@ -1058,6 +1068,24 @@ impl Capture {
             }
             None => {}
         }
+    }
+
+    /// Whether another recording can be added to merge with this one: not one read by its
+    /// address, nor while Save writes the capture.
+    pub fn takes_another(&self) -> bool {
+        let saving = self.shaping.as_ref().is_some_and(Shaping::saving);
+        !matches!(self.source, Source::Url(_)) && !saving
+    }
+
+    /// The recordings a merge with this one starts from: the merge's own, or this recording alone,
+    /// named by its file or by the capture it was converted from.
+    pub fn merged_so_far(&self) -> Vec<Input> {
+        if let Some(merging) = &self.merging {
+            return merging.inputs.clone();
+        }
+        let file = self.source.name();
+        let name = self.shaping.as_ref().map_or(file.as_str(), Shaping::name);
+        vec![Input::named(name, stem_of(&file), self.source.clone(), &[])]
     }
 
     /// Shapes the capture this recording was converted from, as `first` describes it. Reads where
