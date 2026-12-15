@@ -1,9 +1,9 @@
 //! A persistence view's fold in the decode worker (`persist::Persist`), natively, over tickwave's
 //! own SWD capture (web/fixtures/identify-swd.tickwave, 1 ns a tick) and synthetic recordings: its
-//! counts against the edges read directly, its image and dash, traces sharing a row, its looks
-//! changed with no refold, a decoded anchor and a paint filter fed from a decode session's walk, a
-//! span an alias names, each refusal's words, and the plan that fetches its blocks ahead, a stretch
-//! at a time.
+//! counts against the edges read directly, its image and dash, traces sharing a row, the values
+//! each shows, its looks changed with no refold, a decoded anchor and a paint filter fed from a
+//! decode session's walk, a span an alias names, each refusal's words, and the plan that fetches
+//! its blocks ahead, a stretch at a time.
 
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::persist::Persist;
@@ -153,6 +153,8 @@ fn a_fold_counts_each_rise_in_its_span_and_shades_where_each_passes() {
     let mut p = persist(&file, &held, &body, true, None);
     p.give("{}").unwrap();
     let state = settle(&mut p);
+    // Digital traces show no values.
+    assert_eq!(state["shown"], json!([null, null]));
     let want = rises(&file, 377_050_000..377_120_000);
     assert!(want > 0);
     assert_eq!(state["folded"], json!([want]));
@@ -285,7 +287,11 @@ fn traces_in_one_row_shade_each_over_those_before_it() {
     )
     .unwrap();
     p.give("{}").unwrap();
-    assert_eq!(settle(&mut p)["folded"], json!([2]));
+    let state = settle(&mut p);
+    assert_eq!(state["folded"], json!([2]));
+    // What each passed through, edge to edge of its pixel rows, 11 rows over 0 to 1 V: A its top
+    // one alone, B its top and bottom ones.
+    assert_eq!(state["shown"], json!([[10.0 / 11.0, 1.0], [0.0, 1.0]]));
     let image = p.image();
     // Its top pixel row: A's 1 V both times, all of them; B's once, the floor, 51 of 255, over it.
     assert_eq!(pixel(&image, 20, 5, 0), [204, 0, 51, 255]);

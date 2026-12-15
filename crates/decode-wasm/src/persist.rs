@@ -102,8 +102,9 @@ pub struct Persist {
     table: Persistence,
     fold: Fold,
     grid: Grid,
-    /// Each trace's row in the grid, by its place in the table.
-    row_of: Vec<usize>,
+    /// Each trace's row in the grid, and its place among the row's traces, by its place in the
+    /// table.
+    row_of: Vec<(usize, usize)>,
     looks: Vec<Look>,
     cancel: AtomicBool,
     walk: Walk,
@@ -177,11 +178,13 @@ impl Persist {
                 Some(ChannelKind::Digital)
             )
         };
-        let mut row_of = vec![0; table.traces().len()];
+        let mut row_of = vec![(0, 0); table.traces().len()];
         for (r, row) in rows(&table, digital).into_iter().enumerate() {
             match row {
-                Row::Digital { trace } => row_of[trace] = r,
-                Row::Analog { traces } => traces.into_iter().for_each(|k| row_of[k] = r),
+                Row::Digital { trace } => row_of[trace] = (r, 0),
+                Row::Analog { traces } => {
+                    (traces.into_iter().enumerate()).for_each(|(i, k)| row_of[k] = (r, i))
+                }
                 _ => {}
             }
         }
@@ -379,7 +382,8 @@ impl Persist {
     }
 
     /// Folds while `more` says to and the fold can go on; then where it stands, as JSON:
-    /// `{folded, total, complete, waiting, failed, refused}`, `folded` and `total` by anchor.
+    /// `{folded, total, complete, waiting, failed, refused, shown}`, `folded` and `total` by
+    /// anchor, `shown` by trace (`shown`).
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
         if self.refused.is_none() {
             loop {
@@ -408,7 +412,28 @@ impl Persist {
             "waiting": waiting,
             "failed": self.failed,
             "refused": self.refused,
+            "shown": (0..self.table.traces().len()).map(|k| self.shown(k)).collect::<Vec<_>>(),
         })
+    }
+
+    /// The values analog trace `k` passed through in the fold so far, as [low, high]: from the
+    /// bottom edge of its lowest pixel row with a count to the top edge of its highest, on the
+    /// range its row gives it. None for a digital trace, or one through no pixel yet.
+    fn shown(&self, k: usize) -> Option<[f64; 2]> {
+        let &(r, i) = self.row_of.get(k)?;
+        let row = self.grid.rows.get(r)?;
+        let range = (*row.values.get(i)?)?;
+        let (w, h) = (self.grid.columns as usize, row.height as usize);
+        let counts = self.fold.counts(k);
+        let lit = |y: usize| {
+            counts
+                .get(y * w..(y + 1) * w)
+                .is_some_and(|c| c.iter().any(|&n| n > 0))
+        };
+        let top = (0..h).find(|&y| lit(y))?;
+        let bottom = (0..h).rev().find(|&y| lit(y))?;
+        let at = |edge: usize| range.hi - edge as f64 / h as f64 * (range.hi - range.lo);
+        Some([at(bottom + 1), at(top)])
     }
 
     /// The grid's width and height in device px: its columns, and to the bottom of its lowest row.
@@ -427,7 +452,7 @@ impl Persist {
         let (w, h) = (w as usize, h as usize);
         let mut out = vec![0u8; w * h * 4];
         for (k, t) in self.table.traces().iter().enumerate() {
-            let (Some(row), Some(look)) = (self.grid.rows.get(self.row_of[k]), self.looks.get(k))
+            let (Some(row), Some(look)) = (self.grid.rows.get(self.row_of[k].0), self.looks.get(k))
             else {
                 continue;
             };

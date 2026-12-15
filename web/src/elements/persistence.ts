@@ -2,7 +2,7 @@
 // names, drawn in the plot's box over the timeline, which it puts aside as it was. The fold runs in
 // the decode worker. This side lays the rows out, sends the grid and the colours, draws each image
 // the worker sends, and gives the key, the pointer's reading, the cursors' and the selection's
-// readout, and the zoom and pan inside the table's window.
+// readout, the zoom and pan inside the table's window, and the analog row's value scale.
 
 import type { DeclaredPersistence, PersistenceAnchor, Resolved } from "../annotations.ts";
 import { Persisting, type FoldPush } from "../decode/client.ts";
@@ -10,18 +10,30 @@ import type { CountAt, PersistGiven, PersistLook, PersistState } from "../decode
 import { decodeTarget, withTail, type ViewDecode } from "../decode/tracks.ts";
 import { rgba, type Palette } from "../palette.ts";
 import { anchorsOf, keyWords, readingWords, readoutWords, rows, shade, tableLabel } from "../persistence.ts";
-import { swatchLength, traceColour, traceDash, wholes } from "../render/overlay.ts";
-import { PersistencePlot, type PersistTrace } from "../render/persistence.ts";
+import { formatMarksSaid } from "../readouts.ts";
+import {
+  limits as overlayLimits,
+  moveEach,
+  ranges as overlayRanges,
+  resolutions as overlayResolutions,
+  swatchLength,
+  traceColour,
+  traceDash,
+  wholes,
+  zoomEach,
+} from "../render/overlay.ts";
+import { INSET, PersistencePlot, type PersistLayoutRow, type PersistTrace } from "../render/persistence.ts";
 import { KEY_SWATCH } from "../render/plot.ts";
-import type { ValueRange } from "../render/scale.ts";
+import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 
 export const PERSISTENCE_CSS = `
 /* Over the plot's box, which keeps the timeline's height; the timeline's own parts stay where they
-   are, hidden, and none of them takes the focus. */
-.persistence { position: absolute; inset: 0; z-index: 2; background: var(--surface, Canvas); touch-action: pan-y; }
+   are, hidden, and none of them takes the focus. Nothing in it is selectable: a double click would
+   select what a press and drag then carries off as the browser's own drag, cancelling the gesture. */
+.persistence { position: absolute; inset: 0; z-index: 2; background: var(--surface, Canvas); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .persistence.panning { cursor: grabbing; }
 .plot.persisting { overflow: hidden; }
 .plot.persisting > :not(.persistence, .hint) { visibility: hidden; }
@@ -85,6 +97,8 @@ export class PersistenceView {
   readonly #overlay: HTMLElement;
   readonly #reading: HTMLElement;
   readonly #readout: HTMLElement;
+  /** The analog row's value scale, over its names column, while the table has one. */
+  readonly #scale: HTMLElement;
   readonly #plot: PersistencePlot;
   #id: string | null = null;
   /** The recording and sidecar the table was read from: another reads it again. */
@@ -115,6 +129,14 @@ export class PersistenceView {
   #before: string | null = null;
   /** The traces' looks the fold shades in, as sent: fonts that load send none again. */
   #sent = "";
+  /** By each trace's place in the table: an analog trace's whole range, its scale's limits, and
+   * the resolution its marks go by, under the table's scale (overlay.ts); null for a digital one. */
+  #wholes: (Rounded | null)[] = [];
+  #limits: (ScaleLimits | null)[] = [];
+  #marksBy: (number | null)[] = [];
+  /** The ranges the reader gave the analog row's traces, by place in the table; null shows each
+   * its whole range. */
+  #set: (ValueRange | null)[] | null = null;
 
   constructor(host: PersistenceHost) {
     this.#host = host;
@@ -125,7 +147,8 @@ export class PersistenceView {
     this.#reading = Object.assign(document.createElement("div"), { className: "reading", hidden: true });
     this.#reading.setAttribute("part", "reading");
     this.#reading.setAttribute("aria-hidden", "true");
-    this.#overlay.append(canvas, this.#reading);
+    this.#scale = this.#makeScale();
+    this.#overlay.append(canvas, this.#scale, this.#reading);
     // Both join the view's shadow root while a table shows, and leave it with the table: a view
     // without one holds what it held before.
     this.#readout = Object.assign(document.createElement("div"), { className: "readout persist" });
@@ -295,7 +318,11 @@ export class PersistenceView {
     this.#plot.view = { ...this.#plot.around };
     this.#plot.cursors = { a: null, b: null };
     this.#plot.selection = null;
-    this.#plot.traces = this.#traces(l, table.traces.map(() => null));
+    this.#wholes = table.traces.map(() => null);
+    this.#limits = table.traces.map(() => null);
+    this.#marksBy = table.traces.map(() => null);
+    this.#set = null;
+    this.#plot.traces = this.#traces(l, this.#wholes);
     this.#nextCursor = "a";
     this.#renderReadout();
     this.#layout();
@@ -369,9 +396,9 @@ export class PersistenceView {
     });
   }
 
-  /** The analog traces' whole ranges, from each channel's least and greatest values, under the
-   * table's scale, as the timeline's overlaid row takes them. */
-  async #ranges(l: Loaded): Promise<(PersistTrace["range"] | null)[]> {
+  /** The analog traces' whole ranges, from each channel's least and greatest values, and their
+   * scales' limits, under the table's scale, as the timeline's overlaid row takes them. */
+  async #measureWholes(l: Loaded): Promise<{ wholes: (Rounded | null)[]; limits: (ScaleLimits | null)[]; marksBy: (number | null)[] }> {
     const table = this.#table!;
     const raws = await Promise.all(
       table.traces.map(async (t): Promise<ValueRange | null> => {
@@ -389,18 +416,37 @@ export class PersistenceView {
       const c = l.info.channels.find((ch) => ch.name === name);
       return c?.kind === "analog" && c.resolution ? c.resolution : null;
     };
-    const out: (PersistTrace["range"] | null)[] = table.traces.map(() => null);
+    const scale = table.scale ?? "shared";
+    const out = { wholes: table.traces.map((): Rounded | null => null), limits: table.traces.map((): ScaleLimits | null => null), marksBy: table.traces.map((): number | null => null) };
     for (const r of this.#plot.rows) {
       if (!("analog" in r)) continue;
-      const got = wholes(table.scale ?? "shared", r.analog.map((k) => raws[k]), r.analog.map((k) => resolution(table.traces[k].channel)));
-      r.analog.forEach((k, i) => (out[k] = got[i] ?? null));
+      const own = r.analog.map((k) => resolution(table.traces[k].channel));
+      const got = wholes(scale, r.analog.map((k) => raws[k]), own);
+      const limits = overlayLimits(scale, got, own);
+      const by = overlayResolutions(scale, own);
+      r.analog.forEach((k, i) => {
+        out.wholes[k] = got[i] ?? null;
+        out.limits[k] = limits[i] ?? null;
+        out.marksBy[k] = by[i] ?? null;
+      });
     }
     return out;
+  }
+
+  /** Each trace's range as the plot marks it: the reader's, its edges at a place finer than its
+   * marks' would be (`edgePlace`), else its whole. */
+  #rangesShown(): (Rounded | null)[] {
+    return this.#wholes.map((whole, k) => {
+      const set = this.#set?.[k];
+      const place = set ? edgePlace(set, this.#marksBy[k]) : null;
+      return set && place !== null ? { lo: set.lo, hi: set.hi, place } : whole;
+    });
   }
 
   #layout(): void {
     const box = this.#host.plotBox;
     this.#plot.resize(box.clientWidth, parseFloat(box.style.height) || box.clientHeight);
+    this.#placeScale();
   }
 
   /** What the page resolved for the fold: the span `@<id>` names where it is one of the page's
@@ -459,9 +505,10 @@ export class PersistenceView {
       const target = decodeTarget(l.src);
       if (!target) throw new Error(`persistence ${JSON.stringify(table.id)}: a persistence view folds a .tickwave recording`);
       if (fresh && this.#plot.rows.some((r) => "analog" in r)) {
-        const ranges = await this.#ranges(l);
+        const measured = await this.#measureWholes(l);
         if (stale()) return;
-        this.#plot.traces = this.#traces(l, ranges);
+        ({ wholes: this.#wholes, limits: this.#limits, marksBy: this.#marksBy } = measured);
+        this.#plot.traces = this.#traces(l, this.#rangesShown());
         this.#layout();
       }
       const needs = table.span?.by === "annotation" || table.paint !== null || this.#anchors.anchors.some((a) => a.by === "kind");
@@ -598,7 +645,7 @@ export class PersistenceView {
     this.#host.key.replaceChildren(...items);
     const label = tableLabel(table, (c) => this.#host.shownName(c));
     this.#host.label(
-      `Persistence view of ${label}, ${lines.join("; ")}. Left and right arrows pan, up and down zoom, Home fits the window around each occurrence, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them.`,
+      `Persistence view of ${label}, ${lines.join("; ")}. Left and right arrows pan, up and down zoom, Home fits the window around each occurrence and each analog trace's whole range, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them.`,
     );
   }
 
@@ -713,16 +760,28 @@ export class PersistenceView {
     return { start, end: start + span };
   }
 
-  /** The view moved: drawn at once from the last image, and folded again once it has settled,
-   * `ms` after the last step, or at once with 0. */
+  /** The view moved: drawn at once from the last image, and folded again once it has settled
+   * (`#refoldIn`). */
   #moved(to: { start: number; end: number }, ms: number | null): void {
     this.#plot.view = this.#clamped(to);
     this.#plot.invalidate();
+    this.#refoldIn(ms);
+  }
+
+  /** Folds again `ms` after the last step, or at once with 0, where the grid has moved from the
+   * fold's; with null, not yet: a gesture under way. On the fold's own grid, the fold goes on, and
+   * `settled` waits for it as before. */
+  #refoldIn(ms: number | null): void {
     this.#reading.hidden = true;
     clearTimeout(this.#settle);
     this.#settle = 0;
     if (ms === null) return;
-    this.#settle = window.setTimeout(() => void this.#start(), ms);
+    this.#settle = window.setTimeout(() => {
+      this.#settle = 0;
+      const f = this.#fold;
+      if (!f || f.grid === "" || f.grid !== JSON.stringify(this.#plot.grid())) void this.#start();
+      else if (f.ended) this.#release();
+    }, ms);
   }
 
   #zoomBy(factor: number, x: number | null, ms: number | null): void {
@@ -740,7 +799,14 @@ export class PersistenceView {
     this.#moved({ start: start + ticks, end: end + ticks }, ms);
   }
 
+  /** The window around each occurrence, and each analog trace's whole range. */
   #fit(): void {
+    const l = this.#host.loaded();
+    if (this.#set && l) {
+      this.#set = null;
+      this.#plot.traces = this.#traces(l, this.#rangesShown());
+      this.#layout();
+    }
     this.#moved({ ...this.#plot.around }, 0);
   }
 
@@ -763,6 +829,179 @@ export class PersistenceView {
     this.#nextCursor = "a";
     this.#plot.invalidate();
     this.#renderReadout();
+  }
+
+  // The value scale ------------------------------------------------------------------------------
+
+  /** The analog row's traces, by place in the table, each one's range and limits; null where the
+   * table has no analog row or before its ranges are known. */
+  #rowTraces(): { ks: readonly number[]; ranges: ValueRange[]; limits: ScaleLimits[] } | null {
+    const row = this.#plot.rows.find((r) => "analog" in r);
+    if (!row || !("analog" in row)) return null;
+    const ranges = row.analog.map((k) => this.#plot.traces[k]?.range ?? null);
+    const limits = row.analog.map((k) => this.#limits[k] ?? null);
+    if (ranges.some((r) => r === null) || limits.some((m) => m === null)) return null;
+    return { ks: row.analog, ranges: ranges as ValueRange[], limits: limits as ScaleLimits[] };
+  }
+
+  /** Gives the analog row's traces `to`, in the row's order, each within its limits, or with null
+   * their whole ranges; drawn at once over the last image and folded again as `#refoldIn` says. */
+  #setRanges(to: readonly ValueRange[] | null, ms: number | null): void {
+    const t = this.#rowTraces();
+    const l = this.#host.loaded();
+    if (!t || !l) return;
+    if (to) {
+      const set = this.#wholes.map((): ValueRange | null => null);
+      t.ks.forEach((k, i) => (set[k] = clampRange(to[i], t.limits[i])));
+      this.#set = set;
+    } else this.#set = null;
+    this.#plot.traces = this.#traces(l, this.#rangesShown());
+    this.#layout();
+    this.#plot.invalidate();
+    this.#refoldIn(ms);
+  }
+
+  /** Fits the analog row's traces to the values the fold shown passed through (`PersistState`'s
+   * `shown`): under a shared scale every trace to all of them. A trace through none keeps its
+   * range. */
+  #fitScale(): void {
+    const t = this.#rowTraces();
+    const shown = this.#shown?.state.shown;
+    if (!t || !shown) return;
+    const fits = overlayRanges(this.#plot.scale, t.ks.map((k) => (shown[k] ? { lo: shown[k]![0], hi: shown[k]![1] } : null)));
+    this.#setRanges(t.ranges.map((r, i) => (fits[i] && fitRange(fits[i]!.lo, fits[i]!.hi, t.limits[i])) || r), 0);
+  }
+
+  /** The scale over the analog row's names column, where it has one, and what it says it shows:
+   * under a shared scale the row's range, each trace's by its name otherwise. */
+  #placeScale(): void {
+    const s = this.#scale;
+    const l = this.#plot.layout;
+    const r = l?.rows.find((row) => !row.digital);
+    const t = this.#rowTraces();
+    if (!l || !r || !t) {
+      if (this.#host.root.activeElement === s) this.#host.plotBox.focus();
+      s.hidden = true;
+      return;
+    }
+    s.hidden = false;
+    s.style.top = `${r.top}px`;
+    s.style.height = `${r.height}px`;
+    s.style.width = `${l.plotLeft}px`;
+    const said = (k: number) => {
+      const tr = this.#plot.traces[k];
+      return tr.range && tr.unit !== null ? formatMarksSaid(tr.range.hi, tr.range.lo, tr.range.place, tr.unit) : "";
+    };
+    const says = this.#plot.scale === "shared" ? said(t.ks[0]) : t.ks.map((k) => `${this.#plot.traces[k].name} ${said(k)}`).join(", ");
+    const keys = " Up and down move it, plus and minus zoom it, Enter fits it to what the fold shows, Home shows the whole range.";
+    s.setAttribute("aria-label", `Scale of ${this.#plot.label}${says ? `, ${says}` : ""}.${keys}`);
+  }
+
+  /**
+   * The analog row's value scale, as an overlaid row's on the timeline: Ctrl or Cmd with the wheel
+   * zooms its values about the pointer, a drag moves them, two fingers zoom them, and a double
+   * click fits them to what the fold shows. Up and down move them, plus and minus zoom, Enter fits
+   * and Home shows the whole range. A gesture folds again once it ends, a wheel or key step once
+   * the steps settle.
+   */
+  #makeScale(): HTMLElement {
+    const s = Object.assign(document.createElement("div"), { className: "scale", tabIndex: 0, hidden: true });
+    s.setAttribute("role", "group");
+    s.setAttribute("aria-roledescription", "scale");
+    const rowOf = () => this.#plot.layout?.rows.find((r) => !r.digital) ?? null;
+    /** Where `y`, in the overlay's pixels, sits in the row's values: 0 at its foot, 1 at its top. */
+    const placeAt = (r: PersistLayoutRow, y: number) => (r.top + r.height - INSET - y) / (r.height - 2 * INSET);
+    const top = () => this.#overlay.getBoundingClientRect().top;
+    const pointers = new Map<number, number>();
+    let drag: { y: number; ranges: ValueRange[] } | null = null;
+    let pinch: { distance: number; place: number; ranges: ValueRange[] } | null = null;
+    let moved = false;
+    // The plot's own handlers pan, select and place cursors: none of that from the scale.
+    s.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      const r = rowOf();
+      const t = this.#rowTraces();
+      if (e.button !== 0 || !r || !t) return;
+      s.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, e.clientY);
+      this.#reading.hidden = true;
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = { distance: Math.abs(a - b) || 1, place: placeAt(r, (a + b) / 2 - top()), ranges: t.ranges };
+        drag = null;
+      } else if (pointers.size === 1) {
+        drag = { y: e.clientY, ranges: t.ranges };
+        s.classList.add("dragging");
+      }
+    });
+    s.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      e.stopPropagation();
+      pointers.set(e.pointerId, e.clientY);
+      const r = rowOf();
+      const t = this.#rowTraces();
+      if (!r || !t) return;
+      if (pinch && pointers.size === 2) {
+        // Each trace zooms about the value that was under the fingers' middle, which follows the
+        // middle as it moves.
+        const [a, b] = [...pointers.values()];
+        const now = placeAt(r, (a + b) / 2 - top());
+        const zoomed = zoomEach(pinch.ranges, t.limits, pinch.place, pinch.distance / (Math.abs(a - b) || 1));
+        this.#setRanges(moveEach(zoomed, t.limits, pinch.place - now), null);
+        moved = true;
+      } else if (drag) {
+        this.#setRanges(moveEach(drag.ranges, t.limits, (e.clientY - drag.y) / (r.height - 2 * INSET)), null);
+        moved = true;
+      }
+    });
+    const end = (e: PointerEvent) => {
+      if (!pointers.delete(e.pointerId)) return;
+      e.stopPropagation();
+      // The finger left down after two moves nothing.
+      if (pinch) drag = null;
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size > 0) return;
+      s.classList.remove("dragging");
+      if (moved) this.#refoldIn(0);
+      moved = false;
+    };
+    s.addEventListener("pointerup", end);
+    s.addEventListener("pointercancel", end);
+    s.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      this.#fitScale();
+    });
+    s.addEventListener(
+      "wheel",
+      (e) => {
+        // Without Ctrl or Cmd, before a press in the plot, the plot's handler pans or says how to
+        // zoom.
+        if (!(e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey))) return;
+        const r = rowOf();
+        const t = this.#rowTraces();
+        if (!r || !t) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+        this.#setRanges(zoomEach(t.ranges, t.limits, placeAt(r, this.#local(e).y), Math.exp(e.deltaY * unit * 0.004)), SETTLE_MS);
+      },
+      { passive: false },
+    );
+    s.addEventListener("keydown", (e) => {
+      const t = this.#rowTraces();
+      if (!t || browserKey(e)) return;
+      // Up moves the trace up, as a drag up does: the values shown move down.
+      if (e.key === "ArrowUp") this.#setRanges(moveEach(t.ranges, t.limits, e.shiftKey ? -0.5 : -0.125), SETTLE_MS);
+      else if (e.key === "ArrowDown") this.#setRanges(moveEach(t.ranges, t.limits, e.shiftKey ? 0.5 : 0.125), SETTLE_MS);
+      else if (e.key === "+" || e.key === "=") this.#setRanges(zoomEach(t.ranges, t.limits, 0.5, 1 / 1.6), SETTLE_MS);
+      else if (e.key === "-" || e.key === "_" || e.key === "−") this.#setRanges(zoomEach(t.ranges, t.limits, 0.5, 1.6), SETTLE_MS);
+      else if (e.key === "Enter") this.#fitScale();
+      else if (e.key === "Home") this.#setRanges(null, 0);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    return s;
   }
 
   #local(e: PointerEvent | WheelEvent): { x: number; y: number } {

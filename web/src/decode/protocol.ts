@@ -64,7 +64,8 @@ export interface PersistGiven {
 
 /** Where a fold stands, its counts by its table's anchors: the occurrences folded, their totals
  * where known, the key's words while it waits, why its walk of the decode failed, and why it
- * can't fold, in the words a check gives. */
+ * can't fold, in the words a check gives; and by trace, the values each analog trace passed
+ * through so far, [low, high] on its row's range, null for a digital one or one through none. */
 export interface PersistState {
   readonly folded: readonly number[];
   readonly total: readonly (number | null)[];
@@ -72,6 +73,7 @@ export interface PersistState {
   readonly waiting: string | null;
   readonly failed: string | null;
   readonly refused: string | null;
+  readonly shown: readonly (readonly [number, number] | null)[];
 }
 
 /** A trace's count at a pixel, and the occurrences its anchor has folded. */

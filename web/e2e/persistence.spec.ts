@@ -3,10 +3,10 @@
 // each SWDIO edge; and `transfers`, SWDIO about each decoded transfer. The attribute set, changed and
 // removed; the key and the plot's name as the fold grows; the height kept; the pointer's reading;
 // the keys, the mouse and two fingers; and an id the sidecar doesn't have. Then
-// fixtures/persistence-analog.bundle.tickwave's analog row and an annotation's kind as an anchor,
-// and fixtures/persistence.annotations.toml, a host's sidecar: spans its annotations and aliases
-// name, a paint filter, a table the decode refuses, and a grid past the most a fold counts at the
-// page's pixel ratio.
+// fixtures/persistence-analog.bundle.tickwave's analog row, its value scale, and an annotation's
+// kind as an anchor, and fixtures/persistence.annotations.toml, a host's sidecar: spans its
+// annotations and aliases name, a paint filter, a table the decode refuses, and a grid past the
+// most a fold counts at the page's pixel ratio.
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -553,6 +553,194 @@ async function countOps(page: Page): Promise<void> {
     } as Worker["postMessage"];
   });
 }
+
+/** The folds the page has asked the worker for. */
+const folds = (page: Page) => page.evaluate(() => (window as unknown as { ops: string[] }).ops.filter((o) => o === "persist").length);
+
+/** What a scale's name says it shows, low to high, in its unit's base: "a V to b V". */
+function values(label: string): [number, number] {
+  const m = /, (−?[\d.,]+)\s([nµmk]?)[A-Z]\w* to (−?[\d.,]+)\s([nµmk]?)[A-Z]\w*\./.exec(label);
+  if (!m) throw new Error(`no values in ${JSON.stringify(label)}`);
+  const per: Record<string, number> = { n: 1e-9, µ: 1e-6, m: 1e-3, "": 1, k: 1e3 };
+  const v = (n: string, p: string) => parseFloat(n.replace("−", "-").replaceAll(",", "")) * per[p];
+  return [v(m[1], m[2]), v(m[3], m[4])];
+}
+
+test("a persistence view's analog row has a value scale: keys, the wheel, a drag and a double click move, zoom and fit it, each change folding again once it settles, and Home shows each trace's whole range with the whole window", async ({ page }) => {
+  await countOps(page);
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave");
+  const view = page.locator("#v");
+  await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(2);
+  await view.evaluate((v) => (v as View).settled());
+  await view.evaluate((v) => {
+    const errors: string[] = [];
+    (window as unknown as { errors: string[] }).errors = errors;
+    v.addEventListener("tickwave-error", (e) => errors.push((e as CustomEvent).detail.message));
+  });
+  await view.evaluate((v) => v.setAttribute("persistence", "rails"));
+  await view.evaluate((v) => (v as View).settled());
+  const scale = view.locator(".persistence .scale");
+  await expect(scale).toHaveCount(1);
+  await expect(scale).toBeVisible();
+  const label = () => scale.getAttribute("aria-label") as Promise<string>;
+  const settled = () => view.evaluate((v) => (v as View).settled());
+  const whole = await label();
+  expect(whole).toMatch(/^Scale of V5 \/ V3 \/ V1, .+ to .+\. Up and down move it, plus and minus zoom it, Enter fits it to what the fold shows, Home shows the whole range\.$/);
+  const [lo, hi] = values(whole);
+  const image = await drawn(view);
+  expect(await folds(page)).toBe(1);
+  // Home where it already shows the whole range: nothing to fold again.
+  await scale.focus();
+  await page.keyboard.press("Home");
+  await settled();
+  expect(await folds(page)).toBe(1);
+
+  // Plus zooms in about the middle, and the fold goes again once the keys settle: once for two.
+  await page.keyboard.press("+");
+  await page.keyboard.press("+");
+  await settled();
+  const [z0, z1] = values(await label());
+  near((z1 - z0) / (hi - lo), 1 / 1.6 ** 2, 0.005);
+  near((z0 + z1) / 2, (lo + hi) / 2, 0.01);
+  expect(await folds(page)).toBe(2);
+  expect(await drawn(view)).not.toBe(image);
+  // Up moves the trace up: the values shown move down, an eighth of the span.
+  await page.keyboard.press("ArrowUp");
+  await settled();
+  const [u0, u1] = values(await label());
+  near(u0 - z0, -(z1 - z0) / 8, 0.02);
+  near(u1 - u0, z1 - z0, 0.02);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("-");
+  await page.keyboard.press("-");
+  await settled();
+  near(values(await label())[0], lo, 0.02);
+  near(values(await label())[1], hi, 0.02);
+  expect(await folds(page)).toBe(4);
+  // Home on the scale: the whole range, as it read.
+  await page.keyboard.press("+");
+  await page.keyboard.press("Home");
+  await settled();
+  expect(await label()).toBe(whole);
+  expect(await drawn(view)).toBe(image);
+
+  // Enter fits it to the values the fold shows the traces pass through, and so does a double
+  // click, from the same fold.
+  await page.keyboard.press("Enter");
+  await settled();
+  const fitted = await label();
+  // The rails pass through less than the whole range's round steps: V1 above its foot, V5 below
+  // its top.
+  const [f0, f1] = values(fitted);
+  expect(f0).toBeGreaterThan(lo + 0.1 * (hi - lo));
+  expect(f1).toBeLessThan(hi - 0.1 * (hi - lo));
+  await page.keyboard.press("Home");
+  await settled();
+  const box = (await scale.boundingBox())!;
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await settled();
+  expect(await label()).toBe(fitted);
+  await page.keyboard.press("Home");
+  await settled();
+
+  // Ctrl and the wheel over it zoom about the pointer; a drag down moves the values up, folding
+  // once, when it ends.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -200);
+  await page.keyboard.up("Control");
+  await expect.poll(label).not.toBe(whole);
+  await settled();
+  // By e^-0.8 at most, as the browser's step goes.
+  const [c0, c1] = values(await label());
+  expect((c1 - c0) / (hi - lo)).toBeGreaterThan(Math.exp(-0.8) - 0.05);
+  expect((c1 - c0) / (hi - lo)).toBeLessThan(0.8);
+  const before = await folds(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 20, { steps: 5 });
+  expect(await folds(page)).toBe(before);
+  await page.mouse.up();
+  await settled();
+  expect(await folds(page)).toBe(before + 1);
+  const [g0, g1] = values(await label());
+  expect(g0).toBeGreaterThan(c0);
+  near(g1 - g0, c1 - c0, 0.02);
+
+  // Home on the plot shows the whole range again with the whole window.
+  await view.locator('[part="plot"]').focus();
+  await page.keyboard.press("ArrowUp");
+  await settled();
+  expect(await drawn(view)).not.toBe(image);
+  await page.keyboard.press("Home");
+  await settled();
+  expect(await label()).toBe(whole);
+  expect(await drawn(view)).toBe(image);
+  expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([]);
+
+  // Each trace on a scale of its own: the scale says each one's, and zooms each.
+  await view.evaluate((v) => v.setAttribute("persistence", "load"));
+  await settled();
+  const own = await label();
+  expect(own).toMatch(/^Scale of The load, I .+ to .+, P .+ to .+\. Up/);
+  await scale.focus();
+  await page.keyboard.press("+");
+  await settled();
+  expect(await label()).not.toBe(own);
+});
+
+test.describe("a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("two fingers spread on a persistence view's value scale zoom its values in", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "two touches are driven through Chromium's DevTools protocol");
+    await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave");
+    const view = page.locator("#v");
+    await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(2);
+    await view.evaluate((v) => v.setAttribute("persistence", "rails"));
+    await view.evaluate((v) => (v as View).settled());
+    const scale = view.locator(".persistence .scale");
+    const [lo, hi] = values((await scale.getAttribute("aria-label"))!);
+    const box = (await scale.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", spread: number) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x, y: y - 5 - spread, id: 0 }, { x, y: y + 5 + spread, id: 1 }],
+      });
+    await touch("touchStart", 0);
+    for (const spread of [5, 10, 15]) await touch("touchMove", spread);
+    await touch("touchEnd", 0);
+    await view.evaluate((v) => (v as View).settled());
+    // From 10 px apart to 40: a quarter of the span.
+    const [z0, z1] = values((await scale.getAttribute("aria-label"))!);
+    near((z1 - z0) / (hi - lo), 0.25, 0.01);
+  });
+});
+
+test("Home on the window a fold is folding leaves it to go on, and settled() waits for it", async ({ page }) => {
+  await countOps(page);
+  const view = await open(page);
+  // `clock`'s fold takes long enough for a key to come while it runs: Home once it has started.
+  const got = await view.evaluate(async (v) => {
+    const seen = (window as unknown as { seen: Seen }).seen;
+    const started = new Promise((r) => v.addEventListener("tickwave-persistence", r, { once: true }));
+    v.setAttribute("persistence", "clock");
+    await started;
+    // Asked before the key: what it waits for is the fold, which the key leaves going.
+    const settled = (v as View).settled();
+    const plot = v.shadowRoot!.querySelector<HTMLElement>('[part="plot"]')!;
+    plot.focus();
+    plot.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true, composed: true }));
+    const running = seen.events.at(-1)!.complete === false;
+    await settled;
+    return { running, last: seen.events.at(-1)! };
+  });
+  expect(got.running).toBe(true);
+  expect(got.last.complete).toBe(true);
+  expect(await folds(page)).toBe(1);
+});
 
 test("a host's sidecar gives its tables: a span its annotation or its alias names, a paint filter on a decoded role, and a table the decode refuses, said in the key and the notice", async ({ page }) => {
   await page.goto("/e2e/pages/view.html?open&annotations=fixtures/persistence.annotations.toml");
