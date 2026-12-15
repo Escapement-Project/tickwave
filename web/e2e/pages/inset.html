@@ -28,7 +28,7 @@ if (q.has("for")) {
   const view = document.createElement("tickwave-view");
   view.id = "v";
   view.setAttribute("src", inset.getAttribute("src"));
-  view.setAttribute("annotations", inset.getAttribute("annotations"));
+  if (inset.hasAttribute("annotations")) view.setAttribute("annotations", inset.getAttribute("annotations"));
   inset.setAttribute("for", "v");
   document.body.append(view);
 }

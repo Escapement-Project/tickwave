@@ -339,3 +339,55 @@ test("an inset given another src while a table's first fold is under way shows t
   await expect(inset.locator(".key .counted > span").first()).toHaveText(/^share of [\d,]+ occurrences?$/);
   expect(await page.evaluate(() => (window as unknown as { problems: string[] }).problems)).toEqual([]);
 });
+
+/** Open's right edge against the foot's, in CSS pixels. */
+const openAtEnd = (inset: Locator) =>
+  inset.evaluate((i) => {
+    const r = i.shadowRoot!;
+    const [open, foot] = [".open", ".foot"].map((q) => r.querySelector(q)!.getBoundingClientRect());
+    return Math.round(foot.right - open.right);
+  });
+
+test("Open under a table opens it in the inset's `for` view, brought into sight with the focus on its plot", async ({ page }) => {
+  for (const [query, id] of [
+    ["src=fixtures/persistence.bundle.tickwave&persistence=data&for", "data"],
+    ["src=fixtures/persistence-analog.bundle.tickwave&annotation=load-on&persistence=rails&for", "rails"],
+  ]) {
+    const inset = await open(page, query);
+    const view = page.locator("#v");
+    await expect(view).not.toHaveAttribute("persistence");
+    const openLink = inset.locator(".open");
+    await expect(openLink).toBeVisible();
+    await expect(openLink).toHaveAttribute("role", "button");
+    // At the end of the line under the trace, with or without an annotation's line before it.
+    expect(Math.abs(await openAtEnd(inset)), query).toBeLessThanOrEqual(4);
+    await openLink.click();
+    await expect(view).toHaveAttribute("persistence", id);
+    await view.evaluate((v) => (v as unknown as Inset).settled());
+    await expect(view.locator(".persistence")).toBeVisible();
+    await expect(view).toBeInViewport();
+    await expect.poll(() => page.evaluate(() => [document.activeElement?.id, document.activeElement?.shadowRoot?.activeElement?.getAttribute("part")])).toEqual(["v", "plot"]);
+  }
+});
+
+test("Open under a table links to `href` with the table named, beside the inset's annotation where it has one, and no window the timeline was zoomed to", async ({ page }) => {
+  const query = (o: string) => Object.fromEntries(new URL(o).searchParams);
+  const address = (inset: Locator) => inset.locator(".open").evaluate((a) => (a as HTMLAnchorElement).href);
+  let inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=data&href=/dist/site/open.html");
+  await expect(inset.locator(".open")).toBeVisible();
+  let q = query(await address(inset));
+  expect(q).toMatchObject({ persistence: "data" });
+  expect(q.src).toMatch(/persistence\.bundle\.tickwave$/);
+  expect(q).not.toHaveProperty("annotation");
+  // The annotation's timeline zoomed in: its link carries the window, until the table shows.
+  inset = await open(page, "src=fixtures/persistence-analog.bundle.tickwave&annotation=load-on&href=/dist/site/open.html");
+  await inset.locator(".hit").focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => query(await address(inset))).toHaveProperty("window");
+  await inset.evaluate((i) => ((i as Inset).persistence = "rails"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  await expect(inset.locator(".open")).toBeVisible();
+  q = query(await address(inset));
+  expect(q).toMatchObject({ annotation: "load-on", persistence: "rails" });
+  expect(q).not.toHaveProperty("window");
+});

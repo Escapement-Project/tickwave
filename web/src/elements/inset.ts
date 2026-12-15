@@ -93,13 +93,15 @@ canvas { display: block; }
 .decoded-note.missing > span { color: var(--attention-ink, CanvasText); }
 /* Until an alias's first frame, so the inset grows once, to its height, as a plain one does. */
 figure.held > figcaption, figure.held > .text, figure.held > .foot { display: none; }
-/* Under a persistence view the timeline's parts, and the annotation's text, measure and Open,
-   keep their room unseen. */
+/* Under a persistence view the timeline's parts, and the annotation's text and measure, keep their
+   room unseen. */
 .frame.persisting { overflow: hidden; border-radius: 4px; }
 .frame.persisting > :not(.persistence) { visibility: hidden; }
 .frame.persisting:focus { outline: none; }
 .frame.persisting:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
-figure.persisting > .text, figure.persisting .line, figure.persisting .open { visibility: hidden; }
+figure.persisting > .text, figure.persisting .line { visibility: hidden; }
+/* Open keeps to the line's end, with no line before it on an inset without an annotation. */
+figure.persisting .open { margin-left: auto; }
 /* The key keeps to its line, its words cut short where the inset is narrower than they are: a
    decode's progress, for one. */
 figure.persisting .key > span { display: flex; align-items: center; min-width: 0; }
@@ -1200,11 +1202,12 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   /**
-   * `href` with the recording, its sidecar, the annotation `id` and, zoomed in, the `window` as its
-   * parameters, the others it has kept. A recording on the same site goes in by its path, relative
-   * where it lies under that page's folder; another site's whole.
+   * `href` with the recording, its sidecar, the annotation `id` where there is one, the persistence
+   * view `table` where one shows, else, zoomed in, the `window`, as its parameters, the others it
+   * has kept. A recording on the same site goes in by its path, relative where it lies under that
+   * page's folder; another site's whole.
    */
-  #address(id: string): string | null {
+  #address(id: string | null, table: string | null): string | null {
     const href = this.getAttribute("href");
     const src = this.getAttribute("src");
     if (href === null || !src) return null;
@@ -1219,9 +1222,12 @@ export class TickwaveInset extends TickwaveElement {
     const annotations = this.getAttribute("annotations");
     if (annotations) to.searchParams.set("annotations", from(annotations));
     else to.searchParams.delete("annotations");
-    to.searchParams.set("annotation", id);
+    if (id) to.searchParams.set("annotation", id);
+    else to.searchParams.delete("annotation");
+    if (table) to.searchParams.set("persistence", table);
+    else to.searchParams.delete("persistence");
     // Whole ticks that take in the zoomed span; the window reads no ticks before the first.
-    const z = this.#zoomed;
+    const z = table ? null : this.#zoomed;
     if (z) to.searchParams.set("window", `${Math.max(0, Math.floor(z.start))} ${Math.ceil(z.end)}`);
     else to.searchParams.delete("window");
     return to.href;
@@ -1238,13 +1244,16 @@ export class TickwaveInset extends TickwaveElement {
     hit.hidden = !this.#readable || !a;
     const id = this.#lit ?? a?.id ?? null;
     const view = this.#view;
-    const address = id && !view ? this.#address(id) : null;
-    if (address) hit.href = address;
+    // The persistence view shown, which Open opens where it shows one.
+    const pid = this.getAttribute("persistence");
+    const table = pid !== null && this.#loaded?.annotations.declared.persistences.some((t) => t.id === pid) ? pid : null;
+    const address = (id || table) && !view ? this.#address(id, table) : null;
+    if (address && id) hit.href = address;
     else hit.removeAttribute("href");
     const opens = !!address || !!view || this.#opener !== null;
     hit.classList.toggle("opens", opens);
     const open = this.#open;
-    open.hidden = hit.hidden || !opens;
+    open.hidden = (table ? !this.#readable : hit.hidden) || !opens;
     if (address) {
       open.href = address;
       open.removeAttribute("role");
@@ -1469,13 +1478,35 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   /** Opens `for`'s view at the lit note or the inset's annotation, over the zoomed span if there is
-   * one; true if it did. */
+   * one, or at the persistence view the inset shows; true if it did. */
   #openView(): boolean {
     const view = this.#view;
+    const table = this.#persistence.id;
+    if (view && table !== null) {
+      this.#openTable(view, table);
+      return true;
+    }
     const id = this.#lit ?? this.#annotation?.id;
     if (!view || !id) return false;
     void view.reveal(id, this.zoomed);
     return true;
+  }
+
+  /** Shows `table` in `view` and brings the view into sight, the focus on its plot: at the inset's
+   * annotation where it has one, as Open does for that, else where it stands. */
+  #openTable(view: TickwaveView, table: string): void {
+    view.persistence = table;
+    const id = this.#annotation?.id;
+    if (id) {
+      void view.reveal(id);
+      return;
+    }
+    view.open = true;
+    view.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    // The view's plot takes the focus once it has drawn, unless the reader has moved it meanwhile.
+    void view.settled().then(() => {
+      if (document.activeElement === this && this.root.activeElement === this.#open) view.focus();
+    });
   }
 
   #clicked(e: MouseEvent): void {

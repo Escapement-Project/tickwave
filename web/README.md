@@ -954,13 +954,16 @@ notice says why.
 With `persistence`, the inset shows that persistence view in place of its annotation, as a view
 shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
 traces' channel names, takes the caption's place, and its key the roles' key's, while the
-annotation's text, its measure and Open hide. The inset doesn't sweep, as the fold grows in the
+annotation's text and its measure hide. The inset doesn't sweep, as the fold grows in the
 sweep's place. It has no readout, so no cursors and no selection. The left and right arrow keys
 move along the window, the up and down arrows or plus and minus zoom, and Home goes back to the
 window shown first, with each analog trace's whole range. The inset is then one Tab stop, a group
-named as a view's plot is, and opens nothing. It keeps the annotation's height where it showed one,
-and else lays out at its rows' own, then keeps its height as the fold grows and as the table
-changes, but for a table taller than it, which it grows to.
+named as a view's plot is, and its plot opens nothing. Open, at the end of the line under the trace,
+opens the table. With `for`, it shows the table in that view and brings the view into sight, at the
+inset's annotation where it has one, as Open does for an annotation. With `href`, the link names the
+table as `persistence`, beside the annotation where the inset has one. It keeps the annotation's
+height where it showed one, and else lays out at its rows' own, then keeps its height as the fold
+grows and as the table changes, but for a table taller than it, which it grows to.
 
 An inset takes its final height once its recording's footer and sidecar are in. From then, the line
 under the trace is held, where the annotation asks for a measure or a reader can point at the inset,
