@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The format crate's `Writer::copy_block` takes a block whole from another recording of the same
+source, writing its frame as it is. Rust callers matching `WriteError` or `EncodeError` need a
+wildcard arm: both can gain variants.
+
 `tickwave merge --anchor` lines recordings up by an event each one saw: the start of an annotation,
 `@<id>`, or a digital channel's first rising or falling edge, `<channel>:rise` or `<channel>:fall`,
 at or after `@<time>` where one is given. Each recording moves so its anchor lands on the first
