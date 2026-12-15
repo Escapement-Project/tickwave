@@ -1211,20 +1211,23 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    pressed.pick = ui
-                        .add_enabled(idle, egui::Button::new("Open…"))
-                        .on_hover_text(ctx.format_shortcut(&OPEN))
-                        .clicked();
-                    // The web's split control, "Choose files ▾": the other ways to open.
-                    ui.add_enabled_ui(idle, |ui| {
-                        ui.menu_button("▾", |ui| {
-                            pressed.folder = ui.button("Open a folder…").clicked();
-                            let key = ctx.format_shortcut(&ADDRESS);
-                            let address = egui::Button::new("Open an address…").shortcut_text(key);
-                            pressed.address = ui.add(address).clicked();
-                        })
-                        .response
-                        .on_hover_text("More ways to open");
+                    group(ui, "open", |ui| {
+                        pressed.pick = ui
+                            .add_enabled(idle, egui::Button::new("Open…"))
+                            .on_hover_text(ctx.format_shortcut(&OPEN))
+                            .clicked();
+                        // The web's split control, "Choose files ▾": the other ways to open.
+                        ui.add_enabled_ui(idle, |ui| {
+                            ui.menu_button("▾", |ui| {
+                                pressed.folder = ui.button("Open a folder…").clicked();
+                                let key = ctx.format_shortcut(&ADDRESS);
+                                let address =
+                                    egui::Button::new("Open an address…").shortcut_text(key);
+                                pressed.address = ui.add(address).clicked();
+                            })
+                            .response
+                            .on_hover_text("More ways to open");
+                        });
                     });
                     pressed.annotations = ui
                         .add_enabled(
@@ -1269,18 +1272,20 @@ impl App {
         let takes = (self.capture.as_ref()).is_some_and(Capture::takes_another);
         let on = idle && takes && self.opening.is_none();
         let mut pressed = (false, false);
-        ui.add_enabled_ui(on, |ui| {
-            let add = ui.button("Add…");
-            ui.ctx()
-                .accesskit_node_builder(add.id, |node| node.set_label(ADD));
-            pressed.0 = add.on_hover_text(ADD).clicked();
-            let more = ui.menu_button("▾", |ui| {
-                pressed.1 = ui.button("Add an export's folder…").clicked();
+        group(ui, "add", |ui| {
+            ui.add_enabled_ui(on, |ui| {
+                let add = ui.button("Add…");
+                ui.ctx()
+                    .accesskit_node_builder(add.id, |node| node.set_label(ADD));
+                pressed.0 = add.on_hover_text(ADD).clicked();
+                let more = ui.menu_button("▾", |ui| {
+                    pressed.1 = ui.button("Add an export's folder…").clicked();
+                });
+                // Its own name, where Open's ▾ is ▾ alone.
+                ui.ctx()
+                    .accesskit_node_builder(more.response.id, |node| node.set_label(MORE_TO_ADD));
+                more.response.on_hover_text(MORE_TO_ADD);
             });
-            // Its own name, where Open's ▾ is ▾ alone.
-            ui.ctx()
-                .accesskit_node_builder(more.response.id, |node| node.set_label(MORE_TO_ADD));
-            more.response.on_hover_text(MORE_TO_ADD);
         });
         pressed
     }
@@ -1585,6 +1590,36 @@ fn rest_of_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     );
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     ui.allocate_ui_with_layout(room, layout, add).inner
+}
+
+/// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
+/// with the row's controls so far. Where the room left on the row is less than the group took as
+/// last laid out, the group starts the next row; where that changes how it lies, the frame is laid
+/// out again before it shows.
+fn group<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = ui.make_persistent_id(("toolbar group", name));
+    let last = ui.ctx().data(|d| d.get_temp::<f32>(id));
+    let first = ui.cursor().min.x <= ui.max_rect().min.x;
+    let room = ui.available_size_before_wrap().x;
+    let wraps = |width: f32| !first && width > room;
+    let wrapped = last.is_some_and(wraps);
+    if wrapped {
+        ui.end_row();
+    }
+    // As tall as the row so far, as `rest_of_row` is; a row it starts takes its height from it.
+    let row = Some(ui.cursor().height()).filter(|h| h.is_finite() && *h > 0.0);
+    let height = row.unwrap_or(ui.spacing().interact_size.y);
+    let size = egui::vec2(ui.available_size_before_wrap().x, height);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let laid = ui.allocate_ui_with_layout(size, layout, add);
+    let took = laid.response.rect.width();
+    if last != Some(took) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, took));
+        if wraps(took) != wrapped {
+            ui.ctx().request_discard("a toolbar group's place changed");
+        }
+    }
+    laid.inner
 }
 
 /// `text` cut to the room left, the whole of it on hover.
@@ -3681,6 +3716,69 @@ mod tests {
         assert!(write_export(&directory, "ignored").is_err());
         assert!(directory.is_dir());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// The toolbar's groups each keep to one row as it wraps, at 1280 points wide, where the
+    /// stepper reached the row's end, and narrower: Open… and its ▾, Add… and its ▾, and the
+    /// stepper's kind, ‹, place and ›. The controls on a row line up.
+    #[test]
+    fn the_toolbars_groups_keep_together_as_it_wraps() {
+        let (_dir, ctx, mut app) = shown(false);
+        let count = |l: &str| {
+            l.split(" of ").count() == 2 && l.starts_with(|c: char| c == '–' || c.is_ascii_digit())
+        };
+        for width in [1280.0, 1180.0, 600.0, 420.0] {
+            let size = egui::vec2(width, 800.0);
+            let mut nodes = Vec::new();
+            for _ in 0..3 {
+                nodes = run_until(&mut app, &ctx, size, "a frame", |_| true);
+            }
+            let at = |found: Option<&(String, egui::Rect)>, what: &str| {
+                found
+                    .unwrap_or_else(|| panic!("{what} at {width}: {nodes:?}"))
+                    .1
+            };
+            let labelled = |label: &str| at(nodes.iter().find(|(l, _)| l == label), label);
+            let open_more = (nodes.iter().filter(|(l, _)| l == "▾"))
+                .min_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+            let groups = [
+                vec![labelled("Open…"), at(open_more, "Open's ▾")],
+                vec![labelled(ADD), labelled(MORE_TO_ADD)],
+                vec![
+                    labelled("Step through"),
+                    labelled("‹"),
+                    at(nodes.iter().find(|(l, _)| count(l)), "the place"),
+                    labelled("›"),
+                ],
+            ];
+            let controls = (groups.iter().flatten().copied()).chain(
+                [
+                    "Open annotations…",
+                    "Channels",
+                    "Decoders",
+                    "Select",
+                    "View",
+                ]
+                .map(labelled),
+            );
+            let controls: Vec<egui::Rect> = controls.collect();
+            for a in &controls {
+                let row = (controls.iter()).filter(|b| b.y_range().intersects(a.y_range()));
+                for b in row {
+                    let even = (a.center().y - b.center().y).abs() < 0.5;
+                    assert!(even, "a row at {width}: {a:?} {b:?}");
+                }
+            }
+            for rects in groups {
+                let rows: Vec<f32> = rects.iter().map(|r| r.center().y).collect();
+                let one = rows.iter().all(|y| (y - rows[0]).abs() < 1.0);
+                assert!(one, "at {width}: {rects:?}");
+                let order = rects.windows(2).all(|p| p[0].right() <= p[1].left());
+                assert!(order, "left to right at {width}: {rects:?}");
+                let inside = rects.iter().all(|r| r.right() <= width);
+                assert!(inside, "within the window at {width}: {rects:?}");
+            }
+        }
     }
 
     /// The mode of a file `File::create` makes in `dir`: what the umask leaves of 0666.

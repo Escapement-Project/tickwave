@@ -1055,10 +1055,10 @@ impl Capture {
             },
         };
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
-        match self
-            .stepper
-            .ui(ui, palette, &self.navigation, &decoded, &window)
-        {
+        let go = crate::group(ui, "stepper", |ui| {
+            (self.stepper).ui(ui, palette, &self.navigation, &decoded, &window)
+        });
+        match go {
             Some(Go::Annotation { id, span }) => {
                 self.show_annotation(&id, Some(Destination::Marker(span)))
             }
