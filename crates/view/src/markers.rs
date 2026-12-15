@@ -18,7 +18,9 @@ use crate::notes::{self, NoteIn};
 use crate::overlay::Overlay;
 use crate::persistence::Persistence;
 use crate::query::NoteLane;
-use crate::recording::{Error, Markers, Recording, annotations_cause, bundled, marked, widen};
+use crate::recording::{
+    ChannelKind, Error, Markers, Recording, annotations_cause, bundled, marked, widen,
+};
 
 /// Where a marker sits in the order markers are listed: its start tick, then its arrival. A
 /// finished file's arrival is its place in the sidecar's order: the hand-written file's
@@ -606,10 +608,16 @@ impl Recording {
     /// sidecar. A bundle's are read on each call, so a host that shows none reads none.
     pub fn persistences(&self) -> Result<Vec<Persistence>, Error> {
         let index = |name: &str| self.channel(name);
+        let digital = |c: usize| {
+            matches!(
+                self.channels.get(c).map(|ch| &ch.kind),
+                Some(ChannelKind::Digital)
+            )
+        };
         if let Some(tables) = (self.declared.get()).and_then(|d| d.external_persistences.as_ref()) {
             return Ok(tables
                 .iter()
-                .filter_map(|p| Persistence::declared(p, index))
+                .filter_map(|p| Persistence::declared(p, index, digital))
                 .collect());
         }
         let file = self.file_annotations()?;
@@ -617,7 +625,7 @@ impl Recording {
             (Some(f), Ok((hand, included))) => {
                 let (tables, _) = annotations::persistences(hand, &included, &f.footer().header);
                 (tables.iter())
-                    .filter_map(|p| Persistence::declared(p, index))
+                    .filter_map(|p| Persistence::declared(p, index, digital))
                     .collect()
             }
             _ => Vec::new(),

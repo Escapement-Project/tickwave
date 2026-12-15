@@ -84,6 +84,22 @@ impl Recording {
         Ok(out)
     }
 
+    /// The first of channel `c`'s blocks that holds any tick of [from, to), the rest unread.
+    pub(crate) fn first_block_covering(
+        &self,
+        r: &Reading,
+        c: usize,
+        from: i64,
+        to: i64,
+    ) -> Result<Option<BlockAt>, Error> {
+        let mut first = None;
+        self.visit_covering(r, c, from, to, |block| {
+            first = Some(block);
+            ControlFlow::Break(())
+        })?;
+        Ok(first)
+    }
+
     fn visit_covering(
         &self,
         r: &Reading,

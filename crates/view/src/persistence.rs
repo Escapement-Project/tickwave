@@ -1,12 +1,14 @@
 //! Persistence views (ANNOTATIONS.md, "Persistence"): a sidecar's `[[persistence]]` tables with
-//! their channels by index, the rows a view lays a table out in, the role painting a paint
-//! filter's channel at an occurrence's tick, a pixel's shade by the share of occurrences that
-//! passed through it, and the key's and the pointer readout's words. `paint_at`, `shade` and the
-//! words are held to `testdata/view/persistence.json`, whose words the web's
+//! their channels by index, the rows a view lays a table out in, the fold that counts the
+//! occurrences passing through each pixel, the role painting a paint filter's channel at an
+//! occurrence's tick, a pixel's shade by the share of occurrences that passed through it, and the
+//! key's and the pointer readout's words. `paint_at`, `shade`, the words and small folds are held
+//! to `testdata/view/persistence.json`, whose key and readout words the web's
 //! `web/src/persistence.ts` reads too.
 //!
 //! A table comes from the recording's sidecar, through `Recording::persistences`, and has no
-//! public constructor: a host chooses among the tables the recording declares.
+//! public constructor: a host chooses among the tables the recording declares. A host folds one
+//! with `Fold`, giving it what the recording doesn't hold (`Given`) as `Fold::needs` asks.
 
 use std::ops::Range;
 
@@ -16,6 +18,11 @@ use escapement_tickwave_format::model::Ratio;
 
 use crate::probe::percent;
 use crate::readouts::{format_interval, grouped};
+use crate::scale::ValueRange;
+
+mod fold;
+
+pub use fold::{Fold, annotation_given};
 
 /// The opacity of a pixel one occurrence of many passed through, so it still shows.
 const FLOOR: f64 = 0.2;
@@ -63,6 +70,8 @@ pub struct Trace {
     colour: Option<Colour>,
     dash: Option<Vec<f64>>,
     anchor: usize,
+    /// Whether its channel is digital, which places it in a row of its own.
+    digital: bool,
 }
 
 impl Trace {
@@ -148,11 +157,12 @@ impl Persistence {
         &self.anchors
     }
 
-    /// `p` with its channels by index; None where `index` knows one of them by no index, which
-    /// for a table the sidecar's check passed is none.
+    /// `p` with its channels by index, `digital` saying which are digital; None where `index`
+    /// knows one of them by no index, which for a table the sidecar's check passed is none.
     pub(crate) fn declared(
         p: &annotations::Persistence,
         index: impl Fn(&str) -> Option<usize>,
+        digital: impl Fn(usize) -> bool,
     ) -> Option<Self> {
         let mut anchors = vec![Anchor::declared(&p.anchor, &index)?];
         let mut traces = Vec::with_capacity(p.traces.len());
@@ -170,12 +180,14 @@ impl Persistence {
                     }
                 }
             };
+            let channel = index(&t.channel)?;
             traces.push(Trace {
-                channel: index(&t.channel)?,
+                channel,
                 series: t.series.clone(),
                 colour: t.colour.clone(),
                 dash: t.dash.clone(),
                 anchor,
+                digital: digital(channel),
             });
         }
         let paint = match &p.paint {
@@ -327,4 +339,111 @@ pub fn reading_words(
             percent(f64::from(count) / n as f64)
         ),
     }
+}
+
+/// The most pixels a fold counts, over all its traces' rows: 64 MiB of counts.
+pub const PIXELS_AT_MOST: u64 = 1 << 24;
+
+/// What a fold counts into: the window shown, in ticks from the occurrence, its columns, and
+/// each row's place, `rows`'s rows for the table in their order.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Grid {
+    pub window: Range<i64>,
+    pub columns: u32,
+    pub rows: Vec<RowGrid>,
+}
+
+impl Grid {
+    pub fn new(window: Range<i64>, columns: u32, rows: Vec<RowGrid>) -> Self {
+        Self {
+            window,
+            columns,
+            rows,
+        }
+    }
+}
+
+/// A row's place in a grid, in pixel rows from its top. A digital row's high rail is its top
+/// pixel row and its low rail its bottom one. An analog row gives each of its traces' value
+/// range, in the row's order: the range's high at the top pixel row's top edge, its low at the
+/// bottom one's bottom edge.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct RowGrid {
+    pub top: u32,
+    pub height: u32,
+    pub values: Vec<Option<ValueRange>>,
+}
+
+impl RowGrid {
+    pub fn new(top: u32, height: u32, values: Vec<Option<ValueRange>>) -> Self {
+        Self {
+            top,
+            height,
+            values,
+        }
+    }
+}
+
+/// What a host gives a fold beyond the recording. A host builds one with `default` and sets its
+/// fields.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Given {
+    /// The span, where the table's `@<id>` names it, once resolved.
+    pub span: Option<Range<i64>>,
+    /// For each host-given anchor, by its place in `Persistence::anchors`, occurrences in
+    /// ascending ticks, after any given before.
+    pub occurrences: Vec<(usize, Vec<i64>)>,
+    /// The paint on the paint filter's channel.
+    pub paint: Vec<PaintSpan>,
+    /// Every tick before this is given whole: occurrences and paint alike.
+    pub through: i64,
+    /// Nothing more is coming.
+    pub done: bool,
+}
+
+/// What a host still owes a fold.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Needs {
+    /// The id a table's `@<id>` span names, until the span is given.
+    pub span: Option<String>,
+    /// The host-given anchors, by place, whose occurrences aren't all given.
+    pub anchors: Vec<usize>,
+    /// The paint on the paint filter's channel, until it is all given.
+    pub paint: bool,
+    /// Whether an anchor it owes is a decoded item's.
+    pub decoded: bool,
+}
+
+/// What a step of a fold did, and whether to step again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Progress {
+    /// It went on and folded this many occurrences: step again. `Folded(0)` too is going on: the
+    /// step spent its work on occurrences its span or paint filter leaves out, or on reading
+    /// towards the next. It is never the end, which is `Complete`.
+    Folded(u64),
+    /// It folded none and can't go on until its host gives what it owes (`Fold::needs`): step
+    /// again after a give.
+    Waiting,
+    /// Nothing more will fold: every occurrence is in, or an anchor with more stopped at the most
+    /// it folds (`Fold::complete` tells them apart). Step no more.
+    Complete,
+}
+
+/// The key's words while a fold waits on what its host `needs`: the decode's, `decode` the
+/// decode's own words where the host has them, else the annotations'. None where it needs
+/// nothing.
+pub fn waiting_words(needs: &Needs, decode: Option<&str>) -> Option<String> {
+    if *needs == Needs::default() {
+        return None;
+    }
+    Some(match (decode, needs.decoded) {
+        (Some(words), _) => format!("waiting for the decode: {words}"),
+        (None, true) => "waiting for the decode".into(),
+        (None, false) => "reading the annotations".into(),
+    })
 }

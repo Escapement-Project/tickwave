@@ -89,6 +89,9 @@ pub enum Error {
     /// A merge bounded on a source's timeline whose ports aren't all on that one source.
     #[error("a bound on a source's timeline needs every port on that source")]
     Timeline,
+    /// A grid a persistence view's fold refuses (`persistence::Fold::new`).
+    #[error("the persistence view's grid: {0}")]
+    Grid(String),
 }
 
 /// What a channel holds.

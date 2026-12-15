@@ -4,6 +4,11 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use escapement_tickwave_bench::{digital_declaration, digital_file};
+use escapement_tickwave_format::decode::Footer;
 
 use escapement_tickwave_format::annotations::roles::dash_fits;
 use escapement_tickwave_format::annotations::{Annotation, Colour, OverlayScale};
@@ -14,14 +19,16 @@ use escapement_tickwave_view::columns::{
 };
 use escapement_tickwave_view::notes::{self, NoteIn};
 use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
-use escapement_tickwave_view::persistence::{self, PaintFrom, PaintSpan};
+use escapement_tickwave_view::persistence::{
+    self, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, RowGrid,
+};
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{axis, shade, time};
+use escapement_tickwave_view::{Bytes, Cache, Recording, axis, shade, time};
 use serde_json::{Map, Value, json};
 
 #[path = "common/table.rs"]
@@ -1264,9 +1271,87 @@ fn count32(v: &Value) -> u32 {
     u32::try_from(uint(v)).unwrap()
 }
 
+/// A row's recording: its digital channels, each low at tick 0 with its edges, at 1 GHz, and the
+/// row's one table over its trace, from a sidecar naming the recording.
+fn fold_recording(a: &Value) -> (Recording, Persistence) {
+    let channels = a["channels"].as_object().unwrap();
+    let names: Vec<&str> = channels.keys().map(String::as_str).collect();
+    let lines: Vec<Vec<i64>> = channels.values().map(ticks).collect();
+    let length = int(&a["length"]);
+    let file = digital_file(
+        digital_declaration(&names, 1_000_000_000, "test", 6),
+        &lines,
+        length,
+    );
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    let span = opt(&a["span"], |v| {
+        format!("span = \"{}\"\n", v.as_str().unwrap())
+    });
+    let hand = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+         [[persistence]]\nid = \"t\"\nanchor = \"{}\"\naround = \"{}\"\n{}\
+         traces = [{{ channel = \"{}\" }}]\n",
+        a["anchor"].as_str().unwrap(),
+        a["around"].as_str().unwrap(),
+        span.unwrap_or_default(),
+        a["trace"].as_str().unwrap(),
+    );
+    let bytes: Arc<dyn Bytes> = Arc::new(file);
+    let rec = Recording::open(bytes, Cache::new(1 << 20))
+        .unwrap()
+        .with_sidecar(&hand, &[])
+        .unwrap();
+    let mut tables = rec.persistences().unwrap();
+    assert_eq!(tables.len(), 1, "{hand}");
+    (rec, tables.remove(0))
+}
+
+/// A row's fold to its end: what it folded, its total, whether it completed, and its trace's
+/// counts, a list a pixel row.
+fn fold_row(a: &Value) -> Value {
+    let (rec, p) = fold_recording(a);
+    let window = int(&a["window"][0])..int(&a["window"][1]);
+    let columns = u32::try_from(uint(&a["columns"])).unwrap();
+    let height = u32::try_from(uint(&a["height"])).unwrap();
+    let grid = persistence::Grid::new(window, columns, vec![RowGrid::new(0, height, vec![])]);
+    let mut fold = Fold::new(&p, grid).unwrap();
+    let cancel = AtomicBool::new(false);
+    for _ in 0..1000 {
+        if fold.step(&rec, 1 << 20, &cancel).unwrap() == Progress::Complete {
+            break;
+        }
+    }
+    let counts = fold.counts(0);
+    let rows: Vec<Value> = (0..height as usize)
+        .map(|y| json!(counts.get(y * columns as usize..(y + 1) * columns as usize)))
+        .collect();
+    json!({
+        "folded": fold.folded(0),
+        "total": fold.total(0),
+        "complete": fold.complete(),
+        "counts": rows,
+    })
+}
+
+fn needs(v: &Value) -> Needs {
+    let mut n = Needs::default();
+    n.span = opt(&v["span"], |s| s.as_str().unwrap().to_owned());
+    n.anchors = opt(&v["anchors"], |a| {
+        a.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| uint(x) as usize)
+            .collect()
+    })
+    .unwrap_or_default();
+    n.paint = opt(&v["paint"], bit).unwrap_or(false);
+    n.decoded = opt(&v["decoded"], bit).unwrap_or(false);
+    n
+}
+
 #[test]
 fn persistence() {
-    let groups: &[&str] = &["paint_at", "shade", "words"];
+    let groups: &[&str] = &["paint_at", "shade", "words", "fold", "waiting"];
     run_groups("persistence", Some(groups), |name, a, _| match name {
         "paint_at" => {
             let spans: Vec<PaintSpan> = (a["paint"].as_array().unwrap().iter())
@@ -1287,6 +1372,11 @@ fn persistence() {
             step(a),
             count32(&a["count"]),
             uint(&a["folded"]),
+        )),
+        "fold" => fold_row(a),
+        "waiting_words" => json!(persistence::waiting_words(
+            &needs(&a["needs"]),
+            a["decode"].as_str(),
         )),
         other => panic!("persistence: no function {other}"),
     });
