@@ -12,6 +12,7 @@ mod fallback;
 mod gestures;
 mod graph;
 mod grips;
+mod groups;
 mod host;
 mod keys;
 mod lanes;

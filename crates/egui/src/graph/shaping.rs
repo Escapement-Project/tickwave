@@ -1,11 +1,13 @@
 //! What a graph that shapes its rows lays over them (`Graph::shaping`), as the web view's shaping
 //! editor does: each row's grip in the names column, which moves its channel in time and its row
-//! among the rows, and a bar at each end of its channel's kept span, which trims it.
+//! among the rows, a bar at each end of its channel's kept span, which trims it, and a head band
+//! with its group's name above each group's rows.
 
 use std::ops::Range;
 
 use egui::{
-    CursorIcon, Id, Key, PointerButton, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Align2, CursorIcon, Id, Key, PointerButton, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    pos2, vec2,
 };
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
@@ -119,9 +121,15 @@ impl Graph<'_> {
             .collect()
     }
 
-    /// The channel's move in the host's shape.
+    /// The channel's own move in the host's shape.
     fn offset(&self, channel: usize) -> i64 {
         self.shape.as_deref().map_or(0, |s| s.offset(channel))
+    }
+
+    /// The channel's whole move in the host's shape, its group's alignment with its own: where its
+    /// row draws it.
+    fn whole_move(&self, channel: usize) -> i64 {
+        self.shape.as_deref().map_or(0, |s| s.moved(channel))
     }
 
     /// Row `rect`'s grip, at the names column's left, clear of the height handles on the rows'
@@ -148,7 +156,7 @@ impl Graph<'_> {
         let kept = (self.shape.as_deref())
             .and_then(|s| s.keep(channel))
             .unwrap_or_else(|| span.clone());
-        let d = self.offset(channel);
+        let d = self.whole_move(channel);
         let bars = [(End::Start, kept.start), (End::End, kept.end)]
             .into_iter()
             .filter_map(|(end, own)| {
@@ -209,10 +217,10 @@ impl Graph<'_> {
             .map_or(0, |m| m.1)
     }
 
-    /// The further move that lands an edge of `channel`, moved to `to`, on an edge of another of
-    /// `rows` as drawn, within `SNAP` points across `view`: the web's `#snapMove`. The window is
-    /// the view's whole ticks, its last, at the plot's right edge, among them, as the web's
-    /// `[ceil(start), floor(end) + 1)`.
+    /// The further move that lands an edge of `channel`, its own move set to `to`, on an edge of
+    /// another of `rows` as drawn, within `SNAP` points across `view`: the web's `#snapMove`. The
+    /// window is the view's whole ticks, its last, at the plot's right edge, among them, as the
+    /// web's `[ceil(start), floor(end) + 1)`.
     fn snap_move(&self, held: &Held, rows: &[usize], channel: usize, to: i64, view: &View) -> i64 {
         let Some(mine) = Self::held_edges(held, channel) else {
             return 0;
@@ -220,13 +228,18 @@ impl Graph<'_> {
         let others: Vec<Vec<i64>> = (rows.iter())
             .filter(|&&c| c != channel)
             .filter_map(|&c| {
-                let d = self.offset(c).saturating_sub(Self::held_offset(held, c));
+                let d = self
+                    .whole_move(c)
+                    .saturating_sub(Self::held_offset(held, c));
                 let edges = Self::held_edges(held, c)?;
                 Some(edges.into_iter().map(|t| t.saturating_add(d)).collect())
             })
             .collect();
         let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
-        let by = to.saturating_sub(Self::held_offset(held, channel));
+        let align = self
+            .whole_move(channel)
+            .saturating_sub(self.offset(channel));
+        let by = (to.saturating_add(align)).saturating_sub(Self::held_offset(held, channel));
         let w = &view.window;
         let window = w.start..w.end.saturating_add(1);
         snap(&[&mine], &others, by, window, SNAP * view.per).unwrap_or(0)
@@ -236,7 +249,7 @@ impl Graph<'_> {
     /// ticks: on the channel's own nearest edge as drawn within `SNAP` points, else `tick` to the
     /// nearest whole tick, as the web view's `#snapped` rounds it.
     fn bar_end(&self, held: Option<&Held>, channel: usize, tick: f64, view: &View) -> i64 {
-        let d = self.offset(channel);
+        let d = self.whole_move(channel);
         let edge = held.and_then(|h| {
             let shift = d.saturating_sub(Self::held_offset(h, channel));
             let drawn: Vec<i64> = (Self::held_edges(h, channel)?.into_iter())
@@ -253,14 +266,33 @@ impl Graph<'_> {
         }
     }
 
-    /// The reorder that puts the row at `at` of the rows' `channels` at `to`: the channel, and
-    /// the channel after it there, None where it goes last.
-    fn reordered(channels: &[usize], at: usize, to: usize) -> Option<ShapeChange> {
-        if to == at || to >= channels.len() {
+    /// The reorder that puts the row at `at` of the rows' `channels` at `to`, or as near it as
+    /// its group's rows reach where it is grouped, as the web's `#reorder` holds it: the channel,
+    /// and the channel after it there, None where it goes last.
+    fn reordered(&self, channels: &[usize], at: usize, to: usize) -> Option<ShapeChange> {
+        if to >= channels.len() {
             return None;
         }
         let mut order = channels.to_vec();
         let channel = order.remove(at);
+        let shape = self.shape.as_deref();
+        let group = |c: usize| shape.and_then(|s| s.group_of(c));
+        let to = match group(channel) {
+            Some(g) => {
+                let mates: Vec<usize> = (order.iter().enumerate())
+                    .filter(|&(_, &c)| group(c) == Some(g))
+                    .map(|(k, _)| k)
+                    .collect();
+                match (mates.first(), mates.last()) {
+                    (Some(&lo), Some(&hi)) => to.clamp(lo, hi + 1),
+                    _ => at,
+                }
+            }
+            None => to,
+        };
+        if to == at {
+            return None;
+        }
         order.insert(to, channel);
         Some(ShapeChange::Reordered {
             channel,
@@ -361,10 +393,10 @@ impl Graph<'_> {
                         }
                         Key::ArrowUp => {
                             let to = row.place.checked_sub(1);
-                            reordered = to.and_then(|to| Self::reordered(&channels, row.place, to));
+                            reordered = to.and_then(|to| self.reordered(&channels, row.place, to));
                         }
                         Key::ArrowDown => {
-                            reordered = Self::reordered(&channels, row.place, row.place + 1);
+                            reordered = self.reordered(&channels, row.place, row.place + 1);
                         }
                         _ => {}
                     }
@@ -410,7 +442,7 @@ impl Graph<'_> {
                     p.y >= rect.top() && p.y < rect.bottom()
                 });
                 if let Some(over) = over {
-                    reordered = Self::reordered(&channels, row.place, over).or(reordered);
+                    reordered = self.reordered(&channels, row.place, over).or(reordered);
                 }
             }
             if g.dragged() {
@@ -426,7 +458,7 @@ impl Graph<'_> {
             for bar in bars {
                 let bid = id.with(("trim", c, bar.end as u8));
                 let b = ui.interact(bar.rect, bid, Sense::drag());
-                let at = bar.own.saturating_add(offset);
+                let at = bar.own.saturating_add(self.whole_move(c));
                 b.widget_info(|| {
                     let which = match bar.end {
                         End::Start => "Start",
@@ -510,6 +542,31 @@ impl Graph<'_> {
             .or(moved.map(|channel| ShapeChange::Moved { channel }))
             .or(trimmed.map(|channel| ShapeChange::Trimmed { channel }));
         (change, controls)
+    }
+
+    /// Each head band's group name, at the labels' size in ink right of the grips' column, over a
+    /// hairline that runs from past it to the plot's right edge, as the web view's `#drawHeads`.
+    pub(super) fn paint_heads(&self, ui: &Ui, layout: &Layout) {
+        let Some(shape) = self.shape.as_deref() else {
+            return;
+        };
+        let p = self.palette;
+        let painter = ui
+            .painter()
+            .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
+        for head in &layout.heads {
+            let Some((name, _)) = shape.groups().get(head.group) else {
+                continue;
+            };
+            let y = head.rect.center().y;
+            let at = pos2(layout.gutter.left() + GRIP + 6.0, y);
+            let text = painter.text(at, Align2::LEFT_CENTER, name, p.labels.clone(), p.ink);
+            let from = (text.right() + 8.0).max(layout.plot.left());
+            if from < layout.plot.right() {
+                let line = [pos2(from, y), pos2(layout.plot.right(), y)];
+                painter.line_segment(line, Stroke::new(1.0, p.hair));
+            }
+        }
     }
 
     /// Draws the grips and bars over the graph drawn: a grip's dots, washed while the pointer is

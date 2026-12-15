@@ -67,6 +67,9 @@ pub(crate) const KEY_SWATCH: f32 = 18.0;
 pub(crate) const KEY_GAP: f32 = 4.0;
 pub(crate) const MARKS_GAP: f32 = 10.0;
 const MIN_TRACE: f32 = 40.0;
+/// A group's head band (`ShapeState::set_groups`): its name at the labels' size, with room above
+/// and below, as the web view's `HEAD_PX`.
+pub(crate) const HEAD: f32 = 22.0;
 const MIN_NAMED_TRACE: f32 = 112.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
@@ -575,6 +578,11 @@ impl<'a> Graph<'a> {
     /// moves among them once the host puts it where `ShapeChange::Reordered` says, and its grip
     /// stays under the pointer meanwhile.
     ///
+    /// With the channels in groups (`ShapeState::set_groups`), a band with a group's name heads
+    /// each run of its rows in the host's order, every row of a group draws at its group's
+    /// alignment on top of its own move, and a channel's grip moves its row only among its group's
+    /// rows.
+    ///
     /// A frame whose moves differ from those the graph last gave its viewer gives them, and the
     /// viewer reads its recording moved (`Recording::moved`) from its next query on; while a drag
     /// holds a grip or a bar, once it lets go. Until that answer lands, each row draws the answer
@@ -595,7 +603,8 @@ impl<'a> Graph<'a> {
     }
 
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
-    /// fixed height, the time axis, the key of the roles, and the lane of notes where it shows.
+    /// fixed height, the head bands of `shaping`'s groups, the time axis, the key of the roles, and
+    /// the lane of notes where it shows.
     /// For `Notes::Annotated`, before the graph's first frame and after, that is where the
     /// recording has annotations now. It draws this tall where `height`, or the space left, is
     /// less.
@@ -648,6 +657,8 @@ pub(crate) struct Layout {
     pub order: Vec<Row>,
     /// The overlaid rows, whose traces share the first's rect in `traces`.
     pub overlaid: Vec<Overlaid>,
+    /// The head bands of a graph that shapes grouped channels, from the top.
+    pub heads: Vec<Head>,
     pub axis: Rect,
     /// A label's row, a sub-lane's label among them.
     pub label_row: f32,
@@ -683,6 +694,16 @@ impl Layout {
     pub(crate) fn lead(&self, i: usize) -> usize {
         self.overlaid_of(i).map_or(i, |o| o.traces[0].0)
     }
+}
+
+/// A group's head band, above a row whose group differs from the row's above: the group, by its
+/// place in the host's `ShapeState`, the row it heads, by its place in the order, and the band,
+/// across the names column and the plot.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Head {
+    pub group: usize,
+    pub place: usize,
+    pub rect: Rect,
 }
 
 /// An overlaid row's name: the overlay's label, else its traces' channel names, `names`, joined.
@@ -726,12 +747,14 @@ impl Layout {
     }
 }
 
-/// The rows a graph lays out: in order, the overlaid ones, how each is sized, the band of the lane
-/// of notes over them, the key's height, and the least height the graph takes.
+/// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
+/// each headed row's place and its group, the band of the lane of notes over them, the key's
+/// height, and the least height the graph takes.
 struct Plan {
     order: Vec<Row>,
     overlaid: Vec<Overlaid>,
     sized: Vec<Sized>,
+    heads: Vec<(usize, usize)>,
     band: f32,
     key: f32,
     least: f32,
@@ -927,6 +950,7 @@ impl Shown {
                 notes: None,
                 key: None,
                 overlaid: Vec::new(),
+                heads: Vec::new(),
             },
             #[cfg(test)]
             placed: None,
@@ -1396,7 +1420,10 @@ impl<'a> Graph<'a> {
             pos2(rect.left() + gutter, rect.top()),
             pos2(rect.right(), bottom),
         );
-        let room = self.fixed().then(|| bottom - rect.top() - plan.band);
+        let banded = HEAD * plan.heads.len() as f32;
+        let room = self
+            .fixed()
+            .then(|| bottom - rect.top() - plan.band - banded);
         let heights = rows::heights(&plan.sized, room);
         // A fixed height that no trace takes up is left over the rows.
         let over = room.map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
@@ -1408,7 +1435,18 @@ impl<'a> Graph<'a> {
             Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + plan.band))
         });
         let mut top = rect.top() + plan.band + over;
-        for (&r, &h) in plan.order.iter().zip(&heights) {
+        let mut heads = Vec::new();
+        for (place, (&r, &h)) in plan.order.iter().zip(&heights).enumerate() {
+            if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
+                let band =
+                    Rect::from_min_max(pos2(rect.left(), top), pos2(plot.right(), top + HEAD));
+                heads.push(Head {
+                    group,
+                    place,
+                    rect: band,
+                });
+                top += HEAD;
+            }
             let row = Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + h));
             match r {
                 Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
@@ -1437,6 +1475,7 @@ impl<'a> Graph<'a> {
             lanes,
             order: plan.order,
             overlaid: plan.overlaid,
+            heads,
             label_row,
             figure_row,
             notes,
@@ -1595,14 +1634,44 @@ impl<'a> Graph<'a> {
             false => 0.0,
         };
         let rows = rows::least(&sized, self.fixed());
+        let heads = self.headed(&order, &traces);
         Plan {
             order,
             overlaid,
             sized,
             band,
             key,
-            least: band + rows + AXIS_HEIGHT + key,
+            least: band + HEAD * heads.len() as f32 + rows + AXIS_HEIGHT + key,
+            heads,
         }
+    }
+
+    /// The rows of `order` a head band goes above, with `shaping` grouped: each whose group
+    /// differs from the row's above, by its place, with its group. An overlaid row is its first
+    /// trace's channel's, by index among `traces`.
+    fn headed(&self, order: &[Row], traces: &[usize]) -> Vec<(usize, usize)> {
+        let Some(shape) = self.shape.as_deref().filter(|s| !s.groups().is_empty()) else {
+            return Vec::new();
+        };
+        let group = |r: &Row| {
+            let channel = match *r {
+                Row::Trace(i) => traces[i],
+                Row::Lane(k) => self.lanes[k],
+            };
+            shape.group_of(channel)
+        };
+        let mut above = None;
+        let mut heads = Vec::new();
+        for (place, r) in order.iter().enumerate() {
+            let g = group(r);
+            if let Some(g) = g
+                && above != Some(g)
+            {
+                heads.push((place, g));
+            }
+            above = g;
+        }
+        heads
     }
 
     /// Trace `row`'s range as drawn over `view`, and the fit of the values it shows there, a
@@ -2870,6 +2939,7 @@ impl Widget for Graph<'_> {
         if let Some(cursors) = &self.cursors {
             cursors.paint(ui, &view, &layout, self.palette);
         }
+        self.paint_heads(ui, &layout);
         let painter = ui
             .painter()
             .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
