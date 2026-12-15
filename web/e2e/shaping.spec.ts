@@ -230,6 +230,81 @@ test("a shape's kept span is held inside its channel and a tick long at least, a
   expect(await keep(1e15, 1e15 + 5)).toEqual({ from: end - 1, to: end });
 });
 
+/** The view's tick at viewport x `x`. */
+const tickAt = (view: Locator, x: number) => view.evaluate((v, x) => (v as HTMLElement & { tickAt(x: number): number }).tickAt(x), x);
+
+test("a trim handle dropped away from any edge keeps the whole tick nearest the pointer", async ({ page }) => {
+  const view = await ready(page);
+  // A hundred ticks across the plot, so a pixel is a part of a tick.
+  await show(view, 376_716_000, 376_716_100);
+  await setShape(view, { SWCLK: { offset: 0, keep: { from: 376_716_010, to: 376_724_000 } } });
+  const start = view.locator(".trim").nth(0);
+  await expect(start).toBeVisible();
+  const plot = (await view.locator(".plot").boundingBox())!;
+  let x = Math.round(plot.x + plot.width / 2);
+  expect((await tickAt(view, x + 1)) - (await tickAt(view, x))).toBeLessThan(0.5);
+  // A whole pixel whose tick lies well past a half, where rounding and cutting down part ways.
+  const past = async (x: number) => {
+    const f = (await tickAt(view, x)) % 1;
+    return f >= 0.6 && f < 0.9;
+  };
+  for (let i = 0; i < 40 && !(await past(x)); i++) x++;
+  expect(await past(x)).toBe(true);
+  const at = await tickAt(view, x);
+  const b = (await start.boundingBox())!;
+  const y = Math.round(b.y + b.height / 2);
+  await page.mouse.move(Math.round(b.x + b.width / 2), y);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.up();
+  expect((await shape(view)).SWCLK.keep).toEqual({ from: Math.round(at), to: 376_724_000 });
+});
+
+test("a kept span set through the shape in parts of ticks is kept to the nearest whole ticks", async ({ page }) => {
+  const view = await ready(page);
+  await settled(view);
+  await setShape(view, { SWDIO: { offset: 0, keep: { from: 376_800_000.6, to: 376_850_000.3 } } });
+  expect((await shape(view)).SWDIO.keep).toEqual({ from: 376_800_001, to: 376_850_000 });
+});
+
+test("a grip's drag snaps an edge it brings onto the view's last whole tick", async ({ page }) => {
+  const view = await ready(page);
+  // SWDIO rises at 376,846,682 and SWCLK at 376,846,704. The drag brings SWDIO's rise a few ticks
+  // short of SWCLK's, onto the last whole tick of a view that ends half a tick on and starts
+  // after SWDIO's fall, moved, so the rise is the one edge of SWDIO the view shows.
+  const width = 1200.5;
+  await show(view, 376_846_700.5 - width, 376_846_700.5);
+  const plot = (await view.locator(".plot").boundingBox())!;
+  const x0 = Math.round(plot.x + plot.width / 2);
+  const perPx = ((await tickAt(view, x0 + 100)) - (await tickAt(view, x0))) / 100;
+  const reach = 6 * perPx;
+  let dx = 1;
+  while (dx < 200 && !(Math.round(dx * perPx) >= 22 - Math.floor(reach) && Math.round(dx * perPx) < 22)) dx++;
+  const by = Math.round(dx * perPx);
+  expect(22 - by).toBeGreaterThan(0);
+  expect(22 - by).toBeLessThanOrEqual(reach);
+  const end = 376_846_682 + by + 0.5;
+  await show(view, end - width, end);
+  expect((await view.evaluate((v) => (v as unknown as { window: { end: number } }).window)).end).toBe(end);
+  const grip = view.locator(".grip").nth(1);
+  const b = (await grip.boundingBox())!;
+  const [gx, gy] = [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
+  const dragBy = async (alt: boolean) => {
+    if (alt) await page.keyboard.down("Alt");
+    await page.mouse.move(gx, gy);
+    await page.mouse.down();
+    await page.mouse.move(gx + dx, gy, { steps: 8 });
+    await page.mouse.up();
+    if (alt) await page.keyboard.up("Alt");
+    return (await shape(view)).SWDIO.offset;
+  };
+  // Free, the drag puts the rise on the view's last whole tick.
+  expect(await dragBy(true)).toBe(by);
+  await setShape(view, { SWDIO: { offset: 0, keep: null } });
+  // From there, it lands on SWCLK's rise.
+  expect(await dragBy(false)).toBe(22);
+});
+
 test("a group aligned moves a channel derived inside it once, with its operand", async ({ page }) => {
   // energy's P is derived from I and V, and sits on I's samples.
   const view = await ready(page, "&src=fixtures/energy.tickwave");
