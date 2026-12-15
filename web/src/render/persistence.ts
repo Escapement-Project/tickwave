@@ -6,7 +6,7 @@
 
 import type { PersistGrid } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
-import { foldRatio, type PersistenceRow } from "../persistence.ts";
+import { anchorRule, foldRatio, type PersistenceRow } from "../persistence.ts";
 import { formatMarks } from "../readouts.ts";
 import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
@@ -325,8 +325,8 @@ export class PersistencePlot {
       }
     }
     ctx.stroke();
-    const x = Math.round(this.xAt(0)) + 0.5;
-    if (x < l.plotLeft || x > l.plotRight || l.rows.length === 0) return;
+    const x = anchorRule(this.view.start, this.view.end, l.plotLeft, l.plotRight);
+    if (x === null || l.rows.length === 0) return;
     ctx.strokeStyle = p.rule;
     ctx.beginPath();
     ctx.moveTo(x, l.rows[0].top);

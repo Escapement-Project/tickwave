@@ -296,6 +296,26 @@ pub fn paint_at(paint: &[PaintSpan], tick: i64) -> Option<&str> {
         .map(|p| p.role.as_str())
 }
 
+/// Where a plot from `left` to `right`, in CSS px, showing ticks `start` to `end` from the anchor,
+/// draws the anchor's rule across its rows: the middle of the pixel tick 0 falls in, so a line one
+/// pixel wide is crisp, rounding as a page's `Math.round` does. None where that pixel is off the
+/// plot, or the window holds no time. The web's plot draws it there too
+/// (`web/src/persistence.ts`, held to the same rows of `testdata/view/persistence.json`).
+pub fn anchor_rule(start: f64, end: f64, left: f64, right: f64) -> Option<f64> {
+    if end.partial_cmp(&start) != Some(std::cmp::Ordering::Greater) {
+        return None;
+    }
+    let at = left + ((0.0 - start) / (end - start)) * (right - left);
+    // Ties go up, as `Math.round`'s do: `at - floor` is exact.
+    let floor = at.floor();
+    let x = if at - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    } + 0.5;
+    (left <= x && x <= right).then_some(x)
+}
+
 /// The opacity of a pixel that `count` of `folded` occurrences passed through, 0 to 255: none
 /// where none did, and otherwise on the log of its share from 1/`folded` to all of them, `FLOOR`
 /// to 1. As `folded` grows the picture settles rather than darkening. A count past `folded`

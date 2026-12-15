@@ -16,8 +16,8 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
     Anchor, Fold, Given, Grid, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid, SpanOf,
-    annotation_given, key_words, rows, shade, unbound_analysis_words, undeclared_kind_words,
-    undeclared_role_words,
+    anchor_rule, annotation_given, key_words, rows, shade, unbound_analysis_words,
+    undeclared_kind_words, undeclared_role_words,
 };
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::ValueRange;
@@ -218,6 +218,15 @@ pub(crate) fn scene(
         });
     }
     let around = p.around();
+    let rule = anchor_rule(around.start as f64, around.end as f64, l.left, l.right);
+    if let (Some(x), Some(&(top, _))) = (rule, l.rows.first()) {
+        items.push(Item::Path {
+            runs: vec![vec![(x * s, top * s), (x * s, l.axis_top * s)]],
+            width: s,
+            paint: Paint::Role("rule"),
+            dash: None,
+        });
+    }
     let v = View {
         layout: &l,
         window: &around,

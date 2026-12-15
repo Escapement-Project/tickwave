@@ -1391,7 +1391,7 @@ fn needs(v: &Value) -> Needs {
 #[test]
 fn persistence() {
     let groups: &[&str] = &[
-        "rows", "paint_at", "shade", "words", "limits", "fold", "waiting",
+        "rows", "paint_at", "shade", "words", "limits", "rule", "fold", "waiting",
     ];
     run_groups("persistence", Some(groups), |name, a, _| match name {
         "rows" => rows_row(a),
@@ -1403,6 +1403,15 @@ fn persistence() {
         }
         "shade" => json!(persistence::shade(count32(&a["count"]), uint(&a["folded"]))),
         "pixels_at_most" => json!(persistence::PIXELS_AT_MOST),
+        "anchor_rule" => {
+            let f = |v: &Value| v.as_f64().unwrap();
+            json!(persistence::anchor_rule(
+                f(&a["window"][0]),
+                f(&a["window"][1]),
+                f(&a["left"]),
+                f(&a["right"]),
+            ))
+        }
         "key_words" => json!(persistence::key_words(
             uint(&a["folded"]),
             opt(&a["total"], uint),

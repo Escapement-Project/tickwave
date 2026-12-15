@@ -1,12 +1,12 @@
 // Persistence views' rows, shade and words, the key's, the pointer readout's and the readout's under
-// the plot, and the most pixels a fold counts, held to testdata/view/persistence.json's `rows`,
-// `shade`, `words`, `readout` and `limits` rows, which the Rust view core's tests read too but for
-// the readout's, egui's. The file's other groups are format's and the view core's alone. Then the
-// pixel ratio a fold takes under that bound.
+// the plot, the most pixels a fold counts and where the anchor's rule goes, held to
+// testdata/view/persistence.json's `rows`, `shade`, `words`, `readout`, `limits` and `rule` rows,
+// which the Rust view core's tests read too but for the readout's, egui's. The file's other groups
+// are format's and the view core's alone. Then the pixel ratio a fold takes under that bound.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldRatio, keyWords, PIXELS_AT_MOST, readingWords, readoutWords, rows, shade } from "../src/persistence.ts";
+import { anchorRule, foldRatio, keyWords, PIXELS_AT_MOST, readingWords, readoutWords, rows, shade } from "../src/persistence.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const ONE = { num: 1, den: 1 };
@@ -20,8 +20,9 @@ runTable(
     reading_words: (a) => readingWords(a.from_anchor, ratio(a.timebase), a.step ? ratio(a.step) : ONE, a.count, a.folded),
     readout_words: (a) => readoutWords(a.a, a.b, a.selection, ratio(a.timebase), a.step ? ratio(a.step) : ONE),
     pixels_at_most: () => PIXELS_AT_MOST,
+    anchor_rule: (a) => anchorRule(a.window[0], a.window[1], a.left, a.right),
   },
-  ["rows", "shade", "words", "readout", "limits"],
+  ["rows", "shade", "words", "readout", "limits", "rule"],
 );
 
 // A grid of `w` by `h` CSS pixels at a ratio, as a fold counts it: its columns by its rows.

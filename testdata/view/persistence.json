@@ -1,5 +1,5 @@
 {
-  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: rows, the rows a view lays a table out in, from which of its traces are digital: a digital trace's own, {\"digital\": its place in the table}, or the one every other trace shares, {\"analog\": their places}; paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; words, the key's and the pointer readout's; readout, the lines under the plot for its cursors and its selection, as the web's and egui's give them; and limits, the most pixels a fold counts.",
+  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: rows, the rows a view lays a table out in, from which of its traces are digital: a digital trace's own, {\"digital\": its place in the table}, or the one every other trace shares, {\"analog\": their places}; paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; words, the key's and the pointer readout's; readout, the lines under the plot for its cursors and its selection, as the web's and egui's give them; limits, the most pixels a fold counts; and rule, where a plot showing a window draws the anchor's rule across its rows, in CSS px, or null for none.",
   "source": "crates/format/src/annotations/persistence.rs",
   "tests": [
     {
@@ -217,6 +217,18 @@
       "name": "limits",
       "rows": [
         {"fn":"pixels_at_most","args":{},"expect":16777216,"note":"The most pixels a fold counts over its traces' rows, 2^24: the view core's and the web's one bound."}
+      ]
+    },
+    {
+      "name": "rule",
+      "rows": [
+        {"fn":"anchor_rule","args":{"window":[-100,700],"left":120,"right":520},"expect":170.5,"note":"The anchor an eighth of the way along 400 px from 120: the pixel from 170, at its middle."},
+        {"fn":"anchor_rule","args":{"window":[-1,1],"left":0,"right":5},"expect":3.5,"note":"The anchor at 2.5, on two pixels' edge: up to the pixel from 3, as Math.round takes a tie."},
+        {"fn":"anchor_rule","args":{"window":[0,100],"left":50,"right":150},"expect":50.5,"note":"The window starts at the anchor: the plot's first pixel."},
+        {"fn":"anchor_rule","args":{"window":[-100,0],"left":50,"right":150},"expect":null,"note":"The window ends at the anchor: its pixel, from 150, lies past the plot."},
+        {"fn":"anchor_rule","args":{"window":[10,100],"left":50,"right":150},"expect":null,"note":"A window that starts after the anchor: no rule."},
+        {"fn":"anchor_rule","args":{"window":[-100,-10],"left":50,"right":150},"expect":null,"note":"A window that ends before the anchor: no rule."},
+        {"fn":"anchor_rule","args":{"window":[5,5],"left":50,"right":150},"expect":null,"note":"A window that holds no time: no rule."}
       ]
     },
     {

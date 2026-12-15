@@ -114,6 +114,16 @@ export function rows(digital: readonly boolean[]): PersistenceRow[] {
 /** The share of the shade a pixel one occurrence passed through takes, of all of them's. */
 const FLOOR = 0.2;
 
+/** Where a plot from `left` to `right`, CSS px, showing ticks `start` to `end` from the anchor,
+ * draws the anchor's rule across its rows: the middle of the pixel tick 0 falls in, so a line one
+ * pixel wide is crisp; null where that pixel is off the plot, or the window holds no time. The
+ * view core's `persistence::anchor_rule`, which render draws by. */
+export function anchorRule(start: number, end: number, left: number, right: number): number | null {
+  if (!(end > start)) return null;
+  const x = Math.round(left + ((0 - start) / (end - start)) * (right - left)) + 0.5;
+  return x >= left && x <= right ? x : null;
+}
+
 /** The opacity of a pixel that `count` of `folded` occurrences passed through, 0 to 255: none where
  * none did, and otherwise on the log of its share from 1/`folded` to all of them, `FLOOR` to 1. A
  * count past `folded` shades as all of them. */

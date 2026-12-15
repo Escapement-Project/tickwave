@@ -42,7 +42,7 @@ pub(crate) struct Dash {
 
 /// The roles a render draws with: none of them may be one the reader's contrast setting changes
 /// (tokens.rs holds it to that).
-pub(crate) const ROLES: [&str; 5] = ["surface", "ink", "ink-2", "hair", "attention-ink"];
+pub(crate) const ROLES: [&str; 6] = ["surface", "ink", "ink-2", "hair", "rule", "attention-ink"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Item {

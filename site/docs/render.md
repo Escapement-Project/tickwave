@@ -167,12 +167,12 @@ tickwave render identify-swd.tickwave --sidecar target.annotations.toml --persis
     --width 720 -o target.svg
 ```
 
-![tickwave render's drawing of the persistence view "target" of identify-swd.tickwave, from −200 ns to 800 ns around each SWCLK rise the target drives SWDIO at: SWCLK rises at 0 and falls at about 500 ns, and SWDIO's two levels change in a narrow band of strokes just after 0. The key over the rows reads "share of 4,716 occurrences", and the time axis runs from −100 ns to 700 ns](img/render/target-day.webp)
+![tickwave render's drawing of the persistence view "target" of identify-swd.tickwave, from −200 ns to 800 ns around each SWCLK rise the target drives SWDIO at: SWCLK rises at 0 and falls at about 500 ns, and SWDIO's two levels change in a narrow band of strokes just after 0. A rule across the rows marks 0. The key over the rows reads "share of 4,716 occurrences", and the time axis runs from −100 ns to 700 ns](img/render/target-day.webp)
 
-Render lays out the rows and shades them as the viewer does, with the key over the rows. In an SVG,
-the axis, the names and the key stay vectors. Each trace's shade is its colour under a mask, an
-image of its opacities at the PNG's pixels, so it follows the reader's day or night as the rest of
-the SVG does.
+Render lays out the rows and shades them as the viewer does, with the key over the rows and a rule
+across them at 0. In an SVG, the axis, the names and the key stay vectors. Each trace's shade is its
+colour under a mask, an image of its opacities at the PNG's pixels, so it follows the reader's day
+or night as the rest of the SVG does.
 
 Render folds every occurrence before it draws. Where the table needs decoded items, as this one's
 `paint` does, it decodes the recording first, as it does for the tracks above: from the decode

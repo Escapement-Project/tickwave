@@ -15,6 +15,7 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_render::{Ask, Colours, Error, Scene, render};
 use escapement_tickwave_view::format::annotations::Included;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::persistence::anchor_rule;
 use escapement_tickwave_view::{Cache, Recording};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -147,6 +148,28 @@ fn texts(svg: &str) -> Vec<String> {
     (doc.descendants())
         .filter(|t| t.has_tag_name("text"))
         .filter_map(|t| t.text().map(str::to_owned))
+        .collect()
+}
+
+/// Each of the SVG's paths in role `class`, `s-rule` say, as the lines of its `d`: each from a point
+/// to a point.
+fn lines(svg: &str, class: &str) -> Vec<((f64, f64), (f64, f64))> {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let point = |p: &str| {
+        let (x, y) = p.split_once(' ').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+    };
+    (doc.descendants())
+        .filter(|p| p.has_tag_name("path") && p.attribute("class") == Some(class))
+        .flat_map(|p| {
+            let d = p.attribute("d").unwrap();
+            (d.split('M').filter(|run| !run.is_empty()))
+                .map(|run| {
+                    let (from, to) = run.split_once('L').unwrap();
+                    (point(from.trim()), point(to.trim()))
+                })
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -300,6 +323,10 @@ fn a_shade_is_the_same_as_an_svg_mask_and_as_png_pixels() {
     };
     // The surface, in the corner nothing is drawn over.
     let ground = pixel(0, 0);
+    // The anchor's rule, drawn over the shade, a pixel wide.
+    let [((rule, _), _)] = lines(&scene.svg().unwrap(), "s-rule")[..] else {
+        panic!("one rule")
+    };
     for m in &shown {
         let place = |k: usize| (m.x + (k as u32 % m.width), m.y + (k as u32 / m.width));
         let full = place(m.alpha.iter().position(|&a| a == 255).unwrap());
@@ -307,6 +334,9 @@ fn a_shade_is_the_same_as_an_svg_mask_and_as_png_pixels() {
         assert_ne!(ink, ground);
         for (k, &a) in m.alpha.iter().enumerate() {
             let (x, y) = place(k);
+            if f64::from(x) == rule.floor() {
+                continue;
+            }
             let p = pixel(x, y);
             for c in 0..3 {
                 let blend = (f64::from(ground[c]) * f64::from(255 - a)
@@ -423,4 +453,36 @@ fn a_table_that_cant_fold_is_an_error_in_the_words_a_check_gives() {
     );
     let missing = why("missing", true);
     assert!(missing.starts_with("span names \"none\": "), "{missing}");
+}
+
+/// The anchor's rule runs from the first row's top to the axis where tick 0 falls, as the web's plot
+/// draws it (`persistence::anchor_rule`): on the axis's mark for 0.
+#[test]
+fn the_anchors_rule_runs_across_the_rows_at_0() {
+    let rec = swd();
+    let table = (rec.persistences().unwrap().into_iter())
+        .find(|t| t.id() == "whole")
+        .unwrap();
+    let around = table.around();
+    let svg = fold(&rec, "whole", 480.0, false).0.unwrap().svg().unwrap();
+    let [((x, top), (x1, bottom))] = lines(&svg, "s-rule")[..] else {
+        panic!("one rule: {:?}", lines(&svg, "s-rule"))
+    };
+    assert_eq!(x, x1);
+    let [((left, axis), (right, _))] = lines(&svg, "s-hair")[..] else {
+        panic!("one axis line")
+    };
+    let at = anchor_rule(around.start as f64, around.end as f64, left, right);
+    assert_eq!(Some(x), at);
+    assert_eq!(bottom, axis - 0.5, "to the axis's top");
+    let mask = trace_mask(&svg);
+    assert!(
+        top <= f64::from(mask.y) && top > 0.0,
+        "from the row's top, {top}"
+    );
+    let marks = lines(&svg, "s-ink-2");
+    assert!(
+        marks.iter().any(|&((m, _), _)| m == x),
+        "on a mark of the axis: {marks:?}"
+    );
 }
