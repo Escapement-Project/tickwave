@@ -232,12 +232,12 @@ fn a_file_of_minor_version_0_or_1_holds_no_overlay() {
 
 #[test]
 fn a_later_minor_versions_keys_in_an_overlay_are_left_out_with_a_note() {
-    // A 1.3 file's overlay and trace keys this reader doesn't know: left out, each noted, and
+    // A 1.9 file's overlay and trace keys this reader doesn't know: left out, each noted, and
     // the overlay kept. (A 1.1 reader leaves out a 1.2 file's `overlay` as a top-level key it
-    // doesn't know, the rule `[[chart]]` in a 1.3 file tests in annotations.rs.)
+    // doesn't know, the rule `[[chart]]` in a 1.9 file tests in annotations.rs.)
     let later = "\n[[overlay]]\nscale = \"own\"\nstacked = true\n\
                  traces = [{ channel = \"I\", width = 2 }, { channel = \"P\" }]\n";
-    let text = hand(".3", later);
+    let text = hand(".9", later);
     let (got, problems) = overlays(&text, &header());
     assert_eq!(problems, Vec::<String>::new());
     assert_eq!(got.len(), 1);
