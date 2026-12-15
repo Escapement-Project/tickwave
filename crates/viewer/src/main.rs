@@ -724,7 +724,7 @@ impl App {
             recordings,
             capture,
             items,
-            fields: shown.fields(),
+            fields: shown.table_fields(),
         };
         self.merge(ctx, adding);
     }
@@ -737,7 +737,7 @@ impl App {
         let Some(merging) = &shown.merging else {
             return;
         };
-        let fields = shown.fields();
+        let fields = shown.table_fields();
         let mut inputs = merging.inputs.clone();
         if k >= inputs.len() {
             return;

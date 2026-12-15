@@ -19,7 +19,7 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
 use crate::capture::Capture;
-use crate::capture_list::{Fields, First};
+use crate::capture_list::{First, TableFields};
 use crate::capture_words::{
     added_unopened, capture_name, failed, input_name, merged_name, no_channels, not_added,
     not_merged, unread_to_add,
@@ -202,7 +202,7 @@ pub struct Adding {
     pub recordings: Vec<(usize, Vec<usize>)>,
     pub capture: Option<CaptureFiles>,
     pub items: Vec<Item>,
-    pub fields: Option<Fields>,
+    pub fields: Option<TableFields>,
 }
 
 impl Adding {
@@ -298,7 +298,7 @@ pub fn add(
 pub fn alone(
     ctx: &egui::Context,
     input: Input,
-    fields: Option<Fields>,
+    fields: Option<TableFields>,
 ) -> Result<Capture, Failure> {
     let Some(first) = input.capture else {
         return Capture::open_source(ctx, input.source, input.hand);
@@ -306,7 +306,7 @@ pub fn alone(
     let mut capture = Capture::open_source(ctx, input.source, None)?;
     capture.start_shaping(first);
     if let Some(fields) = fields {
-        capture.restore(fields);
+        capture.restore_fields(fields);
     }
     Ok(capture)
 }

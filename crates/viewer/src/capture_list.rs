@@ -157,8 +157,8 @@ struct Head {
 /// the merge, and each head's alignment, by its recording's name, times as times with a unit,
 /// since a tick count would be another time on another merge's time axis; and the title,
 /// encoding and metadata.
-pub struct Fields {
-    rows: Vec<KeptRow>,
+pub struct TableFields {
+    rows: Vec<RowFields>,
     aligns: Vec<(String, String)>,
     title: String,
     level: i32,
@@ -168,7 +168,7 @@ pub struct Fields {
 
 /// A row's fields, kept by its name in the capture or the merge: Take, Name, Unit and its Time
 /// fields.
-struct KeptRow {
+struct RowFields {
     source: String,
     take: bool,
     name: String,
@@ -749,9 +749,8 @@ impl Shaping {
         true
     }
 
-    /// The list's fields, to keep across a merge's previews: as the Open page's `tableFields`
-    /// keeps them.
-    pub fn fields(&self) -> Fields {
+    /// The list's fields, to keep across a merge's previews, as the Open page's keeps them.
+    pub fn table_fields(&self) -> TableFields {
         let tb = self.timebase;
         let time = |text: &str| match ticks_of(text, tb) {
             Ok(Some(ticks)) => time_of(ticks, tb),
@@ -762,9 +761,9 @@ impl Shaping {
             Of::Merge { heads } => heads.as_slice(),
             Of::Capture { .. } => &[],
         };
-        Fields {
+        TableFields {
             rows: (self.rows.iter())
-                .map(|r| KeptRow {
+                .map(|r| RowFields {
                     source: r.source.clone(),
                     take: r.take,
                     name: r.name.clone(),
@@ -782,10 +781,10 @@ impl Shaping {
         }
     }
 
-    /// `fields` on this list, each row's and head's by its name, into the shape: as the Open
-    /// page's `restoreFields`, then each row's and head's shape taken. Each row's channel, and
+    /// `fields` on this list, each row's and head's by its name, into the shape, as the Open
+    /// page restores them, then each row's and head's shape taken. Each row's channel, and
     /// whether it is taken.
-    pub fn restore(&mut self, fields: &Fields) -> Vec<(usize, bool)> {
+    pub fn restore_fields(&mut self, fields: &TableFields) -> Vec<(usize, bool)> {
         for row in &mut self.rows {
             if let Some(kept) = fields.rows.iter().find(|k| k.source == row.source) {
                 row.take = kept.take;

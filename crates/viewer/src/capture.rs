@@ -19,7 +19,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{Fields, First, Pressed, Saved, Shaping};
+use crate::capture_list::{First, Pressed, Saved, Shaping, TableFields};
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
@@ -1098,15 +1098,15 @@ impl Capture {
     }
 
     /// The list's fields, to keep across a merge's previews, where the recording is shaped.
-    pub fn fields(&self) -> Option<Fields> {
-        self.shaping.as_ref().map(Shaping::fields)
+    pub fn table_fields(&self) -> Option<TableFields> {
+        self.shaping.as_ref().map(Shaping::table_fields)
     }
 
     /// Shapes the merge this recording previews, as `merging` merged it: the list a head row a
     /// recording, the graph a head band a recording, the rows grouped by recording, and the
     /// list's `fields` as they were. Reads where each channel's data lies, so it belongs off the
     /// frame.
-    pub fn start_merging(&mut self, merging: Merging, fields: Option<Fields>) {
+    pub fn start_merging(&mut self, merging: Merging, fields: Option<TableFields>) {
         let index = |name: &str| self.channels.iter().position(|c| c.name == name);
         let groups: Vec<(String, Vec<usize>)> = (merging.inputs.iter().enumerate())
             .map(|(k, input)| {
@@ -1141,16 +1141,16 @@ impl Capture {
         self.shaping = Some(shaping);
         self.merging = Some(merging);
         if let Some(fields) = fields {
-            self.restore(fields);
+            self.restore_fields(fields);
         }
     }
 
     /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
-    pub fn restore(&mut self, fields: Fields) {
+    pub fn restore_fields(&mut self, fields: TableFields) {
         let Some(shaping) = &mut self.shaping else {
             return;
         };
-        for (channel, taken) in shaping.restore(&fields) {
+        for (channel, taken) in shaping.restore_fields(&fields) {
             self.set_shown(channel, taken);
         }
         self.show_derived();
