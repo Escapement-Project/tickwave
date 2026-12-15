@@ -1,0 +1,730 @@
+//! A walk over a span of the decode for a persistence view's fold (ANNOTATIONS.md, "Persistence"):
+//! the starts of the decoded kinds its anchors name, and who drives its paint filter's channel,
+//! over a span that may hold far more items than a window chain holds. Each wire analysis's chain
+//! it reads is derived in pieces of at most `DecodeOptions::list_at_most` items by its counts, in
+//! a chain of its own beside the List's, from the record's checkpoints where it is current, else
+//! once the forward pass has counted the piece. Each piece hands over what it found and is let go:
+//! an item still open at its end, as a chain may leave one, hands over the paint it holds. A
+//! summary kind the record gives comes from the record's summaries at once.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use super::{Lane, NO_SUCH_ANALYSIS, Running};
+use escapement_tickwave_decode::{Id, Item, KindId, Span, WindowId};
+
+/// What a walk found since its host last asked (`Running::walked`).
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Walked {
+    /// The starts on the axis of the items of each kind the walk looks for, by the kind's place
+    /// among those given, each kind's ascending. A kind with none since is left out.
+    pub starts: Vec<(usize, Vec<i64>)>,
+    /// Each stretch on the axis that a field drives on the channel, of each item meeting the
+    /// span, by the lane of the item's analysis, with the driving role's name.
+    pub paint: Vec<(usize, Range<i64>, String)>,
+    /// Every start, and every stretch driven over a tick of the span, before this is handed over.
+    pub through: i64,
+    /// Whether everything the walk finds is handed over.
+    pub done: bool,
+}
+
+/// A walk under way.
+pub(super) struct Walk {
+    axis: Range<i64>,
+    /// Each kind looked for: its lane, the kind, and whether its starts come from the lane's
+    /// summaries rather than from pieces.
+    kinds: Vec<(usize, KindId, bool)>,
+    /// The lanes whose items drive the channel.
+    painting: Vec<usize>,
+    /// Each wire analysis whose chain it derives in pieces.
+    pieces: Vec<Pieces>,
+    /// The lanes whose summaries it waits for, whole.
+    waiting: Vec<usize>,
+    /// Found since `walked`, by kind.
+    starts: Vec<Vec<i64>>,
+    paint: Vec<(usize, Range<i64>, String)>,
+}
+
+/// One wire analysis's chain, walked a piece at a time.
+struct Pieces {
+    root: usize,
+    /// Each item starting before this on the axis is handed over.
+    at: i64,
+    /// The chain deriving the piece from `at`, and where the piece ends on the axis.
+    deriving: Option<(WindowId, i64)>,
+}
+
+impl Walk {
+    /// Whether it reads anything of wire analysis lane `root`'s chain.
+    fn reads(&self, root: usize, lanes: &[Lane]) -> bool {
+        self.pieces.iter().any(|p| p.root == root)
+            || self.waiting.iter().any(|&k| lanes[k].root == root)
+    }
+}
+
+impl Running {
+    /// Walks `axis` for a fold, in a chain of its own beside the List's: in pieces each holding
+    /// at most `list_at_most` items by the counts, from the record's checkpoints where it is
+    /// current, else once the pass has counted them. Each piece hands over the starts of `kinds`,
+    /// each a lane and a kind of its schema, and the paint driven on `channel`, then is let go,
+    /// so nothing grows with the span. Its host steps the decode and takes what it found with
+    /// `walked`. It replaces a walk under way. Err for a lane or kind not bound, or a first piece
+    /// that fails to derive. A chain decoded again, or a later piece that fails to derive, lets
+    /// it go. A tally kept to a span (`DecodeOptions::tally_within`) counts nothing outside it, so
+    /// a piece there is as long as the rest of `axis`.
+    pub fn walk_span(
+        &mut self,
+        axis: Range<i64>,
+        kinds: &[(usize, KindId)],
+        channel: Option<&str>,
+    ) -> Result<(), String> {
+        self.drop_walk();
+        let mut looked = Vec::with_capacity(kinds.len());
+        for &(k, kind) in kinds {
+            let lane = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?;
+            let decl = (lane.schema.kind(kind))
+                .ok_or_else(|| format!("{} has no kind {}", lane.name, kind.0))?;
+            let summaries =
+                self.summary_chain(lane.root) || (decl.summary && lane.summaries.is_some());
+            looked.push((k, kind, summaries));
+        }
+        let painting: Vec<usize> = (self.painted().into_iter())
+            .filter(|(c, _)| Some(c.as_str()) == channel)
+            .map(|(_, k)| k)
+            .collect();
+        let (mut roots, mut waiting) = (vec![], vec![]);
+        for &(k, _, summaries) in &looked {
+            match summaries {
+                true => waiting.push(k),
+                false => roots.push(self.lanes[k].root),
+            }
+        }
+        for &k in &painting {
+            let root = self.lanes[k].root;
+            match self.summary_chain(root) {
+                true => waiting.push(k),
+                false => roots.push(root),
+            }
+        }
+        roots.sort_unstable();
+        roots.dedup();
+        waiting.sort_unstable();
+        waiting.dedup();
+        let pieces = (roots.into_iter())
+            .map(|root| Pieces {
+                root,
+                at: axis.start,
+                deriving: None,
+            })
+            .collect();
+        self.walk = Some(Walk {
+            axis,
+            kinds: looked,
+            painting,
+            pieces,
+            waiting,
+            starts: vec![vec![]; kinds.len()],
+            paint: vec![],
+        });
+        self.walk_step().inspect_err(|_| self.drop_walk())
+    }
+
+    /// What the walk found since the last call, and the tick it has walked through: none where no
+    /// walk is under way, as after `drop_walk`, a chain decoded again, or a piece that failed to
+    /// derive.
+    pub fn walked(&mut self) -> Option<Walked> {
+        let w = self.walk.as_mut()?;
+        let mut through = w.axis.end;
+        for p in &w.pieces {
+            through = through.min(p.at);
+        }
+        if !w.waiting.is_empty() {
+            through = w.axis.start;
+        }
+        let done = w.waiting.is_empty()
+            && (w.pieces.iter()).all(|p| p.at >= w.axis.end && p.deriving.is_none());
+        let starts = (w.starts.iter_mut().enumerate())
+            .filter(|(_, s)| !s.is_empty())
+            .map(|(i, s)| (i, std::mem::take(s)))
+            .collect();
+        Some(Walked {
+            starts,
+            paint: std::mem::take(&mut w.paint),
+            through: through.max(w.axis.start),
+            done,
+        })
+    }
+
+    /// Lets the walk go, its chains retired.
+    pub fn drop_walk(&mut self) {
+        let Some(w) = self.walk.take() else {
+            return;
+        };
+        for (id, _) in w.pieces.iter().filter_map(|p| p.deriving) {
+            self.host.retire(id);
+        }
+    }
+
+    /// Lets the walk go where it reads wire analysis lane `root`'s chain, which the host decodes
+    /// again: what it handed over is of the chain as it was.
+    pub(super) fn walk_restarted(&mut self, root: usize) {
+        if (self.walk.as_ref()).is_some_and(|w| w.reads(root, &self.lanes)) {
+            self.drop_walk();
+        }
+    }
+
+    /// After a step: the walk takes each lane's summaries it waits for once they are whole, and
+    /// each piece its chain has derived, then derives the next where the counts reach it.
+    pub(super) fn walk_step(&mut self) -> Result<(), String> {
+        let Some(mut w) = self.walk.take() else {
+            return Ok(());
+        };
+        let result = self.walk_on(&mut w);
+        self.walk = Some(w);
+        result
+    }
+
+    fn walk_on(&mut self, w: &mut Walk) -> Result<(), String> {
+        let mut waiting = std::mem::take(&mut w.waiting);
+        waiting.retain(|&k| {
+            let lane = &self.lanes[k];
+            if lane.summaries.is_none() && self.host.finished(lane.id).is_none() {
+                return true;
+            }
+            let paints = w.painting.contains(&k) && self.summary_chain(lane.root);
+            if let Some(s) = self.summaries_of(k) {
+                let axis = w.axis.clone();
+                take_items(w, k, lane, s.items(), &axis, paints, true);
+            }
+            false
+        });
+        w.waiting = waiting;
+        let mut pieces = std::mem::take(&mut w.pieces);
+        let result = (pieces.iter_mut()).try_for_each(|p| self.piece_on(w, p));
+        w.pieces = pieces;
+        result
+    }
+
+    /// Takes in piece `p`'s chain once it is derived and lets it go, then derives its next piece
+    /// where the counts reach one.
+    fn piece_on(&mut self, w: &mut Walk, p: &mut Pieces) -> Result<(), String> {
+        let root = p.root;
+        if let Some((id, end)) = p.deriving {
+            let until = self.lanes[root].map.first_at(end);
+            let derived = (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
+                (self.host.window_run(id, l.id))
+                    .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= until)
+            });
+            if !derived {
+                return Ok(());
+            }
+            let piece = p.at..end;
+            for k in (0..self.lanes.len()).filter(|&k| self.lanes[k].root == root) {
+                let lane = &self.lanes[k];
+                let paints = w.painting.contains(&k);
+                if let Some(run) = self.host.window_run(id, lane.id) {
+                    take_items(w, k, lane, run.store().items(), &piece, paints, false);
+                }
+            }
+            self.host.retire(id);
+            (p.at, p.deriving) = (end, None);
+        }
+        if p.at >= w.axis.end {
+            return Ok(());
+        }
+        let Some(end) = self.piece_end(root, p.at, w.axis.end) else {
+            return Ok(());
+        };
+        let map = self.lanes[root].map;
+        let span = Span {
+            start: map.first_at(p.at),
+            end: map.first_at(end),
+        };
+        let derived = match self.checkpoints(root).is_some() {
+            true => self.derive_recorded(root, span)?,
+            false => (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?,
+        };
+        p.deriving = Some((derived.window, end));
+        Ok(())
+    }
+
+    /// Where the piece of wire analysis lane `root`'s chain from `at` ends, by its lanes' counts:
+    /// as far towards `end` as holds `list_at_most` items, or the finest bucket holding `at` where
+    /// that alone holds more. None while the counts reach neither `end` nor a whole piece's end.
+    /// The counts, and the context a derive starts from, reach all the way where the chain's pass
+    /// has finished or the record gives the chain whole, else to where its pass has read.
+    fn piece_end(&self, root: usize, at: i64, end: i64) -> Option<i64> {
+        let lane = &self.lanes[root];
+        let reach = match self.host.finished(lane.id).is_some() || self.whole(root) {
+            true => end,
+            false => lane
+                .map
+                .axis_saturating(self.host.consumed(lane.id))
+                .min(end),
+        };
+        if reach <= at {
+            return None;
+        }
+        let count = |to: i64| -> u64 {
+            (self.lanes.iter().filter(|l| l.root == root))
+                .map(|l| l.counting(true).count(at, to, 0.0).0)
+                .sum()
+        };
+        let most = self.list_at_most.max(count(at.saturating_add(1)));
+        if count(reach) <= most {
+            return (reach == end).then_some(end);
+        }
+        // The counts only grow with the piece's end: the last end at `most` or under.
+        let (mut lo, mut hi) = (at.saturating_add(1), reach);
+        while hi.abs_diff(lo) > 1 {
+            let mid = lo.midpoint(hi);
+            match count(mid) <= most {
+                true => lo = mid,
+                false => hi = mid,
+            }
+        }
+        Some(lo)
+    }
+}
+
+/// Takes what `items`, lane `k`'s, give the walk for those starting in `piece` on the axis: the
+/// start of each of a kind it looks for, from the lane's `summaries` or else from a piece's
+/// chain, and where it `paints`, each item's driven fields. At the span's start, an item begun
+/// before it paints too, as a chain keeps those that meet its window.
+fn take_items(
+    w: &mut Walk,
+    k: usize,
+    lane: &Lane,
+    items: &BTreeMap<Id, Item>,
+    piece: &Range<i64>,
+    paints: bool,
+    summaries: bool,
+) {
+    let looked: Vec<(usize, KindId)> = (w.kinds.iter().enumerate())
+        .filter(|(_, (lk, _, from))| *lk == k && *from == summaries)
+        .map(|(i, &(_, kind, _))| (i, kind))
+        .collect();
+    if looked.is_empty() && !paints {
+        return;
+    }
+    let from: Vec<usize> = looked.iter().map(|&(i, _)| w.starts[i].len()).collect();
+    let first = piece.start == w.axis.start;
+    for item in items.values() {
+        let start = lane.map.axis_saturating(item.start);
+        let here = piece.contains(&start);
+        let before = first && start < piece.start;
+        if here {
+            for &(i, kind) in &looked {
+                if item.id.kind == kind {
+                    w.starts[i].push(start);
+                }
+            }
+        }
+        if paints && (here || before) {
+            paint_of(w, k, lane, item);
+        }
+    }
+    // Items come in order of their ids, whose anchors lie at or after their starts.
+    for (&(i, _), from) in looked.iter().zip(from) {
+        w.starts[i][from..].sort_unstable();
+    }
+}
+
+/// The stretches `item`, lane `k`'s, drives: each of its fields with a span and a role of the
+/// lane's schema.
+fn paint_of(w: &mut Walk, k: usize, lane: &Lane, item: &Item) {
+    for f in &item.fields {
+        let (Some(span), Some(d)) = (f.span, f.driver) else {
+            continue;
+        };
+        let Some(role) = lane.schema.roles.get(usize::from(d.0)) else {
+            continue;
+        };
+        let axis = |t| lane.map.axis_saturating(t);
+        w.paint
+            .push((k, axis(span.start)..axis(span.end), role.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+    use crate::decoding::{BindFailure, DecodeOptions, Listing};
+    use escapement_tickwave_decode::Setting;
+    use escapement_tickwave_decode::recipe::Recipe;
+    use escapement_tickwave_view::format::decode::Footer;
+    use escapement_tickwave_view::format::header::{
+        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_view::format::model::Ratio;
+    use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
+    use escapement_tickwave_view::persistence::{
+        Fold, Given, Grid, PaintFrom, PaintSpan, Progress, RowGrid, annotation_given,
+    };
+    use escapement_tickwave_view::{Bytes, Cache, Recording};
+
+    const WIRE: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+                        inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+
+    /// An SWD transfer's bits, one turnaround cycle and an OK acknowledge, then two idle bits: 48
+    /// in all, as crates/bench writes them.
+    fn transfer(bits: &mut Vec<bool>, ap: bool, read: bool, addr: u32, data: u32) {
+        let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+        let parity = ap ^ read ^ a2 ^ a3;
+        bits.extend([true, ap, read, a2, a3, parity, false, true]);
+        bits.extend([true, true, false, false]);
+        if !read {
+            bits.push(true);
+        }
+        bits.extend((0..32).map(|k| data >> k & 1 == 1));
+        bits.push(data.count_ones() % 2 == 1);
+        if read {
+            bits.push(true);
+        }
+        bits.extend([false, false]);
+    }
+
+    /// SWD on SWCLK and SWDIO at 40 MHz, as crates/bench's `swd_wires` writes it: a bit every 4
+    /// ticks from tick 8, a line reset, DPIDR read, SELECT, CSW and TAR written, then DRW to
+    /// `transfers` transfers in all, every third a read. Transfer `j`'s bits start at tick
+    /// 280 + 192 `j`.
+    fn swd(transfers: u32) -> Vec<u8> {
+        let mut bits = vec![true; 60];
+        bits.extend([false; 8]);
+        transfer(&mut bits, false, true, 0x0, 0x2ba0_1477);
+        transfer(&mut bits, false, false, 0x8, 0);
+        transfer(&mut bits, true, false, 0x0, 0x2300_0012);
+        transfer(&mut bits, true, false, 0x4, 0x2000_0000);
+        for k in 4..transfers {
+            transfer(
+                &mut bits,
+                true,
+                k % 3 == 0,
+                0xC,
+                k.wrapping_mul(2_654_435_761),
+            );
+        }
+        let timebase = Ratio::integer(40_000_000).unwrap();
+        let channels = ["SWCLK", "SWDIO"]
+            .map(|n| DeclaredChannel::new(n.into(), DeclaredKind::digital(false)))
+            .to_vec();
+        let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+        let d = Declaration::new(timebase, channels, vec![source]).with_overview_shift(6);
+        let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+        let mut file = w.take_output();
+        let mut level = false;
+        for (k, &b) in bits.iter().enumerate() {
+            let at = 8 + k as i64 * 4;
+            w.promise(at).unwrap();
+            if b != level {
+                w.edge(1, at).unwrap();
+                level = b;
+            }
+            w.edge(0, at + 2).unwrap();
+            w.promise(at + 4).unwrap();
+            w.edge(0, at + 4).unwrap();
+        }
+        let end = 16 + bits.len() as i64 * 4;
+        file.extend(w.take_output());
+        file.extend(w.finish(end, &[end, end], Finish::default()).unwrap().tail);
+        file
+    }
+
+    /// `file` opened, with a sidecar of version 1.3 holding `WIRE` and `body` where given.
+    fn opened(file: Vec<u8>, body: Option<&str>) -> Arc<Recording> {
+        let id = Footer::parse_file(&file).unwrap().header.content_id;
+        let bytes: Arc<dyn Bytes> = Arc::new(file);
+        let rec = Recording::open(bytes, Cache::new(64 << 20)).unwrap();
+        Arc::new(match body {
+            Some(body) => {
+                let hand = format!(
+                    "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+                     {WIRE}\n{body}"
+                );
+                rec.with_sidecar(&hand, &[]).unwrap()
+            }
+            None => rec,
+        })
+    }
+
+    /// `WIRE` bound over `rec`.
+    fn bound(rec: &Arc<Recording>, options: &DecodeOptions) -> Running {
+        bound_to(rec, WIRE, options)
+    }
+
+    /// `recipe` bound over `rec`.
+    fn bound_to(rec: &Arc<Recording>, recipe: &str, options: &DecodeOptions) -> Running {
+        let rec = rec.clone();
+        let open = move || -> Result<Arc<Recording>, BindFailure> { Ok(rec.clone()) };
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        Running::bind(&open, &registry, &Recipe::parse(recipe).unwrap(), options).unwrap()
+    }
+
+    /// Steps `r` and hands each `walked` to `take` until the walk is done.
+    fn walk_to_end(r: &mut Running, mut take: impl FnMut(&mut Running, Walked)) {
+        let mut idle = 0;
+        loop {
+            let more = r.host.step().unwrap() | r.after_step();
+            let w = r.walked().expect("a walk under way");
+            let done = w.done;
+            take(r, w);
+            if done {
+                return;
+            }
+            idle = if more { 0 } else { idle + 1 };
+            assert!(idle < 3, "the walk stopped short of its end");
+        }
+    }
+
+    /// Each stretch `item` drives, on the axis, with its role.
+    fn driven(lane: &Lane, item: &Item) -> Vec<(Range<i64>, String)> {
+        let axis = |t| lane.map.axis_saturating(t);
+        (item.fields.iter())
+            .filter_map(|f| Some((f.span?, f.driver?)))
+            .map(|(s, d)| {
+                let role = lane.schema.roles[usize::from(d.0)].to_string();
+                (axis(s.start)..axis(s.end), role)
+            })
+            .collect()
+    }
+
+    /// A span from inside transfer 10 to inside transfer 1,990 of 2,000, walked in pieces of 300
+    /// items at most, hands over the start of each transfer in it and each stretch driven on SWDIO
+    /// by an item meeting it once, as the List's one chain over the whole recording holds them:
+    /// transfer 10's, begun before the span, and transfer 1,990's, which runs past its end. Each
+    /// piece's chain is let go before the next derives, and each hands over the starts of 300
+    /// transfers at most. Nothing comes over a tick before the one the walk had walked through.
+    #[test]
+    fn a_span_walked_in_pieces_hands_each_start_and_stretch_over_once() {
+        let rec = opened(swd(2_000), None);
+        let length = rec.length();
+        let span = 280 + 192 * 10 + 100..280 + 192 * 1990 + 100;
+        let mut whole = bound(&rec, &DecodeOptions::default());
+        while whole.host.step().unwrap() | whole.after_step() {}
+        whole.list_span(0, 0..length).unwrap();
+        while whole.listed() != Some(Listing::Listed) {
+            whole.host.step().unwrap();
+            whole.after_step();
+        }
+        let lane = &whole.lanes[0];
+        let transfer = lane.schema.kind_id("transfer").unwrap();
+        let items = whole.listed_store(0).unwrap().items();
+        let axis = |t| lane.map.axis_saturating(t);
+        let mut starts: Vec<i64> = (items.values())
+            .filter(|i| i.id.kind == transfer)
+            .map(|i| axis(i.start))
+            .filter(|t| span.contains(t))
+            .collect();
+        starts.sort_unstable();
+        let meets =
+            |i: &&Item| axis(i.start) < span.end && i.end.is_none_or(|e| axis(e) > span.start);
+        let mut paint: Vec<(Range<i64>, String)> = (items.values().filter(meets))
+            .flat_map(|i| driven(lane, i))
+            .collect();
+        paint.sort_unstable_by(|a, b| (a.0.start, a.0.end, &a.1).cmp(&(b.0.start, b.0.end, &b.1)));
+        assert_eq!(starts.len(), 1_980);
+        assert!(paint.iter().any(|(s, _)| s.start < span.start));
+        assert!(paint.iter().any(|(s, _)| s.end > span.end));
+
+        let options = DecodeOptions {
+            list_at_most: 300,
+            ..DecodeOptions::default()
+        };
+        let mut r = bound(&rec, &options);
+        r.walk_span(span.clone(), &[(0, transfer)], Some("SWDIO"))
+            .unwrap();
+        let (mut got, mut drove, mut chains, mut through) = (vec![], vec![], vec![], i64::MIN);
+        let mut most = 0;
+        walk_to_end(&mut r, |r, w| {
+            let deriving = r.walk.as_ref().unwrap().pieces[0].deriving;
+            if let Some((id, _)) = deriving
+                && chains.last() != Some(&id)
+            {
+                if let Some(&before) = chains.last() {
+                    assert!(r.host.window_run(before, r.lanes[0].id).is_none());
+                }
+                chains.push(id);
+            }
+            // Nothing comes over a tick the walk said it had handed over whole.
+            for (i, s) in w.starts {
+                assert_eq!(i, 0);
+                assert!(s.iter().all(|&t| t >= through), "a start before {through}");
+                most = most.max(s.len());
+                got.extend(s);
+            }
+            for (k, s, role) in w.paint {
+                assert_eq!(k, 0);
+                assert!(s.start.max(span.start) >= through, "{s:?} before {through}");
+                drove.push((s, role));
+            }
+            assert!(w.through >= through);
+            through = w.through;
+        });
+        assert_eq!(through, span.end);
+        assert!(got.is_sorted(), "each piece's starts after the last's");
+        assert_eq!(got, starts);
+        drove.sort_unstable_by(|a, b| (a.0.start, a.0.end, &a.1).cmp(&(b.0.start, b.0.end, &b.1)));
+        assert_eq!(drove, paint);
+        assert!(
+            (7..=10).contains(&chains.len()) && most <= 300,
+            "{} pieces, the most starts in one {most}",
+            chains.len()
+        );
+        for id in chains {
+            assert!(r.host.window_run(id, r.lanes[0].id).is_none());
+        }
+    }
+
+    /// With pieces of no item, each of the tally's finest buckets holding one is a piece of its
+    /// own, not a tick of one, and every transfer's start comes over.
+    #[test]
+    fn a_bucket_holding_more_than_a_piece_holds_is_a_piece_of_its_own() {
+        let rec = opened(swd(40), None);
+        let options = DecodeOptions {
+            list_at_most: 0,
+            ..DecodeOptions::default()
+        };
+        let mut r = bound(&rec, &options);
+        let transfer = r.lanes[0].schema.kind_id("transfer").unwrap();
+        r.walk_span(0..rec.length(), &[(0, transfer)], None)
+            .unwrap();
+        let (mut starts, mut chains) = (0, vec![]);
+        walk_to_end(&mut r, |r, w| {
+            if let Some((id, _)) = r.walk.as_ref().unwrap().pieces[0].deriving
+                && chains.last() != Some(&id)
+            {
+                chains.push(id);
+            }
+            starts += w.starts.iter().map(|s| s.1.len()).sum::<usize>();
+        });
+        assert_eq!(starts, 40);
+        assert!((2..=45).contains(&chains.len()), "{} pieces", chains.len());
+    }
+
+    /// SWCLK is no port two sides drive, so a walk takes no paint on it, though SWD's fields drive
+    /// SWDIO; nor with no channel.
+    #[test]
+    fn a_channel_no_analysis_drives_takes_no_paint() {
+        let rec = opened(swd(40), None);
+        for channel in [Some("SWCLK"), None] {
+            let mut r = bound(&rec, &DecodeOptions::default());
+            let transfer = r.lanes[0].schema.kind_id("transfer").unwrap();
+            r.walk_span(0..rec.length(), &[(0, transfer)], channel)
+                .unwrap();
+            let (mut starts, mut paint) = (0, 0);
+            walk_to_end(&mut r, |_, w| {
+                starts += w.starts.iter().map(|s| s.1.len()).sum::<usize>();
+                paint += w.paint.len();
+            });
+            assert_eq!((starts, paint), (40, 0), "{channel:?}");
+        }
+    }
+
+    /// The clock decoder's kinds are summaries alone, so a walk takes a session's start from the
+    /// summaries its pass hands over, once the pass has finished. Until then it has walked through
+    /// nothing. SWCLK runs without a pause: one session.
+    #[test]
+    fn a_summary_chains_kinds_come_once_its_pass_has_finished() {
+        let rec = opened(swd(40), None);
+        let clock = "[[decode]]\nid = \"clk\"\ndecoder = \"clock\"\nversion = 1\n\
+                     inputs = { clock = \"SWCLK\" }\n";
+        let mut r = bound_to(&rec, clock, &DecodeOptions::default());
+        let session = r.lanes[0].schema.kind_id("session").unwrap();
+        r.walk_span(0..rec.length(), &[(0, session)], None).unwrap();
+        let (mut starts, mut waited) = (vec![], 0);
+        walk_to_end(&mut r, |r, w| {
+            if !w.done {
+                assert_eq!((w.through, w.starts.len()), (0, 0));
+                waited += 1;
+            }
+            assert_eq!(w.done, r.host.finished(r.lanes[0].id).is_some());
+            starts.extend(w.starts.into_iter().flat_map(|(_, s)| s));
+        });
+        assert!(waited > 0);
+        assert_eq!(starts, [10]);
+    }
+
+    /// A settings change decodes the chain again, and the walk over it is let go: what it handed
+    /// over is of the chain as it was.
+    #[test]
+    fn a_chain_decoded_again_lets_its_walk_go() {
+        let rec = opened(swd(40), None);
+        let mut r = bound(&rec, &DecodeOptions::default());
+        let transfer = r.lanes[0].schema.kind_id("transfer").unwrap();
+        r.walk_span(0..rec.length(), &[(0, transfer)], None)
+            .unwrap();
+        r.host.step().unwrap();
+        r.after_step();
+        assert!(r.walked().is_some());
+        let turnaround = vec![("turnaround".to_owned(), Setting::Int(2))];
+        r.rebind(0, &turnaround).unwrap();
+        assert_eq!(r.walked(), None);
+    }
+
+    /// A fold of each transfer's start, painted by the probe, over 40 transfers, its decoded
+    /// paint and starts from the walk. The probe drives each transfer's start. `a`, painting
+    /// SWDIO the target's over transfers 10 to 20, wins over the decoded paint; `b`, later in
+    /// sidecar order, paints it the probe's again over 15 to 17. So 32 occurrences fold: all 40
+    /// but the 8 `a` alone paints.
+    #[test]
+    fn a_decoded_kinds_starts_and_paint_fold_through_the_walk() {
+        let at = |j: i64| 280 + 192 * j;
+        let body = format!(
+            "[[role]]\nname = \"probe\"\n\n[[role]]\nname = \"target\"\n\n\
+             [[annotation]]\nid = \"a\"\nstart = {}\nend = {}\nchannels = [\"SWDIO\"]\n\
+             paint = \"target\"\n\n\
+             [[annotation]]\nid = \"b\"\nstart = {}\nend = {}\nchannels = [\"SWDIO\"]\n\
+             paint = \"probe\"\n\n\
+             [[persistence]]\nid = \"t\"\nanchor = \"wire/transfer\"\naround = \"-100ns..100ns\"\n\
+             paint = {{ channel = \"SWDIO\", role = \"probe\" }}\n\
+             traces = [{{ channel = \"SWCLK\" }}]\n",
+            at(10) - 20,
+            at(20) + 40,
+            at(15) - 20,
+            at(17) + 40,
+        );
+        let rec = opened(swd(40), Some(&body));
+        let p = rec.persistences().unwrap().remove(0);
+        let grid = Grid::new(-4..4, 8, vec![RowGrid::new(0, 3, vec![])]);
+        let mut fold = Fold::new(&p, grid).unwrap();
+        let mut sidecar = annotation_given(&rec, &p, 0..rec.length()).unwrap();
+        (sidecar.done, sidecar.through) = (false, i64::MIN);
+        fold.give(sidecar);
+        let mut r = bound(&rec, &DecodeOptions::default());
+        let k = (0..r.lanes.len()).find(|&k| r.host.name(r.lanes[k].id) == "wire");
+        let k = k.unwrap();
+        let transfer = r.lanes[k].schema.kind_id("transfer").unwrap();
+        r.walk_span(0..rec.length(), &[(k, transfer)], Some("SWDIO"))
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let (mut starts, mut probe) = (vec![], vec![]);
+        walk_to_end(&mut r, |_, w| {
+            let mut given = Given::default();
+            for (_, s) in w.starts {
+                starts.extend(&s);
+                given.occurrences.push((0, s));
+            }
+            for (analysis, span, role) in w.paint {
+                if role == "probe" {
+                    probe.push(span.clone());
+                }
+                let from = PaintFrom::Decoded { analysis };
+                given.paint.push(PaintSpan { span, role, from });
+            }
+            (given.through, given.done) = (w.through, w.done);
+            fold.give(given);
+            while let Progress::Folded(_) = fold.step(&rec, 1 << 16, &cancel).unwrap() {}
+        });
+        assert_eq!(starts.len(), 40);
+        assert!(
+            (starts.iter()).all(|t| probe.iter().any(|s| s.contains(t))),
+            "the probe drives each transfer's start"
+        );
+        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Complete);
+        assert_eq!(fold.folded(0), 32);
+    }
+}

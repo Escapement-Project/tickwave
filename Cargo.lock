@@ -1716,6 +1716,7 @@ version = "0.2.0"
 dependencies = [
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
+ "escapement-tickwave-format",
  "escapement-tickwave-view",
  "fuzzy-matcher",
  "indexset",
