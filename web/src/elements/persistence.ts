@@ -136,6 +136,8 @@ export class PersistenceView {
   #said = new Set<string>();
   /** What the key says before the table's first fold has sent anything: what it waits for. */
   #before: string | null = null;
+  /** The key's lines as the plot's name says them: as a fold starts, and again as it ends. */
+  #named: string[] | null = null;
   /** The traces' looks the fold shades in, as sent: fonts that load send none again. */
   #sent = "";
   /** Whether the host has a readout, and so cursors and a selection. */
@@ -322,6 +324,7 @@ export class PersistenceView {
     this.#table = table;
     this.#announced = false;
     this.#before = null;
+    this.#named = null;
     this.#said.clear();
     this.#anchors = anchorsOf(table);
     this.#stopFold();
@@ -677,11 +680,15 @@ export class PersistenceView {
       return item;
     });
     this.#host.key.replaceChildren(...items);
+    // The name says where the fold stands as it starts and as it ends, not each count between,
+    // which a screen reader would read out at every image.
+    const counting = state !== null && !state.complete && state.refused === null && !state.failed;
+    if (!counting || this.#named === null) this.#named = lines;
     const label = tableLabel(table, (c) => this.#host.shownName(c));
     const keys = this.#marks
       ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence and each analog trace's whole range, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them."
       : "Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.";
-    this.#host.label(`Persistence view of ${label}, ${lines.join("; ")}. ${keys}`);
+    this.#host.label(`Persistence view of ${label}, ${this.#named.join("; ")}. ${keys}`);
   }
 
   /** Trace `k`'s swatch: each column shaded as a pixel a share of `folded` occurrences passed

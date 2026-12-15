@@ -92,6 +92,28 @@ function shaded(view: Locator): Promise<number> {
   });
 }
 
+test("the plot's name says where a fold stands as it starts and as it ends, while the key counts on screen", async ({ page }) => {
+  const view = await open(page);
+  // Each name the plot takes, a change at a time.
+  await view.evaluate((v) => {
+    const plot = v.shadowRoot!.querySelector('[part="plot"]')!;
+    const names: string[] = [];
+    (window as unknown as { names: string[] }).names = names;
+    new MutationObserver(() => {
+      const name = plot.getAttribute("aria-label") ?? "";
+      if (names[names.length - 1] !== name) names.push(name);
+    }).observe(plot, { attributes: true, attributeFilter: ["aria-label"] });
+  });
+  await view.evaluate((v) => v.setAttribute("persistence", "clock"));
+  await view.evaluate((v) => (v as View).settled());
+  const names = await page.evaluate(() => (window as unknown as { names: string[] }).names);
+  const persisting = names.filter((n) => n.startsWith("Persistence view of"));
+  expect(persisting, JSON.stringify(persisting)).toHaveLength(2);
+  expect(persisting[1]).toMatch(/, share of [\d,]+ occurrences\. /);
+  const keys = (await seen(page)).keys.map((k) => k.text);
+  expect(keys.filter((k) => k.includes(" so far")).length, JSON.stringify(keys)).toBeGreaterThan(1);
+});
+
 test("a view shows a persistence table in its plot's place, its key counting in place as the fold grows, and the timeline back as it was once the attribute goes", async ({ page }) => {
   const view = await open(page);
   const before = await heights(view);

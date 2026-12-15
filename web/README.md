@@ -799,7 +799,7 @@ its duration. These cursors and the selection are the persistence view's own: `c
 `selection` and `window`, and their events, keep the timeline's. The analog row's scale takes an
 overlaid row's gestures and keys. A double click or Enter fits it to the values the fold has met in
 the window, and a range set there folds again. The plot's accessible name names the table and gives
-the key's words and the keys.
+the key's words as a fold starts and again as it ends, not each count between, and the keys.
 
 | Method or property | Does |
 |---|---|
