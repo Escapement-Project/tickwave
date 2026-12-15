@@ -166,6 +166,32 @@ opens with the recording, not saved yet, and the editor's Save writes it beside 
 with its sidecar, in Save's ▾, writes the recording with the sidecar bundled in it instead. Shape
 again asks before it drops notes on the saved recording that aren't saved.
 
+Add…, after Open's controls on the toolbar, merges another recording with the one shown, as the Open
+page's Add does. Choose one or more recordings with their sidecars' files, a zip, or one capture;
+the ▾ beside Add… holds Add an export's folder…. Each recording comes with its own sidecar, and a
+capture converts whole first. While the recordings merge, the toolbar says each pass, and Cancel
+gives the merge up. What can't be added says why, and what was shown stays. Add is off for a
+recording read by its address, and while Save writes.
+
+The merge opens shaped, every channel of each recording under its own name. Where two recordings
+share a channel's name, the later one's takes its recording's name in front, as `energy/DIO0`. In
+the plot, each recording's rows sit under a band with its name; in the list, under a head row with
+its name, Aligned by and Remove. Drag the grip on a band sideways to move the whole recording in
+time. An edge of it lands on another recording's edge within a few pixels, unless you hold Alt, and
+a focused grip takes ← and → too. Aligned by shows the move, and a time typed into it moves the
+recording. A channel's own grip moves only that channel, among its recording's rows. Remove merges
+the rest again, or shows the one left on its own. Each new merge keeps the list's fields as you left
+them. Edit is off while you shape a merge.
+
+Save on a merge asks where, offering the recordings' names joined by `+`, as
+`identify-swd+energy.tickwave`, beside the first. It merges the recordings again with the list's
+channels, names, units, title, metadata and encoding, and the plot's moves, trims and alignments.
+Each recording's generated annotations go into the merged recording, and those written by hand stay
+out, as their times are their own recording's. While it merges, Cancel stands in Save's place. The
+merged recording then opens, and the bar says its size, how long the merge took, and what the merge
+left out or renamed. Save with its sidecar is off on a merge. Shape again goes back to the merge as
+you left it.
+
 A `.zip` opens just as the files in it would, whatever folders it keeps them in, and the viewer
 refuses one as the Open page does, such as a zip holding two files of one name. The viewer reads a
 file the zip stores as it is straight from the zip, and unzips a deflated one into a file of its own

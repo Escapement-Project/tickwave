@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+`tickwave-viewer` merges recordings as the Open page does. Add…, after Open's controls, takes
+another recording, a zip or a capture to merge with the one shown, and its ▾ an export's folder.
+The merge opens shaped. Each recording's rows sit under a band with its name, whose grip moves the
+whole recording in time and lands an edge of it on another's, and the list heads them with the
+recording's name, Aligned by and Remove. Save merges the recordings where you choose, with the
+list's settings, the plot's moves, trims and alignments, and their generated annotations, then
+opens the result. Shape again goes back to the merge.
+
+The native renderer's graph groups a shaped recording's channels where the host sets groups with
+`ShapeState::set_groups`. Each group's rows sit under a band with its name, and a row moves only
+among its group's. A grip on the band moves the whole group in time, as on the Open page, and
+reports `ShapeChange::Aligned`. `ShapeState::align` and `set_align` hold each group's alignment,
+and `ShapeState::moves` gives each channel's whole move. A merge in the import crate stops at its
+progress's stop flag with `merge::Error::Stopped`. Rust callers matching `merge::Error` need a
+wildcard arm: it can gain variants.
+
 `tickwave merge` and the Open page's merge copy each channel's blocks as its recording holds them,
 rather than compressing them again. A channel is encoded again where it can't be copied: it is cut,
 stretched or moved by part of a tick of its recording, it holds a gap or a break, or its
