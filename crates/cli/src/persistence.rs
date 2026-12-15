@@ -8,21 +8,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use escapement_tickwave_decode::recipe::Registry;
-use escapement_tickwave_format::annotations::persistence as table;
 use escapement_tickwave_render::{Ask, Decode, Error, render_with};
-use escapement_tickwave_view::persistence::{Anchor, SpanOf, key_words};
+use escapement_tickwave_view::persistence::{Anchor, Persistence, SpanOf, key_words};
 use escapement_tickwave_view::{ChannelKind, Recording};
 
-/// Whether `[[persistence]]` table `t` needs the decode: an anchor of decoded items, a `paint` an
-/// analysis may drive, or a span that an alias of a decoded item, of `pending`, names.
-pub fn decodes(t: &table::Persistence, analyses: bool, pending: &[String]) -> bool {
-    let anchors =
-        std::iter::once(&t.anchor).chain(t.traces.iter().filter_map(|x| x.anchor.as_ref()));
-    let decoded = anchors
-        .into_iter()
-        .any(|a| matches!(a, table::Anchor::Decoded { .. }));
-    let alias = matches!(&t.span, Some(table::SpanOf::Annotation { id }) if pending.contains(id));
-    decoded || (analyses && t.paint.is_some()) || alias
+/// Whether table `t` of `rec`'s sidecar needs the decode: an anchor of decoded items, a `paint` an
+/// analysis of the sidecar may drive, or a span `@<id>` that names an alias of a decoded item, as
+/// an id no annotation of the sidecar has names. `annotations check --persistence` and `tickwave
+/// render --persistence` bind the decoders where it does, and only there.
+pub fn decodes(rec: &Recording, t: &Persistence) -> Result<bool> {
+    let decoded = (t.anchors().iter()).any(|a| matches!(a, Anchor::Decoded { .. }));
+    let analyses = rec.analyses().is_ok_and(|(a, _)| !a.is_empty());
+    let alias = match t.span() {
+        Some(SpanOf::Annotation { id }) => !names_annotation(rec, id)?,
+        _ => false,
+    };
+    Ok(decoded || (analyses && t.paint().is_some()) || alias)
 }
 
 /// Each of `ids`, a `[[persistence]]` table of `rec`'s sidecar, folded until each of its anchors
@@ -37,7 +38,6 @@ pub fn check(
     problems: &mut Vec<String>,
 ) -> Result<Vec<(String, u64)>> {
     let tables = rec.persistences()?;
-    let analyses = rec.analyses().is_ok_and(|(t, _)| !t.is_empty());
     let mut checked = vec![];
     for id in ids {
         let Some(table) = tables.iter().find(|t| t.id() == id) else {
@@ -49,10 +49,7 @@ pub fn check(
         if skip(id) {
             continue;
         }
-        let decoded = (table.anchors().iter()).any(|a| matches!(a, Anchor::Decoded { .. }))
-            || (analyses && table.paint().is_some())
-            || matches!(table.span(), Some(SpanOf::Annotation { .. }));
-        let decode = match decoded {
+        let decode = match decodes(rec, table)? {
             true => Decode::bind(rec, registry, None, None)?,
             false => None,
         };
@@ -351,6 +348,46 @@ traces = [{ channel = "SWCLK" }{trace}]
             problems[0],
             "persistence 1 (\"kind\"): anchor \"swd/transfr\": decoder swd declares no kind \
              \"transfr\""
+        );
+    }
+
+    /// One rule decides whether a table needs the decode: a span a hand-written annotation's id
+    /// names doesn't, so its check runs without one and without a record; one an alias of a decoded
+    /// item names does, as a decoded anchor and a paint an analysis may drive do.
+    #[test]
+    fn a_hand_written_span_is_checked_without_a_decode() {
+        let annotations = "[[annotation]]\nid = \"hand\"\nstart = 0\nend = 600\n\n\
+                           [[annotation]]\nid = \"read\"\nref = \"swd/transfer/100\"\n";
+        let painted = "paint = { channel = \"SWDIO\", role = \"target\" }";
+        let body = [
+            annotations,
+            &table("hand", "SWCLK:rise", "span = \"@hand\"", ""),
+            &table("alias", "SWCLK:rise", "span = \"@read\"", ""),
+            &table("reads", "swd/transfer", "", ""),
+            &table("painted", "SWCLK:rise", painted, ""),
+        ]
+        .concat();
+        let (_dir, path, sidecar) = case(&body);
+        let rec = opened(&path, &sidecar);
+        let tables = rec.persistences().unwrap();
+        let decodes = |id: &str| {
+            let t = tables.iter().find(|t| t.id() == id).unwrap();
+            decodes(&rec, t).unwrap()
+        };
+        assert!(!decodes("hand"));
+        assert!(decodes("alias") && decodes("reads") && decodes("painted"));
+        // No decoder at hand: the check binds none for it.
+        let mut problems = vec![];
+        let ids = ["hand".to_owned()];
+        let none = Registry::default();
+        let checked = check(&none, &rec, &ids, &|_| false, &mut problems).unwrap();
+        assert_eq!((checked.len(), problems), (1, vec![]));
+        // Checked as a page would: no decode, so no missing record to name.
+        let (ended, printed) = printed(&path, &sidecar, &["hand"]);
+        ended.unwrap();
+        assert_eq!(
+            printed["persistence"],
+            serde_json::json!([{ "id": "hand" }])
         );
     }
 }

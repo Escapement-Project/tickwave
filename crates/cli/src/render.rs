@@ -16,7 +16,7 @@ use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_render::{Ask, Colours, Decode, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
-use escapement_tickwave_view::persistence::{Anchor, Persistence, SpanOf};
+use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::time;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 use indicatif::ProgressStyle;
@@ -283,14 +283,7 @@ fn fold(
     colours: Colours,
 ) -> Result<()> {
     let path = &asked.recording;
-    let alias = match table.span() {
-        Some(SpanOf::Annotation { id }) => !crate::persistence::names_annotation(rec, id)?,
-        _ => false,
-    };
-    let decoded = (table.anchors().iter()).any(|a| matches!(a, Anchor::Decoded { .. }))
-        || table.paint().is_some()
-        || alias;
-    let decode = match decoded {
+    let decode = match crate::persistence::decodes(rec, &table)? {
         true => Decode::bind(rec, registry, None, None)?,
         false => None,
     };

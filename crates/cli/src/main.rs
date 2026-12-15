@@ -2147,16 +2147,23 @@ fn check_annotations(
 ) -> Result<()> {
     let (_, _, head) = read_footer(recording)?;
     let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
-    let (tables, _) = annotations::persistences(&files[0].1, &included(&files), &head.header);
-    let (analyses, _) = annotations::analyses(&files[0].1, &included(&files), &head.header);
-    let pending: Vec<String> = resolved.pending.iter().map(|(_, a)| a.id.clone()).collect();
-    let decoded: Vec<String> = (persistence.iter())
-        .filter(|&id| {
-            (tables.iter().find(|t| t.id == *id))
-                .is_some_and(|t| persistence::decodes(t, !analyses.is_empty(), &pending))
-        })
-        .cloned()
-        .collect();
+    let rec = match persistence {
+        [] => None,
+        _ => Some(with_files(recording, &files)?),
+    };
+    // The views asked for that need the decode, by `persistence::decodes`, as the check and a
+    // render take them.
+    let mut decoded = vec![];
+    if let Some(rec) = &rec {
+        let tables = rec.persistences()?;
+        for id in persistence {
+            if let Some(t) = tables.iter().find(|t| t.id() == id)
+                && persistence::decodes(rec, t)?
+            {
+                decoded.push(id.clone());
+            }
+        }
+    }
     let registry = escapement_tickwave_decoders::recipe::registry();
     if decode || !cite.is_empty() || !decoded.is_empty() {
         let asked = Asked {
@@ -2170,11 +2177,11 @@ fn check_annotations(
         );
     }
     let mut problems = vec![];
-    let checked = match persistence {
-        [] => vec![],
-        ids => {
-            let rec = with_files(recording, &files)?;
-            let checked = persistence::check(&registry, &rec, ids, &|_| false, &mut problems)?;
+    let checked = match &rec {
+        None => vec![],
+        Some(rec) => {
+            let checked =
+                persistence::check(&registry, rec, persistence, &|_| false, &mut problems)?;
             checked.into_iter().map(|(id, _)| id).collect()
         }
     };

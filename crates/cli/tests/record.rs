@@ -486,6 +486,43 @@ fn a_cut_session_keeps_its_citation_values_and_record() {
     assert_eq!(item["cut"], "recording-end");
 }
 
+/// `render --persistence` decodes where the table needs it, for an anchor of decoded items, and not
+/// for a span a hand-written annotation names.
+#[test]
+fn a_render_decodes_for_a_decoded_anchor_and_not_for_a_hand_written_span() {
+    let f = Fixture::new("");
+    let text = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording = \"identify-swd.tickwave\"\n\
+         recording_id = \"{}\"\n{TABLES}\n[[annotation]]\nid = \"hand\"\nstart = 0\n\
+         end = 100000000\n\n[[persistence]]\nid = \"reads\"\nanchor = \"swd/transfer\"\n\
+         around = \"-1us..12us\"\ntraces = [{{ channel = \"SWDIO\" }}]\n\n[[persistence]]\n\
+         id = \"rises\"\nanchor = \"SWCLK:rise\"\nspan = \"@hand\"\naround = \"-1us..2us\"\n\
+         traces = [{{ channel = \"SWCLK\" }}]\n",
+        f.id
+    );
+    std::fs::write(&f.sidecar, text).unwrap();
+    let render = |id: &str| {
+        let out = f.path(&format!("{id}.svg"));
+        let (code, err) = status(&[
+            &"render",
+            &f.rec,
+            &"--sidecar",
+            &f.sidecar,
+            &"--persistence",
+            &id,
+            &"-o",
+            &out,
+        ]);
+        assert_eq!(code, 0, "{err}");
+        (std::fs::read_to_string(out).unwrap(), err)
+    };
+    let (svg, err) = render("reads");
+    assert!(err.contains("decoding SWD from the start"), "{err}");
+    assert!(svg.contains(" occurrences"), "{svg:.400}");
+    let (_, err) = render("rises");
+    assert!(!err.contains("from the start"), "{err}");
+}
+
 /// A check of a persistence view that needs the decode says it decoded for that view, without a
 /// word of aliases or citations it wasn't asked for; from the record once there is one.
 #[test]
