@@ -3,9 +3,9 @@
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
 does the same work. The web's unit tests in `web/test/` read every file. On the Rust side, the view
 core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode view reads
-`seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json`,
-`capture.json` and `carry.json`, and `present` reads `ends.json`. So each pair of implementations is
-held to one set of cases.
+`seek.json` and its graph the grips' words in `shape.json`, the native viewer reads `steps.json`,
+`facts.json`, `explain.json`, `files.json`, `capture.json` and `carry.json`, and `present` reads
+`ends.json`. So each pair of implementations is held to one set of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ held to one set of cases.
 | `roles.json` | a paint role's look, which role draws each stretch of a row, where a dash's phase starts, and whether numbers make a dash | `web/src/roles.ts`; `roles.test.ts` | `roles`; `tables.rs` |
 | `notes.json` | the annotation lane: which annotations it takes, their order and text, where each note lies and in which sub-lane, a label cut to its room, the span a view shows an annotation over, and the one an inset shows it over | `web/src/render/notes.ts`, `web/src/render/fit.ts` (`elide`), `web/src/annotations.ts`; `notes.test.ts` | `notes`; `tables.rs` |
 | `overlay.json` | overlaid channels: the rows a view lays out for the channels it shows, an overlay's value ranges and scale limits, shared or each its own, the resolution each trace is rounded and marked by and its whole range, a gesture on an overlaid row's scale, a trace's colour by place, its dash, its neutral fallbacks by token and its key's swatch, and where a dash cuts a trace drawn as its columns' bands | `web/src/render/overlay.ts`; `overlay.test.ts` | `overlay`; `tables.rs` |
-| `shape.json` | the shaping editor's rules: the least further move that lands an edge of the rows being moved on another row's edge, the part of a channel a trim keeps, how far a key moves a grip or a trim bar, and, in rows marked `only`, what a grip says of its move | `web/src/shape-rules.ts`; `shape.test.ts` | `shape`; `tables.rs` |
+| `shape.json` | the shaping editor's rules: the least further move that lands an edge of the rows being moved on another row's edge, the part of a channel a trim keeps, how far a key moves a grip or a trim bar, and what a grip says of its move | `web/src/shape-rules.ts`; `shape.test.ts` | `shape`; `tables.rs`; and a grip's words, egui's `graph::shaping`, its tests |
 | `shaped.json` | a recording read with its channels moved along the time axis, as the convert flow previews a move: where each channel's data starts and ends and the length, its edges and their count, its periods and its samples at the moved ticks | `web/src/shaped-source.ts`; `shaped-source.test.ts` | `Recording::moved`; `tables.rs` |
 | `seek.json` | the look past the window for a selected decoded item's previous or next of its kind: where it looks, how far, and the item it finds or the window it goes back to | `web/src/decode/seek.ts`; `seek.test.ts` | egui's decode view's planner, `crates/egui/src/decode/seek.rs`; its tests |
 | `steps.json` | the stepper's rules: the kinds to choose from, one kind's annotations in the order it steps through them, where ‹ and › go, the annotation that names a selected decoded item, and the count | `web/src/annotations.ts`; `steps.test.ts` | the native viewer's `steps`, `crates/viewer/src/steps.rs`; its tests |
