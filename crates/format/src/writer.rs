@@ -1486,6 +1486,12 @@ impl Writer {
         }
     }
 
+    /// How many items channel `c` has taken: its closed blocks' and its open block's.
+    pub(crate) fn taken(&self, c: usize) -> u64 {
+        let ch = &self.chans[c];
+        ch.closed_items + u64::from(ch.items)
+    }
+
     /// The latest promise made to channel `c` alone, which `promise_channel` can't go back from.
     pub(crate) fn promised_to(&self, c: usize) -> i64 {
         self.chans[c].promise

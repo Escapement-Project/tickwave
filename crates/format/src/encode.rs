@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::ops::Range;
+use std::sync::Arc;
 
 use crate::header::{AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceHeader};
 use crate::mapping::{self, Mapping, Spacing};
@@ -71,6 +73,41 @@ pub struct Options {
     pub heads: Vec<(String, serde_json::Map<String, serde_json::Value>)>,
     /// How to bundle the annotations (`Finish::bundle`).
     pub bundle: Option<Bundle>,
+    /// Channels whose blocks are copied rather than encoded from their items, by channel index:
+    /// each copied block's frame, its decoded length and its span on this recording's axis, in
+    /// order (`Writer::copy_block`). Such a channel's items come from those frames: its iterator
+    /// is not read. Its header facts come from the recording as for any channel: its count,
+    /// `initial`, `end` and gaps, or `first`, `period`, count, breaks and coding. Before each
+    /// block go the gaps it lists and the run its first sample starts, so a gap ending after a
+    /// block's first edge, or a run starting after its first sample, is refused. Empty by
+    /// default: every channel is encoded from its items.
+    pub copied: Vec<(usize, CopiedBlocks)>,
+}
+
+/// A copied channel's blocks (`Options::copied`): block `b`, counted from 0, or None past the
+/// last. The encoder asks for each block once, in order.
+pub type CopiedBlocks =
+    Arc<dyn Fn(usize) -> Option<Result<CopiedBlock, EncodeError>> + Send + Sync>;
+
+/// One block of a copied channel (`Options::copied`).
+#[non_exhaustive]
+pub struct CopiedBlock {
+    /// Its span on the recording's axis.
+    pub span: Range<i64>,
+    /// Its zstd frame, as another recording of the channel's source holds it.
+    pub frame: Arc<[u8]>,
+    /// What the frame decodes to, as that recording's block row states it.
+    pub decoded_length: u32,
+}
+
+impl CopiedBlock {
+    pub fn new(span: Range<i64>, frame: Arc<[u8]>, decoded_length: u32) -> Self {
+        Self {
+            span,
+            frame,
+            decoded_length,
+        }
+    }
 }
 
 impl Default for Options {
@@ -93,6 +130,7 @@ impl Default for Options {
             carried: false,
             heads: Vec::new(),
             bundle: None,
+            copied: Vec::new(),
         }
     }
 }
@@ -117,6 +155,26 @@ enum Stream {
         breaks: Vec<Break>,
         lost_before: u64,
     },
+    Copied {
+        blocks: CopiedBlocks,
+        /// The next block's number, and the block itself once asked for.
+        b: usize,
+        next: Option<CopiedBlock>,
+        /// A digital channel's gaps, the next one apart; none for an analog one.
+        gaps: std::vec::IntoIter<Gap>,
+        next_gap: Option<Gap>,
+        /// An analog channel's first run and breaks, and the bytes a sample takes in its coding.
+        runs: Option<CopiedRuns>,
+        index: u64,
+        count: u64,
+    },
+}
+
+struct CopiedRuns {
+    first: i64,
+    lost_before: u64,
+    breaks: Vec<Break>,
+    sample_len: usize,
 }
 
 impl Stream {
@@ -143,8 +201,18 @@ impl Stream {
                 let place = grid.sample_place(*first, breaks, *index);
                 (map.axis_place(place, grid.d()).unwrap_or(i64::MIN), 0)
             }),
+            // A block at its start; past the last, the gaps left at theirs.
+            Stream::Copied { next, next_gap, .. } => match next {
+                Some(block) => Some((block.span.start, 0)),
+                None => next_gap.map(|g| (map.axis(g.from).unwrap_or(i64::MIN), 0)),
+            },
         }
     }
+}
+
+/// Copied block `b` of `blocks`, asked for once.
+fn copied_block(blocks: &CopiedBlocks, b: usize) -> Result<Option<CopiedBlock>, EncodeError> {
+    blocks(b).transpose()
 }
 
 fn drain(writer: &mut Writer, out: &mut impl Write) -> std::io::Result<()> {
@@ -178,6 +246,28 @@ pub fn encode_to(
     // Each channel's items, a digital one's as its iterator promises them, and a digital
     // channel's end: what the overview's density needs.
     let mut items = Vec::with_capacity(channels.len());
+    if let Some(&(c, _)) = options.copied.iter().find(|(c, _)| *c >= channels.len()) {
+        return Err(WriteError::NoChannel(c).into());
+    }
+    let copied = |i: usize| -> Result<Option<(CopiedBlocks, Option<CopiedBlock>)>, EncodeError> {
+        let Some((_, blocks)) = options.copied.iter().find(|(c, _)| *c == i) else {
+            return Ok(None);
+        };
+        Ok(Some((Arc::clone(blocks), copied_block(blocks, 0)?)))
+    };
+    let stream = |blocks: CopiedBlocks, first, gaps: Vec<Gap>, runs, count| {
+        let mut gaps = gaps.into_iter();
+        Stream::Copied {
+            blocks,
+            b: 1,
+            next: first,
+            next_gap: gaps.next(),
+            gaps,
+            runs,
+            index: 0,
+            count,
+        }
+    };
     for (i, channel) in channels.into_iter().enumerate() {
         let coding = options.analog.get(i).copied().flatten();
         let data = match channel.data {
@@ -188,18 +278,22 @@ pub fn encode_to(
                     });
                 }
                 items.push((d.count, d.end));
-                let mut edges = d.edges;
-                let next = edges.next();
-                let mut gaps = d.gaps.into_iter();
-                let next_gap = gaps.next();
-                streams.push(Stream::Digital {
-                    edges,
-                    next,
-                    gaps,
-                    next_gap,
-                    index: 0,
-                    count: d.count,
-                });
+                if let Some((blocks, first)) = copied(i)? {
+                    streams.push(stream(blocks, first, d.gaps, None, d.count));
+                } else {
+                    let mut edges = d.edges;
+                    let next = edges.next();
+                    let mut gaps = d.gaps.into_iter();
+                    let next_gap = gaps.next();
+                    streams.push(Stream::Digital {
+                        edges,
+                        next,
+                        gaps,
+                        next_gap,
+                        index: 0,
+                        count: d.count,
+                    });
+                }
                 ends.push(d.end);
                 DeclaredKind::Digital { initial: d.initial }
             }
@@ -225,20 +319,30 @@ pub fn encode_to(
                 if a.lost_after > 0 {
                     lost_after.insert(i, a.lost_after);
                 }
-                let mut samples = a.samples.into_samples();
-                let next = samples.next();
-                // A grid past 2^16 is refused with the declaration.
-                let grid = Grid::new(a.period, a.phase).unwrap_or(Grid::WHOLE);
-                streams.push(Stream::Analog {
-                    samples,
-                    next,
-                    index: 0,
-                    count: a.count,
-                    first: a.first,
-                    grid,
-                    breaks: a.breaks,
-                    lost_before: a.lost_before,
-                });
+                if let Some((blocks, first)) = copied(i)? {
+                    let runs = CopiedRuns {
+                        first: a.first,
+                        lost_before: a.lost_before,
+                        breaks: a.breaks,
+                        sample_len: coding.sample_len(),
+                    };
+                    streams.push(stream(blocks, first, Vec::new(), Some(runs), a.count));
+                } else {
+                    let mut samples = a.samples.into_samples();
+                    let next = samples.next();
+                    // A grid past 2^16 is refused with the declaration.
+                    let grid = Grid::new(a.period, a.phase).unwrap_or(Grid::WHOLE);
+                    streams.push(Stream::Analog {
+                        samples,
+                        next,
+                        index: 0,
+                        count: a.count,
+                        first: a.first,
+                        grid,
+                        breaks: a.breaks,
+                        lost_before: a.lost_before,
+                    });
+                }
                 DeclaredKind::Analog {
                     unit: a.unit,
                     period: a.period,
@@ -394,13 +498,73 @@ pub fn encode_to(
                 *index += 1;
                 *next = samples.next();
             }
+            Stream::Copied {
+                blocks,
+                b,
+                next,
+                gaps,
+                next_gap,
+                runs,
+                index,
+                count,
+            } => {
+                let Some(block) = next.take() else {
+                    let g = next_gap
+                        .take()
+                        .expect("a gap past the last block, which it keys");
+                    writer.gap(c, g)?;
+                    *next_gap = gaps.next();
+                    continue;
+                };
+                let span = block.span.clone();
+                // The gaps it lists: each that ends before it does.
+                while let Some(g) =
+                    next_gap.filter(|g| maps[c].axis(g.to).is_none_or(|to| to < span.end))
+                {
+                    writer.gap(c, g)?;
+                    *next_gap = gaps.next();
+                }
+                if let Some(r) = runs {
+                    if *index == 0 {
+                        writer.run(c, r.first, r.lost_before)?;
+                    } else if let Ok(k) = r.breaks.binary_search_by_key(index, |b| b.index) {
+                        let k = r.breaks[k];
+                        writer.run_at(c, k.tick, k.phase, k.lost)?;
+                    }
+                    let n = u64::from(block.decoded_length) / r.sample_len as u64;
+                    let after = r.breaks.partition_point(|b| b.index <= *index);
+                    if let Some(k) = r.breaks.get(after).filter(|k| k.index < *index + n) {
+                        return Err(WriteError::Copied {
+                            channel: names[c].clone(),
+                            why: format!(
+                                "holds samples of two runs, the second from sample {}",
+                                k.index
+                            ),
+                        }
+                        .into());
+                    }
+                }
+                writer.copy_block(c, span, &block.frame, block.decoded_length)?;
+                *index = writer.taken(c);
+                if *index > *count {
+                    return Err(EncodeError::Count {
+                        channel: names[c].clone(),
+                        promised: *count,
+                        delivered: *index,
+                    });
+                }
+                *next = copied_block(blocks, *b)?;
+                *b += 1;
+            }
         }
         if writer.output().len() >= 1 << 20 {
             drain(&mut writer, &mut out)?;
         }
     }
     for (stream, name) in streams.iter().zip(&names) {
-        if let Stream::Analog { index, count, .. } | Stream::Digital { index, count, .. } = stream
+        if let Stream::Analog { index, count, .. }
+        | Stream::Digital { index, count, .. }
+        | Stream::Copied { index, count, .. } = stream
             && index != count
         {
             return Err(EncodeError::Count {

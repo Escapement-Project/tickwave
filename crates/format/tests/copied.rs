@@ -2,15 +2,18 @@
 //! again from its own blocks' frames is the same recording, a channel takes items and copied
 //! blocks in turn, and each frame or span the writer can't take is refused in words that say why.
 
+use std::io;
+use std::sync::Arc;
+
 use escapement_tickwave_format::compress::compress;
 use escapement_tickwave_format::decode::{BlockChannel, BlockRef, Index, LevelRef, inflate};
-use escapement_tickwave_format::encode::{Options, encode};
+use escapement_tickwave_format::encode::{CopiedBlock, CopiedBlocks, EncodeError, Options, encode};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Derived, Header,
     IntCoding, PREAMBLE_LEN, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::{
-    Analog, Channel, ChannelData, Digital, Gap, Ratio, Recording, Samples, Shaping, Source,
+    Analog, Break, Channel, ChannelData, Digital, Gap, Ratio, Recording, Samples, Shaping, Source,
 };
 use escapement_tickwave_format::record::{self, Kind, Next};
 use escapement_tickwave_format::verify::verify;
@@ -362,11 +365,10 @@ fn a_recording_written_again_from_its_own_blocks_is_the_same_recording() {
     );
 }
 
-#[test]
-fn gaps_and_runs_at_a_blocks_start_go_in_before_it() {
-    // D's gap starts after the last edge of its first block and ends in its second, before
-    // that block's first edge; A's second run, after 2 samples lost, starts its second block.
-    // Flushes cut the blocks there.
+/// D's gaps each start after the last edge of a block and end in the next, before that block's
+/// first edge; A's second and third runs, each after 2 samples lost, start blocks. Flushes cut
+/// the blocks there.
+fn cut_at_gaps_and_runs() -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000).unwrap();
     let source = SourceHeader::new(SourceFormat::Other("cut".into()), timebase);
     let declaration = Declaration::new(
@@ -410,6 +412,54 @@ fn gaps_and_runs_at_a_blocks_start_go_in_before_it() {
     }
     let finished = w.finish(4_000, &[4_000], Finish::default()).unwrap();
     file.extend(finished.tail);
+    file
+}
+
+/// `cut_at_gaps_and_runs`'s recording.
+fn cut_model() -> Recording {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let edges = (0..3i64)
+        .flat_map(|b| (0..100).map(move |i| 1_010 * b + 5 + 10 * i))
+        .collect();
+    let gap = |b: i64| Gap {
+        from: 1_010 * b - 4,
+        to: 1_010 * b + 3,
+        level: false,
+    };
+    let run = |b: i64| Break {
+        index: 400 * b as u64,
+        tick: 1_010 * b + 10,
+        lost: 2,
+        phase: 0,
+    };
+    let mut d = digital("D", false, edges, vec![gap(1), gap(2)], 4_000);
+    d.source_name = "d".into();
+    let mut a = channel(
+        "A",
+        Analog {
+            breaks: vec![run(1), run(2)],
+            ..analog(
+                "A",
+                0,
+                Ratio::integer(2).unwrap(),
+                Samples::F32(Box::new((0..1_200).map(|i| (i % 400) as f32))),
+                1_200,
+            )
+        },
+    );
+    a.source_name = "a".into();
+    Recording {
+        timebase,
+        length: 4_000,
+        channels: vec![d, a],
+        derived: Vec::new(),
+        sources: vec![Source::new(SourceFormat::Other("cut".into()), timebase)],
+    }
+}
+
+#[test]
+fn gaps_and_runs_at_a_blocks_start_go_in_before_it() {
+    let file = cut_at_gaps_and_runs();
     let h = Index::of_file(&file).unwrap().footer.header;
     assert_eq!(h.channels[0].data.list_len(), 2);
     assert_eq!(h.channels[1].data.list_len(), 2);
@@ -739,4 +789,143 @@ fn a_copied_blocks_items_meet_the_rules_edge_and_sample_hold_items_to() {
             odd.0.row.decoded_length
         )
     );
+}
+
+/// Channel `c`'s blocks in `file` as the encoder copies them, at their own spans.
+fn copied_from(file: &[u8], c: usize) -> (usize, CopiedBlocks) {
+    let index = Index::of_file(file).unwrap();
+    let b = blocks(&index, file, c);
+    let get = move |k: usize| {
+        let (r, frame) = b.get(k)?;
+        let frame: Arc<[u8]> = frame.clone().into();
+        Some(Ok(CopiedBlock::new(
+            r.start..r.end,
+            frame,
+            r.row.decoded_length,
+        )))
+    };
+    (c, Arc::new(get))
+}
+
+fn frames(file: &[u8], c: usize) -> Vec<Vec<u8>> {
+    let index = Index::of_file(file).unwrap();
+    blocks(&index, file, c)
+        .into_iter()
+        .map(|(_, f)| f)
+        .collect()
+}
+
+#[test]
+fn the_encoder_copies_the_blocks_its_options_name_and_encodes_the_rest() {
+    let source = encode(kinds(), &options()).unwrap();
+    // D0, A and V copied; D1, I and C encoded from their items, and P over V and I. At another
+    // level and block size than the source's, so only a copied channel keeps its frames.
+    let copied = [0, 2, 3];
+    let mut o = options();
+    o.level = 1;
+    o.block_bytes = 4096;
+    o.copied = copied.iter().map(|&c| copied_from(&source, c)).collect();
+    let file = encode(kinds(), &o).unwrap();
+    let id = |f: &[u8]| Index::of_file(f).unwrap().footer.header.content_id;
+    assert_eq!(id(&file), id(&source));
+    for c in 0..6 {
+        let same = frames(&file, c) == frames(&source, c);
+        assert_eq!(same, copied.contains(&c), "channel {c}'s frames");
+    }
+    verify(&file[..], kinds()).unwrap();
+}
+
+#[test]
+fn the_encoder_refuses_a_copy_it_cant_make() {
+    let source = encode(kinds(), &options()).unwrap();
+    let refused = |copied: Vec<(usize, CopiedBlocks)>, recording: Recording| {
+        let mut o = options();
+        o.copied = copied;
+        encode(recording, &o).map(|_| ()).unwrap_err().to_string()
+    };
+    assert_eq!(
+        refused(vec![(9, Arc::new(|_| None))], kinds()),
+        "no channel 9"
+    );
+    // A copied channel with no block: its items aren't read from the recording instead.
+    assert_eq!(
+        refused(vec![(0, Arc::new(|_| None))], kinds()),
+        "D0: 3000 items promised, 0 delivered"
+    );
+    let gone: CopiedBlocks =
+        Arc::new(|_| Some(Err(EncodeError::Io(io::Error::other("the input is gone")))));
+    assert_eq!(
+        refused(vec![(0, gone)], kinds()),
+        "writing: the input is gone"
+    );
+    // The recording says D0 holds one more edge than its blocks do.
+    let mut more = kinds();
+    let ChannelData::Digital(d) = &mut more.channels[0].data else {
+        unreachable!()
+    };
+    d.count += 1;
+    assert_eq!(
+        refused(vec![copied_from(&source, 0)], more),
+        "D0: 3001 items promised, 3000 delivered"
+    );
+    // Fewer than its first block holds: refused at that block, not at the end.
+    let first = Index::of_file(&source).unwrap().blocks[0][0]
+        .row
+        .items(true);
+    let mut fewer = kinds();
+    let ChannelData::Digital(d) = &mut fewer.channels[0].data else {
+        unreachable!()
+    };
+    d.count = u64::from(first) - 1;
+    assert_eq!(
+        refused(vec![copied_from(&source, 0)], fewer),
+        format!("D0: {} items promised, {first} delivered", first - 1)
+    );
+    // A run that starts inside a block can't go in before it.
+    let timebase = Ratio::integer(1_000).unwrap();
+    let broken = || Recording {
+        timebase,
+        length: 20_000,
+        channels: vec![channel(
+            "W",
+            Analog {
+                breaks: vec![Break {
+                    index: 300,
+                    tick: 5_000,
+                    lost: 0,
+                    phase: 0,
+                }],
+                ..analog(
+                    "W",
+                    0,
+                    Ratio::integer(10).unwrap(),
+                    Samples::F32(Box::new((0..1_000).map(|i| i as f32))),
+                    1_000,
+                )
+            },
+        )],
+        derived: Vec::new(),
+        sources: vec![Source::new(SourceFormat::Other("w".into()), timebase)],
+    };
+    let file = file_of(broken());
+    assert_eq!(
+        refused(vec![copied_from(&file, 0)], broken()),
+        "W: a copied block holds samples of two runs, the second from sample 300"
+    );
+}
+
+#[test]
+fn the_encoder_gives_a_copied_blocks_gaps_and_runs_before_it() {
+    let source = cut_at_gaps_and_runs();
+    let mut o = options();
+    o.analog = Vec::new();
+    o.level = 1;
+    o.copied = vec![copied_from(&source, 0), copied_from(&source, 1)];
+    let file = encode(cut_model(), &o).unwrap();
+    let id = |f: &[u8]| Index::of_file(f).unwrap().footer.header.content_id;
+    assert_eq!(id(&file), id(&source));
+    for c in 0..2 {
+        assert_eq!(frames(&file, c), frames(&source, c), "channel {c}'s frames");
+    }
+    verify(&file[..], cut_model()).unwrap();
 }
