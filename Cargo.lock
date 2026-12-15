@@ -1537,6 +1537,7 @@ version = "0.0.0"
 dependencies = [
  "egui",
  "escapement-tickwave-decode",
+ "escapement-tickwave-decode-wasm",
  "escapement-tickwave-decoders",
  "escapement-tickwave-egui",
  "escapement-tickwave-format",

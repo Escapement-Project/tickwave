@@ -45,7 +45,8 @@ has cost a round of measurement on full-size captures:
   overlaid, and an edge anchor's search alone, far into a line and near its start;
 - a sidecar's 64 persistence views read, from TOML and from JSON; and a persistence view's fold of a
   jittered clock and an analog channel ringing at its edges around 10,000 of its rises, cold and
-  warm.
+  warm; each alone, the clock's level lines across many columns, the channel's line through its
+  samples and its samples many to a column; and the decode worker's image of the fold.
 
 Once they're built, all of them run in about seven minutes. From run to run a count moves by up to
 0.2 % in egui's frames and 0.1 % in repair, and by a few hundredths of a percent or less in the
