@@ -209,17 +209,33 @@ function openPage(): void {
     here.replaceChildren();
   };
 
+  /** A recording opened by its address: what the page's address and its link to share name, but
+   * for the persistence view, which `relink` adds as the view shows it. Null for files from this
+   * computer. */
+  let linked: URLSearchParams | null = null;
+  const relink = () => {
+    if (!linked) return;
+    const q = new URLSearchParams(linked);
+    const shown = here.querySelector("tickwave-view")?.getAttribute("persistence");
+    if (shown) q.set("persistence", shown);
+    history.replaceState(null, "", `?${q}${local ? "&local" : ""}`);
+    share.textContent = "";
+    share.append("A link to this view: ", Object.assign(document.createElement("a"), { href: location.href, textContent: location.href }));
+  };
+
   // The view's persistence view, chosen among its sidecar's tables, or none: the timeline.
   table.addEventListener("change", () => {
     const view = here.querySelector("tickwave-view");
     if (!view) return;
     if (table.value) view.setAttribute("persistence", table.value);
     else view.removeAttribute("persistence");
+    relink();
   });
 
   /** Opens `src`, with its sidecar at `annotations` or a local recording's own, at annotation `at`
-   * if one is given, over `span` ("1000 2000" in ticks, or times) if that is. A converted recording
-   * shows with its Save button, which takes the focus; another, its view. */
+   * if one is given, over `span` ("1000 2000" in ticks, or times) if that is, showing persistence
+   * view `persistence` if that is. A converted recording shows with its Save button, which takes
+   * the focus; another, its view. */
   async function open(
     src: string,
     annotations: string | null,
@@ -230,6 +246,7 @@ function openPage(): void {
     span: string | null = null,
     hand: File | null = null,
     extra: Pick<Sidecar, "moved" | "held" | "written"> = {},
+    persistence: string | null = null,
   ): Promise<void> {
     const attachment = link ? githubAttachment(src) : null;
     if (attachment !== null) {
@@ -253,6 +270,7 @@ function openPage(): void {
     const view = document.createElement("tickwave-view");
     view.setAttribute("src", src);
     if (annotations) view.setAttribute("annotations", annotations);
+    if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
     const sidecar: string[] = [];
     view.addEventListener("tickwave-error", (e) => {
@@ -270,6 +288,14 @@ function openPage(): void {
         if (token !== opened) return;
         const listed = (view as TickwaveView).persistences;
         table.replaceChildren(new Option("None", ""), ...listed.map((t) => new Option(t.label, t.id)));
+        // A table the sidecar doesn't have leaves the timeline shown, as the view says, and the
+        // link names none.
+        const asked = view.getAttribute("persistence");
+        if (asked !== null && !listed.some((t) => t.id === asked)) {
+          view.removeAttribute("persistence");
+          relink();
+        }
+        table.value = view.getAttribute("persistence") ?? "";
         tables.hidden = listed.length === 0;
       },
       { once: true },
@@ -304,12 +330,9 @@ function openPage(): void {
         },
         { once: true },
       );
-    if (link) {
-      const q = new URLSearchParams({ src, ...(annotations && { annotations }), ...(at && { annotation: at }), ...(span && { window: span }), ...(saveTo && { save: saveTo }) });
-      history.replaceState(null, "", `?${q}${local ? "&local" : ""}`);
-      share.textContent = "";
-      share.append("A link to this view: ", Object.assign(document.createElement("a"), { href: location.href, textContent: location.href }));
-    } else {
+    linked = link ? new URLSearchParams({ src, ...(annotations && { annotations }), ...(at && { annotation: at }), ...(span && { window: span }), ...(saveTo && { save: saveTo }) }) : null;
+    if (link) relink();
+    else {
       history.replaceState(null, "", location.pathname);
       share.textContent = "Files from this computer can't be shared by link.";
     }
@@ -1525,7 +1548,7 @@ function openPage(): void {
     sidecarField.value = q.get("annotations") ?? "";
     // A local recording goes by its file's name, not by the address it is served at.
     const name = local ? decodeURIComponent(new URL(src, location.href).pathname.split("/").pop() ?? src) : src;
-    void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"));
+    void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"), null, {}, q.get("persistence"));
   }
 }
 

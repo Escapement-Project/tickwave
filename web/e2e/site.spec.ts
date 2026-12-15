@@ -149,6 +149,37 @@ test.describe("the viewer", () => {
     await expect(page.locator("#problem")).toBeHidden();
   });
 
+  test("the page's link names the persistence view the dropdown shows, and opening the link shows it", async ({ page }) => {
+    const src = encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave");
+    const view = page.locator("tickwave-view");
+    const table = page.getByLabel("Persistence view", { exact: true });
+    const link = () => page.locator("#share a").getAttribute("href").then((h) => new URL(h!).searchParams.get("persistence"));
+    await page.goto(`${SITE}open.html?src=${src}&persistence=load`);
+    await viewReady(page);
+    await expect(view).toHaveAttribute("persistence", "load");
+    await expect(table).toHaveValue("load");
+    expect(await link()).toBe("load");
+    await table.selectOption({ label: "V5 / V3 / EN / V1" });
+    expect(await link()).toBe("rails");
+    expect(new URL(page.url()).searchParams.get("persistence")).toBe("rails");
+
+    await page.goto((await page.locator("#share a").getAttribute("href"))!);
+    await viewReady(page);
+    await expect(view).toHaveAttribute("persistence", "rails");
+    await expect(table).toHaveValue("rails");
+    await expect(view.locator(".persistence")).toBeVisible();
+    await table.selectOption({ label: "None" });
+    expect(await link()).toBeNull();
+    expect(new URL(page.url()).searchParams.has("persistence")).toBe(false);
+
+    // A table the sidecar doesn't have: the timeline, the dropdown at None, and a link naming none.
+    await page.goto(`${SITE}open.html?src=${src}&persistence=nope`);
+    await viewReady(page);
+    await expect(table).toHaveValue("");
+    await expect.poll(link).toBeNull();
+    await expect(view.locator(".persistence")).toHaveCount(0);
+  });
+
   test("served by tickwave open (?local), shows the recording without the forms or a link to share, from the first paint", async ({ page }) => {
     // The forms' display when the parser first adds them: hidden before anything is drawn.
     await page.addInitScript(() => {
