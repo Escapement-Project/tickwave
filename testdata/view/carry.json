@@ -1,5 +1,5 @@
 {
-  "about": "The notes made on a capture and its decoders, carried into the sidecar of the recording Save writes from it, as site/carry.ts carries them and the native viewer with it. Each case gives the capture's hand-written `notes`, each with its `fields` as the file holds them and its ticks (`start`, `end`, null for a point) and `channels` (null for every channel); its `[[decode]]` `tables`; and what Save keeps: each kept `channels` entry `[its name in the capture, {name, moved, from, to}]`, its new name, its move and the part of its data kept, all in the capture's ticks; the capture's axis `from` and the saved recording's `to`, each a timebase (ticks a second, `num` over `den`) and the tick where the source's tick 0 lies, `to` with its length. `expect` holds the carried notes' `fields`, in order, whole: a time is a decimal with a unit where one reads back as the same tick, else ticks; the decoders kept, reading the channels' new names; the counts of notes `outside` what was kept and of what was left out; and `said`, what Save says of them, null for nothing. `rescale` rows hold a tick at one timebase as the nearest tick at another, halves away from zero.",
+  "about": "The notes made on a capture and its decoders, carried into the sidecar of the recording Save writes from it, as site/carry.ts carries them and the native viewer with it. Each case gives the capture's hand-written `notes`, each with its `fields` as the file holds them and its ticks (`start`, `end`, null for a point) and `channels` (null for every channel); its `[[decode]]` `tables`; and what Save keeps: each kept `channels` entry `[its name in the capture, {name, moved, from, to}]`, its new name, its move and the part of its data kept, all in the capture's ticks; the capture's axis `from` and the saved recording's `to`, each a timebase (ticks a second, `num` over `den`) and the tick where the source's tick 0 lies, `to` with its length. `expect` holds the carried notes' `fields`, in order, whole: a time is a decimal with a unit where one reads back as the same tick, else ticks; the decoders kept, reading the channels' new names; the counts of notes `outside` what was kept and of what was left out; and `said`, what Save says of them, null for nothing. A case with `bundled` true is Save with its sidecar, which saves the sidecar in the recording. `rescale` rows hold a tick at one timebase as the nearest tick at another, halves away from zero.",
   "source": "site/carry.ts",
   "cases": [
     {
@@ -130,6 +130,27 @@
         "said": "The new sidecar holds 2 decoders from the capture. Left out: 2 decoders on channels not kept."
       },
       "note": "mem is listed before noisy, the decoder it reads, which goes."
+    },
+    {
+      "name": "Save with its sidecar says the sidecar it saved in the recording holds what it carried",
+      "notes": [{"fields": {"id": "clk"}, "start": 2000, "end": null, "channels": ["CLK"]}],
+      "tables": [
+        {"id": "noisy", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "NOISE"}, "settings": {}}
+      ],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 0, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "length": 10000}},
+      "bundled": true,
+      "expect": {
+        "fields": [
+          {"id": "clk", "start": "2.000 ms", "channels": ["CLK"]}
+        ],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 1,
+        "said": "The sidecar saved in the recording holds 1 note from the capture. Left out: 1 decoder on channels not kept."
+      }
     },
     {
       "name": "Save says nothing where there were neither notes nor decoders",

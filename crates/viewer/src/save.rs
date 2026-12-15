@@ -335,7 +335,7 @@ fn carried(
     let Carry {
         carrying,
         kept,
-        bundle: _,
+        bundle,
     } = carry;
     let Carrying {
         hand,
@@ -381,7 +381,7 @@ fn carried(
         length: header.length,
     };
     let c = carry::carry(&notes, &tables, &saved);
-    let said = carry::carried_text(&c);
+    let said = carry::carried_text(&c, bundle);
     if c.fields.is_empty() && c.decode.is_empty() {
         return Ok((None, said));
     }

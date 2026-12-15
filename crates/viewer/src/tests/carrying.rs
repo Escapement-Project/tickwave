@@ -253,7 +253,8 @@ fn save_carries_the_notes_into_the_recordings_sidecar() {
 
 /// Save with its sidecar, on once there are notes on the capture, writes the recording with the
 /// carried sidecar bundled in it, under the sidecar's own name and with a new file's mode; the
-/// recording opens with it as its own, saved, so Shape again asks nothing.
+/// recording opens with it as its own, saved, so the bar says so, the toolbar says nothing of a new
+/// sidecar, and Shape again asks nothing.
 #[test]
 fn save_with_its_sidecar_bundles_the_notes() {
     let dir = tempfile::tempdir().unwrap();
@@ -279,6 +280,9 @@ fn save_with_its_sidecar_bundles_the_notes() {
     assert!(files["bundled.annotations.toml"].contains("id = \"every\""));
     assert!(!shown.unsaved(), "the bundle is its own");
     assert!(!to.with_file_name("bundled.tickwave.partial").exists());
+    let said = "The sidecar saved in the recording holds 1 note from the capture.";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
+    assert_eq!(capture(&mut app).status_line(), None, "nothing new to save");
     #[cfg(unix)]
     assert_eq!(
         file_mode(&to),

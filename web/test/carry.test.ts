@@ -14,6 +14,7 @@ interface Case {
   readonly notes: Note[];
   readonly tables: Analysis[];
   readonly saved: { channels: [string, Kept][]; from: Axis; to: Axis & { length: number } };
+  readonly bundled?: boolean;
   readonly expect: Record<string, unknown>;
 }
 
@@ -25,7 +26,7 @@ const table = JSON.parse(readFileSync(new URL("../../testdata/view/carry.json", 
 for (const c of table.cases) {
   test(c.name, () => {
     const carried = carry(c.notes, c.tables, { ...c.saved, channels: new Map(c.saved.channels) });
-    assert.deepEqual({ ...carried, said: carriedText(carried) }, c.expect);
+    assert.deepEqual({ ...carried, said: carriedText(carried, c.bundled) }, c.expect);
   });
 }
 
