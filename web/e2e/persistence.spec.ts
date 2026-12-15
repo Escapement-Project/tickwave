@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
+import { fromMenu, menuButton, menuItems } from "./menus.ts";
 
 const BUNDLE = "fixtures/persistence.bundle.tickwave";
 
@@ -120,6 +120,14 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   expect(new Set(known.map((k) => k.width)).size, JSON.stringify(known)).toBe(1);
   expect(await heights(view)).toEqual(before);
   expect(await shaded(view)).toBeGreaterThan(500);
+  // The menu's Fit says what Home fits here.
+  const fitWords = async () => {
+    await menuButton(view, "toolbar").click();
+    const words = await menuItems(view, "toolbar").first().textContent();
+    await page.keyboard.press("Escape");
+    return words;
+  };
+  expect(await fitWords()).toMatch(/^Fit the window around each occurrence/);
   // The plot names the table and says its key.
   expect(await plot.getAttribute("aria-label")).toMatch(new RegExp(`^Persistence view of Both lines about each SWCLK rise, share of ${all} occurrences\\. Left and right arrows pan`));
   // The timeline's parts are hidden, the stepper and Panel keeping their room.
@@ -142,6 +150,7 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   expect(await view.evaluate((v) => (v as View).window)).toEqual(window);
   expect(await view.evaluate((v) => v.shadowRoot!.querySelector(".key")!.textContent)).toBe(roles);
   expect(await plot.getAttribute("aria-label")).toBe(timeline);
+  expect(await fitWords()).toMatch(/^Fit the whole capture/);
   expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".plot > canvas")!).visibility)).toBe("visible");
   expect((await seen(page)).errors).toEqual([]);
 });
@@ -362,7 +371,7 @@ test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag 
   await fromMenu(view, "toolbar", /^Zoom in/);
   await expect.poll(() => drawn(view)).not.toBe(before);
   await settled();
-  await fromMenu(view, "toolbar", /^Fit the whole capture/);
+  await fromMenu(view, "toolbar", /^Fit the window around each occurrence/);
   await settled();
   expect(await drawn(view)).toBe(whole);
 

@@ -550,7 +550,11 @@ export class TickwaveView extends TickwaveElement {
         const a = this.#decoding.decode?.analyses ?? null;
         return [
           // A persistence view showing takes them, as it takes the keys.
-          { label: "Fit the whole capture", keys: "Home", run: () => this.#persistence.fit() || this.#fit() },
+          {
+            label: this.#persistence.id === null ? "Fit the whole capture" : "Fit the window around each occurrence",
+            keys: "Home",
+            run: () => this.#persistence.fit() || this.#fit(),
+          },
           { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#persistence.zoom(1 / 1.6) || this.#zoomBy(1 / 1.6, null) },
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
           { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#decoding.addDecoder(() => more.button) },
