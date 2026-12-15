@@ -2,6 +2,7 @@
 // /tickwave/. Expected values come from the converter's own report or by hand, not from the site.
 
 import { test, expect, type Page } from "@playwright/test";
+import { menuItems } from "./menus.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 
 const SITE = "/dist/site/";
@@ -178,6 +179,55 @@ test.describe("the viewer", () => {
     await expect(table).toHaveValue("");
     await expect.poll(link).toBeNull();
     await expect(view.locator(".persistence")).toHaveCount(0);
+  });
+
+  test("the dropdown follows the sidecar's tables: a decoder change that would leave one without its analysis doesn't go into the sidecar, and a sidecar handed in without the table shown drops it and the link's name for it", async ({ page }) => {
+    const sidecar = readFileSync("fixtures/identify-swd.annotations.toml", "utf8")
+      .replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.3"')
+      .replace(
+        'include = ["identify-swd.swd.jsonl"]\n',
+        'include = ["identify-swd.swd.jsonl"]\n\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+          '[[persistence]]\nid = "rises"\nanchor = "SWCLK:rise"\naround = "-1us..3us"\ntraces = [{ channel = "SWDIO" }]\n\n' +
+          '[[persistence]]\nid = "transfers"\nanchor = "wire/transfer"\naround = "-1us..12us"\ntraces = [{ channel = "SWDIO" }]\n',
+      );
+    expect(sidecar).toContain('id = "transfers"');
+    await page.route("**/fixtures/tables.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+    await page.addInitScript(() => {
+      const w = window as unknown as { told: string[][] };
+      w.told = [];
+      document.addEventListener("tickwave-persistences", (e) => w.told.push((e as CustomEvent).detail.persistences.map((t: { id: string }) => t.id)));
+    });
+    const told = () => page.evaluate(() => (window as unknown as { told: string[][] }).told);
+    await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/tables.annotations.toml`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const options = () => page.locator("#table option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    await expect.poll(options).toEqual(["", "rises", "transfers"]);
+    expect(await told()).toEqual([["rises", "transfers"]]);
+    // SWD removed from its name's ⋯: the sidecar would no longer check, so it keeps the decoder.
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "SWD", exact: true })).focus();
+    await view.getByRole("button", { name: "More for SWD", exact: true }).click();
+    await menuItems(view, "track").filter({ visible: true }).getByText("Remove", { exact: true }).click();
+    await expect(page.locator("#edit-state")).toHaveText(`The decoders' change can't go into the sidecar: persistence 2 ("transfers"): anchor "wire/transfer": no analysis "wire"`);
+    expect(await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText)).toContain('id = "wire"');
+    expect(await options()).toEqual(["", "rises", "transfers"]);
+    expect(await told()).toEqual([["rises", "transfers"]]);
+
+    // A sidecar handed to the view without the table shown: the dropdown follows, the view shows the
+    // timeline, and the link names none.
+    const table = page.getByLabel("Persistence view", { exact: true });
+    await table.selectOption("rises");
+    const link = () => page.locator("#share a").getAttribute("href").then((h) => new URL(h!).searchParams.get("persistence"));
+    expect(await link()).toBe("rises");
+    const text = (await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText))!;
+    const without = text.replace(/\[\[persistence\]\]\nid = "rises"\n[\s\S]*?(?=\[\[persistence\]\])/, "");
+    expect(without).not.toContain('id = "rises"');
+    await view.evaluate((v, t) => ((v as unknown as { annotationsText: string }).annotationsText = t), without);
+    await expect.poll(options).toEqual(["", "transfers"]);
+    await expect(view).not.toHaveAttribute("persistence");
+    await expect(table).toHaveValue("");
+    await expect.poll(link).toBeNull();
   });
 
   test("served by tickwave open (?local), shows the recording without the forms or a link to share, from the first paint", async ({ page }) => {

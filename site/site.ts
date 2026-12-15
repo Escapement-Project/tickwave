@@ -281,25 +281,22 @@ function openPage(): void {
       } else say(explain(error, src, name));
     });
     here.append(view);
-    // The sidecar's tables, once it is in, where it holds any: one dropdown, None its first choice.
-    view.addEventListener(
-      "tickwave-ready",
-      () => {
-        if (token !== opened) return;
-        const listed = (view as TickwaveView).persistences;
-        table.replaceChildren(new Option("None", ""), ...listed.map((t) => new Option(t.label, t.id)));
-        // A table the sidecar doesn't have leaves the timeline shown, as the view says, and the
-        // link names none.
-        const asked = view.getAttribute("persistence");
-        if (asked !== null && !listed.some((t) => t.id === asked)) {
-          view.removeAttribute("persistence");
-          relink();
-        }
-        table.value = view.getAttribute("persistence") ?? "";
-        tables.hidden = listed.length === 0;
-      },
-      { once: true },
-    );
+    // The sidecar's tables, as it is read and each time they change, where it holds any: one
+    // dropdown, None its first choice.
+    view.addEventListener("tickwave-persistences", (e) => {
+      if (token !== opened) return;
+      const listed = (e as CustomEvent<{ persistences: { id: string; label: string }[] }>).detail.persistences;
+      table.replaceChildren(new Option("None", ""), ...listed.map((t) => new Option(t.label, t.id)));
+      // A table the sidecar doesn't have, or no longer has, leaves the timeline shown, as the view
+      // says, and the link names none.
+      const asked = view.getAttribute("persistence");
+      if (asked !== null && !listed.some((t) => t.id === asked)) {
+        view.removeAttribute("persistence");
+        relink();
+      }
+      table.value = view.getAttribute("persistence") ?? "";
+      tables.hidden = listed.length === 0;
+    });
     const recording = link ? decodeURIComponent(new URL(src, location.href).pathname.split("/").pop() || "recording.tickwave") : name;
     // A recording the page converts or merges has its sidecar saved by Save's control; one from this
     // computer as it came, by the editor's, which can put it in the recording too.

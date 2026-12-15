@@ -441,6 +441,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#loaded = null;
       this.#missing = null;
       this.clearProblems();
+      this.forgetPersistences();
       this.#readSpans = [];
       sidecarAhead(src, annotations);
       loadHead(src)
@@ -452,6 +453,7 @@ export class TickwaveInset extends TickwaveElement {
             for (const e of l.annotations.errors) this.fail(named("TickwaveSidecarError", e));
             for (const n of l.annotations.notes) this.note(n);
             this.#show();
+            this.tellPersistences(this.persistences);
           },
           (e) => {
             // A load the inset has moved on from says nothing about the one it shows now. A failed
@@ -515,6 +517,7 @@ export class TickwaveInset extends TickwaveElement {
           if (span) this.#readSpans.push(span);
           this.#loaded = { ...this.#loaded, annotations };
           this.#show();
+          this.tellPersistences(this.persistences);
         },
         // What was read stays; a span that failed is not asked for again until the view moves
         // past it, nor every annotation for one not found.

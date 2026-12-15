@@ -721,7 +721,8 @@ export class TickwaveView extends TickwaveElement {
    * The name each channel shows under, by its recorded name, as a page renaming it has it: the
    * names column, the summary's facts, the readout and the controls' names give it. Nothing else
    * changes: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events
-   * keep the recorded name, but for `tickwave-summary`, which gives the summary's facts. A name left
+   * keep the recorded name, but for `tickwave-summary`, which gives the summary's facts, and
+   * `persistences` and `tickwave-persistences`, whose labels name channels as shown. A name left
    * empty, or set to the recorded one, shows the recorded one.
    */
   get names(): Record<string, string> {
@@ -735,6 +736,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.shownNames = shown;
     this.#renderSummary();
     if (!this.#loaded) return;
+    if (this.#annotated) this.tellPersistences(this.persistences);
     // The names column takes the widest name.
     this.#layout(true);
     this.#plot.invalidate();
@@ -842,6 +844,7 @@ export class TickwaveView extends TickwaveElement {
       this.#loaded = null;
       this.#readyFired = false;
       this.#annotated = false;
+      this.forgetPersistences();
       this.#plot.emptyLane = null;
       this.clearProblems();
       const text = this.#annotationsText;
@@ -1123,6 +1126,7 @@ export class TickwaveView extends TickwaveElement {
     const pending = this.#pendingWindow;
     if (pending) this.#showTicks(pending[0], pending[1]);
     this.#persistence.sync(this.getAttribute("persistence"), this.#annotated);
+    if (this.#annotated) this.tellPersistences(this.persistences);
   }
 
   /** The plot's accessible name: a persistence view's while one shows (`PersistenceView`), else the

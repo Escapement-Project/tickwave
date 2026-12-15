@@ -234,3 +234,27 @@ test("scale sets an inset's window from the anchor, so two insets side by side r
   await inset.evaluate((i) => (i as Inset).settled());
   expect(Math.abs((await timeAt(page, inset, 10.5)) - 300)).toBeLessThanOrEqual(2);
 });
+
+test("an inset tells its persistence views once its sidecar is read, none included, the property holding the list as it is told", async ({ page }) => {
+  type Told = { detail: { id: string; label: string }[]; property: { id: string; label: string }[] };
+  await page.addInitScript(() => {
+    const w = window as unknown as { told: Told[] };
+    w.told = [];
+    document.addEventListener("tickwave-persistences", (e) => {
+      w.told.push({ detail: (e as CustomEvent).detail.persistences, property: (e.target as Inset).persistences });
+    });
+  });
+  const told = () => page.evaluate(() => (window as unknown as { told: Told[] }).told);
+  const inset = page.locator("#i");
+  await page.goto("/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=dpidr-read");
+  await inset.evaluate((i) => (i as Inset).settled());
+  await expect.poll(told).toEqual([{ detail: [], property: [] }]);
+
+  await page.goto("/e2e/pages/inset.html?src=fixtures/persistence-analog.bundle.tickwave&annotation=load-on&persistence=rails");
+  await inset.evaluate((i) => (i as Inset).settled());
+  const tables = [
+    { id: "rails", label: "V5 / V3 / EN / V1" },
+    { id: "load", label: "The load" },
+  ];
+  await expect.poll(told).toEqual([{ detail: tables, property: tables }]);
+});

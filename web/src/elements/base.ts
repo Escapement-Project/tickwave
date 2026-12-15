@@ -304,4 +304,23 @@ export abstract class TickwaveElement extends HTMLElement {
   protected emit(name: string, detail: unknown): void {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
   }
+
+  /** The persistence views last told, as JSON; null before the first since `forgetPersistences`. */
+  #persistencesTold: string | null = null;
+
+  /** Tells the page `persistences`, the element's property as it is now, with
+   * `tickwave-persistences`: the first time since `forgetPersistences`, and again whenever a table's
+   * id or label, or their order, has changed since. Called once the sidecar is read, and after each
+   * change to what the element shows of it. */
+  protected tellPersistences(persistences: { id: string; label: string }[]): void {
+    const told = JSON.stringify(persistences);
+    if (told === this.#persistencesTold) return;
+    this.#persistencesTold = told;
+    this.emit("tickwave-persistences", { persistences });
+  }
+
+  /** Another recording or sidecar: its first read is told even where it lists none. */
+  protected forgetPersistences(): void {
+    this.#persistencesTold = null;
+  }
 }

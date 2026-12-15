@@ -8,7 +8,7 @@
 // annotations and aliases name, a paint filter, a table the decode refuses, and a grid past the
 // most a fold counts at the page's pixel ratio.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fromMenu, menuButton, menuItems } from "./menus.ts";
@@ -796,4 +796,71 @@ test("a host's sidecar gives its tables: a span its annotation or its alias name
   await expect(view.locator(".key .counted > span").first()).toHaveText(why);
   await expect.poll(() => errors).toEqual([`persistence "kind": ${why}`]);
   await expect(view.locator('[part="notice"]')).toContainText(why);
+});
+
+test("the view tells its persistence views once its sidecar is read, none included, and again whenever an id, a label or their order changes, a failed read leaving none", async ({ page }) => {
+  type Told = { detail: { id: string; label: string }[]; property: { id: string; label: string }[] };
+  await page.addInitScript(() => {
+    const w = window as unknown as { told: Told[]; folds: number };
+    [w.told, w.folds] = [[], 0];
+    document.addEventListener("tickwave-persistences", (e) => {
+      w.told.push({ detail: (e as CustomEvent).detail.persistences, property: (e.target as View).persistences });
+    });
+    document.addEventListener("tickwave-persistence", (e) => {
+      if ((e as CustomEvent).detail.complete) w.folds++;
+    });
+  });
+  const told = () => page.evaluate(() => (window as unknown as { told: Told[] }).told);
+  const view = page.locator("#v");
+  const settled = () => view.evaluate((v) => (v as View).settled());
+
+  // No sidecar: told once, with none.
+  await page.goto("/e2e/pages/view.html?open");
+  await settled();
+  await expect.poll(told).toEqual([{ detail: [], property: [] }]);
+
+  await page.goto("/e2e/pages/view.html?open&annotations=fixtures/persistence.annotations.toml");
+  await settled();
+  await expect.poll(async () => (await told()).length).toBe(1);
+  const ids = ["times", "hand", "alias", "target", "whole", "kind"];
+  expect((await told())[0].detail.map((t) => t.id)).toEqual(ids);
+
+  // A table's window changed, which the shown fold folds again for: not told.
+  const text = readFileSync(resolve(import.meta.dirname, "..", "fixtures/persistence.annotations.toml"), "utf8");
+  const give = (t: string) => view.evaluate((v, t) => ((v as unknown as { annotationsText: string }).annotationsText = t), t);
+  await view.evaluate((v) => v.setAttribute("persistence", "times"));
+  await expect.poll(() => page.evaluate(() => (window as unknown as { folds: number }).folds)).toBe(1);
+  const wider = text.replace('id = "times"\nanchor = "SWCLK:rise"\naround = "-1us..3us"', 'id = "times"\nanchor = "SWCLK:rise"\naround = "-2us..3us"');
+  expect(wider).not.toBe(text);
+  await give(wider);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { folds: number }).folds)).toBe(2);
+  expect(await told()).toHaveLength(1);
+
+  // A label given, a table dropped, a channel's shown name in the labels, and a sidecar that no
+  // longer reads: each told once.
+  const labelled = wider.replace('id = "times"\n', 'id = "times"\nlabel = "Rises"\n');
+  await give(labelled);
+  await expect.poll(async () => (await told()).length).toBe(2);
+  expect((await told())[1].detail[0]).toEqual({ id: "times", label: "Rises" });
+  const dropped = labelled.replace(/\[\[persistence\]\]\nid = "hand"\n[\s\S]*?(?=\[\[persistence\]\])/, "");
+  expect(dropped).not.toContain('id = "hand"');
+  await give(dropped);
+  await expect.poll(async () => (await told()).length).toBe(3);
+  expect((await told())[2].detail.map((t) => t.id)).toEqual(ids.filter((id) => id !== "hand"));
+  await view.evaluate((v) => ((v as unknown as { names: Record<string, string> }).names = { SWCLK: "Clock" }));
+  await expect.poll(async () => (await told()).length).toBe(4);
+  expect((await told())[3].detail.find((t) => t.id === "whole")).toEqual({ id: "whole", label: "Clock" });
+  await give("format = [[[");
+  await expect.poll(async () => (await told()).length).toBe(5);
+  expect((await told())[4].detail).toEqual([]);
+  // Another recording, with no sidecar: its first read is told, though the list was empty before.
+  await view.evaluate((v) => {
+    (v as unknown as { annotationsText: string | null }).annotationsText = null;
+    v.removeAttribute("annotations");
+    v.setAttribute("src", "../../fixtures/swd50-cut.tickwave");
+  });
+  await expect.poll(async () => (await told()).length).toBe(6);
+  expect((await told())[5].detail).toEqual([]);
+  // The property holds each list as it is told.
+  for (const t of await told()) expect(t.property).toEqual(t.detail);
 });
