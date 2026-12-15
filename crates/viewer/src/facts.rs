@@ -1,7 +1,6 @@
 //! A recording's details as the Open page lists them under "Recording details" (site/facts.ts): a
 //! label and a value a row, both held to testdata/view/facts.json.
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use escapement_tickwave_egui::view::format::header::{Kept, Offset, RateOrigin, SourceHeader};
@@ -72,13 +71,10 @@ fn entries(map: &BTreeMap<String, String>) -> Vec<(&String, &String)> {
             .then(|| k.parse::<u32>().ok().filter(|&n| n != u32::MAX))
             .flatten()
     };
-    let mut out: Vec<_> = map.iter().collect();
-    out.sort_by(|(a, _), (b, _)| match (index(a), index(b)) {
-        (Some(x), Some(y)) => x.cmp(&y),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    });
+    // Each index is a key's alone, so the indices sort unstably; the rest keep the map's order.
+    let (mut out, rest): (Vec<_>, Vec<_>) = map.iter().partition(|(k, _)| index(k).is_some());
+    out.sort_unstable_by_key(|(k, _)| index(k));
+    out.extend(rest);
     out
 }
 
