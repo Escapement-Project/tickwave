@@ -169,12 +169,13 @@ the plot describes the capture. Grips and trim bars in the plot, the list's Time
 the selection move and trim its channels, and a name typed in the list shows in the plot as it is
 typed. Save writes the recording where you choose, with the list's settings and the plot's moves and
 trims, and opens it; Shape again goes back to the capture. A capture shaped and not saved asks
-before the window closes or another file opens. A file cut off before its end offers Repair a copy…,
-which writes a repaired copy where you choose and opens it. One read by its address or from a zip
-says to download or unzip it first, then finish it with `tickwave repair`. View → Recording details
-lists the recording's details as the Open page does, and the window takes the recording's title. A
-sidecar with no file on disk to write to, as one read by its address or from a zip, asks where on
-its first save.
+before the window closes or another file opens. Notes and decoders on a shaped capture go into the
+recording Save writes, in a new sidecar beside it or, with Save with its sidecar, bundled in it. A
+file cut off before its end offers Repair a copy…, which writes a repaired copy where you choose and
+opens it. One read by its address or from a zip says to download or unzip it first, then finish it
+with `tickwave repair`. View → Recording details lists the recording's details as the Open page
+does, and the window takes the recording's title. A sidecar with no file on disk to write to, as one
+read by its address or from a zip, asks where on its first save.
 
 `tickwave-viewer` reads the sidecar beside the recording, or one you open. Where a sidecar has
 problems, it lists them a line each and opens the recording without it. The annotations on the

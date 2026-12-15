@@ -157,6 +157,15 @@ capture as it was, and nothing at the destination. The recording saved then open
 in Save's place, goes back to the capture with the list and the plot as you left them. Closing the
 window or opening another file with a capture shaped and not saved asks first.
 
+Notes and decoders you add to a shaped capture go into the recording Save writes. The editor says so
+where it would name its sidecar file, and has no save of its own. A note on one channel moves with
+that channel, in the plot and in the editor's list and form, while the capture keeps it where it was
+written. Save carries the notes and decoders into a new sidecar for the saved recording, each
+channel under its new name, and the bar says what it carried and what it left out. The new sidecar
+opens with the recording, not saved yet, and the editor's Save writes it beside the recording. Save
+with its sidecar, in Save's ▾, writes the recording with the sidecar bundled in it instead. Shape
+again asks before it drops notes on the saved recording that aren't saved.
+
 A `.zip` opens just as the files in it would, whatever folders it keeps them in, and the viewer
 refuses one as the Open page does, such as a zip holding two files of one name. The viewer reads a
 file the zip stores as it is straight from the zip, and unzips a deflated one into a file of its own
