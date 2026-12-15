@@ -189,8 +189,8 @@ channels, names, units, title, metadata and encoding, and the plot's moves, trim
 Each recording's generated annotations go into the merged recording, and those written by hand stay
 out, as their times are their own recording's. While it merges, Cancel stands in Save's place. The
 merged recording then opens, and the bar says its size, how long the merge took, and what the merge
-left out or renamed. Save with its sidecar is off on a merge. Shape again goes back to the merge as
-you left it.
+carried, left out or renamed. Save with its sidecar is off on a merge. Shape again goes back to the
+merge as you left it.
 
 A `.zip` opens just as the files in it would, whatever folders it keeps them in, and the viewer
 refuses one as the Open page does, such as a zip holding two files of one name. The viewer reads a
