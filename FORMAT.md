@@ -1527,7 +1527,10 @@ and takes its items as it takes any channel's, so the content id, the overview a
 what the items would give. The open block closes at `span`'s start, and the copied block at its end.
 A gap goes in before the block that lists it, and a run before its first sample. So a block that
 lists a gap ending after its first edge, or holds a run starting after its first sample, goes in as
-items.
+items. The encoder copies the blocks it is given for a channel, each at its start in axis order,
+and copies no item between them. A merge gives it a channel's blocks where the channel isn't cut,
+stretched or moved by part of one of its recording's ticks, holds no gap or break, and its
+recording's ticks are a whole number of the merged recording's.
 
 **Flush.** `flush(before)` promises `before`, closes at `before` every channel's open block that
 holds an item, or the end of a gap it has taken, before it, and then writes one known-through record

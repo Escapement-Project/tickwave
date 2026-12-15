@@ -2,9 +2,16 @@
 
 ## Unreleased
 
+`tickwave merge` and the Open page's merge copy each channel's blocks as its recording holds them,
+rather than compressing them again. A channel is encoded again where it can't be copied: it is cut,
+stretched or moved by part of a tick of its recording, it holds a gap or a break, or its
+recording's ticks aren't a whole number of the merge's. `--level` and `--block-kib` apply to those
+channels alone.
+
 The format crate's `Writer::copy_block` takes a block whole from another recording of the same
-source, writing its frame as it is. Rust callers matching `WriteError` or `EncodeError` need a
-wildcard arm: both can gain variants.
+source, writing its frame as it is, and `encode::Options::copied` gives the encoder a channel's
+blocks to take that way. Rust callers matching `WriteError` or `EncodeError` need a wildcard arm:
+both can gain variants.
 
 `tickwave merge --anchor` lines recordings up by an event each one saw: the start of an annotation,
 `@<id>`, or a digital channel's first rising or falling edge, `<channel>:rise` or `<channel>:fall`,

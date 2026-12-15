@@ -193,7 +193,9 @@ The first recording needs an anchor whenever another has one, and a recording ta
 | `--keep <name>=<from>..<to>` | keep only that part of a channel, in its own recording's time before any move |
 | `--unit <name>=<unit>` | an analog channel's unit |
 
-Here `<name>` is the name the channel takes in the merged recording. `-o`, `--title`, `--meta`, `--level`, `--block-kib` and `--open` work as they do for a conversion. Each recording's own title and metadata stay with its sources, where `tickwave info` and the Open page's details list them.
+Here `<name>` is the name the channel takes in the merged recording. `-o`, `--title`, `--meta` and `--open` work as they do for a conversion. Each recording's own title and metadata stay with its sources, where `tickwave info` and the Open page's details list them.
+
+A merge copies each channel's blocks as its recording holds them, already compressed, rather than compressing them again. It encodes a channel again where it can't copy it: the channel is cut, stretched or moved by part of one of its recording's ticks, it has a gap or a break, or its recording's ticks aren't a whole number of the merged recording's. `--level` and `--block-kib` apply to those channels alone. Either way the merged recording holds the same edges and samples.
 
 A recording's generated annotations come with it, from its decoders' files, bundled or in a sidecar beside it. Their times move with the recording, and [ANNOTATIONS.md](https://github.com/Escapement-Project/tickwave/blob/main/ANNOTATIONS.md#merging) says how their names follow the merge's. Annotations written by hand don't come, since their times are the recording's own, and `merge` says how many it left out. A derived channel, such as power from a current and a voltage, comes as long as both its channels do, moved and trimmed alike.
 
