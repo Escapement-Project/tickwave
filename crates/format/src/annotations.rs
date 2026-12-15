@@ -86,7 +86,7 @@ type Map = serde_json::Map<String, Value>;
 /// keys it doesn't know of each annotation, role, `[view]`, `[[decode]]` and `[[overlay]]` table
 /// the file holds, and of each overlay's traces.
 fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
-    file.retain(|k, _| known(top, k, "", left));
+    keep_known(file, top, "", left);
     if let Some(Value::Array(list)) = file.get_mut("annotation") {
         for a in list.iter_mut().filter_map(Value::as_object_mut) {
             known_entry(a, left);
@@ -94,23 +94,23 @@ fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
     }
     if let Some(Value::Array(list)) = file.get_mut("role") {
         for r in list.iter_mut().filter_map(Value::as_object_mut) {
-            r.retain(|k, _| known(&roles::KEYS, k, "role.", left));
+            keep_known(r, &roles::KEYS, "role.", left);
         }
     }
     if let Some(Value::Array(list)) = file.get_mut("decode") {
         for t in list.iter_mut().filter_map(Value::as_object_mut) {
-            t.retain(|k, _| known(&analyses::KEYS, k, "decode.", left));
+            keep_known(t, &analyses::KEYS, "decode.", left);
         }
     }
     if let Some(Value::Object(v)) = file.get_mut("view") {
-        v.retain(|k, _| known(&view::KEYS, k, "view.", left));
+        keep_known(v, &view::KEYS, "view.", left);
     }
     if let Some(Value::Array(list)) = file.get_mut("overlay") {
         for o in list.iter_mut().filter_map(Value::as_object_mut) {
-            o.retain(|k, _| known(&overlays::KEYS, k, "overlay.", left));
+            keep_known(o, &overlays::KEYS, "overlay.", left);
             if let Some(Value::Array(traces)) = o.get_mut("traces") {
                 for t in traces.iter_mut().filter_map(Value::as_object_mut) {
-                    t.retain(|k, _| known(&overlays::TRACE_KEYS, k, "overlay.traces.", left));
+                    keep_known(t, &overlays::TRACE_KEYS, "overlay.traces.", left);
                 }
             }
         }
@@ -120,11 +120,11 @@ fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
 /// As `known_file`, for one annotation's fields: and its `measure` where that names a `what` this
 /// reader doesn't know.
 fn known_entry(fields: &mut Map, left: &mut BTreeSet<String>) {
-    fields.retain(|k, _| known(&ENTRY_KEYS, k, "annotation.", left));
+    keep_known(fields, &ENTRY_KEYS, "annotation.", left);
     let Some(Value::Object(m)) = fields.get_mut("measure") else {
         return;
     };
-    m.retain(|k, _| known(&MEASURE_KEYS, k, "annotation.measure.", left));
+    keep_known(m, &MEASURE_KEYS, "annotation.measure.", left);
     if let Some(Value::String(what)) = m.get("what")
         && serde_json::from_value::<MeasureKind>(Value::String(what.clone())).is_err()
     {
@@ -133,12 +133,15 @@ fn known_entry(fields: &mut Map, left: &mut BTreeSet<String>) {
     }
 }
 
-/// Whether `key` is among `keys`; where not, it is named in `left` after `at`.
-fn known(keys: &[&str], key: &str, at: &str, left: &mut BTreeSet<String>) -> bool {
-    keys.contains(&key) || {
-        left.insert(format!("{at}{key}"));
-        false
-    }
+/// Leaves out of `fields` each key outside `keys`, naming it in `left` after `at`. One function
+/// for every table, so the reader holds one copy of `retain` for them all.
+fn keep_known(fields: &mut Map, keys: &[&str], at: &str, left: &mut BTreeSet<String>) {
+    fields.retain(|key, _| {
+        keys.contains(&key.as_str()) || {
+            left.insert(format!("{at}{key}"));
+            false
+        }
+    });
 }
 
 /// The hand-written file, from its TOML. A file of a later minor version has what this reader
