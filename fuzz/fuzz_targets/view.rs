@@ -1,6 +1,6 @@
 //! The view's `Recording::open` on any file, and on a file that opens: queries, an extend, the
-//! statistics, the markers by range and whole, edges read and counted, and the readers' helpers,
-//! at spans and columns the input picks.
+//! statistics, the markers by range and whole, edges read and counted, its persistence views and
+//! their rows, and the readers' helpers, at spans and columns the input picks.
 #![no_main]
 
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 
 use arbitrary::{Arbitrary, Unstructured};
 use escapement_tickwave_view::{
-    Cache, MarkerCursor, MarkerQuery, Query, Recording, probe, readouts, runs, spans,
+    Cache, MarkerCursor, MarkerQuery, Query, Recording, persistence, probe, readouts, runs, spans,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -103,6 +103,19 @@ fuzz_target!(|data: &[u8]| {
     let _ = readouts::format_interval(to.saturating_sub(from), rec.timebase(), step);
     let _ = readouts::format_brief(to.saturating_sub(from), rec.timebase(), step);
     let _ = readouts::format_rate(3, to.saturating_sub(from), rec.timebase(), 1, step);
+    if let Ok(tables) = rec.persistences() {
+        for p in &tables {
+            let _ = persistence::rows(p, |c| c < n);
+        }
+    }
+    let _ = persistence::shade(u32::from(a.columns), a.index);
+    let _ = persistence::reading_words(
+        to.saturating_sub(from),
+        rec.timebase(),
+        step,
+        u32::from(a.limit),
+        a.index,
+    );
     for c in 0..=n {
         let _ = rec.edges(c, from, to, &cancel);
         let _ = rec.edge_count(c, from, to, &cancel);

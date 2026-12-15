@@ -37,6 +37,30 @@ fn decoded(fixtures: &Path) -> Vec<u8> {
     out
 }
 
+/// The SWD fixture with a sidecar of persistence views bundled: an edge's anchor with a trace of
+/// its own anchor, and a kind's.
+fn persistence_bundle(fixtures: &Path) -> Vec<u8> {
+    use escapement_tickwave_format::bundle::{Tail, bundled_tail};
+    use escapement_tickwave_format::decode::from_memory;
+    let bytes = fs::read(fixtures.join("identify-swd.tickwave")).unwrap();
+    let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
+    let at = f.trailer.footer_offset as usize;
+    let record = &bytes[at..at + f.trailer.footer_len as usize];
+    let hand = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{}\"\n\n\
+         [[persistence]]\nid = \"eye\"\nanchor = \"SWCLK:rise\"\naround = \"-20ns..80ns\"\n\
+         traces = [{{ channel = \"SWDIO\" }}, {{ channel = \"SWDIO\", anchor = \"SWCLK:fall\" }}]\n\n\
+         [[persistence]]\nid = \"attach\"\nanchor = \"#attach\"\naround = \"0s..1us\"\n\
+         span = \"377ms..378ms\"\ntraces = [{{ channel = \"SWCLK\" }}]\n",
+        f.header.content_id
+    );
+    let files = BTreeMap::from([("identify-swd.annotations.toml".to_owned(), hand)]);
+    match bundled_tail(record, &f, files, 3, from_memory(&bytes)).unwrap() {
+        Tail::Append { keep, tail } => [&bytes[..keep as usize], &tail[..]].concat(),
+        Tail::Recut(_) => panic!("identify-swd's parts don't lie among its data"),
+    }
+}
+
 /// `len` bytes of a fixed stream from `seed`: a structured target reads any bytes as an input.
 fn noise(seed: u64, len: usize) -> Vec<u8> {
     let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
@@ -448,6 +472,7 @@ fn main() {
             .map(|p| (stem(p), fs::read(p).unwrap(), true)),
     );
     recordings.push(("revision".into(), revision(), false));
+    recordings.push(("persistence".into(), persistence_bundle(&fixtures), false));
 
     for (name, bytes, crafted) in &recordings {
         let (name, bytes, crafted) = (name.as_str(), &bytes[..], *crafted);
