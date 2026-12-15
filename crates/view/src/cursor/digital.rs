@@ -421,6 +421,29 @@ impl DigitalCursor {
         cancel: &AtomicBool,
         out: &mut Vec<Seen>,
     ) -> Result<Batch, Error> {
+        if self.shift != 0 {
+            return self.next_moved(rec, until, budget, cancel, out);
+        }
+        let mark = out.len();
+        let r = self.run(rec, until, budget, cancel, out);
+        if r.is_err() {
+            out.truncate(mark);
+        }
+        r
+    }
+
+    /// `next_in` on a moved channel: read unmoved, then moved. Out of line, so the unmoved read
+    /// that `Merge::run` inlines carries none of the move's work.
+    #[cold]
+    #[inline(never)]
+    fn next_moved(
+        &mut self,
+        rec: &Recording,
+        until: Until,
+        budget: &Budget,
+        cancel: &AtomicBool,
+        out: &mut Vec<Seen>,
+    ) -> Result<Batch, Error> {
         let mark = out.len();
         let r = self.run(rec, until.back(self.shift), budget, cancel, out);
         if r.is_err() {
