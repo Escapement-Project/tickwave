@@ -136,6 +136,18 @@ took and how each analog channel is stored. A list under the plot describes the 
 page's form does: a row for each channel, with its edges or samples, and what the reader left out
 and why.
 
+The plot and the list shape the capture together. Drag the grip at the left of a row's name sideways
+to move its channel in time, or up and down to move its row. An edge of it lands on another row's
+edge within a few pixels, unless you hold Alt. Drag the bar at either end of a channel's data to
+trim it, and the part left out fades. A focused grip takes ← and → to move its channel, Shift for
+ten times as far, and ↑ and ↓ to move its row. A focused bar takes ← and →, and Home on the start
+bar or End on the end bar keeps the channel's data from its start or to its end again. Time, at the
+end of a row, opens the channel's move and the span it keeps as fields, in ticks or as times such
+as `-40 ns`. They follow the grips and bars, and a time typed into one moves or trims the channel.
+Trim to the selection, on the bar under the toolbar, trims every channel to the span selected. A
+name typed for a channel shows in the plot as you type it, and a channel you don't take leaves the
+plot.
+
 A `.zip` opens just as the files in it would, whatever folders it keeps them in, and the viewer
 refuses one as the Open page does, such as a zip holding two files of one name. The viewer reads a
 file the zip stores as it is straight from the zip, and unzips a deflated one into a file of its own
