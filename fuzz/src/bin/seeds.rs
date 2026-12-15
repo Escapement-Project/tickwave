@@ -479,10 +479,11 @@ fn main() {
                 }
             };
             c.put(target, name, &prefixed(&s));
-            // The merge, as is and anchored: a fixture of digital channels, small enough to
-            // replay quickly.
-            if target == "against" && name == "identify-swd" {
-                for (what, mode) in [("merge", 2u8), ("anchored", 5)] {
+            // Behind each branch the first byte picks: 0 and 4 rebuild a merge's header, 1 and 3 a
+            // shaped conversion's, 2 merges it as it is and 5 anchored. A merge copies what it
+            // can of a recording that reads, so its blocks reach the writer whole.
+            if target == "against" {
+                for (what, mode) in [("shape", 1u8), ("merge", 2), ("anchored", 5)] {
                     c.put(
                         target,
                         &format!("{name}-{what}"),
