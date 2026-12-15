@@ -3,12 +3,15 @@
 //! web/test/convert.test.ts hold `import::capture` and the browser's converter to the same table.
 
 mod common;
+#[path = "../../import/tests/common/saleae_v0.rs"]
+mod saleae_v0;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::tickwave;
+use saleae_v0::v1_to_v0;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -57,31 +60,6 @@ fn data(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../testdata")
         .join(path)
-}
-
-/// A version 1 Saleae binary file as version 0 writes it, as import's tests write one
-/// (crates/import/tests/common/mod.rs).
-fn v1_to_v0(v1: &[u8]) -> Vec<u8> {
-    let kind = i32::from_le_bytes(v1[12..16].try_into().unwrap());
-    let mut v0 = v1[..8].to_vec();
-    v0.extend(0i32.to_le_bytes());
-    v0.extend(kind.to_le_bytes());
-    match kind {
-        // initial, begin, end, count, times
-        0 => {
-            v0.extend(&v1[24..28]);
-            v0.extend(&v1[36..]);
-        }
-        // begin, rate as u64, downsample, count, samples
-        1 => {
-            v0.extend(&v1[24..32]);
-            let rate = f64::from_le_bytes(v1[40..48].try_into().unwrap());
-            v0.extend((rate as u64).to_le_bytes());
-            v0.extend(&v1[48..]);
-        }
-        _ => panic!("type {kind}"),
-    }
-    v0
 }
 
 /// Where a case's capture is on disk: the fixture, or a copy under `scratch` made as the case

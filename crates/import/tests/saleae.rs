@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::v1_to_v0;
+use common::saleae_v0::v1_to_v0;
 use escapement_tickwave_format::model::{
     ChannelData, Gap, RateOrigin, Ratio, Sample, Samples, SourceFormat,
 };
@@ -507,12 +507,7 @@ fn reads_session50() {
 fn v0_copy(src: &str, test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let v1 = fs::read(entry.path()).unwrap();
-        fs::write(dir.join(entry.file_name()), v1_to_v0(&v1)).unwrap();
-    }
+    common::saleae_v0::v0_copy(Path::new(src), &dir);
     dir
 }
 

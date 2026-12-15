@@ -9,7 +9,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use common::v1_to_v0;
+use common::saleae_v0::v1_to_v0;
 use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{self, Keep, Pass, Progress, Settings, Step};

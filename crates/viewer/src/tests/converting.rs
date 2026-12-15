@@ -27,30 +27,9 @@ pub(super) fn data() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata"))
 }
 
-/// A version 0 copy of the Saleae export in `from`, in `to`, as Logic 8, Logic Pro 8 and Logic
-/// Pro 16 write them: no chunk count, no rate in a digital file, no trigger in an analog one
-/// (web/test/saleae-v0.ts writes the same).
-pub(super) fn v0_copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let v1 = std::fs::read(entry.path()).unwrap();
-        let kind = i32::from_le_bytes(v1[12..16].try_into().unwrap());
-        let mut v0 = v1[..8].to_vec();
-        v0.extend([0; 4]);
-        v0.extend(kind.to_le_bytes());
-        if kind == 0 {
-            v0.extend(&v1[24..28]);
-            v0.extend(&v1[36..]);
-        } else {
-            let rate = f64::from_le_bytes(v1[40..48].try_into().unwrap());
-            v0.extend(&v1[24..32]);
-            v0.extend((rate as u64).to_le_bytes());
-            v0.extend(&v1[48..]);
-        }
-        std::fs::write(to.join(entry.file_name()), v0).unwrap();
-    }
-}
+#[path = "../../../import/tests/common/saleae_v0.rs"]
+mod saleae_v0;
+pub(super) use saleae_v0::v0_copy;
 
 /// A capture of converted.json that a first conversion makes: a sigrok or VCD file's with no
 /// settings, or a Saleae export's with every channel under its own name and nothing else.
