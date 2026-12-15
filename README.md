@@ -148,6 +148,15 @@ Trim to the selection, on the bar under the toolbar, trims every channel to the 
 name typed for a channel shows in the plot as you type it, and a channel you don't take leaves the
 plot.
 
+Save, at the start of the bar, asks where to write the recording. It offers `<stem>.tickwave` beside
+the capture first, then wherever the last Save wrote. With the list and the plot as the capture
+opened, Save writes the recording it converted to. Otherwise it converts the capture again with the
+list's channels, names, units, rate, title, metadata and encoding, and the plot's moves and trims.
+While it converts, Cancel stands in Save's place and the bar says each pass. Cancel leaves the
+capture as it was, and nothing at the destination. The recording saved then opens, and Shape again,
+in Save's place, goes back to the capture with the list and the plot as you left them. Closing the
+window or opening another file with a capture shaped and not saved asks first.
+
 A `.zip` opens just as the files in it would, whatever folders it keeps them in, and the viewer
 refuses one as the Open page does, such as a zip holding two files of one name. The viewer reads a
 file the zip stores as it is straight from the zip, and unzips a deflated one into a file of its own
