@@ -203,7 +203,10 @@ converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a
 4 KiB, 381 KB, so that its blocks lie past an open's first read. And it writes decode records into
 recordings with `tickwave decode --record`: `decoding.record.tickwave` with
 `decoding.bundle.tickwave`'s own table, `swd-long.record.tickwave` with SWD, and
-`jtag-dap.record.tickwave` and `cjtag.record.tickwave` with the recipes above.
+`jtag-dap.record.tickwave` and `cjtag.record.tickwave` with the recipes above. For persistence
+views it writes `persistence.bundle.tickwave`, `swd-long.tickwave` with an SWD table and three
+views bundled, and `persistence-analog.bundle.tickwave`, the overlaid rails of `overlaid.tickwave`
+with two.
 
 `scripts/swd-annotations.ts` decodes SWD in a `.tickwave` (through the same WASM code, in Node) or a
 `.tickwavefx`: line resets, the JTAG-to-SWD select, and each transfer with its request, acknowledge
@@ -247,8 +250,9 @@ URLs.
 
 Protocol decoding has a worker and a module of its own, `tickwave-decode-worker.js` and
 `tickwave-decode.wasm`, which sit beside `tickwave.js` too. A page only loads them when it first
-decodes a recording. It starts that worker the way it starts the decoder's, so they can be on
-another site as well. DECODING.md, "In the browser", says how it reads a recording.
+decodes a recording or shows a persistence view. It starts that worker the way it starts the
+decoder's, so they can be on another site as well. DECODING.md, "In the browser", says how it reads
+a recording.
 
 Or a page loads `tickwave-load.js`, from the same directory, and the elements load as they're
 needed:
@@ -330,6 +334,7 @@ check can tell a match from a view whose footer never came.
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
 | `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Each scale's labels take the room of the widest label their unit can take, so the names column holds still. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
 | `shaping` | shape the recording, as the Open page's converter does: a grip at each row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its data's ends trim it. A move up or down rewrites `channels`. A group's head has a grip that moves the whole group in time (see `groups`): an edge of it lands on another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held; it says the group's alignment beside the pointer; and held at the plot's edge, or past it, it scrolls the window that way at a plot's width a second. A derived channel has no grip or bars: it moves and trims with its first operand. An annotation on one channel is drawn moved with it. Without it, there are no grips or bars, and no room kept for them |
+| `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline (below). Set, changed or removed at any time; removed, the timeline is back as it was |
 
 Times in attributes are a decimal with a unit (`s`, `ms`, `us`, `ns`, `ps`), or a whole number of
 ticks.
@@ -745,13 +750,64 @@ as the reader moves. Where the toolbar's line has room for every role, the key s
 hasn't, the key takes a line of its own under the buttons, and a second where that one can't hold
 them all, and it goes back beside the buttons as the room does.
 
+A sidecar's persistence views (ANNOTATIONS.md, "Persistence") each lay a window of the recording
+around every occurrence of an anchor over the others, and shade each pixel by the share of the
+occurrences that pass through it. `persistence` names one by its id, and the view shows it in place
+of the timeline, at the timeline's height, so nothing under the view moves. The timeline's parts
+stay where they are, hidden, and so do the stepper and the Panel button. Removing `persistence`
+gives the timeline back as it was: its window, cursors and selection, and the roles' key. An id the
+sidecar doesn't have, or a table it leaves out, leaves the timeline shown, and the view's notice and
+a `tickwave-error` say why. No attribute declares a persistence view. The sidecar does, so a
+recording downloaded with its sidecar shows the same view wherever it's opened.
+
+The view folds the table's occurrences in the decode worker (Loading, above), in the order they come
+in the recording, and draws each image the worker sends, so the view grows denser while the key
+counts up. As decoding does, it needs the recording as a `.tickwave` file, by its address or from
+the reader's computer. Each digital trace takes a row of its own, and every other trace one row, at
+the place of the first, laid out as an overlaid row: its label, a key of each trace's line and name,
+and its scale's marks. Each trace's colour and dash are an overlaid trace's (above). The time axis
+runs from the anchor, and a rule across the rows marks 0. A pixel's shade runs on a log scale, from
+a fifth of the trace's colour for one occurrence to the whole of it for all of them. A change of the
+page's face shades the fold again in its colours, with nothing folded again, and a change of the
+plot's width folds again at the new width.
+
+The key takes the roles' place on the toolbar, a line for each anchor: each of its traces' swatches,
+shading from one occurrence to all of them, then "share of 4,096 so far, of 18,330" while the fold
+grows, "share of 18,330 occurrences" once it's complete, and "no occurrence in its span", or "no
+occurrence in the recording" for a table without `span`, where there's none. Its figures are
+tabular and it's as wide as its widest form, so it keeps its place as it counts. Before the first
+image, it says what the fold waits for: "reading the annotations", or "waiting for the decode" where
+an anchor, the `paint` or the `span` needs decoded items. Where the fold can't go on, such as for an
+anchor whose decoder declares no such kind, the key says why, and so do the notice and a
+`tickwave-error`.
+
+A mouse or a pen over a trace reads it, a line for each trace there: the time from the anchor, and
+how many of the occurrences passed through that pixel, with their share, as "+553 ns from the
+anchor · 296 of 7,643 occurrences, 3.9 %".
+
+The view's gestures and keys are the timeline's, inside the table's window around each occurrence:
+it zooms in as close as the timeline does, and no further out or along than that window. A zoom or
+a move draws the last image moved and stretched at once, then folds again once the gesture ends, or
+once the wheel and the keys have rested for 150 ms. Home, and the ⋯ menu's first item, which reads
+"Fit the window around each occurrence" while a table shows, show that whole window, with each
+analog trace's whole range. Zoom in and Zoom out step about the middle. A click or a tap on a row
+places cursor A, then B, at the time there, with no snap to an edge. Enter places them at the middle
+of the view, and Shift+Enter places B there, or A where none is placed. A drag along the time axis,
+or a Shift-drag on the plot, selects a span, and Escape or Clear clears them all. The readout under
+the view gives A and B from the anchor and B − A, and the span's start and end from the anchor and
+its duration. These cursors and the selection are the persistence view's own: `cursors`,
+`selection` and `window`, and their events, keep the timeline's. The analog row's scale takes an
+overlaid row's gestures and keys. A double click or Enter fits it to the values the fold has met in
+the window, and a range set there folds again. The plot's accessible name names the table and gives
+the key's words and the keys.
+
 | Method or property | Does |
 |---|---|
 | `show(id, span?)` | opens the view at an annotation or a decoded item's citation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
@@ -759,6 +815,8 @@ them all, and it goes back beside the buttons as the room does.
 | `selection` | the selected span, `{start, end}` in ticks, or null |
 | `shaping` | the attribute, as a boolean |
 | `values` | the attribute, or null; setting null removes it |
+| `persistence` | the attribute, or null; setting null removes it, and the timeline is back |
+| `persistences` | the persistence views the sidecar declares and keeps, in its order, each `{id, label}`: its label, or its traces' channels joined by " / ", each by the name it shows under (`names`). Empty until the sidecar is read |
 | `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names. Nothing changes the recording |
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
@@ -776,6 +834,7 @@ them all, and it goes back beside the buttons as the room does.
 | `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel |
 | `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
+| `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
 | `tickwave-persistences` | the view has read its sidecar, and again whenever its persistence views change: `{persistences}`, each `{id, label}` in the sidecar's order. The `persistences` property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells "no tables" from "not read yet". A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then |
 | `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
 | `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
@@ -796,9 +855,10 @@ hiding, it doesn't sweep again. A reader who prefers reduced motion sees it draw
 |---|---|
 | `src`, `annotations`, `channels`, `series` | as for `<tickwave-view>` |
 | `annotation` | the annotation to show, by id, or a decoded item's citation. Set it to switch |
-| `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time |
-| `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare |
-| `sweep` | `off` to draw at once |
+| `persistence` | the id of one of the sidecar's persistence views, to show in place of the annotation (below). It wins over `annotation`. Set, changed or removed at any time |
+| `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time. None with `persistence` |
+| `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare. With `persistence`, the window the inset shows first: as much time as the plot's width holds at that scale, centred on the anchor and cut to the table's `around` |
+| `sweep` | `off` to draw at once. A persistence view never sweeps |
 | `for` | the id of a `<tickwave-view>` to open at a note |
 | `href` | a page to open the recording on at a note, such as tickwave's Open page |
 
@@ -887,16 +947,29 @@ the anchor, a note over the track says why, in the decode's words. The inset kee
 through all of them. Where the decode fails to load, the inset lays out its rows, empty, and its
 notice says why.
 
+With `persistence`, the inset shows that persistence view in place of its annotation, as a view
+shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
+traces' channel names, takes the caption's place, and its key the roles' key's, while the
+annotation's text, its measure and Open hide. The inset doesn't sweep, as the fold grows in the
+sweep's place. It has no readout, so no cursors and no selection. The left and right arrow keys
+move along the window, the up and down arrows or plus and minus zoom, and Home goes back to the
+window shown first, with each analog trace's whole range. The inset is then one Tab stop, a group
+named as a view's plot is, and opens nothing. It keeps the annotation's height where it showed one,
+and else lays out at its rows' own, then keeps its height as the fold grows and as the table
+changes.
+
 An inset takes its final height once its recording's footer and sidecar are in. From then, the line
 under the trace is held, where the annotation asks for a measure or a reader can point at the inset,
 so neither the data's arrival nor the pointer moves anything below it. Before then it has no label
 and no rows to size by. So a page that wants nothing to move at all gives the inset its height, as
 tickwave's main page does for the figure beside its name. `settled()` and the `tickwave-ready` event
 (`{annotation, height}`) work as on the view, so a page can lay itself out around an inset's final
-height. `persistences` and the `tickwave-persistences` event work as on the view too. `sweeping` says whether the sweep is playing. `window` gives the span shown, `{start, end}`
-in ticks. `zoomed` gives the span the reader has zoomed to, or null while the whole span shows, as
-it does again when the inset is shown after 800 ms hidden. While a zoom step eases, `window` gives
-the span drawn on the way and `zoomed` where it's going.
+height. `persistence`, `persistences` and the `tickwave-persistence` and `tickwave-persistences`
+events work as on the view too. `sweeping` says whether the sweep is playing. `window` gives the
+span shown, `{start, end}` in ticks. `zoomed` gives the span the reader has zoomed to, or null while
+the whole span shows, as it does again when the inset is shown after 800 ms hidden. While a zoom
+step eases, `window` gives the span drawn on the way and `zoomed` where it's going. Both are the
+annotation's while a persistence view shows.
 
 ### `<tickwave-ref>`
 
