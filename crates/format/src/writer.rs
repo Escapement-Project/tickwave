@@ -1828,19 +1828,26 @@ impl Writer {
             });
         }
         self.before_item(c, t, Some(tick))?;
-        let size = self.take_edge(c, tick, t);
+        let size = self.take_edge::<true>(c, tick, t);
         self.after_item(c, t, size)
     }
 
     /// Takes an edge of digital channel `c` at source tick `tick`, axis tick `t`, that the
-    /// channel's rules have let in, and returns its open block's new size.
+    /// channel's rules have let in, and returns its open block's new size. Without `CODED` the
+    /// edge goes in uncounted and the size is 0: a copied block's frame stands in for the section
+    /// its run would code, and `close_with` reads only the run's ticks.
     #[inline(always)]
-    fn take_edge(&mut self, c: usize, tick: i64, t: i64) -> usize {
+    fn take_edge<const CODED: bool>(&mut self, c: usize, tick: i64, t: i64) -> usize {
         let ch = &mut self.chans[c];
         let Data::Digital(d) = &mut ch.data else {
             unreachable!()
         };
-        let size = d.open.push(tick);
+        let size = if CODED {
+            d.open.push(tick)
+        } else {
+            d.open.ticks.push(tick);
+            0
+        };
         d.last_edge = tick;
         d.edges += 1;
         ch.hasher.edge(tick);
@@ -2288,7 +2295,7 @@ impl Writer {
                 let map = self.chans[c].map;
                 section_edges(&raw, |k| {
                     let t = map.axis_saturating(k);
-                    let size = self.take_edge(c, k, t);
+                    let size = self.take_edge::<false>(c, k, t);
                     self.took(c, t, size);
                 })
                 .expect("the section read once already");
