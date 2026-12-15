@@ -10,7 +10,11 @@
 //! DIO2 each kept to a second of its own and faded past it, its moved answer landed (`shaped`);
 //! and the same moves while the answer held was read unmoved, the viewer let go of its file so
 //! nothing is asked, each moved row drawn from that answer moved, as frames draw while a grip
-//! drags (`shifted`).
+//! drags (`shifted`). Both draw each row's grip and its bars. And the plain one shaped with DIO1's
+//! grip held and dragged 10 points right, a point a frame, the counted frame a point further
+//! (`grip_dragged`): the moves wait for the let-go, so nothing is asked, and the frame moves DIO1,
+//! looks for an edge of another lane within 6 points of one of its own, and draws it moved from
+//! the answer held.
 //!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
@@ -69,6 +73,8 @@ struct Host {
     off: bool,
     /// The moves and kept spans the rows draw at, where the host shapes them.
     shape: Option<ShapeState>,
+    /// The primary button pressed or let go of at the pointer in the next frame.
+    button: Option<bool>,
 }
 
 fn frame(host: &mut Host) -> egui::FullOutput {
@@ -82,12 +88,19 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         traces,
         off,
         shape,
+        button,
     } = host;
+    let pressed = (pointer.zip(button.take())).map(|(pos, pressed)| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    });
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
-        events: pointer
-            .iter()
+        events: (pointer.iter())
             .map(|&p| egui::Event::PointerMoved(p))
+            .chain(pressed)
             .collect(),
         ..RawInput::default()
     };
@@ -143,6 +156,7 @@ fn landed(capture: Capture) -> Host {
         traces: None,
         off: false,
         shape: None,
+        button: None,
     };
     settle(&mut host);
     host
@@ -227,6 +241,27 @@ fn shifted(capture: Capture) -> Host {
     host
 }
 
+/// `shaped`'s on `capture`, DIO1's grip pressed and dragged 10 points right, a point a frame, and
+/// the pointer a point further for the frame counted. The grip is at the names column's left, and
+/// DIO1's lane the third above the time axis, which is 24 points tall, as each lane is.
+fn grip_dragged(capture: Capture) -> Host {
+    let mut host = shaped(capture);
+    let r = host.rect;
+    let at = Pos2::new(r.left() + 7.0, r.bottom() - 84.0);
+    host.pointer = Some(at);
+    frame(&mut host);
+    host.button = Some(true);
+    frame(&mut host);
+    for x in 1..=10 {
+        host.pointer = Some(at + vec2(x as f32, 0.0));
+        frame(&mut host);
+    }
+    let moved = host.shape.as_ref().map(|s| s.offset(5));
+    assert_ne!(moved, Some(-SECOND / 10), "the grip took the drag");
+    host.pointer = Some(at + vec2(11.0, 0.0));
+    host
+}
+
 // The host is returned, so dropping it, and the viewer's thread with it, isn't counted.
 #[library_benchmark]
 #[bench::plain(args = (Capture::Verge,), setup = landed)]
@@ -240,6 +275,7 @@ fn shifted(capture: Capture) -> Host {
 #[bench::moved_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = moved)]
 #[bench::shaped(args = (Capture::Painted,), setup = shaped)]
 #[bench::shifted(args = (Capture::Painted,), setup = shifted)]
+#[bench::grip_dragged(args = (Capture::Verge,), setup = grip_dragged)]
 fn graph_frame(mut host: Host) -> Host {
     black_box(frame(&mut host));
     host
@@ -367,6 +403,7 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
             traces: None,
             off: false,
             shape: None,
+            button: None,
         },
         decode,
         state: DecodeState::default(),
