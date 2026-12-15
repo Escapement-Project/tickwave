@@ -1,7 +1,8 @@
-//! Stopping a conversion. A progress that gives a stop flag stops each pass at its next run of
-//! 65,536 items once the flag is set, and the conversion returns `Stopped`. Each channel here holds
-//! three runs and more, so a pass that runs to its end reports three runs where a stopped one
-//! reports one.
+//! Stopping a conversion or a merge. A progress that gives a stop flag stops each pass at its next
+//! run of 65,536 items once the flag is set, and the conversion returns `Stopped`. A merge stops
+//! before the next channel it decodes, or with its encoding's next run, and returns its own
+//! `Stopped`. Each channel here holds three runs and more, so a pass that runs to its end reports
+//! three runs where a stopped one reports one.
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -13,6 +14,7 @@ use escapement_tickwave_format::model::{
 };
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::input::Input;
+use escapement_tickwave_import::merge;
 use escapement_tickwave_import::saleae::{self, SampleRate};
 
 /// The items a pass reports at a time.
@@ -120,6 +122,14 @@ fn capture(pulled: Arc<AtomicU64>) -> Recording {
     }
 }
 
+struct Quiet;
+
+impl Progress for Quiet {
+    fn start(&self, _: Pass<'_>, _: u64) -> Step {
+        Arc::new(|_| {})
+    }
+}
+
 fn settings() -> Settings {
     Settings {
         level: 1,
@@ -193,12 +203,6 @@ fn a_stop_ends_the_encoding_and_a_conversion_after_it_is_whole() {
     let taken = progress.taken("encode").unwrap();
     assert!(taken <= 2 * RUN, "{taken} items encoded");
 
-    struct Quiet;
-    impl Progress for Quiet {
-        fn start(&self, _: Pass<'_>, _: u64) -> Step {
-            Arc::new(|_| {})
-        }
-    }
     let mut out = Cursor::new(Vec::new());
     let converted = convert::convert(&open, &settings(), &Quiet, &mut out).unwrap();
     let counts: Vec<u64> = (converted.header.channels.iter())
@@ -240,4 +244,151 @@ fn a_stop_ends_the_count_of_a_cut_channels_edges() {
         "passes started after the count: {started:?}"
     );
     assert_eq!(pulled.load(Ordering::Relaxed), RUN);
+}
+
+/// A recording in memory that counts the bytes read of it.
+struct Metered {
+    bytes: Arc<[u8]>,
+    read: Arc<AtomicU64>,
+}
+
+impl Input for Metered {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) {
+        self.read.fetch_add(buf.len() as u64, Ordering::Relaxed);
+        let at = offset as usize;
+        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
+    }
+}
+
+/// `capture`, converted.
+fn recording() -> Arc<[u8]> {
+    let mut out = Cursor::new(Vec::new());
+    convert::convert(
+        &|| Ok(capture(Arc::default())),
+        &settings(),
+        &Quiet,
+        &mut out,
+    )
+    .unwrap();
+    out.into_inner().into()
+}
+
+/// Two copies of `bytes`, a merge's inputs, each read counted in `read`.
+fn inputs(bytes: &Arc<[u8]>, read: &Arc<AtomicU64>) -> Result<Vec<merge::Input>, merge::Error> {
+    (["a", "b"].into_iter())
+        .map(|stem| {
+            let input = Metered {
+                bytes: Arc::clone(bytes),
+                read: Arc::clone(read),
+            };
+            merge::Input::read(Arc::new(input), stem)
+        })
+        .collect()
+}
+
+fn merge_settings() -> merge::Settings {
+    merge::Settings {
+        level: 1,
+        ..merge::Settings::default()
+    }
+}
+
+/// The passes `progress` saw start, by name.
+fn started(progress: &Stopping) -> Vec<&'static str> {
+    progress.taken.lock().unwrap().iter().map(|t| t.0).collect()
+}
+
+/// A stop before the merge's first pass ends it before it decodes a channel: no block is read
+/// after the inputs open, no pass starts, and nothing is written.
+#[test]
+fn a_stop_before_a_merges_passes_ends_it_before_it_decodes() {
+    let bytes = recording();
+    let read = Arc::new(AtomicU64::new(0));
+    let opened = AtomicU64::new(0);
+    let progress = Stopping::at(None);
+    let open = || {
+        let got = inputs(&bytes, &read);
+        opened.store(read.load(Ordering::Relaxed), Ordering::Relaxed);
+        progress.flag.store(true, Ordering::Relaxed);
+        got
+    };
+    let mut out = Cursor::new(Vec::new());
+    let merged = merge::merge(&open, &merge_settings(), &progress, &mut out);
+    assert!(
+        matches!(merged, Err(merge::Error::Stopped)),
+        "{:?}",
+        merged.map(|_| ())
+    );
+    let after = read.load(Ordering::Relaxed) - opened.load(Ordering::Relaxed);
+    assert_eq!(after, 0, "bytes read after the inputs opened");
+    assert!(started(&progress).is_empty(), "{:?}", started(&progress));
+    assert!(
+        out.get_ref().is_empty(),
+        "{} bytes written",
+        out.get_ref().len()
+    );
+}
+
+/// A stop as the merge opens its inputs again to count a cut channel's edges ends it before the
+/// count decodes a block, and no pass starts.
+#[test]
+fn a_stop_ends_a_merge_before_it_counts_a_cut_channels_edges() {
+    let bytes = recording();
+    let read = Arc::new(AtomicU64::new(0));
+    let opened = AtomicUsize::new(0);
+    let counted_from = AtomicU64::new(0);
+    let progress = Stopping::at(None);
+    let open = || {
+        let got = inputs(&bytes, &read);
+        // The first opening plans the merge; the second is the count's.
+        if opened.fetch_add(1, Ordering::Relaxed) == 1 {
+            counted_from.store(read.load(Ordering::Relaxed), Ordering::Relaxed);
+            progress.flag.store(true, Ordering::Relaxed);
+        }
+        got
+    };
+    let cut = merge::Settings {
+        keeps: vec![("CLK".into(), Some("100".into()), None)],
+        ..merge_settings()
+    };
+    let mut out = Cursor::new(Vec::new());
+    let merged = merge::merge(&open, &cut, &progress, &mut out);
+    assert!(
+        matches!(merged, Err(merge::Error::Stopped)),
+        "{:?}",
+        merged.map(|_| ())
+    );
+    assert_eq!(opened.load(Ordering::Relaxed), 2);
+    let after = read.load(Ordering::Relaxed) - counted_from.load(Ordering::Relaxed);
+    assert_eq!(after, 0, "bytes read after the count's opening");
+    assert!(started(&progress).is_empty(), "{:?}", started(&progress));
+    assert!(
+        out.get_ref().is_empty(),
+        "{} bytes written",
+        out.get_ref().len()
+    );
+}
+
+/// A stop as the merge's encoding starts ends each channel at its next run of items, and the merge
+/// says it stopped rather than that the encoding failed.
+#[test]
+fn a_stop_ends_a_merges_encoding() {
+    let bytes = recording();
+    let read = Arc::new(AtomicU64::new(0));
+    let open = || inputs(&bytes, &read);
+    let progress = Stopping::at(Some("encode"));
+    let mut out = Cursor::new(Vec::new());
+    let merged = merge::merge(&open, &merge_settings(), &progress, &mut out);
+    assert!(
+        matches!(merged, Err(merge::Error::Stopped)),
+        "{:?}",
+        merged.map(|_| ())
+    );
+    // A run from each of the four channels: of their twelve.
+    let taken = progress.taken("encode").unwrap();
+    assert!(taken <= 4 * RUN, "{taken} items encoded");
 }

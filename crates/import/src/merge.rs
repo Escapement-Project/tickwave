@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, SeekFrom, Write};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::annotations::overlays::{
     LABEL_BYTES, OVERLAYS_AT_MOST, UNDASHED_AT_MOST,
@@ -25,11 +26,12 @@ use escapement_tickwave_format::model::{
 };
 use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
 
-use crate::convert::{Pass, Progress, counted};
+use crate::convert::{Pass, Progress, counted, stopped};
 use crate::recording::{Check, Opened};
 use crate::shape::{self, AnalogCut, Keep, Span, check_time, exact, off_grid, rounded};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("a merge takes at least two recordings; {0} given")]
     TooFew(usize),
@@ -217,6 +219,9 @@ pub enum Error {
     DerivedApart { name: String, a: String, b: String },
     #[error("encoding: {0}")]
     Encode(#[from] EncodeError),
+    /// The progress's stop flag was set (`Progress::stop`).
+    #[error("the merge was stopped")]
+    Stopped,
 }
 
 /// A recording to merge, as `recording::open` gives it, with what the model does not hold.
@@ -1710,12 +1715,17 @@ fn source_offsets<'a>(inputs: impl Iterator<Item = &'a Recording>) -> Vec<u32> {
 
 /// Reads `inputs`, the recordings the layout was made from, for each cut digital channel's edges
 /// in its kept span: the count the encoder holds the channel to.
-fn count_cut_edges(layout: &mut Layout, inputs: Vec<Input>) -> Result<(), Error> {
+fn count_cut_edges(
+    layout: &mut Layout,
+    inputs: Vec<Input>,
+    stop: &Option<Arc<AtomicBool>>,
+) -> Result<(), Error> {
     for c in layout
         .channels
         .iter()
         .filter(|c| c.cut && c.samples.is_none())
     {
+        halt(stop)?;
         inputs[c.input].check.channel(c.channel)?;
     }
     let mut channels: Vec<Vec<Option<Channel>>> = inputs
@@ -1733,6 +1743,15 @@ fn count_cut_edges(layout: &mut Layout, inputs: Vec<Input>) -> Result<(), Error>
         }
     }
     Ok(())
+}
+
+/// `Error::Stopped` once `stop` is set.
+fn halt(stop: &Option<Arc<AtomicBool>>) -> Result<(), Error> {
+    if stopped(stop) {
+        Err(Error::Stopped)
+    } else {
+        Ok(())
+    }
 }
 
 /// The merged recording `layout` describes, from its inputs: each channel keeps its source's
@@ -2027,6 +2046,8 @@ fn carried(
 
 /// Merges what `open` gives into `out`, from its start. It decodes only the channels it takes.
 /// `open` is called once, and once more where a cut digital channel's edges need counting first.
+/// Once `progress`'s stop flag is set it returns `Error::Stopped` before the next channel it
+/// decodes, or with the encoding's next run of items, and `out` then holds nothing to keep.
 /// `tickwave verify` checks a merged recording against its inputs, through `expected`.
 pub fn merge<F: Write + Seek>(
     open: &dyn Fn() -> Result<Vec<Input>, Error>,
@@ -2034,6 +2055,7 @@ pub fn merge<F: Write + Seek>(
     progress: &dyn Progress,
     out: &mut F,
 ) -> Result<Merged, Error> {
+    let stop = progress.stop();
     let inputs = open()?;
     let Plan {
         mut layout,
@@ -2057,11 +2079,12 @@ pub fn merge<F: Write + Seek>(
     };
     // A cut digital channel's edges kept are counted before the declaration is written.
     if layout.channels.iter().any(|c| c.cut && c.samples.is_none()) {
-        count_cut_edges(&mut layout, open()?)?;
+        count_cut_edges(&mut layout, open()?, &stop)?;
     }
     // Each channel taken is decoded first, so a damaged block is refused as itself before
     // anything is written, not later as a channel short of its count.
     for c in &layout.channels {
+        halt(&stop)?;
         inputs[c.input].check.channel(c.channel)?;
     }
     let analog = layout
@@ -2094,7 +2117,10 @@ pub fn merge<F: Write + Seek>(
         counted(recording, progress, Pass::Encode),
         &options,
         std::io::BufWriter::with_capacity(1 << 20, &mut *out),
-    )?;
+    );
+    // Items a stop ended short make the encoder's error: the stop is the cause.
+    halt(&stop)?;
+    let finished = finished?;
     progress.end(Pass::Encode);
     let sidecar = beside.map(|(annotations, heads)| {
         let id = finished.header.content_id;

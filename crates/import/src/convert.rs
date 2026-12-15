@@ -99,13 +99,14 @@ pub trait Progress {
     }
     /// A flag that stops the conversion once set: each pass, the check of a Saleae export's
     /// edges and the count of a cut channel's edges end at their next run of items, and
-    /// `convert` and `check_saleae` return `Error::Stopped`. None, the default, never stops.
+    /// `convert` and `check_saleae` return `Error::Stopped`, and `merge::merge` its own. None,
+    /// the default, never stops.
     fn stop(&self) -> Option<Arc<AtomicBool>> {
         None
     }
 }
 
-fn stopped(stop: &Option<Arc<AtomicBool>>) -> bool {
+pub(crate) fn stopped(stop: &Option<Arc<AtomicBool>>) -> bool {
     stop.as_ref().is_some_and(|s| s.load(Ordering::Relaxed))
 }
 
