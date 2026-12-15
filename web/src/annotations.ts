@@ -63,9 +63,11 @@ export interface Declared {
   readonly roles: readonly Role[];
   readonly view: StoredView | null;
   readonly overlays: readonly DeclaredOverlay[];
+  /** The persistence views that hold to the rules, in file order. */
+  readonly persistences: readonly DeclaredPersistence[];
 }
 
-export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [] };
+export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [], persistences: [] };
 
 /** A sidecar's annotations as a reader resolves them, and what it declares. */
 export interface Sidecar extends Declared {
@@ -195,8 +197,8 @@ export interface Resolved {
   /** A bundled sidecar read a range at a time, with some of its annotations still to read: a
    * hand-written `ref`, and the bundle's own problems, wait for every one. */
   readonly partial: boolean;
-  /** The roles the sidecar declares, in order, the stored view and the overlays: a bundle's whole
-   * before any of its parts is read. */
+  /** The roles the sidecar declares, in order, the stored view, the overlays and the persistence
+   * views: a bundle's whole before any of its parts is read. */
   readonly declared: Declared;
   /** Its `[[decode]]` tables and its aliases of decoded items: a bundle's whole before any of its
    * parts is read. */
@@ -267,8 +269,13 @@ export function byTime(a: Annotation, b: Annotation): number {
 }
 
 /** What the Rust resolver says a sidecar declares, as the page holds it. */
-export function declaredFromCore(roles: readonly Role[] | undefined, view: StoredView | null | undefined, overlays: readonly DeclaredOverlay[] | undefined): Declared {
-  return { roles: roles ?? [], view: view ?? null, overlays: overlays ?? [] };
+export function declaredFromCore(
+  roles: readonly Role[] | undefined,
+  view: StoredView | null | undefined,
+  overlays: readonly DeclaredOverlay[] | undefined,
+  persistences: readonly DeclaredPersistence[] | undefined,
+): Declared {
+  return { roles: roles ?? [], view: view ?? null, overlays: overlays ?? [], persistences: persistences ?? [] };
 }
 
 /** One annotation as the Rust resolver serialises it. */
