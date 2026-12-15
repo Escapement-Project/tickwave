@@ -48,22 +48,18 @@ pub enum Kind {
     Unavailable,
 }
 
-/// `a` is longer than `b`.
-fn longer(a: Ratio, b: Ratio) -> bool {
-    u128::from(a.num()) * u128::from(b.den()) > u128::from(b.num()) * u128::from(a.den())
+/// A source's tick in the recording's ticks at `timebase`, its `m`, as the web's `mOf` works it:
+/// the source ticking at `rate`, stretched by `stretch`.
+fn source_step(timebase: Ratio, stretch: Option<Ratio>, rate: Ratio) -> Option<Ratio> {
+    axis_ratio(stretch.unwrap_or(Ratio::ONE), timebase, rate)
 }
 
-/// Source `s`'s tick in the recording's ticks, its `m`, as the web's `mOf` works it.
-fn source_step(timebase: Ratio, s: &SourceHeader) -> Option<Ratio> {
-    axis_ratio(s.stretch.unwrap_or(Ratio::ONE), timebase, s.timebase)
-}
-
-/// The finest source's tick, or the recording's own where it lists none: the web's
-/// `readingStep(info)`.
-fn finest(d: &Described) -> Ratio {
-    (d.sources.iter())
-        .filter_map(|s| source_step(d.timebase, s))
-        .reduce(|a, b| if longer(a, b) { b } else { a })
+/// The finest of `sources`' ticks, each its stretch and rate, in the recording's ticks at
+/// `timebase`, or the recording's own where it lists none: the web's `readingStep(info)`.
+pub fn finest(timebase: Ratio, sources: impl Iterator<Item = (Option<Ratio>, Ratio)>) -> Ratio {
+    sources
+        .filter_map(|(stretch, rate)| source_step(timebase, stretch, rate))
+        .reduce(|a, b| if b.less_than(a) { b } else { a })
         .unwrap_or(Ratio::ONE)
 }
 
@@ -120,7 +116,10 @@ fn channel_facts(c: &Channel, timebase: Ratio, step: Ratio) -> String {
 
 /// The recording's details, a label and a value a row.
 pub fn rows(d: &Described) -> Vec<(String, String)> {
-    let step = finest(d);
+    let step = finest(
+        d.timebase,
+        d.sources.iter().map(|s| (s.stretch, s.timebase)),
+    );
     let title = d.title.as_deref().filter(|t| !t.is_empty());
     let channels: Vec<String> = (d.channels.iter())
         .map(|c| channel_facts(c, d.timebase, c.step.unwrap_or(step)))
@@ -302,7 +301,8 @@ mod tests {
                 },
                 step: c["source"]
                     .as_u64()
-                    .and_then(|s| source_step(timebase, &sources[s as usize])),
+                    .map(|s| &sources[s as usize])
+                    .and_then(|s| source_step(timebase, s.stretch, s.timebase)),
             })
             .collect();
         Described {

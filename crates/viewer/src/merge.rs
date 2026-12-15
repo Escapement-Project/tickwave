@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 
 use eframe::egui;
 use escapement_tickwave_egui::view::format::header::Header;
-use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
+use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
 use crate::capture::Capture;
@@ -26,6 +26,7 @@ use crate::capture_words::{
 };
 use crate::convert::{self, Progress, Unconverted};
 use crate::explain::Failure;
+use crate::facts::finest;
 use crate::files::CaptureFiles;
 use crate::source::{self, Hand, Item, Source};
 use crate::spool;
@@ -110,10 +111,10 @@ impl Input {
         let read = self.read()?;
         let r = &read.recording;
         self.timebase = r.timebase;
-        self.step = (r.sources.iter())
-            .filter_map(|s| axis_ratio(s.stretch.unwrap_or(Ratio::ONE), r.timebase, s.timebase))
-            .reduce(|a, b| if b.less_than(a) { b } else { a })
-            .unwrap_or(Ratio::ONE);
+        self.step = finest(
+            r.timebase,
+            r.sources.iter().map(|s| (s.stretch, s.timebase)),
+        );
         Ok(read)
     }
 }

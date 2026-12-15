@@ -8,7 +8,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations::{self, Analysis, MeasureKind};
-use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
+use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
     Measure, Reading, format_interval, format_rate, measure_reading,
 };
@@ -376,15 +376,10 @@ impl Capture {
             let steps = (0..r.channels().len())
                 .map(|c| r.mapping(c).map_or(Ratio::ONE, |m| m.m()))
                 .collect();
-            let step = r
-                .sources()
-                .iter()
-                .filter_map(|s| axis_ratio(s.stretch.unwrap_or(Ratio::ONE), timebase, s.timebase))
-                .min_by(|a, b| {
-                    let cross = |a: Ratio, b: Ratio| u128::from(a.num()) * u128::from(b.den());
-                    cross(*a, *b).cmp(&cross(*b, *a))
-                })
-                .unwrap_or(Ratio::ONE);
+            let step = facts::finest(
+                timebase,
+                r.sources().iter().map(|s| (s.stretch, s.timebase)),
+            );
             (r.length(), timebase, step, steps)
         });
         let mut capture = Self {
