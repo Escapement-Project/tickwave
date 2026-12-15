@@ -475,8 +475,10 @@ export class PersistenceView {
   #layout(): void {
     const box = this.#host.plotBox;
     const kept = parseFloat(box.style.height);
-    const l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? kept : null);
-    if (!Number.isFinite(kept)) box.style.height = `${l.height}px`;
+    let l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? kept : null);
+    // The box keeps its height, but for a table it can't hold, which it grows to.
+    if (Number.isFinite(kept) && l.height > kept) l = this.#plot.resize(box.clientWidth, null);
+    if (!Number.isFinite(kept) || l.height > kept) box.style.height = `${l.height}px`;
     this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
     this.#placeScale();
   }

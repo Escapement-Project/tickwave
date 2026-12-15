@@ -175,6 +175,32 @@ test("an inset keeps its height as its fold grows and as its table changes", asy
   expect(s.heights).toHaveLength(1);
 });
 
+test("an inset grows to a taller table that comes after a shorter one, and keeps its height for a shorter one after", async ({ page }) => {
+  // `clock` on its own lays out at its rows' own height.
+  let inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=clock");
+  const sizes = () =>
+    inset.evaluate((i) => {
+      const r = i.shadowRoot!;
+      const [frame, canvas] = [".frame", ".persistence canvas"].map((q) => r.querySelector(q)!.getBoundingClientRect());
+      return { frame: frame.height, canvas: canvas.height, bottom: canvas.bottom - frame.bottom };
+    });
+  const own = await sizes();
+  // `data`, one digital row, then `clock`, two: nothing of `clock`'s rows or axis is cut off.
+  inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=data");
+  const short = await sizes();
+  await inset.evaluate((i) => ((i as Inset).persistence = "clock"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  const tall = await sizes();
+  expect(tall.canvas).toBeGreaterThan(short.canvas);
+  expect(tall.canvas, JSON.stringify(tall)).toBeLessThanOrEqual(tall.frame);
+  expect(tall.bottom, JSON.stringify(tall)).toBeLessThanOrEqual(0);
+  expect(tall.frame).toBe(own.frame);
+  // Back to `data`: the taller height stays.
+  await inset.evaluate((i) => ((i as Inset).persistence = "data"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  expect((await sizes()).frame).toBe(tall.frame);
+});
+
 test("an inset of a table alone lays out at its rows' own heights, not its channels'", async ({ page }) => {
   // The analog recording's six channels lay a timeline out far taller than `load`'s one row.
   const inset = await open(page, "src=fixtures/persistence-analog.bundle.tickwave&persistence=load");

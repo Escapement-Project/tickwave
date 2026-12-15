@@ -578,7 +578,8 @@ keeps only those where a channel is painted a role, such as the bits the target 
 
 On the Open page, a recording whose sidecar declares persistence views gets a Persistence view
 dropdown under the view. Choose one, and it takes the timeline's place, at the timeline's height,
-so nothing under the view moves. Choose None to go back to the timeline as you left it.
+so nothing under the view moves. Where a persistence view needs more room than that, the view grows
+to fit it and keeps that height. Choose None to go back to the timeline as you left it.
 
 [![The Open page on the SWD example, its sidecar declaring the table above. The Persistence view dropdown under the view goes from None to "SWCLK and SWDIO at each SWCLK rise", and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, and the key "share of 7,643 occurrences". Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
 

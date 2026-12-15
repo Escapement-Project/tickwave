@@ -753,7 +753,8 @@ them all, and it goes back beside the buttons as the room does.
 A sidecar's persistence views (ANNOTATIONS.md, "Persistence") each lay a window of the recording
 around every occurrence of an anchor over the others, and shade each pixel by the share of the
 occurrences that pass through it. `persistence` names one by its id, and the view shows it in place
-of the timeline, at the timeline's height, so nothing under the view moves. The timeline's parts
+of the timeline, at the timeline's height, so nothing under the view moves. A table taller than
+that grows the view to the table's own height, and the view keeps it. The timeline's parts
 stay where they are, hidden, and so do the stepper and the Panel button. Removing `persistence`
 gives the timeline back as it was: its window, cursors and selection, and the roles' key. An id the
 sidecar doesn't have, or a table it leaves out, leaves the timeline shown, and the view's notice and
@@ -957,7 +958,7 @@ move along the window, the up and down arrows or plus and minus zoom, and Home g
 window shown first, with each analog trace's whole range. The inset is then one Tab stop, a group
 named as a view's plot is, and opens nothing. It keeps the annotation's height where it showed one,
 and else lays out at its rows' own, then keeps its height as the fold grows and as the table
-changes.
+changes, but for a table taller than it, which it grows to.
 
 An inset takes its final height once its recording's footer and sidecar are in. From then, the line
 under the trace is held, where the annotation asks for a measure or a reader can point at the inset,
