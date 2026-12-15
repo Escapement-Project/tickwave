@@ -686,7 +686,7 @@ export class PersistenceView {
     if (!counting || this.#named === null) this.#named = lines;
     const label = tableLabel(table, (c) => this.#host.shownName(c));
     const keys = this.#marks
-      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence and each analog trace's whole range, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them."
+      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence, as the menu does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them."
       : "Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.";
     this.#host.label(`Persistence view of ${label}, ${this.#named.join("; ")}. ${keys}`);
   }

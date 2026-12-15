@@ -149,7 +149,11 @@ test("a view shows a persistence table in its plot's place, its key counting in 
     await page.keyboard.press("Escape");
     return words;
   };
-  expect(await fitWords()).toMatch(/^Fit the window around each occurrence/);
+  const fit = await fitWords();
+  expect(fit).toMatch(/^Fit the window around each occurrence/);
+  // The plot's name says what Home does in the menu's words.
+  const what = /^Fit (the window around each occurrence)/.exec(fit!)![1];
+  await expect(plot).toHaveAttribute("aria-label", new RegExp(`Home fits ${what}, as the menu does;`));
   // The plot names the table and says its key.
   expect(await plot.getAttribute("aria-label")).toMatch(new RegExp(`^Persistence view of Both lines about each SWCLK rise, share of ${all} occurrences\\. Left and right arrows pan`));
   // The timeline's parts are hidden, the stepper and Panel keeping their room.
