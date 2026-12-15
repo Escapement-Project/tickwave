@@ -26,7 +26,7 @@ use escapement_tickwave_format::samples::{self, Product};
 
 use crate::bytes::{Bytes, read};
 use crate::cache::{Cache, Entry, Key, Reading, list_size};
-use crate::markers::{Marker, MarkerCursor};
+use crate::markers::{Marker, MarkerCursor, by_cursor};
 use crate::runs::{Runs, place_after};
 use crate::spans::ChannelPlace;
 #[cfg(feature = "live")]
@@ -1522,7 +1522,7 @@ fn markers_of(annotations: Vec<Annotation>) -> Vec<Marker> {
             annotation,
         })
         .collect();
-    markers.sort_by_key(|m| m.cursor);
+    markers.sort_unstable_by_key(by_cursor);
     markers
 }
 
@@ -2223,7 +2223,7 @@ impl Recording {
                     x.cursor.tick = x.cursor.tick.saturating_add(d);
                 }
             }
-            list.sort_by_key(|x| x.cursor);
+            list.sort_unstable_by_key(by_cursor);
             Ok(Markers {
                 span: span_of(&list),
                 list,

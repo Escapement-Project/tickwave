@@ -31,6 +31,12 @@ pub struct MarkerCursor {
     pub arrival: u64,
 }
 
+/// The key every list of markers is sorted by. Cursors are unique, so an unstable sort orders
+/// markers as a stable one would; and one function lets every such sort share one copy.
+pub(crate) fn by_cursor(m: &Marker) -> MarkerCursor {
+    m.cursor
+}
+
 /// An annotation and its cursor. A host reads the annotation's `kind`, `label` and `values`.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -522,7 +528,7 @@ impl Recording {
             annotation: a.clone(),
         }));
         self.keep_available(&mut list, &mut left_out);
-        list.sort_unstable_by_key(|m| m.cursor);
+        list.sort_unstable_by_key(by_cursor);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
         markers.decoded = apart.pending;
@@ -722,7 +728,7 @@ impl Recording {
             .collect();
         let mut plain = hand_markers(apart.annotations);
         plain.retain(|m| self.unavailable_in(&m.annotation).is_none());
-        plain.sort_unstable_by_key(|m| m.cursor);
+        plain.sort_unstable_by_key(by_cursor);
         drop(footer);
         Ok(FileAnnotations {
             files,
