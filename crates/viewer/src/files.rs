@@ -58,25 +58,34 @@ fn toml(name: &str) -> bool {
     ends(name, &[".toml"])
 }
 
+const ZIP: &[&str] = &[".zip"];
+const CAPTURE: &[&str] = &[".sr", ".vcd", ".bin"];
+
+/// The places in `names` of the names `test` passes.
+fn places(names: &[String], test: &dyn Fn(&str) -> bool) -> Vec<usize> {
+    (0..names.len()).filter(|&i| test(&names[i])).collect()
+}
+
+/// The zips among `names` and the rest, where it holds any zip.
+fn zipped(names: &[String]) -> Option<(Vec<usize>, Vec<usize>)> {
+    let zips = places(names, &|n| ends(n, ZIP));
+    (!zips.is_empty()).then(|| (zips, places(names, &|n| !ends(n, ZIP))))
+}
+
 /// What the files named `names` open as, `shown` whether a recording is shown already.
 pub fn taken(names: &[String], shown: bool) -> Taken {
-    let at = |test: &dyn Fn(&str) -> bool| -> Vec<usize> {
-        (0..names.len()).filter(|&i| test(&names[i])).collect()
-    };
-    let zips = at(&|n| ends(n, &[".zip"]));
-    if !zips.is_empty() {
-        let rest = at(&|n| !ends(n, &[".zip"]));
+    if let Some((zips, rest)) = zipped(names) {
         return Taken::Unzip { zips, rest };
     }
-    let sidecars = at(&sidecar);
+    let sidecars = places(names, &sidecar);
     let alone = !names.is_empty() && sidecars.len() == names.len();
     if !(names.iter().any(|n| recording(n)) || alone) {
-        if names.iter().any(|n| ends(n, &[".sr", ".vcd", ".bin"])) {
+        if names.iter().any(|n| ends(n, CAPTURE)) {
             return Taken::Convert;
         }
         return Taken::Refuse(NOTHING_HERE);
     }
-    let recordings = at(&|n| !sidecar(n));
+    let recordings = places(names, &|n| !sidecar(n));
     let tomls: Vec<usize> = (sidecars.iter().copied())
         .filter(|&i| toml(&names[i]))
         .collect();
@@ -223,11 +232,7 @@ fn capture_of(
     folder: Option<&str>,
     refuse: &'static str,
 ) -> Result<CaptureFiles, &'static str> {
-    let at = |end: &str| -> Vec<usize> {
-        (0..names.len())
-            .filter(|&i| ends(&names[i], &[end]))
-            .collect()
-    };
+    let at = |end: &str| places(names, &|n| ends(n, &[end]));
     let (sr, vcd, bin) = (at(".sr"), at(".vcd"), at(".bin"));
     let singles = [sr.as_slice(), vcd.as_slice()].concat();
     if singles.len() > 1 || (singles.len() == 1 && !bin.is_empty()) {
@@ -281,21 +286,16 @@ pub enum Added {
 
 /// What the files named `names`, `folder` the folder or zip they came from, add to a merge.
 pub fn added(names: &[String], folder: Option<&str>) -> Added {
-    let at = |test: &dyn Fn(&str) -> bool| -> Vec<usize> {
-        (0..names.len()).filter(|&i| test(&names[i])).collect()
-    };
-    let zips = at(&|n| ends(n, &[".zip"]));
-    if !zips.is_empty() {
-        let rest = at(&|n| !ends(n, &[".zip"]));
+    if let Some((zips, rest)) = zipped(names) {
         return Added::Unzip { zips, rest };
     }
-    let recordings = at(&recording);
-    let captures = at(&|n| ends(n, &[".sr", ".vcd", ".bin"]));
+    let recordings = places(names, &recording);
+    let captures = places(names, &|n| ends(n, CAPTURE));
     if recordings.is_empty() && captures.is_empty() {
         return Added::Refuse(NOTHING_TO_ADD);
     }
-    let tomls = at(&toml);
-    let jsonl = at(&|n| ends(n, &[".jsonl"]));
+    let tomls = places(names, &toml);
+    let jsonl = places(names, &|n| ends(n, &[".jsonl"]));
     Added::Join {
         recordings: (recordings.iter())
             .map(|&r| match hand_written(names, r, &recordings, &tomls) {
