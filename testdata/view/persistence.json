@@ -1,5 +1,5 @@
 {
-  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; and words, the key's and the pointer readout's.",
+  "about": "A persistence table's grammar: its anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; and `tickwave merge --anchor`, whose edge is split as a persistence anchor's is. edge_anchor is the split the two share, Anchor::parse a persistence anchor, anchor the CLI's --anchor, around a window and span a span. A refusal is {\"refused\": words}. The view's groups: rows, the rows a view lays a table out in, from which of its traces are digital: a digital trace's own, {\"digital\": its place in the table}, or the one every other trace shares, {\"analog\": their places}; paint_at, the role painting a paint filter's channel at an occurrence's tick, from the spans a host gives, each with whom it comes from (a decoded item's analysis, by its place in the decode, or an annotation's arrival, its place in sidecar order); shade, a pixel's opacity, 0 to 255, from how many of the occurrences folded passed through it; and words, the key's and the pointer readout's.",
   "source": "crates/format/src/annotations/persistence.rs",
   "tests": [
     {
@@ -111,6 +111,18 @@
         {"fn":"span","args":{"text":"1s..1s","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"1s..1s\": ticks 1000000000 to 1000000000 fall outside the capture, 0..1000000000"},"note":"Its end doesn't pass the recording's, but its start is the recording's end. The capture is checked before the order, as [view] checks them."},
         {"fn":"span","args":{"text":"100..200","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"100..200\": its start: \"100\": no unit"}},
         {"fn":"span","args":{"text":"100ms","timebase":[1000000000,1],"length":1000000000},"expect":{"refused":"\"100ms\": a span is START..END, each a time with its unit, or @<id>"}}
+      ]
+    },
+    {
+      "name": "rows",
+      "rows": [
+        {"fn":"rows","args":{"digital":[true]},"expect":[{"digital":0}],"note":"One digital trace: its own row."},
+        {"fn":"rows","args":{"digital":[false]},"expect":[{"analog":[0]}],"note":"One analog trace: the shared row, alone."},
+        {"fn":"rows","args":{"digital":[true,false,true,false]},"expect":[{"digital":0},{"analog":[1,3]},{"digital":2}],"note":"The analog row takes the place of its first trace, after the digital trace before it and before the one after it."},
+        {"fn":"rows","args":{"digital":[false,true,false,false]},"expect":[{"analog":[0,2,3]},{"digital":1}],"note":"The first trace is analog: every analog trace in the first row, and the digital trace between them after it."},
+        {"fn":"rows","args":{"digital":[true,true,true]},"expect":[{"digital":0},{"digital":1},{"digital":2}],"note":"Digital traces each a row of their own, in the table's order."},
+        {"fn":"rows","args":{"digital":[false,false]},"expect":[{"analog":[0,1]}],"note":"Two analog traces share one row."},
+        {"fn":"rows","args":{"digital":[true,false,false,true,false,true]},"expect":[{"digital":0},{"analog":[1,2,4]},{"digital":3},{"digital":5}],"note":"Analog traces apart in the table still share the one row."}
       ]
     },
     {

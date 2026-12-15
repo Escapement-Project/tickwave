@@ -20,7 +20,7 @@ use escapement_tickwave_view::columns::{
 use escapement_tickwave_view::notes::{self, NoteIn};
 use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
 use escapement_tickwave_view::persistence::{
-    self, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, RowGrid,
+    self, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid,
 };
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
@@ -1333,6 +1333,45 @@ fn fold_row(a: &Value) -> Value {
     })
 }
 
+/// A row's table laid out: a trace on each of channels C0, C1, ..., the trace's own, digital where
+/// the row says, as `rows` reads them through its `digital`.
+fn rows_row(a: &Value) -> Value {
+    let digital: Vec<bool> = a["digital"].as_array().unwrap().iter().map(bit).collect();
+    let names: Vec<String> = (0..digital.len()).map(|c| format!("C{c}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let lines = vec![vec![10, 20]; names.len()];
+    let file = digital_file(
+        digital_declaration(&names, 1_000_000_000, "test", 6),
+        &lines,
+        100,
+    );
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    let traces: Vec<String> = (names.iter())
+        .map(|n| format!("{{ channel = \"{n}\" }}"))
+        .collect();
+    let hand = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+         [[persistence]]\nid = \"t\"\nanchor = \"C0:rise\"\naround = \"-1ns..1ns\"\n\
+         traces = [{}]\n",
+        traces.join(", ")
+    );
+    let bytes: Arc<dyn Bytes> = Arc::new(file);
+    let rec = (Recording::open(bytes, Cache::new(1 << 20)).unwrap())
+        .with_sidecar(&hand, &[])
+        .unwrap();
+    let p = rec.persistences().unwrap().remove(0);
+    let laid = persistence::rows(&p, |c| digital[c]);
+    json!(
+        (laid.into_iter())
+            .map(|r| match r {
+                Row::Digital { trace } => json!({ "digital": trace }),
+                Row::Analog { traces } => json!({ "analog": traces }),
+                _ => panic!("rows: a row of a kind this test doesn't know"),
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
 fn needs(v: &Value) -> Needs {
     let mut n = Needs::default();
     n.span = opt(&v["span"], |s| s.as_str().unwrap().to_owned());
@@ -1351,8 +1390,9 @@ fn needs(v: &Value) -> Needs {
 
 #[test]
 fn persistence() {
-    let groups: &[&str] = &["paint_at", "shade", "words", "fold", "waiting"];
+    let groups: &[&str] = &["rows", "paint_at", "shade", "words", "fold", "waiting"];
     run_groups("persistence", Some(groups), |name, a, _| match name {
+        "rows" => rows_row(a),
         "paint_at" => {
             let spans: Vec<PaintSpan> = (a["paint"].as_array().unwrap().iter())
                 .map(paint_span)
