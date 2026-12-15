@@ -109,9 +109,13 @@ impl Sidecar {
         write().map_err(|error| format!("Could not save {}: {error}", self.path.display()))
     }
 
-    pub fn copy_to(&self, path: &Path, hand: &str) -> Result<(), String> {
+    /// Writes the sidecar `hand` new at `path`, with its includes beside it. A file at `path`
+    /// refuses it unless `over`, where the reader said to replace it; an include there with other
+    /// text refuses it either way.
+    pub fn copy_to(&self, path: &Path, hand: &str, over: bool) -> Result<(), String> {
         let write = || -> io::Result<()> {
             match fs::symlink_metadata(path) {
+                Ok(_) if over => {}
                 Ok(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
@@ -142,7 +146,10 @@ impl Sidecar {
                     return Err(error.error);
                 }
             }
-            out.persist_noclobber(path)?;
+            match over {
+                true => out.persist(path)?,
+                false => out.persist_noclobber(path)?,
+            };
             Ok(())
         };
         write().map_err(|error| format!("Could not save {}: {error}", path.display()))
@@ -211,27 +218,37 @@ mod tests {
         fs::write(&path, text).unwrap();
         baseline.replace(&updated).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), updated);
-        assert!(baseline.copy_to(&path, text).is_err());
+        assert!(baseline.copy_to(&path, text, false).is_err());
 
         let copy = dir.path().join("export");
         fs::create_dir(&copy).unwrap();
         let destination = copy.join("copy.toml");
         let included_copy = copy.join("events.jsonl");
         fs::write(&included_copy, "collision\n").unwrap();
-        assert!(baseline.copy_to(&destination, &updated).is_err());
+        assert!(baseline.copy_to(&destination, &updated, false).is_err());
         assert!(!destination.exists());
         assert_eq!(fs::read_to_string(&included_copy).unwrap(), "collision\n");
 
         fs::write(&included_copy, "original\n").unwrap();
-        baseline.copy_to(&destination, &updated).unwrap();
-        let loaded = Sidecar::load(destination, true).unwrap().unwrap();
+        baseline.copy_to(&destination, &updated, false).unwrap();
+        let loaded = Sidecar::load(destination.clone(), true).unwrap().unwrap();
         assert_eq!(loaded.hand, updated);
         assert_eq!(loaded.files, baseline.files);
+
+        // Over a file there only where the reader said to replace it, and never over an include
+        // with other text.
+        assert!(baseline.copy_to(&destination, text, false).is_err());
+        baseline.copy_to(&destination, text, true).unwrap();
+        assert_eq!(fs::read_to_string(&destination).unwrap(), text);
+        fs::write(&included_copy, "collision\n").unwrap();
+        assert!(baseline.copy_to(&destination, &updated, true).is_err());
+        assert_eq!(fs::read_to_string(&destination).unwrap(), text);
+        fs::write(&included_copy, "original\n").unwrap();
 
         let new_copy = dir.path().join("new");
         fs::create_dir(&new_copy).unwrap();
         baseline
-            .copy_to(&new_copy.join("notes.toml"), &updated)
+            .copy_to(&new_copy.join("notes.toml"), &updated, false)
             .unwrap();
         assert_eq!(
             fs::read_to_string(new_copy.join("events.jsonl")).unwrap(),

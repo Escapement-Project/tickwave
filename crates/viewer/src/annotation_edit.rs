@@ -152,6 +152,8 @@ pub struct Document {
     /// A Save a copy dialog that is open, and what to write where it says.
     dialog: Option<(Pending<Option<PathBuf>>, Output)>,
     confirm_discard: bool,
+    /// A file where Save writes that isn't the sidecar read, while the ask to replace it waits.
+    replacing: Option<PathBuf>,
     confirm_remove: bool,
     /// Another annotation picked while the form differs from the one it shows: the ask waits.
     asking: Option<Picked>,
@@ -163,6 +165,8 @@ pub struct Document {
 
 enum Output {
     Save,
+    /// Save, over a file at its place that isn't the sidecar read, once the reader said to.
+    SaveOver,
     Export,
     Bundle,
 }
@@ -182,6 +186,8 @@ enum Outcome {
     /// The edit left the text as it was: nothing for the viewer to read again.
     Unchanged,
     Saved(Sidecar),
+    /// Save found a file where it writes that isn't the sidecar read, and wrote nothing.
+    Exists(PathBuf),
     Copied(PathBuf),
 }
 
@@ -413,6 +419,7 @@ impl Document {
             queued: None,
             dialog: None,
             confirm_discard: false,
+            replacing: None,
             confirm_remove: false,
             asking: None,
             then: None,
@@ -633,6 +640,17 @@ impl Document {
                     }
                     if ui.button("Keep editing").clicked() {
                         self.confirm_discard = false;
+                    }
+                });
+            }
+            if let Some(path) = self.replacing.clone() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(replace_words(&path));
+                    if ui.button("Replace").clicked() {
+                        self.write(ui.ctx(), path, Output::SaveOver);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.replacing = None;
                     }
                 });
             }
@@ -1210,7 +1228,7 @@ impl Document {
             baseline.check_size(&hand)?;
             check(&hand, &baseline.included(), &header, false)?;
             match output {
-                Output::Save => {
+                Output::Save | Output::SaveOver => {
                     let source = capture.bytes().map_err(message)?;
                     let id = crate::annotation_bundle::footer(&*source)
                         .map_err(message)?
@@ -1220,11 +1238,14 @@ impl Document {
                         return Err("The capture changed on disk. Reopen it before saving.".into());
                     }
                     // A sidecar of its own on disk is replaced; anything else is written new, with
-                    // its includes, where it is to go.
+                    // its includes, where it is to go, and over a file there once the reader says.
+                    let over = matches!(output, Output::SaveOver);
                     if replace {
                         baseline.replace(&hand)?;
+                    } else if !over && std::fs::symlink_metadata(&path).is_ok() {
+                        return Ok(Outcome::Exists(path));
                     } else {
-                        baseline.copy_to(&path, &hand)?;
+                        baseline.copy_to(&path, &hand, over)?;
                     }
                     // Read back as the next save reads the disk to check it: its includes in the
                     // file's order, which a bundle's need not be.
@@ -1233,7 +1254,7 @@ impl Document {
                     Ok(Outcome::Saved(saved))
                 }
                 Output::Export => {
-                    baseline.copy_to(&path, &hand)?;
+                    baseline.copy_to(&path, &hand, false)?;
                     Ok(Outcome::Copied(path))
                 }
                 Output::Bundle => {
@@ -1264,6 +1285,7 @@ impl Document {
     ) {
         self.problem = None;
         self.notice = None;
+        self.replacing = None;
         match Pending::spawn(ctx, name, job) {
             Ok(pending) => self.pending = Some((pending, after)),
             Err(error) => self.problem = Some(error.to_string()),
@@ -1322,6 +1344,7 @@ impl Document {
                 self.fresh = false;
                 return Some(Landed::Saved(sidecar));
             }
+            Ok(Ok(Outcome::Exists(path))) => self.replacing = Some(path),
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
             }
@@ -1382,6 +1405,15 @@ enum Answer {
     Apply,
     Discard,
     Keep,
+}
+
+/// The ask before Save writes over a file that isn't the sidecar read, in the words the portal's
+/// file dialog asks before it replaces one.
+fn replace_words(path: &Path) -> String {
+    format!(
+        "A file named “{}” already exists. Do you want to replace it?",
+        filename(path)
+    )
 }
 
 /// The viewer reads `sidecar`, or the recording's bundled annotations with None. It waits for the

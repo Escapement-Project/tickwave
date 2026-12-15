@@ -322,3 +322,48 @@ fn shape_again_stands_where_save_did_in_a_narrow_window() {
     assert!(said.top() > 40.0, "said on the second row: {said:?}");
     assert_eq!(at(&mut app, "Shape again"), save);
 }
+
+/// Frames until a node labelled `label` is drawn, for at most 20 s.
+fn until_drawn(app: &mut App, ctx: &Context, label: &str) {
+    let t = std::time::Instant::now();
+    while !quiet(app, ctx).iter().any(|(l, _)| l == label) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(20), "{label}");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// A file where the editor's Save writes the carried sidecar, other than the sidecar it read,
+/// is replaced only once the reader says to, in the portal's words: Cancel leaves it as it was,
+/// and Replace writes the sidecar over it.
+#[test]
+fn the_editors_save_asks_before_it_replaces_a_file_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("stale.tickwave");
+    let stale = dir.path().join("stale.annotations.toml");
+    let old = "format = \"tickwave-annotations/1\"\n# another recording's\n";
+    std::fs::write(&stale, old).unwrap();
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    press(&mut app, &ctx, "Edit");
+    let ask = "A file named “stale.annotations.toml” already exists. Do you want to replace it?";
+    press(&mut app, &ctx, "Save sidecar");
+    until_drawn(&mut app, &ctx, ask);
+    assert_eq!(std::fs::read_to_string(&stale).unwrap(), old, "asked first");
+    press(&mut app, &ctx, "Cancel");
+    assert!(!says(&mut app, &ctx, ask), "the ask goes");
+    assert_eq!(
+        std::fs::read_to_string(&stale).unwrap(),
+        old,
+        "left as it was"
+    );
+    assert!(capture(&mut app).unsaved());
+    press(&mut app, &ctx, "Save sidecar");
+    until_drawn(&mut app, &ctx, ask);
+    press(&mut app, &ctx, "Replace");
+    until_drawn(&mut app, &ctx, "Saved stale.annotations.toml");
+    let written = std::fs::read_to_string(&stale).unwrap();
+    assert!(written.contains("id = \"every\""), "{written}");
+    assert!(!capture(&mut app).unsaved(), "saved");
+}
