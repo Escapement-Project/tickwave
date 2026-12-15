@@ -1,5 +1,6 @@
-// A view's persistence view (ANNOTATIONS.md, "Persistence"): the table its `persistence` attribute
-// names, drawn in the plot's box over the timeline, which it puts aside as it was. The fold runs in
+// A view's or an inset's persistence view (ANNOTATIONS.md, "Persistence"): the table its
+// `persistence` attribute names, drawn in the plot's box over the timeline, which it puts aside as
+// it was. The fold runs in
 // the decode worker. This side lays the rows out, sends the grid and the colours, draws each image
 // the worker sends, and gives the key, the pointer's reading, the cursors' and the selection's
 // readout, the zoom and pan inside the table's window, and the analog row's value scale.
@@ -45,14 +46,31 @@ export const PERSISTENCE_CSS = `
 .key .held > span { grid-area: 1 / 1; }
 .key .held > .widest { visibility: hidden; }
 .key canvas { display: inline-block; vertical-align: middle; margin-right: 5px; }
+/* The pointer's reading and the value scale, as the view styles its timeline's, for an inset too. */
+.persistence .reading { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; padding: 3px 7px; border-radius: 5px;
+  background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); color: var(--ink, CanvasText);
+  font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.persistence .reading .swatch { vertical-align: -1px; margin-right: 6px; }
+.persistence .scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
+.persistence .scale.dragging { cursor: grabbing; }
+.persistence .scale:focus-visible { outline-offset: -2px; border-radius: 4px; }
 `;
 
-/** What the persistence view needs of the view it draws in. */
+/** What the persistence view needs of the view or inset it draws in. */
 export interface PersistenceHost {
   readonly root: ShadowRoot;
   readonly plotBox: HTMLElement;
   readonly viewer: HTMLElement;
   readonly key: HTMLElement;
+  /** What the readout of the cursors and the selection goes after, as tall; null where the host
+   * has none, and no cursors or selection either. */
+  readout(): HTMLElement | null;
+  /** The height the plot's box keeps while a table shows, CSS px; null keeps the height the rows
+   * first lay out at, each its kind's own. */
+  height(): number | null;
+  /** The window a table shows first and fits to, inside which it zooms and pans: `around`, or
+   * the host's part of it for a plot `width` CSS px wide. */
+  home(around: { start: number; end: number }, width: number): { start: number; end: number };
   loaded(): Loaded | null;
   palette(): Palette | null;
   /** The recording's annotations whole: a bundle's every part read. */
@@ -129,6 +147,11 @@ export class PersistenceView {
   #before: string | null = null;
   /** The traces' looks the fold shades in, as sent: fonts that load send none again. */
   #sent = "";
+  /** Whether the host has a readout, and so cursors and a selection. */
+  #marks = true;
+  /** Whether the view shows its home window (`PersistenceHost.home`), which it follows as the
+   * plot's width changes. */
+  #atHome = true;
   /** By each trace's place in the table: an analog trace's whole range, its scale's limits, and
    * the resolution its marks go by, under the table's scale (overlay.ts); null for a digital one. */
   #wholes: (Rounded | null)[] = [];
@@ -270,12 +293,14 @@ export class PersistenceView {
         this.#fit();
         break;
       case "Enter": {
+        if (!this.#marks) return false;
         const middle = Math.round((v.start + v.end) / 2);
         if (e.shiftKey && this.#plot.cursors.a !== null) this.#nextCursor = "b";
         this.#placeCursor(middle);
         break;
       }
       case "Escape":
+        if (!this.#marks) return false;
         this.#clearMarks();
         break;
       default:
@@ -288,13 +313,18 @@ export class PersistenceView {
   #enter(id: string, table: DeclaredPersistence, l: Loaded): void {
     const box = this.#host.plotBox;
     if (this.#id === null) {
-      // The box keeps the timeline's height for as long as a table is shown.
-      box.style.height = `${box.getBoundingClientRect().height}px`;
-      this.#readout.style.minHeight = `${this.#host.root.querySelector<HTMLElement>(".readout:not(.persist)")!.getBoundingClientRect().height}px`;
+      // The box keeps its height for as long as a table is shown (`#layout`).
+      const height = this.#host.height();
+      if (height !== null) box.style.height = `${height}px`;
+      const before = this.#host.readout();
+      this.#marks = before !== null;
+      if (before) {
+        this.#readout.style.minHeight = `${before.getBoundingClientRect().height}px`;
+        before.after(this.#readout);
+      }
       box.classList.add("persisting");
       this.#host.viewer.classList.add("persisting");
       box.append(this.#overlay);
-      this.#host.root.querySelector(".readout")!.after(this.#readout);
       this.#overlay.hidden = false;
     }
     this.#id = id;
@@ -316,6 +346,7 @@ export class PersistenceView {
     this.#plot.timebase = l.info.timebase;
     this.#plot.around = { start: table.around[0], end: table.around[1] };
     this.#plot.view = { ...this.#plot.around };
+    this.#atHome = true;
     this.#plot.cursors = { a: null, b: null };
     this.#plot.selection = null;
     this.#wholes = table.traces.map(() => null);
@@ -443,10 +474,22 @@ export class PersistenceView {
     });
   }
 
+  /** Lays the plot out in the box at its kept height, or with none yet, at the rows' own, which
+   * the box keeps from then on. */
   #layout(): void {
     const box = this.#host.plotBox;
-    this.#plot.resize(box.clientWidth, parseFloat(box.style.height) || box.clientHeight);
+    const kept = parseFloat(box.style.height);
+    const l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? kept : null);
+    if (!Number.isFinite(kept)) box.style.height = `${l.height}px`;
+    this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
     this.#placeScale();
+  }
+
+  /** The window the table shows first and fits to, inside `around` (`PersistenceHost.home`). */
+  #home(): { start: number; end: number } {
+    const l = this.#plot.layout;
+    const a = { ...this.#plot.around };
+    return l ? this.#host.home(a, l.plotRight - l.plotLeft) : a;
   }
 
   /** What the page resolved for the fold: the span `@<id>` names where it is one of the page's
@@ -644,9 +687,10 @@ export class PersistenceView {
     });
     this.#host.key.replaceChildren(...items);
     const label = tableLabel(table, (c) => this.#host.shownName(c));
-    this.#host.label(
-      `Persistence view of ${label}, ${lines.join("; ")}. Left and right arrows pan, up and down zoom, Home fits the window around each occurrence and each analog trace's whole range, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them.`,
-    );
+    const keys = this.#marks
+      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence and each analog trace's whole range, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them."
+      : "Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.";
+    this.#host.label(`Persistence view of ${label}, ${lines.join("; ")}. ${keys}`);
   }
 
   /** Trace `k`'s swatch: each column shaded as a pixel a share of `folded` occurrences passed
@@ -752,9 +796,9 @@ export class PersistenceView {
     return l ? Math.max(2, (l.plotRight - l.plotLeft) / MAX_PX_PER_TICK) : 2;
   }
 
-  /** `w` held inside the table's window, no narrower than the closest zoom. */
+  /** `w` held inside the home window, no narrower than the closest zoom. */
   #clamped(w: { start: number; end: number }): { start: number; end: number } {
-    const a = this.#plot.around;
+    const a = this.#home();
     const span = Math.min(a.end - a.start, Math.max(this.#minSpan(), w.end - w.start));
     const start = Math.min(Math.max(w.start, a.start), a.end - span);
     return { start, end: start + span };
@@ -763,6 +807,7 @@ export class PersistenceView {
   /** The view moved: drawn at once from the last image, and folded again once it has settled
    * (`#refoldIn`). */
   #moved(to: { start: number; end: number }, ms: number | null): void {
+    this.#atHome = false;
     this.#plot.view = this.#clamped(to);
     this.#plot.invalidate();
     this.#refoldIn(ms);
@@ -799,7 +844,7 @@ export class PersistenceView {
     this.#moved({ start: start + ticks, end: end + ticks }, ms);
   }
 
-  /** The window around each occurrence, and each analog trace's whole range. */
+  /** The home window, and each analog trace's whole range. */
   #fit(): void {
     const l = this.#host.loaded();
     if (this.#set && l) {
@@ -807,7 +852,8 @@ export class PersistenceView {
       this.#plot.traces = this.#traces(l, this.#rangesShown());
       this.#layout();
     }
-    this.#moved({ ...this.#plot.around }, 0);
+    this.#moved(this.#home(), 0);
+    this.#atHome = true;
   }
 
   #placeCursor(tick: number): void {
@@ -1028,7 +1074,10 @@ export class PersistenceView {
       const hit = this.#plot.hit(p.x, p.y);
       const l = this.#plot.layout;
       const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
-      this.#drag = { id: e.pointerId, x: p.x, y: p.y, area: hit.area, selects: e.shiftKey && inPlot && hit.area !== "axis", view: { ...this.#plot.view }, moved: false };
+      // A drag on the axis, or with Shift on the plot, selects; where the host has no readout,
+      // nothing does.
+      const selects = this.#marks && (hit.area === "axis" || (e.shiftKey && inPlot));
+      this.#drag = { id: e.pointerId, x: p.x, y: p.y, area: hit.area, selects, view: { ...this.#plot.view }, moved: false };
     });
     o.addEventListener("pointermove", (e) => {
       e.stopPropagation();
@@ -1051,7 +1100,7 @@ export class PersistenceView {
         if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) < DRAG_PX) return;
         d.moved = true;
         this.#reading.hidden = true;
-        if (d.area === "axis" || d.selects) {
+        if (d.selects) {
           const inside = (x: number) => Math.max(l.plotLeft, Math.min(l.plotRight, x));
           this.#plot.selection = { start: this.#plot.tickAt(inside(d.x)), end: this.#plot.tickAt(inside(p.x)) };
           this.#plot.invalidate();
@@ -1080,12 +1129,12 @@ export class PersistenceView {
       if (e.type === "pointercancel") return;
       const p = this.#local(e);
       if (d.moved) {
-        if (d.area === "axis" || d.selects) this.#renderReadout();
+        if (d.selects) this.#renderReadout();
         else void this.#start();
         return;
       }
       const l = this.#plot.layout!;
-      if (p.x >= l.plotLeft && p.x <= l.plotRight && this.#plot.hit(p.x, p.y).area === "row") this.#placeCursor(Math.round(this.#plot.tickAt(p.x)));
+      if (this.#marks && p.x >= l.plotLeft && p.x <= l.plotRight && this.#plot.hit(p.x, p.y).area === "row") this.#placeCursor(Math.round(this.#plot.tickAt(p.x)));
     };
     o.addEventListener("pointerup", end);
     o.addEventListener("pointercancel", end);

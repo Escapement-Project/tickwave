@@ -506,6 +506,10 @@ export class TickwaveView extends TickwaveElement {
       plotBox: this.#plotBox,
       viewer: this.#viewer,
       key: this.#key,
+      readout: () => this.root.querySelector<HTMLElement>(".readout:not(.persist)"),
+      // The timeline's: the view keeps its height.
+      height: () => this.#plotBox.getBoundingClientRect().height,
+      home: (around) => around,
       loaded: () => this.#loaded,
       palette: () => this.palette,
       annotations: async () => {

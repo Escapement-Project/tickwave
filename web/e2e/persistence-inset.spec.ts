@@ -1,0 +1,233 @@
+// A persistence view in an inset (ANNOTATIONS.md, "Persistence"), on e2e/pages/inset.html: it wins
+// over the annotation, its label in the header and its key in the foot; no sweep and no pad, the
+// fold growing in the sweep's place; `scale` setting the window from the anchor, so insets side by
+// side compare; and the inset's height held once laid out. Over fixtures/persistence.bundle.tickwave's
+// tables (`clock`, `data`, `transfers`) and fixtures/persistence-analog.bundle.tickwave's (`rails`,
+// `load`), whose overlaid.annotations.toml holds the annotation `load-on`.
+
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+test.skip(!existsSync(resolve(import.meta.dirname, "..", "fixtures/persistence.bundle.tickwave")), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+
+type Inset = HTMLElement & {
+  settled(): Promise<void>;
+  persistence: string | null;
+  readonly persistences: { id: string; label: string }[];
+  readonly sweeping: boolean;
+};
+
+interface Seen {
+  events: { id: string | null; folded: number[]; total: (number | null)[]; complete: boolean }[];
+  errors: string[];
+  /** Each text the key's first line showed. */
+  keys: string[];
+  /** The inset's height each time it changed, from the first fold's start on. */
+  heights: number[];
+  sweeps: number;
+}
+
+/** Each request the page sends a worker, by its op. */
+async function countOps(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const ops: string[] = [];
+    (window as unknown as { ops: string[] }).ops = ops;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      if (m && typeof m === "object" && "op" in m) ops.push(String((m as { op: unknown }).op));
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as Worker["postMessage"];
+  });
+}
+
+const folds = (page: Page) => page.evaluate(() => (window as unknown as { ops: string[] }).ops.filter((o) => o === "persist").length);
+
+/** inset.html with `query`, and what the inset says from its first moment on. */
+async function open(page: Page, query: string): Promise<Locator> {
+  await page.addInitScript(() => {
+    const seen: Seen = { events: [], errors: [], keys: [], heights: [], sweeps: 0 };
+    (window as unknown as { seen: Seen }).seen = seen;
+    const watch = () => {
+      const i = document.querySelector<Inset>("#i");
+      if (!i) return void requestAnimationFrame(watch);
+      i.addEventListener("tickwave-persistence", (e) => seen.events.push((e as CustomEvent).detail));
+      i.addEventListener("tickwave-error", (e) => seen.errors.push((e as CustomEvent).detail.message));
+      const frame = () => {
+        if (i.sweeping) seen.sweeps++;
+        const h = i.getBoundingClientRect().height;
+        if (seen.events.length > 0 && seen.heights.at(-1) !== h) seen.heights.push(h);
+        const words = i.shadowRoot!.querySelector(".key .counted > span")?.textContent;
+        if (words && seen.keys.at(-1) !== words) seen.keys.push(words);
+        requestAnimationFrame(frame);
+      };
+      frame();
+    };
+    document.addEventListener("DOMContentLoaded", watch);
+  });
+  await page.goto(`/e2e/pages/inset.html?${query}`);
+  const inset = page.locator("#i");
+  await expect.poll(() => inset.evaluate((i) => (i as Inset).persistences.length), { timeout: 20_000 }).toBeGreaterThan(0);
+  await inset.evaluate((i) => (i as Inset).settled());
+  return inset;
+}
+
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: Seen }).seen);
+
+/** What the persistence view's canvas draws, as a hash of its pixels. */
+function drawn(inset: Locator): Promise<number> {
+  return inset.evaluate((i) => {
+    const c = i.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence canvas")!;
+    const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+    let h = 0;
+    for (let k = 0; k < data.length; k++) h = (Math.imul(h, 31) + data[k]) | 0;
+    return h;
+  });
+}
+const caption = (inset: Locator) => inset.locator("figcaption");
+const overlay = (inset: Locator) => inset.locator(".frame > .persistence");
+
+/** The reading over the plot at `x` CSS px from the canvas's right, in its first row: its time from
+ * the anchor in ns. */
+async function timeAt(page: Page, inset: Locator, fromRight: number): Promise<number> {
+  const box = (await overlay(inset).locator("canvas").boundingBox())!;
+  await page.mouse.move(box.x + box.width - fromRight, box.y + 14);
+  const reading = overlay(inset).locator(".reading");
+  await expect(reading).toBeVisible();
+  return timeIn((await reading.textContent())!);
+}
+
+/** Whether the plot reads at `x` CSS px from the canvas's right, in its first row: not over the
+ * names column. */
+async function readsAt(page: Page, inset: Locator, fromRight: number): Promise<boolean> {
+  const box = (await overlay(inset).locator("canvas").boundingBox())!;
+  await page.mouse.move(box.x + box.width - fromRight, box.y + 14);
+  await page.waitForTimeout(100);
+  return overlay(inset).locator(".reading").isVisible();
+}
+
+/** A reading's time from the anchor, in ns. */
+function timeIn(said: string): number {
+  const m = /^([+−]?)([\d.,]+)\s([pnµm]?)s from the anchor/.exec(said);
+  if (!m) throw new Error(`no time in ${JSON.stringify(said)}`);
+  const per: Record<string, number> = { p: 1e-3, n: 1, µ: 1e3, m: 1e6, "": 1e9 };
+  return (m[1] === "−" ? -1 : 1) * parseFloat(m[2].replaceAll(",", "")) * per[m[3]];
+}
+
+test("an inset shows a persistence table in place of its annotation, its label in the header and its key in the foot, and the annotation back once it goes", async ({ page }) => {
+  const inset = await open(page, "src=fixtures/persistence-analog.bundle.tickwave&annotation=load-on&persistence=rails");
+  await expect(overlay(inset)).toBeVisible();
+  await expect(caption(inset)).toHaveText("V5 / V3 / EN / V1");
+  await expect(inset.locator(".key .counted > span").first()).toHaveText("share of 1 occurrence");
+  const s = await seen(page);
+  expect(s.events).toEqual([
+    { id: "rails", folded: [0], total: [null], complete: false },
+    { id: "rails", folded: [1], total: [1], complete: true },
+  ]);
+  expect(s.errors).toEqual([]);
+  // The timeline's canvas, and the annotation's text, keep their room unseen.
+  expect(await inset.evaluate((i) => getComputedStyle(i.shadowRoot!.querySelector(".frame > canvas")!).visibility)).toBe("hidden");
+  // The plot takes the keys, and says what it is and what they do: no cursors in an inset.
+  const frame = inset.locator(".frame");
+  await expect(frame).toHaveAttribute("aria-label", /^Persistence view of V5 \/ V3 \/ EN \/ V1, share of 1 occurrence\. Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range\.$/);
+  const whole = await drawn(inset);
+  const box = (await overlay(inset).locator("canvas").boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.6, box.y + 20);
+  await page.keyboard.press("Enter");
+  expect(await drawn(inset)).toBe(whole);
+  await frame.focus();
+  await page.keyboard.press("ArrowUp");
+  await inset.evaluate((i) => (i as Inset).settled());
+  expect(await drawn(inset)).not.toBe(whole);
+  await page.keyboard.press("Home");
+  await inset.evaluate((i) => (i as Inset).settled());
+  expect(await drawn(inset)).toBe(whole);
+
+  await inset.evaluate((i) => ((i as Inset).persistence = "load"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  await expect(caption(inset)).toHaveText("The load");
+
+  await inset.evaluate((i) => (i as Inset).removeAttribute("persistence"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  await expect(caption(inset)).toHaveText("The load is on");
+  await expect(overlay(inset)).toHaveCount(0);
+  expect(await inset.evaluate((i) => getComputedStyle(i.shadowRoot!.querySelector(".frame > canvas")!).visibility)).toBe("visible");
+  await expect(inset.locator(".frame")).not.toHaveAttribute("aria-label");
+  expect((await seen(page)).events.at(-1)).toEqual({ id: null, folded: [], total: [], complete: false });
+});
+
+test("an inset keeps its height as its fold grows and as its table changes", async ({ page }) => {
+  const inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=clock");
+  // `clock` folds over 100,000 occurrences: the key counted some before all.
+  let s = await seen(page);
+  expect(s.events.at(-1)!.complete).toBe(true);
+  expect(s.keys.filter((k) => k.includes(" so far")).length, JSON.stringify(s.keys)).toBeGreaterThan(0);
+  await inset.evaluate((i) => ((i as Inset).persistence = "data"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  await inset.evaluate((i) => ((i as Inset).persistence = "transfers"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  s = await seen(page);
+  expect(s.events.filter((e) => e.complete).map((e) => e.id)).toEqual(["clock", "data", "transfers"]);
+  // One height from the first fold's start: its rows' own, laid out as the table came in.
+  expect(s.heights).toHaveLength(1);
+});
+
+test("an inset of a table alone lays out at its rows' own heights, not its channels'", async ({ page }) => {
+  // The analog recording's six channels lay a timeline out far taller than `load`'s one row.
+  const inset = await open(page, "src=fixtures/persistence-analog.bundle.tickwave&persistence=load");
+  const [frame, rows, channels] = await inset.evaluate((i) => {
+    const r = i.shadowRoot!;
+    return [".frame", ".persistence canvas", ".frame > canvas"].map((q) => r.querySelector(q)!.getBoundingClientRect().height);
+  });
+  expect(channels).toBeGreaterThan(rows + 50);
+  expect(frame).toBe(rows);
+});
+
+test("an inset that sweeps its annotation in doesn't sweep a persistence view: the fold grows in its place", async ({ page }) => {
+  // The same inset without the table sweeps.
+  await open(page, "src=fixtures/persistence-analog.bundle.tickwave&annotation=load-on&sweep=on");
+  await expect.poll(async () => (await seen(page)).sweeps, { timeout: 5000 }).toBeGreaterThan(0);
+  await open(page, "src=fixtures/persistence-analog.bundle.tickwave&annotation=load-on&persistence=load&sweep=on");
+  await page.waitForTimeout(600);
+  const s = await seen(page);
+  expect(s.events.at(-1)!.complete).toBe(true);
+  expect(s.sweeps).toBe(0);
+});
+
+test("pad doesn't move an inset's fold", async ({ page }) => {
+  await countOps(page);
+  const inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=data");
+  expect(await folds(page)).toBe(1);
+  const t = await timeAt(page, inset, 13);
+  await inset.evaluate((i) => i.setAttribute("pad", "50%"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  expect(await folds(page)).toBe(1);
+  expect(await timeAt(page, inset, 13)).toBe(t);
+});
+
+test("scale sets an inset's window from the anchor, so two insets side by side read the same time a pixel, and around clips it", async ({ page }) => {
+  const inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=data&scale=1ns/px");
+  // A second inset of another table, as wide, at the same scale.
+  await page.evaluate(() => {
+    const first = document.querySelector("#i")!;
+    const other = first.cloneNode() as HTMLElement;
+    other.id = "j";
+    other.setAttribute("persistence", "clock");
+    first.after(other);
+  });
+  const other = page.locator("#j");
+  await expect.poll(() => other.evaluate((i) => (i as Inset).persistences.length), { timeout: 20_000 }).toBe(3);
+  await other.evaluate((i) => (i as Inset).settled());
+  for (const i of [inset, other]) {
+    // 1 ns a CSS pixel, centred on the anchor: 100 px are 100 ns, and the plot ends on the left
+    // at the time at its right end, negated.
+    const right = await timeAt(page, i, 13);
+    expect(Math.abs((await timeAt(page, i, 113)) - (right - 100))).toBeLessThanOrEqual(2);
+    expect(Math.abs((await timeAt(page, i, 13 + 2 * right - 5)) + right - 5)).toBeLessThanOrEqual(2);
+    expect(await readsAt(page, i, 13 + 2 * right + 15)).toBe(false);
+  }
+  // At 10 ns a pixel the window would pass `data`'s around, −300 to 300 ns: it is the around.
+  await inset.evaluate((i) => i.setAttribute("scale", "10ns/px"));
+  await inset.evaluate((i) => (i as Inset).settled());
+  expect(Math.abs((await timeAt(page, inset, 10.5)) - 300)).toBeLessThanOrEqual(2);
+});
