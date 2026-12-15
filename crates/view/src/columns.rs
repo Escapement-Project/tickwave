@@ -260,6 +260,79 @@ fn lower_bound(a: &[i64], x: f64, lo: usize) -> usize {
     lo + a[lo..].partition_point(|&t| (t as f64) < x)
 }
 
+/// A persistence fold's marks for the columns `digital_from_edges_into` sets from `edges` over
+/// [from, to), on a row `height` pixels high: a column holding an edge marks each of its rows in
+/// `counts`, `g.count` a row, at once. Each run of level columns adds one at its first column and
+/// takes one past its last in `runs`, `g.count + 1` long: the top row's from 0 for a high level,
+/// the foot's from `g.count + 1` for a low one, or the top's where the row is one pixel high. The
+/// fold sums `runs` into the two rows once a step, so a level line costs the same however many
+/// columns it crosses.
+pub(crate) fn digital_runs_into(
+    g: &Grid,
+    edges: &Edges,
+    from: f64,
+    to: f64,
+    height: usize,
+    counts: &mut [u32],
+    runs: &mut [i64],
+) {
+    if height == 0 {
+        return;
+    }
+    let t = edges.ticks;
+    let (c0, c1) = column_range(g, from, to);
+    let edge = |k: usize| g.x0 + k as f64 * g.per;
+    let foot = if height > 1 { g.count + 1 } else { 0 };
+    let mut i = lower_bound(t, js::max(from, edge(c0)), 0);
+    let mut level = edges.level ^ (i % 2 == 1);
+    let mut c = c0;
+    while c < c1 {
+        let j = lower_bound(t, js::min(to, edge(c + 1)), i);
+        if j == i {
+            // Level up to the next edge's column, which `Grid::column` places by the same edges.
+            let next = t.get(i).map_or(c1, |&e| g.column(e).clamp(c + 1, c1));
+            let base = if level { 0 } else { foot };
+            runs[base + c] += 1;
+            runs[base + next] -= 1;
+            c = next;
+            continue;
+        }
+        for y in 0..height {
+            if let Some(n) = counts.get_mut(y * g.count + c) {
+                *n = n.saturating_add(1);
+            }
+        }
+        level ^= (j - i) % 2 == 1;
+        i = j;
+        c += 1;
+    }
+}
+
+/// Adds `runs`, as `digital_runs_into` wrote them, into the top and foot rows of `counts`, `height`
+/// rows of `count` columns, and clears them.
+pub(crate) fn sum_runs(counts: &mut [u32], count: usize, height: usize, runs: &mut [i64]) {
+    if height == 0 {
+        return;
+    }
+    let rows: &[(usize, usize)] = if height > 1 {
+        &[(0, 0), (count + 1, height - 1)]
+    } else {
+        &[(0, 0)]
+    };
+    for &(base, y) in rows {
+        let mut sum = 0;
+        for x in 0..count {
+            sum += std::mem::take(&mut runs[base + x]);
+            if sum != 0
+                && let Some(n) = counts.get_mut(y * count + x)
+            {
+                *n = n.saturating_add(sum as u32);
+            }
+        }
+        runs[base + count] = 0;
+    }
+}
+
 /// Columns from exact edges fetched over [from, to). A column with no edge is flat, one with one
 /// edge rises or falls where the edge is, one with more is busy.
 pub fn digital_from_edges(g: &Grid, edges: &Edges, from: f64, to: f64) -> DigitalColumns {
@@ -563,6 +636,84 @@ pub(crate) fn widen_from_overview<T: Copy + Into<f64>>(
             // A bucket past the maxima reads as no maximum, as the web's read past the end does.
             let b = ov.max.get(k).map_or(f64::NEG_INFINITY, |&b| b.into());
             widen(&mut cols.min[c], &mut cols.max[c], ov.min[k].into(), b);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One mark a row per column, as a persistence fold marks `digital_from_edges`'s states: a
+    /// high column its top row, a low one its foot, one with an edge every row.
+    fn marked(g: &Grid, edges: &Edges, from: f64, to: f64, height: usize) -> Vec<u32> {
+        let cols = digital_from_edges(g, edges, from, to);
+        let mut counts = vec![0; g.count * height];
+        for (x, state) in cols.state.iter().enumerate() {
+            let rows = match state {
+                State::None => continue,
+                State::High => 0..1,
+                State::Low => height.saturating_sub(1)..height,
+                State::Rise | State::Fall | State::Busy => 0..height,
+            };
+            for y in rows {
+                if let Some(n) = counts.get_mut(y * g.count + x) {
+                    *n += 1;
+                }
+            }
+        }
+        counts
+    }
+
+    /// splitmix64, for cases that repeat.
+    fn next(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// The runs and edge columns mark what the columns' states mark, over grids whose edges fall
+    /// between ticks and on them, spans that start and end inside a column or before the grid, no
+    /// edges, and an edge in every tick.
+    #[test]
+    fn level_runs_mark_what_the_columns_states_mark() {
+        let mut state = 0x2026_1215;
+        let pers = [1.0, 2.5, 7.0 / 3.0, 0.3, 13.7, 0.1];
+        for case in 0..20_000 {
+            let per = pers[case % pers.len()];
+            let count = 1 + (next(&mut state) % 40) as usize;
+            let x0 = (next(&mut state) % 21) as f64 - 10.0;
+            let g = Grid { x0, per, count };
+            let reach = per * count as f64;
+            let at = |s: &mut u64| x0 - 3.0 + (next(s) % (reach as u64 + 7)) as f64;
+            let (a, b) = (at(&mut state).floor(), at(&mut state).floor());
+            let (from, to) = (a.min(b), a.max(b) + 1.0);
+            let span = (to - from) as u64;
+            let dense = next(&mut state) % 4;
+            let mut ticks: Vec<i64> = (0..span)
+                .map(|k| from as i64 + k as i64)
+                .filter(|_| dense == 0 || next(&mut state).is_multiple_of(dense * 3))
+                .collect();
+            if case % 50 == 0 {
+                ticks.clear();
+            }
+            let edges = Edges {
+                level: next(&mut state).is_multiple_of(2),
+                ticks: &ticks,
+            };
+            let height = (case / 7) % 4;
+            let want = marked(&g, &edges, from, to, height);
+            let mut got = vec![0; count * height];
+            let mut runs = vec![0; 2 * (count + 1)];
+            digital_runs_into(&g, &edges, from, to, height, &mut got, &mut runs);
+            sum_runs(&mut got, count, height, &mut runs);
+            assert_eq!(
+                got, want,
+                "{g:?} over {from}..{to}, {ticks:?}, height {height}"
+            );
+            assert!(runs.iter().all(|&r| r == 0));
         }
     }
 }

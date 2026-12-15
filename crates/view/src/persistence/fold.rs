@@ -78,6 +78,9 @@ struct Traced {
     given: Option<ValueRange>,
     /// Row-major over its row's pixel rows.
     counts: Vec<u32>,
+    /// A digital trace's level runs not yet in `counts` (`columns::digital_runs_into`), which
+    /// `step` sums in before it returns; empty for an analog one.
+    runs: Vec<i64>,
     /// The least and greatest value it took over the window, in its row's range or not.
     seen: Option<ValueRange>,
 }
@@ -242,6 +245,10 @@ impl Fold {
                 row,
                 given: range,
                 counts: vec![0; count * given[row].height as usize],
+                runs: match t.digital {
+                    true => vec![0; 2 * (count + 1)],
+                    false => vec![],
+                },
                 seen: None,
             })
             .collect();
@@ -373,6 +380,23 @@ impl Fold {
     /// `Progress::Folded(0)`: step again. Err on a read that fails, `Error::Cancelled` once
     /// `cancel` is raised.
     pub fn step(
+        &mut self,
+        rec: &Recording,
+        at_most: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Progress, Error> {
+        let stepped = self.fold_some(rec, at_most, cancel);
+        for t in &mut self.traces {
+            if !t.runs.is_empty() {
+                let height = self.rows[t.row].height as usize;
+                columns::sum_runs(&mut t.counts, self.grid.count, height, &mut t.runs);
+            }
+        }
+        stepped
+    }
+
+    /// `step`'s folding, its digital traces' level runs left in `Traced::runs`.
+    fn fold_some(
         &mut self,
         rec: &Recording,
         at_most: u64,
@@ -739,6 +763,25 @@ impl Fold {
                         })
                         .sum::<u64>()
                         > limit);
+            // One known span read edge by edge, as a channel's whole data is: its level runs.
+            if !dense && let [span] = spans.as_slice() {
+                let s = sub(span);
+                if s.start < s.end {
+                    let (at_start, edges) = &read[0];
+                    let (lo, hi) = slice(0, &s);
+                    ticks.clear();
+                    ticks.extend(edges[lo..hi].iter().map(|e| e - t));
+                    let e = Edges {
+                        level: at_start ^ (lo % 2 == 1),
+                        ticks,
+                    };
+                    let (from, to) = ((s.start - t) as f64, (s.end - t) as f64);
+                    let traced = &mut self.traces[k];
+                    let (counts, runs) = (&mut traced.counts, &mut traced.runs);
+                    columns::digital_runs_into(&g, &e, from, to, height, counts, runs);
+                }
+                continue;
+            }
             cols.state.fill(State::None);
             for (j, s) in spans.iter().enumerate() {
                 let s = sub(s);
