@@ -247,6 +247,49 @@ pub fn overlay_sidecar(id: &str, scale: &str, traces: &[&str]) -> String {
     )
 }
 
+/// A hand-written file naming the recording `id` that holds the most `[[persistence]]` tables a
+/// file may, 64, over the bench crate's layout: four shapes in turn. An edge's anchor with a span
+/// in times, a paint filter and two digital and two analog traces on their own scales; a kind's
+/// anchor with a digital trace and a coloured analog one; a clock decoder's item anchor over an
+/// annotation's span; and five traces, two of one channel under two anchors and a dashed fifth
+/// analog one.
+pub fn persistence_sidecar(id: &str) -> String {
+    let mut toml = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+         [[role]]\nname = \"probe\"\n\n[[decode]]\nid = \"clk\"\ndecoder = \"clock\"\n\
+         version = 1\ninputs = {{ clock = \"DIO0\" }}\n\n\
+         [[annotation]]\nid = \"m1\"\nstart = \"100 ms\"\nend = \"200 ms\"\n"
+    );
+    for k in 0..64 {
+        let shape = match k % 4 {
+            0 => {
+                "anchor = \"DIO0:rise\"\naround = \"-1us..4us\"\nspan = \"100ms..900ms\"\n\
+                  paint = { channel = \"DIO1\", role = \"probe\" }\nscale = \"own\"\n\
+                  traces = [{ channel = \"DIO0\" }, { channel = \"DIO1\" }, { channel = \"V\" }, \
+                  { channel = \"I\" }]\n"
+            }
+            1 => {
+                "anchor = \"#mark\"\naround = \"0s..10us\"\n\
+                  traces = [{ channel = \"DIO2\" }, { channel = \"V\", colour = [\"#d9480f\", \
+                  \"#ff8a50\"] }]\n"
+            }
+            2 => {
+                "anchor = \"clk/clock\"\naround = \"-2us..2us\"\nspan = \"@m1\"\n\
+                  traces = [{ channel = \"DIO0\", series = \"verge\" }]\n"
+            }
+            _ => {
+                "anchor = \"DIO0:fall\"\naround = \"-500ns..500ns\"\nscale = \"own\"\n\
+                  traces = [{ channel = \"DIO0\" }, { channel = \"DIO0\", anchor = \"DIO0:rise\" }, \
+                  { channel = \"V\" }, { channel = \"I\" }, { channel = \"P\", dash = [3, 1] }]\n"
+            }
+        };
+        toml.push_str(&format!(
+            "\n[[persistence]]\nid = \"t{k}\"\nlabel = \"Table {k}\"\n{shape}"
+        ));
+    }
+    toml
+}
+
 /// A recording of analog channels in volts at 1 MHz, a sample a tick, `channels` giving each its
 /// name and how many of its codes make a volt. Each of `runs` starts at its tick after that many
 /// samples lost, with channel k's codes the run's `k`th, taken a sample of each channel in turn.
@@ -827,6 +870,18 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The persistence bench's sidecar is one the reader keeps whole: 64 tables and no problem.
+    #[test]
+    fn the_persistence_sidecar_holds_64_tables_the_reader_keeps() {
+        use escapement_tickwave_format::annotations::{persistences, resolve};
+        let file = Capture::Clock.write();
+        let header = Footer::parse_file(&file).unwrap().header;
+        let text = persistence_sidecar(&header.content_id.to_string());
+        let (kept, problems) = persistences(&text, &[], &header);
+        assert_eq!((kept.len(), problems), (64, Vec::<String>::new()));
+        assert!(resolve(&text, &[], &header, None).is_ok());
+    }
 
     /// The overlay the egui bench's `overlaid` cases draw is one the reader keeps.
     #[test]

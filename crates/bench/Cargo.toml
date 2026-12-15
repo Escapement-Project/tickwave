@@ -20,6 +20,7 @@ escapement-tickwave-present = { path = "../present" }
 escapement-tickwave-render = { path = "../render" }
 escapement-tickwave-view = { path = "../view" }
 gungraun = "0.20.0"
+toml = "1.2.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bench]]
@@ -64,4 +65,8 @@ harness = false
 
 [[bench]]
 name = "merge"
+harness = false
+
+[[bench]]
+name = "persistence"
 harness = false
