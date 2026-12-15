@@ -174,11 +174,15 @@ test.describe("the viewer", () => {
     expect(new URL(page.url()).searchParams.has("persistence")).toBe(false);
 
     // A table the sidecar doesn't have: the timeline, the dropdown at None, and a link naming none.
+    // The page and the view still say the recording has no table of that name.
     await page.goto(`${SITE}open.html?src=${src}&persistence=nope`);
     await viewReady(page);
     await expect(table).toHaveValue("");
     await expect.poll(link).toBeNull();
     await expect(view.locator(".persistence")).toHaveCount(0);
+    const why = 'persistence "nope": the sidecar has no [[persistence]] table "nope"';
+    await expect(page.locator("#problem")).toContainText(why);
+    await expect(view.locator('[part="notice"]')).toContainText(why);
   });
 
   test("the dropdown follows the sidecar's tables: a decoder change that would leave one without its analysis doesn't go into the sidecar, and a sidecar handed in without the table shown drops it and the link's name for it", async ({ page }) => {
