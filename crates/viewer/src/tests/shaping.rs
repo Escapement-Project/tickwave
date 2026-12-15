@@ -42,7 +42,7 @@ fn channel(app: &App, name: &str) -> usize {
 }
 
 /// The frame's nodes, each with its role, words and place.
-fn nodes(app: &mut App, ctx: &Context) -> Vec<crate::testing::Node> {
+pub(super) fn nodes(app: &mut App, ctx: &Context) -> Vec<crate::testing::Node> {
     let out = frame(app, ctx, vec![], false, None);
     let nodes = crate::testing::nodes_of(&out);
     out.drop_without_applying_deltas();
@@ -50,7 +50,7 @@ fn nodes(app: &mut App, ctx: &Context) -> Vec<crate::testing::Node> {
 }
 
 /// The node labelled `label`.
-fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a crate::testing::Node {
+pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a crate::testing::Node {
     (nodes.iter())
         .find(|n| n.label == label)
         .unwrap_or_else(|| panic!("{label}"))
@@ -75,7 +75,7 @@ pub(super) fn key(key: egui::Key) -> egui::Event {
 }
 
 /// `text` typed into the field labelled `label` in place of what it held, then Enter.
-fn type_into(app: &mut App, ctx: &Context, label: &str, text: &str) {
+pub(super) fn type_into(app: &mut App, ctx: &Context, label: &str, text: &str) {
     typing(app, ctx, label, text);
     frame(app, ctx, vec![key(egui::Key::Enter)], false, None).drop_without_applying_deltas();
     quiet(app, ctx);
@@ -101,7 +101,7 @@ fn typing(app: &mut App, ctx: &Context, label: &str, text: &str) {
 }
 
 /// Tab until the focus is on the node whose label starts `start`.
-fn focus(app: &mut App, ctx: &Context, start: &str) {
+pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
     for _ in 0..80 {
         let out = frame(app, ctx, vec![key(egui::Key::Tab)], false, None);
         let update = out.platform_output.accesskit_update.as_ref().unwrap();

@@ -4,7 +4,9 @@
 //! and read them. Both are held to testdata/view/capture.json.
 
 use escapement_tickwave_egui::view::format::model::Ratio;
-use escapement_tickwave_egui::view::readouts::{format_bytes, format_count, format_interval};
+use escapement_tickwave_egui::view::readouts::{
+    format_bytes, format_count, format_interval, format_source_interval,
+};
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_import::convert::Pass;
 
@@ -209,6 +211,34 @@ pub fn meta_of(text: &str) -> Result<Vec<(String, String)>, String> {
     Ok(meta)
 }
 
+/// The merge's list's heading over `n` recordings.
+pub fn merging_heading(n: usize) -> String {
+    format!("Merging {n} recordings")
+}
+
+/// The merge's list's facts: each recording by its name, with one tick of its own, `timebase` its
+/// ticks a second and `step` the ticks of it one tick of its finest source spans.
+pub fn merging_facts(inputs: &[(&str, Ratio, Ratio)]) -> String {
+    let each: Vec<String> = (inputs.iter())
+        .map(|(name, timebase, step)| {
+            format!("{name}, {}", format_source_interval(1, *timebase, *step))
+        })
+        .collect();
+    format!(
+        "On one time axis, each at its own tick: {}.",
+        each.join("; ")
+    )
+}
+
+/// The screen reader's names of a recording's alignment field and its Remove, on its head row.
+pub fn align_label(name: &str) -> String {
+    format!("Align {name} by")
+}
+
+pub fn remove_label(name: &str) -> String {
+    format!("Remove {name}")
+}
+
 /// A recording's name in a merge: `name`, or `name (2)`, `name (3)` and on, the first that none of
 /// the recordings already in it, named `names`, has.
 pub fn input_name<S: AsRef<str>>(name: &str, names: &[S]) -> String {
@@ -409,6 +439,23 @@ mod tests {
                         Ok(meta) => serde_json::json!(meta),
                         Err(refuse) => serde_json::json!({ "refuse": refuse }),
                     },
+                    "merging_heading" => merging_heading(n("n") as usize).into(),
+                    "merging_facts" => {
+                        let inputs: Vec<(String, Ratio, Ratio)> = (a["inputs"].as_array())
+                            .unwrap()
+                            .iter()
+                            .map(|i| {
+                                let name = i["name"].as_str().unwrap().to_owned();
+                                (name, timebase(&i["timebase"]), timebase(&i["step"]))
+                            })
+                            .collect();
+                        let inputs: Vec<(&str, Ratio, Ratio)> = (inputs.iter())
+                            .map(|(n, t, s)| (n.as_str(), *t, *s))
+                            .collect();
+                        merging_facts(&inputs).into()
+                    }
+                    "align_label" => align_label(s("name")).into(),
+                    "remove_label" => remove_label(s("name")).into(),
                     "input_name" => input_name(s("name"), &strings(&a["names"])).into(),
                     "merged_name" => merged_name(&strings(&a["stems"])).into(),
                     "not_added" => not_added(s("message")).into(),
@@ -423,7 +470,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 101, "{checked} rows");
+        assert!(checked >= 107, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

@@ -19,7 +19,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{First, Pressed, Saved, Shaping};
+use crate::capture_list::{Fields, First, Pressed, Saved, Shaping};
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
@@ -737,6 +737,12 @@ impl Capture {
         self.state.window = Window::At(window);
     }
 
+    /// Every channel, in the order the graph's rows take them.
+    #[cfg(test)]
+    pub fn order(&self) -> &[usize] {
+        &self.order
+    }
+
     /// The traces shown, in the order the graph takes them: the first supplies the overview.
     #[cfg(test)]
     pub fn trace_order(&self) -> Vec<usize> {
@@ -1078,25 +1084,117 @@ impl Capture {
     }
 
     /// The recordings a merge with this one starts from: the merge's own, or this recording alone,
-    /// named by its file or by the capture it was converted from.
+    /// named by its file or by the capture it was converted from, with the sidecar it shows, and
+    /// a capture with its first conversion.
     pub fn merged_so_far(&self) -> Vec<Input> {
         if let Some(merging) = &self.merging {
             return merging.inputs.clone();
         }
         let file = self.source.name();
         let name = self.shaping.as_ref().map_or(file.as_str(), Shaping::name);
-        vec![Input::named(name, stem_of(&file), self.source.clone(), &[])]
+        let hand = match (&self.sidecar, self.placed) {
+            (Some(sidecar), true) => Some(Hand::Path(sidecar.path.clone())),
+            (Some(sidecar), false) => Some(Hand::Read(Arc::clone(sidecar))),
+            (None, _) => None,
+        };
+        let mut input = Input::named(name, stem_of(&file), self.source.clone(), hand, &[]);
+        input.capture = self.shaping.as_ref().and_then(Shaping::first).cloned();
+        vec![input]
+    }
+
+    /// The list's fields, to keep across a merge's previews, where the recording is shaped.
+    pub fn fields(&self) -> Option<Fields> {
+        self.shaping.as_ref().map(Shaping::fields)
+    }
+
+    /// Shapes the merge this recording previews, as `merging` merged it: the list a head row a
+    /// recording, the graph a head band a recording, the rows grouped by recording, and the
+    /// list's `fields` as they were. Reads where each channel's data lies, so it belongs off the
+    /// frame.
+    pub fn start_merging(&mut self, merging: Merging, fields: Option<Fields>) {
+        let index = |name: &str| self.channels.iter().position(|c| c.name == name);
+        let groups: Vec<(String, Vec<usize>)> = (merging.inputs.iter().enumerate())
+            .map(|(k, input)| {
+                let channels = (merging.channels.iter())
+                    .filter(|c| c.input == k)
+                    .filter_map(|c| index(&c.name))
+                    .collect();
+                (input.name.clone(), channels)
+            })
+            .collect();
+        // Each recording's rows together, as the merged file lists every derived channel after
+        // every stored one.
+        let grouped: Vec<usize> = groups.iter().flat_map(|(_, cs)| cs.clone()).collect();
+        let rest: Vec<usize> = (self.order.iter().copied())
+            .filter(|c| !grouped.contains(c))
+            .collect();
+        self.order = [grouped, rest].concat();
+        self.traces = (self.ordered(analog).into_iter())
+            .filter_map(|c| self.traces.iter().find(|t| t.channel == c).copied())
+            .collect();
+        self.lanes = (self.ordered(lane).into_iter())
+            .filter(|c| self.lanes.contains(c))
+            .collect();
+        let mut shaping = Shaping::merging(
+            &merging,
+            self.source.name(),
+            &self.channels,
+            self.spans(),
+            self.timebase,
+        );
+        shaping.shape.set_groups(groups);
+        self.shaping = Some(shaping);
+        self.merging = Some(merging);
+        if let Some(fields) = fields {
+            self.restore(fields);
+        }
+    }
+
+    /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
+    pub fn restore(&mut self, fields: Fields) {
+        let Some(shaping) = &mut self.shaping else {
+            return;
+        };
+        for (channel, taken) in shaping.restore(&fields) {
+            self.set_shown(channel, taken);
+        }
+        self.show_derived();
+    }
+
+    /// Each derived channel shown while both its operands' rows are taken, as the Open page
+    /// shows a merge's.
+    fn show_derived(&mut self) {
+        let Some(shaping) = &self.shaping else {
+            return;
+        };
+        let derived: Vec<(usize, bool)> = (self.channels.iter().enumerate())
+            .filter_map(|(c, info)| match info.kind {
+                ChannelKind::Derived { operands: (a, b) } => {
+                    let taken = |o: usize| shaping.taken(o).unwrap_or(true);
+                    Some((c, taken(a) && taken(b)))
+                }
+                _ => None,
+            })
+            .collect();
+        for (channel, shown) in derived {
+            self.set_shown(channel, shown);
+        }
+    }
+
+    /// Where each of the recording's channels' data lies, in its own ticks.
+    fn spans(&self) -> Vec<Option<Range<i64>>> {
+        let n = self.channels.len();
+        self.viewer.recording(|r| {
+            (0..n)
+                .map(|c| r.known(c).ok().map(|p| p.start()..p.end()))
+                .collect()
+        })
     }
 
     /// Shapes the capture this recording was converted from, as `first` describes it. Reads where
     /// each channel's data lies, so it belongs off the frame.
     pub fn start_shaping(&mut self, first: First) {
-        let n = self.channels.len();
-        let spans = self.viewer.recording(|r| {
-            (0..n)
-                .map(|c| r.known(c).ok().map(|p| p.start()..p.end()))
-                .collect()
-        });
+        let spans = self.spans();
         let channels: Vec<&str> = self.channels.iter().map(|c| c.name.as_str()).collect();
         self.shaping = Some(Shaping::new(first, &channels, spans, self.timebase));
     }
@@ -1223,14 +1321,18 @@ impl Capture {
     }
 
     /// The list under the view while the capture is shaped. A channel taken shows in the view,
-    /// one not taken doesn't.
-    pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        let Some(shaping) = &mut self.shaping else {
-            return;
-        };
-        for (channel, taken) in shaping.list(ui, palette) {
+    /// one not taken doesn't. The recording of a merge whose Remove was pressed, by its place.
+    pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<usize> {
+        let shaping = self.shaping.as_mut()?;
+        let (taken, remove) = shaping.list(ui, palette);
+        let changed = !taken.is_empty();
+        for (channel, taken) in taken {
             self.set_shown(channel, taken);
         }
+        if changed {
+            self.show_derived();
+        }
+        remove
     }
 
     /// What a grip, a bar or a key changed of the shape: a row the reader moved takes its place

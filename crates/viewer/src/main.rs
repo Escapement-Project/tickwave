@@ -697,8 +697,7 @@ impl App {
     }
 
     /// `add` over a set's files, files from a zip among them, `folder` the name of the folder or
-    /// zip they came from. The merge goes on a worker as the open under way, the toolbar saying
-    /// how far each pass has got; Cancel puts it away and leaves what is shown.
+    /// zip they came from.
     fn add_items(&mut self, ctx: &Context, items: Vec<Item>, folder: Option<String>) {
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let (recordings, capture) = match files::added(&names, folder.as_deref()) {
@@ -721,10 +720,48 @@ impl App {
         let Some(shown) = &self.capture else { return };
         let adding = merge::Adding {
             inputs: shown.merged_so_far(),
-            recordings: recordings.into_iter().map(|(r, _)| r).collect(),
+            recordings,
             capture,
             items,
+            fields: shown.fields(),
         };
+        self.merge(ctx, adding);
+    }
+
+    /// Takes recording `k` out of the merge shown, its list's fields kept: with two or more left,
+    /// merges them again as Add does; with one, shows it alone, a capture shaped again from its
+    /// first conversion, a recording with its sidecar.
+    fn remove(&mut self, ctx: &Context, k: usize) {
+        let Some(shown) = &self.capture else { return };
+        let Some(merging) = &shown.merging else {
+            return;
+        };
+        let fields = shown.fields();
+        let mut inputs = merging.inputs.clone();
+        if k >= inputs.len() {
+            return;
+        }
+        inputs.remove(k);
+        if inputs.len() >= 2 {
+            let adding = merge::Adding {
+                inputs,
+                recordings: Vec::new(),
+                capture: None,
+                items: Vec::new(),
+                fields,
+            };
+            return self.merge(ctx, adding);
+        }
+        let Some(last) = inputs.pop() else { return };
+        let (name, file) = (last.name.clone(), last.source.file().map(Path::to_path_buf));
+        self.begin(ctx, name, file, false, false, move |ctx, _, _| {
+            merge::alone(ctx, last, fields)
+        });
+    }
+
+    /// Merges what `adding` merges on a worker as the open under way, the toolbar saying how far
+    /// each pass has got; Cancel puts it away and leaves what is shown.
+    fn merge(&mut self, ctx: &Context, adding: merge::Adding) {
         let name = format!("{}.tickwave", adding.name());
         let progress = self.progress(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
@@ -1734,11 +1771,15 @@ impl eframe::App for App {
         self.ask_to_leave(&ctx, frame);
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
 
+        let mut removed = None;
         if let Some(capture) = &mut self.capture {
-            capture.capture_list(ui, &self.palettes[theme]);
+            removed = capture.capture_list(ui, &self.palettes[theme]);
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
             capture.details_panel(ui, &self.palettes[theme]);
+        }
+        if let Some(k) = removed {
+            self.remove(&ctx, k);
         }
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
@@ -3655,6 +3696,7 @@ mod tests {
     mod adding;
     mod carrying;
     mod converting;
+    mod merging;
     mod saving;
     mod shaping;
 }

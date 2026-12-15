@@ -20,7 +20,7 @@ use super::*;
 use crate::testing::Gate;
 
 /// The app showing the recording at `path`, settled.
-fn showing(ctx: &Context, path: &Path) -> App {
+pub(super) fn showing(ctx: &Context, path: &Path) -> App {
     let mut app = app(Some(Capture::open(ctx, path.to_owned(), None).unwrap()));
     settled(&mut app, ctx, "the recording shown");
     app
@@ -28,14 +28,14 @@ fn showing(ctx: &Context, path: &Path) -> App {
 
 /// What the app shows merges, each recording's name in the merge and stem; empty where it shows
 /// no merge.
-fn merged(app: &App) -> Vec<(String, String)> {
+pub(super) fn merged(app: &App) -> Vec<(String, String)> {
     let merging = app.capture.as_ref().and_then(|c| c.merging.as_ref());
     (merging.iter().flat_map(|m| &m.inputs))
         .map(|i| (i.name.clone(), i.stem.clone()))
         .collect()
 }
 
-fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     (pairs.iter())
         .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
         .collect()
@@ -180,7 +180,7 @@ fn a_capture_added_converts_whole_first() {
 }
 
 /// The recording at `path`, one digital channel `length` ticks long at `rate` ticks a second.
-fn ticking(path: &Path, rate: u64, length: i64) {
+pub(super) fn ticking(path: &Path, rate: u64, length: i64) {
     let timebase = Ratio::integer(rate).unwrap();
     let recording = Recording {
         timebase,
