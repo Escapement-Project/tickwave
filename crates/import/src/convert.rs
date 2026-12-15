@@ -260,11 +260,9 @@ pub(crate) fn total(recording: &Recording) -> u64 {
         .channels
         .iter()
         .map(|c| match &c.data {
-            // A cut channel's edges are not known before they are read: at most the source's.
-            ChannelData::Digital(d) => {
-                let (least, most) = d.edges.size_hint();
-                most.unwrap_or(least) as u64
-            }
+            // The count the encoder holds the channel to: a channel's edges, read from a recording,
+            // may give no size hint.
+            ChannelData::Digital(d) => d.count,
             ChannelData::Analog(a) => a.count,
         })
         .sum()
