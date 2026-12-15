@@ -325,14 +325,14 @@ export class TickwaveInset extends TickwaveElement {
       shownName: (name) => this.#plot.shownName({ name }),
       timelineKey: () => this.#renderKey(),
       label: (said) => {
-        // The frame takes the keys while a table shows, the timeline's link under it hidden.
+        // The frame takes the keys while a table shows, the timeline's link under it hidden: a
+        // group, as a view's plot is.
         if (said === null) {
-          this.#frame.removeAttribute("aria-label");
-          this.#frame.removeAttribute("tabindex");
-          this.#frame.removeAttribute("role");
+          for (const a of ["aria-label", "tabindex", "role", "aria-roledescription"]) this.#frame.removeAttribute(a);
         } else {
           this.#frame.setAttribute("aria-label", said);
-          this.#frame.setAttribute("role", "img");
+          this.#frame.setAttribute("role", "group");
+          this.#frame.setAttribute("aria-roledescription", "capture");
           this.#frame.tabIndex = 0;
         }
       },

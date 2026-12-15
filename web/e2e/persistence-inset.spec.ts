@@ -127,8 +127,11 @@ test("an inset shows a persistence table in place of its annotation, its label i
   expect(s.errors).toEqual([]);
   // The timeline's canvas, and the annotation's text, keep their room unseen.
   expect(await inset.evaluate((i) => getComputedStyle(i.shadowRoot!.querySelector(".frame > canvas")!).visibility)).toBe("hidden");
-  // The plot takes the keys, and says what it is and what they do: no cursors in an inset.
+  // The plot takes the keys, a group as a view's plot is, and says what it is and what they do: no
+  // cursors in an inset.
   const frame = inset.locator(".frame");
+  await expect(frame).toHaveAttribute("role", "group");
+  await expect(frame).toHaveAttribute("aria-roledescription", "capture");
   await expect(frame).toHaveAttribute("aria-label", /^Persistence view of V5 \/ V3 \/ EN \/ V1, share of 1 occurrence\. Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range\.$/);
   const whole = await drawn(inset);
   const box = (await overlay(inset).locator("canvas").boundingBox())!;
@@ -152,7 +155,7 @@ test("an inset shows a persistence table in place of its annotation, its label i
   await expect(caption(inset)).toHaveText("The load is on");
   await expect(overlay(inset)).toHaveCount(0);
   expect(await inset.evaluate((i) => getComputedStyle(i.shadowRoot!.querySelector(".frame > canvas")!).visibility)).toBe("visible");
-  await expect(inset.locator(".frame")).not.toHaveAttribute("aria-label");
+  for (const a of ["aria-label", "role", "aria-roledescription", "tabindex"]) await expect(inset.locator(".frame")).not.toHaveAttribute(a);
   expect((await seen(page)).events.at(-1)).toEqual({ id: null, folded: [], total: [], complete: false });
 });
 
