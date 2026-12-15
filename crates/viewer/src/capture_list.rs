@@ -4,7 +4,6 @@
 //! name as typed, whether it is taken, and its row's place. The list's fields are what Save
 //! converts the capture with.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,10 +21,11 @@ use crate::capture_words::{
     SELECT_FIRST, Unreadable, bad_time, capture_facts, channel_about, left_out, meta_of, stored,
     taken_problem, ticks_of, time_of, took,
 };
+use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
 use crate::files::Kind;
 use crate::lines::live;
-use crate::save::{Chosen, Origin, Written};
+use crate::save::{Carry, Chosen, Origin, Written};
 use crate::source::filename;
 
 /// The list's height until the reader drags it, and the least it takes.
@@ -157,8 +157,9 @@ enum Place<'a> {
 
 /// What the capture bar says after its controls.
 enum Line<'a> {
-    /// What the conversion found: its size and time, and how the analog channels are stored.
-    Facts(&'a str, &'a str),
+    /// What the conversion found: its size and time, and how the analog channels are stored;
+    /// after a Save, what it says of the notes and decoders it carried.
+    Facts(&'a str, &'a str, Option<&'a str>),
     /// How far a Save has got.
     Saving(String),
 }
@@ -172,6 +173,8 @@ pub struct Saved {
     pub again: Box<Capture>,
     pub took: String,
     pub stored: String,
+    /// What Save says of the notes and decoders it carried, where it carried any.
+    pub carried: Option<String>,
 }
 
 impl Shaping {
@@ -305,14 +308,36 @@ impl Shaping {
         self.chosen().as_ref() != Ok(&self.first)
     }
 
+    /// Each channel `chosen` takes as Save keeps it, by its name in the capture: its new name,
+    /// its move, and the part of its data kept, all in the capture's ticks.
+    pub fn kept(&self, chosen: &Chosen) -> Vec<(String, Kept)> {
+        (chosen.channels.iter())
+            .filter_map(|(source, name)| {
+                let c = self.rows.iter().find(|r| r.source == *source)?.channel;
+                let span = self.spans.get(c).cloned().flatten().unwrap_or(0..0);
+                let keep = self.shape.keep(c);
+                Some((
+                    source.clone(),
+                    Kept {
+                        name: name.clone(),
+                        moved: self.shape.offset(c),
+                        from: keep.as_ref().map_or(span.start, |k| k.start),
+                        to: keep.map_or(span.end, |k| k.end),
+                    },
+                ))
+            })
+            .collect()
+    }
+
     /// Starts a Save of `chosen` to `destination` on a worker, counting its passes with
-    /// `progress`, and `bundle` bundled in it where it is a sidecar's files: a copy of the first
-    /// conversion's recording, read from `first`, where `chosen` is what that conversion took.
+    /// `progress`, with what `carry` carries of the capture's notes and decoders: a copy of the
+    /// first conversion's recording, read from `first`, where `chosen` is what that conversion
+    /// took.
     pub fn save(
         &mut self,
         ctx: &egui::Context,
         chosen: Chosen,
-        bundle: Option<BTreeMap<String, String>>,
+        carry: Option<Carry>,
         first: Option<std::fs::File>,
         destination: PathBuf,
         progress: Arc<Progress>,
@@ -324,7 +349,7 @@ impl Shaping {
             origin: Arc::clone(&self.origin),
             chosen,
             first,
-            bundle,
+            carry,
             destination: destination.clone(),
         };
         let (worker, worker_ctx) = (Arc::clone(&progress), ctx.clone());
@@ -462,7 +487,7 @@ impl Shaping {
             false => Place::Cancel,
         };
         let line = match &self.saving {
-            None => Line::Facts(&self.took, &self.stored),
+            None => Line::Facts(&self.took, &self.stored, None),
             Some(saving) if saving.copying => {
                 Line::Saving(format!("Saving {}", filename(&saving.destination)))
             }
@@ -759,7 +784,7 @@ impl Saved {
     /// disabled, then what the Save's conversion found. Whether Shape again was pressed.
     pub fn bar(&self, ui: &mut egui::Ui) -> Option<Pressed> {
         let recording = (self.again.shaping.as_ref()).map_or("", |s| s.recording.as_str());
-        let line = Line::Facts(&self.took, &self.stored);
+        let line = Line::Facts(&self.took, &self.stored, self.carried.as_deref());
         bar(ui, recording, Place::ShapeAgain, false, false, line)
     }
 }
@@ -823,8 +848,8 @@ fn bar(
                     pressed = Some(Pressed::Trim);
                 }
                 match line {
-                    Line::Facts(took, stored) => {
-                        for said in [took, stored] {
+                    Line::Facts(took, stored, carried) => {
+                        for said in [took, stored, carried.unwrap_or_default()] {
                             if !said.is_empty() {
                                 let line = ui.label(said);
                                 live(ui, line.id);

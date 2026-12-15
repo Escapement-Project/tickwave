@@ -3,9 +3,9 @@
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
 does the same work. The web's unit tests in `web/test/` read every file. On the Rust side, the view
 core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode view reads
-`seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json` and
-`capture.json`, and `present` reads `ends.json`. So each pair of implementations is held to one set
-of cases.
+`seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json`,
+`capture.json` and `carry.json`, and `present` reads `ends.json`. So each pair of implementations is
+held to one set of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
@@ -28,6 +28,7 @@ of cases.
 | `explain.json` | why a recording didn't open, in the Open page's words, by case, those only one side meets marked `only`: a cross-origin read and an address that doesn't end in `.tickwave` for the web, a cut-off recording read by its address or in a zip for the native viewer | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
 | `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not; which capture a set converts, its kind, its files and its recording's name, or why it isn't one capture; and, in rows marked `only`, what the native viewer takes while a recording is shown (`shown`), where a sidecar dropped alone is read over it | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
 | `capture.json` | what a viewer says of a capture as it converts and shapes it: its name and what it holds, a channel's place in it, what the reader left out, why there is nothing to convert or the conversion failed, each pass under way and how far it has got, the recording's size and how each analog channel is stored, a channel's move and trim as its Time fields write and read them, what shaping says it can't do, and what Save refuses in the list: the channels taken and their names, and the metadata field's lines | `site/capture.ts`; `capture.test.ts` | the native viewer's `capture_words`, `crates/viewer/src/capture_words.rs`; its tests |
+| `carry.json` | the notes and decoders on a capture, carried into the sidecar of the recording Save writes from it: each note moved with its one channel, or keeping its time, at the saved recording's rate, its channels under their new names; the decoders on the channels kept; what was left out, counted; and what Save says of it. Its own layout, which its `about` gives, not the rows of a group | `site/carry.ts`; `carry.test.ts` | the native viewer's `carry`, `crates/viewer/src/carry.rs`; its tests |
 | `ends.json` | what a viewer says of an item's end the recording doesn't hold: a cut's words by the boundary that made it, and the note on a decoder older than contract 1.2 | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label` and `LEGACY_ENDS`, `crates/present/src/text.rs`; its tests |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:

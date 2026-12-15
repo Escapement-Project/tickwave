@@ -7,9 +7,13 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use escapement_tickwave_format::annotations::{self, Included};
+use escapement_tickwave_format::edit::{self, Op};
+use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{Error, Keep, Settings};
 use escapement_tickwave_import::saleae::SampleRate;
@@ -17,8 +21,10 @@ use escapement_tickwave_import::saleae::SampleRate;
 use crate::annotation_bundle;
 use crate::capture::Capture;
 use crate::capture_words::{failed, stored, took};
+use crate::carry::{self, Axis, Kept, Note, Saved};
 use crate::convert::Progress;
-use crate::source::{Item, Source};
+use crate::sidecar::Sidecar;
+use crate::source::{Hand, Item, Source};
 
 /// The capture a recording was converted from, kept for Save to convert again: its reader, and
 /// the files it reads.
@@ -86,6 +92,24 @@ pub struct Written {
     pub capture: Capture,
     pub took: String,
     pub stored: String,
+    /// What Save says of the notes and decoders it carried, where it carried any.
+    pub carried: Option<String>,
+}
+
+/// The notes and decoders on a capture, which Save carries into the recording it writes: the
+/// capture's sidecar text and the files it includes, and the capture's header they're held to.
+pub struct Carrying {
+    pub hand: String,
+    pub files: Vec<(String, String)>,
+    pub header: Arc<Header>,
+}
+
+/// What Save carries, the channels it keeps, by their names in the capture, and whether the
+/// recording it writes bundles the sidecar (Save with its sidecar).
+pub struct Carry {
+    pub carrying: Carrying,
+    pub kept: Vec<(String, Kept)>,
+    pub bundle: bool,
 }
 
 /// `<destination>.partial`, which goes unless the save puts it in place.
@@ -121,13 +145,13 @@ impl Drop for Partial {
 }
 
 /// What Save writes: `chosen` from `origin`, or, where `first` holds the first conversion's
-/// recording and what it found, that recording as it is; with `bundle`'s files bundled in it
-/// where it has some.
+/// recording and what it found, that recording as it is; with the notes and decoders `carry`
+/// carries, where there are any, in a new sidecar beside it or bundled in it.
 pub struct Plan {
-    pub origin: std::sync::Arc<Origin>,
+    pub origin: Arc<Origin>,
     pub chosen: Chosen,
     pub first: Option<(File, String, String)>,
-    pub bundle: Option<BTreeMap<String, String>>,
+    pub carry: Option<Carry>,
     pub destination: PathBuf,
 }
 
@@ -144,7 +168,7 @@ pub fn save(
         origin,
         chosen,
         first,
-        bundle,
+        carry,
         destination,
     } = plan;
     let name = crate::source::filename(&destination);
@@ -181,14 +205,28 @@ pub fn save(
     }
     out.sync_all().map_err(|e| could_not(&e))?;
     drop(out);
-    match bundle {
-        None => partial.place(&destination).map_err(|e| could_not(&e))?,
-        Some(files) => {
-            let written = Source::File(partial.path.clone());
+    let written = Source::File(partial.path.clone());
+    let bundle = carry.as_ref().is_some_and(|c| c.bundle);
+    // Notes that can't be carried leave the recording saved, and the bar says why.
+    let (text, said) = match carry {
+        Some(carry) => {
+            let bytes = written.bytes().map_err(|e| could_not(&e))?;
+            let header = (annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?).header;
+            carried(carry, &header, &name).unwrap_or_else(|e| {
+                let said = format!("The notes on the capture couldn't be carried: {e}");
+                (None, Some(said))
+            })
+        }
+        None => (None, None),
+    };
+    let sidecar = Sidecar::adjacent(&destination);
+    match (&text, bundle) {
+        (Some(text), true) => {
             let bytes = written.bytes().map_err(|e| could_not(&e))?;
             let id = (annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?)
                 .header
                 .content_id;
+            let files = BTreeMap::from([(crate::source::filename(&sidecar), text.clone())]);
             let bundled = annotation_bundle::bundled(&written, &destination, id, files)
                 .map_err(|e| format!("{name} couldn't be saved with its sidecar: {e}"))?;
             if cancelled.load(Ordering::Relaxed) {
@@ -198,12 +236,107 @@ pub fn save(
                 .persist(&destination)
                 .map_err(|e| could_not(&e.error))?;
         }
+        _ => partial.place(&destination).map_err(|e| could_not(&e))?,
     }
-    let capture =
-        Capture::open_source(ctx, Source::File(destination), None).map_err(|f| f.words())?;
+    // A sidecar carried and not bundled opens with the recording, saved nowhere yet; a bundled
+    // one is the recording's own.
+    let open = |hand| Capture::open_source(ctx, Source::File(destination.clone()), hand);
+    let capture = match text.filter(|_| !bundle) {
+        Some(text) => {
+            let hand = Hand::Read(Arc::new(Sidecar {
+                path: sidecar,
+                hand: text.clone(),
+                files: Vec::new(),
+            }));
+            let mut capture = open(Some(hand)).map_err(|f| f.words())?;
+            capture.carry_in(text);
+            capture
+        }
+        None => open(None).map_err(|f| f.words())?,
+    };
     Ok(Written {
         capture,
         took: took_words,
         stored: stored_words,
+        carried: said,
     })
+}
+
+/// The new sidecar of the recording `header` describes, named `recording`, holding what `carry`
+/// carries of the capture's notes and decoders, and what Save says of them; no sidecar where
+/// nothing was carried.
+fn carried(
+    carry: Carry,
+    header: &Header,
+    recording: &str,
+) -> Result<(Option<String>, Option<String>), String> {
+    let Carry {
+        carrying,
+        kept,
+        bundle: _,
+    } = carry;
+    let Carrying {
+        hand,
+        files,
+        header: from,
+    } = carrying;
+    let included: Vec<Included<'_>> = (files.iter())
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    let resolved = annotations::resolve_lenient(&hand, &included, &from, None);
+    let own = |id: &str| (resolved.annotations.iter()).find(|a| a.source.is_none() && a.id == id);
+    let notes: Vec<Note> = (edit::fields(&hand).map_err(|e| e.to_string())?.into_iter())
+        .filter_map(|fields| {
+            if fields.target.is_some() {
+                return Some(Note {
+                    fields,
+                    start: 0,
+                    end: None,
+                    channels: None,
+                });
+            }
+            let a = own(fields.id.as_deref()?)?;
+            Some(Note {
+                start: a.start,
+                end: a.end,
+                channels: Some(a.channels.clone()),
+                fields,
+            })
+        })
+        .collect();
+    let (tables, _) = annotations::analyses(&hand, &included, &from);
+    let origin = |h: &Header| h.sources.first().map_or(0, |s| s.origin);
+    let saved = Saved {
+        channels: kept,
+        from: Axis {
+            timebase: from.timebase,
+            origin: origin(&from),
+        },
+        to: Axis {
+            timebase: header.timebase,
+            origin: origin(header),
+        },
+        length: header.length,
+    };
+    let c = carry::carry(&notes, &tables, &saved);
+    let said = carry::carried_text(&c);
+    if c.fields.is_empty() && c.decode.is_empty() {
+        return Ok((None, said));
+    }
+    let start = Op::Start {
+        recording: recording.to_owned(),
+        recording_id: header.content_id.to_string(),
+    };
+    let mut text = edit::edit("", &start).map_err(|e| e.to_string())?;
+    for (index, fields) in c.fields.into_iter().enumerate() {
+        text = edit::edit(&text, &Op::Insert { index, fields }).map_err(|e| e.to_string())?;
+    }
+    if !c.decode.is_empty() {
+        let op = Op::Decode {
+            recipe: Some(annotations::recipe_text(&c.decode)?),
+            tables: None,
+        };
+        text = edit::edit(&text, &op).map_err(|e| e.to_string())?;
+    }
+    Ok((Some(text), said))
 }

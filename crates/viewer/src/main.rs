@@ -5,6 +5,7 @@ mod annotation_edit;
 mod capture;
 mod capture_list;
 mod capture_words;
+mod carry;
 mod convert;
 mod explain;
 mod facts;
@@ -178,7 +179,7 @@ enum Dialog {
 enum Leave {
     /// The window's close, cancelled while the ask waits.
     Close,
-    /// Another capture: by Open… or its shortcut, Open annotations…, or a drop.
+    /// Another capture: by Open… or its shortcut, Open annotations…, a drop, or Shape again.
     Open(Next),
 }
 
@@ -190,6 +191,8 @@ enum Next {
     Dropped(Vec<PathBuf>, Option<String>),
     /// The pick list's recording at this place.
     Member(usize),
+    /// The capture the recording shown was saved from, back in its place (Shape again).
+    ShapeAgain,
     /// Repair a copy… of the file the last open found cut off, which then opens.
     Repair,
     /// A recording by its address, with its sidecar's: an address or a path.
@@ -205,6 +208,9 @@ const LOSE_ON_CLOSE: &str =
     "The annotations have changes that aren't saved. Close the window and lose them?";
 const LOSE_ON_OPEN: &str =
     "The annotations have changes that aren't saved. Open another recording and lose them?";
+/// The same before Shape again puts away the recording Save wrote, and its notes with it.
+const LOSE_ON_SHAPE_AGAIN: &str =
+    "The annotations have changes that aren't saved. Shape again and lose them?";
 /// The asks' words where a capture shaped isn't saved as it stands.
 const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims \
                                      and notes go with it. Close the window and lose them?";
@@ -838,7 +844,9 @@ impl App {
             again: Box::new(shaped),
             took: written.took,
             stored: written.stored,
+            carried: written.carried,
         });
+        saved.read_carried(ctx);
         self.capture = Some(saved);
     }
 
@@ -883,6 +891,9 @@ impl App {
             (Leave::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
             (Leave::Open(_), true) => (LOSE_CAPTURE_ON_OPEN, "Open without saving"),
             (Leave::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
+            (Leave::Open(Next::ShapeAgain), false) => {
+                (LOSE_ON_SHAPE_AGAIN, "Shape again without saving")
+            }
             (Leave::Open(_), false) => (LOSE_ON_OPEN, "Open without saving"),
         };
         let mut answer = None;
@@ -935,6 +946,7 @@ impl App {
             Next::Address { recording, sidecar } => {
                 self.open_address(ctx, recording, sidecar, OpenAt::default())
             }
+            Next::ShapeAgain => self.shape_again(ctx),
         }
     }
 
@@ -1570,8 +1582,10 @@ impl eframe::App for App {
             Some(BarPressed::SaveWithSidecar) if self.dialog.is_none() => {
                 self.save_capture(&ctx, frame, true)
             }
-            // As the Open page's Shape again: the saved recording's notes go without an ask.
-            Some(BarPressed::ShapeAgain) => self.shape_again(&ctx),
+            Some(BarPressed::ShapeAgain) => match unsaved {
+                true => self.leaving = Some(Leave::Open(Next::ShapeAgain)),
+                false => self.shape_again(&ctx),
+            },
             _ => {}
         }
         let addressed = self.address_form(&ctx);
@@ -3509,6 +3523,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
+    mod carrying;
     mod converting;
     mod saving;
     mod shaping;

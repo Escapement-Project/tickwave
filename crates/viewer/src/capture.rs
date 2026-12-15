@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -27,7 +26,7 @@ use crate::facts;
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
-use crate::save::Written;
+use crate::save::{Carry, Carrying, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::{self, Go, Stepper};
@@ -50,6 +49,9 @@ pub struct Capture {
     pub shaping: Option<Shaping>,
     /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
     pub saved: Option<Saved>,
+    /// The sidecar Save carried into this recording from the capture it was written from, saved
+    /// nowhere yet: the document opens with it over a new sidecar's text.
+    carried_in: Option<String>,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -383,6 +385,7 @@ impl Capture {
             source,
             shaping: None,
             saved: None,
+            carried_in: None,
             placed,
             busy_since: None,
             viewer: Arc::new(viewer),
@@ -521,6 +524,12 @@ impl Capture {
         palette: &Palette,
     ) {
         self.take_recipe(ui.ctx());
+        if let Some(shaping) = &self.shaping {
+            let moves = (shaping.shape.moves().into_iter())
+                .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
+                .collect();
+            self.editing.shaped(moves);
+        }
         match self.editing.poll(ui.ctx()) {
             Some(Landed::Shown { aliases }) => {
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
@@ -531,11 +540,13 @@ impl Capture {
                 }
             }
             Some(Landed::Discarded { aliases, tables }) => {
+                self.carried_in = None;
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
                 *self.viewed() = self.read_sidecar();
                 self.take_back_decoders(ui.ctx(), aliases, &tables);
             }
             Some(Landed::Saved(sidecar)) => {
+                self.carried_in = None;
                 self.sidecar = Some(sidecar);
                 self.placed = true;
                 *self.viewed() = self.read_sidecar();
@@ -605,7 +616,11 @@ impl Capture {
                 self.sidecar.clone(),
                 self.channels.clone(),
                 selected_id,
-                self.placed,
+                annotation_edit::Mode {
+                    placed: self.placed,
+                    held: self.shaping.is_some(),
+                    carried: self.carried_in.clone(),
+                },
             );
         }
     }
@@ -663,9 +678,31 @@ impl Capture {
         self.editing_changed() || self.capture_changed()
     }
 
-    /// The annotation document has changes not saved.
+    /// The annotation document has changes not saved: on a capture shaped, there are notes or
+    /// decoders on it; on a recording, a sidecar carried into it isn't saved yet.
     pub fn editing_changed(&self) -> bool {
-        self.editing.document().is_some_and(|d| d.changed())
+        match self.editing.document() {
+            Some(d) if d.held() => d.notes() > 0 || !self.recipe.analyses.is_empty(),
+            Some(d) => d.changed(),
+            None => self.carried_in.is_some(),
+        }
+    }
+
+    /// This recording opens with `text`, a sidecar Save carried into it from the capture it was
+    /// written from: shown from the first frame, beside the recording once saved, and not saved
+    /// yet.
+    pub fn carry_in(&mut self, text: String) {
+        self.sidecar = None;
+        self.placed = true;
+        self.carried_in = Some(text);
+    }
+
+    /// Reads a sidecar carried into the recording into the editor at once, so it counts as not
+    /// saved from the first frame on.
+    pub fn read_carried(&mut self, ctx: &egui::Context) {
+        if self.carried_in.is_some() {
+            self.open_document(ctx, None);
+        }
     }
 
     /// The document's save state, where it says anything: "Changes not saved" and the like.
@@ -1085,20 +1122,51 @@ impl Capture {
             Source::Converted(c) => c.spool.reopen().ok(),
             _ => None,
         };
-        let carried = self.carried().filter(|_| bundle);
+        let carried = self.carried();
         let Some(shaping) = &mut self.shaping else {
             return;
         };
         match shaping.chosen() {
-            Ok(chosen) => shaping.save(ctx, chosen, carried, first, destination, progress),
+            Ok(chosen) => {
+                let carry = carried.map(|carrying| Carry {
+                    carrying,
+                    kept: shaping.kept(&chosen),
+                    bundle,
+                });
+                shaping.save(ctx, chosen, carry, first, destination, progress)
+            }
             Err(why) => shaping.problem = Some(why),
         }
     }
 
-    /// The sidecar Save carries into the recording it writes, by file name: none, since the notes
-    /// and decoders on a capture aren't carried.
-    pub fn carried(&self) -> Option<BTreeMap<String, String>> {
-        None
+    /// What Save carries into the recording it writes, where there are notes or decoders on the
+    /// shaped capture: its sidecar's text and includes, and the header they're held to.
+    pub fn carried(&self) -> Option<Carrying> {
+        self.shaping.as_ref()?;
+        let doc = self.editing.document()?;
+        if doc.notes() == 0 && self.recipe.analyses.is_empty() {
+            return None;
+        }
+        let (hand, files, header) = doc.carrying();
+        Some(Carrying {
+            hand,
+            files,
+            header,
+        })
+    }
+
+    /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
+    /// change is under way.
+    #[cfg(test)]
+    pub fn edit(&mut self, ctx: &egui::Context, op: escapement_tickwave_format::edit::Op) -> bool {
+        self.open_document(ctx, None);
+        self.editing.apply(ctx, op)
+    }
+
+    /// The annotation document, once read.
+    #[cfg(test)]
+    pub fn document(&self) -> Option<&annotation_edit::Document> {
+        self.editing.document()
     }
 
     /// Cancels a Save under way, its partial file gone once this returns, or a few seconds on.

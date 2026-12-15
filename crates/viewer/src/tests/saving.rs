@@ -19,7 +19,6 @@ use super::*;
 use crate::capture_words::{stored, ticks_of};
 use crate::source::Source;
 use crate::testing::Gate;
-use escapement_tickwave_egui::view::Error;
 
 /// A capture's conversion nobody watches.
 struct Quiet;
@@ -595,7 +594,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
             String::new(),
             String::new(),
         )),
-        bundle: None,
+        carry: None,
         destination: to.clone(),
     };
     let progress = crate::convert::Progress::new(&ctx);
@@ -603,66 +602,6 @@ fn a_save_cancelled_at_its_end_places_nothing() {
     let saved = crate::save::save(&ctx, plan, &progress, &cancelled);
     assert_eq!(saved.err().as_deref(), Some("the conversion was stopped"));
     assert!(!to.exists() && partials(dir.path()).is_empty());
-}
-
-/// Save with a sidecar to bundle writes the recording Save alone writes with the sidecar's files
-/// in it, and its content is the same; neither leaves a partial file.
-#[test]
-fn save_bundles_the_sidecar_it_carries() {
-    let ctx = desktop_context();
-    let dir = tempfile::tempdir().unwrap();
-    let source = data().join("import/demo-mixed.sr");
-    let input = escapement_tickwave_import::input::map(&source).unwrap();
-    let captured = Captured::Sigrok {
-        name: "demo-mixed.sr".into(),
-        input,
-    };
-    let described = captured.describe().unwrap();
-    let origin = Arc::new(crate::save::Origin {
-        captured,
-        _files: Vec::new(),
-    });
-    let mut chosen = crate::save::Chosen::first(&described);
-    chosen.title = Some("bundled".into());
-    let write = |name: &str, bundle: Option<std::collections::BTreeMap<String, String>>| {
-        let plan = crate::save::Plan {
-            origin: Arc::clone(&origin),
-            chosen: chosen.clone(),
-            first: None,
-            bundle,
-            destination: dir.path().join(name),
-        };
-        let progress = crate::convert::Progress::new(&ctx);
-        let flag = std::sync::atomic::AtomicBool::new(false);
-        assert!(
-            crate::save::save(&ctx, plan, &progress, &flag).is_ok(),
-            "{name}"
-        );
-        Source::File(dir.path().join(name))
-    };
-    let alone = write("alone.tickwave", None);
-    let head = |s: &Source| crate::annotation_bundle::footer(&*s.bytes().unwrap()).unwrap();
-    let id = head(&alone).header.content_id;
-    let files = std::collections::BTreeMap::from([(
-        "annotations.toml".to_owned(),
-        format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n"),
-    )]);
-    let with = write("with.tickwave", Some(files.clone()));
-    let read = |s: &Source| {
-        let bytes = s.bytes().unwrap();
-        let footer = head(s);
-        let bundled = footer.read_bundle(|at, len| {
-            let mut out = vec![0; len as usize];
-            bytes
-                .read_at(at, &mut out)
-                .map(|()| out)
-                .map_err(Error::from)
-        });
-        (footer.header.content_id, bundled.unwrap())
-    };
-    assert_eq!(read(&with), (id, Some(files)), "the same content, bundled");
-    assert_eq!(read(&alone), (id, None));
-    assert!(partials(dir.path()).is_empty());
 }
 
 /// The first Save offers `<stem>.tickwave` beside the capture: a Saleae export's folder's parent,
