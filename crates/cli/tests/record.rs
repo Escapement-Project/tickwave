@@ -485,3 +485,45 @@ fn a_cut_session_keeps_its_citation_values_and_record() {
     assert_eq!(item["end"], 389759129);
     assert_eq!(item["cut"], "recording-end");
 }
+
+/// A check of a persistence view that needs the decode says it decoded for that view, without a
+/// word of aliases or citations it wasn't asked for; from the record once there is one.
+#[test]
+fn a_check_says_which_persistence_views_it_decoded_for() {
+    let f = Fixture::new("");
+    let text = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording = \"identify-swd.tickwave\"\n\
+         recording_id = \"{}\"\n{TABLES}\n[[persistence]]\nid = \"reads\"\n\
+         anchor = \"swd/transfer\"\naround = \"-1us..12us\"\ntraces = [{{ channel = \"SWDIO\" }}]\n",
+        f.id
+    );
+    std::fs::write(&f.sidecar, text).unwrap();
+    let check = || {
+        status(&[
+            &"annotations",
+            &"check",
+            &f.rec,
+            &f.sidecar,
+            &"--persistence",
+            &"reads",
+        ])
+    };
+    // Without a record: decoded, and the missing record its one problem.
+    let (code, err) = check();
+    assert_eq!(code, 3, "{err}");
+    assert!(
+        err.contains("decoded the recording for persistence view \"reads\"\n"),
+        "{err}"
+    );
+    assert!(!err.contains("aliases of decoded items"), "{err}");
+    assert_eq!(
+        status(&[&"decode", &f.rec, &"--sidecar", &f.sidecar, &"--record"]).0,
+        0
+    );
+    let (code, err) = check();
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        err.contains("read the decode record for persistence view \"reads\"\n"),
+        "{err}"
+    );
+}

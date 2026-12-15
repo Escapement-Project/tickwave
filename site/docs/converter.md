@@ -426,7 +426,7 @@ identify-swd.annotations.toml: --persistence nope: the sidecar has no [[persiste
 Error: 1 problem
 ```
 
-For a view whose anchor has none, it says "no occurrence in its span", or "no occurrence in the recording" for a table without a `span`. The check stops at each anchor's first occurrence, so it counts none. Where the table needs decoded items, for its anchor, its `paint` or an alias its `span` names, it decodes as `--decode` does, and exits with the same statuses. With `--json`, it prints an object: `annotations`, and `persistence`, the id of each view it checked.
+For a view whose anchor has none, it says "no occurrence in its span", or "no occurrence in the recording" for a table without a `span`. The check stops at each anchor's first occurrence, so it counts none. Where the table needs decoded items, for its anchor, its `paint` or an alias its `span` names, it decodes as `--decode` does, and exits with the same statuses. It names each view it decoded for, as "decoded the recording for persistence view …", or "read the decode record for persistence view …" where the recording has a current record. With `--json`, it prints an object: `annotations`, and `persistence`, the id of each view it checked.
 
 ## Bundling a sidecar into its recording
 

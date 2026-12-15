@@ -1691,8 +1691,12 @@ inputs = { line = "other" }
                 &checked,
                 true,
                 false,
-                &cite,
-                &[],
+                &crate::Asked {
+                    items: true,
+                    cite: &cite,
+                    persistence: &[],
+                    decoded: &[],
+                },
                 &mut out,
             );
             (ended, serde_json::from_slice(&out).unwrap())
@@ -2269,8 +2273,12 @@ ref = "groups/group/100"
             &checked,
             false,
             false,
-            &cite,
-            &[],
+            &crate::Asked {
+                items: true,
+                cite: &cite,
+                persistence: &[],
+                decoded: &[],
+            },
             &mut vec![],
         );
         let ended = ended.unwrap_err();
@@ -2403,8 +2411,12 @@ ref = "groups/group/100"
             &checked,
             json,
             true,
-            cite,
-            &[],
+            &crate::Asked {
+                items: true,
+                cite,
+                persistence: &[],
+                decoded: &[],
+            },
             &mut out,
         );
         let status = match ended {

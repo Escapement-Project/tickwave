@@ -2150,23 +2150,23 @@ fn check_annotations(
     let (tables, _) = annotations::persistences(&files[0].1, &included(&files), &head.header);
     let (analyses, _) = annotations::analyses(&files[0].1, &included(&files), &head.header);
     let pending: Vec<String> = resolved.pending.iter().map(|(_, a)| a.id.clone()).collect();
-    let decodes = (persistence.iter())
-        .filter_map(|id| tables.iter().find(|t| t.id == *id))
-        .any(|t| persistence::decodes(t, !analyses.is_empty(), &pending));
+    let decoded: Vec<String> = (persistence.iter())
+        .filter(|&id| {
+            (tables.iter().find(|t| t.id == *id))
+                .is_some_and(|t| persistence::decodes(t, !analyses.is_empty(), &pending))
+        })
+        .cloned()
+        .collect();
     let registry = escapement_tickwave_decoders::recipe::registry();
-    if decode || !cite.is_empty() || decodes {
-        return check_decoded(
-            &registry,
-            recording,
-            sidecar,
-            &head,
-            &files,
-            &resolved,
-            json,
-            full,
+    if decode || !cite.is_empty() || !decoded.is_empty() {
+        let asked = Asked {
+            items: decode || !cite.is_empty() || !resolved.pending.is_empty(),
             cite,
             persistence,
-            out,
+            decoded: &decoded,
+        };
+        return check_decoded(
+            &registry, recording, sidecar, &head, &files, &resolved, json, full, &asked, out,
         );
     }
     let mut problems = vec![];
@@ -2230,9 +2230,72 @@ fn tables_checked(n: usize) -> String {
     }
 }
 
-/// `check --decode` and `--cite`: the sidecar's decoded items resolved and its citations checked
-/// through `registry`, the JSON written to `out`, with each problem; with `full`, each item from
-/// the record compared with an unbroken pass's.
+/// What a check that decodes was asked for.
+struct Asked<'a> {
+    /// Whether it says what it resolved of the decoded items: `--decode` or `--cite` asked, or the
+    /// sidecar has aliases of decoded items.
+    items: bool,
+    cite: &'a [String],
+    persistence: &'a [String],
+    /// The views of `persistence` that need the decode.
+    decoded: &'a [String],
+}
+
+/// Where a check's decoded items came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Resolved {
+    /// The decode record, and a pass from the start compared with it (`--full`).
+    Compared,
+    Record,
+    /// A pass from the start alone.
+    Pass,
+}
+
+/// The lines a check that decodes says what it decoded for: `aliases` aliases of decoded items and
+/// `cites` citations where `items`, and each of the persistence views `decoded` names.
+fn decoded_lines(
+    how: Resolved,
+    items: bool,
+    aliases: usize,
+    cites: usize,
+    decoded: &[String],
+) -> Vec<String> {
+    let mut lines = vec![];
+    if items {
+        let aliases = match aliases {
+            1 => "1 alias of a decoded item".to_owned(),
+            n => format!("{n} aliases of decoded items"),
+        };
+        let cited = match cites {
+            1 => "1 citation".to_owned(),
+            n => format!("{n} citations"),
+        };
+        lines.push(match how {
+            Resolved::Compared => format!(
+                "resolved {aliases} and {cited} from the decode record and by a pass from the \
+                 start, and compared them"
+            ),
+            Resolved::Record => format!("resolved {aliases} and {cited} from the decode record"),
+            Resolved::Pass => format!("decoded the recording for {aliases} and {cited}"),
+        });
+    }
+    let quoted: Vec<String> = decoded.iter().map(|id| format!("{id:?}")).collect();
+    let views = match &quoted[..] {
+        [] => return lines,
+        [one] => format!("persistence view {one}"),
+        [rest @ .., last] => format!("persistence views {} and {last}", rest.join(", ")),
+    };
+    lines.push(match how {
+        Resolved::Pass => format!("decoded the recording for {views}"),
+        Resolved::Compared | Resolved::Record => format!("read the decode record for {views}"),
+    });
+    lines
+}
+
+/// `check --decode` and `--cite`, and `--persistence` of a view that needs the decode: the
+/// sidecar's decoded items resolved and its citations checked through `registry`, the JSON
+/// written to `out`, with each problem; with `full`, each item from the record compared with an
+/// unbroken pass's.
 #[expect(clippy::too_many_arguments, reason = "each is the check's own")]
 fn check_decoded(
     registry: &escapement_tickwave_decode::recipe::Registry,
@@ -2243,10 +2306,12 @@ fn check_decoded(
     resolved: &annotations::Checked,
     json: bool,
     full: bool,
-    cite: &[String],
-    persistence: &[String],
+    asked: &Asked,
     out: &mut dyn Write,
 ) -> Result<()> {
+    let Asked {
+        cite, persistence, ..
+    } = *asked;
     let included = included(files);
     let decoded = |how| {
         check::decode(
@@ -2302,30 +2367,14 @@ fn check_decoded(
         let printed = check_json(d.annotations, cited, tables)?;
         writeln!(out, "{}", serde_json::to_string_pretty(&printed)?)?;
     } else {
-        let aliases = match resolved.pending.len() {
-            1 => "1 alias of a decoded item".to_owned(),
-            n => format!("{n} aliases of decoded items"),
+        let how = match (compared, d.from_record) {
+            (true, _) => Resolved::Compared,
+            (false, true) => Resolved::Record,
+            (false, false) => Resolved::Pass,
         };
-        let cited = match cite.len() {
-            1 => "1 citation".to_owned(),
-            n => format!("{n} citations"),
-        };
-        if compared {
-            info!(
-                "{}: resolved {aliases} and {cited} from the decode record and by a pass from the \
-                 start, and compared them",
-                sidecar.display()
-            );
-        } else if d.from_record {
-            info!(
-                "{}: resolved {aliases} and {cited} from the decode record",
-                sidecar.display()
-            );
-        } else {
-            info!(
-                "{}: decoded the recording for {aliases} and {cited}",
-                sidecar.display()
-            );
+        let (aliases, cites) = (resolved.pending.len(), cite.len());
+        for line in decoded_lines(how, asked.items, aliases, cites, asked.decoded) {
+            info!("{}: {line}", sidecar.display());
         }
         if !checked.is_empty() {
             info!("{}: {}", sidecar.display(), tables_checked(checked.len()));
@@ -2896,6 +2945,35 @@ fn save_check(
 mod tests {
     use super::*;
     use escapement_tickwave_format::header::{ChannelHeader, SourceHeader};
+
+    /// A check names the persistence views it decoded for; the aliases and citations only where it
+    /// says what it resolved of the decoded items, in their words as before.
+    #[test]
+    fn a_check_that_decodes_says_what_for() {
+        let views = |ids: &[&str]| ids.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            decoded_lines(Resolved::Pass, false, 0, 0, &views(&["reads"])),
+            ["decoded the recording for persistence view \"reads\""]
+        );
+        assert_eq!(
+            decoded_lines(Resolved::Record, false, 0, 0, &views(&["a", "b", "c"])),
+            ["read the decode record for persistence views \"a\", \"b\" and \"c\""]
+        );
+        assert_eq!(
+            decoded_lines(Resolved::Pass, true, 1, 2, &views(&["reads"])),
+            [
+                "decoded the recording for 1 alias of a decoded item and 2 citations",
+                "decoded the recording for persistence view \"reads\""
+            ]
+        );
+        assert_eq!(
+            decoded_lines(Resolved::Compared, true, 0, 1, &[]),
+            [
+                "resolved 0 aliases of decoded items and 1 citation from the decode record and by \
+                 a pass from the start, and compared them"
+            ]
+        );
+    }
 
     /// A recording's header at 1 GS/s, 1 ms long, with digital SWCLK and SWDIO.
     pub(crate) fn header() -> Header {
