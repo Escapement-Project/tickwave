@@ -1719,8 +1719,8 @@ impl Running {
         if self.list_step().is_err() {
             self.drop_list();
         }
-        if self.walk_step().is_err() {
-            self.drop_walk();
+        if let Err(why) = self.walk_step() {
+            self.walk_failed(why);
         }
         swapped || cited
     }

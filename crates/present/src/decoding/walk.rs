@@ -25,8 +25,12 @@ pub struct Walked {
     pub paint: Vec<(usize, Range<i64>, String)>,
     /// Every start, and every stretch driven over a tick of the span, before this is handed over.
     pub through: i64,
-    /// Whether everything the walk finds is handed over.
+    /// Whether everything the walk finds is handed over: all of it, or all it found before it
+    /// failed.
     pub done: bool,
+    /// Why the walk failed, where a piece after its first failed to derive. It comes once, with
+    /// `done`, and what the walk found before; `walked` gives none after it.
+    pub failed: Option<String>,
 }
 
 /// A walk under way.
@@ -44,6 +48,8 @@ pub(super) struct Walk {
     /// Found since `walked`, by kind.
     starts: Vec<Vec<i64>>,
     paint: Vec<(usize, Range<i64>, String)>,
+    /// Why it failed, once it has.
+    failed: Option<String>,
 }
 
 /// One wire analysis's chain, walked a piece at a time.
@@ -126,14 +132,27 @@ impl Running {
             waiting,
             starts: vec![vec![]; kinds.len()],
             paint: vec![],
+            failed: None,
         });
         self.walk_step().inspect_err(|_| self.drop_walk())
     }
 
     /// What the walk found since the last call, and the tick it has walked through: none where no
-    /// walk is under way, as after `drop_walk`, a chain decoded again, or a piece that failed to
-    /// derive.
+    /// walk is under way, as after `drop_walk`, a chain decoded again, or once a failed walk has
+    /// said why.
     pub fn walked(&mut self) -> Option<Walked> {
+        if self.walk.as_ref()?.failed.is_some() {
+            let w = self.walk.take()?;
+            return Some(Walked {
+                starts: (w.starts.into_iter().enumerate())
+                    .filter(|(_, s)| !s.is_empty())
+                    .collect(),
+                paint: w.paint,
+                through: w.axis.start,
+                done: true,
+                failed: w.failed,
+            });
+        }
         let w = self.walk.as_mut()?;
         let mut through = w.axis.end;
         for p in &w.pieces {
@@ -153,6 +172,7 @@ impl Running {
             paint: std::mem::take(&mut w.paint),
             through: through.max(w.axis.start),
             done,
+            failed: None,
         })
     }
 
@@ -166,6 +186,20 @@ impl Running {
         }
     }
 
+    /// Ends the walk for `why`, its chains retired: `walked` hands that over next.
+    pub(super) fn walk_failed(&mut self, why: String) {
+        let Some(mut w) = self.walk.take() else {
+            return;
+        };
+        for p in &mut w.pieces {
+            if let Some((id, _)) = p.deriving.take() {
+                self.host.retire(id);
+            }
+        }
+        w.failed = Some(why);
+        self.walk = Some(w);
+    }
+
     /// Lets the walk go where it reads wire analysis lane `root`'s chain, which the host decodes
     /// again: what it handed over is of the chain as it was.
     pub(super) fn walk_restarted(&mut self, root: usize) {
@@ -177,7 +211,7 @@ impl Running {
     /// After a step: the walk takes each lane's summaries it waits for once they are whole, and
     /// each piece its chain has derived, then derives the next where the counts reach it.
     pub(super) fn walk_step(&mut self) -> Result<(), String> {
-        let Some(mut w) = self.walk.take() else {
+        let Some(mut w) = self.walk.take_if(|w| w.failed.is_none()) else {
             return Ok(());
         };
         let result = self.walk_on(&mut w);
@@ -646,6 +680,51 @@ mod tests {
         });
         assert!(waited > 0);
         assert_eq!(starts, [10]);
+    }
+
+    /// A piece after the first that fails to derive ends the walk: here the sessions' lane, which
+    /// reads no wire, stands in for its chain's root. `walked` hands over why once, with `done`,
+    /// then none; the failed walk derives nothing more.
+    #[test]
+    fn a_walk_that_fails_after_its_first_piece_says_why_once() {
+        let sessions = "[[decode]]\nid = \"sessions\"\ndecoder = \"swd-sessions\"\nversion = 1\n\
+                        inputs = { transfers = { analysis = \"wire\" } }\n";
+        let rec = opened(swd(2_000), None);
+        let options = DecodeOptions {
+            list_at_most: 300,
+            ..DecodeOptions::default()
+        };
+        let mut r = bound_to(&rec, &format!("{WIRE}\n{sessions}"), &options);
+        assert_eq!(r.lanes[1].root, 0);
+        let transfer = r.lanes[0].schema.kind_id("transfer").unwrap();
+        r.walk_span(0..rec.length(), &[(0, transfer)], None)
+            .unwrap();
+        let mut starts = 0;
+        while starts == 0 {
+            r.host.step().unwrap();
+            r.after_step();
+            starts += r.walked().unwrap().starts.len();
+        }
+        r.walk.as_mut().unwrap().pieces[0].root = 1;
+        let mut steps = 0;
+        while r.walk.as_ref().unwrap().failed.is_none() {
+            r.host.step().unwrap();
+            r.after_step();
+            steps += 1;
+            assert!(steps < 100_000, "the walk never failed");
+        }
+        r.walk.as_mut().unwrap().pieces[0].root = 0;
+        for _ in 0..3 {
+            r.host.step().unwrap();
+            r.after_step();
+        }
+        let w = r.walk.as_ref().unwrap();
+        assert!(w.pieces.iter().all(|p| p.deriving.is_none()));
+        let failed = r.walked().unwrap();
+        assert!(failed.done);
+        let why = failed.failed.unwrap_or_default();
+        assert!(why.contains("sessions"), "{why}");
+        assert_eq!(r.walked(), None);
     }
 
     /// A settings change decodes the chain again, and the walk over it is let go: what it handed
