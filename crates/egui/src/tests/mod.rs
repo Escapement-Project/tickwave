@@ -11,6 +11,7 @@ mod ease;
 mod fallback;
 mod gestures;
 mod graph;
+mod grips;
 mod host;
 mod keys;
 mod lanes;
@@ -604,6 +605,8 @@ pub struct Host {
     pub shape: Option<crate::ShapeState>,
     /// The names the rows show channels under (`Graph::names`).
     pub names: Vec<(usize, &'static str)>,
+    /// What each frame's grips, bars and keys changed of the shape, in order.
+    pub shape_changes: Vec<crate::ShapeChange>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -670,6 +673,7 @@ pub fn harness_sized(
         frame: None,
         shape: None,
         names: Vec::new(),
+        shape_changes: Vec::new(),
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -760,6 +764,8 @@ pub fn harness_sized(
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
+            host.shape_changes
+                .extend(host.shown.as_ref().and_then(|s| s.shape_change));
             if host.strip {
                 host.strip_id = Some(ui.make_persistent_id(IdSalt::new(STRIP_SALT)));
                 let response = ui.add(

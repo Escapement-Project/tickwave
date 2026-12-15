@@ -17,13 +17,13 @@ use crate::{ShapeState, TraceState, Window};
 
 /// Ticks a column of verge's fixture: the window holds the plot's columns at this many ticks
 /// each, so a move of a whole number of them draws the same columns moved.
-const PER: i64 = 2 * MS;
-const GREEN: Color32 = Color32::from_rgb(0, 200, 0);
+pub(super) const PER: i64 = 2 * MS;
+pub(super) const GREEN: Color32 = Color32::from_rgb(0, 200, 0);
 const BLUE: Color32 = Color32::from_rgb(0, 0, 230);
 
 /// Verge's fixture with DIO3 high while the current is, 30 ms from each second; V and I lost
 /// from 1.4 s to 1.45 s, and DIO3's edges from 1.5 s to 1.6 s.
-fn pulsed() -> Capture {
+pub(super) fn pulsed() -> Capture {
     let mut cap = fixture();
     cap.dio = true;
     cap.lost = std::iter::once(1_400..1_450).collect();
@@ -33,7 +33,7 @@ fn pulsed() -> Capture {
 
 /// The window from tick 0 holding the plot's columns at `per` ticks each, as the plot is laid out
 /// once what the host changed is drawn, its answer landed and drawn.
-fn align(h: &mut Harness<'_, Host>, per: i64) {
+pub(super) fn align(h: &mut Harness<'_, Host>, per: i64) {
     h.run_steps(2);
     let columns = drawn(h).layout.plot.width().round() as i64;
     let window = 0..columns * per;
@@ -44,7 +44,7 @@ fn align(h: &mut Harness<'_, Host>, per: i64) {
 
 /// A harness showing `file` through a gate, keeping decoded data where `keep`, its rows shaped,
 /// over a window of `PER` a column from tick 0, its answer landed and drawn.
-fn shaped(file: Vec<u8>, keep: bool) -> (Harness<'static, Host>, Arc<Gate>) {
+pub(super) fn shaped(file: Vec<u8>, keep: bool) -> (Harness<'static, Host>, Arc<Gate>) {
     let state = ViewState {
         window: Window::At(0..2 * SECOND),
         ..ViewState::default()
@@ -56,16 +56,16 @@ fn shaped(file: Vec<u8>, keep: bool) -> (Harness<'static, Host>, Arc<Gate>) {
     (h, gate)
 }
 
-fn shape<'h>(h: &'h mut Harness<'_, Host>) -> &'h mut ShapeState {
+pub(super) fn shape<'h>(h: &'h mut Harness<'_, Host>) -> &'h mut ShapeState {
     h.state_mut().shape.as_mut().expect("a shape")
 }
 
-fn graph_id(h: &Harness<'_, Host>) -> egui::Id {
+pub(super) fn graph_id(h: &Harness<'_, Host>) -> egui::Id {
     h.state().id.expect("a graph")
 }
 
 /// Where tick `t` lies across the plot as last drawn, as the graph's view places it.
-fn x_of(h: &Harness<'_, Host>, t: i64) -> f32 {
+pub(super) fn x_of(h: &Harness<'_, Host>, t: i64) -> f32 {
     let s = drawn(h);
     let (plot, w) = (s.layout.plot, s.window);
     let per = (w.end - w.start) as f64 / f64::from(plot.width());
@@ -74,7 +74,7 @@ fn x_of(h: &Harness<'_, Host>, t: i64) -> f32 {
 
 /// The x span of the plot clear of the columns a move of `dx` points brings in from past the
 /// window's ends, and of the lines' ends.
-fn inside(h: &Harness<'_, Host>, dx: f32) -> Range<f32> {
+pub(super) fn inside(h: &Harness<'_, Host>, dx: f32) -> Range<f32> {
     let plot = drawn(h).layout.plot;
     match dx > 0.0 {
         true => plot.left() + dx + 4.0..plot.right() - 4.0,
@@ -82,11 +82,15 @@ fn inside(h: &Harness<'_, Host>, dx: f32) -> Range<f32> {
     }
 }
 
-const EVERYWHERE: Range<f32> = f32::NEG_INFINITY..f32::INFINITY;
+pub(super) const EVERYWHERE: Range<f32> = f32::NEG_INFINITY..f32::INFINITY;
 
 /// The corners of every mesh clipped to `rect` in a colour `colour` takes: a row's lines and
 /// fills, sorted by x.
-fn corners_if(h: &Harness<'_, Host>, rect: Rect, colour: impl Fn(Color32) -> bool) -> Vec<Pos2> {
+pub(super) fn corners_if(
+    h: &Harness<'_, Host>,
+    rect: Rect,
+    colour: impl Fn(Color32) -> bool,
+) -> Vec<Pos2> {
     let mut out: Vec<Pos2> = (shapes(h).iter())
         .filter(|s| s.clip_rect == rect)
         .filter_map(|s| match &s.shape {
@@ -104,13 +108,18 @@ fn corners_if(h: &Harness<'_, Host>, rect: Rect, colour: impl Fn(Color32) -> boo
     out
 }
 
-fn corners(h: &Harness<'_, Host>, rect: Rect) -> Vec<Pos2> {
+pub(super) fn corners(h: &Harness<'_, Host>, rect: Rect) -> Vec<Pos2> {
     corners_if(h, rect, |_| true)
 }
 
 /// Whether `drawn` is `from` moved `dx` points along x, over the x span `within`: each corner of
 /// either there has one of the other within a hundredth of a point. Both sorted by x.
-fn moved_by(from: &[Pos2], drawn: &[Pos2], dx: f32, within: Range<f32>) -> Result<(), String> {
+pub(super) fn moved_by(
+    from: &[Pos2],
+    drawn: &[Pos2],
+    dx: f32,
+    within: Range<f32>,
+) -> Result<(), String> {
     let moved: Vec<Pos2> = from.iter().map(|p| Pos2::new(p.x + dx, p.y)).collect();
     let near = |p: Pos2, set: &[Pos2]| {
         let i = set.partition_point(|q| q.x < p.x - 0.01);
@@ -135,7 +144,7 @@ fn moved_by(from: &[Pos2], drawn: &[Pos2], dx: f32, within: Range<f32>) -> Resul
 }
 
 /// Whether `drawn` is `from` moved `dx` points along x, rect for rect, within a hundredth.
-fn rects_moved(from: &[Rect], drawn: &[Rect], dx: f32) -> bool {
+pub(super) fn rects_moved(from: &[Rect], drawn: &[Rect], dx: f32) -> bool {
     from.len() == drawn.len()
         && (from.iter().zip(drawn)).all(|(a, b)| {
             let a = a.translate(egui::vec2(dx, 0.0));
@@ -191,8 +200,13 @@ fn gutter(h: &Harness<'_, Host>) -> Vec<String> {
         .collect()
 }
 
+/// The moves a graph last gave the viewer, none before it shapes.
+pub(super) fn asked(h: &Harness<'_, Host>) -> Vec<(usize, i64)> {
+    viewer(h).asked().map_or_else(Vec::new, |m| m.to_vec())
+}
+
 /// The moved recording's query held at `gate`, the frames drawn meanwhile.
-fn held_back(h: &mut Harness<'_, Host>, gate: &Arc<Gate>) {
+pub(super) fn held_back(h: &mut Harness<'_, Host>, gate: &Arc<Gate>) {
     stepped(h, "the moved recording's query held", |_| {
         gate.holding() > 0
     });
@@ -201,9 +215,9 @@ fn held_back(h: &mut Harness<'_, Host>, gate: &Arc<Gate>) {
 
 /// Frames until the answer held was read with the moves the viewer was last given, some, then
 /// two drawn with it.
-fn landed_moved(h: &mut Harness<'_, Host>) {
+pub(super) fn landed_moved(h: &mut Harness<'_, Host>) {
     stepped(h, "an answer read moved", |h| {
-        (viewer(h).held()).is_some_and(|x| *x.moves == *viewer(h).asked() && !x.moves.is_empty())
+        (viewer(h).held()).is_some_and(|x| *x.moves == asked(h) && !x.moves.is_empty())
     });
     h.run_steps(2);
 }
@@ -227,7 +241,7 @@ fn each_row_draws_at_its_move_from_the_answer_held_then_from_the_moved_recording
     shape(&mut h).set_offset(I, di);
     shape(&mut h).set_offset(DIO3, dl);
     held_back(&mut h, &gate);
-    assert_eq!(*viewer(&h).asked(), [(I, di), (DIO3, dl)]);
+    assert_eq!(asked(&h), [(I, di), (DIO3, dl)]);
     assert!(viewer(&h).held().unwrap().moves.is_empty());
     let flight: Vec<Vec<Pos2>> = rows.iter().map(|&r| corners(&h, r)).collect();
     moved_by(&before[0], &flight[0], dxi, inside(&h, dxi)).unwrap();
@@ -562,18 +576,18 @@ fn a_move_goes_to_the_viewer_in_the_frame_it_is_made_and_waits_while_a_grip_hold
     let before = corners(&h, lane);
     let issued = viewer(&h).issued();
     h.run_steps(2);
-    assert!(viewer(&h).asked().is_empty());
+    assert!(asked(&h).is_empty());
     assert_eq!(viewer(&h).issued(), issued, "no move, nothing asked");
     // A channel the recording doesn't have isn't asked for.
     shape(&mut h).set_offset(99, 50 * PER);
     h.run_steps(2);
-    assert!(viewer(&h).asked().is_empty());
+    assert!(asked(&h).is_empty());
     assert_eq!(viewer(&h).failure(), None);
     shape(&mut h).set_offset(99, 0);
 
     shape(&mut h).set_offset(DIO3, 50 * PER);
     h.step();
-    assert_eq!(*viewer(&h).asked(), [(DIO3, 50 * PER)]);
+    assert_eq!(asked(&h), [(DIO3, 50 * PER)]);
     assert!(
         viewer(&h).issued() > issued,
         "asked again in the same frame"
@@ -583,19 +597,19 @@ fn a_move_goes_to_the_viewer_in_the_frame_it_is_made_and_waits_while_a_grip_hold
     hold_moves(&h.ctx, id, true);
     shape(&mut h).set_offset(DIO3, 80 * PER);
     h.run_steps(3);
-    assert_eq!(*viewer(&h).asked(), [(DIO3, 50 * PER)], "held back");
+    assert_eq!(asked(&h), [(DIO3, 50 * PER)], "held back");
     assert_eq!(*viewer(&h).held().unwrap().moves, [(DIO3, 50 * PER)]);
     let dx = x_of(&h, 80 * PER) - x_of(&h, 0);
     moved_by(&before, &corners(&h, lane), dx, inside(&h, dx)).unwrap();
 
     hold_moves(&h.ctx, id, false);
     h.step();
-    assert_eq!(*viewer(&h).asked(), [(DIO3, 80 * PER)], "let go");
+    assert_eq!(asked(&h), [(DIO3, 80 * PER)], "let go");
     landed_moved(&mut h);
 
     shape(&mut h).set_offset(DIO3, 0);
     h.step();
-    assert!(viewer(&h).asked().is_empty());
+    assert!(asked(&h).is_empty());
     stepped(&mut h, "an answer read unmoved", |h| {
         viewer(h).held().is_some_and(|x| x.moves.is_empty())
     });
@@ -636,7 +650,7 @@ fn a_reopened_or_annotated_recording_is_read_with_the_moves_it_had() {
     stepped(&mut h, "the reopened recording in place", |h| {
         viewer(h).recording(|r| r.length()) == length
     });
-    assert_eq!(*viewer(&h).asked(), [(I, d)]);
+    assert_eq!(asked(&h), [(I, d)]);
     landed_moved(&mut h);
 }
 
@@ -672,9 +686,9 @@ fn a_reopened_recording_without_a_moved_channel_goes_in_unmoved_and_its_moves_ar
     until("the reopened recording in place", || {
         viewer(&h).recording(|r| r.length()) == OVERLAID_LENGTH
     });
-    assert!(viewer(&h).asked().is_empty(), "{:?}", viewer(&h).asked());
+    assert!(asked(&h).is_empty(), "{:?}", asked(&h));
     h.run_steps(3);
-    assert!(viewer(&h).asked().is_empty());
+    assert!(asked(&h).is_empty());
     assert_eq!(viewer(&h).failure(), None);
 }
 

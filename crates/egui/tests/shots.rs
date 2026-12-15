@@ -1,5 +1,6 @@
 //! Screenshots of a graph with its strip, in the day and the night face, rendered through
-//! egui_kittest's wgpu renderer, and of the same graph shaped:
+//! egui_kittest's wgpu renderer, and of the same graph shaped, its grips and bars drawn, then with
+//! the pointer on a grip:
 //!
 //!     TICKWAVE_SHOTS=DIR TICKWAVE_HOUR=hour-100k.tickwave \
 //!         cargo test -p escapement-tickwave-egui --features face --test shots -- --ignored
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
 use escapement_tickwave_desktop::{DAY, NIGHT};
 use escapement_tickwave_egui::{Graph, Palette, ShapeState, Strip, ViewState, Viewer, Window};
 
@@ -209,6 +211,12 @@ fn shots() {
     assert!(moved, "no answer read moved");
     h.step();
     shoot(&mut h, &dir, "energy-shaped");
+
+    // The pointer on the renamed lane's grip, which washes it.
+    let grip = h.get_by_label_contains("Move Debug clock,").rect().center();
+    h.hover_at(grip);
+    h.run_steps(2);
+    shoot(&mut h, &dir, "energy-grip");
 
     if let Ok(hour) = std::env::var("TICKWAVE_HOUR") {
         let hour = PathBuf::from(hour);

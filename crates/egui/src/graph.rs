@@ -30,6 +30,8 @@ use crate::rows::{self, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
 
+mod shaping;
+
 /// The window's markers a graph with no lane of notes asks for.
 const MARKER_LIMIT: usize = 512;
 /// A focused scale's ↑ and ↓ move its values this share of their span, or the second with Shift.
@@ -561,11 +563,23 @@ impl<'a> Graph<'a> {
 
     /// Shapes the rows, as the web view's `shaping` attribute does: each row draws at its
     /// channel's move in `shape`, and the parts of a channel's data outside the span `shape` keeps
-    /// of it fade under the surface. The rows stay in the host's `order`. A frame whose moves
-    /// differ from those the graph last gave its viewer gives them, and the viewer reads its
-    /// recording moved (`Recording::moved`) from its next query on. Until that answer lands, each
-    /// row draws the answer held moved by its channel's move since, a note or a paint on that one
-    /// channel with it, and the probe reads none of those rows.
+    /// of it fade under the surface. A grip at the left of each row's name moves its channel: a
+    /// drag sideways moves it in time, an edge of it landing on another row's edge shown within 6
+    /// points unless Alt is held, and up or down over another row moves its row there. A bar at
+    /// each end of the kept span trims it: a drag moves that end, landing on the channel's own
+    /// edge shown within 6 points. With a grip's focus, ← → move the channel about a point's
+    /// worth, ten with Shift, and ↑ ↓ its row; with a bar's, ← → move its end, and Home a start
+    /// bar and End an end bar to the data's own. A derived channel's row, an overlaid row and the
+    /// row of a channel this version can't read have neither. The graph changes `shape` itself and
+    /// says what it changed (`Shown::shape_change`). The rows stay in the host's `order`: a row
+    /// moves among them once the host puts it where `ShapeChange::Reordered` says, and its grip
+    /// stays under the pointer meanwhile.
+    ///
+    /// A frame whose moves differ from those the graph last gave its viewer gives them, and the
+    /// viewer reads its recording moved (`Recording::moved`) from its next query on; while a drag
+    /// holds a grip or a bar, once it lets go. Until that answer lands, each row draws the answer
+    /// held moved by its channel's move since, a note or a paint on that one channel with it, and
+    /// the probe reads none of those rows, nor anything while a grip or a bar drags.
     pub fn shaping(mut self, shape: &'a mut ShapeState) -> Self {
         self.shape = Some(shape);
         self
@@ -818,6 +832,22 @@ pub(crate) fn shown_name<'n>(names: &[(usize, &'n str)], facts: &'n Facts, c: us
     }
 }
 
+/// What a grip, a bar or a key changed in a frame of a graph that shapes (`Graph::shaping`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ShapeChange {
+    /// The channel's move in the host's `ShapeState`.
+    Moved { channel: usize },
+    /// The span of the channel's data the host's `ShapeState` keeps.
+    Trimmed { channel: usize },
+    /// The reader moved the channel's row: the host puts the channel before channel `before` in
+    /// its order of channels, or last where that is None.
+    Reordered {
+        channel: usize,
+        before: Option<usize>,
+    },
+}
+
 /// What a graph drew in its last frame: the window across its plot, and the trace's value range.
 /// A host reads it with `Graph::shown`, to fix Y where it is on screen, say. A host builds none.
 #[derive(Clone, Debug)]
@@ -847,6 +877,9 @@ pub struct Shown {
     pub scales: Vec<Rect>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
+    /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
+    /// both moves a row's channel and its row says it reordered it.
+    pub shape_change: Option<ShapeChange>,
     /// Enter on the plot this frame, with `Graph::items_on_enter`: the tick a decode view selects
     /// the item under.
     #[cfg_attr(
@@ -878,6 +911,7 @@ impl Shown {
             cursor_span: None,
             scales: Vec::new(),
             clicked_note: None,
+            shape_change: None,
             entered: None,
             #[cfg(test)]
             layout: Layout {
@@ -1025,6 +1059,8 @@ struct Memory {
     notes: Option<(u64, bool)>,
     /// A grip or a bar of `Graph::shaping` drags: the moves go to the viewer once it lets go.
     holding: bool,
+    /// The grip's or the bar's drag under way.
+    shape_drag: Option<shaping::ShapeDrag>,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -1341,7 +1377,13 @@ impl<'a> Graph<'a> {
             };
             gutter = gutter.max(left + MARKS_GAP + right);
         }
-        let gutter = (gutter + 12.0).ceil().max(40.0).max(self.gutter);
+        // With `shaping`, room for the grips at the left.
+        let grip = if self.shape.is_some() {
+            shaping::GRIP
+        } else {
+            0.0
+        };
+        let gutter = ((gutter + 12.0).ceil().max(40.0) + grip).max(self.gutter);
         let height = match self.fixed() {
             true => self.height.unwrap_or_else(|| ui.available_height()),
             false => plan.least,
@@ -2169,19 +2211,27 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Gives a drag that started on a handle's band to its grip. Where the press and the first
-    /// move land in one frame, egui hands the drag to the widget under the moved point: the plot
-    /// or a value scale. Called before those widgets read the drag; egui then reports the drag it
-    /// took from them as stopped this frame, one they never saw start.
-    fn flicked(&self, ui: &Ui, id: egui::Id, layout: &Layout) {
+    /// Gives a drag that started on a handle's band, or on a grip or a bar of `bands`, to that
+    /// control. Where the press and the first move land in one frame, egui hands the drag to the
+    /// widget under the moved point: the plot or a value scale. Called before those widgets read
+    /// the drag; egui then reports the drag it took from them as stopped this frame, one they
+    /// never saw start.
+    fn flicked(&self, ui: &Ui, id: egui::Id, layout: &Layout, bands: &[(egui::Id, Rect)]) {
         let ctx = ui.ctx();
         let ours = |w: egui::Id| w == id || self.trace_channels().any(|c| w == scale_id(id, c));
         if ctx.drag_started_id().is_some_and(ours)
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
-            && let Some((_, grip, _)) =
-                (self.handle_bands(id, layout).into_iter()).find(|(_, _, band)| band.contains(o))
         {
-            ctx.set_dragged_id(grip);
+            let handles = match self.handles {
+                true => self.handle_bands(id, layout),
+                false => Vec::new(),
+            };
+            let handles = handles.into_iter().map(|(_, grip, band)| (grip, band));
+            if let Some((grip, _)) =
+                (bands.iter().copied().chain(handles)).find(|(_, b)| b.contains(o))
+            {
+                ctx.set_dragged_id(grip);
+            }
         }
     }
 
@@ -2356,7 +2406,7 @@ impl<'a> Graph<'a> {
         };
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
-        if !memory.holding && *self.viewer.asked() != live[..] {
+        if !memory.holding && self.viewer.asked().as_deref() != Some(&live[..]) {
             self.viewer.shape(live.clone());
             (memory.rest, memory.measured) = (None, None);
         }
@@ -2528,8 +2578,11 @@ impl Widget for Graph<'_> {
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         let notes = self.notes_laid_out(&facts, &mut memory);
         let layout = self.layout(ui, &facts, notes);
-        if self.handles {
-            self.flicked(ui, id, &layout);
+        // The bars where the last frame drew them, where a press lands.
+        let last = (memory.shown.as_ref()).map(|s| View::new(s.window.clone(), layout.plot));
+        let bands = self.shape_bands(id, &layout, &facts, last.as_ref());
+        if self.handles || !bands.is_empty() {
+            self.flicked(ui, id, &layout, &bands);
         }
         let (mut response, drag, tracks, scales) = self.interact(ui, id, &layout);
         // After the scales, so a handle takes the press over a scale's edge.
@@ -2539,17 +2592,6 @@ impl Widget for Graph<'_> {
         };
         let before = (self.state.window.clone(), self.state.selection.clone());
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
-        let shifts = self.shape_moves(&facts, held.as_ref(), &mut memory);
-        let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
-            .map(|(channel, &rect)| draw::TraceRow {
-                channel,
-                rect,
-                shift: shifts.of(channel),
-                y: (0.0, 1.0),
-                marks: None,
-                data: held.as_ref().and_then(|h| Trace::of(h, channel)),
-            })
-            .collect();
         let time = ui.input(|i| i.time);
         // The host set a window other than the one the ease is going to: it jumps there.
         if memory
@@ -2561,6 +2603,21 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
+        // After the handles, a row's grip then its bars, the order Tab takes them in; before the
+        // moves are given, so a drag let go of gives them this frame.
+        let (shape_change, controls) =
+            self.shape_controls(ui, id, &layout, &facts, held.as_ref(), &view, &mut memory);
+        let shifts = self.shape_moves(&facts, held.as_ref(), &mut memory);
+        let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
+            .map(|(channel, &rect)| draw::TraceRow {
+                channel,
+                rect,
+                shift: shifts.of(channel),
+                y: (0.0, 1.0),
+                marks: None,
+                data: held.as_ref().and_then(|h| Trace::of(h, channel)),
+            })
+            .collect();
         // After the window drawn is read, so the zoom eases from it.
         if let Some(item) = self.framing.take() {
             self.frame_item(item, layout.plot, extent.as_ref());
@@ -2672,7 +2729,8 @@ impl Widget for Graph<'_> {
         // graph.
         let probing = tracing::debug_span!("probe").entered();
         let pointer = hover.filter(|_| self.probe);
-        let pointer = pointer.filter(|_| !drag.dragged() && axis_drag.is_none());
+        let shaping = memory.shape_drag.is_some();
+        let pointer = pointer.filter(|_| !drag.dragged() && axis_drag.is_none() && !shaping);
         if memory.viewer != self.viewer.id() {
             (memory.rest, memory.measured) = (None, None);
             memory.viewer = self.viewer.id();
@@ -2820,6 +2878,7 @@ impl Widget for Graph<'_> {
             let line = [pos2(rect.left() + 4.0, y), pos2(rect.right() - 4.0, y)];
             painter.line_segment(line, Stroke::new(2.0, self.palette.ink));
         }
+        Self::paint_controls(ui, &layout, &controls, self.palette);
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
         }
@@ -2879,6 +2938,7 @@ impl Widget for Graph<'_> {
                 .map(|(_, s)| s.rect)
                 .collect(),
             clicked_note,
+            shape_change,
             entered,
             y: traces.first().map_or_else(
                 || {

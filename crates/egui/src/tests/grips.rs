@@ -1,0 +1,607 @@
+//! The grips and bars of a graph that shapes its rows (`Graph::shaping`): a grip's drag moving its
+//! channel, landing an edge on another row's within six points unless Alt is held, and moving its
+//! row up or down; a bar's drag trimming the channel to whole ticks or onto its own edge; their
+//! keys; the moves given to the viewer once a drag lets go of them; what each frame says it
+//! changed; which rows have none; their focus, their AccessKit nodes and their look.
+
+use std::path::PathBuf;
+
+use egui::{Modifiers, Pos2, Rect, Shape, pos2, vec2};
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use escapement_tickwave_view::shape::key_step;
+
+use super::shape::{PER, asked, corners, inside, landed_moved, moved_by, pulsed, shape, shaped};
+use super::*;
+use crate::{ShapeChange, ShapeState, TraceState, Window};
+
+/// A grip's width, at the names column's left, as the web view's `GRIP_PX`.
+const GRIP: f32 = 14.0;
+const DIO1: usize = 4;
+const DIO2: usize = 5;
+
+/// Lane `k`'s grip: the names column's left, the row's middle.
+fn grip(h: &Harness<'_, Host>, k: usize) -> Pos2 {
+    let l = drawn(h).layout;
+    pos2(l.gutter.left() + GRIP / 2.0, l.lanes[k].center().y)
+}
+
+/// Ticks a point across the plot as last drawn.
+fn per(h: &Harness<'_, Host>) -> f64 {
+    let s = drawn(h);
+    (s.window.end - s.window.start) as f64 / f64::from(s.layout.plot.width())
+}
+
+/// Where tick `t` lies across the plot as last drawn.
+fn x_at(h: &Harness<'_, Host>, t: f64) -> f32 {
+    let s = drawn(h);
+    s.layout.plot.left() + ((t - s.window.start as f64) / per(h)) as f32
+}
+
+/// What the last frame changed of the shape.
+fn change(h: &Harness<'_, Host>) -> Option<ShapeChange> {
+    drawn(h).shape_change
+}
+
+/// What the frames since the last call changed of the shape, in order.
+fn changes(h: &mut Harness<'_, Host>) -> Vec<ShapeChange> {
+    std::mem::take(&mut h.state_mut().shape_changes)
+}
+
+/// A press at `from`, `steps` moves to `from + by` with `modifiers` held, `during` called with
+/// the button still down, and the release: what the moves' frames changed, in order.
+fn drag_held(
+    h: &mut Harness<'_, Host>,
+    from: Pos2,
+    by: egui::Vec2,
+    steps: u32,
+    modifiers: Modifiers,
+    during: impl FnOnce(&mut Harness<'_, Host>),
+) -> Vec<ShapeChange> {
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    h.event(egui::Event::ModifiersChanged(modifiers));
+    h.step();
+    button(h, from, true);
+    changes(h);
+    for step in 1..=steps {
+        h.event(egui::Event::PointerMoved(
+            from + by * step as f32 / steps as f32,
+        ));
+        h.step();
+    }
+    let moved = changes(h);
+    during(h);
+    button(h, from + by, false);
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.step();
+    moved
+}
+
+/// `key` pressed with `modifiers`, and the frame after it drawn.
+fn press(h: &mut Harness<'_, Host>, modifiers: Modifiers, key: egui::Key) {
+    h.key_press_modifiers(modifiers, key);
+    h.run_steps(2);
+}
+
+/// Two presses of `key` in one frame.
+fn twice(h: &mut Harness<'_, Host>, key: egui::Key) {
+    let press = egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    // In one frame: kittest's own queue gives each event a frame of its own.
+    h.input_mut().events.extend([press.clone(), press]);
+    h.run_steps(2);
+}
+
+/// The channel's move in the host's shape.
+fn offset(h: &mut Harness<'_, Host>, c: usize) -> i64 {
+    shape(h).offset(c)
+}
+
+/// A grip dragged 40 points right, a point a frame: each frame moves the channel, from the first
+/// point, says so and draws its row under the pointer from the answer held, and none asks the
+/// viewer anything. The frame of the let-go gives it the move.
+#[test]
+fn a_grip_dragged_sideways_moves_its_channel_and_gives_the_move_once_let_go() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let lane = drawn(&h).layout.lanes[3];
+    let rest = corners(&h, lane);
+    let issued = viewer(&h).issued();
+    let from = grip(&h, 3);
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    button(&mut h, from, true);
+    changes(&mut h);
+    for k in 1..=40 {
+        let dx = k as f32;
+        h.event(egui::Event::PointerMoved(from + vec2(dx, 0.0)));
+        h.step();
+        assert_eq!(offset(&mut h, DIO3), k * PER, "frame {k}");
+        assert_eq!(
+            changes(&mut h),
+            [ShapeChange::Moved { channel: DIO3 }],
+            "frame {k}"
+        );
+        let now = corners(&h, lane);
+        moved_by(&rest, &now, dx, inside(&h, dx)).unwrap_or_else(|e| panic!("frame {k}: {e}"));
+        assert_eq!(viewer(&h).issued(), issued, "frame {k} asked");
+        assert_eq!(asked(&h), [], "frame {k} gave the move");
+    }
+    button(&mut h, from + vec2(40.0, 0.0), false);
+    assert_eq!(asked(&h), [(DIO3, 40 * PER)]);
+    assert_eq!(changes(&mut h), [], "nothing changed since");
+    landed_moved(&mut h);
+    assert!(viewer(&h).issued() > issued);
+    // The press gave the grip the focus, as a browser does, so its keys work after the drag.
+    assert!(h.get_by_label_contains("Move DIO3,").is_focused());
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowRight);
+    assert_eq!(offset(&mut h, DIO3), 40 * PER + key_step(per(&h), false));
+}
+
+/// Verge's pulsed fixture with under_range high from 0.5 s to 0.52 s of each second, in a lane
+/// above DIO0, and no flag.
+fn pulsed_under() -> (Harness<'static, Host>, Arc<Gate>) {
+    let mut cap = pulsed();
+    cap.under = |i| (500..520).contains(&(i % 1000));
+    let (mut h, gate) = shaped(cap.write(), true);
+    let host = h.state_mut();
+    (host.flag, host.lanes) = (None, vec![UNDER, 3, 4, 5, DIO3]);
+    super::shape::align(&mut h, PER);
+    (h, gate)
+}
+
+#[test]
+fn a_grip_lands_an_edge_on_another_rows_edge_within_six_points_unless_alt_is_held() {
+    // DIO3 rises at each second and falls 30 ms on, under_range rises at each half and falls 20
+    // ms on, and a point is 2 ms. DIO3 already moved 0.1 s and read so: a drag on to 0.497 s
+    // lands DIO3's rise 1.5 points short of under_range's, its fall 3.5 points past
+    // under_range's; to 0.534 s leaves its rise 7 points past under_range's fall, its nearest.
+    for (to, alt, wanted) in [
+        (497, Modifiers::NONE, 500),
+        (497, Modifiers::ALT, 497),
+        (534, Modifiers::NONE, 534),
+    ] {
+        let (mut h, _gate) = pulsed_under();
+        shape(&mut h).set_offset(DIO3, 100 * MS);
+        landed_moved(&mut h);
+        let dx = ((to - 100) * MS) as f32 / PER as f32;
+        let from = grip(&h, 4);
+        drag_held(&mut h, from, vec2(dx, 0.0), 5, alt, |_| {});
+        let case = format!("to {to} ms, alt {}", alt.alt);
+        assert_eq!(offset(&mut h, DIO3), wanted * MS, "{case}");
+        assert_eq!(asked(&h), [(DIO3, wanted * MS)], "{case}");
+    }
+}
+
+/// A row moved whose moved answer hasn't landed draws its held answer moved, and a grip lands on
+/// its edges where they are drawn.
+#[test]
+fn a_grip_lands_on_another_rows_edge_where_it_is_drawn_before_its_move_is_read() {
+    // The viewer let go of the file, so the answer held stays read unmoved. under_range moved 50
+    // ms, its rise and fall drawn at 0.55 s and 0.57 s, read at 0.5 s and 0.52 s: a drag to
+    // 0.565 s lands DIO3's rise on under_range's fall as drawn.
+    let (mut h, _gate) = pulsed_under();
+    viewer(&h).release();
+    shape(&mut h).set_offset(UNDER, 50 * MS);
+    h.run_steps(2);
+    assert!(viewer(&h).held().is_some_and(|x| x.moves.is_empty()));
+    let from = grip(&h, 4);
+    let dx = (565 * MS) as f32 / PER as f32;
+    drag_held(&mut h, from, vec2(dx, 0.0), 5, Modifiers::NONE, |_| {});
+    assert_eq!(offset(&mut h, DIO3), 570 * MS);
+}
+
+#[test]
+fn a_grip_snaps_an_edge_it_brings_onto_the_views_last_whole_tick() {
+    // DIO3 rises at 1 s and under_range a pair, a millisecond, later. A window 125 ticks a point
+    // whose last whole tick, at the plot's right edge, is 2 ticks short of under_range's rise:
+    // a drag of 998 ticks, 8 points, brings DIO3's rise to that tick, and it lands 2 further on.
+    let mut cap = Capture::new(1000, 3000, |i| {
+        if (1000..1030).contains(&i) {
+            3_000_000
+        } else {
+            350_000
+        }
+    });
+    cap.dio = true;
+    cap.under = |i| (1001..1011).contains(&i);
+    let (mut h, _gate) = shaped(cap.write(), true);
+    let host = h.state_mut();
+    (host.flag, host.lanes) = (None, vec![UNDER, DIO3]);
+    h.run_steps(2);
+    let columns = drawn(&h).layout.plot.width().round() as i64;
+    let end = SECOND + 998;
+    let window = end - 125 * columns..end;
+    h.state_mut().state.window = Window::At(window.clone());
+    answered(&mut h, window);
+    h.run_steps(2);
+    let dx = 998.0 / per(&h);
+    assert_eq!((f64::from(dx as f32) * per(&h)).round() as i64, 998);
+    let l = drawn(&h).layout;
+    let from = pos2(l.gutter.left() + GRIP / 2.0, l.lanes[1].center().y);
+    drag_held(
+        &mut h,
+        from,
+        vec2(dx as f32, 0.0),
+        4,
+        Modifiers::NONE,
+        |_| {},
+    );
+    assert_eq!(offset(&mut h, DIO3), 1000, "landed on under_range's rise");
+    // Free, it stays where the drag put it.
+    shape(&mut h).set_offset(DIO3, 0);
+    h.run_steps(2);
+    drag_held(
+        &mut h,
+        from,
+        vec2(dx as f32, 0.0),
+        4,
+        Modifiers::ALT,
+        |_| {},
+    );
+    assert_eq!(offset(&mut h, DIO3), 998);
+}
+
+/// The channels of the rows from the top, as the host would give its order.
+fn rows_order(h: &Harness<'_, Host>) -> Vec<usize> {
+    let host = h.state();
+    let mut order: Vec<usize> = host.trace.into_iter().collect();
+    order.extend(&host.lanes);
+    order
+}
+
+/// `order` with `channel` put before `before`, or last.
+fn reorder(mut order: Vec<usize>, channel: usize, before: Option<usize>) -> Vec<usize> {
+    order.retain(|&c| c != channel);
+    let at = before.and_then(|b| order.iter().position(|&c| c == b));
+    order.insert(at.unwrap_or(order.len()), channel);
+    order
+}
+
+#[test]
+fn a_grip_dragged_over_another_row_moves_its_row_there_and_stays_under_the_pointer() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let from = grip(&h, 3);
+    let over = drawn(&h).layout.lanes[1].center().y;
+    let mut seen = Vec::new();
+    // Sideways too: a frame that both moves the channel and its row says it reordered it.
+    drag_held(
+        &mut h,
+        from,
+        vec2(12.0, over - from.y),
+        3,
+        Modifiers::NONE,
+        |h| {
+            seen.push(change(h));
+            // The host puts the row where the grip says; the row then lies under the pointer.
+            let Some(ShapeChange::Reordered { channel, before }) = change(h) else {
+                panic!("{:?}", change(h));
+            };
+            let order = reorder(rows_order(h), channel, before);
+            h.state_mut().order = order;
+            h.step();
+            let lanes = drawn(h).layout.lanes;
+            let at = h.state().lanes.iter().position(|&c| c == DIO3).unwrap();
+            assert!(
+                lanes[at].y_range().contains(over),
+                "{:?} under {over}",
+                lanes[at]
+            );
+            assert_eq!(change(h), None, "the row is where the pointer is");
+            assert!(h.ctx.dragged_id().is_some(), "the grip still held");
+        },
+    );
+    assert_eq!(
+        seen[0],
+        Some(ShapeChange::Reordered {
+            channel: DIO3,
+            before: Some(DIO1)
+        })
+    );
+    assert_ne!(offset(&mut h, DIO3), 0, "moved sideways too");
+}
+
+#[test]
+fn a_grips_keys_move_its_channel_a_points_worth_ten_with_shift_and_its_row_up_or_down() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let step = key_step(per(&h), false);
+    let node = h.get_by_label_contains("Move DIO3,");
+    assert_eq!(node.accesskit_node().role_description(), Some("move grip"));
+    node.focus();
+    h.step();
+    changes(&mut h);
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowRight);
+    assert_eq!(offset(&mut h, DIO3), step);
+    assert_eq!(changes(&mut h), [ShapeChange::Moved { channel: DIO3 }]);
+    assert_eq!(asked(&h), [(DIO3, step)], "a key gives it at once");
+    press(&mut h, Modifiers::SHIFT, egui::Key::ArrowRight);
+    assert_eq!(offset(&mut h, DIO3), step + 10 * step);
+    press(&mut h, Modifiers::SHIFT, egui::Key::ArrowLeft);
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowLeft);
+    assert_eq!(offset(&mut h, DIO3), 0);
+    changes(&mut h);
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowUp);
+    assert_eq!(
+        changes(&mut h),
+        [ShapeChange::Reordered {
+            channel: DIO3,
+            before: Some(DIO2)
+        }]
+    );
+    assert!(
+        h.get_by_label_contains("Move DIO3,").is_focused(),
+        "the arrows keep the focus, DIO2's grip above"
+    );
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowDown);
+    assert_eq!(changes(&mut h), [], "the last row goes no lower");
+    // Two presses in one frame, as a key held down repeats: the second moves on from the first.
+    twice(&mut h, egui::Key::ArrowRight);
+    assert_eq!(offset(&mut h, DIO3), 2 * step);
+    twice(&mut h, egui::Key::ArrowLeft);
+    // Its AccessKit name says the move.
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowRight);
+    h.step();
+    let label = h
+        .get_by_label_contains("Move DIO3,")
+        .accesskit_node()
+        .label()
+        .unwrap_or_default();
+    assert!(label.contains("later than recorded"), "{label}");
+}
+
+#[test]
+fn a_bar_dragged_trims_its_channel_to_whole_ticks_or_onto_its_own_edge() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let length = pulsed().length();
+    // Moved 0.1 s and read so: its data, its bars and its edges 0.1 s on.
+    let d = 100 * MS;
+    shape(&mut h).set_offset(DIO3, d);
+    landed_moved(&mut h);
+    let lane = drawn(&h).layout.lanes[3];
+    let start = pos2(x_at(&h, d as f64), lane.center().y);
+    assert!(
+        h.query_by_label("End of what is kept of DIO3").is_none(),
+        "an end past the window has no bar"
+    );
+    // A drop away from DIO3's edges, three quarters into a tick: kept from the nearest whole one.
+    let tick = (600 * MS) as f64 + 0.75;
+    let to = x_at(&h, tick);
+    let dropped = {
+        let s = drawn(&h);
+        s.window.start as f64 + f64::from(to - s.layout.plot.left()) * per(&h)
+    };
+    assert!(dropped.fract() > 0.5 && dropped.fract() < 0.99, "{dropped}");
+    let changes = drag_held(
+        &mut h,
+        start,
+        vec2(to - start.x, 0.0),
+        3,
+        Modifiers::NONE,
+        |h| {
+            assert!(
+                drawn(h).reading.is_none(),
+                "the probe reads while a bar drags"
+            );
+            assert_eq!(asked(h), [(DIO3, d)], "a keep isn't a move");
+        },
+    );
+    assert_eq!(
+        changes.last(),
+        Some(&ShapeChange::Trimmed { channel: DIO3 })
+    );
+    let kept = shape(&mut h).keep(DIO3);
+    assert_eq!(kept, Some(dropped.round() as i64 - d..length));
+    h.run_steps(2);
+    assert!(drawn(&h).reading.is_some(), "let go of, the probe reads");
+    // A drag moves the bar from its first point, as the web's does: 3 points in the first frame.
+    let from = pos2(x_at(&h, dropped.round()), lane.center().y);
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    button(&mut h, from, true);
+    h.event(egui::Event::PointerMoved(from + vec2(3.0, 0.0)));
+    h.step();
+    let kept = dropped.round() as i64 - d + 3 * PER;
+    assert_eq!(shape(&mut h).keep(DIO3), Some(kept..length));
+    button(&mut h, from + vec2(3.0, 0.0), false);
+    // The press gave the bar the focus, so its keys work after the drag.
+    assert!(h.get_by_label("Start of what is kept of DIO3").is_focused());
+    // Dropped 3 points short of DIO3's rise at 1 s of its own, it lands on it.
+    let from = pos2(x_at(&h, (kept + d) as f64), lane.center().y);
+    let near = x_at(&h, (SECOND + d) as f64) - 3.0;
+    drag_held(
+        &mut h,
+        from,
+        vec2(near - from.x, 0.0),
+        3,
+        Modifiers::NONE,
+        |_| {},
+    );
+    assert_eq!(shape(&mut h).keep(DIO3), Some(SECOND..length));
+}
+
+#[test]
+fn a_bars_keys_move_its_end_and_home_and_end_keep_the_datas_own() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let length = pulsed().length();
+    h.state_mut().state.window = Window::At(0..length);
+    answered(&mut h, 0..length);
+    h.run_steps(2);
+    let step = key_step(per(&h), false);
+    h.get_by_label("Start of what is kept of DIO3").focus();
+    h.step();
+    changes(&mut h);
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowRight);
+    assert_eq!(shape(&mut h).keep(DIO3), Some(step..length));
+    assert_eq!(changes(&mut h), [ShapeChange::Trimmed { channel: DIO3 }]);
+    press(&mut h, Modifiers::SHIFT, egui::Key::ArrowRight);
+    assert_eq!(shape(&mut h).keep(DIO3), Some(11 * step..length));
+    let value = h
+        .get_by_label("Start of what is kept of DIO3")
+        .accesskit_node()
+        .value();
+    assert!(
+        value.as_deref().is_some_and(|v| v.ends_with("\u{a0}ms")),
+        "{value:?}"
+    );
+    press(&mut h, Modifiers::NONE, egui::Key::End);
+    assert_eq!(
+        shape(&mut h).keep(DIO3),
+        Some(11 * step..length),
+        "End is an end bar's"
+    );
+    press(&mut h, Modifiers::NONE, egui::Key::Home);
+    assert_eq!(shape(&mut h).keep(DIO3), None, "all of it kept");
+    h.get_by_label("End of what is kept of DIO3").focus();
+    h.step();
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowLeft);
+    assert_eq!(shape(&mut h).keep(DIO3), Some(0..length - step));
+    twice(&mut h, egui::Key::ArrowLeft);
+    assert_eq!(shape(&mut h).keep(DIO3), Some(0..length - 3 * step));
+    press(&mut h, Modifiers::NONE, egui::Key::End);
+    assert_eq!(shape(&mut h).keep(DIO3), None);
+    // A start moved past the end keeps a tick, inside the data.
+    shape(&mut h).set_keep(DIO3, Some(0..2 * step));
+    h.run_steps(2);
+    h.get_by_label("Start of what is kept of DIO3").focus();
+    h.step();
+    press(&mut h, Modifiers::SHIFT, egui::Key::ArrowRight);
+    assert_eq!(shape(&mut h).keep(DIO3), Some(10 * step..10 * step + 1));
+}
+
+#[test]
+fn a_derived_or_overlaid_row_and_one_this_version_cant_read_have_no_grip_or_bars() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let host = h.state_mut();
+    host.traces = [0, I, 7].map(TraceState::new).to_vec();
+    h.run_steps(3);
+    for name in ["V", "I", "DIO0"] {
+        h.get_by_label_contains(&format!("Move {name},"));
+    }
+    assert!(
+        h.query_by_label_contains("Move P,").is_none(),
+        "P, derived, moves with I"
+    );
+    assert!(h.query_by_label("Start of what is kept of P").is_none());
+
+    let mut h = overlaid(Some(&overlaid_sidecar(RAILS)), &[V5, V3, V1], 0..20_000);
+    h.state_mut().shape = Some(ShapeState::default());
+    h.run_steps(3);
+    assert!(
+        h.query_by_label_contains("Move V5,").is_none(),
+        "an overlaid row"
+    );
+    h.get_by_label_contains("Move EN,");
+
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures/unavailable.tickwave");
+    let mut h = harness(ViewState::default());
+    let opened = Viewer::open(&h.ctx, &path).unwrap();
+    let names: Vec<(usize, String, bool)> = opened.recording(|r| {
+        (r.channels().iter().enumerate())
+            .map(|(i, c)| (i, c.name.clone(), c.unavailable.is_some()))
+            .collect()
+    });
+    let host = h.state_mut();
+    (host.trace, host.flag) = (None, None);
+    host.lanes = names.iter().map(|n| n.0).collect();
+    host.viewer = Some(opened);
+    host.shape = Some(ShapeState::default());
+    wait(&mut h);
+    h.run_steps(2);
+    let unavailable = names
+        .iter()
+        .find(|n| n.2)
+        .expect("a channel this version can't read");
+    let readable = names.iter().find(|n| !n.2).expect("one it can");
+    assert!(
+        h.query_by_label_contains(&format!("Move {},", unavailable.1))
+            .is_none()
+    );
+    h.get_by_label_contains(&format!("Move {},", readable.1));
+}
+
+#[test]
+fn a_shaping_graph_keeps_room_for_its_grips_and_draws_them_hue_free() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let shaping = drawn(&h).layout.plot.left();
+    h.state_mut().shape = None;
+    h.run_steps(2);
+    assert_eq!(shaping - drawn(&h).layout.plot.left(), GRIP);
+    h.state_mut().shape = Some(ShapeState::default());
+    h.run_steps(2);
+    let p = palette();
+    let at = grip(&h, 3);
+    let rect = Rect::from_center_size(at, vec2(GRIP, 1.0));
+    let washed = |h: &Harness<'_, Host>| {
+        shapes(h).iter().any(|s| {
+            matches!(&s.shape, Shape::Rect(r) if r.fill == p.wash && r.rect.contains(at)
+                && (r.rect.left() - rect.left()).abs() < 0.01 && (r.rect.width() - GRIP).abs() < 0.01)
+        })
+    };
+    let dots = |h: &Harness<'_, Host>| {
+        (shapes(h).iter())
+            .filter(|s| matches!(&s.shape, Shape::Circle(c) if c.fill == p.ink_2 && (c.center.x - at.x).abs() < 0.01 && (c.center.y - at.y).abs() <= 6.01))
+            .count()
+    };
+    assert_eq!(dots(&h), 3);
+    assert!(!washed(&h));
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(2);
+    assert!(washed(&h), "washed under the pointer");
+    let ringed = |h: &Harness<'_, Host>| {
+        shapes(h).iter().any(|s| {
+            matches!(&s.shape, Shape::Rect(r) if r.stroke.color == p.ink && r.stroke.width == 1.5
+                && r.rect.contains(at) && r.rect.width() < GRIP + 4.0)
+        })
+    };
+    assert!(!ringed(&h));
+    h.event(egui::Event::PointerMoved(pos2(0.0, 0.0)));
+    h.get_by_label_contains("Move DIO3,").focus();
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert!(ringed(&h), "ringed in ink with the keys' focus");
+    // A bar's line: ink at rest a little faded, whole under the pointer.
+    let lane = drawn(&h).layout.lanes[3];
+    let x = drawn(&h).layout.plot.left();
+    let line = |h: &Harness<'_, Host>, colour: egui::Color32| {
+        shapes(h).iter().any(|s| {
+            matches!(&s.shape, Shape::LineSegment { points, stroke } if stroke.color == colour
+                && (points[0].x - x).abs() < 0.01 && points[0].y > lane.top() && points[1].y < lane.bottom())
+        })
+    };
+    assert!(line(&h, p.ink.gamma_multiply(0.55)));
+    h.event(egui::Event::PointerMoved(pos2(x + 1.0, lane.center().y)));
+    h.run_steps(2);
+    assert!(line(&h, p.ink), "whole under the pointer");
+}
+
+#[test]
+fn a_press_and_its_first_move_in_one_frame_drag_the_grip_not_the_plot() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let window = drawn(&h).window;
+    let at = grip(&h, 3);
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    // Past the grip into the plot at once, where egui gives the drag to the plot.
+    h.input_mut().events.extend([
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        egui::Event::PointerMoved(at + vec2(30.0, 0.0)),
+    ]);
+    h.step();
+    h.event(egui::Event::PointerMoved(at + vec2(40.0, 0.0)));
+    h.step();
+    button(&mut h, at + vec2(40.0, 0.0), false);
+    h.run_steps(2);
+    assert_eq!(drawn(&h).window, window, "the plot didn't pan");
+    let wanted = (f64::from(40.0f32) * per(&h)).round() as i64;
+    assert_eq!(offset(&mut h, DIO3), wanted);
+}

@@ -39,7 +39,9 @@ pub use decode::{
     Place, Progress, Reached, RecordLine, SelectedItem, Step, UNDER, WINDOW_ITEMS_AT_MOST,
 };
 pub use escapement_tickwave_view as view;
-pub use graph::{ClickedNote, DecodedPaint, Driven, Extras, Graph, Notes, Shown, TraceState};
+pub use graph::{
+    ClickedNote, DecodedPaint, Driven, Extras, Graph, Notes, ShapeChange, Shown, TraceState,
+};
 pub use palette::Palette;
 pub use probe::Reading;
 pub use state::{ShapeState, ViewState, Window, Y};

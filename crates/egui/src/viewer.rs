@@ -170,13 +170,27 @@ pub(crate) struct Facts {
     /// The overlays the sidecar declares (`Recording::overlays`), which a graph draws unless its
     /// host chooses others.
     pub overlays: Arc<[Overlay]>,
+    /// Where each channel's data lies, from the first tick it can hold data at to its end, in
+    /// its own ticks before any move; None for a channel this version can't read. Read once a
+    /// graph shapes the recording: a trim keeps a part of it.
+    pub spans: Option<Arc<[Option<Range<i64>>]>>,
 }
 
 impl Facts {
     /// What a frame reads of `r`. Its roles, stored view and overlays come from its bundle alone,
     /// read the first time, no annotation part with them; a bundle that doesn't read declares
-    /// none.
-    fn of(r: &Recording, live: bool) -> Self {
+    /// none. Where a graph shapes it, `moves` the moves `r` is read with, each channel's span
+    /// too, which may read a channel's list in pages.
+    fn of(r: &Recording, live: bool, moves: Option<&[(usize, i64)]>) -> Self {
+        let spans = moves.map(|moves| {
+            let d = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
+            (0..r.channels().len())
+                .map(|c| {
+                    let place = r.known(c).ok()?;
+                    Some(place.start().saturating_sub(d(c))..place.end().saturating_sub(d(c)))
+                })
+                .collect()
+        });
         Self {
             timebase: r.timebase(),
             channels: r.channels().into(),
@@ -189,6 +203,7 @@ impl Facts {
             roles: r.roles().unwrap_or_default().into(),
             stored: r.stored_view().ok().flatten().and_then(|v| v.colour),
             overlays: r.overlays().unwrap_or_default().into(),
+            spans,
         }
     }
 }
@@ -250,8 +265,9 @@ struct Slot {
     /// A recording to put in place of the one the viewer reads, with its number: `reopen`'s or
     /// `annotate`'s, the latest asked.
     replace: Option<(u64, Recording)>,
-    /// The moves a graph last asked the recording read with (`Viewer::shape`).
-    asked: Moves,
+    /// The moves a graph last asked the recording read with (`Viewer::shape`); None until a graph
+    /// shapes it.
+    asked: Option<Moves>,
     /// Those moves, until the query thread puts the recording moved by them in place.
     moving: Option<Moves>,
     /// The moves the recording the viewer reads has. Only the query thread sets them, so an answer
@@ -604,12 +620,12 @@ impl Viewer {
                 #[cfg(feature = "live")]
                 snapshot: None,
                 replace: None,
-                asked: Arc::new([]),
+                asked: None,
                 moving: None,
                 moves: Arc::new([]),
                 replaces: 0,
                 replaced: 0,
-                facts: Facts::of(&recording, live),
+                facts: Facts::of(&recording, live, None),
                 #[cfg(test)]
                 snapshots: 0,
                 #[cfg(test)]
@@ -824,7 +840,7 @@ impl Viewer {
     pub(crate) fn shape(&self, moves: Vec<(usize, i64)>) {
         let mut slot = self.shared.slot();
         let moves: Moves = moves.into();
-        slot.asked = Arc::clone(&moves);
+        slot.asked = Some(Arc::clone(&moves));
         slot.moving = Some(moves);
         slot.snaps.cancel();
         slot.measure = None;
@@ -839,9 +855,9 @@ impl Viewer {
         self.shared.wake.notify_all();
     }
 
-    /// The moves a graph last asked the recording read with.
-    pub(crate) fn asked(&self) -> Moves {
-        Arc::clone(&self.shared.slot().asked)
+    /// The moves a graph last asked the recording read with; None until a graph shapes it.
+    pub(crate) fn asked(&self) -> Option<Moves> {
+        self.shared.slot().asked.clone()
     }
 
     /// How long, in seconds of egui's input time `now`, until the failed query is due to be
@@ -1201,6 +1217,7 @@ fn replace_job<'s>(
     recording: Recording,
 ) -> MutexGuard<'s, Slot> {
     let moves = Arc::clone(&slot.moves);
+    let shaped = slot.asked.is_some();
     drop(slot);
     let (recording, moved) = match moves.is_empty() {
         true => (recording, true),
@@ -1209,11 +1226,15 @@ fn replace_job<'s>(
             Err(_) => (recording, false),
         },
     };
-    let facts = Facts::of(&recording, false);
+    let read = match moved {
+        true => &moves[..],
+        false => &[],
+    };
+    let facts = Facts::of(&recording, false, shaped.then_some(read));
     *shared.write() = recording;
     slot = shared.slot();
     if !moved {
-        (slot.moves, slot.asked) = (Arc::new([]), Arc::new([]));
+        (slot.moves, slot.asked) = (Arc::new([]), Some(Arc::new([]) as Moves));
     }
     slot.facts = facts;
     slot.update_failure = None;
@@ -1234,7 +1255,7 @@ fn shape_job<'s>(
         let _span = tracing::debug_span!("shape job").entered();
         let recording = shared.read().moved(&moves);
         recording.map(|r| {
-            let facts = Facts::of(&r, live);
+            let facts = Facts::of(&r, live, Some(&moves[..]));
             *shared.write() = r;
             facts
         })
@@ -1321,13 +1342,14 @@ fn snapshot_job<'s>(
     snapshot: Snapshot,
 ) -> (MutexGuard<'s, Slot>, Option<Job>) {
     slot.applying = true;
+    let moves = slot.asked.is_some().then(|| Arc::clone(&slot.moves));
     drop(slot);
     let updated = {
         let _span = tracing::debug_span!("snapshot").entered();
         let mut recording = shared.write();
         recording
             .update(snapshot)
-            .map(|()| Facts::of(&recording, true))
+            .map(|()| Facts::of(&recording, true, moves.as_deref()))
     };
     slot = shared.slot();
     slot.applying = false;
@@ -1493,7 +1515,7 @@ mod tests {
             #[cfg(feature = "live")]
             snapshot: None,
             replace: None,
-            asked: Arc::new([]),
+            asked: None,
             moving: None,
             moves: Arc::new([]),
             replaces: 0,
@@ -1507,6 +1529,7 @@ mod tests {
                 roles: Arc::new([]),
                 stored: None,
                 overlays: Arc::new([]),
+                spans: None,
             },
             snapshots: 0,
             runs: 0,
