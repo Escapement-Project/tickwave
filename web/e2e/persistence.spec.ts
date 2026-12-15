@@ -410,6 +410,23 @@ test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag 
 test.describe("a touch screen", () => {
   test.use({ hasTouch: true });
 
+  test("a first tap's line under a persistence view says the next tap places B, in the timeline's words; a click's says nothing of it", async ({ page }) => {
+    const view = await open(page);
+    await view.evaluate((v) => v.setAttribute("persistence", "data"));
+    await view.evaluate((v) => (v as View).settled());
+    const first = readout(view).locator(".line").first();
+    const [a, b] = [await at(view, 0.4, "row"), await at(view, 0.6, "row")];
+    await page.touchscreen.tap(a.x, a.y);
+    await expect(first).toContainText(/^A [+−]?[\d.]+\s[nµm]?s from the anchor Tap again to place B/);
+    await page.touchscreen.tap(b.x, b.y);
+    await expect(first).toContainText("B − A");
+    await expect(first).not.toContainText("Tap again");
+    await readout(view).locator(".clear").click();
+    await page.mouse.click(a.x, a.y);
+    await expect(first).toContainText("A ");
+    await expect(first).not.toContainText("Tap again");
+  });
+
   test("two fingers spread on a persistence view zoom it in", async ({ page, browserName }) => {
     test.skip(browserName !== "chromium", "two touches are driven through Chromium's DevTools protocol");
     const view = await open(page);

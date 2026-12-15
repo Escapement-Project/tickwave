@@ -795,11 +795,12 @@ places cursor A, then B, at the time there, with no snap to an edge. Enter place
 of the view, and Shift+Enter places B there, or A where none is placed. A drag along the time axis,
 or a Shift-drag on the plot, selects a span, and Escape or Clear clears them all. The readout under
 the view gives A and B from the anchor and B − A, and the span's start and end from the anchor and
-its duration. These cursors and the selection are the persistence view's own: `cursors`,
-`selection` and `window`, and their events, keep the timeline's. The analog row's scale takes an
-overlaid row's gestures and keys. A double click or Enter fits it to the values the fold has met in
-the window, and a range set there folds again. The plot's accessible name names the table and gives
-the key's words as a fold starts and again as it ends, not each count between, and the keys.
+its duration. After a tap places A, it says the next tap places B, as the timeline's does. These
+cursors and the selection are the persistence view's own: `cursors`, `selection` and `window`, and
+their events, keep the timeline's. The analog row's scale takes an overlaid row's gestures and keys.
+A double click or Enter fits it to the values the fold has met in the window, and a range set there
+folds again. The plot's accessible name names the table and gives the key's words as a fold starts
+and again as it ends, not each count between, and the keys.
 
 | Method or property | Does |
 |---|---|

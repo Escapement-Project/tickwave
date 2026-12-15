@@ -28,7 +28,7 @@ import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type V
 import { readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
-import { held, item, lineOf } from "./readout.ts";
+import { held, item, lineOf, TAP_AGAIN } from "./readout.ts";
 import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
@@ -130,6 +130,8 @@ export class PersistenceView {
   #pinch: { distance: number; mid: number; view: { start: number; end: number } } | null = null;
   #wheelZooms = false;
   #nextCursor: "a" | "b" = "a";
+  /** Cursor A was placed by a tap: its line says the next tap places B, until B is placed. */
+  #tapped = false;
   #pointer: { x: number; y: number } | null = null;
   #askSeq = 0;
   /** Problems said once a table: a refusal, a failed walk. */
@@ -725,6 +727,7 @@ export class PersistenceView {
     const tick = (t: number | null) => (t === null ? null : Math.round(t));
     const said = readoutWords(tick(a), tick(b), sel && [Math.round(sel.start), Math.round(sel.end)], l.info.timebase, readingStep(l.info));
     const lines = said.map((parts) => lineOf(parts.map(([name, value]) => item(name, value))));
+    if (a !== null && b === null && this.#tapped) lines[0].append(" ", TAP_AGAIN);
     if (lines.length > 0) {
       const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
       clear.setAttribute("part", "clear-button");
@@ -851,11 +854,14 @@ export class PersistenceView {
     this.#atHome = true;
   }
 
-  #placeCursor(tick: number): void {
+  /** Places cursor A, or B after it, at `tick`; A by a tap where `tap`, so its readout says the
+   * next tap places B. */
+  #placeCursor(tick: number, tap = false): void {
     const c = this.#plot.cursors;
     if (this.#nextCursor === "a") {
       this.#plot.cursors = { a: tick, b: null };
       this.#nextCursor = "b";
+      this.#tapped = tap;
     } else {
       this.#plot.cursors = { a: c.a, b: tick };
       this.#nextCursor = "a";
@@ -1042,7 +1048,9 @@ export class PersistenceView {
         return;
       }
       const l = this.#plot.layout!;
-      if (this.#marks && p.x >= l.plotLeft && p.x <= l.plotRight && this.#plot.hit(p.x, p.y).area === "row") this.#placeCursor(Math.round(this.#plot.tickAt(p.x)));
+      if (this.#marks && p.x >= l.plotLeft && p.x <= l.plotRight && this.#plot.hit(p.x, p.y).area === "row") {
+        this.#placeCursor(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
+      }
     };
     o.addEventListener("pointerup", end);
     o.addEventListener("pointercancel", end);
