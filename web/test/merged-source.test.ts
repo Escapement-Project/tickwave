@@ -1,12 +1,14 @@
 // The merge's preview: several recordings on one axis at the least common multiple of their tick
 // rates, or the fastest where that has a term past 2^53, each input's ticks mapped by its ratio
-// plus its alignment. Expected values are worked by hand.
+// plus its alignment. Expected values are worked by hand; testdata/import/merge.json's cases, which
+// import's tests hold the merge to as well, are too.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { MemorySource } from "../src/memory-source.ts";
-import { mergeAxis, MergedSource, mergedTimebase } from "../src/merged-source.ts";
-import { channelSampleTick, channelStart, gapEnds, readingStep, type DigitalChannel, type RecordingInfo, type Source, type SourceHeader } from "../src/source.ts";
+import { mergeAxis, MergedSource, mergedTimebase, type MergeInput } from "../src/merged-source.ts";
+import { channelSampleTick, channelStart, gapEnds, readingStep, type Channel, type DigitalChannel, type RecordingInfo, type Source, type SourceHeader } from "../src/source.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 import { formatInterval, periodStats, PIECE_EDGES } from "../src/readouts.ts";
 
@@ -271,3 +273,64 @@ test("a merged channel's periods start where its input channel's level is first 
   assert.equal(await s.periods(0, 0, 412_000), null);
   assert.equal((await s.periods(0, 0, 422_000))?.count, 1);
 });
+
+/** An input as testdata/import/merge.json gives it. */
+interface TableInput {
+  stem: string;
+  timebase: [number, number];
+  length: number;
+  channels: { name: string; kind: "digital" | "analog" | "derived"; unit?: string; operands?: string[]; source?: number; end?: number }[];
+  sources?: { timebase: [number, number]; origin: number; align: number | null }[];
+}
+
+interface Axis {
+  timebase: [number, number];
+  ratios: [number, number][];
+  length: number;
+  channels: [string, number][];
+  sources: [[number, number], number, number | null][];
+  derived: [string, string[]][];
+}
+
+/** The input a merge.json row describes, as the page has it once the recording is open. */
+async function tableInput(i: TableInput): Promise<MergeInput> {
+  const timebase = { num: i.timebase[0], den: i.timebase[1] };
+  const source = new MemorySource({
+    title: i.stem,
+    timebase,
+    length: i.length,
+    channels: i.channels.map((c) => {
+      const end = c.end ?? i.length;
+      if (c.kind === "digital") return { kind: "digital", name: c.name, end, initial: 0, ticks: Float64Array.of(1) };
+      return { kind: "analog", name: c.name, end, unit: c.unit ?? "", first: 0, period: { num: 1, den: 1 }, resolution: null, values: new Float64Array(end) };
+    }),
+  });
+  const opened = await source.info();
+  const channels = opened.channels.map((c, k): Channel => {
+    const row = i.channels[k];
+    const derived = row.kind === "derived" && c.kind === "analog" ? { derived: { op: "multiply", operands: row.operands ?? [] } } : {};
+    return { ...c, source: row.source ?? 0, ...derived };
+  });
+  const sources: SourceHeader[] = (i.sources ?? [{ timebase: i.timebase, origin: 0, align: null }]).map((s) => ({ format: "table", files: [], timebase: s.timebase, origin: s.origin, ...(s.align !== null && { align: s.align }) }));
+  return { source, info: { ...opened, channels, sources }, stem: i.stem };
+}
+
+const byName = <T extends [string, unknown]>(rows: T[]): T[] => [...rows].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+const mergeCases = (JSON.parse(readFileSync(new URL("../../testdata/import/merge.json", import.meta.url), "utf8")) as { cases: { name: string; inputs: TableInput[]; expect: Axis }[] }).cases;
+
+for (const c of mergeCases) {
+  test(`the preview puts merge.json's inputs on the merge's axis: ${c.name}`, async () => {
+    const s = new MergedSource(await Promise.all(c.inputs.map(tableInput)));
+    const info = s.mergedInfo;
+    const got: Axis = {
+      timebase: [info.timebase.num, info.timebase.den],
+      ratios: s.ratios.map((r) => [r.num, r.den]),
+      length: info.length,
+      channels: byName(info.channels.map((ch, k): [string, number] => [ch.name, s.origin(k).input])),
+      sources: (info.sources ?? []).map((x) => [[x.timebase[0], x.timebase[1]], x.origin, x.align ?? null]),
+      derived: byName(info.channels.flatMap((ch): [string, string[]][] => (ch.kind === "analog" && ch.derived ? [[ch.name, [...ch.derived.operands]]] : []))),
+    };
+    assert.deepEqual(got, { ...c.expect, channels: byName(c.expect.channels), derived: byName(c.expect.derived) });
+  });
+}

@@ -1,18 +1,19 @@
 // The browser's converter, run in Node through the same WASM module and requests: for every case in
 // testdata/import/converted.json it must write the CLI's bytes exactly, with the same settings, and
 // the facts the case pins; for every capture fixture in described.json it must offer the channels
-// the case lists. The CLI runs through cargo (crates/convert-wasm/build.sh builds the module first).
-// import's tests read both tables too.
+// the case lists. Its merge is held to merged.json the same way. The CLI runs through cargo
+// (crates/convert-wasm/build.sh builds the module first). import's tests read the tables too.
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { failed } from "../../site/capture.ts";
-import { convertFiles, describeFiles } from "../scripts/node-convert.ts";
-import type { Settings, SourceKind } from "../src/convert/protocol.ts";
+import { convertFiles, describeFiles, mergeFiles } from "../scripts/node-convert.ts";
+import { openTickwave } from "../scripts/node-wasm.ts";
+import { DEFAULTS, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 import { v0Copy } from "./saleae-v0.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -90,6 +91,70 @@ for (const c of table<Converted>("converted.json")) {
     };
     assert.deepEqual(facts, c.expect, `${c.name}: the header's facts`);
     assert.deepEqual(codes, c.expect.codes, `${c.name}: the codes the converter reports`);
+  });
+}
+
+interface Merged {
+  name: string;
+  /** `file` under the repository's root, `sidecar` under web/fixtures. */
+  inputs: { file: string; sidecar: string[]; align: string | null; channels: [string, string][] }[];
+  settings: Omit<MergeSettings, "stem" | "level" | "blockKib">;
+  stem: string;
+  args: string[];
+  expect: {
+    contentId: string;
+    title: string | null;
+    meta: Record<string, string>;
+    sources: { files: string[]; title: string | null; converter: string | null; origin: number; align: number | null }[];
+    bundled: string[];
+  };
+}
+
+for (const c of table<Merged>("merged.json")) {
+  test(`the browser's merge writes the CLI's bytes: ${c.name}`, async () => {
+    // Each input in a folder of its own, with its sidecar and nothing else beside it, which the
+    // CLI reads where the recording bundles none, as the page reads the files given with it.
+    const dir = mkdtempSync(join(OUT, "merge-"));
+    const fixture = (name: string) => join(REPO, "web/fixtures", name);
+    const paths = c.inputs.map((i, j) => {
+      mkdirSync(join(dir, `${j}`));
+      for (const s of i.sidecar) copyFileSync(fixture(s), join(dir, `${j}`, s));
+      const to = join(dir, `${j}`, basename(i.file));
+      copyFileSync(join(REPO, i.file), to);
+      return to;
+    });
+    const native = join(dir, `${c.stem}.tickwave`);
+    cli(["merge", ...paths, "-o", native, ...c.args]);
+    const { file } = mergeFiles(paths, (files) => ({
+      inputs: c.inputs.map((i, j) => ({
+        file: files[j],
+        stem: basename(i.file, ".tickwave"),
+        align: i.align,
+        channels: i.channels,
+        ...(i.sidecar.length > 0 && { annotations: Object.fromEntries(i.sidecar.map((s) => [s, readFileSync(fixture(s), "utf8")])) }),
+      })),
+      ...c.settings,
+      level: DEFAULTS.level,
+      blockKib: DEFAULTS.blockKib,
+      stem: c.stem,
+    }));
+    writeFileSync(join(dir, `${c.stem}.wasm.tickwave`), file);
+    assert.ok(Buffer.from(file).equals(readFileSync(native)), `${c.name}: the bytes differ (both in ${dir})`);
+    const h = JSON.parse(cli(["info", "--json", native])).header;
+    const facts = {
+      contentId: h.content_id,
+      title: h.title ?? null,
+      meta: h.meta ?? {},
+      sources: (h.sources as { files: string[]; title?: string; converter?: string; origin: number; align?: number }[]).map((s) => ({
+        files: s.files,
+        title: s.title ?? null,
+        converter: s.converter?.split(" ").slice(2).join(" ") ?? null,
+        origin: s.origin,
+        align: s.align ?? null,
+      })),
+      bundled: Object.keys((await (await openTickwave(native)).bundle()) ?? {}).sort(),
+    };
+    assert.deepEqual(facts, c.expect, `${c.name}: the header's facts`);
   });
 }
 
