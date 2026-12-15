@@ -2149,7 +2149,7 @@ impl Writer {
     /// block that lists a gap ending after its first edge, or holds a run that starts after its
     /// first sample, can't be copied. `edge`'s checks refuse the first, or `gap` does where it
     /// comes after the block. The second can't be refused, since its samples would sit on the
-    /// run before: such a block goes in as items.
+    /// run before: the caller gives such a block as items.
     ///
     /// `WriteError::Copied` for a frame that isn't one zstd frame with a checksum, that decodes to
     /// another length or past 4 MiB, or that isn't a section of the channel's kind and coding.
