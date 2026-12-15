@@ -1610,11 +1610,16 @@ fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
     )
 }
 
+/// A temporary file beside `path`, for the caller to persist there, with the mode a new file gets
+/// under the umask, as Save's own does: tempfile's own leaves others nothing.
 fn temporary_at(path: &Path) -> io::Result<tempfile::NamedTempFile> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
-    tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))
+    let builder = &mut tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    builder.tempfile_in(parent.unwrap_or(Path::new(".")))
 }
 
 fn stage(path: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
@@ -3676,6 +3681,38 @@ mod tests {
         assert!(write_export(&directory, "ignored").is_err());
         assert!(directory.is_dir());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// The mode of a file `File::create` makes in `dir`: what the umask leaves of 0666.
+    #[cfg(unix)]
+    fn new_file_mode(dir: &Path) -> u32 {
+        let made = dir.join("made by File::create");
+        std::fs::File::create(&made).unwrap();
+        let mode = file_mode(&made);
+        std::fs::remove_file(made).unwrap();
+        mode
+    }
+
+    #[cfg(unix)]
+    fn file_mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A file written beside where it goes and put in place there, as the editor's Save sidecar
+    /// and an export are, gets the mode a new file gets in its folder, as Save's own does.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_put_in_place_has_a_new_files_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = new_file_mode(dir.path());
+        let written = dir.path().join("notes.annotations.toml");
+        write_export(&written, "format = \"tickwave-annotations/1\"\n").unwrap();
+        let got = file_mode(&written);
+        assert_eq!(got, new, "{got:o} against {new:o}");
+        let over = temporary_at(&written).unwrap();
+        over.persist(&written).unwrap();
+        assert_eq!(file_mode(&written), new, "written over");
     }
 
     mod adding;
