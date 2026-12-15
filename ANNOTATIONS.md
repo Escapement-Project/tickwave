@@ -396,6 +396,13 @@ A table takes no other field, its `paint` no other and a trace no other. A reade
 table that breaks a rule, and keeps every other. A table it leaves out takes no id, so a later one
 may give its id.
 
+A view counts, for each pixel, the occurrences whose trace passes through it, each once however
+often it crosses the pixel, and shades the pixel by their share. Where one occurrence's window holds
+more than 64 edges or samples a pixel column, the view draws that occurrence from the recording's
+overview, as it draws a wide window on the timeline. An overview's buckets lie where the recording
+puts them, not where the occurrence does, so a pixel there counts the occurrences whose overview
+reaches it.
+
 ## Measures
 
 `measure` takes the channel's edges at ticks in `[start, end)`, so an edge at `end` is outside. It
