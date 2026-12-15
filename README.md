@@ -125,8 +125,16 @@ or the only `.toml` file beside the only recording. A folder stands for the file
 those in folders inside it. Choose or drop several recordings, and a list under the toolbar names
 them, numbers in order, so you can open one at a time, each with the sidecar named after it. The
 list stays until you close it, or choose or drop other files. A sidecar chosen or dropped on its own
-while a recording is shown is read over it, as Open annotations… does. A capture, such as a sigrok
-`.sr` file, has to be converted first, with `tickwave convert` or on the Open page.
+while a recording is shown is read over it, as Open annotations… does.
+
+A capture converts as it opens, as on the Open page: a Saleae export's folder, or a sigrok `.sr` or
+`.vcd` file, every channel it offers under its own name. While it converts, the toolbar says which
+pass is running and how far it has got, and Cancel gives it up, leaving the recording shown before.
+The recording goes into a file of its own in your cache folder's `tickwave` folder, which goes once
+the viewer is done with it. A bar under the toolbar then says its size, how long the conversion
+took and how each analog channel is stored. A list under the plot describes the capture as the Open
+page's form does: a row for each channel, with its edges or samples, and what the reader left out
+and why.
 
 A `.zip` opens just as the files in it would, whatever folders it keeps them in, and the viewer
 refuses one as the Open page does, such as a zip holding two files of one name. The viewer reads a
@@ -159,10 +167,11 @@ tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
 ```
 
 `--at` opens at an annotation's ID or a decoded citation, and `--window` at a span, in ticks or
-times with units. Give both to open the target in that window. With the CLI installed,
-`tickwave open --native capture.tickwave` starts the viewer and hands it `--annotations`, `--at` and
-`--window`. Place `tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI
-build, including builds without embedded browser assets.
+times with units. Give both to open the target in that window. A path given on its own opens as
+Open… takes it, so a capture converts, and a folder or a zip opens as its files would. With the CLI
+installed, `tickwave open --native capture.tickwave` starts the viewer and hands it `--annotations`,
+`--at` and `--window`. Place `tickwave-viewer` beside `tickwave` or on PATH. The launcher works with
+any CLI build, including builds without embedded browser assets.
 
 If a recording won't open, the toolbar says why, in the Open page's words where the viewer does what
 the page does, and so does the empty window under its hint: a file that isn't a recording, a

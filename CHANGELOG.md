@@ -163,8 +163,9 @@ address on the command line, reads a recording from a server as you move through
 sidecar from an address or a file. While you pan or zoom steadily along it, each request also
 fetches the parts just ahead. The recording shown stays until the next one opens. Where the plot's
 data doesn't load, the viewer asks for it again every three seconds. A recording that won't open
-says why, in the Open page's words. As the viewer converts nothing, it sends a capture to `tickwave
-convert` or the Open page. A file cut off before its end offers Repair a copy…, which writes a
+says why, in the Open page's words. A capture converts as it opens, as on the Open page, every
+channel under its own name: the toolbar says each pass as it runs, Cancel stops it, and a list under
+the plot describes the capture. A file cut off before its end offers Repair a copy…, which writes a
 repaired copy where you choose and opens it. One read by its address or from a zip says to download
 or unzip it first, then finish it with `tickwave repair`. View → Recording details lists the
 recording's details as the Open page does, and the window takes the recording's title. A sidecar
