@@ -15,6 +15,7 @@ pub use crate::writer::{
 };
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum EncodeError {
     #[error(transparent)]
     Write(#[from] WriteError),

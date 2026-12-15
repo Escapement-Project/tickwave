@@ -1,4 +1,5 @@
 //! The `Writer` fed arbitrary calls after a declaration: edges, gaps, runs at any phase, samples,
+//! blocks copied whole from frames made of arbitrary items or given as arbitrary bytes,
 //! annotations, flushes, snapshots read by a live view, output taken, and the finish. A call that
 //! breaks a rule returns an error. A recording it finishes reads back: at random, in order, and in
 //! the view, its markers by range and whole and its edges counted.
@@ -10,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use arbitrary::Arbitrary;
+use escapement_tickwave_format::codec::put_uleb;
+use escapement_tickwave_format::compress::compress;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding, Kept,
@@ -120,6 +123,25 @@ enum RawSample {
     I64(i64),
 }
 
+/// A block taken whole (`Writer::copy_block`) before op `at`, counted modulo the ops and one
+/// more: after the last where it comes to their count.
+#[derive(Arbitrary, Debug)]
+struct Copy {
+    at: u16,
+    c: u8,
+    /// The span's start, on from the axis tick of the channel's latest item, and its length.
+    start: Tick,
+    len: u32,
+    /// A digital block's edges, each this many source ticks past the one before, the first past
+    /// the channel's latest item. An analog block holds `bytes`, cut to whole samples.
+    steps: Vec<u16>,
+    bytes: Vec<u8>,
+    /// Bytes given as the frame as they are, in place of the block's compressed.
+    frame: Option<Vec<u8>>,
+    /// Added to the decoded length the block states.
+    off: i8,
+}
+
 #[derive(Arbitrary, Debug)]
 struct Plan {
     sources: Vec<Source>,
@@ -150,6 +172,7 @@ struct Plan {
     run_phases: Vec<u16>,
     /// Each derived channel's operation: a subtraction where true.
     subtract: Vec<bool>,
+    copies: Vec<Copy>,
 }
 
 fn ratio((n, d): (u32, u16)) -> Ratio {
@@ -375,7 +398,68 @@ fuzz_target!(|p: Plan| {
     let axis_tick = on;
     // The runs started so far, which picks each one's phase.
     let mut runs = 0usize;
-    for op in &p.ops {
+    let mut copies: Vec<(usize, &Copy)> = (p.copies.iter())
+        .map(|k| (usize::from(k.at) % (p.ops.len() + 1), k))
+        .collect();
+    copies.sort_by_key(|&(at, _)| at);
+    let mut copies = copies.into_iter().peekable();
+    for (i, op) in p.ops.iter().map(Some).chain([None]).enumerate() {
+        while let Some((_, k)) = copies.next_if(|&(at, _)| at == i) {
+            if n == 0 {
+                continue;
+            }
+            let c = usize::from(k.c) % n;
+            let t = &mut tracks[c];
+            let section = match &t.analog {
+                None => {
+                    let mut s = Vec::new();
+                    let mut last = t.last.max(0);
+                    for (j, &step) in k.steps.iter().enumerate() {
+                        if j == 0 {
+                            put_uleb(&mut s, 1);
+                            last = last.saturating_add(1 + i64::from(step));
+                            put_uleb(&mut s, last as u64);
+                        } else {
+                            last = last.saturating_add(i64::from(step));
+                            put_uleb(&mut s, u64::from(step));
+                        }
+                    }
+                    (s, last)
+                }
+                Some(a) => {
+                    let len = a.coding.sample_len();
+                    (k.bytes[..k.bytes.len() / len * len].to_vec(), t.last)
+                }
+            };
+            let (section, last) = section;
+            let Ok(frame) = k.frame.clone().map_or_else(|| compress(&section, 1), Ok) else {
+                continue;
+            };
+            let decoded = (section.len() as i64 + i64::from(k.off)).clamp(0, i64::from(u32::MAX));
+            let start = axis_tick(t.map.axis_saturating(t.last), &k.start);
+            let end = start.saturating_add(1 + i64::from(k.len));
+            if w.copy_block(c, start..end, &frame, decoded as u32).is_ok() {
+                last_axis = last_axis.max(end - 1);
+                match &mut t.analog {
+                    None => t.last = last,
+                    Some(a) => {
+                        a.count += (section.len() / a.coding.sample_len()) as u64;
+                        if let Some((tick, index, phase)) = a.run
+                            && a.count > 0
+                        {
+                            let run = Break {
+                                index,
+                                tick,
+                                lost: 0,
+                                phase,
+                            };
+                            t.last = a.grid.floor(a.grid.place(run, a.count - 1));
+                        }
+                    }
+                }
+            }
+        }
+        let Some(op) = op else { break };
         match op {
             Op::Edge(c, at) if n > 0 => {
                 let c = usize::from(*c) % n;

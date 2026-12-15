@@ -11,12 +11,15 @@
 //! pages, the annotation bundle where it took any annotation, the footer and the trailer.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::annotations::View;
-use crate::codec::put_uleb;
+use crate::codec::{get_uleb, put_uleb};
 use crate::compress::{SLICE, Slicer, Slot, compress};
-use crate::decode::{check_declaration, level_after, lost_after_end, lost_before_start};
+use crate::decode::{
+    check_declaration, inflate_limited, level_after, lost_after_end, lost_before_start,
+};
 use crate::hash::{self, ChannelHasher, ListHasher};
 use crate::header::{
     AnalogCoding, BlockRow, ChannelHeader, ChannelKind, ContentId, Declaration, DeclaredChannel,
@@ -38,6 +41,7 @@ use crate::snapshot::{
 };
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum WriteError {
     #[error("{what} {value} does not fit the header, which holds integers below 2^53")]
     TooLarge { what: &'static str, value: u64 },
@@ -228,6 +232,9 @@ pub enum WriteError {
     Header(String),
     #[error("zstd: {0}")]
     Zstd(#[from] std::io::Error),
+    /// A copied block refused (`Writer::copy_block`): why, as `Display` gives it.
+    #[error("{channel}: a copied block {why}")]
+    Copied { channel: String, why: String },
 }
 
 /// The overview blocks a ladder settles before the writer compresses what waits: a call that
@@ -1119,6 +1126,35 @@ pub fn generator_file(
     out
 }
 
+/// Hands `each` the edges a digital block's section holds, in its source's ticks (FORMAT.md,
+/// "Blocks"): its step, its first edge, then each later interval over the step. None for an
+/// empty section.
+fn section_edges(section: &[u8], mut each: impl FnMut(i64)) -> Result<(), &'static str> {
+    const PAST: &str = "an edge lies past source tick 2^53";
+    if section.is_empty() {
+        return Ok(());
+    }
+    let mut at = 0;
+    let step = get_uleb(section, &mut at).ok_or("its step is cut short")?;
+    if step == 0 {
+        return Err("its step is 0");
+    }
+    let mut k = get_uleb(section, &mut at).ok_or("its first edge is cut short")?;
+    loop {
+        if k >= JSON_SAFE {
+            return Err(PAST);
+        }
+        each(k as i64);
+        if at == section.len() {
+            return Ok(());
+        }
+        let interval = get_uleb(section, &mut at).ok_or("an interval is cut short")?;
+        k = (interval.checked_mul(step))
+            .and_then(|d| k.checked_add(d))
+            .ok_or(PAST)?;
+    }
+}
+
 fn check_safe(what: &'static str, value: u64) -> Result<(), WriteError> {
     if value < JSON_SAFE {
         Ok(())
@@ -1129,6 +1165,7 @@ fn check_safe(what: &'static str, value: u64) -> Result<(), WriteError> {
 
 /// The run that holds sample `index` of a channel whose runs from one at or before `index` on
 /// are `runs`.
+#[inline(always)]
 fn run_of(runs: &VecDeque<Break>, index: u64) -> Option<Break> {
     let after = runs.partition_point(|r| r.index <= index);
     runs.get(after.checked_sub(1)?).copied()
@@ -1480,7 +1517,7 @@ impl Writer {
 
     /// Where a sample's place of `units / d` source ticks lies on the axis, refusing a place whose
     /// whole tick lies outside `0..2^53`, or that maps outside it.
-    #[inline]
+    #[inline(always)]
     fn place_units(&self, c: usize, units: i128, grid: Grid) -> Result<i64, WriteError> {
         let safe = 0..JSON_SAFE as i64;
         let k = grid.floor(units);
@@ -1502,6 +1539,7 @@ impl Writer {
     /// Sample `index` of channel `c`, on the run `run`, against derived channel `d`'s other
     /// operand: it sits on the run the partner's sample `index` sits on, where the partner has
     /// one, and it leaves no more than `MAX_AHEAD` bytes of `c`'s samples waiting.
+    #[inline(always)]
     fn check_partner(&self, c: usize, d: usize, index: u64, run: Break) -> Result<(), WriteError> {
         let pair = &self.pairs[d];
         let [(a, _), (b, _)] = pair.operands;
@@ -1592,6 +1630,14 @@ impl Writer {
     /// An item of channel `c` at axis tick `t` went in, its open block now `size` bytes.
     #[inline]
     fn after_item(&mut self, c: usize, t: i64, size: usize) -> Result<(), WriteError> {
+        self.took(c, t, size);
+        self.mark_full(c)?;
+        self.advance()
+    }
+
+    /// Channel `c`'s open block holds one more item, at axis tick `t`, and comes to `size` bytes.
+    #[inline(always)]
+    fn took(&mut self, c: usize, t: i64, size: usize) {
         let ch = &mut self.chans[c];
         if ch.items == 0 {
             ch.first_tick = t;
@@ -1599,8 +1645,6 @@ impl Writer {
         ch.items += 1;
         ch.size = size;
         ch.last_tick = t;
-        self.mark_full(c)?;
-        self.advance()
     }
 
     /// Channel `c`'s open block, once what it holds reaches the target: full, closing at the next
@@ -1778,6 +1822,14 @@ impl Writer {
             });
         }
         self.before_item(c, t, Some(tick))?;
+        let size = self.take_edge(c, tick, t);
+        self.after_item(c, t, size)
+    }
+
+    /// Takes an edge of digital channel `c` at source tick `tick`, axis tick `t`, that the
+    /// channel's rules have let in, and returns its open block's new size.
+    #[inline(always)]
+    fn take_edge(&mut self, c: usize, tick: i64, t: i64) -> usize {
         let ch = &mut self.chans[c];
         let Data::Digital(d) = &mut ch.data else {
             unreachable!()
@@ -1791,7 +1843,7 @@ impl Writer {
             .as_mut()
             .expect("a ladder until the finish")
             .edge(tick, t);
-        self.after_item(c, t, size)
+        size
     }
 
     /// A gap of digital channel `c`, in its source's ticks. It may start in a block already
@@ -2014,6 +2066,23 @@ impl Writer {
             self.check_partner(c, d, index, run)?;
         }
         self.before_item(c, tick, None)?;
+        let size = self.take_sample(c, sample, tick, (run, starts), coding, code);
+        self.after_item(c, tick, size)
+    }
+
+    /// Takes the next sample of analog channel `c`, at axis tick `tick`, that the channel's rules
+    /// have let in, on `run`, which it starts where `starts`: its `code` for a `codes` channel.
+    /// Returns its open block's new size.
+    #[inline(always)]
+    fn take_sample(
+        &mut self,
+        c: usize,
+        sample: Sample,
+        tick: i64,
+        (run, starts): (Break, bool),
+        coding: AnalogCoding,
+        code: Option<u16>,
+    ) -> usize {
         if starts {
             let mut bytes = Vec::new();
             record::write(&mut bytes, Kind::Run, &[&record::run_bytes(c as u32, run)]);
@@ -2049,7 +2118,213 @@ impl Writer {
                     .sample(tick, product);
             }
         }
-        self.after_item(c, tick, size)
+        size
+    }
+
+    /// Channel `c`'s block over axis ticks `span`, taken whole from another recording of the
+    /// channel's source: `frame` is that block's zstd frame, and `decoded_length` the length its
+    /// row states. The writer decodes the frame and takes its items as `edge` and `sample` take
+    /// them, so the content id, the overview, any derived channel over `c` and every check are
+    /// as they would be. Then it writes `frame` as the block's payload, without compressing the
+    /// items again. Items in the frame keep their source ticks; this recording's declaration
+    /// places them, so each must map into `span`.
+    ///
+    /// Blocks still tile the axis. Where `span` starts past the channel's open block, that block
+    /// closes at `span.start`, with whatever items it holds, none included. A digital channel's
+    /// gaps, and an analog channel's runs, go in before the block that needs them (`gap`,
+    /// `run_at`): a gap before the block that lists it, a run before its first sample. So a
+    /// block that lists a gap ending after its first edge, or holds a run that starts after its
+    /// first sample, can't be copied. `edge`'s checks refuse the first, or `gap` does where it
+    /// comes after the block. The second can't be refused, since its samples would sit on the
+    /// run before: such a block goes in as items.
+    ///
+    /// `WriteError::Copied` for a frame that isn't one zstd frame with a checksum, that decodes to
+    /// another length or past 4 MiB, or that isn't a section of the channel's kind and coding.
+    /// The same applies to a `span` that starts before the open block or ends before its last
+    /// item. Every other refusal is the one `edge` or `sample` gives for the same item. Where a
+    /// sample is refused partway through, the samples before it are in, as `sample` took them,
+    /// and the frame is not used.
+    pub fn copy_block(
+        &mut self,
+        c: usize,
+        span: Range<i64>,
+        frame: &[u8],
+        decoded_length: u32,
+    ) -> Result<(), WriteError> {
+        self.check_failed()?;
+        self.check_channel(c)?;
+        let copied = |why: String| WriteError::Copied {
+            channel: self.declaration.channels[c].name.clone(),
+            why,
+        };
+        if span.end <= span.start {
+            return Err(copied(format!(
+                "spans axis ticks {} to {}, which is empty or runs backwards",
+                span.start, span.end
+            )));
+        }
+        let ch = &self.chans[c];
+        if span.start < ch.start {
+            return Err(copied(format!(
+                "starts at axis tick {}, before the channel's open block, at {}",
+                span.start, ch.start
+            )));
+        }
+        if ch.items > 0 && ch.last_tick >= span.start {
+            return Err(copied(format!(
+                "starts at axis tick {}, at or before the open block's last item, at {}",
+                span.start, ch.last_tick
+            )));
+        }
+        check_safe("a copied block's end", span.end as u64)?;
+        let raw = inflate_limited(frame, decoded_length as usize, MAX_BLOCK)
+            .map_err(|e| copied(format!("doesn't decode: {e}")))?;
+        // Every check the items' first and last can fail, before anything is taken: the items
+        // ascend, and a channel's mapping keeps their order.
+        let outside = |t: i64| {
+            copied(format!(
+                "holds an item at axis tick {t}, outside its span, {} to {}",
+                span.start, span.end
+            ))
+        };
+        let promise = self.promise_of(c);
+        let taken = match &self.chans[c].data {
+            Data::Digital(d) => {
+                let (mut first, mut last, mut n) = (0, 0, 0usize);
+                section_edges(&raw, |k| {
+                    if n == 0 {
+                        first = k;
+                    }
+                    last = k;
+                    n += 1;
+                })
+                .map_err(|why| copied(format!("isn't a digital channel's section: {why}")))?;
+                if n > 0 {
+                    let (t0, t1) = (self.place(c, first)?, self.place(c, last)?);
+                    if first < d.start {
+                        return Err(WriteError::BeforeStart {
+                            channel: self.name(c),
+                            tick: first,
+                            start: d.start,
+                        });
+                    }
+                    if first < d.last_edge {
+                        return Err(WriteError::Order {
+                            channel: self.name(c),
+                            tick: first,
+                            previous: d.last_edge,
+                        });
+                    }
+                    if let Some(g) = d.last_gap
+                        && first <= g.to
+                    {
+                        return Err(WriteError::EdgeInGap {
+                            channel: self.name(c),
+                            tick: first,
+                            to: g.to,
+                        });
+                    }
+                    if t0 < promise {
+                        return Err(WriteError::BeforePromise {
+                            channel: self.name(c),
+                            tick: t0,
+                            promise,
+                        });
+                    }
+                    if t0 < span.start {
+                        return Err(outside(t0));
+                    }
+                    if t1 >= span.end {
+                        return Err(outside(t1));
+                    }
+                }
+                None
+            }
+            Data::Analog(a) => {
+                let len = a.coding.sample_len();
+                if raw.len() % len != 0 {
+                    return Err(copied(format!(
+                        "decodes to {} bytes, not a whole number of {}'s {len}-byte samples",
+                        raw.len(),
+                        samples::coding_name(a.coding)
+                    )));
+                }
+                let n = raw.len() / len;
+                let values = samples::decode(&raw, n, a.coding).map_err(|why| {
+                    copied(format!(
+                        "isn't a section of {} samples: {why}",
+                        samples::coding_name(a.coding)
+                    ))
+                })?;
+                let Some(run) = a.next_run.or(a.runs.back().copied()) else {
+                    return Err(WriteError::NoRun {
+                        channel: self.name(c),
+                    });
+                };
+                if n > 0 {
+                    let grid = a.grid;
+                    let at = |i: u64| self.place_units(c, grid.place(run, a.count + i), grid);
+                    let (t0, t1) = (at(0)?, at(n as u64 - 1)?);
+                    if t0 < promise {
+                        return Err(WriteError::BeforePromise {
+                            channel: self.name(c),
+                            tick: t0,
+                            promise,
+                        });
+                    }
+                    if t0 < span.start {
+                        return Err(outside(t0));
+                    }
+                    if t1 >= span.end {
+                        return Err(outside(t1));
+                    }
+                }
+                Some((values, run, a.next_run.is_some()))
+            }
+        };
+        if self.chans[c].start < span.start {
+            self.close(c, span.start)?;
+        }
+        match taken {
+            None => {
+                let map = self.chans[c].map;
+                section_edges(&raw, |k| {
+                    let t = map.axis_saturating(k);
+                    let size = self.take_edge(c, k, t);
+                    self.took(c, t, size);
+                })
+                .expect("the section read once already");
+            }
+            Some((values, run, starts)) => {
+                let Data::Analog(a) = &self.chans[c].data else {
+                    unreachable!()
+                };
+                let (grid, coding, first) = (a.grid, a.coding, a.count);
+                for (i, sample) in values.iter().enumerate() {
+                    let index = first + i as u64;
+                    let tick = self.place_units(c, grid.place(run, index), grid)?;
+                    let code = match (coding, sample) {
+                        (coding @ AnalogCoding::Codes { .. }, Sample::F32(value)) => {
+                            Some(code_of(value, coding).ok_or_else(|| WriteError::Coding {
+                                channel: self.name(c),
+                                index,
+                                value,
+                                coding,
+                            })?)
+                        }
+                        _ => None,
+                    };
+                    for &d in &self.operand_of[c] {
+                        self.check_partner(c, d, index, run)?;
+                    }
+                    let size =
+                        self.take_sample(c, sample, tick, (run, starts && i == 0), coding, code);
+                    self.took(c, tick, size);
+                }
+            }
+        }
+        self.close_with::<true>(c, span.end, Some((frame.to_vec(), raw)))?;
+        self.advance()
     }
 
     /// The paint roles generator `source` declares (ANNOTATIONS.md, "Roles"), each a role's table,
@@ -2273,9 +2548,22 @@ impl Writer {
     /// Closes channel `c`'s open block at axis tick `end`: its items before `end` go in the
     /// closed block, those at or after it stay. Its partners close there too where they can.
     fn close(&mut self, c: usize, end: i64) -> Result<(), WriteError> {
+        self.close_with::<false>(c, end, None)
+    }
+
+    /// `close`, the block's payload `copied` where it is given: a frame and what it decodes to,
+    /// every item the open block holds. `COPIED` says whether it is, so the item path's
+    /// `close` compiles without the copy's branches.
+    fn close_with<const COPIED: bool>(
+        &mut self,
+        c: usize,
+        end: i64,
+        copied: Option<(Vec<u8>, Vec<u8>)>,
+    ) -> Result<(), WriteError> {
         let ch = &mut self.chans[c];
         let start = ch.start;
         debug_assert!(end > start, "a block ends after it starts");
+        let (frame, copied) = copied.filter(|_| COPIED).unzip();
         let listed;
         let (raw, word, kept, kept_size) = match &mut ch.data {
             Data::Digital(d) => {
@@ -2292,8 +2580,12 @@ impl Writer {
                         EdgeRun::of(&d.open.ticks[split..]),
                     )
                 };
-                let mut raw = Vec::with_capacity(closing.size());
-                closing.encode(&mut raw);
+                debug_assert!(copied.is_none() || kept.ticks.is_empty());
+                let raw = copied.unwrap_or_else(|| {
+                    let mut raw = Vec::with_capacity(closing.size());
+                    closing.encode(&mut raw);
+                    raw
+                });
                 let word = closing.ticks.len() as u32 | if d.level { LEVEL_BIT } else { 0 };
                 let ending = d.pending.iter().take_while(|&&(_, t)| t < end).count();
                 let gaps: Vec<Gap> = d.pending.drain(..ending).map(|(g, _)| g).collect();
@@ -2328,7 +2620,8 @@ impl Writer {
                     }
                 }
                 let rest = a.open.split_off(lo * len);
-                let raw = analog_raw(&a.open, a.coding);
+                debug_assert!(copied.is_none() || rest.is_empty());
+                let raw = copied.unwrap_or_else(|| analog_raw(&a.open, a.coding));
                 let size = rest.len();
                 a.open = rest;
                 // The breaks whose first sample this block holds.
@@ -2374,7 +2667,16 @@ impl Writer {
             self.chans[c].first_tick = self.first_open_tick(c);
         }
         let level = self.options.level;
-        self.queue_frame(FrameOf::Block { head, first_index }, Arc::new(raw), level);
+        let of = FrameOf::Block { head, first_index };
+        match frame {
+            Some(frame) => self.queue.push_back(Item::Frame {
+                of,
+                raw: Arc::new(raw),
+                level,
+                state: State::Done(frame),
+            }),
+            None => self.queue_frame(of, Arc::new(raw), level),
+        }
         // Its list's entries follow the block, so a list page comes after it.
         self.put(Vec::new(), listed);
         self.settle(c)?;
