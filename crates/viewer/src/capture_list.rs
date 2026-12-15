@@ -25,8 +25,8 @@ use escapement_tickwave_import::merge;
 use crate::capture::Capture;
 use crate::capture_words::{
     SELECT_FIRST, Unreadable, align_label, bad_time, capture_facts, channel_about, left_out,
-    merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label, stored,
-    taken_problem, ticks_of, time_of, took,
+    merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label,
+    setting_time, stored, taken_problem, ticks_of, time_of, took,
 };
 use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
@@ -394,7 +394,7 @@ impl Shaping {
     /// What Save converts the capture with, or what is wrong with the list, as the Open page's
     /// Save checks it: the channels taken in the list's order under their names as typed, a unit
     /// typed where it isn't the capture's, the rate, the title and metadata, the encoding, and
-    /// each taken channel's move and trim as its Time fields write them, in the recording's order.
+    /// each taken channel's move and trim as Save's settings write them, in the recording's order.
     pub fn chosen(&self) -> Result<Chosen, String> {
         let taken: Vec<&Row> = self.rows.iter().filter(|r| r.take).collect();
         let channels: Vec<(String, String)> = (taken.iter())
@@ -420,13 +420,13 @@ impl Shaping {
             let name = &channels[i].1;
             let d = self.shape.offset(c);
             if d != 0 {
-                offsets.push((name.clone(), time_of(d, tb)));
+                offsets.push((name.clone(), setting_time(d, tb)));
             }
             if let Some(k) = self.shape.keep(c) {
                 keeps.push((
                     name.clone(),
-                    Some(time_of(k.start, tb)),
-                    Some(time_of(k.end, tb)),
+                    Some(setting_time(k.start, tb)),
+                    Some(setting_time(k.end, tb)),
                 ));
             }
         }
@@ -504,26 +504,12 @@ impl Shaping {
         let meta = meta_of(&self.meta)?;
         let title = Some(self.title.trim().to_owned()).filter(|t| !t.is_empty());
         Ok(merge::Settings {
-            inputs: (chosen.inputs.into_iter())
-                .map(|i| merge::InputSettings {
-                    align: i.align,
-                    channels: (i.channels.into_iter())
-                        .map(|(own, to)| (own, Some(to)))
-                        .collect(),
-                    ..merge::InputSettings::default()
-                })
-                .collect(),
-            offsets: chosen.offsets,
-            keeps: (chosen.keeps.into_iter())
-                .map(|(name, from, to)| (name, Some(from), Some(to)))
-                .collect(),
-            units: chosen.units,
             title,
             meta: meta.into_iter().collect(),
             level: self.level,
             block_kib: self.block_kib,
             stem,
-            overlay: false,
+            ..chosen.settings()
         })
     }
 

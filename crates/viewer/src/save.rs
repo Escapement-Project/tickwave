@@ -52,7 +52,7 @@ pub struct Chosen {
     pub block_kib: u32,
     /// A unit typed for an analog channel, by its name as typed, where it isn't the capture's.
     pub units: Vec<(String, String)>,
-    /// Each channel moved, by its name as typed, by a time as its Time field writes one.
+    /// Each channel moved, by its name as typed, by a time as Save's settings write one.
     pub offsets: Vec<(String, String)>,
     pub keeps: Vec<Keep>,
 }

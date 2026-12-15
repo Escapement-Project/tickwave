@@ -4,7 +4,7 @@
 // testdata/view/merge-settings.json.
 
 import type { Ratio } from "../web/src/source.ts";
-import { timeOf } from "./capture.ts";
+import { settingTime } from "./capture.ts";
 
 /** A recording being merged. */
 export interface MergingInput {
@@ -72,12 +72,12 @@ export function mergeSettings(inputs: readonly MergingInput[], timebase: Ratio, 
     if (r.unit !== null && u && u !== r.unit) units.push([to, u]);
     if (r.offset !== 0 && r.source) {
       const { timebase: own, step } = r.source;
-      offsets.push([to, timeOf(Math.round((r.offset * step.den) / step.num), own)]);
-    } else if (r.offset !== 0) offsets.push([to, timeOf(r.offset, timebase)]);
+      offsets.push([to, settingTime(Math.round((r.offset * step.den) / step.num), own)]);
+    } else if (r.offset !== 0) offsets.push([to, settingTime(r.offset, timebase)]);
     if (r.keep) {
       const { timebase: own, q } = inputs[r.input];
       const back = (t: number) => Math.round((t * q.den) / q.num);
-      keeps.push([to, timeOf(back(r.keep.from), own), timeOf(back(r.keep.to), own)]);
+      keeps.push([to, settingTime(back(r.keep.from), own), settingTime(back(r.keep.to), own)]);
     }
   }
   const empty = channels.findIndex((c) => c.length === 0);
@@ -85,7 +85,7 @@ export function mergeSettings(inputs: readonly MergingInput[], timebase: Ratio, 
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) return `Two channels are named ${twice}: each needs its own name.`;
   return {
-    inputs: inputs.map((i, k) => ({ align: i.align !== 0 ? timeOf(i.align, timebase) : null, channels: channels[k] })),
+    inputs: inputs.map((i, k) => ({ align: i.align !== 0 ? settingTime(i.align, timebase) : null, channels: channels[k] })),
     units,
     offsets,
     keeps,

@@ -4,7 +4,7 @@
 // recording couldn't be added. The native viewer says the same, both held to
 // testdata/view/capture.json.
 
-import { formatBytes, formatSourceInterval } from "../web/src/readouts.ts";
+import { TIME_UNITS, formatBytes, formatScaled, formatSourceInterval, roundAt, tickPlace, unitFor } from "../web/src/readouts.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
@@ -71,6 +71,45 @@ export function ticksOf(text: string, tb: { num: number; den: number }): number 
 /** A move or a kept span's end as a Time field writes it: a time that reads back as the same tick,
  * or ticks. */
 export const timeOf = (ticks: number, tb: { num: number; den: number }) => `${ticks < 0 ? "-" : ""}${timeText(Math.abs(ticks), tb)}`;
+
+/** A move, an alignment or a kept span's end as Save's settings write it for the converter or the
+ * merge, which refuse a move or an alignment more than 0.01 of a tick off `tb`, its grid: as a Time
+ * field writes it where it reads back that close, else in the same unit with the fewest more
+ * decimals that do. Two more always do, as the field's last digit is a tick's place. */
+export function settingTime(ticks: number, tb: { num: number; den: number }): string {
+  const field = timeOf(ticks, tb);
+  try {
+    const whole = BigInt(Math.abs(ticks));
+    const [n, d] = [whole * BigInt(tb.den), BigInt(tb.num)];
+    const first = tickPlace(tb);
+    const unit = unitFor(roundAt(n, d, first), first, TIME_UNITS);
+    for (let p = first; p >= first - 2; p--) {
+      const scaled = roundAt(n, d, p);
+      if (within(scaled, p, whole, tb)) return `${ticks < 0 ? "-" : ""}${formatScaled(scaled, p, TIME_UNITS, unit).replace(/\u00a0/g, " ")}`;
+    }
+  } catch {
+    // A step past an i128, as the viewer's: the field's text.
+  }
+  return field;
+}
+
+const I128 = (1n << 127n) - 1n;
+
+/** Whether `scaled` × 10^p seconds lies within 0.01 of tick `whole` at `tb`, as the converter and
+ * the merge check it: 100 × |its ticks − whole| ≤ 1, in whole numbers, each held to an i128 as the
+ * viewer's are. */
+function within(scaled: bigint, p: number, whole: bigint, tb: { num: number; den: number }): boolean {
+  const held = (x: bigint) => {
+    if (x > I128 || x < -I128 - 1n) throw new RangeError("past an i128");
+    return x;
+  };
+  const ten = held(10n ** BigInt(Math.abs(p)));
+  const [num, den] = [BigInt(tb.num), BigInt(tb.den)];
+  // Its ticks are scaled × 10^p × num / den: both sides times den, and times 10^-p where p < 0.
+  const [text, tick, bound] = p >= 0 ? [held(held(scaled * ten) * num), whole * den, den] : [held(scaled * num), held(whole * den * ten), held(den * ten)];
+  const off = held(text - tick);
+  return held((off < 0n ? -off : off) * 100n) <= bound;
+}
 
 /** A Time field, or an alignment's, that reads as no time. */
 export const badTime = (name: string) => `${name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`;

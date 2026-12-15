@@ -204,6 +204,20 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
 });
 
+test("a channel moved by one tick at 31.5 kHz, 31.746 µs, which the Time field writes as 30 µs, saves as the CLI converts it moved by that tick", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await converted(page);
+  await openTimes(page, "D0");
+  const moved = page.getByLabel("Move D0 by", { exact: true });
+  await moved.fill("1");
+  await moved.press("Tab");
+  await expect(moved).toHaveValue("30 µs");
+  const saved = await save(page);
+  const native = cli(["sigrok", join(DATA, "import/demo-mixed.sr"), "--offset", "D0=1"]);
+  expect(saved.equals(native), "the saved recording is the CLI's").toBe(true);
+});
+
 test("a channel's time that doesn't read marks its field aria-invalid=\"true\", and the row's others \"false\"; put right, \"false\"", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));

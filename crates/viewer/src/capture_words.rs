@@ -1,11 +1,12 @@
 //! What the viewer says of a capture as it converts and shapes it, in the Open page's words
 //! (site/capture.ts): what the capture holds and leaves out, each pass under way, what the
 //! conversion found, why one didn't happen, and a channel's move and trim as its Time fields write
-//! and read them. Both are held to testdata/view/capture.json.
+//! and read them, and as Save's settings write them. Both are held to testdata/view/capture.json.
 
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
-    format_bytes, format_count, format_interval, format_source_interval,
+    TIME_UNITS, format_bytes, format_count, format_interval, format_scaled, format_source_interval,
+    round_at, tick_place, unit_for,
 };
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_import::convert::Pass;
@@ -160,6 +161,59 @@ pub fn ticks_of(text: &str, timebase: Ratio) -> Result<Option<i64>, Unreadable> 
 /// and U+FEFF too.
 fn js_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
+}
+
+/// A move, an alignment or a kept span's end as Save's settings write it for the converter or the
+/// merge, which refuse a move or an alignment more than 0.01 of a tick off `timebase`, its grid: as
+/// a Time field writes it where it reads back that close, else in the same unit with the fewest
+/// more decimals that do. Two more always do, as the field's last digit is a tick's place.
+pub fn setting_time(ticks: i64, timebase: Ratio) -> String {
+    let field = time_of(ticks, timebase);
+    let Ok(whole) = i64::try_from(ticks.unsigned_abs()) else {
+        return field;
+    };
+    let (n, d) = (
+        i128::from(whole) * i128::from(timebase.den()),
+        i128::from(timebase.num()),
+    );
+    let first = tick_place(timebase, Ratio::ONE);
+    let Some(scaled) = round_at(n, d, first) else {
+        return field;
+    };
+    let unit = unit_for(scaled, first, TIME_UNITS);
+    for p in (first - 2..=first).rev() {
+        let Some(scaled) = round_at(n, d, p) else {
+            break;
+        };
+        if within(scaled, p, whole, timebase) == Some(true) {
+            let sign = if ticks < 0 { "-" } else { "" };
+            let text = format_scaled(scaled, p, TIME_UNITS, Some(unit));
+            return format!("{sign}{}", text.replace('\u{a0}', " "));
+        }
+    }
+    field
+}
+
+/// Whether `scaled` × 10^p seconds lies within 0.01 of tick `whole` at `timebase`, as the
+/// converter and the merge check it: 100 × |its ticks − whole| ≤ 1, in whole numbers. None past
+/// an i128.
+fn within(scaled: i128, p: i32, whole: i64, timebase: Ratio) -> Option<bool> {
+    let ten = 10i128.checked_pow(p.unsigned_abs())?;
+    let (num, den) = (i128::from(timebase.num()), i128::from(timebase.den()));
+    // Its ticks are scaled × 10^p × num / den: both sides times den, and times 10^-p where p < 0.
+    let (text, tick, bound) = match p >= 0 {
+        true => (
+            scaled.checked_mul(ten)?.checked_mul(num)?,
+            i128::from(whole) * den,
+            den,
+        ),
+        false => (
+            scaled.checked_mul(num)?,
+            (i128::from(whole) * den).checked_mul(ten)?,
+            den.checked_mul(ten)?,
+        ),
+    };
+    Some(text.checked_sub(tick)?.checked_abs()?.checked_mul(100)? <= bound)
 }
 
 /// A move or a kept span's end as a Time field writes it: a time that reads back as the same tick,
@@ -440,6 +494,9 @@ mod tests {
                     "time_of" => {
                         time_of(a["ticks"].as_i64().unwrap(), timebase(&a["timebase"])).into()
                     }
+                    "setting_time" => {
+                        setting_time(a["ticks"].as_i64().unwrap(), timebase(&a["timebase"])).into()
+                    }
                     "bad_time" => bad_time(s("name")).into(),
                     "select_first" => SELECT_FIRST.into(),
                     "taken_problem" => {
@@ -483,7 +540,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 110, "{checked} rows");
+        assert!(checked >= 122, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

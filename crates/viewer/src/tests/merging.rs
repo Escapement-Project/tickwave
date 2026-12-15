@@ -13,7 +13,7 @@ use super::adding::{merged, named, showing, ticking};
 use super::converting::{data, settled};
 use super::shaping::{focus, key, node, nodes};
 use super::*;
-use crate::capture_words::{ticks_of, time_of};
+use crate::capture_words::{setting_time, ticks_of, time_of};
 
 /// `key` pressed on the control labelled `label`, the keyboard's focus taken there with Tab: the
 /// list's rows past its height take no click.
@@ -759,10 +759,11 @@ fn save_says_what_a_merges_list_cant_save() {
 }
 
 /// Save's settings put each time from the merge's list on the ticks `tickwave merge` reads it in: a
-/// channel's move on its source's nearest tick, which the merge holds to its source's grid, a kept
-/// span on its recording's nearest ticks, and an alignment at the merge's tick; and the merge
-/// takes them. 12,050 merged ticks at 12 GHz is 96.4 of the energy capture's ticks at 96 MHz, and
-/// 130 is 1.04.
+/// channel's move on its source's nearest tick, a kept span on its recording's nearest ticks, and
+/// an alignment at the merge's tick, each written close enough to its tick for the merge, which
+/// holds a move and an alignment to within 0.01 of one; and the merge takes them. 130 merged ticks
+/// at 12 GHz is 1.04 of the energy capture's ticks at 96 MHz, which the Time field writes as 10 ns,
+/// 0.96 of one; and 7 is 583.3 ps, which it writes as 580 ps.
 #[test]
 fn save_takes_each_time_on_its_own_ticks() {
     let ctx = desktop_context();
@@ -771,10 +772,10 @@ fn save_takes_each_time_on_its_own_ticks() {
     let capture = app.capture.as_mut().unwrap();
     let list = capture.shaping.as_mut().unwrap();
     let (v, span) = list.channel_named("V").unwrap();
-    list.shape.set_offset(i, 12_050);
+    list.shape.set_offset(i, 130);
     list.shape
         .set_keep(v, Some(span.start + 130..span.start + 260));
-    list.shape.set_align(1, 12_000);
+    list.shape.set_align(1, 7);
     let settings = list
         .merge_settings(capture.merging.as_ref().unwrap(), "m".into())
         .unwrap();
@@ -786,7 +787,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     };
     assert_eq!(
         (name.as_str(), by.as_str()),
-        ("I", time_of(96, energy).as_str())
+        ("I", setting_time(1, energy).as_str())
     );
     let [(name, Some(from), Some(to))] = settings.keeps.as_slice() else {
         panic!("{:?}", settings.keeps)
@@ -796,13 +797,13 @@ fn save_takes_each_time_on_its_own_ticks() {
         [name, from, to].map(String::as_str),
         [
             "V",
-            &time_of(start + 1, energy),
-            &time_of(start + 2, energy)
+            &setting_time(start + 1, energy),
+            &setting_time(start + 2, energy)
         ]
     );
     assert_eq!(settings.inputs[0].align, None);
     let align = settings.inputs[1].align.as_deref().unwrap();
-    assert_eq!(at(align, merged), 12_000, "{align}");
+    assert_eq!(at(align, merged), 7, "{align}");
     let plan = crate::save::MergePlan {
         inputs: capture.merging.as_ref().unwrap().inputs.clone(),
         settings,

@@ -126,6 +126,23 @@
       ]
     },
     {
+      "name": "setting_time: a move, an alignment or a kept end as Save's settings write it, within 0.01 of its tick, as the converter and the merge take it",
+      "rows": [
+        {"fn":"setting_time","args":{"ticks":1,"timebase":{"num":96000000,"den":1}},"expect":"10.4 ns","note":"A tick at 96 MHz, 10.416… ns: the field's 10 ns is 0.96 of one, and 10.4 ns within 0.01."},
+        {"fn":"setting_time","args":{"ticks":-1,"timebase":{"num":96000000,"den":1}},"expect":"-10.4 ns","note":"One before."},
+        {"fn":"setting_time","args":{"ticks":2,"timebase":{"num":96000000,"den":1}},"expect":"20.8 ns","note":"Two: 20 ns and 21 ns are each more than 0.01 of a tick off."},
+        {"fn":"setting_time","args":{"ticks":200,"timebase":{"num":96000000,"den":1}},"expect":"2.0833 µs","note":"Two more decimals than the field's 2.08 µs."},
+        {"fn":"setting_time","args":{"ticks":96,"timebase":{"num":96000000,"den":1}},"expect":"1.00 µs","note":"Exact at the field's digits: as the field writes it."},
+        {"fn":"setting_time","args":{"ticks":0,"timebase":{"num":96000000,"den":1}},"expect":"0 ns","note":"No time, as the field writes it."},
+        {"fn":"setting_time","args":{"ticks":7,"timebase":{"num":12000000000,"den":1}},"expect":"583 ps","note":"Seven ticks at 12 GHz: the field's 580 ps is 6.96 of them."},
+        {"fn":"setting_time","args":{"ticks":1,"timebase":{"num":31500,"den":1}},"expect":"32 µs","note":"A tick at 31.5 kHz: 32 µs is 1.008 of one, the field's 30 µs 0.945."},
+        {"fn":"setting_time","args":{"ticks":12345678,"timebase":{"num":31500,"den":1}},"expect":"391.926286 s","note":"Far in: one decimal more than the field's."},
+        {"fn":"setting_time","args":{"ticks":1,"timebase":{"num":3,"den":1}},"expect":"330 ms","note":"At 3 ticks a second: 330 ms is 0.99 of a tick, 0.01 off, which the converter takes."},
+        {"fn":"setting_time","args":{"ticks":10,"timebase":{"num":3,"den":1}},"expect":"3.33 s","note":"Ten of them, 0.01 off again."},
+        {"fn":"setting_time","args":{"ticks":5,"timebase":{"num":1024,"den":1}},"expect":"4.88 ms","note":"At 1024 ticks a second, the field's 4.9 ms is 5.0176 ticks."}
+      ]
+    },
+    {
       "name": "bad_time and select_first: what shaping says it can't do",
       "rows": [
         {"fn":"bad_time","args":{"name":"digital_3_1"},"expect":"digital_3_1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.","note":"A Time field that reads as no time, by the channel's name in the capture."},

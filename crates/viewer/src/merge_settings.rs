@@ -4,8 +4,9 @@
 //! (site/merge-settings.ts), both held to testdata/view/merge-settings.json.
 
 use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_import::merge;
 
-use crate::capture_words::time_of;
+use crate::capture_words::setting_time;
 
 /// A recording being merged.
 pub struct MergingInput<'a> {
@@ -63,6 +64,29 @@ pub struct MergeChoice {
     pub keeps: Vec<(String, String, String)>,
 }
 
+impl MergeChoice {
+    /// As the merge takes them, with its defaults for the rest.
+    pub fn settings(self) -> merge::Settings {
+        merge::Settings {
+            inputs: (self.inputs.into_iter())
+                .map(|i| merge::InputSettings {
+                    align: i.align,
+                    channels: (i.channels.into_iter())
+                        .map(|(own, to)| (own, Some(to)))
+                        .collect(),
+                    ..merge::InputSettings::default()
+                })
+                .collect(),
+            offsets: self.offsets,
+            keeps: (self.keeps.into_iter())
+                .map(|(name, from, to)| (name, Some(from), Some(to)))
+                .collect(),
+            units: self.units,
+            ..merge::Settings::default()
+        }
+    }
+}
+
 /// `n / d` to the nearest whole number, a half going up, as JavaScript's `Math.round` takes it,
 /// held within an `i64`.
 fn round(n: i128, d: u64) -> i64 {
@@ -102,11 +126,13 @@ pub fn merge_settings(
         }
         match r.source {
             _ if r.offset == 0 => {}
-            Some((own, step)) => offsets.push((to.to_owned(), time_of(back(r.offset, step), own))),
-            None => offsets.push((to.to_owned(), time_of(r.offset, timebase))),
+            Some((own, step)) => {
+                offsets.push((to.to_owned(), setting_time(back(r.offset, step), own)))
+            }
+            None => offsets.push((to.to_owned(), setting_time(r.offset, timebase))),
         }
         if let (Some((from, until)), Some(input)) = (r.keep, inputs.get(r.input)) {
-            let own = |t: i64| time_of(back(t, input.q), input.timebase);
+            let own = |t: i64| setting_time(back(t, input.q), input.timebase);
             keeps.push((to.to_owned(), own(from), own(until)));
         }
     }
@@ -125,7 +151,7 @@ pub fn merge_settings(
     Ok(MergeChoice {
         inputs: (inputs.iter().zip(channels))
             .map(|(i, channels)| ChosenInput {
-                align: (i.align != 0).then(|| time_of(i.align, timebase)),
+                align: (i.align != 0).then(|| setting_time(i.align, timebase)),
                 channels,
             })
             .collect(),
@@ -147,65 +173,149 @@ mod tests {
         Ratio::new(v[0].as_u64().unwrap(), v[1].as_u64().unwrap()).unwrap()
     }
 
+    /// Every row of testdata/view/merge-settings.json: its group's name, its place there, and the
+    /// row.
+    fn rows() -> Vec<(String, usize, Value)> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/view/merge-settings.json");
+        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut out = Vec::new();
+        for group in table["tests"].as_array().unwrap() {
+            for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+                assert_eq!(row["fn"], "merge_settings");
+                out.push((group["name"].as_str().unwrap().to_owned(), i, row.clone()));
+            }
+        }
+        out
+    }
+
+    /// What `merge_settings` gives the row's arguments.
+    fn chosen(a: &Value) -> Result<MergeChoice, String> {
+        let inputs: Vec<MergingInput> = (a["inputs"].as_array().unwrap().iter())
+            .map(|i| MergingInput {
+                name: i["name"].as_str().unwrap(),
+                timebase: ratio(&i["timebase"]),
+                q: ratio(&i["q"]),
+                align: i["align"].as_i64().unwrap(),
+            })
+            .collect();
+        let rows: Vec<MergingRow> = (a["rows"].as_array().unwrap().iter())
+            .map(|r| MergingRow {
+                key: r["key"].as_str().unwrap(),
+                input: r["input"].as_u64().unwrap() as usize,
+                own: r["own"].as_str().unwrap(),
+                unit: r["unit"].as_str(),
+                source: (!r["source"].is_null())
+                    .then(|| (ratio(&r["source"]["timebase"]), ratio(&r["source"]["step"]))),
+                take: r["take"].as_bool().unwrap(),
+                name: r["name"].as_str().unwrap(),
+                typed_unit: r["typed_unit"].as_str().unwrap(),
+                offset: r["offset"].as_i64().unwrap(),
+                keep: (!r["keep"].is_null()).then(|| {
+                    (
+                        r["keep"][0].as_i64().unwrap(),
+                        r["keep"][1].as_i64().unwrap(),
+                    )
+                }),
+            })
+            .collect();
+        merge_settings(&inputs, ratio(&a["timebase"]), &rows)
+    }
+
     /// Every row of testdata/view/merge-settings.json, which site/merge-settings.ts is held to
     /// too.
     #[test]
     fn a_merge_saves_what_the_open_page_saves() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/view/merge-settings.json");
-        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let (mut checked, mut failures) = (0, Vec::new());
-        for group in table["tests"].as_array().unwrap() {
-            for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
-                assert_eq!(row["fn"], "merge_settings");
-                let a = &row["args"];
-                let inputs: Vec<MergingInput> = (a["inputs"].as_array().unwrap().iter())
-                    .map(|i| MergingInput {
-                        name: i["name"].as_str().unwrap(),
-                        timebase: ratio(&i["timebase"]),
-                        q: ratio(&i["q"]),
-                        align: i["align"].as_i64().unwrap(),
-                    })
-                    .collect();
-                let rows: Vec<MergingRow> = (a["rows"].as_array().unwrap().iter())
-                    .map(|r| MergingRow {
-                        key: r["key"].as_str().unwrap(),
-                        input: r["input"].as_u64().unwrap() as usize,
-                        own: r["own"].as_str().unwrap(),
-                        unit: r["unit"].as_str(),
-                        source: (!r["source"].is_null()).then(|| {
-                            (ratio(&r["source"]["timebase"]), ratio(&r["source"]["step"]))
-                        }),
-                        take: r["take"].as_bool().unwrap(),
-                        name: r["name"].as_str().unwrap(),
-                        typed_unit: r["typed_unit"].as_str().unwrap(),
-                        offset: r["offset"].as_i64().unwrap(),
-                        keep: (!r["keep"].is_null()).then(|| {
-                            (
-                                r["keep"][0].as_i64().unwrap(),
-                                r["keep"][1].as_i64().unwrap(),
-                            )
-                        }),
-                    })
-                    .collect();
-                let got = match merge_settings(&inputs, ratio(&a["timebase"]), &rows) {
-                    Ok(c) => json!({
-                        "inputs": (c.inputs.iter())
-                            .map(|i| json!({"align": i.align, "channels": i.channels}))
-                            .collect::<Vec<_>>(),
-                        "units": c.units,
-                        "offsets": c.offsets,
-                        "keeps": c.keeps,
-                    }),
-                    Err(say) => json!(say),
-                };
-                if got != row["expect"] {
-                    failures.push(format!("{} [{i}]: {got}", group["name"]));
-                }
-                checked += 1;
+        let rows = rows();
+        let mut failures = Vec::new();
+        for (group, i, row) in &rows {
+            let got = match chosen(&row["args"]) {
+                Ok(c) => json!({
+                    "inputs": (c.inputs.iter())
+                        .map(|i| json!({"align": i.align, "channels": i.channels}))
+                        .collect::<Vec<_>>(),
+                    "units": c.units,
+                    "offsets": c.offsets,
+                    "keeps": c.keeps,
+                }),
+                Err(say) => json!(say),
+            };
+            if got != row["expect"] {
+                failures.push(format!("{group} [{i}]: {got}"));
             }
         }
-        assert!(checked >= 17, "{checked} rows");
+        assert!(rows.len() >= 23, "{} rows", rows.len());
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Each row's settings, where its recordings are web/fixtures' (`name (2)` a second copy) and
+    /// hold its channels, given to import's merge of those recordings: the merge, which holds a
+    /// move to within 0.01 of its source's tick and an alignment to within 0.01 of the merged
+    /// one, takes every one, at the row's merged timebase.
+    #[test]
+    fn the_merge_takes_every_rows_settings() {
+        let (mut merged, mut failures) = (0, Vec::new());
+        for (group, i, row) in rows() {
+            let a = &row["args"];
+            let Ok(choice) = chosen(a) else {
+                continue;
+            };
+            let files: Vec<(PathBuf, String)> = (a["inputs"].as_array().unwrap().iter())
+                .map(|i| {
+                    let name = i["name"].as_str().unwrap();
+                    let file = name.strip_suffix(" (2)").unwrap_or(name);
+                    let stem = file.strip_suffix(".tickwave").unwrap_or(file).to_owned();
+                    (crate::testing::fixture(file), stem)
+                })
+                .collect();
+            if files.iter().any(|(f, _)| !f.exists()) {
+                continue;
+            }
+            let open = || -> Result<Vec<merge::Input>, merge::Error> {
+                (files.iter())
+                    .map(|(f, stem)| {
+                        let bytes = std::fs::read(f).unwrap();
+                        merge::Input::read(std::sync::Arc::new(bytes), stem.clone())
+                    })
+                    .collect()
+            };
+            let held = (choice.inputs.iter().zip(open().unwrap())).all(|(i, input)| {
+                let r = &input.recording;
+                let names: Vec<&str> = (r.channels.iter().map(|c| c.name.as_str()))
+                    .chain(r.derived.iter().map(|d| d.name.as_str()))
+                    .collect();
+                i.channels
+                    .iter()
+                    .all(|(own, _)| names.contains(&own.as_str()))
+            });
+            if !held {
+                continue;
+            }
+            let settings = merge::Settings {
+                level: 1,
+                stem: "m".into(),
+                ..choice.settings()
+            };
+            let mut out = std::io::Cursor::new(Vec::new());
+            match merge::merge(&open, &settings, &Quiet, &mut out) {
+                Ok(m) if m.header.timebase == ratio(&a["timebase"]) => merged += 1,
+                Ok(m) => failures.push(format!("{group} [{i}]: at {:?}", m.header.timebase)),
+                Err(e) => failures.push(format!("{group} [{i}]: {e}")),
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        assert!(merged >= 14, "{merged} rows merged");
+    }
+
+    struct Quiet;
+
+    impl escapement_tickwave_import::convert::Progress for Quiet {
+        fn start(
+            &self,
+            _: escapement_tickwave_import::convert::Pass<'_>,
+            _: u64,
+        ) -> escapement_tickwave_import::convert::Step {
+            std::sync::Arc::new(|_| {})
+        }
     }
 }

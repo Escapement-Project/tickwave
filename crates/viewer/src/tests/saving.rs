@@ -631,3 +631,30 @@ fn save_offers_beside_the_capture() {
         assert_eq!(capture.save_destination(), offered);
     }
 }
+
+/// A capture whose tick isn't a round time saves a move of one tick: at 31.5 kHz a tick is
+/// 31.746 µs, which the Time field writes as 30 µs, 0.945 of one, and the converter holds a move
+/// to within 0.01 of a tick. Save writes 32 µs, and the recording it writes holds the channel
+/// moved by that one tick.
+#[test]
+fn a_move_off_a_round_time_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("moved.tickwave");
+    let (ctx, mut app) = shaped(&data().join("import/demo-mixed.sr"), &to);
+    let list = shaping(&mut app);
+    let (c, _) = list.channel_named("D0").unwrap();
+    list.shape.set_offset(c, 1);
+    let chosen = list.chosen().unwrap();
+    assert_eq!(chosen.offsets, [("D0".to_owned(), "32 µs".to_owned())]);
+    let save = format!("Save {}", list.recording);
+    press(&mut app, &ctx, &save);
+    saved(&mut app, &ctx);
+    let capture = app.capture.as_ref().unwrap();
+    let moved = capture.viewer().recording(|r| {
+        let c = r.channel("D0").unwrap();
+        r.shaping(c)
+            .and_then(|s| s.offset.as_ref())
+            .map(|o| o.ticks)
+    });
+    assert_eq!(moved, Some(1));
+}
