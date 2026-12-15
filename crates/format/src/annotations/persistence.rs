@@ -1,15 +1,462 @@
-//! Persistence views: the grammar of a `[[persistence]]` table's anchor, of the window around each
-//! occurrence and of the span its occurrences come from. Held to testdata/view/persistence.json,
-//! whose rows hold `tickwave merge --anchor` too: its edge is split as `edge_anchor` splits one.
+//! Persistence views (ANNOTATIONS.md, "Persistence"): the hand-written file's `[[persistence]]`
+//! tables, held to the recording, and the grammar of a table's anchor, of the window around each
+//! occurrence and of the span its occurrences come from. The grammar is held to
+//! testdata/view/persistence.json, whose rows hold `tickwave merge --anchor` too: its edge is
+//! split as `edge_anchor` splits one.
+
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::items::part_problem;
+use super::overlays::{self, OverlayScale};
+use super::roles::{self, Colour};
+use crate::header::{ChannelKind, Header};
 use crate::model::Ratio;
 use crate::times::exact_ticks;
 
 /// The longest id, label or kind a table gives, in bytes.
 pub const TEXT_BYTES: usize = 200;
+/// The most `[[persistence]]` tables a file holds.
+pub const PERSISTENCES_AT_MOST: usize = 64;
+/// The most traces a table gives.
+pub const TRACES_AT_MOST: usize = 16;
+
+/// A `[[persistence]]` table's keys, its `paint`'s and a trace's.
+pub(crate) const KEYS: [&str; 8] = [
+    "id", "label", "anchor", "around", "span", "paint", "scale", "traces",
+];
+pub(crate) const PAINT_KEYS: [&str; 2] = ["channel", "role"];
+pub(crate) const TRACE_KEYS: [&str; 5] = ["channel", "series", "colour", "dash", "anchor"];
+
+/// Keeps only the occurrences at whose tick `channel` is painted `role`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PaintFilter {
+    pub channel: String,
+    pub role: String,
+}
+
+/// One channel a table folds, and how it looks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PersistenceTrace {
+    pub channel: String,
+    pub series: Option<String>,
+    pub colour: Option<Colour>,
+    /// (dash, gap) pairs, in line widths; None where the table gives none.
+    pub dash: Option<Vec<f64>>,
+    /// Its own anchor, in place of the table's: for each run of a merged recording, say.
+    pub anchor: Option<Anchor>,
+}
+
+/// A `[[persistence]]` table as a reader keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Persistence {
+    pub id: String,
+    pub label: Option<String>,
+    pub anchor: Anchor,
+    /// The window around each occurrence, in ticks from it: start <= 0 < end.
+    pub around: (i64, i64),
+    /// None: the whole recording.
+    pub span: Option<SpanOf>,
+    pub paint: Option<PaintFilter>,
+    /// Given where two or more traces are analog or derived, and only then.
+    pub scale: Option<OverlayScale>,
+    /// One or more, in the table's order.
+    pub traces: Vec<PersistenceTrace>,
+}
+
+/// What the tables are held to besides the recording's header: the roles the sidecar declares,
+/// and the ids of the analyses it keeps and of those it leaves out.
+pub(crate) struct Sidecar<'a> {
+    pub header: &'a Header,
+    pub roles: &'a BTreeSet<&'a str>,
+    pub analyses: BTreeSet<&'a str>,
+    pub left_out: &'a BTreeSet<String>,
+}
+
+/// The tables that hold to the rules, in the file's order, each with its place among the file's
+/// tables, from 0; and every problem. One that breaks a rule is left out.
+#[derive(Debug, Default)]
+pub(crate) struct Read {
+    pub kept: Vec<(usize, Persistence)>,
+    pub problems: Vec<String>,
+}
+
+/// How a problem names table `k`, from 0: by its id where it gives one that reads.
+fn which(k: usize, v: &Value) -> String {
+    match (v.get("id").and_then(Value::as_str)).filter(|id| id.len() <= TEXT_BYTES) {
+        Some(id) => format!("persistence {} ({id:?})", k + 1),
+        None => format!("persistence {}", k + 1),
+    }
+}
+
+/// The tables `tables` give, held to `sidecar`, as `Read` keeps them. Tables past
+/// `PERSISTENCES_AT_MOST` are not read.
+pub(crate) fn read(tables: &[Value], sidecar: &Sidecar<'_>) -> Read {
+    let mut out = Read::default();
+    if tables.len() > PERSISTENCES_AT_MOST {
+        out.problems.push(format!(
+            "the TOML file holds {} [[persistence]] tables, more than {PERSISTENCES_AT_MOST}",
+            tables.len()
+        ));
+    }
+    for (k, v) in tables.iter().take(PERSISTENCES_AT_MOST).enumerate() {
+        let taken = |id: &str| out.kept.iter().any(|(_, p)| p.id == id);
+        match table(v, sidecar, taken) {
+            Ok(p) => out.kept.push((k, p)),
+            Err(problems) => {
+                let which = which(k, v);
+                (out.problems).extend(problems.into_iter().map(|p| format!("{which}: {p}")));
+            }
+        }
+    }
+    out
+}
+
+/// What kind of channel `name` is, as a table holds a trace or an anchor to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind<'h> {
+    Digital,
+    /// Analog, with its unit.
+    Analog(&'h str),
+    /// Derived, with its unit.
+    Derived(&'h str),
+    /// A kind this version doesn't know, which a table is held to nothing of.
+    Other,
+}
+
+fn kind<'h>(header: &'h Header, name: &str) -> Option<Kind<'h>> {
+    if let Some(c) = header.channels.iter().find(|c| c.name == name) {
+        return Some(match &c.data {
+            ChannelKind::Digital { .. } => Kind::Digital,
+            ChannelKind::Analog { unit, .. } => Kind::Analog(unit),
+            ChannelKind::Other { .. } => Kind::Other,
+        });
+    }
+    (header.derived.iter())
+        .find(|d| d.name == name)
+        .map(|d| Kind::Derived(&d.unit))
+}
+
+/// Why `anchor` can't stand against the recording and the sidecar's analyses, where it can't.
+/// An analysis's kinds, as its decoder declares them, are held to it when the analysis binds.
+fn anchor_problem(anchor: &Anchor, sidecar: &Sidecar<'_>) -> Option<String> {
+    match anchor {
+        Anchor::Edge { channel, .. } => match kind(sidecar.header, channel) {
+            Some(Kind::Digital | Kind::Other) => None,
+            Some(Kind::Analog(_)) => Some(format!(
+                "{channel:?} is analog, and an edge anchor is a digital channel's"
+            )),
+            Some(Kind::Derived(_)) => Some(format!(
+                "{channel:?} is a derived channel, and an edge anchor is a digital channel's"
+            )),
+            None => Some(format!("no channel {channel:?}")),
+        },
+        Anchor::Decoded { analysis, kind: k } => {
+            if sidecar.analyses.contains(analysis.as_str()) {
+                return None;
+            }
+            if sidecar.left_out.contains(analysis) {
+                return Some(format!("names analysis {analysis:?}, which is left out"));
+            }
+            let named = format!("{analysis}/{k}");
+            Some(match kind(sidecar.header, &named) {
+                Some(_) => format!(
+                    "no analysis {analysis:?}; {named:?} is a channel, and an edge anchor ends in \
+                     :rise, :fall or :edge"
+                ),
+                None => format!("no analysis {analysis:?}"),
+            })
+        }
+        Anchor::Kind { .. } => None,
+    }
+}
+
+/// The anchor `fields` give, read and held to the recording; None where they give none.
+fn anchor_field(
+    fields: &serde_json::Map<String, Value>,
+    sidecar: &Sidecar<'_>,
+) -> Result<Option<Anchor>, String> {
+    let text = match fields.get("anchor") {
+        None => return Ok(None),
+        Some(Value::String(t)) => t,
+        Some(_) => return Err("anchor is text".into()),
+    };
+    let anchor = Anchor::parse(text).map_err(|e| format!("anchor {e}"))?;
+    match anchor_problem(&anchor, sidecar) {
+        Some(problem) => Err(format!("anchor {text:?}: {problem}")),
+        None => Ok(Some(anchor)),
+    }
+}
+
+/// One trace, as the table gives it, with its channel's kind, or why it doesn't hold.
+fn trace<'h>(v: &Value, sidecar: &Sidecar<'h>) -> Result<(PersistenceTrace, Kind<'h>), String> {
+    let Some(fields) = v.as_object() else {
+        return Err("a trace is a table".into());
+    };
+    if let Some(key) = fields.keys().find(|k| !TRACE_KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "a trace: unknown field {key:?}; a trace takes channel, series, colour, dash and \
+             anchor"
+        ));
+    }
+    let channel = overlays::trace_channel(fields)?;
+    let Some(of) = kind(sidecar.header, &channel) else {
+        return Err(format!("no channel {channel:?}"));
+    };
+    let (series, colour, dash) = overlays::look(fields, &channel)?;
+    let anchor = anchor_field(fields, sidecar).map_err(|e| format!("{channel:?}: {e}"))?;
+    let t = PersistenceTrace {
+        channel,
+        series,
+        colour,
+        dash,
+        anchor,
+    };
+    Ok((t, of))
+}
+
+/// A text field of `fields` held to `TEXT_BYTES`: None where they give none.
+fn text_field(
+    fields: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, String> {
+    match fields.get(key) {
+        None => Ok(None),
+        Some(Value::String(t)) if t.len() <= TEXT_BYTES => Ok(Some(t.clone())),
+        Some(Value::String(_)) => Err(format!("{key} is longer than {TEXT_BYTES} bytes")),
+        Some(_) => Err(format!("{key} is not text")),
+    }
+}
+
+/// One table, as the file gives it, or every problem with it. `taken` says whether a table kept
+/// before this one gives an id.
+fn table(
+    v: &Value,
+    sidecar: &Sidecar<'_>,
+    taken: impl Fn(&str) -> bool,
+) -> Result<Persistence, Vec<String>> {
+    let Some(fields) = v.as_object() else {
+        return Err(vec!["not a table".into()]);
+    };
+    let mut problems = Vec::new();
+    if let Some(key) = fields.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        problems.push(format!(
+            "unknown field {key:?}; a persistence table takes id, label, anchor, around, span, \
+             paint, scale and traces"
+        ));
+    }
+    let id = match text_field(fields, "id") {
+        Ok(Some(id)) => {
+            let problem = if id.is_empty() {
+                Some("an empty id".to_owned())
+            } else if id.chars().any(char::is_whitespace) {
+                Some(format!("id {id:?} holds whitespace"))
+            } else if id.contains('/') {
+                Some(format!("id {id:?} holds a '/'"))
+            } else {
+                taken(&id).then(|| "id is used twice".to_owned())
+            };
+            problems.extend(problem);
+            Some(id)
+        }
+        Ok(None) => {
+            problems.push("id is missing".into());
+            None
+        }
+        Err(e) => {
+            problems.push(e);
+            None
+        }
+    };
+    let label = text_field(fields, "label").unwrap_or_else(|e| {
+        problems.push(e);
+        None
+    });
+    let anchor = match anchor_field(fields, sidecar) {
+        Ok(Some(a)) => Some(a),
+        Ok(None) => {
+            problems.push("anchor is missing".into());
+            None
+        }
+        Err(e) => {
+            problems.push(e);
+            None
+        }
+    };
+    let timebase = sidecar.header.timebase;
+    let around = match fields.get("around") {
+        Some(Value::String(t)) => around(t, timebase)
+            .map_err(|e| problems.push(format!("around {e}")))
+            .ok(),
+        Some(_) => {
+            problems.push("around is text, START..END".into());
+            None
+        }
+        None => {
+            problems.push("around is missing".into());
+            None
+        }
+    };
+    let span = match fields.get("span") {
+        None => None,
+        Some(Value::String(t)) => span(t, timebase, sidecar.header.length)
+            .map_err(|e| problems.push(format!("span {e}")))
+            .ok(),
+        Some(_) => {
+            problems.push("span is text, START..END or @<id>".into());
+            None
+        }
+    };
+    let paint = match fields.get("paint") {
+        None => None,
+        Some(p) => paint(p, sidecar)
+            .map_err(|e| problems.push(format!("paint: {e}")))
+            .ok(),
+    };
+    let mut traces: Vec<(PersistenceTrace, Kind<'_>)> = Vec::new();
+    // Whether every trace read: the scale is held to their count only then.
+    let mut whole = false;
+    match fields.get("traces") {
+        Some(Value::Array(list)) if list.is_empty() => {
+            problems.push("traces names no channel".into());
+        }
+        Some(Value::Array(list)) if list.len() > TRACES_AT_MOST => {
+            problems.push(format!(
+                "traces names {} channels, more than {TRACES_AT_MOST}",
+                list.len()
+            ));
+        }
+        Some(Value::Array(list)) => {
+            whole = true;
+            let mut analog = 0;
+            // A trace without an anchor of its own is under the table's.
+            let under = |t: &PersistenceTrace| t.anchor.as_ref().or(anchor.as_ref()).cloned();
+            for t in list {
+                match trace(t, sidecar) {
+                    Ok((t, _))
+                        if (traces.iter())
+                            .any(|(u, _)| u.channel == t.channel && under(u) == under(&t)) =>
+                    {
+                        whole = false;
+                        problems.push(format!("{:?} is named twice under one anchor", t.channel));
+                    }
+                    Ok((t, of)) => {
+                        if matches!(of, Kind::Analog(_) | Kind::Derived(_)) {
+                            analog += 1;
+                            if analog > overlays::UNDASHED_AT_MOST && t.dash.is_none() {
+                                problems.push(format!(
+                                    "{:?}: an analog trace past the fourth needs a dash of its own",
+                                    t.channel
+                                ));
+                            }
+                        }
+                        traces.push((t, of));
+                    }
+                    Err(p) => {
+                        whole = false;
+                        problems.push(p);
+                    }
+                }
+            }
+        }
+        Some(_) => problems.push("traces is a list of tables".into()),
+        None => problems.push("traces is missing".into()),
+    }
+    let units: Vec<(&str, &str)> = (traces.iter())
+        .filter_map(|(t, of)| match of {
+            Kind::Analog(u) | Kind::Derived(u) => Some((t.channel.as_str(), *u)),
+            _ => None,
+        })
+        .collect();
+    let scale = match fields.get("scale").map(Value::as_str) {
+        None => None,
+        Some(Some("shared")) => Some(OverlayScale::Shared),
+        Some(Some("own")) => Some(OverlayScale::Own),
+        Some(_) => {
+            problems.push("scale is \"shared\" or \"own\"".into());
+            None
+        }
+    };
+    // A channel of a kind this version doesn't know may be analog to a later one, so it may make
+    // up the two a scale needs.
+    let unknown = traces.iter().filter(|(_, of)| *of == Kind::Other).count();
+    match (whole, fields.contains_key("scale"), units.len()) {
+        (true, true, n) if n + unknown < 2 => problems.push(format!(
+            "scale is for two or more analog or derived traces, and this table has {n}"
+        )),
+        (true, false, 2..) => problems.push(
+            "scale is missing: \"shared\" for one range over every analog trace, \"own\" for \
+             one each"
+                .into(),
+        ),
+        _ => {}
+    }
+    if scale == Some(OverlayScale::Shared)
+        && let Some(&(first, unit)) = units.first()
+        && let Some(&(other, theirs)) = units.iter().find(|(_, u)| *u != unit)
+    {
+        problems.push(format!(
+            "a shared scale takes channels of one unit: {first:?} is in {unit:?}, {other:?} in \
+             {theirs:?}"
+        ));
+    }
+    match (id, anchor, around, problems.is_empty()) {
+        (Some(id), Some(anchor), Some(around), true) => Ok(Persistence {
+            id,
+            label,
+            anchor,
+            around,
+            span,
+            paint,
+            scale,
+            traces: traces.into_iter().map(|(t, _)| t).collect(),
+        }),
+        _ => Err(problems),
+    }
+}
+
+/// A table's `paint`, held to the recording and the roles. A role the sidecar doesn't declare
+/// may be one a decoder of its analyses declares, which is held to the decoder when it binds.
+fn paint(v: &Value, sidecar: &Sidecar<'_>) -> Result<PaintFilter, String> {
+    let Some(fields) = v.as_object() else {
+        return Err("a table, { channel, role }".into());
+    };
+    if let Some(key) = fields.keys().find(|k| !PAINT_KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "unknown field {key:?}; paint takes channel and role"
+        ));
+    }
+    let field = |key: &str| match fields.get(key) {
+        Some(Value::String(t)) => Ok(t.clone()),
+        Some(_) => Err(format!("{key} is a name")),
+        None => Err(format!("{key} is missing")),
+    };
+    let (channel, role) = (field("channel")?, field("role")?);
+    match kind(sidecar.header, &channel) {
+        None => return Err(format!("no channel {channel:?}")),
+        Some(Kind::Derived(_)) => {
+            return Err(format!(
+                "{channel:?} is a derived channel, which no annotation or analysis paints"
+            ));
+        }
+        Some(_) => {}
+    }
+    if let Some(problem) = roles::check_name(&role) {
+        return Err(problem);
+    }
+    if !sidecar.roles.contains(role.as_str()) && sidecar.analyses.is_empty() {
+        return Err(format!(
+            "no role {role:?}: the sidecar declares none of that name, and runs no analysis \
+             whose decoder could"
+        ));
+    }
+    Ok(PaintFilter { channel, role })
+}
 
 /// A time a file gives lies within 2^53 ticks of 0 (ANNOTATIONS.md, "Times").
 const TICKS_BELOW: u64 = 1 << 53;
@@ -173,10 +620,6 @@ pub enum SpanOf {
 /// `START..END`'s times in ticks at `timebase`, each to the nearest tick (ANNOTATIONS.md,
 /// "Times"); `shape` says what the text is where it holds no `..`. No time holds `..`, so the
 /// first one splits them, and END may start with a decimal's point, as `.5ns` does.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no table's read calls it yet, only the tests")
-)]
 fn range(text: &str, timebase: Ratio, shape: &str) -> Result<(i64, i64), String> {
     let refused = |why: String| format!("{text:?}: {why}");
     let (start, end) = text.split_once("..").ok_or_else(|| refused(shape.into()))?;
@@ -192,10 +635,6 @@ fn range(text: &str, timebase: Ratio, shape: &str) -> Result<(i64, i64), String>
 
 /// `around`'s window in ticks from the occurrence, at `timebase`: it holds the occurrence, so
 /// START is zero or less and END more, once each is a tick.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no table's read calls it yet, only the tests")
-)]
 pub(crate) fn around(text: &str, timebase: Ratio) -> Result<(i64, i64), String> {
     let shape = "a window is START..END, each a time with its unit, such as -20ns..80ns";
     let (start, end) = range(text, timebase, shape)?;
@@ -214,10 +653,6 @@ pub(crate) fn around(text: &str, timebase: Ratio) -> Result<(i64, i64), String> 
 
 /// `span` in a recording `length` ticks long at `timebase`: `@<id>`, or `START..END` in its own
 /// time, which lies in the capture and ends after it starts, as `[view]`'s span does.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no table's read calls it yet, only the tests")
-)]
 pub(crate) fn span(text: &str, timebase: Ratio, length: i64) -> Result<SpanOf, String> {
     if let Some(id) = text.strip_prefix('@') {
         if id.is_empty() {
