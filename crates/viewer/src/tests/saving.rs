@@ -381,6 +381,52 @@ fn leaving_a_changed_capture_asks_first() {
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_CLOSE), "{said:?}");
 }
 
+/// A capture with a decoder on it and nothing else changed asks before it goes, in words that
+/// name its decoders.
+#[test]
+fn leaving_a_capture_with_a_decoder_names_decoders() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("decoded.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
+    press(&mut app, &ctx, "Decoders");
+    press(&mut app, &ctx, "Add decoder…");
+    let t = std::time::Instant::now();
+    while !quiet(&mut app, &ctx).iter().any(|(l, _)| l == "Clock") {
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(20),
+            "the dialog"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    press(&mut app, &ctx, "Clock");
+    press(&mut app, &ctx, "Save");
+    run_until(&mut app, &ctx, SIZE, "the decoder held", |app| {
+        app.capture.as_ref().unwrap().unsaved()
+    });
+    // The ask's words, as drawn.
+    let asked = |app: &mut App| {
+        let said = quiet(app, &ctx);
+        let words = said
+            .iter()
+            .find(|(l, _)| l.starts_with("The capture isn't saved"));
+        words.map(|(l, _)| l.clone())
+    };
+    frame(&mut app, &ctx, vec![], true, None).drop_without_applying_deltas();
+    let words = asked(&mut app);
+    assert!(
+        words.as_ref().is_some_and(|w| w.contains("decoders")),
+        "{words:?}"
+    );
+    press(&mut app, &ctx, "Keep editing");
+    let other = crate::testing::fixtures().join("energy.tickwave");
+    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    let words = asked(&mut app);
+    assert!(
+        words.as_ref().is_some_and(|w| w.contains("decoders")),
+        "{words:?}"
+    );
+}
+
 /// Every row of testdata/import/converted.json through the list and Save: the list set as the
 /// row's settings say gives those settings, a move and a trim at the ticks the row's times
 /// read as, and the recording Save writes has the facts the row has, which are the CLI's.

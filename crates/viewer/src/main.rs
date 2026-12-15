@@ -227,10 +227,10 @@ const LOSE_ON_OPEN: &str =
 const LOSE_ON_SHAPE_AGAIN: &str =
     "The annotations have changes that aren't saved. Shape again and lose them?";
 /// The asks' words where a capture shaped isn't saved as it stands.
-const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims \
-                                     and notes go with it. Close the window and lose them?";
-const LOSE_CAPTURE_ON_OPEN: &str = "The capture isn't saved: its channels' settings, moves, trims \
-                                    and notes go with it. Open another and lose them?";
+const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims, \
+                                     notes and decoders go with it. Close the window and lose them?";
+const LOSE_CAPTURE_ON_OPEN: &str = "The capture isn't saved: its channels' settings, moves, trims, \
+                                    notes and decoders go with it. Open another and lose them?";
 
 impl Dialog {
     /// What the reader picked once the dialog has closed: none where they cancelled it.
@@ -996,7 +996,7 @@ impl App {
         let Some(leave) = &self.leaving else {
             return;
         };
-        // On a capture shaped, its notes go with the list's settings, moves and trims.
+        // On a capture shaped, its notes and decoders go with the list's settings, moves and trims.
         let capture = (self.capture.as_ref()).is_some_and(|c| c.shaping.is_some());
         let (words, go) = match (leave, capture) {
             // The list's settings, moves and trims go into the merge; the notes don't.
