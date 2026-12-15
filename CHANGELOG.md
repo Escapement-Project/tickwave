@@ -8,6 +8,8 @@ any sample rate.
 A conversion's or a merge's progress, on the Open page and in `tickwave`, counts against a total of
 every channel's items.
 
+After a merge, the Open page says what the merge left out or renamed in sentences.
+
 `tickwave-viewer` merges recordings as the Open page does. Add…, after Open's controls, takes
 another recording, a zip or a capture to merge with the one shown, and its ▾ an export's folder.
 The merge opens shaped. Each recording's rows sit under a band with its name, whose grip moves the
