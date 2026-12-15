@@ -352,8 +352,8 @@ pub fn took(size: u64, seconds: f64, merged: bool) -> String {
     format!("{}, {what} in {seconds} s", format_bytes(size))
 }
 
-/// What a merge left out or renamed, after Save: its notes, which import writes as clauses, each
-/// a sentence.
+/// What a merge carried, left out or renamed, after Save: its notes, which import writes as
+/// clauses, each a sentence.
 pub fn merge_report(notes: &[String]) -> String {
     let sentence = |note: &String| {
         let mut chars = note.chars();

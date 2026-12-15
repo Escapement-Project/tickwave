@@ -145,8 +145,8 @@ export function metaOf(text: string): [string, string][] | string {
 /** The recording's size, and the seconds its conversion or merge took. */
 export const took = (size: number, seconds: number, merged: boolean) => `${formatBytes(size)}, ${merged ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
 
-/** What a merge left out or renamed, after Save: its notes, which import writes as clauses, each a
- * sentence. */
+/** What a merge carried, left out or renamed, after Save: its notes, which import writes as
+ * clauses, each a sentence. */
 export const mergeReport = (notes: readonly string[]) =>
   notes
     .map((note) => {
