@@ -376,6 +376,12 @@ impl<'a> Graph<'a> {
         (self.viewer, self.palette)
     }
 
+    /// The names the host shows channels under (`names`).
+    #[cfg(feature = "decode")]
+    pub(crate) fn shown_names(&self) -> &'a [(usize, &'a str)] {
+        self.names
+    }
+
     /// Whether what moves eases (`motion`), for a widget that wraps it and moves things of its own.
     #[cfg(feature = "decode")]
     pub(crate) fn eases(&self) -> bool {
@@ -598,10 +604,11 @@ impl<'a> Graph<'a> {
         self
     }
 
-    /// Shows each listed channel under the name given, in the names column, the probe's reading
-    /// and AccessKit's labels, as the web view shows a name as it is typed. What names a channel
-    /// to the recording keeps its own name: the lane of notes takes the annotations on it, and a
-    /// row draws the paints on it.
+    /// Shows each listed channel under the name given, in the names column, the probe's reading,
+    /// AccessKit's labels and, with `decoded`, the decoder dialog's channel choosers, as the web
+    /// view shows a name as it is typed. What names a channel to the recording keeps its own name:
+    /// the lane of notes takes the annotations on it, a row draws the paints on it, and a decoder
+    /// reads it.
     pub fn names(mut self, names: &'a [(usize, &'a str)]) -> Self {
         self.names = names;
         self

@@ -18,6 +18,7 @@ use crate::palette::{Palette, mix};
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
+use crate::viewer::Viewer;
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
@@ -985,6 +986,7 @@ impl Widget for DecodedGraph<'_> {
             cursors,
         };
         let (viewer, palette) = graph.borrows();
+        let names = graph.shown_names();
         let timebase = viewer.recording(|r| r.timebase());
         let place = match place {
             Place::Beside(w) if !Panel::fits_beside(ui.available_width(), w) => Place::Under(UNDER),
@@ -1027,7 +1029,7 @@ impl Widget for DecodedGraph<'_> {
             }
             Place::Nowhere => tracked(ui, graph, decode, state, painted, named),
         };
-        dialog(ui, decode, state, palette);
+        dialog(ui, decode, state, palette, (viewer, names));
         response
     }
 }
@@ -1859,10 +1861,17 @@ fn panel(
     }
 }
 
-/// The decoder dialog where open, then what it, a track's name or the host's menu asked of the
+/// The decoder dialog where open, its channels under the names the graph shows them under,
+/// `names` on `viewer`'s channels; then what it, a track's name or the host's menu asked of the
 /// decode this frame: the recording's tables in place of the reader's analyses or the reader's
 /// back, a change from the dialog, or a move or a removal.
-fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palette) {
+fn dialog(
+    ui: &mut Ui,
+    decode: &Decode,
+    state: &mut DecodeState,
+    palette: &Palette,
+    (viewer, names): (&Viewer, &[(usize, &str)]),
+) {
     let mut g = decode.lock();
     let Inner {
         phase,
@@ -1901,10 +1910,15 @@ fn dialog(ui: &mut Ui, decode: &Decode, state: &mut DecodeState, palette: &Palet
                 }
             })
             .collect();
+        let channels = viewer.facts().channels;
+        let shown: Vec<(&str, &str)> = (names.iter())
+            .filter_map(|&(c, n)| Some((channels.get(c)?.name.as_str(), n)))
+            .collect();
         let stack = Stack {
             analyses: configured,
             registry,
             channels: &r.channels,
+            shown: &shown,
             refused: refused.as_deref(),
             cited: r.cited_lines(),
             running: r,

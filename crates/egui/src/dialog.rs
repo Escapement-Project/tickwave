@@ -29,11 +29,11 @@ use crate::palette::Palette;
 use crate::panel::pick::{self, Choice, Pick};
 
 /// A channel as a port's chooser names it: with its edges in all where they are known.
-fn channel_named(running: &Running, c: &str) -> String {
+fn channel_named(running: &Running, c: &str, shown: &str) -> String {
     match running.edges_of(c) {
-        Some(1) => format!("{c} (1 edge)"),
-        Some(n) => format!("{c} ({} edges)", escapement_tickwave_decode::grouped(n)),
-        None => c.to_owned(),
+        Some(1) => format!("{shown} (1 edge)"),
+        Some(n) => format!("{shown} ({} edges)", escapement_tickwave_decode::grouped(n)),
+        None => shown.to_owned(),
     }
 }
 
@@ -72,6 +72,9 @@ pub(crate) struct Stack<'a> {
     pub registry: &'a Registry,
     /// The recording's channels a wire port can read, by name.
     pub channels: &'a [String],
+    /// The name a channel shows under, by its name in the recording, where the host's graph gives
+    /// it another (`Graph::names`).
+    pub shown: &'a [(&'a str, &'a str)],
     /// Why the last change asked for was refused: the form that sent it reads it the next frame.
     pub refused: Option<&'a str>,
     /// Each decoded item the sidecar cites, and where it stands: current, pending or missing,
@@ -81,6 +84,15 @@ pub(crate) struct Stack<'a> {
     /// (`Running::fits`, `not_bound`).
     pub running: &'a Running,
     pub recipe: &'a Recipe,
+}
+
+impl Stack<'_> {
+    /// The name channel `c` shows under: the host's, else its own.
+    fn name<'c>(&'c self, c: &'c str) -> &'c str {
+        (self.shown.iter())
+            .find(|(r, _)| *r == c)
+            .map_or(c, |(_, n)| n)
+    }
 }
 
 /// What the dialog keeps between frames, and what a track's name or the host's menu asks of the
@@ -692,7 +704,7 @@ impl<'a> Dialog<'a> {
                         table.id.clone(),
                         p.name.to_string(),
                     ))
-                    .selected_text(self.figures(pick.clone().unwrap_or_else(|| "none".to_owned())))
+                    .selected_text(self.figures(pick.as_deref().map_or("none", |c| stack.name(c))))
                     .show_ui(ui, |ui| {
                         if p.optional {
                             ui.selectable_value(&mut pick, None, "none");
@@ -701,7 +713,7 @@ impl<'a> Dialog<'a> {
                             ui.selectable_value(
                                 &mut pick,
                                 Some(c.clone()),
-                                channel_named(stack.running, c),
+                                channel_named(stack.running, c, stack.name(c)),
                             );
                         }
                     })
