@@ -138,8 +138,54 @@ render as many figures from it as you like.
 The sidecar's aliases of decoded items join the lane of notes at their anchors, as in the viewer.
 One whose item the decode doesn't hold draws dashed in the attention ink.
 
+## Persistence views
+
+`--persistence` draws one of the sidecar's persistence views in place of a window: every occurrence
+of its anchor laid over the others, each pixel shaded by the share of the occurrences that pass
+through it ([Persistence views](viewer.md#persistence-views)). Here the sidecar holds the SWD
+example's decoder and one persistence view, of SWCLK and SWDIO at each rise of SWCLK where the
+target drives SWDIO:
+
+```toml
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[persistence]]
+id = "target"
+label = "SWDIO where the target drives it, at each SWCLK rise"
+anchor = "SWCLK:rise"
+around = "-200ns..800ns"
+paint = { channel = "SWDIO", role = "target" }
+traces = [{ channel = "SWCLK" }, { channel = "SWDIO" }]
+```
+
+```sh
+tickwave render identify-swd.tickwave --sidecar target.annotations.toml --persistence target \
+    --width 720 -o target.svg
+```
+
+![tickwave render's drawing of the persistence view "target" of identify-swd.tickwave, from −200 ns to 800 ns around each SWCLK rise the target drives SWDIO at: SWCLK rises at 0 and falls at about 500 ns, and SWDIO's two levels change in a narrow band of strokes just after 0. The key over the rows reads "share of 4,716 occurrences", and the time axis runs from −100 ns to 700 ns](img/render/target-day.webp)
+
+Render lays out the rows and shades them as the viewer does, with the key over the rows. In an SVG,
+the axis, the names and the key stay vectors. Each trace's shade is its colour under a mask, an
+image of its opacities at the PNG's pixels, so it follows the reader's day or night as the rest of
+the SVG does.
+
+Render folds every occurrence before it draws. Where the table needs decoded items, as this one's
+`paint` does, it decodes the recording first, as it does for the tracks above: from the decode
+record where it's current, else from the start, saying so first. While it folds, it shows how many
+occurrences it has folded.
+
+A table the sidecar doesn't have, or leaves out with a problem, stops the render, and so does an
+anchor or a `paint` role no decoder declares. `--persistence` takes the place of `--window`,
+`--annotation`, `--channel`, `--no-overlays`, `--values` and `--oversample`, and refuses them.
+
 ## Where next
 
 - [The viewer](viewer.md): what each row, scale and track shows, which a figure shows the same way.
 - [The converter](converter.md): every other command of `tickwave`.
-- [Sidecar](../../ANNOTATIONS.md): the stored view, overlays and decoders a figure draws by.
+- [Sidecar](../../ANNOTATIONS.md): the stored view, overlays, decoders and persistence views a
+  figure draws by.

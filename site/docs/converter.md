@@ -7,10 +7,10 @@
 - `info` describes a recording, and with `--drift` measures how far two instruments' clocks drift apart.
 - `open` shows a recording in your browser, served from your computer.
 - `verify` checks a recording against the capture it came from, or on its own.
-- `annotations check` checks a recording's sidecar of annotations, and the decoded items it and a page cite.
+- `annotations check` checks a recording's sidecar of annotations, the decoded items it and a page cite, and the persistence views a page shows.
 - `bundle` writes a copy of a recording with its sidecar inside.
 - `decode` runs protocol decoders over a recording, and writes their decode record into it.
-- `render` draws a window of a recording as an SVG or a PNG, which [Rendering a figure](render.md) covers.
+- `render` draws a window of a recording, or one of its persistence views, as an SVG or a PNG, which [Rendering a figure](render.md) covers.
 - `repair` finishes a recording cut off before its end.
 - `recut` writes a recording that a recorder flushed often again, in blocks of the usual size.
 
@@ -411,6 +411,22 @@ Error: 2 problems
 `--full` checks what the record gives against the decoders themselves. It resolves each alias and citation as `--decode` does, then again by decoding from the start of the recording, and compares the two items: their span, parent, status, fields, links and parts. It doesn't compare their elements, the sequences of bits and states an item lists, because the decode record holds none and the check keeps none. It compares each field's value as its decoder wrote it, so two values that print alike still differ. An item's parts are the items whose parent it is, not their parts in turn. Where the two differ, the check names the citation and the first difference, and exits with status 4. That's a fault in tickwave, as a broken record is. Without a current record there's nothing to compare, and it exits as `--decode` does.
 
 The decode holds only the items an alias or a citation names, and the items their labels read through links, so it holds little however long the recording.
+
+### Checking a persistence view
+
+A sidecar's `[[persistence]]` tables declare persistence views ([Persistence](annotations.html#persistence)), and a page shows one by its id ([Persistence views](viewer.html#persistence-views)). The check holds every table to the sidecar's rules. A view with no occurrence in its span breaks no rule of the file, but a page shouldn't publish one. `--persistence` checks a view a page shows: the sidecar has the table and keeps it, and each of its anchors has an occurrence in its span. Give it once for each view. Here the sidecar holds the `rises` table from the viewer's doc:
+
+```sh
+tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --persistence rises --persistence nope
+```
+
+```text
+identify-swd.annotations.toml: 1 persistence view has an occurrence of each anchor
+identify-swd.annotations.toml: --persistence nope: the sidecar has no [[persistence]] table "nope"
+Error: 1 problem
+```
+
+For a view whose anchor has none, it says "no occurrence in its span", or "no occurrence in the recording" for a table without a `span`. The check stops at each anchor's first occurrence, so it counts none. Where the table needs decoded items, for its anchor, its `paint` or an alias its `span` names, it decodes as `--decode` does, and exits with the same statuses. With `--json`, it prints an object: `annotations`, and `persistence`, the id of each view it checked.
 
 ## Bundling a sidecar into its recording
 
