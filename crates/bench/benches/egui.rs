@@ -14,7 +14,13 @@
 //! grip held and dragged 10 points right, a point a frame, the counted frame a point further
 //! (`grip_dragged`): the moves wait for the let-go, so nothing is asked, and the frame moves DIO1,
 //! looks for an edge of another lane within 6 points of one of its own, and draws it moved from
-//! the answer held.
+//! the answer held. And the painted one shaped with its channels in two groups, as two inputs of a
+//! merge, I, DIO0 and DIO1 one and DIO2 and DIO3 the other, the second aligned 0.2 s later, its
+//! moved answer landed: a head band and its grip above each group's rows (`grouped`); and the
+//! plain one so grouped with the second group's grip pressed and dragged 10 points right, a point
+//! a frame, the counted frame a point further (`head_dragged`): the frame aligns the group, looks
+//! for an edge of the other group's lanes within 6 points of one of its own, says the alignment
+//! beside the pointer, and draws its lanes moved from the answer held.
 //!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
@@ -241,6 +247,43 @@ fn shifted(capture: Capture) -> Host {
     host
 }
 
+/// `shaped`'s with I, DIO0 and DIO1 in one group and DIO2 and DIO3 in another, aligned 0.2 s later,
+/// its moved answer landed.
+fn grouped(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    let mut shape = shape();
+    shape.set_groups(vec![
+        ("first".into(), vec![1, 4, 5]),
+        ("second".into(), vec![6, 7]),
+    ]);
+    shape.set_align(1, SECOND / 5);
+    host.shape = Some(shape);
+    settle(&mut host);
+    host
+}
+
+/// `grouped`'s on `capture`, the second group's grip pressed and dragged 10 points right, a point a
+/// frame, and the pointer a point further for the frame counted. The grip is at the names
+/// column's left, on the head band above DIO2's lane, the second above the time axis: 22 points
+/// tall over lanes 24 points tall, as the axis is.
+fn head_dragged(capture: Capture) -> Host {
+    let mut host = grouped(capture);
+    let r = host.rect;
+    let at = Pos2::new(r.left() + 7.0, r.bottom() - 83.0);
+    host.pointer = Some(at);
+    frame(&mut host);
+    host.button = Some(true);
+    frame(&mut host);
+    for x in 1..=10 {
+        host.pointer = Some(at + vec2(x as f32, 0.0));
+        frame(&mut host);
+    }
+    let aligned = host.shape.as_ref().map(|s| s.align(1));
+    assert_ne!(aligned, Some(SECOND / 5), "the grip took the drag");
+    host.pointer = Some(at + vec2(11.0, 0.0));
+    host
+}
+
 /// `shaped`'s on `capture`, DIO1's grip pressed and dragged 10 points right, a point a frame, and
 /// the pointer a point further for the frame counted. The grip is at the names column's left, and
 /// DIO1's lane the third above the time axis, which is 24 points tall, as each lane is.
@@ -276,6 +319,8 @@ fn grip_dragged(capture: Capture) -> Host {
 #[bench::shaped(args = (Capture::Painted,), setup = shaped)]
 #[bench::shifted(args = (Capture::Painted,), setup = shifted)]
 #[bench::grip_dragged(args = (Capture::Verge,), setup = grip_dragged)]
+#[bench::grouped(args = (Capture::Painted,), setup = grouped)]
+#[bench::head_dragged(args = (Capture::Verge,), setup = head_dragged)]
 fn graph_frame(mut host: Host) -> Host {
     black_box(frame(&mut host));
     host

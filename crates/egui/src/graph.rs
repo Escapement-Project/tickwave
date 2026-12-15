@@ -581,7 +581,12 @@ impl<'a> Graph<'a> {
     /// With the channels in groups (`ShapeState::set_groups`), a band with a group's name heads
     /// each run of its rows in the host's order, every row of a group draws at its group's
     /// alignment on top of its own move, and a channel's grip moves its row only among its group's
-    /// rows.
+    /// rows. A grip on each group's first band aligns the group: a drag sideways moves it by the
+    /// ticks the pointer crosses, an edge of it landing on another row's edge shown within 6
+    /// points, and on its let-go within 24, unless Alt is held, and beside the pointer it says the
+    /// alignment; held at the plot's edge it scrolls the window that way. With its focus, ← →
+    /// move the group about a point's worth, ten with Shift. It comes before its rows' grips in the
+    /// focus order, and says what it changed as `ShapeChange::Aligned`.
     ///
     /// A frame whose moves differ from those the graph last gave its viewer gives them, and the
     /// viewer reads its recording moved (`Recording::moved`) from its next query on; while a drag
@@ -869,6 +874,8 @@ pub enum ShapeChange {
         channel: usize,
         before: Option<usize>,
     },
+    /// Group `group`'s alignment in the host's `ShapeState`.
+    Aligned { group: usize },
 }
 
 /// What a graph drew in its last frame: the window across its plot, and the trace's value range.
@@ -2674,8 +2681,16 @@ impl Widget for Graph<'_> {
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
         // After the handles, a row's grip then its bars, the order Tab takes them in; before the
         // moves are given, so a drag let go of gives them this frame.
-        let (shape_change, controls) =
-            self.shape_controls(ui, id, &layout, &facts, held.as_ref(), &view, &mut memory);
+        let (shape_change, controls) = self.shape_controls(
+            ui,
+            id,
+            &layout,
+            &facts,
+            held.as_ref(),
+            &view,
+            extent.as_ref(),
+            &mut memory,
+        );
         let shifts = self.shape_moves(&facts, held.as_ref(), &mut memory);
         let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
             .map(|(channel, &rect)| draw::TraceRow {

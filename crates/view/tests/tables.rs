@@ -105,8 +105,13 @@ fn bit(v: &Value) -> bool {
     }
 }
 
+/// The functions of a table that egui answers, not the view core: a grip's words, which egui's
+/// graph says and its own tests hold to shape.json.
+const EGUI: &[&str] = &["grip_label", "aligned_by"];
+
 /// Runs every row of `name`'s table through `call`, which gets a row's function, its arguments
-/// and, for a row's `then`, the result before it. A row only the web answers is left out.
+/// and, for a row's `then`, the result before it. A row only the web answers, or one egui does
+/// (`EGUI`), is left out.
 fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
     let t = table(name);
     let mut failures = Vec::new();
@@ -114,7 +119,7 @@ fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
     for group in t["tests"].as_array().unwrap() {
         let test = group["name"].as_str().unwrap();
         for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
-            if row["only"] == "web" {
+            if row["only"] == "web" || EGUI.contains(&row["fn"].as_str().unwrap()) {
                 continue;
             }
             rows += 1;
