@@ -3,6 +3,9 @@
 //! recording that opens bundled with a sidecar, and merged with a fixture, as convert-wasm's
 //! `merge` does, the merge then verified against its inputs. Half the merges anchor each input on
 //! its first digital channel's first rise, so a crafted recording's blocks reach the edge search.
+//! Over 6, the first byte also shapes the merge, a bit each: a keep (1) and a move (2) on the
+//! crafted recording's first channel and a stretch on the recording (4), each a channel the merge
+//! encodes where it can't copy it, and the fixture aligned by 7 merged ticks (8).
 #![no_main]
 
 use std::sync::{Arc, LazyLock};
@@ -71,19 +74,33 @@ fuzz_target!(|data: &[u8]| {
                 merge::Input::read(Arc::new(SWD), "swd")?,
             ])
         };
-        // Input 2 takes an anchor only where input 1 does.
+        // Input 2 takes an anchor only where input 1 does, and an alignment only where it has no
+        // anchor: a merge refuses an input with both.
         let anchors = (mode % 6 == 5).then(|| first_rise(h)).flatten();
-        let inputs = match anchors {
+        let shaped = mode / 6;
+        let first = h.channels.first().map(|c| c.name.clone());
+        let mut inputs = match anchors {
             Some(a) => [Some(a), SWD_RISE.clone()]
                 .map(|anchor| merge::InputSettings {
                     anchor,
                     ..merge::InputSettings::default()
                 })
                 .to_vec(),
-            None => Vec::new(),
+            None => vec![merge::InputSettings::default(); 2],
         };
+        if shaped & 4 != 0 {
+            inputs[0].stretch = Some("+20ppm".into());
+        }
+        if shaped & 8 != 0 && inputs[1].anchor.is_none() {
+            inputs[1].align = Some("7".into());
+        }
+        let named = |what: u8| first.clone().filter(|_| shaped & what != 0);
         let settings = merge::Settings {
             inputs,
+            keeps: (named(1).into_iter())
+                .map(|c| (c, Some("1".into()), Some("100000".into())))
+                .collect(),
+            offsets: named(2).into_iter().map(|c| (c, "1".into())).collect(),
             level: 1,
             block_kib: 4,
             ..merge::Settings::default()
