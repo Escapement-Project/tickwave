@@ -514,7 +514,7 @@ fn save_writes_the_merge_the_cli_writes() {
         "the stems joined by +, beside the first"
     );
     let to = dir.path().join(format!("{stem}.tickwave"));
-    app.save_to = Some(to.clone());
+    crate::testing::set_save_to(&ctx, to.clone());
 
     let inputs = case["inputs"].as_array().unwrap();
     let pairs = |v: &serde_json::Value| -> Vec<(String, String)> {
@@ -660,9 +660,9 @@ fn a_merges_save_cancelled_leaves_the_list_and_no_partial() {
     let ctx = desktop_context();
     let (dir, mut app) = merging(&ctx);
     let to = dir.path().join("cancelled.tickwave");
-    app.save_to = Some(to.clone());
+    crate::testing::set_save_to(&ctx, to.clone());
     let gate = crate::testing::Gate::shut();
-    app.conversion_gate = Some(std::sync::Arc::clone(&gate));
+    crate::testing::hold_passes(&ctx, Some(std::sync::Arc::clone(&gate)));
     let label = "Save identify-swd+energy.tickwave";
     let save = node(&nodes(&mut app, &ctx), label).rect;
     press(&mut app, &ctx, label);
@@ -711,7 +711,7 @@ fn a_merges_save_cancelled_leaves_the_list_and_no_partial() {
     assert!(!to.exists());
     assert_eq!(node(&nodes(&mut app, &ctx), label).rect, save);
 
-    app.conversion_gate = None;
+    crate::testing::hold_passes(&ctx, None);
     press(&mut app, &ctx, label);
     saved(&mut app, &ctx);
     assert!(to.exists() && partials(dir.path()).is_empty());
@@ -725,7 +725,7 @@ fn save_says_what_a_merges_list_cant_save() {
     let ctx = desktop_context();
     let (dir, mut app) = merging(&ctx);
     let to = dir.path().join("refused.tickwave");
-    app.save_to = Some(to.clone());
+    crate::testing::set_save_to(&ctx, to.clone());
     let refused = |app: &mut App, said: &str| {
         assert!(
             !app.capture.as_mut().unwrap().save_check(),

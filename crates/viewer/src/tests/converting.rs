@@ -328,7 +328,7 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
     app.spools = spools.path().to_owned();
     let before = settled(&mut app, &ctx, "the recording shown");
     let gate = Gate::shut();
-    app.conversion_gate = Some(Arc::clone(&gate));
+    crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
     let said = "Checking the export's edges";
     let during = run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
@@ -371,7 +371,6 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
     output.drop_without_applying_deltas();
     assert!(live, "the pass is read out");
     assert!(!during.iter().any(|(l, _)| l == "Stop"), "{during:?}");
-    let progress = Arc::clone(&app.opening.as_ref().unwrap().converting.as_ref().unwrap().0);
     press(&mut app, &ctx, "Cancel");
     assert!(app.opening.is_none(), "put away");
     let after = quiet(&mut app, &ctx);
@@ -401,9 +400,9 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    let started = progress.started.load(std::sync::atomic::Ordering::Relaxed);
+    let started = gate.arrived.load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(started, 1, "it stopped in the pass Cancel found it in");
-    app.conversion_gate = None;
+    crate::testing::hold_passes(&ctx, None);
     dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
     settled(&mut app, &ctx, "the second conversion");
     assert_eq!(app.error, None);

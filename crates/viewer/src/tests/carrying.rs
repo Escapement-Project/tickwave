@@ -16,7 +16,7 @@ use crate::annotation_edit::HELD;
 fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
-    app.save_to = Some(to.to_owned());
+    crate::testing::set_save_to(&ctx, to.to_owned());
     dropping(&mut app, &ctx, &[capture.to_owned()]);
     settled(&mut app, &ctx, "the conversion");
     (ctx, app)

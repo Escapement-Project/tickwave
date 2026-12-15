@@ -275,12 +275,6 @@ struct App {
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
     closing: bool,
-    /// Where a test holds a conversion's passes, a Save's among them.
-    #[cfg(test)]
-    conversion_gate: Option<Arc<testing::Gate>>,
-    /// Where a test's Save writes, in place of a file dialog.
-    #[cfg(test)]
-    save_to: Option<PathBuf>,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -321,10 +315,6 @@ impl App {
             address: None,
             leaving: None,
             closing: false,
-            #[cfg(test)]
-            conversion_gate: None,
-            #[cfg(test)]
-            save_to: None,
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
@@ -664,7 +654,7 @@ impl App {
     fn convert(&mut self, ctx: &Context, chosen: files::CaptureFiles, items: Vec<Item>) {
         let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
         let name = capture_words::capture_name(chosen.kind, &chosen.stem, first);
-        let progress = self.progress(ctx);
+        let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
             convert::open(ctx, &chosen, &items, &spools, &worker, cancelled)
@@ -764,7 +754,7 @@ impl App {
     /// each pass has got; Cancel puts it away and leaves what is shown.
     fn merge(&mut self, ctx: &Context, adding: merge::Adding) {
         let name = format!("{}.tickwave", adding.name());
-        let progress = self.progress(ctx);
+        let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
             merge::add(ctx, adding, &spools, &worker, cancelled)
@@ -772,14 +762,6 @@ impl App {
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
         }
-    }
-
-    /// The progress of a conversion or a merge, which a test holds at `conversion_gate`.
-    fn progress(&self, ctx: &Context) -> Arc<convert::Progress> {
-        #[cfg(not(test))]
-        return convert::Progress::new(ctx);
-        #[cfg(test)]
-        return convert::Progress::gated(ctx, self.conversion_gate.clone());
     }
 
     /// The pick list under the toolbar while a set of several recordings is taken: the web's
@@ -926,7 +908,7 @@ impl App {
             return;
         }
         #[cfg(test)]
-        if let Some(to) = self.save_to.clone() {
+        if let Some(to) = testing::save_to(ctx) {
             return self.start_save(ctx, to, bundle);
         }
         let destination = capture.save_destination();
@@ -949,7 +931,7 @@ impl App {
     /// Saves the shaped capture or merge to `destination`, with the sidecar it carries where
     /// `bundle`, the toolbar's line saying why where it can't.
     fn start_save(&mut self, ctx: &Context, destination: PathBuf, bundle: bool) {
-        let progress = self.progress(ctx);
+        let progress = convert::Progress::new(ctx);
         if let Some(capture) = &mut self.capture {
             capture.start_save(ctx, destination, bundle, progress);
         }
@@ -1938,8 +1920,6 @@ mod tests {
             address: None,
             leaving: None,
             closing: false,
-            conversion_gate: None,
-            save_to: None,
             #[cfg(feature = "figures")]
             figures: None,
         }

@@ -34,11 +34,6 @@ pub struct Progress {
     merging: AtomicBool,
     taken: Arc<AtomicU64>,
     total: AtomicU64,
-    /// Where a test holds each pass once it has said what it is, and how many passes started.
-    #[cfg(test)]
-    gate: Option<Arc<crate::testing::Gate>>,
-    #[cfg(test)]
-    pub started: std::sync::atomic::AtomicUsize,
 }
 
 impl Progress {
@@ -50,19 +45,7 @@ impl Progress {
             merging: AtomicBool::new(false),
             taken: Arc::new(AtomicU64::new(0)),
             total: AtomicU64::new(0),
-            #[cfg(test)]
-            gate: None,
-            #[cfg(test)]
-            started: std::sync::atomic::AtomicUsize::new(0),
         })
-    }
-
-    /// A conversion whose every pass waits at `gate` once it has started.
-    #[cfg(test)]
-    pub fn gated(ctx: &egui::Context, gate: Option<Arc<crate::testing::Gate>>) -> Arc<Self> {
-        let mut progress = Arc::into_inner(Self::new(ctx)).expect("held once");
-        progress.gate = gate;
-        Arc::new(progress)
     }
 
     /// The passes from here on are a merge's.
@@ -99,12 +82,7 @@ impl convert::Progress for Progress {
         self.taken.store(0, Ordering::Relaxed);
         self.ctx.request_repaint();
         #[cfg(test)]
-        {
-            self.started.fetch_add(1, Ordering::Relaxed);
-            if let Some(gate) = &self.gate {
-                gate.pass();
-            }
-        }
+        crate::testing::pass_gate(&self.ctx);
         let (taken, ctx) = (Arc::clone(&self.taken), self.ctx.clone());
         Arc::new(move |n| {
             taken.fetch_add(n, Ordering::Relaxed);

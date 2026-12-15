@@ -3,7 +3,7 @@
 //! `<destination>.partial`; Cancel in Save's place while it runs; Shape again in its place after;
 //! what the list can't save said on the toolbar's line; and the ask before a changed capture is
 //! lost. Every row of testdata/import/converted.json goes through the list and Save, and the
-//! recording saved has the facts the CLI's has. The tests write where `App::save_to` says, so no
+//! recording saved has the facts the CLI's has. The tests write where `testing::set_save_to` says, so no
 //! file dialog opens.
 
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ impl Progress for Quiet {
 fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
-    app.save_to = Some(to.to_owned());
+    crate::testing::set_save_to(&ctx, to.to_owned());
     dropping(&mut app, &ctx, &[capture.to_owned()]);
     settled(&mut app, &ctx, "the conversion");
     assert!(app.capture.as_ref().is_some_and(|c| c.shaping.is_some()));
@@ -119,7 +119,7 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     frame(&mut app, &ctx, vec![key(egui::Key::Escape)], false, None).drop_without_applying_deltas();
     // A conversion would write the same bytes: a pass run would stop here.
     let gate = Gate::shut();
-    app.conversion_gate = Some(Arc::clone(&gate));
+    crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     assert_eq!(gate.reached.load(std::sync::atomic::Ordering::Relaxed), 0);
@@ -207,7 +207,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_partial() {
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     shaping(&mut app).fields_as("", "a title", "", 19, 1024);
     let gate = Gate::shut();
-    app.conversion_gate = Some(Arc::clone(&gate));
+    crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     let before = quiet(&mut app, &ctx);
     let save = place(&before, "Save swd50-cut.tickwave");
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
@@ -274,7 +274,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_partial() {
     out.drop_without_applying_deltas();
     assert_eq!(on, [Some(false); 3], "on again");
 
-    app.conversion_gate = None;
+    crate::testing::hold_passes(&ctx, None);
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     assert!(to.exists() && partials(dir.path()).is_empty());
@@ -549,7 +549,7 @@ fn a_save_under_way_goes_with_the_window() {
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     shaping(&mut app).fields_as("", "a title", "", 19, 1024);
     let gate = Gate::shut();
-    app.conversion_gate = Some(Arc::clone(&gate));
+    crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
         gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0

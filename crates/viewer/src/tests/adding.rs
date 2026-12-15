@@ -295,7 +295,7 @@ fn a_cancelled_add_leaves_what_was_shown() {
         let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
         app.spools = spools.path().to_owned();
         let gate = Gate::shut();
-        app.conversion_gate = Some(Arc::clone(&gate));
+        crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
         app.add(&ctx, vec![add.clone()], None);
         run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
             gate.reached.load(Ordering::Relaxed) > 0
@@ -325,7 +325,7 @@ fn a_cancelled_add_leaves_what_was_shown() {
             );
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        app.conversion_gate = None;
+        crate::testing::hold_passes(&ctx, None);
         app.add(&ctx, vec![add.clone()], None);
         settled(&mut app, &ctx, "the Add again");
         assert_eq!(app.error, None, "{add:?}");
@@ -395,9 +395,9 @@ fn add_sits_after_opens_controls_and_asks_where_it_loses_notes() {
     settled(&mut shaped, &ctx, "swd50-cut");
     press(&mut shaped, &ctx, "Take analog_0");
     let to = tempfile::tempdir().unwrap();
-    shaped.save_to = Some(to.path().join("saved.tickwave"));
+    crate::testing::set_save_to(&ctx, to.path().join("saved.tickwave"));
     let gate = Gate::shut();
-    shaped.conversion_gate = Some(Arc::clone(&gate));
+    crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));
     press(&mut shaped, &ctx, "Save swd50-cut.tickwave");
     run_until(&mut shaped, &ctx, SIZE, "the Save's first pass", |_| {
         gate.reached.load(Ordering::Relaxed) > 0
