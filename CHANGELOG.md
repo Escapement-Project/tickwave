@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+A sidecar of format `tickwave-annotations/1.3` may hold `[[persistence]]` tables. Each declares a
+persistence view: a window around every occurrence of an anchor, laid over the others as a scope's
+persistence display lays its sweeps, each pixel shaded by the share of the occurrences that pass
+through it. An anchor is a digital channel's rises, falls or edges, the start of each decoded item
+of a kind, or of each annotation of a kind. A table can take its occurrences from one span, and
+keep only those where a channel is painted a role. `persistence="<id>"` shows one in a view or an
+inset in place of the timeline, growing denser as its key counts the occurrences in. In a view,
+cursors and a selection measure time from the anchor. The Open page lists a recording's persistence
+views in a dropdown, and its link names the one shown. `tickwave render --persistence <id>` draws
+one as an SVG or a PNG, and `tickwave annotations check --persistence <id>` fails where a page's
+view is missing, left out or has no occurrence. `tickwave-persistences` tells a page an element's
+views, and `tickwave-persistence` when one's fold starts and completes. tickwave 0.2.0 and earlier
+read such a sidecar without its persistence views, and say so in a note.
+
 `tickwave merge --anchor` lines recordings up by an event each one saw: the start of an annotation,
 `@<id>`, or a digital channel's first rising or falling edge, `<channel>:rise` or `<channel>:fall`,
 at or after `@<time>` where one is given. Each recording moves so its anchor lands on the first
