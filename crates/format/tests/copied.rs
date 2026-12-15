@@ -692,6 +692,31 @@ fn a_frame_or_span_the_writer_cant_take_is_refused() {
     );
 }
 
+/// A copied block whose first item comes before the writer's promise is refused, a digital
+/// channel's and an analog one's alike, as `edge` and `sample` refuse that item.
+#[test]
+fn a_copied_block_before_the_promise_is_refused() {
+    let source = file_of(kinds());
+    let index = Index::of_file(&source).unwrap();
+    let h = &index.footer.header;
+    let mut kinds = Vec::new();
+    for (c, ch) in h.channels.iter().enumerate() {
+        let b = blocks(&index, &source, c);
+        let (first, frame) = &b[0];
+        let mut w = writer(h);
+        first_runs(&mut w, h);
+        w.promise(first.end).unwrap();
+        let got = w.copy_block(c, first.start..first.end, frame, first.row.decoded_length);
+        assert!(
+            matches!(got, Err(WriteError::BeforePromise { promise, .. }) if promise == first.end),
+            "{}: {got:?}",
+            ch.name
+        );
+        kinds.push(matches!(ch.data, ChannelKind::Digital { .. }));
+    }
+    assert!(kinds.contains(&true) && kinds.contains(&false));
+}
+
 #[test]
 fn a_copied_blocks_items_meet_the_rules_edge_and_sample_hold_items_to() {
     // An edge inside a gap given before the block: `edge`'s own refusal, nothing taken.

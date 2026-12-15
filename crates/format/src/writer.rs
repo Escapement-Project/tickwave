@@ -2187,13 +2187,30 @@ impl Writer {
             .map_err(|e| copied(format!("doesn't decode: {e}")))?;
         // Every check the items' first and last can fail, before anything is taken: the items
         // ascend, and a channel's mapping keeps their order.
-        let outside = |t: i64| {
-            copied(format!(
-                "holds an item at axis tick {t}, outside its span, {} to {}",
-                span.start, span.end
-            ))
-        };
         let promise = self.promise_of(c);
+        // The first and last items' axis ticks, against the promise and the span.
+        let within = |t0: i64, t1: i64| {
+            let outside = |t: i64| {
+                copied(format!(
+                    "holds an item at axis tick {t}, outside its span, {} to {}",
+                    span.start, span.end
+                ))
+            };
+            if t0 < promise {
+                return Err(WriteError::BeforePromise {
+                    channel: self.name(c),
+                    tick: t0,
+                    promise,
+                });
+            }
+            if t0 < span.start {
+                return Err(outside(t0));
+            }
+            if t1 >= span.end {
+                return Err(outside(t1));
+            }
+            Ok(())
+        };
         let taken = match &self.chans[c].data {
             Data::Digital(d) => {
                 let (mut first, mut last, mut n) = (0, 0, 0usize);
@@ -2230,19 +2247,7 @@ impl Writer {
                             to: g.to,
                         });
                     }
-                    if t0 < promise {
-                        return Err(WriteError::BeforePromise {
-                            channel: self.name(c),
-                            tick: t0,
-                            promise,
-                        });
-                    }
-                    if t0 < span.start {
-                        return Err(outside(t0));
-                    }
-                    if t1 >= span.end {
-                        return Err(outside(t1));
-                    }
+                    within(t0, t1)?;
                 }
                 None
             }
@@ -2270,20 +2275,7 @@ impl Writer {
                 if n > 0 {
                     let grid = a.grid;
                     let at = |i: u64| self.place_units(c, grid.place(run, a.count + i), grid);
-                    let (t0, t1) = (at(0)?, at(n as u64 - 1)?);
-                    if t0 < promise {
-                        return Err(WriteError::BeforePromise {
-                            channel: self.name(c),
-                            tick: t0,
-                            promise,
-                        });
-                    }
-                    if t0 < span.start {
-                        return Err(outside(t0));
-                    }
-                    if t1 >= span.end {
-                        return Err(outside(t1));
-                    }
+                    within(at(0)?, at(n as u64 - 1)?)?;
                 }
                 Some((values, run, a.next_run.is_some()))
             }
