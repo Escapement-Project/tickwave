@@ -105,7 +105,10 @@ enum Command {
     },
     /// Merge recordings onto one time axis, at the least common multiple of their tick rates, or
     /// at the fastest of them where the multiple has a term past 2^53. A capture goes through
-    /// `tickwave convert` first. `tickwave verify` checks the merge against its inputs.
+    /// `tickwave convert` first. `tickwave verify` checks the merge against its inputs. A channel
+    /// keeps its recording's blocks as they are, unless it is cut, stretched, moved by part of a
+    /// tick of its recording, or holds a gap or a break, or its recording's ticks aren't a whole
+    /// number of the merge's: such a channel is encoded again.
     Merge {
         /// Two or more .tickwave recordings, in order.
         #[arg(required = true, num_args = 2..)]
@@ -162,11 +165,11 @@ enum Command {
         /// Free metadata, as `<key>=<value>`.
         #[arg(long = "meta", value_parser = pair)]
         meta: Vec<(String, String)>,
-        /// The zstd level.
+        /// The zstd level of the channels the merge encodes again.
         #[arg(long, default_value_t = 19)]
         level: i32,
-        /// The decoded size each block aims for, in KiB: at most 2048, half the most a block
-        /// holds.
+        /// The decoded size each block of a channel the merge encodes again aims for, in KiB: at
+        /// most 2048, half the most a block holds.
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
         block_kib: u32,
         #[command(flatten)]

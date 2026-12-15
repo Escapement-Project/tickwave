@@ -250,7 +250,13 @@ fn stoppable(recording: Recording, stop: &Option<Arc<AtomicBool>>) -> Recording 
 /// with their total. Where `progress` gives a stop flag, each iterator ends with its run of items
 /// once the flag is set.
 pub fn counted(recording: Recording, progress: &dyn Progress, pass: Pass<'_>) -> Recording {
-    let total: u64 = recording
+    let step = progress.start(pass, total(&recording));
+    counted_by(recording, step, progress.stop())
+}
+
+/// The items `counted` reports a pass over.
+pub(crate) fn total(recording: &Recording) -> u64 {
+    recording
         .channels
         .iter()
         .map(|c| match &c.data {
@@ -261,9 +267,15 @@ pub fn counted(recording: Recording, progress: &dyn Progress, pass: Pass<'_>) ->
             }
             ChannelData::Analog(a) => a.count,
         })
-        .sum();
-    let step = progress.start(pass, total);
-    let stop = progress.stop();
+        .sum()
+}
+
+/// `counted`, its pass started: `step` hears of the items taken, and `stop` ends them.
+pub(crate) fn counted_by(
+    recording: Recording,
+    step: Step,
+    stop: Option<Arc<AtomicBool>>,
+) -> Recording {
     /// Counts each sample as it is taken.
     struct Count(Step, Option<Arc<AtomicBool>>);
     impl Wrap for Count {

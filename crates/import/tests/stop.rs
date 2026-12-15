@@ -1,8 +1,8 @@
 //! Stopping a conversion or a merge. A progress that gives a stop flag stops each pass at its next
 //! run of 65,536 items once the flag is set, and the conversion returns `Stopped`. A merge stops
-//! before the next channel it decodes, or with its encoding's next run, and returns its own
-//! `Stopped`. Each channel here holds three runs and more, so a pass that runs to its end reports
-//! three runs where a stopped one reports one.
+//! before the next channel it decodes, or with its encoding's next run or copied block, and
+//! returns its own `Stopped`. Each channel here holds three runs and more, so a pass that runs to
+//! its end reports three runs where a stopped one reports one.
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -391,4 +391,70 @@ fn a_stop_ends_a_merges_encoding() {
     // A run from each of the four channels: of their twelve.
     let taken = progress.taken("encode").unwrap();
     assert!(taken <= 4 * RUN, "{taken} items encoded");
+}
+
+/// Sets the stop flag once the encoding pass has heard of an item, keeping how many bytes of the
+/// inputs had been read then.
+struct StopAtFirstBlock {
+    flag: Arc<AtomicBool>,
+    read: Arc<AtomicU64>,
+    read_at_stop: Arc<AtomicU64>,
+    encoded: Arc<AtomicU64>,
+}
+
+impl Progress for StopAtFirstBlock {
+    fn start(&self, pass: Pass<'_>, _: u64) -> Step {
+        if !matches!(pass, Pass::Encode) {
+            return Arc::new(|_| {});
+        }
+        let (flag, read, at) = (
+            Arc::clone(&self.flag),
+            Arc::clone(&self.read),
+            Arc::clone(&self.read_at_stop),
+        );
+        let encoded = Arc::clone(&self.encoded);
+        Arc::new(move |n| {
+            encoded.fetch_add(n, Ordering::Relaxed);
+            if !flag.swap(true, Ordering::Relaxed) {
+                at.store(read.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+        })
+    }
+
+    fn stop(&self) -> Option<Arc<AtomicBool>> {
+        Some(Arc::clone(&self.flag))
+    }
+}
+
+/// A merge that copies its inputs' blocks stops between them: once the stop is set, no block is
+/// read, and the merge says it stopped.
+#[test]
+fn a_stop_ends_a_copying_merge_between_its_blocks() {
+    let mut out = Cursor::new(Vec::new());
+    let small = Settings {
+        block_kib: 16,
+        ..settings()
+    };
+    convert::convert(&|| Ok(capture(Arc::default())), &small, &Quiet, &mut out).unwrap();
+    let bytes: Arc<[u8]> = out.into_inner().into();
+    let read = Arc::new(AtomicU64::new(0));
+    let progress = StopAtFirstBlock {
+        flag: Arc::default(),
+        read: Arc::clone(&read),
+        read_at_stop: Arc::default(),
+        encoded: Arc::default(),
+    };
+    let open = || inputs(&bytes, &read);
+    let mut out = Cursor::new(Vec::new());
+    let merged = merge::merge(&open, &merge_settings(), &progress, &mut out);
+    assert!(
+        matches!(merged, Err(merge::Error::Stopped)),
+        "{:?}",
+        merged.map(|_| ())
+    );
+    let after = read.load(Ordering::Relaxed) - progress.read_at_stop.load(Ordering::Relaxed);
+    assert_eq!(after, 0, "bytes read after the stop");
+    // The one block it copied, of each input's two channels' blocks of 16 KiB.
+    let encoded = progress.encoded.load(Ordering::Relaxed);
+    assert!(encoded > 0 && encoded < ITEMS, "{encoded} items encoded");
 }

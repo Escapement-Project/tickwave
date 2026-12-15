@@ -1,6 +1,8 @@
 //! A merge of two recordings, as `tickwave merge` makes one, from files in memory to a file in
 //! memory at zstd level 1: two lines of 1.5 million edges each, as they are and each placed by an
 //! edge 18 ms in, and two of the bench crate's clocks as they are and with V, I and P overlaid.
+//! Each of those copies its inputs' blocks. And the lines and the clocks each stretched by 1 ppm,
+//! which encodes every channel from its items.
 //! And an edge anchor's search alone, 18 ms into the 46 blocks of a line and 1 ms in: a merge
 //! refused once input 1's edge is found, against one refused before any search. As instructions
 //! and estimated cycles under Callgrind.
@@ -82,6 +84,18 @@ fn overlaid(bytes: Arc<[u8]>) {
     black_box(merged);
 }
 
+// Both inputs stretched by 1 ppm: no channel copies.
+#[library_benchmark]
+#[bench::jittered(args = (Capture::Jittered,), setup = read)]
+#[bench::clocks(args = (Capture::Clock,), setup = read)]
+fn re_encoded(bytes: Arc<[u8]>) {
+    let stretched = || InputSettings {
+        stretch: Some("+1ppm".into()),
+        ..InputSettings::default()
+    };
+    black_box(merged(&bytes, vec![stretched(), stretched()], false).unwrap());
+}
+
 // Input 1's edge found, then input 2 refused: it has no channel X.
 #[library_benchmark]
 #[bench::far(args = (Capture::Jittered,), setup = read)]
@@ -114,6 +128,7 @@ library_benchmark_group!(
         plain,
         at_an_edge,
         overlaid,
+        re_encoded,
         searched,
         searched_near,
         refused
