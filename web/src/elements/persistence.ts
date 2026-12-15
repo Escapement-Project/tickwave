@@ -821,7 +821,8 @@ export class PersistenceView {
     if (!l) return;
     const { start, end } = this.#plot.view;
     const at = x === null ? (start + end) / 2 : this.#plot.tickAt(x);
-    const span = (end - start) * factor;
+    // No closer than the closest zoom before it is placed about `at`, which then stays put.
+    const span = Math.max(leastSpan(l.plotRight - l.plotLeft), (end - start) * factor);
     const f = (at - start) / (end - start);
     this.#moved({ start: at - f * span, end: at - f * span + span }, ms);
   }
