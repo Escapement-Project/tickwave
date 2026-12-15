@@ -6,9 +6,9 @@ import { previewMerge, recordingInfo, registerFile, type ChannelShape, type Merg
 import { parseWindow } from "../web/src/attributes.ts";
 import { formatSourceInterval } from "../web/src/readouts.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
-import { parseTime, toTicks } from "../web/src/time.ts";
+import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { captureFacts, captureName, channelAbout, failed, leftOut, noChannels, passCount, passLabel, stored, took, unread } from "./capture.ts";
+import { SELECT_FIRST, badTime, captureFacts, captureName, channelAbout, failed, leftOut, noChannels, passCount, passLabel, stored, ticksOf, timeOf, took, unread } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { CAPTURE, NOTHING_HERE, RECORDING, SIDECAR, ZIP, capture as captureFiles, pickTitle, taken } from "./files.ts";
@@ -16,7 +16,6 @@ import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
 import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
-import { timeText } from "./editor-fields.ts";
 import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -560,17 +559,6 @@ function openPage(): void {
   /** The table's channel rows, without a merge's head rows. */
   const rowsOf = () => [...rows.querySelectorAll<HTMLTableRowElement>("tr[data-source]")];
 
-  /** A time from the table in ticks: ticks as written, or a time such as -40 ns. Null when empty,
-   * NaN when it reads as neither. */
-  function ticksOf(text: string, tb: { num: number; den: number }): number | null {
-    const t = text.trim();
-    if (t === "") return null;
-    if (/^-?\d+$/.test(t)) return Number(t);
-    const p = parseTime(t);
-    return p ? toTicks(p, tb) : NaN;
-  }
-  const timeOf = (ticks: number, tb: { num: number; den: number }) => `${ticks < 0 ? "-" : ""}${timeText(Math.abs(ticks), tb)}`;
-
   /** Each name as typed in the table, on the view, until a conversion gives the recording it. */
   function showNames(): void {
     const v = shapedView;
@@ -623,7 +611,7 @@ function openPage(): void {
     const bad = [offset, from, to].some((t) => Number.isNaN(t));
     for (const cls of ["offset", "from", "to"]) input(tr, cls)!.setAttribute("aria-invalid", String(bad && Number.isNaN(ticksOf(input(tr, cls)!.value, tb))));
     if (bad) {
-      say(`${tr.dataset.source}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`);
+      say(badTime(tr.dataset.source!));
       return;
     }
     clear();
@@ -1161,7 +1149,7 @@ function openPage(): void {
     const ticks = ticksOf(f.value, tb);
     f.setAttribute("aria-invalid", String(Number.isNaN(ticks)));
     if (Number.isNaN(ticks)) {
-      say(`${head.dataset.name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`);
+      say(badTime(head.dataset.name!));
       return;
     }
     clear();
@@ -1394,7 +1382,7 @@ function openPage(): void {
     const v = shapedView;
     const sel = v?.selection;
     if (!v || !sel) {
-      say("Select a span first: drag along the view's time axis.");
+      say(SELECT_FIRST);
       return;
     }
     clear();

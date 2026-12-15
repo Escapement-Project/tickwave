@@ -13,7 +13,6 @@ use escapement_tickwave_import::capture::Capture as Captured;
 use escapement_tickwave_import::convert::{self, Pass, Settings, Step};
 
 use crate::capture::Capture;
-use crate::capture_list::Shaping;
 use crate::capture_words::{
     capture_name, failed, left_out, no_channels, pass_count, pass_label, unread,
 };
@@ -184,14 +183,12 @@ pub fn open(
     };
     let mut capture =
         Capture::open_source(ctx, Source::Converted(Arc::new(converted_source)), None)?;
-    capture.shaping = Some(Shaping::new(
+    capture.start_shaping(
         chosen.kind,
         name,
         described,
-        converted.codes,
-        size,
-        seconds,
-    ));
+        (converted.codes, size, seconds),
+    );
     Ok(capture)
 }
 

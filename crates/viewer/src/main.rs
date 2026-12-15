@@ -1441,8 +1441,8 @@ impl eframe::App for App {
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pressed = self.toolbar(ui, idle, now, theme);
-        if let Some(shaping) = self.capture.as_ref().and_then(|c| c.shaping.as_ref()) {
-            shaping.bar(ui);
+        if let Some(capture) = &mut self.capture {
+            capture.capture_bar(ui);
         }
         pressed.pick |= shortcut;
         pressed.address |= address_key;
@@ -1473,9 +1473,7 @@ impl eframe::App for App {
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
 
         if let Some(capture) = &mut self.capture {
-            if let Some(shaping) = &mut capture.shaping {
-                shaping.list(ui, &self.palettes[theme]);
-            }
+            capture.capture_list(ui, &self.palettes[theme]);
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
             capture.details_panel(ui, &self.palettes[theme]);
@@ -3390,4 +3388,5 @@ mod tests {
     }
 
     mod converting;
+    mod shaping;
 }

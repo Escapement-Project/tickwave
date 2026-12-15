@@ -1,7 +1,7 @@
 // What the Open page says of a capture as it converts it, from testdata/view/capture.json, which
 // the native viewer's tests read too.
 
-import { captureFacts, captureName, channelAbout, failed, leftOut, noChannels, passCount, passLabel, stored, took, unread } from "../../site/capture.ts";
+import { SELECT_FIRST, badTime, captureFacts, captureName, channelAbout, failed, leftOut, noChannels, passCount, passLabel, stored, ticksOf, timeOf, took, unread } from "../../site/capture.ts";
 import { runTable } from "./tables.ts";
 
 runTable("capture", {
@@ -16,4 +16,11 @@ runTable("capture", {
   pass_count: (a) => passCount(a.taken, a.total),
   took: (a) => took(a.size, a.seconds, a.merged),
   stored: (a) => stored(a.codes),
+  ticks_of: (a) => {
+    const t = ticksOf(a.text, a.timebase);
+    return t !== null && Number.isNaN(t) ? "unreadable" : t;
+  },
+  time_of: (a) => timeOf(a.ticks, a.timebase),
+  bad_time: (a) => badTime(a.name),
+  select_first: () => SELECT_FIRST,
 });

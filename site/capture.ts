@@ -1,9 +1,12 @@
-// What the Open page says of a capture as it converts it: what the capture holds and leaves out,
-// each pass under way, what the conversion found, and why one didn't happen. The native viewer
-// says the same, both held to testdata/view/capture.json.
+// What the Open page says of a capture as it converts and shapes it: what the capture holds and
+// leaves out, each pass under way, what the conversion found, why one didn't happen, and a channel's
+// move and trim as its Time fields write and read them. The native viewer says the same, both held
+// to testdata/view/capture.json.
 
 import { formatBytes } from "../web/src/readouts.ts";
+import { parseTime, toTicks } from "../web/src/time.ts";
 import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
+import { timeText } from "./editor-fields.ts";
 
 /** A count as the page writes it: 15,286. */
 export const count = (n: number) => n.toLocaleString("en-GB");
@@ -48,6 +51,26 @@ export const passLabel = (pass: Pass, channel: string, merging: boolean) =>
 
 /** How far a pass has got. */
 export const passCount = (taken: number, total: number) => `${count(taken)} of ${count(total)}`;
+
+/** A time from a Time field in ticks: ticks as written, or a time such as -40 ns. Null when empty,
+ * NaN when it reads as neither. */
+export function ticksOf(text: string, tb: { num: number; den: number }): number | null {
+  const t = text.trim();
+  if (t === "") return null;
+  if (/^-?\d+$/.test(t)) return Number(t);
+  const p = parseTime(t);
+  return p ? toTicks(p, tb) : NaN;
+}
+
+/** A move or a kept span's end as a Time field writes it: a time that reads back as the same tick,
+ * or ticks. */
+export const timeOf = (ticks: number, tb: { num: number; den: number }) => `${ticks < 0 ? "-" : ""}${timeText(Math.abs(ticks), tb)}`;
+
+/** A Time field, or an alignment's, that reads as no time. */
+export const badTime = (name: string) => `${name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`;
+
+/** Trim to the selection with nothing selected. */
+export const SELECT_FIRST = "Select a span first: drag along the view's time axis.";
 
 /** The recording's size, and the seconds its conversion or merge took. */
 export const took = (size: number, seconds: number, merged: boolean) => `${formatBytes(size)}, ${merged ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;

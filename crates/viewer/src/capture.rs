@@ -14,14 +14,17 @@ use escapement_tickwave_egui::view::readouts::{
 };
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Decode, DecodeOptions, DecodeState, Graph, Notes, Palette, Place, Shown, Step, Strip,
-    TraceState, UNDER, ViewState, Viewer, ViewerOptions, Window, Y,
+    Cursors, Decode, DecodeOptions, DecodeState, Graph, Notes, Palette, Place, ShapeChange, Shown,
+    Step, Strip, TraceState, UNDER, ViewState, Viewer, ViewerOptions, Window, Y,
 };
+use escapement_tickwave_import::capture::Described;
+use escapement_tickwave_import::convert::Found;
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::capture_list::Shaping;
 use crate::explain::Failure;
 use crate::facts;
+use crate::files::Kind;
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
@@ -682,6 +685,18 @@ impl Capture {
         self.state.window = Window::At(window);
     }
 
+    /// The traces shown, in the order the graph takes them: the first supplies the overview.
+    #[cfg(test)]
+    pub fn trace_order(&self) -> Vec<usize> {
+        self.traces.iter().map(|t| t.channel).collect()
+    }
+
+    /// Selects `span`, as a drag along the time axis does.
+    #[cfg(test)]
+    pub fn set_selection(&mut self, span: Option<Range<i64>>) {
+        self.state.selection = span;
+    }
+
     /// The viewer the graph reads.
     #[cfg(test)]
     pub fn viewer(&self) -> &Viewer {
@@ -1000,6 +1015,90 @@ impl Capture {
         }
     }
 
+    /// Shapes the capture this recording was converted from, as `described` offered it, under
+    /// `name`; `found` what its conversion found: each analog channel's codes, the recording's
+    /// size and the seconds it took. Reads where each channel's data lies, so it belongs off the
+    /// frame.
+    pub fn start_shaping(
+        &mut self,
+        kind: Kind,
+        name: String,
+        described: Described,
+        found: (Found, u64, f64),
+    ) {
+        let n = self.channels.len();
+        let spans = self.viewer.recording(|r| {
+            (0..n)
+                .map(|c| r.known(c).ok().map(|p| p.start()..p.end()))
+                .collect()
+        });
+        let channels: Vec<&str> = self.channels.iter().map(|c| c.name.as_str()).collect();
+        self.shaping = Some(Shaping::new(
+            kind,
+            name,
+            described,
+            found,
+            &channels,
+            spans,
+            self.timebase,
+        ));
+    }
+
+    /// The bar under the toolbar while the capture is shaped: Trim to the selection, and what its
+    /// conversion found.
+    pub fn capture_bar(&mut self, ui: &mut egui::Ui) {
+        let selection = self.state.selection.clone();
+        if let Some(shaping) = &mut self.shaping {
+            shaping.bar(ui, selection);
+        }
+    }
+
+    /// The list under the view while the capture is shaped. A channel taken shows in the view,
+    /// one not taken doesn't.
+    pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let Some(shaping) = &mut self.shaping else {
+            return;
+        };
+        for (channel, taken) in shaping.list(ui, palette) {
+            self.set_shown(channel, taken);
+        }
+    }
+
+    /// What a grip, a bar or a key changed of the shape: a row the reader moved takes its place
+    /// in the order, and the list follows.
+    fn follow_shape(&mut self, change: ShapeChange) {
+        if let ShapeChange::Reordered { channel, before } = change {
+            self.order.retain(|&c| c != channel);
+            let at = before.and_then(|b| self.order.iter().position(|&c| c == b));
+            self.order.insert(at.unwrap_or(self.order.len()), channel);
+        }
+        if let Some(shaping) = &mut self.shaping {
+            shaping.follow(change, &self.order);
+        }
+    }
+
+    /// Shows or hides `channel`'s row, the rest as they are, in the order.
+    fn set_shown(&mut self, channel: usize, shown: bool) {
+        if analog(self.channels[channel].kind) {
+            self.traces = (self.ordered(analog).into_iter())
+                .filter_map(|c| {
+                    let now = self.traces.iter().find(|t| t.channel == c).copied();
+                    match c == channel {
+                        true => shown.then(|| now.unwrap_or_else(|| TraceState::new(c))),
+                        false => now,
+                    }
+                })
+                .collect();
+        } else {
+            self.lanes = (self.ordered(lane).into_iter())
+                .filter(|&c| match c == channel {
+                    true => shown,
+                    false => self.lanes.contains(&c),
+                })
+                .collect();
+        }
+    }
+
     /// The channels `kind` takes, in the rows' order.
     fn ordered(&self, kind: fn(ChannelKind) -> bool) -> Vec<usize> {
         (self.order.iter().copied())
@@ -1086,8 +1185,12 @@ impl Capture {
     }
 
     pub fn failure(&self) -> Option<String> {
-        (self.viewer.failure())
-            .map(|why| format!("Data did not load: {why}"))
+        (self.shaping.as_ref().and_then(|s| s.problem.clone()))
+            .or_else(|| {
+                self.viewer
+                    .failure()
+                    .map(|why| format!("Data did not load: {why}"))
+            })
             .or_else(|| self.navigation_problem.clone())
             .or_else(|| {
                 self.decode_problem
@@ -1254,6 +1357,13 @@ impl Capture {
                     }
                     _ => 0.0,
                 };
+                let typed = self
+                    .shaping
+                    .as_ref()
+                    .map(Shaping::names)
+                    .unwrap_or_default();
+                let names: Vec<(usize, &str)> =
+                    typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
                 let mut graph =
                     Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
                         .lanes(&self.lanes)
@@ -1262,6 +1372,9 @@ impl Capture {
                         .press(press)
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
                         .value_gestures(!self.fitted);
+                if let Some(shaping) = &mut self.shaping {
+                    graph = graph.shaping(&mut shaping.shape).names(&names);
+                }
                 if has_trace {
                     graph = graph.height(height - tracks - under);
                 }
@@ -1281,6 +1394,9 @@ impl Capture {
                 };
                 if let Some(shown) = Graph::shown(&response) {
                     scroll_names(ui, &shown);
+                    if let Some(change) = shown.shape_change {
+                        self.follow_shape(change);
+                    }
                     if let Some(note) = &shown.clicked_note {
                         self.show_annotation(&note.id, None);
                         // While editing, the form takes it, asking first where it has changes.

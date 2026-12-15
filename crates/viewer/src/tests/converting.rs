@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use escapement_tickwave_import::capture::Capture as Captured;
+use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
 use serde_json::Value;
 
@@ -23,7 +23,7 @@ impl Progress for Quiet {
 }
 
 /// testdata, where the capture fixtures are.
-fn data() -> PathBuf {
+pub(super) fn data() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata"))
 }
 
@@ -114,7 +114,7 @@ fn firsts() -> Vec<First> {
 
 /// The app's frames until the open under way has landed, its viewer has answered and nothing is
 /// asked; the last frame's labelled nodes.
-fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, egui::Rect)> {
+pub(super) fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, egui::Rect)> {
     let quiet_for = std::cell::Cell::new(0);
     run_until(app, ctx, SIZE, what, |app| {
         let landed = app.opening.is_none() && app.unzipping.is_none();
@@ -129,8 +129,9 @@ fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, egui::Rect)
 }
 
 /// What `path`'s capture converts to by import's own conversion with the first conversion's
-/// settings, written beside it in `dir`, the way `tickwave convert` writes it.
-fn by_path(first: &First, source: &Path, dir: &Path) -> PathBuf {
+/// settings, written beside it in `dir`, the way `tickwave convert` writes it, and what the
+/// capture offered.
+fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described) {
     let files: Vec<PathBuf> = match first.kind {
         files::Kind::Saleae => {
             let mut files: Vec<PathBuf> = (std::fs::read_dir(source).unwrap())
@@ -162,13 +163,14 @@ fn by_path(first: &First, source: &Path, dir: &Path) -> PathBuf {
             input: inputs.pop().unwrap().1,
         },
     };
-    let channels: Vec<(String, String)> = (captured.describe().unwrap().channels.into_iter())
-        .map(|c| (c.name.clone(), c.name))
+    let described = captured.describe().unwrap();
+    let channels: Vec<(String, String)> = (described.channels.iter())
+        .map(|c| (c.name.clone(), c.name.clone()))
         .collect();
     let path = dir.join("by-path.tickwave");
     let mut out = std::fs::File::create(&path).unwrap();
     (captured.convert(&channels, None, &Settings::default(), &Quiet, &mut out)).unwrap();
-    path
+    (path, described)
 }
 
 /// Every capture fixture, dropped on the window, converts as it opens: its recording has the
@@ -247,8 +249,16 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
             "{name}"
         );
 
-        let path = by_path(&first, &source, dir.path());
-        let mut shown = app_with(Capture::open(&ctx, path, None).unwrap());
+        // Shaped as the converted capture is, so its plot lies where that one's does.
+        let (path, described) = by_path(&first, &source, dir.path());
+        let mut opened = Capture::open(&ctx, path, None).unwrap();
+        opened.start_shaping(
+            first.kind,
+            name.clone(),
+            described,
+            (first.codes.clone(), 0, 0.0),
+        );
+        let mut shown = app_with(opened);
         settled(&mut shown, &ctx, name);
         let (a, b) = (
             converted.viewer().answer(),
@@ -561,7 +571,7 @@ fn a_converted_capture_reads_no_sidecar_beside_it() {
     assert_eq!(capture.annotation_failure(), None);
 
     let recording = dir.path().join("demo-logic.tickwave");
-    std::fs::rename(by_path(&first, &vcd, dir.path()), &recording).unwrap();
+    std::fs::rename(by_path(&first, &vcd, dir.path()).0, &recording).unwrap();
     let shown = Capture::open(&ctx, recording, None).unwrap();
     assert_eq!(shown.annotation_failure(), None);
     assert_eq!(

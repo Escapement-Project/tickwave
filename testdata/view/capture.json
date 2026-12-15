@@ -1,5 +1,5 @@
 {
-  "about": "What the Open page says of a capture as it converts it, and the native viewer with it: the capture's name and what it holds, each channel's place in it, what the reader left out, why there is nothing to convert or the conversion failed, each pass under way and how far it has got, and the recording's size and how each analog channel is stored. `kind` is a capture's kind as the converter names it: `saleae`, `sigrok` or `vcd`. A pass is `check`, `codes` or `encode`. `skipped` and `codes` are lists of pairs: a name and why it was left out, or a name and the bits of its exact codes, null where it is stored as floats.",
+  "about": "What the Open page says of a capture as it converts and shapes it, and the native viewer with it: the capture's name and what it holds, each channel's place in it, what the reader left out, why there is nothing to convert or the conversion failed, each pass under way and how far it has got, the recording's size and how each analog channel is stored, a channel's move and trim as its Time fields write and read them, and what shaping says it can't do. A timebase is ticks a second, `num` over `den`; a Time field that reads as no time is `unreadable`. `kind` is a capture's kind as the converter names it: `saleae`, `sigrok` or `vcd`. A pass is `check`, `codes` or `encode`. `skipped` and `codes` are lists of pairs: a name and why it was left out, or a name and the bits of its exact codes, null where it is stored as floats.",
   "source": "site/capture.ts",
   "tests": [
     {
@@ -77,6 +77,51 @@
         {"fn":"stored","args":{"codes":[["EN",1]]},"expect":"EN (1 bit) is stored exactly, as the capture's whole-number codes.","note":"One bit, in the singular."},
         {"fn":"stored","args":{"codes":[["A0",null]]},"expect":"A0 is stored as 32-bit floating point, to about 7 significant digits.","note":"Values with no exact codes."},
         {"fn":"stored","args":{"codes":[["VTREF",12],["A0",null],["A1",null]]},"expect":"VTREF (12 bits) is stored exactly, as the capture's whole-number codes. A0 and A1 are stored as 32-bit floating point, to about 7 significant digits.","note":"Codes first, then floats, each in the list's order."}
+      ]
+    },
+    {
+      "name": "ticks_of and time_of: a channel's move and trim in its Time fields",
+      "rows": [
+        {"fn":"ticks_of","args":{"text":"","timebase":{"num":1000000000,"den":1}},"expect":null,"note":"An empty field: no time."},
+        {"fn":"ticks_of","args":{"text":"  ","timebase":{"num":1000000000,"den":1}},"expect":null,"note":"Spaces alone are empty too."},
+        {"fn":"ticks_of","args":{"text":"1234","timebase":{"num":1000000000,"den":1}},"expect":1234,"note":"Ticks as written."},
+        {"fn":"ticks_of","args":{"text":"-40","timebase":{"num":1000000000,"den":1}},"expect":-40,"note":"Ticks before the recorded place."},
+        {"fn":"ticks_of","args":{"text":"-40 ns","timebase":{"num":1000000000,"den":1}},"expect":-40,"note":"A time before, at a tick a nanosecond."},
+        {"fn":"ticks_of","args":{"text":"1.2 ms","timebase":{"num":1000000000,"den":1}},"expect":1200000,"note":"A decimal with its unit."},
+        {"fn":"ticks_of","args":{"text":" 40ns ","timebase":{"num":1000000000,"den":1}},"expect":40,"note":"No space before the unit, and spaces around."},
+        {"fn":"ticks_of","args":{"text":"40 µs","timebase":{"num":1000000000,"den":1}},"expect":40000,"note":"The micro sign."},
+        {"fn":"ticks_of","args":{"text":"0.4 ns","timebase":{"num":1000000000,"den":1}},"expect":0,"note":"To the nearest tick."},
+        {"fn":"ticks_of","args":{"text":"0.5 ns","timebase":{"num":1000000000,"den":1}},"expect":1,"note":"A half away from zero."},
+        {"fn":"ticks_of","args":{"text":"-0.5 ns","timebase":{"num":1000000000,"den":1}},"expect":-1,"note":"A half away from zero, before."},
+        {"fn":"ticks_of","args":{"text":"-40 ns","timebase":{"num":50000000,"den":1}},"expect":-2,"note":"At 50 MHz a tick is 20 ns."},
+        {"fn":"ticks_of","args":{"text":"30 ns","timebase":{"num":50000000,"den":1}},"expect":2,"note":"A tick and a half, away from zero."},
+        {"fn":"ticks_of","args":{"text":"2 s","timebase":{"num":3,"den":1}},"expect":6,"note":"At 3 ticks a second."},
+        {"fn":"ticks_of","args":{"text":"12 parsecs","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A unit that isn't a time's."},
+        {"fn":"ticks_of","args":{"text":"ns","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A unit with no number."},
+        {"fn":"ticks_of","args":{"text":"1,5 ms","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A comma isn't a decimal point."},
+        {"fn":"ticks_of","args":{"text":"- 40","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A sign apart from its number."},
+        {"fn":"ticks_of","args":{"text":"+40","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A plus sign isn't taken."},
+        {"fn":"ticks_of","args":{"text":"1.5","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A decimal needs its unit."},
+        {"fn":"ticks_of","args":{"text":"40 NS","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"Units are lower case."},
+        {"fn":"ticks_of","args":{"text":"40 ns\u0085","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"JavaScript's trim leaves U+0085, which a unit can't end with."},
+        {"fn":"time_of","args":{"ticks":-40,"timebase":{"num":1000000000,"den":1}},"expect":"-40 ns","note":"Before the recorded place."},
+        {"fn":"time_of","args":{"ticks":40,"timebase":{"num":1000000000,"den":1}},"expect":"40 ns","note":"After it."},
+        {"fn":"time_of","args":{"ticks":0,"timebase":{"num":1000000000,"den":1}},"expect":"0 ns","note":"A kept span's end at tick 0."},
+        {"fn":"time_of","args":{"ticks":1200000,"timebase":{"num":1000000000,"den":1}},"expect":"1.200000 ms","note":"To the digit of a tick."},
+        {"fn":"time_of","args":{"ticks":376716000,"timebase":{"num":1000000000,"den":1}},"expect":"376.716000 ms","note":"A kept span's end far in."},
+        {"fn":"time_of","args":{"ticks":-2,"timebase":{"num":50000000,"den":1}},"expect":"-40 ns","note":"At 50 MHz, a tick 20 ns."},
+        {"fn":"time_of","args":{"ticks":3,"timebase":{"num":50000000,"den":1}},"expect":"60 ns","note":"Three of them."},
+        {"fn":"time_of","args":{"ticks":1,"timebase":{"num":3,"den":1}},"expect":"300 ms","note":"At 3 ticks a second, to the tenth that reads back as the tick."},
+        {"fn":"time_of","args":{"ticks":2,"timebase":{"num":3,"den":1}},"expect":"700 ms","note":"Two of them."},
+        {"fn":"time_of","args":{"ticks":-1,"timebase":{"num":3,"den":1}},"expect":"-300 ms","note":"One before."},
+        {"fn":"time_of","args":{"ticks":5,"timebase":{"num":1024,"den":1}},"expect":"4.9 ms","note":"At 1024 ticks a second."}
+      ]
+    },
+    {
+      "name": "bad_time and select_first: what shaping says it can't do",
+      "rows": [
+        {"fn":"bad_time","args":{"name":"digital_3_1"},"expect":"digital_3_1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.","note":"A Time field that reads as no time, by the channel's name in the capture."},
+        {"fn":"select_first","args":{},"expect":"Select a span first: drag along the view's time axis.","note":"Trim to the selection with nothing selected."}
       ]
     }
   ]

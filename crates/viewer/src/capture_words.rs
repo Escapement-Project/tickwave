@@ -1,8 +1,11 @@
-//! What the viewer says of a capture as it converts it, in the Open page's words
+//! What the viewer says of a capture as it converts and shapes it, in the Open page's words
 //! (site/capture.ts): what the capture holds and leaves out, each pass under way, what the
-//! conversion found, and why one didn't happen. Both are held to testdata/view/capture.json.
+//! conversion found, why one didn't happen, and a channel's move and trim as its Time fields write
+//! and read them. Both are held to testdata/view/capture.json.
 
-use escapement_tickwave_egui::view::readouts::{format_bytes, format_count};
+use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::readouts::{format_bytes, format_count, format_interval};
+use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_import::convert::Pass;
 
 use crate::files::Kind;
@@ -121,6 +124,50 @@ pub fn pass_count(taken: u64, total: u64) -> String {
     )
 }
 
+/// A Time field's text that reads as no time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unreadable;
+
+/// A Time field's text in ticks: ticks as written, or a time such as -40 ns. None where it is
+/// empty.
+pub fn ticks_of(text: &str, timebase: Ratio) -> Result<Option<i64>, Unreadable> {
+    // JavaScript's trim: Unicode's white space but U+0085, and U+FEFF.
+    let t = text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let digits = t.strip_prefix('-').unwrap_or(t);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        return t.parse().map(Some).map_err(|_| Unreadable);
+    }
+    (parse_time(t).and_then(|spec| to_ticks(&spec, timebase)))
+        .map(Some)
+        .ok_or(Unreadable)
+}
+
+/// A move or a kept span's end as a Time field writes it: a time that reads back as the same tick,
+/// or ticks.
+pub fn time_of(ticks: i64, timebase: Ratio) -> String {
+    let sign = if ticks < 0 { "-" } else { "" };
+    let Ok(whole) = i64::try_from(ticks.unsigned_abs()) else {
+        return ticks.to_string();
+    };
+    let text = format_interval(whole, timebase, Ratio::ONE).replace('\u{a0}', " ");
+    let back = parse_time(&text).and_then(|spec| to_ticks(&spec, timebase));
+    match back == Some(whole) {
+        true => format!("{sign}{text}"),
+        false => format!("{sign}{whole}"),
+    }
+}
+
+/// A Time field that reads as no time, by its channel's name in the capture.
+pub fn bad_time(name: &str) -> String {
+    format!("{name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.")
+}
+
+/// Trim to the selection with nothing selected.
+pub const SELECT_FIRST: &str = "Select a span first: drag along the view's time axis.";
+
 /// The recording's size, and the seconds its conversion or merge took.
 pub fn took(size: u64, seconds: f64, merged: bool) -> String {
     let what = if merged { "merged" } else { "converted" };
@@ -195,6 +242,10 @@ mod tests {
         }
     }
 
+    fn timebase(v: &Value) -> Ratio {
+        Ratio::new(v["num"].as_u64().unwrap(), v["den"].as_u64().unwrap()).unwrap()
+    }
+
     fn strings(v: &Value) -> Vec<String> {
         (v.as_array().unwrap().iter())
             .map(|s| s.as_str().unwrap().to_owned())
@@ -219,23 +270,24 @@ mod tests {
                         .map(|p| (p[0].as_str().unwrap().to_owned(), p[1].clone()))
                         .collect()
                 };
-                let got = match row["fn"].as_str().unwrap() {
-                    "capture_name" => capture_name(kind(&a["kind"]), s("stem"), s("file")),
+                let got: Value = match row["fn"].as_str().unwrap() {
+                    "capture_name" => capture_name(kind(&a["kind"]), s("stem"), s("file")).into(),
                     "capture_facts" => capture_facts(
                         kind(&a["kind"]),
                         n("channels") as usize,
                         &strings(&a["unitless"]),
-                    ),
-                    "channel_about" => channel_about(b("analog"), a["count"].as_u64()),
+                    )
+                    .into(),
+                    "channel_about" => channel_about(b("analog"), a["count"].as_u64()).into(),
                     "left_out" => {
                         let skipped: Vec<(String, String)> = (pairs("skipped").into_iter())
                             .map(|(n, why)| (n, why.as_str().unwrap().to_owned()))
                             .collect();
-                        left_out(&skipped)
+                        left_out(&skipped).into()
                     }
-                    "no_channels" => no_channels(s("name")),
-                    "unread" => unread(kind(&a["kind"]), s("file"), s("message")),
-                    "failed" => failed(s("message"), b("merging")),
+                    "no_channels" => no_channels(s("name")).into(),
+                    "unread" => unread(kind(&a["kind"]), s("file"), s("message")).into(),
+                    "failed" => failed(s("message"), b("merging")).into(),
                     "pass_label" => {
                         let pass = match s("pass") {
                             "check" => Pass::Check,
@@ -243,16 +295,26 @@ mod tests {
                             "encode" => Pass::Encode,
                             other => panic!("[{i}]: no pass {other}"),
                         };
-                        pass_label(pass, b("merging"))
+                        pass_label(pass, b("merging")).into()
                     }
-                    "pass_count" => pass_count(n("taken"), n("total")),
-                    "took" => took(n("size"), a["seconds"].as_f64().unwrap(), b("merged")),
+                    "pass_count" => pass_count(n("taken"), n("total")).into(),
+                    "took" => took(n("size"), a["seconds"].as_f64().unwrap(), b("merged")).into(),
                     "stored" => {
                         let codes: Vec<(String, Option<u8>)> = (pairs("codes").into_iter())
                             .map(|(n, bits)| (n, bits.as_u64().map(|b| b as u8)))
                             .collect();
-                        stored(&codes)
+                        stored(&codes).into()
                     }
+                    "ticks_of" => match ticks_of(s("text"), timebase(&a["timebase"])) {
+                        Ok(Some(t)) => t.into(),
+                        Ok(None) => Value::Null,
+                        Err(Unreadable) => "unreadable".into(),
+                    },
+                    "time_of" => {
+                        time_of(a["ticks"].as_i64().unwrap(), timebase(&a["timebase"])).into()
+                    }
+                    "bad_time" => bad_time(s("name")).into(),
+                    "select_first" => SELECT_FIRST.into(),
                     other => panic!("[{i}]: capture.json has no {other}"),
                 };
                 if got != row["expect"] {
@@ -261,7 +323,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 40, "{checked} rows");
+        assert!(checked >= 75, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
