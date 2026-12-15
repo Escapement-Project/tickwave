@@ -289,9 +289,8 @@ fn traces_in_one_row_shade_each_over_those_before_it() {
     p.give("{}").unwrap();
     let state = settle(&mut p);
     assert_eq!(state["folded"], json!([2]));
-    // What each passed through, edge to edge of its pixel rows, 11 rows over 0 to 1 V: A its top
-    // one alone, B its top and bottom ones.
-    assert_eq!(state["shown"], json!([[10.0 / 11.0, 1.0], [0.0, 1.0]]));
+    // The values each took over the window (`Fold::values`): A 1 V throughout, B 0 to 1 V.
+    assert_eq!(state["shown"], json!([[1.0, 1.0], [0.0, 1.0]]));
     let image = p.image();
     // Its top pixel row: A's 1 V both times, all of them; B's once, the floor, 51 of 255, over it.
     assert_eq!(pixel(&image, 20, 5, 0), [204, 0, 51, 255]);

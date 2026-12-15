@@ -861,9 +861,9 @@ export class PersistenceView {
     this.#refoldIn(ms);
   }
 
-  /** Fits the analog row's traces to the values the fold shown passed through (`PersistState`'s
-   * `shown`): under a shared scale every trace to all of them. A trace through none keeps its
-   * range. */
+  /** Fits the analog row's traces to the values they took over the window in the fold shown
+   * (`PersistState`'s `shown`), as an overlaid row's fit takes what its window shows: under a
+   * shared scale every trace to all of them. A trace with none keeps its range. */
   #fitScale(): void {
     const t = this.#rowTraces();
     const shown = this.#shown?.state.shown;

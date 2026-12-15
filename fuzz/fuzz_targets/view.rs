@@ -87,6 +87,7 @@ fn fold(rec: &Recording, p: &Persistence, a: &Asks, span: Range<i64>, cancel: &A
         fold.total(0),
         fold.complete(),
         fold.counts(0),
+        fold.values(0),
         fold.at(0, 1),
     );
 }

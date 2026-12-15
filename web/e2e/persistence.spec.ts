@@ -640,6 +640,17 @@ test("a persistence view's analog row has a value scale: keys, the wheel, a drag
   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
   await settled();
   expect(await label()).toBe(fitted);
+  // Zoomed in to V3 alone, Enter zooms back out to every rail: the fit takes the values over the
+  // window, past the range shown.
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+  await settled();
+  const [n0, n1] = values(await label());
+  expect(n0).toBeGreaterThan(f0);
+  expect(n1).toBeLessThan(f1);
+  await page.keyboard.press("Enter");
+  await settled();
+  expect(await label()).toBe(fitted);
   await page.keyboard.press("Home");
   await settled();
 

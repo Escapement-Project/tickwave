@@ -3,8 +3,9 @@
 //! line and through columns; an occurrence counted once in a pixel however often its trace
 //! crosses it; an empty view; what a host owes and gives, with the key's waiting words; a window
 //! too dense to read exactly, read from the overview; channels this version can't read; what a
-//! step reads and examines at most, and an edge anchor's total counted across steps; and the
-//! grids a fold refuses.
+//! step reads and examines at most, and an edge anchor's total counted across steps; the grids a
+//! fold refuses; and an analog trace's values over the window, as an overlaid row's fit takes
+//! them.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -14,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_bench::{
     analog_file, digital_declaration, digital_file, digital_file_with,
 };
+use escapement_tickwave_format::annotations::OverlayScale;
 use escapement_tickwave_format::decode::{Footer, Index};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, SourceFormat, SourceHeader,
@@ -26,7 +28,9 @@ use escapement_tickwave_view::persistence::{
     annotation_given, key_words, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
-use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Error, Recording, overlay};
+use escapement_tickwave_view::{
+    Bytes, Cache, ChannelKind, Drawn, Error, Query, Recording, overlay,
+};
 
 mod common;
 
@@ -1193,4 +1197,151 @@ fn a_cancelled_fold_stops() {
         Err(Error::Cancelled)
     ));
     assert_eq!(fold.folded(0), 0);
+}
+
+/// R rises once, at 1,001, and V takes `v`, sampled every `every` ticks; the table folds V about
+/// the rise over `around`, ticks either side as "-Nns..Mns".
+fn once(every: i64, v: &dyn Fn(i64) -> f32, around: Range<i64>) -> (Recording, Persistence) {
+    let file = written(
+        &[("R", Data::Edges(&[1001])), ("V", Data::Volts(every, v))],
+        3000,
+    );
+    let rec = opened(
+        file,
+        &format!(
+            "[[persistence]]\nid = \"v\"\nanchor = \"R:rise\"\naround = \"{}ns..{}ns\"\n\
+             traces = [{{ channel = \"V\" }}]\n",
+            around.start, around.end
+        ),
+    );
+    let p = table(&rec, "v");
+    (rec, p)
+}
+
+/// V's values over the window about R's rise, on `columns` columns, `given` its row's range:
+/// the fold's, and the overlaid row's fit over the same ticks, V alone in it.
+fn fitted_both(
+    rec: &Recording,
+    p: &Persistence,
+    around: Range<i64>,
+    columns: u32,
+    given: Option<ValueRange>,
+) -> (Option<ValueRange>, Option<ValueRange>) {
+    let grid = Grid::new(
+        around.clone(),
+        columns,
+        vec![RowGrid::new(0, 4, vec![given])],
+    );
+    let mut fold = Fold::new(p, grid).unwrap();
+    to_end(&mut fold, rec);
+    assert_eq!(fold.folded(0), 1);
+    let mut q = Query::new(1001 + around.start..1001 + around.end, columns);
+    q.channels = vec![1];
+    let a = rec.query(&q, &AtomicBool::new(false)).unwrap();
+    let Drawn::Analog { fit, .. } = &a.channels[0] else {
+        panic!("V isn't analog")
+    };
+    let fit = fit.map(|(lo, hi)| ValueRange { lo, hi });
+    let row = overlay::ranges(OverlayScale::Own, &[fit]);
+    (fold.values(0), row[0])
+}
+
+/// The values a trace takes over the window, from every occurrence and past its row's range,
+/// fit it where an overlaid row's fit would: V climbs 1 V each occurrence, from 1 V to 3.5 V, its
+/// row given 0 to 0.5 V.
+#[test]
+fn an_analog_traces_values_come_from_every_occurrence_past_its_rows_range() {
+    let r = [101, 131, 1101, 1131, 2101, 2131];
+    let v = |t: i64| 1.0 + (t / 1000) as f32 + 0.5 * f32::from(t % 1000 >= 101 && t % 1000 < 131);
+    let file = written(&[("R", Data::Edges(&r)), ("V", Data::Volts(1, &v))], 3000);
+    let rec = opened(
+        file,
+        "[[persistence]]\nid = \"v\"\nanchor = \"R:rise\"\naround = \"-8ns..8ns\"\n\
+         traces = [{ channel = \"R\" }, { channel = \"V\" }]\n",
+    );
+    let p = table(&rec, "v");
+    let rows = vec![
+        RowGrid::new(0, 3, vec![]),
+        RowGrid::new(3, 4, vec![range(0.0, 0.5)]),
+    ];
+    let mut fold = Fold::new(&p, Grid::new(-8..8, 16, rows)).unwrap();
+    assert_eq!(fold.values(1), None);
+    to_end(&mut fold, &rec);
+    assert_eq!(fold.folded(0), 3);
+    // 1 V before the first rise to 3.5 V after the last; none of it on the row's range.
+    assert_eq!(fold.values(1), range(1.0, 3.5));
+    assert!(fold.counts(1).iter().all(|&n| n == 0));
+    // A digital trace and no trace have none.
+    assert_eq!((fold.values(0), fold.values(2)), (None, None));
+}
+
+/// A flat signal, which a host's range can't be laid out on, and a host that gives no range yet,
+/// still give the values to fit: nothing counted, the values taken. A signal of NaN alone gives
+/// none.
+#[test]
+fn a_trace_on_a_range_it_cant_be_drawn_on_still_gives_its_values() {
+    let (rec, p) = once(1, &|_| 1.5, -8..8);
+    for given in [range(1.5, 1.5), range(2.0, 1.0), range(f64::NAN, 1.0), None] {
+        let grid = Grid::new(-8..8, 16, vec![RowGrid::new(0, 4, vec![given])]);
+        let mut fold = Fold::new(&p, grid).unwrap();
+        to_end(&mut fold, &rec);
+        assert_eq!(fold.values(0), range(1.5, 1.5), "{given:?}");
+        assert!(fold.counts(0).iter().all(|&n| n == 0), "{given:?}");
+    }
+    let (rec, p) = once(1, &|_| f32::NAN, -8..8);
+    let grid = Grid::new(-8..8, 16, vec![RowGrid::new(0, 4, vec![range(0.0, 1.0)])]);
+    let mut fold = Fold::new(&p, grid).unwrap();
+    to_end(&mut fold, &rec);
+    assert_eq!(fold.folded(0), 1);
+    assert_eq!(fold.values(0), None);
+}
+
+/// The fold's values and the overlaid row's fit agree over the same window: through a line,
+/// where V's samples every 2 ticks fall either side of the window's ends, the one before its
+/// start holding into it, and a NaN among them; through columns from samples, more than the
+/// window has columns; and through the overview, a window too dense to read exactly.
+#[test]
+fn a_traces_values_are_the_overlaid_rows_fit_over_the_same_window() {
+    // The window from −10 to 8 ns about 1,001, 991 to 1,009, holds the samples 992 to 1,008, and
+    // 990's time, to 992, reaches into it. 988's, to 990, doesn't, nor does 1,010's after it.
+    let v = |t: i64| match t {
+        988 => -10.0,
+        990 => -3.0,
+        994 => 9.0,
+        1000 => f32::NAN,
+        1010 => 20.0,
+        _ => 1.0 + 0.25 * (t - 990) as f32,
+    };
+    let (rec, p) = once(2, &v, -10..8);
+    let (values, fit) = fitted_both(&rec, &p, -10..8, 64, range(0.0, 2.0));
+    assert_eq!(values, fit);
+    assert_eq!(values, range(-3.0, 9.0));
+    // From 992, 990's time ends where the window starts: it's left out.
+    let (rec, p) = once(2, &v, -9..9);
+    let (values, fit) = fitted_both(&rec, &p, -9..9, 64, range(0.0, 2.0));
+    assert_eq!(values, fit);
+    assert_eq!(values, range(1.5, 9.0));
+
+    // Through columns: 400 samples on 16 columns.
+    let wave = |t: i64| ((t as f32) / 17.0).sin() * (1.0 + (t % 7) as f32);
+    let (rec, p) = once(1, &wave, -200..200);
+    let (values, fit) = fitted_both(&rec, &p, -200..200, 16, range(-1.0, 1.0));
+    assert!(values.is_some());
+    assert_eq!(values, fit);
+
+    // Through the overview: a window of 4,000 samples on 4 columns, past what a column reads
+    // exactly.
+    let spike = |t: i64| {
+        if t == 1500 {
+            5.0
+        } else if t == 600 {
+            -2.0
+        } else {
+            0.0
+        }
+    };
+    let (rec, p) = once(1, &spike, -2000..2000);
+    let (values, fit) = fitted_both(&rec, &p, -1000..1000, 4, range(0.0, 1.0));
+    assert_eq!(values, fit);
+    assert_eq!(values, range(-2.0, 5.0));
 }
