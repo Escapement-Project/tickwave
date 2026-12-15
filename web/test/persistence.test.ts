@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { anchorRule, foldRatio, keyWords, PIXELS_AT_MOST, readingWords, readoutWords, rows, shade } from "../src/persistence.ts";
+import { anchorRule, foldRatio, keyWords, PIXELS_AT_MOST, readingWords, readoutWords, rows, shade, windowAtScale } from "../src/persistence.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const ONE = { num: 1, den: 1 };
@@ -44,4 +44,14 @@ test("a grid past the bound at the page's ratio takes the largest ratio under it
 
 test("a grid past the bound at 1 folds at 1, for the fold to refuse", () => {
   assert.equal(foldRatio(2, grid(8192, 4096)), 1);
+});
+
+test("a window at a fixed scale is centred on the anchor where around holds it, slid inside around where it doesn't, and around where around is shorter", () => {
+  const at = (start: number, end: number, span: number) => windowAtScale({ start, end }, span);
+  assert.deepEqual(at(-300, 300, 300), { start: -150, end: 150 }, "centred");
+  // Around wholly after the anchor, and more of it after it than before.
+  assert.deepEqual(at(200, 1000, 600), { start: 200, end: 800 });
+  assert.deepEqual(at(-5, 10, 14), { start: -5, end: 9 });
+  assert.deepEqual(at(-1000, -200, 600), { start: -800, end: -200 }, "wholly before the anchor");
+  assert.deepEqual(at(-300, 300, 900), { start: -300, end: 300 }, "around shorter than the span");
 });
