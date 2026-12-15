@@ -641,9 +641,13 @@ impl Shaping {
     /// the recording's channels as the view orders them.
     pub fn follow(&mut self, change: ShapeChange, order: &[usize]) {
         if let ShapeChange::Reordered { .. } = change {
-            let place = |c: usize| order.iter().position(|&o| o == c).unwrap_or(usize::MAX);
-            // Each channel has one place, so no two rows tie.
-            self.rows.sort_unstable_by_key(|r| place(r.channel));
+            let mut rest = std::mem::take(&mut self.rows);
+            for &c in order {
+                if let Some(at) = rest.iter().position(|r| r.channel == c) {
+                    self.rows.push(rest.remove(at));
+                }
+            }
+            self.rows.append(&mut rest);
         }
         self.write_times();
         self.write_aligns();
