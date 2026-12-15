@@ -27,7 +27,7 @@ use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
-use crate::save::{Carry, Carrying, Written};
+use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::{self, Go, Stepper};
@@ -1211,14 +1211,18 @@ impl Capture {
         }
     }
 
-    /// Whether the shaped capture can be saved as the list stands; where it can't, the toolbar's
-    /// line says why.
+    /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
+    /// toolbar's line says why.
     pub fn save_check(&mut self) -> bool {
         let Some(shaping) = &mut self.shaping else {
             return false;
         };
-        match shaping.chosen() {
-            Ok(_) => true,
+        let checked = match &self.merging {
+            Some(merging) => shaping.merge_settings(merging, String::new()).map(drop),
+            None => shaping.chosen().map(drop),
+        };
+        match checked {
+            Ok(()) => true,
             Err(why) => {
                 shaping.problem = Some(why);
                 false
@@ -1227,7 +1231,8 @@ impl Capture {
     }
 
     /// Where Save offers to write: where it last wrote, else where the converted capture stands,
-    /// `<stem>.tickwave` beside the capture.
+    /// `<stem>.tickwave` beside the capture; a merge's, its recordings' stems joined by `+` beside
+    /// the first.
     pub fn save_destination(&self) -> PathBuf {
         (self.shaping.as_ref())
             .and_then(|s| s.last.clone())
@@ -1236,7 +1241,9 @@ impl Capture {
 
     /// Saves the shaped capture to `destination` on a worker, `progress` counting its passes, with
     /// the sidecar it carries bundled in it where `bundle`: the list's settings, or, where they
-    /// are what the first conversion took, a copy of its recording.
+    /// are what the first conversion took, a copy of its recording. A merge's recordings are
+    /// merged with the list's settings, the generator files it bundles named after
+    /// `destination`, as `tickwave merge` names them after its output.
     pub fn start_save(
         &mut self,
         ctx: &egui::Context,
@@ -1244,6 +1251,21 @@ impl Capture {
         bundle: bool,
         progress: Arc<Progress>,
     ) {
+        if let (Some(merging), Some(shaping)) = (&self.merging, &mut self.shaping) {
+            let stem = stem_of(&crate::source::filename(&destination));
+            match shaping.merge_settings(merging, stem) {
+                Ok(settings) => {
+                    let plan = MergePlan {
+                        inputs: merging.inputs.clone(),
+                        settings,
+                        destination,
+                    };
+                    shaping.save_merge(ctx, plan, progress);
+                }
+                Err(why) => shaping.problem = Some(why),
+            }
+            return;
+        }
         let first = match &self.source {
             Source::Converted(c) => c.spool.reopen().ok(),
             _ => None,

@@ -31,6 +31,10 @@ export function captureFacts(kind: SourceKind, channels: number, unitless: reado
  * the capture states no count. */
 export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "analog" : "digital"}${n === null ? "" : `, ${count(n)} ${analog ? "samples" : "edges"}`}`;
 
+/** A channel's place in its recording, after its name in a merge's table: "analog, V", "analog"
+ * where it states no unit, or "digital". */
+export const recordingAbout = (analog: boolean, unit: string | null) => (analog ? `analog${unit ? `, ${unit}` : ""}` : "digital");
+
 /** The files and signals the reader left out, each with why; empty where it left none. */
 export const leftOut = (skipped: readonly (readonly [string, string])[]) => (skipped.length ? `Left out: ${skipped.map(([name, why]) => `${name}: ${why}`).join("; ")}.` : "");
 

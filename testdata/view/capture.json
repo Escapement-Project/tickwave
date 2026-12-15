@@ -33,6 +33,14 @@
       ]
     },
     {
+      "name": "recording_about: a channel's place in its recording, in a merge's table",
+      "rows": [
+        {"fn":"recording_about","args":{"analog":true,"unit":"V"},"expect":"analog, V","note":"An analog channel with its unit."},
+        {"fn":"recording_about","args":{"analog":true,"unit":""},"expect":"analog","note":"One whose recording states no unit: no comma."},
+        {"fn":"recording_about","args":{"analog":false,"unit":null},"expect":"digital","note":"A digital channel has no unit."}
+      ]
+    },
+    {
       "name": "left_out: what the reader left out",
       "rows": [
         {"fn":"left_out","args":{"skipped":[]},"expect":"","note":"Nothing left out: nothing said."},

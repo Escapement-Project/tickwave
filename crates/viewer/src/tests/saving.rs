@@ -46,7 +46,7 @@ fn shaping(app: &mut App) -> &mut crate::capture_list::Shaping {
 
 /// Frames until the Save under way has landed: the recording it wrote shown, with the capture
 /// kept for Shape again.
-fn saved(app: &mut App, ctx: &Context) {
+pub(super) fn saved(app: &mut App, ctx: &Context) {
     run_until(app, ctx, SIZE, "the save", |app| {
         problem(app).is_some() || app.capture.as_ref().is_some_and(|c| c.saved.is_some())
     });
@@ -55,7 +55,7 @@ fn saved(app: &mut App, ctx: &Context) {
 }
 
 /// What the shaped capture's list last couldn't do.
-fn problem(app: &App) -> Option<String> {
+pub(super) fn problem(app: &App) -> Option<String> {
     app.capture.as_ref()?.shaping.as_ref()?.problem.clone()
 }
 
@@ -68,7 +68,7 @@ fn place(nodes: &[(String, egui::Rect)], label: &str) -> egui::Rect {
 }
 
 /// The files in `dir` whose names end `.partial`.
-fn partials(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn partials(dir: &Path) -> Vec<PathBuf> {
     (std::fs::read_dir(dir).unwrap())
         .map(|e| e.unwrap().path())
         .filter(|p| p.to_string_lossy().ends_with(".partial"))

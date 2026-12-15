@@ -16,6 +16,7 @@ mod http;
 mod lines;
 mod measurements;
 mod merge;
+mod merge_settings;
 mod navigation;
 mod save;
 mod settings;
@@ -915,8 +916,8 @@ impl App {
     }
 
     /// Save on the capture bar, or Save with its sidecar where `bundle`: where the list can be
-    /// saved, asks where, offering where the last Save wrote or `<stem>.tickwave` beside the
-    /// capture; where it can't, the toolbar says why.
+    /// saved, asks where, offering where the last Save wrote, `<stem>.tickwave` beside the
+    /// capture or a merge's name beside its first recording; where it can't, the toolbar says why.
     fn save_capture(&mut self, ctx: &Context, frame: &eframe::Frame, bundle: bool) {
         let Some(capture) = &mut self.capture else {
             return;
@@ -929,9 +930,13 @@ impl App {
             return self.start_save(ctx, to, bundle);
         }
         let destination = capture.save_destination();
+        let title = match capture.merging {
+            Some(_) => "Save the merge as a recording",
+            None => "Save the capture as a recording",
+        };
         let mut dialog = AsyncFileDialog::new()
             .set_parent(frame)
-            .set_title("Save the capture as a recording")
+            .set_title(title)
             .set_file_name(filename(&destination))
             .add_filter("tickwave recording", &["tickwave"]);
         if let Some(folder) = destination.parent().filter(|p| p.is_absolute()) {
@@ -941,8 +946,8 @@ impl App {
         self.ask(picked.map(|picked| Dialog::Save { bundle, picked }));
     }
 
-    /// Saves the shaped capture to `destination`, with the sidecar it carries where `bundle`, the
-    /// toolbar's line saying why where it can't.
+    /// Saves the shaped capture or merge to `destination`, with the sidecar it carries where
+    /// `bundle`, the toolbar's line saying why where it can't.
     fn start_save(&mut self, ctx: &Context, destination: PathBuf, bundle: bool) {
         let progress = self.progress(ctx);
         if let Some(capture) = &mut self.capture {
@@ -950,8 +955,8 @@ impl App {
         }
     }
 
-    /// Shows the recording Save wrote, once it has, with the capture it came from kept for Shape
-    /// again.
+    /// Shows the recording Save wrote, once it has, with the capture or merge it came from kept for
+    /// Shape again.
     fn poll_save(&mut self, ctx: &Context) {
         let Some(written) = self.capture.as_mut().and_then(Capture::poll_save) else {
             return;
@@ -974,8 +979,8 @@ impl App {
         self.capture = Some(saved);
     }
 
-    /// Shape again: the recording Save wrote put away for the capture it came from, with its list
-    /// and its view's shape as they were.
+    /// Shape again: the recording Save wrote put away for the capture or merge it came from, with
+    /// its list and its view's shape as they were.
     fn shape_again(&mut self, ctx: &Context) {
         let Some(saved) = self.capture.as_mut().and_then(|c| c.saved.take()) else {
             return;

@@ -5,8 +5,10 @@
 //! zstd level 1 with no annotations, copying blocks where they can be copied; then opened from
 //! there, shaped, with the list's fields as they were. Cancel stops the merge at its next channel
 //! or run of items, and the spool goes with the worker's end. Remove merges what is left the same
-//! way, or opens the one left alone.
+//! way, or opens the one left alone. Save merges them again with their sidecars and the list's
+//! settings (crate::save::save_merge).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -74,10 +76,33 @@ impl Input {
 
     /// The recording, as the merge reads it, with no annotations.
     fn read(&self) -> Result<merge::Input, merge::Error> {
-        let bytes = (self.source.input()).map_err(|e| merge::Error::Io(self.name.clone(), e))?;
-        let mut input = merge::Input::read(bytes, self.stem.clone())?;
+        let mut input = self.carrying(None)?;
         input.bundled = None;
         Ok(input)
+    }
+
+    /// The recording, as the merge reads it, with the sidecar it bundles, else `sidecar`.
+    pub fn carrying(
+        &self,
+        sidecar: Option<BTreeMap<String, String>>,
+    ) -> Result<merge::Input, merge::Error> {
+        let bytes = (self.source.input()).map_err(|e| merge::Error::Io(self.name.clone(), e))?;
+        let mut input = merge::Input::read(bytes, self.stem.clone())?;
+        if input.bundled.is_none() {
+            input.bundled = sidecar;
+        }
+        Ok(input)
+    }
+
+    /// Its sidecar's files by name, as the viewer would open it with the recording: the one
+    /// chosen with it, else the one beside it; None where it has none.
+    pub fn sidecar(&self) -> Result<Option<BTreeMap<String, String>>, String> {
+        let loaded = Hand::load(self.hand.clone(), &self.source).sidecar?;
+        Ok(loaded.map(|s| {
+            let mut files: BTreeMap<String, String> = s.files.into_iter().collect();
+            files.insert(source::filename(&s.path), s.hand);
+            files
+        }))
     }
 
     /// The recording read, its timebase and step taken from it.
@@ -104,13 +129,15 @@ pub fn stem_of(name: &str) -> String {
 }
 
 /// A channel of a merged recording: its name in the merge, the recording it came from, its name
-/// there, and whether it is derived from others.
+/// there, and whether it is derived from others; and its source's ticks a second and the merged
+/// ticks one of them spans, None for a derived one or a merge that states no sources.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Channel {
     pub name: String,
     pub input: usize,
     pub own: String,
     pub derived: bool,
+    pub source: Option<(Ratio, Ratio)>,
 }
 
 /// The recordings a merge shown merged, in order, and where each of its channels came from.
@@ -138,11 +165,14 @@ fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
         let input = input_of(c.source);
         let own = read[input].recording.channels.get(stored[input]);
         stored[input] += 1;
+        let s = c.source as usize;
         out.push(Channel {
             name: c.name.clone(),
             input,
             own: own.map_or_else(|| c.name.clone(), |o| o.name.clone()),
             derived: false,
+            source: (header.sources.get(s))
+                .and_then(|source| Some((source.timebase, header.m(s)?))),
         });
     }
     for d in &header.derived {
@@ -157,6 +187,7 @@ fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
             input,
             own: own.map_or_else(|| d.name.clone(), |o| o.name.clone()),
             derived: true,
+            source: None,
         });
     }
     out

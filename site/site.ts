@@ -7,7 +7,7 @@ import { parseWindow } from "../web/src/attributes.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, removeLabel, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { NOTHING_HERE, RECORDING, ZIP, added, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
@@ -1106,7 +1106,8 @@ function openPage(): void {
         return [
           head,
           ...own.flatMap(({ c, mine }) => {
-            const tr = channelRow(c.name, mine.name, c.kind === "analog", c.kind === "analog" ? c.unit : null, c.kind === "analog" ? `analog${c.unit ? `, ${c.unit}` : ""}` : "digital");
+            const unit = c.kind === "analog" ? c.unit : null;
+            const tr = channelRow(c.name, mine.name, c.kind === "analog", unit, recordingAbout(c.kind === "analog", unit));
             tr.dataset.input = String(k);
             tr.dataset.own = mine.name;
             return withTimes(tr);

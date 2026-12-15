@@ -1,8 +1,9 @@
 //! Save: a shaped capture written as a recording where the reader chose, as the Open page's Save
 //! gives one. With the list and the view as the first conversion left them, the recording that
 //! conversion wrote; otherwise the capture converted again with the list's settings and the view's
-//! moves and trims. It goes to `<destination>.partial` first, which takes its place once whole, so
-//! a Save that fails or is cancelled leaves nothing.
+//! moves and trims. A merge's Save merges its recordings again with their sidecars and the list's
+//! settings. It goes to `<destination>.partial` first, which takes its place once whole, so a Save
+//! that fails or is cancelled leaves nothing.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -16,6 +17,7 @@ use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{Error, Keep, Settings};
+use escapement_tickwave_import::merge;
 use escapement_tickwave_import::saleae::SampleRate;
 
 use crate::annotation_bundle;
@@ -23,6 +25,7 @@ use crate::capture::Capture;
 use crate::capture_words::{failed, stored, took};
 use crate::carry::{self, Axis, Kept, Note, Saved};
 use crate::convert::Progress;
+use crate::merge::Input;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Item, Source};
 
@@ -87,7 +90,8 @@ impl Chosen {
     }
 }
 
-/// The recording Save wrote, opened, and what its conversion found.
+/// The recording Save wrote, opened, and what its conversion found: how the analog channels are
+/// stored, or what a merge left out or renamed.
 pub struct Written {
     pub capture: Capture,
     pub took: String,
@@ -259,6 +263,64 @@ pub fn save(
         took: took_words,
         stored: stored_words,
         carried: said,
+    })
+}
+
+/// What a merge's Save writes: `inputs` merged with `settings` at `destination`.
+pub struct MergePlan {
+    pub inputs: Vec<Input>,
+    pub settings: merge::Settings,
+    pub destination: PathBuf,
+}
+
+/// Merges `plan`'s recordings, each with the sidecar it bundles or else its own, and opens what it
+/// wrote, with what the merge left out or renamed; or why not, in the Open page's words.
+/// `progress` counts the merge's passes; `cancelled` is the job's own flag, which Cancel sets with
+/// `progress`'s.
+pub fn save_merge(
+    ctx: &eframe::egui::Context,
+    plan: MergePlan,
+    progress: &Progress,
+    cancelled: &AtomicBool,
+) -> Result<Written, String> {
+    let MergePlan {
+        inputs,
+        settings,
+        destination,
+    } = plan;
+    let name = crate::source::filename(&destination);
+    let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
+    let sidecars = (inputs.iter().map(Input::sidecar))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|why| failed(&why, true))?;
+    let partial = Partial::beside(&destination);
+    let mut out = File::create(&partial.path).map_err(|e| could_not(&e))?;
+    let started = Instant::now();
+    progress.merging();
+    let open = || {
+        (inputs.iter().zip(&sidecars))
+            .map(|(input, sidecar)| input.carrying(sidecar.clone()))
+            .collect()
+    };
+    let merged = merge::merge(&open, &settings, progress, &mut out).map_err(|why| match why {
+        merge::Error::Stopped => why.to_string(),
+        why => failed(&why.to_string(), true),
+    })?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(merge::Error::Stopped.to_string());
+    }
+    out.sync_all().map_err(|e| could_not(&e))?;
+    let size = out.metadata().map_or(0, |m| m.len());
+    drop(out);
+    partial.place(&destination).map_err(|e| could_not(&e))?;
+    let capture =
+        Capture::open_source(ctx, Source::File(destination), None).map_err(|f| f.words())?;
+    let report: Vec<String> = merged.notes.iter().map(ToString::to_string).collect();
+    Ok(Written {
+        capture,
+        took: took(size, started.elapsed().as_secs_f64(), true),
+        stored: report.join(" "),
+        carried: None,
     })
 }
 

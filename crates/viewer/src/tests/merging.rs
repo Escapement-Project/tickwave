@@ -3,6 +3,9 @@
 //! view; the merge's heading and facts, In its recording and the merge note; Aligned by and the
 //! head's grip setting one alignment; a derived channel shown while its operands are taken;
 //! Remove merging what is left, or showing the one left alone; the list's fields kept across it.
+//! Save merges the recordings with their sidecars and the list's settings, as merged.json's
+//! Open page merge has them, through `<destination>.partial` with Cancel in its place, and Shape
+//! again shows the merge's list as it was.
 
 use escapement_tickwave_egui::ShapeState;
 
@@ -10,7 +13,7 @@ use super::adding::{merged, named, showing, ticking};
 use super::converting::{data, settled};
 use super::shaping::{focus, key, node, nodes};
 use super::*;
-use crate::capture_words::time_of;
+use crate::capture_words::{ticks_of, time_of};
 
 /// `key` pressed on the control labelled `label`, the keyboard's focus taken there with Tab: the
 /// list's rows past its height take no click.
@@ -83,7 +86,8 @@ fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
 /// The merge's list: its heading and facts, each recording's head row over its channels' rows,
 /// their Aligned by fields and Removes standing under each other, In its recording, no row for
 /// the energy fixture's derived P, the page's merge note; the view's groups, a recording's
-/// channels, derived ones among them; and Save off. A recording whose channels' names clash is
+/// channels, derived ones among them; and Save on, Save with its sidecar off saying why. A
+/// recording whose channels' names clash is
 /// named apart in the merge, its rows by those names, In its recording by its own; and each
 /// recording's rows stay under one head where the merged file lists a derived channel later.
 #[test]
@@ -136,7 +140,34 @@ fn the_list_heads_each_recordings_rows() {
     let (note, _) = note.split_once("</p>").unwrap();
     let note = note.replace("<code>", "").replace("</code>", "");
     assert!(all.iter().any(|n| n.value == note), "{note}");
-    assert!(node(&all, "Save identify-swd+energy.tickwave").off);
+    assert!(!node(&all, "Save identify-swd+energy.tickwave").off);
+    let more = (all.iter().filter(|n| n.label == "▾"))
+        .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+        .unwrap()
+        .rect;
+    click(&mut app, &ctx, more.center());
+    ctx.global_style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let menu = nodes(&mut app, &ctx);
+    let item = node(&menu, "Save with its sidecar");
+    assert!(item.off, "off on a merge being made");
+    let hover = egui::Event::PointerMoved(item.rect.center());
+    frame(&mut app, &ctx, vec![hover], false, None).drop_without_applying_deltas();
+    // A menu's item shows its hover a few frames after the pointer comes to rest on it.
+    let says = |said: &[(String, egui::Rect)]| {
+        (said.iter()).any(|(l, _)| l == crate::capture_list::MERGE_BUNDLES)
+    };
+    let mut said = quiet(&mut app, &ctx);
+    for _ in 0..20 {
+        if says(&said) {
+            break;
+        }
+        said = quiet(&mut app, &ctx);
+    }
+    assert!(says(&said), "{said:?}");
+    frame(&mut app, &ctx, vec![key(egui::Key::Escape)], false, None).drop_without_applying_deltas();
     let groups: Vec<(String, Vec<usize>)> = shape(&app).groups().to_vec();
     let of = |names: &[&str]| names.iter().map(|n| channel(&app, n)).collect::<Vec<_>>();
     assert_eq!(
@@ -419,4 +450,391 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
 fn channels_of(app: &App) -> Vec<String> {
     let capture = app.capture.as_ref().unwrap();
     (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect())
+}
+
+/// Each recording of merged.json's case `name` copied into a folder of its own under `dir` with
+/// its sidecar's files, as the table's readers put them; None where a sidecar file is one
+/// web/scripts/generate.ts writes and hasn't.
+fn inputs_of(case: &serde_json::Value, dir: &std::path::Path) -> Option<Vec<std::path::PathBuf>> {
+    let mut paths = Vec::new();
+    for (k, input) in case["inputs"].as_array().unwrap().iter().enumerate() {
+        let folder = dir.join(k.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        let file = data().join("..").join(input["file"].as_str().unwrap());
+        let to = folder.join(file.file_name().unwrap());
+        std::fs::copy(&file, &to).unwrap();
+        for name in input["sidecar"].as_array().unwrap() {
+            let name = name.as_str().unwrap();
+            if !crate::testing::generated(name) {
+                return None;
+            }
+            std::fs::copy(crate::testing::fixture(name), folder.join(name)).unwrap();
+        }
+        paths.push(to);
+    }
+    Some(paths)
+}
+
+/// The case of merged.json named `name`.
+fn merged_case(name: &str) -> serde_json::Value {
+    let path = data().join("import/merged.json");
+    let table: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    (table["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .unwrap()
+        .clone()
+}
+
+/// Save writes the merge merged.json's Open page merge gives, the list set as the case says:
+/// identify-swd shown with its sidecar, the energy capture added, under_range not taken, the
+/// energy capture 1 ms later and its DIO0 1 µs earlier. Save offers the merge's name beside the
+/// first recording. The list gives the case's settings, each time at the ticks the case's reads
+/// as; the recording Save writes has the facts the CLI's has, bundling the generated annotations;
+/// the bar says "merged in" and what the merge left out. Shape again shows the merge's list as it
+/// was.
+#[test]
+fn save_writes_the_merge_the_cli_writes() {
+    use super::saving::{partials, saved};
+    let case = merged_case("the Open page's merge");
+    let dir = tempfile::tempdir().unwrap();
+    let Some(paths) = inputs_of(&case, dir.path()) else {
+        return;
+    };
+    let ctx = desktop_context();
+    let mut app = showing(&ctx, &paths[0]);
+    app.add(&ctx, vec![paths[1].clone()], None);
+    settled(&mut app, &ctx, "the merge");
+    assert_eq!(app.error, None);
+    let stem = case["stem"].as_str().unwrap();
+    let capture = app.capture.as_ref().unwrap();
+    assert_eq!(
+        capture.save_destination(),
+        paths[0].with_file_name(format!("{stem}.tickwave")),
+        "the stems joined by +, beside the first"
+    );
+    let to = dir.path().join(format!("{stem}.tickwave"));
+    app.save_to = Some(to.clone());
+
+    let inputs = case["inputs"].as_array().unwrap();
+    let pairs = |v: &serde_json::Value| -> Vec<(String, String)> {
+        (v.as_array().unwrap().iter())
+            .map(|p| (p[0].as_str().unwrap().into(), p[1].as_str().unwrap().into()))
+            .collect()
+    };
+    // Each channel taken by its name in the merge, which the list's rows go by.
+    let merging = app.capture.as_ref().unwrap().merging.as_ref().unwrap();
+    let names: Vec<String> = merging.inputs.iter().map(|i| i.name.clone()).collect();
+    let taking: Vec<(String, String)> = (inputs.iter().enumerate())
+        .flat_map(|(k, i)| pairs(&i["channels"]).into_iter().map(move |p| (k, p)))
+        .map(|(k, (own, to))| {
+            let c = (merging.channels.iter())
+                .find(|c| c.input == k && c.own == own)
+                .unwrap();
+            (c.name.clone(), to)
+        })
+        .collect();
+    let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    list.take_as(&taking);
+    for (k, input) in inputs.iter().enumerate() {
+        if let Some(by) = input["align"].as_str() {
+            typed(&mut app, &ctx, &format!("Align {} by", names[k]), by);
+        }
+    }
+    let tb = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+    let at = |t: &str, tb| ticks_of(t, tb).unwrap().unwrap();
+    for (name, by) in pairs(&case["settings"]["offsets"]) {
+        let c = channel(&app, &name);
+        let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+        list.shape.set_offset(c, at(&by, tb));
+    }
+
+    // The list gives the case's settings: a move at its source's ticks, an alignment at the
+    // merge's.
+    let capture = app.capture.as_ref().unwrap();
+    let merging = capture.merging.as_ref().unwrap();
+    let list = capture.shaping.as_ref().unwrap();
+    let settings = list.merge_settings(merging, stem.into()).unwrap();
+    for (k, input) in inputs.iter().enumerate() {
+        let got = &settings.inputs[k];
+        let want = input["align"].as_str().map(|a| at(a, tb));
+        assert_eq!(got.align.as_deref().map(|a| at(a, tb)), want, "input {k}");
+        let channels: Vec<(String, Option<String>)> = (pairs(&input["channels"]).into_iter())
+            .map(|(own, to)| (own, Some(to)))
+            .collect();
+        assert_eq!(got.channels, channels, "input {k}");
+    }
+    let source = |name: &str| {
+        let c = merging.channels.iter().find(|c| c.name == name).unwrap();
+        c.source.unwrap().0
+    };
+    let offsets: Vec<(String, i64)> = (settings.offsets.iter())
+        .map(|(n, t)| (n.clone(), at(t, source(n))))
+        .collect();
+    let want: Vec<(String, i64)> = (pairs(&case["settings"]["offsets"]).into_iter())
+        .map(|(n, t)| (n.clone(), at(&t, source(&n))))
+        .collect();
+    assert_eq!(offsets, want);
+    let s = &case["settings"];
+    assert_eq!(settings.units, pairs(&s["units"]));
+    assert!(settings.keeps.is_empty() && s["keeps"].as_array().unwrap().is_empty());
+    assert_eq!(settings.title.as_deref(), s["title"].as_str());
+    assert_eq!(
+        settings.meta.into_iter().collect::<Vec<_>>(),
+        pairs(&s["meta"])
+    );
+    assert_eq!(settings.stem, stem);
+
+    press(&mut app, &ctx, &format!("Save {stem}.tickwave"));
+    saved(&mut app, &ctx);
+    assert!(partials(dir.path()).is_empty());
+    let bytes = std::fs::read(&to).unwrap();
+    let footer = escapement_tickwave_format::decode::Footer::parse_file(&bytes).unwrap();
+    let bundled: Vec<String> = (footer
+        .read_sidecar(escapement_tickwave_format::decode::from_memory(&bytes)))
+    .unwrap()
+    .map(|s| s.files.into_keys().collect())
+    .unwrap_or_default();
+    let h = footer.header;
+    let expect = &case["expect"];
+    assert_eq!(
+        h.content_id.to_string(),
+        expect["contentId"].as_str().unwrap(),
+        "the CLI's content"
+    );
+    assert_eq!(h.title.as_deref(), expect["title"].as_str());
+    let meta: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(expect["meta"].clone()).unwrap();
+    assert_eq!(h.meta, meta);
+    let sources = expect["sources"].as_array().unwrap();
+    assert_eq!(h.sources.len(), sources.len());
+    for (got, want) in h.sources.iter().zip(sources) {
+        let files: Vec<String> = serde_json::from_value(want["files"].clone()).unwrap();
+        assert_eq!(got.files, files);
+        assert_eq!(got.title.as_deref(), want["title"].as_str());
+        let converter = got.converter.as_deref().unwrap_or_default();
+        assert_eq!(converter.splitn(3, ' ').nth(2), want["converter"].as_str());
+        assert_eq!(Some(got.origin), want["origin"].as_i64());
+        assert_eq!(got.align, want["align"].as_i64());
+    }
+    let want: Vec<String> = serde_json::from_value(expect["bundled"].clone()).unwrap();
+    assert_eq!(bundled, want);
+
+    let shown = app.capture.as_ref().unwrap();
+    assert!(shown.merging.is_none() && shown.shaping.is_none());
+    assert_eq!(shown.source.file(), Some(to.as_path()));
+    let saved = shown.saved.as_ref().unwrap();
+    let (took, report) = (saved.took.clone(), saved.stored.clone());
+    assert!(took.contains(", merged in "), "{took}");
+    assert!(
+        report.contains("hand-written annotation"),
+        "what the merge left out: {report}"
+    );
+    let said = quiet(&mut app, &ctx);
+    assert!(said.iter().any(|(l, _)| *l == took), "{said:?}");
+    assert!(said.iter().any(|(l, _)| *l == report), "{said:?}");
+
+    press(&mut app, &ctx, "Shape again");
+    let capture = app.capture.as_ref().unwrap();
+    assert!(capture.merging.is_some() && capture.saved.is_none());
+    assert_eq!(taken(&app, "under_range"), Some(false));
+    assert_eq!(shape(&app).align(1), at("1ms", tb));
+    assert_eq!(shape(&app).offset(channel(&app, "DIO0")), at("-1us", tb));
+    let all = nodes(&mut app, &ctx);
+    assert_eq!(
+        ticks_of(&node(&all, "Align energy.tickwave by").value, tb),
+        Ok(Some(at("1ms", tb)))
+    );
+    assert!(!node(&all, &format!("Save {stem}.tickwave")).off);
+}
+
+/// While a merge's Save runs, Cancel stands in Save's place and the bar says the merge's pass, as
+/// a live region. Cancel leaves the merge's list as it was and no `.partial` beside the
+/// destination, and writes nothing there; the next Save writes it.
+#[test]
+fn a_merges_save_cancelled_leaves_the_list_and_no_partial() {
+    use super::saving::{partials, saved};
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    let to = dir.path().join("cancelled.tickwave");
+    app.save_to = Some(to.clone());
+    let gate = crate::testing::Gate::shut();
+    app.conversion_gate = Some(std::sync::Arc::clone(&gate));
+    let label = "Save identify-swd+energy.tickwave";
+    let save = node(&nodes(&mut app, &ctx), label).rect;
+    press(&mut app, &ctx, label);
+    let t = std::time::Instant::now();
+    while gate.reached.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(20),
+            "the first pass"
+        );
+        quiet(&mut app, &ctx);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let during = crate::testing::nodes_of(&out);
+    let live = (out
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter())
+    .any(|(_, n)| n.value() == Some("Merging") && n.live() == Some(egui::accesskit::Live::Polite));
+    out.drop_without_applying_deltas();
+    assert!(live, "the pass, read out");
+    assert_eq!(node(&during, "Cancel").rect, save, "in Save's place");
+    assert!(
+        node(&during, "Take SWCLK").off,
+        "the list off while Save runs"
+    );
+
+    press(&mut app, &ctx, "Cancel");
+    gate.open();
+    let capture = app.capture.as_ref().unwrap();
+    assert!(
+        capture.merging.is_some() && capture.saved.is_none(),
+        "the merge stays"
+    );
+    let t = std::time::Instant::now();
+    while !partials(dir.path()).is_empty() {
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(20),
+            "the partial file stays"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(!to.exists());
+    assert_eq!(node(&nodes(&mut app, &ctx), label).rect, save);
+
+    app.conversion_gate = None;
+    press(&mut app, &ctx, label);
+    saved(&mut app, &ctx);
+    assert!(to.exists() && partials(dir.path()).is_empty());
+}
+
+/// What a merge's list can't save is said on the toolbar's line in the Open page's words, and
+/// Save writes nothing: a recording with no channel taken, a name emptied, two channels under one
+/// name, and a metadata line that isn't one.
+#[test]
+fn save_says_what_a_merges_list_cant_save() {
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    let to = dir.path().join("refused.tickwave");
+    app.save_to = Some(to.clone());
+    let refused = |app: &mut App, said: &str| {
+        assert!(
+            !app.capture.as_mut().unwrap().save_check(),
+            "Save asks nothing"
+        );
+        press(app, &ctx, "Save identify-swd+energy.tickwave");
+        let capture = app.capture.as_ref().unwrap();
+        assert_eq!(capture.failure().as_deref(), Some(said));
+        assert!(!capture.shaping.as_ref().unwrap().saving() && !to.exists());
+    };
+    for name in ["SWCLK", "SWDIO"] {
+        keyed(&mut app, &ctx, &format!("Take {name}"), egui::Key::Space);
+    }
+    refused(
+        &mut app,
+        "Take at least one channel of identify-swd.tickwave, or remove it.",
+    );
+    for name in ["SWCLK", "SWDIO"] {
+        keyed(&mut app, &ctx, &format!("Take {name}"), egui::Key::Space);
+    }
+    typed(&mut app, &ctx, "Name for V", "");
+    refused(&mut app, "Give V a name.");
+    typed(&mut app, &ctx, "Name for V", "V");
+    typed(&mut app, &ctx, "Name for I", "V");
+    refused(
+        &mut app,
+        "Two channels are named V: each needs its own name.",
+    );
+    typed(&mut app, &ctx, "Name for I", "I");
+    let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    list.fields_as("", "", "not a line", 19, 1024);
+    let said = crate::capture_words::meta_of("not a line").unwrap_err();
+    refused(&mut app, &said);
+}
+
+/// Save's settings put each time from the merge's list on the ticks `tickwave merge` reads it in: a
+/// channel's move on its source's nearest tick, which the merge holds to its source's grid, a kept
+/// span on its recording's nearest ticks, and an alignment at the merge's tick; and the merge
+/// takes them. 12,050 merged ticks at 12 GHz is 96.4 of the energy capture's ticks at 96 MHz, and
+/// 130 is 1.04.
+#[test]
+fn save_takes_each_time_on_its_own_ticks() {
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    let i = channel(&app, "I");
+    let capture = app.capture.as_mut().unwrap();
+    let list = capture.shaping.as_mut().unwrap();
+    let (v, span) = list.channel_named("V").unwrap();
+    list.shape.set_offset(i, 12_050);
+    list.shape
+        .set_keep(v, Some(span.start + 130..span.start + 260));
+    list.shape.set_align(1, 12_000);
+    let settings = list
+        .merge_settings(capture.merging.as_ref().unwrap(), "m".into())
+        .unwrap();
+    let energy = escapement_tickwave_format::model::Ratio::integer(96_000_000).unwrap();
+    let merged = escapement_tickwave_format::model::Ratio::integer(12_000_000_000).unwrap();
+    let at = |t: &str, tb| ticks_of(t, tb).unwrap().unwrap();
+    let [(name, by)] = settings.offsets.as_slice() else {
+        panic!("{:?}", settings.offsets)
+    };
+    assert_eq!(
+        (name.as_str(), by.as_str()),
+        ("I", time_of(96, energy).as_str())
+    );
+    let [(name, Some(from), Some(to))] = settings.keeps.as_slice() else {
+        panic!("{:?}", settings.keeps)
+    };
+    let start = span.start / 125;
+    assert_eq!(
+        [name, from, to].map(String::as_str),
+        [
+            "V",
+            &time_of(start + 1, energy),
+            &time_of(start + 2, energy)
+        ]
+    );
+    assert_eq!(settings.inputs[0].align, None);
+    let align = settings.inputs[1].align.as_deref().unwrap();
+    assert_eq!(at(align, merged), 12_000, "{align}");
+    let plan = crate::save::MergePlan {
+        inputs: capture.merging.as_ref().unwrap().inputs.clone(),
+        settings,
+        destination: dir.path().join("moved.tickwave"),
+    };
+    let progress = crate::convert::Progress::new(&ctx);
+    let still = std::sync::atomic::AtomicBool::new(false);
+    let saved = crate::save::save_merge(&ctx, plan, &progress, &still);
+    assert_eq!(saved.err(), None, "the merge takes them");
+}
+
+/// A merge's Save cancelled once the merge is written puts nothing at the destination and leaves
+/// no partial file.
+#[test]
+fn a_merges_save_cancelled_at_its_end_places_nothing() {
+    use super::saving::partials;
+    let ctx = desktop_context();
+    let (dir, app) = merging(&ctx);
+    let capture = app.capture.as_ref().unwrap();
+    let merging = capture.merging.as_ref().unwrap();
+    let to = dir.path().join("cancelled.tickwave");
+    let settings = (capture.shaping.as_ref().unwrap())
+        .merge_settings(merging, "cancelled".into())
+        .unwrap();
+    let plan = crate::save::MergePlan {
+        inputs: merging.inputs.clone(),
+        settings,
+        destination: to.clone(),
+    };
+    let progress = crate::convert::Progress::new(&ctx);
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    let saved = crate::save::save_merge(&ctx, plan, &progress, &cancelled);
+    assert_eq!(saved.err().as_deref(), Some("the merge was stopped"));
+    assert!(!to.exists() && partials(dir.path()).is_empty());
 }

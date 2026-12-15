@@ -72,6 +72,16 @@ pub fn channel_about(analog: bool, count: Option<u64>) -> String {
     }
 }
 
+/// A channel's place in its recording, after its name in a merge's list: "analog, V", "analog"
+/// where it states no unit, or "digital".
+pub fn recording_about(analog: bool, unit: &str) -> String {
+    match (analog, unit) {
+        (false, _) => "digital".into(),
+        (true, "") => "analog".into(),
+        (true, unit) => format!("analog, {unit}"),
+    }
+}
+
 /// The files and signals the reader left out, each with why; empty where it left none.
 pub fn left_out(skipped: &[(String, String)]) -> String {
     if skipped.is_empty() {
@@ -393,6 +403,9 @@ mod tests {
                     )
                     .into(),
                     "channel_about" => channel_about(b("analog"), a["count"].as_u64()).into(),
+                    "recording_about" => {
+                        recording_about(b("analog"), a["unit"].as_str().unwrap_or("")).into()
+                    }
                     "left_out" => {
                         let skipped: Vec<(String, String)> = (pairs("skipped").into_iter())
                             .map(|(n, why)| (n, why.as_str().unwrap().to_owned()))
@@ -470,7 +483,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 107, "{checked} rows");
+        assert!(checked >= 110, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

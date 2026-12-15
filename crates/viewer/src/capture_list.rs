@@ -3,34 +3,38 @@
 //! found. The list and the view edit one shape: a channel's move and trim in its Time fields, its
 //! name as typed, whether it is taken, and its row's place. The list's fields are what Save
 //! converts the capture with. A merge being made has the same list, its rows under a head row a
-//! recording, which gives the recording's alignment in time and Remove.
+//! recording, which gives the recording's alignment in time and Remove; Save merges the
+//! recordings with its fields.
 
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::view::ChannelKind;
-use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
 use escapement_tickwave_egui::view::shape::held_keep;
 use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState};
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::{Found, Settings};
+use escapement_tickwave_import::merge;
 
 use crate::capture::Capture;
 use crate::capture_words::{
     SELECT_FIRST, Unreadable, align_label, bad_time, capture_facts, channel_about, left_out,
-    merging_facts, merging_heading, meta_of, remove_label, stored, taken_problem, ticks_of,
-    time_of, took,
+    merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label, stored,
+    taken_problem, ticks_of, time_of, took,
 };
 use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
 use crate::files::Kind;
 use crate::lines::live;
 use crate::merge::Merging;
-use crate::save::{Carry, Chosen, Origin, Written};
+use crate::merge_settings::{MergingInput, MergingRow, merge_settings};
+use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
 use crate::source::filename;
 
 /// The list's height until the reader drags it, and the least it takes.
@@ -62,6 +66,9 @@ const MERGE_NOTE: &str = "Each recording heads its own rows. Drag its grip, by i
                           recording's rows. Times here are each recording's own, such as -40 ns. \
                           A recording's generated annotations come with it; annotations written \
                           by hand don't, as their times are the recording's own.";
+/// Save with its sidecar's reason for being off on a merge being made.
+pub const MERGE_BUNDLES: &str = "Save puts the recordings' generated annotations in the merge's \
+                                 recording itself, and says what it leaves out.";
 
 /// A channel the capture offers, and what the list says to do with it.
 struct Row {
@@ -224,8 +231,8 @@ enum Line<'a> {
 /// How long the window's close waits for a cancelled Save's worker to stop.
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A recording Save wrote from a capture, while the capture it came from waits to be shaped again,
-/// and what its conversion found.
+/// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
+/// again, and what its conversion or merge found.
 pub struct Saved {
     pub again: Box<Capture>,
     pub took: String,
@@ -331,7 +338,7 @@ impl Shaping {
                     input: Some(c.input),
                     own: c.own.clone(),
                     analog,
-                    about: in_its_recording(analog, &info.unit),
+                    about: recording_about(analog, &info.unit),
                     take: true,
                     name: c.name.clone(),
                     unit: info.unit.clone(),
@@ -438,13 +445,86 @@ impl Shaping {
     }
 
     /// The list or the view differs from what the first conversion took, or can't be saved as it
-    /// stands: what a Save would write isn't the capture as converted. Never so of a merge, which
-    /// Save doesn't write.
+    /// stands: what a Save would write isn't the capture as converted. Never so of a merge, whose
+    /// preview is left without asking.
     pub fn changed(&self) -> bool {
         match &self.of {
             Of::Capture { first, .. } => self.chosen().as_ref() != Ok(first),
             Of::Merge { .. } => false,
         }
+    }
+
+    /// What Save merges `merging`'s recordings with, the merged file named `stem`, or what is wrong
+    /// with the list, as the Open page's Save checks a merge: each recording's alignment and
+    /// channels and the channels' units, moves and kept spans by `merge_settings`, in the list's
+    /// order, then the metadata, title and encoding.
+    pub fn merge_settings(
+        &self,
+        merging: &Merging,
+        stem: String,
+    ) -> Result<merge::Settings, String> {
+        let tb = self.timebase;
+        let inputs = (merging.inputs.iter().enumerate())
+            .map(|(g, i)| {
+                let q = axis_ratio(Ratio::ONE, tb, i.timebase).ok_or_else(|| {
+                    let (a, b) = (tb, i.timebase);
+                    not_merged(&format!(
+                        "{}/{} over {}/{} has a term past 2^53",
+                        a.num(),
+                        a.den(),
+                        b.num(),
+                        b.den()
+                    ))
+                })?;
+                Ok(MergingInput {
+                    name: &i.name,
+                    timebase: i.timebase,
+                    q,
+                    align: self.shape.align(g),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let source = |name: &str| (merging.channels.iter().find(|c| c.name == name))?.source;
+        let rows: Vec<MergingRow> = (0..inputs.len())
+            .flat_map(|g| self.rows.iter().filter(move |r| r.input == Some(g)))
+            .map(|r| MergingRow {
+                key: &r.source,
+                input: r.input.unwrap_or_default(),
+                own: &r.own,
+                unit: r.analog.then_some(r.own_unit.as_str()),
+                source: source(&r.source),
+                take: r.take,
+                name: &r.name,
+                typed_unit: &r.unit,
+                offset: self.shape.offset(r.channel),
+                keep: self.shape.keep(r.channel).map(|k| (k.start, k.end)),
+            })
+            .collect();
+        let chosen = merge_settings(&inputs, tb, &rows)?;
+        let meta = meta_of(&self.meta)?;
+        let title = Some(self.title.trim().to_owned()).filter(|t| !t.is_empty());
+        Ok(merge::Settings {
+            inputs: (chosen.inputs.into_iter())
+                .map(|i| merge::InputSettings {
+                    align: i.align,
+                    channels: (i.channels.into_iter())
+                        .map(|(own, to)| (own, Some(to)))
+                        .collect(),
+                    ..merge::InputSettings::default()
+                })
+                .collect(),
+            offsets: chosen.offsets,
+            keeps: (chosen.keeps.into_iter())
+                .map(|(name, from, to)| (name, Some(from), Some(to)))
+                .collect(),
+            units: chosen.units,
+            title,
+            meta: meta.into_iter().collect(),
+            level: self.level,
+            block_kib: self.block_kib,
+            stem,
+            overlay: false,
+        })
     }
 
     /// Each channel `chosen` takes as Save keeps it, by its name in the capture: its new name,
@@ -481,7 +561,6 @@ impl Shaping {
         destination: PathBuf,
         progress: Arc<Progress>,
     ) {
-        // A merge's list offers no Save.
         let Of::Capture { from, first: took } = &self.of else {
             return;
         };
@@ -495,9 +574,42 @@ impl Shaping {
             carry,
             destination: destination.clone(),
         };
+        self.start(
+            ctx,
+            copying,
+            destination,
+            progress,
+            move |ctx, progress, cancelled| crate::save::save(ctx, plan, progress, cancelled),
+        );
+    }
+
+    /// Starts a merge's Save, `plan`, on a worker, counting its passes with `progress`.
+    pub fn save_merge(&mut self, ctx: &egui::Context, plan: MergePlan, progress: Arc<Progress>) {
+        let destination = plan.destination.clone();
+        self.start(
+            ctx,
+            false,
+            destination,
+            progress,
+            move |ctx, progress, cancelled| crate::save::save_merge(ctx, plan, progress, cancelled),
+        );
+    }
+
+    /// Starts `job`, a Save to `destination` that copies a recording where `copying`, on a worker,
+    /// counting its passes with `progress`.
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        copying: bool,
+        destination: PathBuf,
+        progress: Arc<Progress>,
+        job: impl FnOnce(&egui::Context, &Progress, &AtomicBool) -> Result<Written, String>
+        + Send
+        + 'static,
+    ) {
         let (worker, worker_ctx) = (Arc::clone(&progress), ctx.clone());
         let started = Pending::cancellable(ctx, "tickwave save", move |cancelled| {
-            crate::save::save(&worker_ctx, plan, &worker, cancelled)
+            job(&worker_ctx, &worker, cancelled)
         });
         match started {
             Ok(result) => {
@@ -775,17 +887,12 @@ impl Shaping {
             }
             Some(saving) => Line::Saving(saving.converting.0.line()),
         };
-        // A merge's list offers no Save.
-        let saves = matches!(self.of, Of::Capture { .. });
-        let pressed = bar(
-            ui,
-            &self.recording,
-            place,
-            saves,
-            idle && carries,
-            idle,
-            line,
-        );
+        // A merge's Save bundles what it carries itself.
+        let bundle = match self.of {
+            Of::Capture { .. } => Ok(idle && carries),
+            Of::Merge { .. } => Err(MERGE_BUNDLES),
+        };
+        let pressed = bar(ui, &self.recording, place, bundle, idle, line);
         match pressed {
             Some(Pressed::Cancel) => self.saving = None,
             Some(Pressed::Trim) => self.trim_to(selection),
@@ -1070,19 +1177,18 @@ impl Saved {
     pub fn bar(&self, ui: &mut egui::Ui) -> Option<Pressed> {
         let recording = (self.again.shaping.as_ref()).map_or("", |s| s.recording.as_str());
         let line = Line::Facts(&self.took, &self.stored, self.carried.as_deref());
-        bar(ui, recording, Place::ShapeAgain, true, false, false, line)
+        bar(ui, recording, Place::ShapeAgain, Ok(false), false, line)
     }
 }
 
 /// The capture bar under the toolbar, as wide a place for Save as its widest words, Save
-/// `recording`, Cancel and Shape again need, so each stands where the others did, on where `on`;
-/// Save with its sidecar enabled where `bundle`, and Trim to the selection where `trim`.
+/// `recording`, Cancel and Shape again need, so each stands where the others did; Save with its
+/// sidecar enabled where `bundle` is, or off saying why; and Trim to the selection where `trim`.
 fn bar(
     ui: &mut egui::Ui,
     recording: &str,
     place: Place,
-    on: bool,
-    bundle: bool,
+    bundle: Result<bool, &str>,
     trim: bool,
     line: Line,
 ) -> Option<Pressed> {
@@ -1114,7 +1220,7 @@ fn bar(
                     Place::ShapeAgain => ("Shape again".into(), Pressed::ShapeAgain),
                 };
                 let button = egui::Button::new(words).min_size(egui::vec2(width, 0.0));
-                if ui.add_enabled(on, button).clicked() {
+                if ui.add(button).clicked() {
                     pressed = Some(says);
                 }
                 // Beside Save, as the toolbar's ▾ stands beside Open….
@@ -1122,7 +1228,11 @@ fn bar(
                     ui.spacing_mut().item_spacing.x = ui.spacing().button_padding.x;
                     ui.menu_button("▾", |ui| {
                         let item = egui::Button::new("Save with its sidecar");
-                        if ui.add_enabled(bundle, item).clicked() {
+                        let mut item = ui.add_enabled(bundle == Ok(true), item);
+                        if let Err(why) = bundle {
+                            item = item.on_disabled_hover_text(why);
+                        }
+                        if item.clicked() {
                             pressed = Some(Pressed::SaveWithSidecar);
                         }
                     })
@@ -1287,16 +1397,6 @@ fn head_ui(
 fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
     let color = ui.visuals().text_color();
     ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font.clone(), color).size().x)
-}
-
-/// A channel's place in its recording, after its name: "analog, V", "analog" where it has no
-/// unit, or "digital", as the Open page's merge table says it.
-fn in_its_recording(analog: bool, unit: &str) -> String {
-    match (analog, unit) {
-        (false, _) => "digital".into(),
-        (true, "") => "analog".into(),
-        (true, unit) => format!("analog, {unit}"),
-    }
 }
 
 /// A cell of the list's table, `width` wide whatever it holds.
