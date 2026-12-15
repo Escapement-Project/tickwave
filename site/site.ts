@@ -7,7 +7,7 @@ import { parseWindow } from "../web/src/attributes.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { NOTHING_HERE, RECORDING, ZIP, added, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
@@ -751,7 +751,7 @@ function openPage(): void {
   /** What the conversion found, beside Save: how each analog channel is stored, in words. */
   function conversionFacts(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
     byId("took").textContent = took(file.size, seconds, report !== null);
-    found.textContent = report ? report.join(" ") : stored(codes);
+    found.textContent = report ? mergeReport(report) : stored(codes);
   }
 
   /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. */

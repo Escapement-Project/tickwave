@@ -22,7 +22,7 @@ use escapement_tickwave_import::saleae::SampleRate;
 
 use crate::annotation_bundle;
 use crate::capture::Capture;
-use crate::capture_words::{failed, stored, took};
+use crate::capture_words::{failed, merge_report, stored, took};
 use crate::carry::{self, Axis, Kept, Note, Saved};
 use crate::convert::Progress;
 use crate::merge::Input;
@@ -319,7 +319,7 @@ pub fn save_merge(
     Ok(Written {
         capture,
         took: took(size, started.elapsed().as_secs_f64(), true),
-        stored: report.join(" "),
+        stored: merge_report(&report),
         carried: None,
     })
 }

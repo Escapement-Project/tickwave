@@ -352,6 +352,21 @@ pub fn took(size: u64, seconds: f64, merged: bool) -> String {
     format!("{}, {what} in {seconds} s", format_bytes(size))
 }
 
+/// What a merge left out or renamed, after Save: its notes, which import writes as clauses, each
+/// a sentence.
+pub fn merge_report(notes: &[String]) -> String {
+    let sentence = |note: &String| {
+        let mut chars = note.chars();
+        let first = chars.next().map(|c| c.to_uppercase().collect::<String>());
+        let text = format!("{}{}", first.unwrap_or_default(), chars.as_str());
+        match text.ends_with(['.', '!', '?']) {
+            true => text,
+            false => format!("{text}."),
+        }
+    };
+    notes.iter().map(sentence).collect::<Vec<_>>().join(" ")
+}
+
 /// `x`, not negative, to one decimal as the web's `x.toFixed(1)` writes it: rounded from its exact
 /// value, a tie taking the larger of the two.
 fn tenths(x: f64) -> String {
@@ -480,6 +495,7 @@ mod tests {
                     }
                     "pass_count" => pass_count(n("taken"), n("total")).into(),
                     "took" => took(n("size"), a["seconds"].as_f64().unwrap(), b("merged")).into(),
+                    "merge_report" => merge_report(&strings(&a["notes"])).into(),
                     "stored" => {
                         let codes: Vec<(String, Option<u8>)> = (pairs("codes").into_iter())
                             .map(|(n, bits)| (n, bits.as_u64().map(|b| b as u8)))
@@ -540,7 +556,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 122, "{checked} rows");
+        assert!(checked >= 126, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

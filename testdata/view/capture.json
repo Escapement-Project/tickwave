@@ -168,6 +168,15 @@
       ]
     },
     {
+      "name": "merge_report: what a merge left out or renamed, after Save, each note a sentence",
+      "rows": [
+        {"fn":"merge_report","args":{"notes":["input 1 (identify-swd): 8 hand-written annotations left out, since their times are the input's","input 1 (identify-swd): 687 generated annotations carried","input 2 (energy): 5 generated annotations carried"]},"expect":"Input 1 (identify-swd): 8 hand-written annotations left out, since their times are the input's. Input 1 (identify-swd): 687 generated annotations carried. Input 2 (energy): 5 generated annotations carried.","note":"The merge's notes as import writes them, one a line on the command line: on the bar, each a sentence."},
+        {"fn":"merge_report","args":{"notes":["no two inputs give an analog or derived channel one name, so no overlay is written, and the sidecar is bundled"]},"expect":"No two inputs give an analog or derived channel one name, so no overlay is written, and the sidecar is bundled.","note":"One note."},
+        {"fn":"merge_report","args":{"notes":["one already ends."]},"expect":"One already ends.","note":"A note that ends a sentence keeps its one stop."},
+        {"fn":"merge_report","args":{"notes":[]},"expect":"","note":"A merge with nothing to say says nothing."}
+      ]
+    },
+    {
       "name": "merge: the Merging table, and why a recording wasn't added",
       "rows": [
         {"fn":"merging_heading","args":{"n":2},"expect":"Merging 2 recordings","note":"Two recordings: a merge has two or more."},

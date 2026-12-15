@@ -87,7 +87,8 @@ test("a recording added merges with the one shown, each under its head, lined up
   // bundled ones with it, under the merged recording's id; the hand-written ones did not.
   const bundled = JSON.parse(execFileSync(process.execPath, ["scripts/bundled.ts", copy], { encoding: "utf8" })) as string[];
   expect(bundled).toEqual(["identify-swd+energy.annotations.toml", "identify-swd+energy.swd.jsonl", "identify-swd+energy.verge.jsonl"]);
-  await expect(page.locator("#found")).toContainText("hand-written");
+  // What the merge left out, each note a sentence.
+  await expect(page.locator("#found")).toContainText("Input 1 (identify-swd): 8 hand-written annotations left out, since their times are the input's. ");
   // The merged recording opens as saved, and Shape again goes back to the merge as it was.
   await expect(view).not.toHaveAttribute("shaping");
   await expect(page.locator("#took")).toContainText("merged in");

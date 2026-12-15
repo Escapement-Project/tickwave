@@ -1,7 +1,7 @@
 // What the Open page says of a capture as it converts it, from testdata/view/capture.json, which
 // the native viewer's tests read too.
 
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "../../site/capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "../../site/capture.ts";
 import { runTable } from "./tables.ts";
 
 runTable("capture", {
@@ -16,6 +16,7 @@ runTable("capture", {
   pass_label: (a) => passLabel(a.pass, a.channel, a.merging),
   pass_count: (a) => passCount(a.taken, a.total),
   took: (a) => took(a.size, a.seconds, a.merged),
+  merge_report: (a) => mergeReport(a.notes),
   stored: (a) => stored(a.codes),
   ticks_of: (a) => {
     const t = ticksOf(a.text, a.timebase);

@@ -627,8 +627,11 @@ fn save_writes_the_merge_the_cli_writes() {
     let (took, report) = (saved.took.clone(), saved.stored.clone());
     assert!(took.contains(", merged in "), "{took}");
     assert!(
-        report.contains("hand-written annotation"),
-        "what the merge left out: {report}"
+        report.starts_with(
+            "Input 1 (identify-swd): 8 hand-written annotations left out, since their times are \
+             the input's. "
+        ),
+        "what the merge left out, each note a sentence: {report}"
     );
     let said = quiet(&mut app, &ctx);
     assert!(said.iter().any(|(l, _)| *l == took), "{said:?}");
