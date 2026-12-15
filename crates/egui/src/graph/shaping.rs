@@ -320,31 +320,38 @@ impl Graph<'_> {
             .map_or(0, |m| m.1)
     }
 
+    /// Channel `channel`'s edges as drawn, `less` ticks earlier: `held_edges` at the channel's
+    /// whole move now, where they were read at another.
+    fn drawn_edges(&self, held: &Held, channel: usize, less: i64) -> Option<Vec<i64>> {
+        let d = (self.whole_move(channel))
+            .saturating_sub(Self::held_offset(held, channel))
+            .saturating_sub(less);
+        let edges = Self::held_edges(held, channel)?;
+        Some(edges.into_iter().map(|t| t.saturating_add(d)).collect())
+    }
+
+    /// The view's whole ticks, its last, at the plot's right edge, among them, as the web's
+    /// `[ceil(start), floor(end) + 1)`: where a snap looks for edges.
+    fn snap_window(view: &View) -> Range<i64> {
+        view.window.start..view.window.end.saturating_add(1)
+    }
+
     /// The further move that lands an edge of `channel`, its own move set to `to`, on an edge of
-    /// another of `rows` as drawn, within `SNAP` points across `view`: the web's `#snapMove`. The
-    /// window is the view's whole ticks, its last, at the plot's right edge, among them, as the
-    /// web's `[ceil(start), floor(end) + 1)`.
+    /// another of `rows` as drawn, within `SNAP` points across `view`: the web's `#snapMove`.
     fn snap_move(&self, held: &Held, rows: &[usize], channel: usize, to: i64, view: &View) -> i64 {
         let Some(mine) = Self::held_edges(held, channel) else {
             return 0;
         };
         let others: Vec<Vec<i64>> = (rows.iter())
             .filter(|&&c| c != channel)
-            .filter_map(|&c| {
-                let d = self
-                    .whole_move(c)
-                    .saturating_sub(Self::held_offset(held, c));
-                let edges = Self::held_edges(held, c)?;
-                Some(edges.into_iter().map(|t| t.saturating_add(d)).collect())
-            })
+            .filter_map(|&c| self.drawn_edges(held, c, 0))
             .collect();
         let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
         let align = self
             .whole_move(channel)
             .saturating_sub(self.offset(channel));
         let by = (to.saturating_add(align)).saturating_sub(Self::held_offset(held, channel));
-        let w = &view.window;
-        let window = w.start..w.end.saturating_add(1);
+        let window = Self::snap_window(view);
         snap(&[&mine], &others, by, window, SNAP * view.per).unwrap_or(0)
     }
 
@@ -354,13 +361,9 @@ impl Graph<'_> {
     fn bar_end(&self, held: Option<&Held>, channel: usize, tick: f64, view: &View) -> i64 {
         let d = self.whole_move(channel);
         let edge = held.and_then(|h| {
-            let shift = d.saturating_sub(Self::held_offset(h, channel));
-            let drawn: Vec<i64> = (Self::held_edges(h, channel)?.into_iter())
-                .map(|t| t.saturating_add(shift))
-                .collect();
+            let drawn = self.drawn_edges(h, channel, 0)?;
             let at = tick.round() as i64;
-            let w = &view.window;
-            let window = w.start..w.end.saturating_add(1);
+            let window = Self::snap_window(view);
             snap(&[&[at]], &[&drawn], 0, window, SNAP * view.per).map(|by| at.saturating_add(by))
         });
         match edge {
@@ -707,27 +710,15 @@ impl Graph<'_> {
         let now = shape.align(group);
         let (mut mine, mut others) = (Vec::new(), Vec::new());
         for &c in channels {
-            let Some(edges) = Self::held_edges(held, c) else {
-                continue;
+            let (rows, less) = match shape.group_of(c) == Some(group) {
+                true => (&mut mine, now),
+                false => (&mut others, 0),
             };
-            let d = self
-                .whole_move(c)
-                .saturating_sub(Self::held_offset(held, c));
-            let (rows, d) = match shape.group_of(c) == Some(group) {
-                true => (&mut mine, d.saturating_sub(now)),
-                false => (&mut others, d),
-            };
-            rows.push(
-                edges
-                    .into_iter()
-                    .map(|t| t.saturating_add(d))
-                    .collect::<Vec<_>>(),
-            );
+            rows.extend(self.drawn_edges(held, c, less));
         }
         let mine: Vec<&[i64]> = mine.iter().map(Vec::as_slice).collect();
         let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
-        let w = &view.window;
-        let window = w.start..w.end.saturating_add(1);
+        let window = Self::snap_window(view);
         snap(&mine, &others, to, window, px * view.per).unwrap_or(0)
     }
 
