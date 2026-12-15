@@ -15,6 +15,7 @@ mod http;
 mod lines;
 mod measurements;
 mod navigation;
+mod save;
 mod settings;
 mod sidecar;
 mod source;
@@ -32,6 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use capture::Capture;
+use capture_list::Pressed as BarPressed;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
@@ -165,6 +167,11 @@ enum Dialog {
         from: PathBuf,
         picked: Pending<Option<PathBuf>>,
     },
+    /// Where Save writes the shaped capture, with the sidecar it carries where `bundle`.
+    Save {
+        bundle: bool,
+        picked: Pending<Option<PathBuf>>,
+    },
 }
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
@@ -198,6 +205,11 @@ const LOSE_ON_CLOSE: &str =
     "The annotations have changes that aren't saved. Close the window and lose them?";
 const LOSE_ON_OPEN: &str =
     "The annotations have changes that aren't saved. Open another recording and lose them?";
+/// The asks' words where a capture shaped isn't saved as it stands.
+const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims \
+                                     and notes go with it. Close the window and lose them?";
+const LOSE_CAPTURE_ON_OPEN: &str = "The capture isn't saved: its channels' settings, moves, trims \
+                                    and notes go with it. Open another and lose them?";
 
 impl Dialog {
     /// What the reader picked once the dialog has closed: none where they cancelled it.
@@ -210,7 +222,8 @@ impl Dialog {
             Dialog::Folder(picked)
             | Dialog::Annotations { picked, .. }
             | Dialog::Export { picked, .. }
-            | Dialog::Repair { picked, .. } => one(picked),
+            | Dialog::Repair { picked, .. }
+            | Dialog::Save { picked, .. } => one(picked),
         }
     }
 }
@@ -240,9 +253,12 @@ struct App {
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
     closing: bool,
-    /// Where a test holds a conversion's passes.
+    /// Where a test holds a conversion's passes, a Save's among them.
     #[cfg(test)]
     conversion_gate: Option<Arc<testing::Gate>>,
+    /// Where a test's Save writes, in place of a file dialog.
+    #[cfg(test)]
+    save_to: Option<PathBuf>,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -285,6 +301,8 @@ impl App {
             closing: false,
             #[cfg(test)]
             conversion_gate: None,
+            #[cfg(test)]
+            save_to: None,
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
@@ -759,7 +777,84 @@ impl App {
             }
             Dialog::Export { export, .. } => self.export(ctx, path, export),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
+            Dialog::Save { bundle, .. } => self.start_save(ctx, path, bundle),
         }
+    }
+
+    /// Save on the capture bar, or Save with its sidecar where `bundle`: where the list can be
+    /// saved, asks where, offering where the last Save wrote or `<stem>.tickwave` beside the
+    /// capture; where it can't, the toolbar says why.
+    fn save_capture(&mut self, ctx: &Context, frame: &eframe::Frame, bundle: bool) {
+        let Some(capture) = &mut self.capture else {
+            return;
+        };
+        if !capture.save_check() {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(to) = self.save_to.clone() {
+            return self.start_save(ctx, to, bundle);
+        }
+        let destination = capture.save_destination();
+        let mut dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title("Save the capture as a recording")
+            .set_file_name(filename(&destination))
+            .add_filter("tickwave recording", &["tickwave"]);
+        if let Some(folder) = destination.parent().filter(|p| p.is_absolute()) {
+            dialog = dialog.set_directory(folder);
+        }
+        let picked = picker::save_file(ctx, dialog);
+        self.ask(picked.map(|picked| Dialog::Save { bundle, picked }));
+    }
+
+    /// Saves the shaped capture to `destination`, with the sidecar it carries where `bundle`, the
+    /// toolbar's line saying why where it can't.
+    fn start_save(&mut self, ctx: &Context, destination: PathBuf, bundle: bool) {
+        #[cfg(not(test))]
+        let progress = convert::Progress::new(ctx);
+        #[cfg(test)]
+        let progress = convert::Progress::gated(ctx, self.conversion_gate.clone());
+        if let Some(capture) = &mut self.capture {
+            capture.start_save(ctx, destination, bundle, progress);
+        }
+    }
+
+    /// Shows the recording Save wrote, once it has, with the capture it came from kept for Shape
+    /// again.
+    fn poll_save(&mut self, ctx: &Context) {
+        let Some(written) = self.capture.as_mut().and_then(Capture::poll_save) else {
+            return;
+        };
+        let Some(shaped) = self.capture.take() else {
+            return;
+        };
+        let mut saved = written.capture;
+        let title = saved.title();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
+        saved.keep_fitted(self.settings.keep_values_fitted);
+        saved.carry_view(&shaped);
+        saved.saved = Some(capture_list::Saved {
+            again: Box::new(shaped),
+            took: written.took,
+            stored: written.stored,
+        });
+        self.capture = Some(saved);
+    }
+
+    /// Shape again: the recording Save wrote put away for the capture it came from, with its list
+    /// and its view's shape as they were.
+    fn shape_again(&mut self, ctx: &Context) {
+        let Some(saved) = self.capture.as_mut().and_then(|c| c.saved.take()) else {
+            return;
+        };
+        let mut again = *saved.again;
+        let title = again.title();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
+        if let Some(shown) = &self.capture {
+            again.carry_view(shown);
+        }
+        self.capture = Some(again);
     }
 
     fn export(&mut self, ctx: &Context, path: PathBuf, export: Export) {
@@ -782,9 +877,13 @@ impl App {
         let Some(leave) = &self.leaving else {
             return;
         };
-        let (words, go) = match leave {
-            Leave::Close => (LOSE_ON_CLOSE, "Close without saving"),
-            Leave::Open(_) => (LOSE_ON_OPEN, "Open without saving"),
+        // On a capture shaped, its notes go with the list's settings, moves and trims.
+        let capture = (self.capture.as_ref()).is_some_and(|c| c.shaping.is_some());
+        let (words, go) = match (leave, capture) {
+            (Leave::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
+            (Leave::Open(_), true) => (LOSE_CAPTURE_ON_OPEN, "Open without saving"),
+            (Leave::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
+            (Leave::Open(_), false) => (LOSE_ON_OPEN, "Open without saving"),
         };
         let mut answer = None;
         let modal =
@@ -1364,6 +1463,16 @@ fn stage(path: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
     Ok(out)
 }
 
+impl Drop for App {
+    /// A Save under way when the window closes is cancelled, and its partial file goes before
+    /// the process does.
+    fn drop(&mut self) {
+        if let Some(capture) = &mut self.capture {
+            capture.stop_save();
+        }
+    }
+}
+
 impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.face.wear(ctx);
@@ -1371,6 +1480,7 @@ impl eframe::App for App {
         self.poll_dialog(ctx);
         self.poll_repair(ctx);
         self.poll_unzip(ctx);
+        self.poll_save(ctx);
         let Some((opening, done)) = landed(&mut self.opening, |o| &o.result) else {
             // The frame that says it is still loading.
             if let Some(opening) = &self.opening {
@@ -1441,9 +1551,7 @@ impl eframe::App for App {
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pressed = self.toolbar(ui, idle, now, theme);
-        if let Some(capture) = &mut self.capture {
-            capture.capture_bar(ui);
-        }
+        let bar = self.capture.as_mut().and_then(|c| c.capture_bar(ui));
         pressed.pick |= shortcut;
         pressed.address |= address_key;
         if let Some(capture) = &mut self.capture {
@@ -1454,6 +1562,17 @@ impl eframe::App for App {
         }
         if pressed.address && idle {
             self.address = Some(AddressForm::default());
+        }
+        match bar {
+            Some(BarPressed::Save) if self.dialog.is_none() => {
+                self.save_capture(&ctx, frame, false)
+            }
+            Some(BarPressed::SaveWithSidecar) if self.dialog.is_none() => {
+                self.save_capture(&ctx, frame, true)
+            }
+            // As the Open page's Shape again: the saved recording's notes go without an ask.
+            Some(BarPressed::ShapeAgain) => self.shape_again(&ctx),
+            _ => {}
         }
         let addressed = self.address_form(&ctx);
         let member = self.pick_list(ui, idle);
@@ -1631,6 +1750,7 @@ mod tests {
             leaving: None,
             closing: false,
             conversion_gate: None,
+            save_to: None,
             #[cfg(feature = "figures")]
             figures: None,
         }
@@ -1715,41 +1835,43 @@ mod tests {
         let capture = Capture::open(&ctx, recording, None).unwrap();
         let mut app = app(Some(capture));
         if changed {
-            press(&mut app, &ctx, "Edit");
-            let t = std::time::Instant::now();
-            while !quiet(&mut app, &ctx)
-                .iter()
-                .any(|(l, _)| l == "New annotation")
-            {
-                assert!(
-                    t.elapsed() < std::time::Duration::from_secs(20),
-                    "the editor"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            // Cursor A placed with a click in the plot, then a note there.
-            let plot = (quiet(&mut app, &ctx).into_iter())
-                .find(|(l, _)| l.starts_with("Plot."))
-                .unwrap()
-                .1;
-            click(&mut app, &ctx, plot.center());
-            let nodes = quiet(&mut app, &ctx);
-            let button = (nodes.iter())
-                .filter(|(l, _)| l == "New annotation")
-                .map(|(_, r)| *r)
-                .min_by(|a, b| a.top().total_cmp(&b.top()))
-                .unwrap();
-            click(&mut app, &ctx, button.center());
-            press(&mut app, &ctx, "Add");
-            until(&mut app, &ctx, "the change", |app| {
-                app.capture.as_ref().is_some_and(Capture::unsaved)
-            });
+            add_a_note(&mut app, &ctx);
         }
         // Frames as a window draws before the reader can close it.
         for _ in 0..5 {
             quiet(&mut app, &ctx);
         }
         (dir, ctx, app)
+    }
+
+    /// A note added in the editor where a click in the plot put cursor A: the annotations then
+    /// have a change not saved.
+    fn add_a_note(app: &mut App, ctx: &Context) {
+        press(app, ctx, "Edit");
+        let t = std::time::Instant::now();
+        while !quiet(app, ctx).iter().any(|(l, _)| l == "New annotation") {
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(20),
+                "the editor"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let plot = (quiet(app, ctx).into_iter())
+            .find(|(l, _)| l.starts_with("Plot."))
+            .unwrap()
+            .1;
+        click(app, ctx, plot.center());
+        let nodes = quiet(app, ctx);
+        let button = (nodes.iter())
+            .filter(|(l, _)| l == "New annotation")
+            .map(|(_, r)| *r)
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap();
+        click(app, ctx, button.center());
+        press(app, ctx, "Add");
+        until(app, ctx, "the change", |app| {
+            app.capture.as_ref().is_some_and(|c| c.editing_changed())
+        });
     }
 
     /// The commands `output` gives the window, the output dropped first: dropped as a failing
@@ -3388,5 +3510,6 @@ mod tests {
     }
 
     mod converting;
+    mod saving;
     mod shaping;
 }

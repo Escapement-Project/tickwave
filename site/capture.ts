@@ -72,6 +72,31 @@ export const badTime = (name: string) => `${name}: a time is ticks, or a decimal
 /** Trim to the selection with nothing selected. */
 export const SELECT_FIRST = "Select a span first: drag along the view's time axis.";
 
+/** What is wrong with the channels a Save takes, each `[its name in the capture, its name as
+ * typed]`, in order; null where nothing is. */
+export function takenProblem(taken: readonly (readonly [string, string])[]): string | null {
+  if (taken.length === 0) return "Take at least one channel.";
+  const blank = taken.find(([, to]) => to === "");
+  if (blank) return `Give ${blank[0]} a name.`;
+  const names = taken.map(([, to]) => to);
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  return twice ? `Two channels are named ${twice}: each needs its own name.` : null;
+}
+
+/** The metadata field's lines, `key = value` each, empty lines passed over; or what is wrong
+ * with one. */
+export function metaOf(text: string): [string, string][] | string {
+  const meta: [string, string][] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const at = line.indexOf("=");
+    const [k, v] = at < 0 ? ["", ""] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+    if (!k || !v) return `Each metadata line is key = value; this one isn't: ${line.trim()}`;
+    meta.push([k, v]);
+  }
+  return meta;
+}
+
 /** The recording's size, and the seconds its conversion or merge took. */
 export const took = (size: number, seconds: number, merged: boolean) => `${formatBytes(size)}, ${merged ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
 

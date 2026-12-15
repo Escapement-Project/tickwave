@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -17,17 +18,16 @@ use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Graph, Notes, Palette, Place, ShapeChange, Shown,
     Step, Strip, TraceState, UNDER, ViewState, Viewer, ViewerOptions, Window, Y,
 };
-use escapement_tickwave_import::capture::Described;
-use escapement_tickwave_import::convert::Found;
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::Shaping;
+use crate::capture_list::{First, Pressed, Saved, Shaping};
+use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
-use crate::files::Kind;
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
+use crate::save::Written;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::{self, Go, Stepper};
@@ -48,6 +48,8 @@ pub struct Capture {
     /// A capture converted as it opened, while it is shaped: the list that describes it and what
     /// its conversion found.
     pub shaping: Option<Shaping>,
+    /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
+    pub saved: Option<Saved>,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -380,6 +382,7 @@ impl Capture {
         let mut capture = Self {
             source,
             shaping: None,
+            saved: None,
             placed,
             busy_since: None,
             viewer: Arc::new(viewer),
@@ -655,8 +658,13 @@ impl Capture {
         }
     }
 
-    /// The document has changes not saved.
+    /// The document has changes not saved, or the shaped capture isn't saved as it stands.
     pub fn unsaved(&self) -> bool {
+        self.editing_changed() || self.capture_changed()
+    }
+
+    /// The annotation document has changes not saved.
+    pub fn editing_changed(&self) -> bool {
         self.editing.document().is_some_and(|d| d.changed())
     }
 
@@ -1015,17 +1023,9 @@ impl Capture {
         }
     }
 
-    /// Shapes the capture this recording was converted from, as `described` offered it, under
-    /// `name`; `found` what its conversion found: each analog channel's codes, the recording's
-    /// size and the seconds it took. Reads where each channel's data lies, so it belongs off the
-    /// frame.
-    pub fn start_shaping(
-        &mut self,
-        kind: Kind,
-        name: String,
-        described: Described,
-        found: (Found, u64, f64),
-    ) {
+    /// Shapes the capture this recording was converted from, as `first` describes it. Reads where
+    /// each channel's data lies, so it belongs off the frame.
+    pub fn start_shaping(&mut self, first: First) {
         let n = self.channels.len();
         let spans = self.viewer.recording(|r| {
             (0..n)
@@ -1033,24 +1033,97 @@ impl Capture {
                 .collect()
         });
         let channels: Vec<&str> = self.channels.iter().map(|c| c.name.as_str()).collect();
-        self.shaping = Some(Shaping::new(
-            kind,
-            name,
-            described,
-            found,
-            &channels,
-            spans,
-            self.timebase,
-        ));
+        self.shaping = Some(Shaping::new(first, &channels, spans, self.timebase));
     }
 
-    /// The bar under the toolbar while the capture is shaped: Trim to the selection, and what its
-    /// conversion found.
-    pub fn capture_bar(&mut self, ui: &mut egui::Ui) {
+    /// The bar under the toolbar while the capture is shaped, or once Save has written it: what
+    /// was pressed on it.
+    pub fn capture_bar(&mut self, ui: &mut egui::Ui) -> Option<Pressed> {
         let selection = self.state.selection.clone();
-        if let Some(shaping) = &mut self.shaping {
-            shaping.bar(ui, selection);
+        let carries = self.carried().is_some();
+        match (&mut self.shaping, &self.saved) {
+            (Some(shaping), _) => shaping.bar(ui, selection, carries),
+            (None, Some(saved)) => saved.bar(ui),
+            (None, None) => None,
         }
+    }
+
+    /// Whether the shaped capture can be saved as the list stands; where it can't, the toolbar's
+    /// line says why.
+    pub fn save_check(&mut self) -> bool {
+        let Some(shaping) = &mut self.shaping else {
+            return false;
+        };
+        match shaping.chosen() {
+            Ok(_) => true,
+            Err(why) => {
+                shaping.problem = Some(why);
+                false
+            }
+        }
+    }
+
+    /// Where Save offers to write: where it last wrote, else where the converted capture stands,
+    /// `<stem>.tickwave` beside the capture.
+    pub fn save_destination(&self) -> PathBuf {
+        (self.shaping.as_ref())
+            .and_then(|s| s.last.clone())
+            .unwrap_or_else(|| self.path())
+    }
+
+    /// Saves the shaped capture to `destination` on a worker, `progress` counting its passes, with
+    /// the sidecar it carries bundled in it where `bundle`: the list's settings, or, where they
+    /// are what the first conversion took, a copy of its recording.
+    pub fn start_save(
+        &mut self,
+        ctx: &egui::Context,
+        destination: PathBuf,
+        bundle: bool,
+        progress: Arc<Progress>,
+    ) {
+        let first = match &self.source {
+            Source::Converted(c) => c.spool.reopen().ok(),
+            _ => None,
+        };
+        let carried = self.carried().filter(|_| bundle);
+        let Some(shaping) = &mut self.shaping else {
+            return;
+        };
+        match shaping.chosen() {
+            Ok(chosen) => shaping.save(ctx, chosen, carried, first, destination, progress),
+            Err(why) => shaping.problem = Some(why),
+        }
+    }
+
+    /// The sidecar Save carries into the recording it writes, by file name: none, since the notes
+    /// and decoders on a capture aren't carried.
+    pub fn carried(&self) -> Option<BTreeMap<String, String>> {
+        None
+    }
+
+    /// Cancels a Save under way, its partial file gone once this returns, or a few seconds on.
+    pub fn stop_save(&mut self) {
+        if let Some(shaping) = &mut self.shaping {
+            shaping.stop_save();
+        }
+    }
+
+    /// The recording a Save under way wrote, opened, once it has; a Save that failed says why on
+    /// the toolbar's line.
+    pub fn poll_save(&mut self) -> Option<Written> {
+        let shaping = self.shaping.as_mut()?;
+        match shaping.poll_save()? {
+            Ok(written) => Some(written),
+            Err(why) => {
+                shaping.problem = Some(why);
+                None
+            }
+        }
+    }
+
+    /// The capture is shaped, and what Save would write isn't the capture as converted.
+    pub fn capture_changed(&self) -> bool {
+        self.shaping.as_ref().is_some_and(Shaping::changed)
     }
 
     /// The list under the view while the capture is shaped. A channel taken shows in the view,

@@ -64,7 +64,7 @@ fn top(nodes: &[(String, egui::Rect)], start: &str) -> Option<f32> {
         .map(|(_, r)| r.top())
 }
 
-fn key(key: egui::Key) -> egui::Event {
+pub(super) fn key(key: egui::Key) -> egui::Event {
     egui::Event::Key {
         key,
         physical_key: None,
@@ -241,7 +241,10 @@ fn the_list_follows_the_view() {
     let order = |app: &mut App| {
         let seen = quiet(app, &ctx);
         let list = [top(&seen, "Take analog_1"), top(&seen, "Take digital_4_0")];
-        let view = [top(&seen, "Move analog_1"), top(&seen, "Move digital_4_0")];
+        let view = [
+            top(&seen, "Move analog_1,"),
+            top(&seen, "Move digital_4_0,"),
+        ];
         (list.map(Option::unwrap), view.map(Option::unwrap))
     };
     let (list, view) = order(&mut app);

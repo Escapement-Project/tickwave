@@ -30,7 +30,7 @@ pub(super) fn data() -> PathBuf {
 /// A version 0 copy of the Saleae export in `from`, in `to`, as Logic 8, Logic Pro 8 and Logic
 /// Pro 16 write them: no chunk count, no rate in a digital file, no trigger in an analog one
 /// (web/test/saleae-v0.ts writes the same).
-fn v0_copy(from: &Path, to: &Path) {
+pub(super) fn v0_copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -129,9 +129,9 @@ pub(super) fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, 
 }
 
 /// What `path`'s capture converts to by import's own conversion with the first conversion's
-/// settings, written beside it in `dir`, the way `tickwave convert` writes it, and what the
-/// capture offered.
-fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described) {
+/// settings, written beside it in `dir`, the way `tickwave convert` writes it; what the capture
+/// offered, and its reader.
+fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Captured) {
     let files: Vec<PathBuf> = match first.kind {
         files::Kind::Saleae => {
             let mut files: Vec<PathBuf> = (std::fs::read_dir(source).unwrap())
@@ -170,7 +170,7 @@ fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described) {
     let path = dir.join("by-path.tickwave");
     let mut out = std::fs::File::create(&path).unwrap();
     (captured.convert(&channels, None, &Settings::default(), &Quiet, &mut out)).unwrap();
-    (path, described)
+    (path, described, captured)
 }
 
 /// Every capture fixture, dropped on the window, converts as it opens: its recording has the
@@ -250,14 +250,19 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         );
 
         // Shaped as the converted capture is, so its plot lies where that one's does.
-        let (path, described) = by_path(&first, &source, dir.path());
+        let (path, described, captured) = by_path(&first, &source, dir.path());
         let mut opened = Capture::open(&ctx, path, None).unwrap();
-        opened.start_shaping(
-            first.kind,
-            name.clone(),
+        opened.start_shaping(crate::capture_list::First {
+            kind: first.kind,
+            name: name.clone(),
+            recording: format!("{stem}.tickwave"),
             described,
-            (first.codes.clone(), 0, 0.0),
-        );
+            found: (first.codes.clone(), 0, 0.0),
+            origin: Arc::new(crate::save::Origin {
+                captured,
+                _files: Vec::new(),
+            }),
+        });
         let mut shown = app_with(opened);
         settled(&mut shown, &ctx, name);
         let (a, b) = (

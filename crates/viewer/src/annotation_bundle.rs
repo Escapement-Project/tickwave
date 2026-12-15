@@ -33,6 +33,19 @@ pub fn write(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
+    let out = bundled(capture, path, expected, files)?;
+    out.persist_noclobber(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// The recording `capture` holds with `files` bundled in it, checked and synced in a temporary
+/// file beside `path`, which goes unless the caller persists it.
+pub fn bundled(
+    capture: &Source,
+    path: &Path,
+    expected: ContentId,
+    files: BTreeMap<String, String>,
+) -> Result<tempfile::NamedTempFile, Error> {
     let source = capture.bytes()?;
     let source = &*source;
     let head = footer(source)?;
@@ -75,8 +88,7 @@ pub fn write(
         return Err(io::Error::other("The saved capture has no annotation bundle.").into());
     }
     out.as_file().sync_all()?;
-    out.persist_noclobber(path).map_err(|error| error.error)?;
-    Ok(())
+    Ok(out)
 }
 
 /// The first `end` bytes of `source`, through `take` a chunk at a time.

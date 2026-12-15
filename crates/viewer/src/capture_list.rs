@@ -4,21 +4,29 @@
 //! name as typed, whether it is taken, and its row's place. The list's fields are what Save
 //! converts the capture with.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use eframe::egui;
+use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::held_keep;
 use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState};
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::{Found, Settings};
 
+use crate::capture::Capture;
 use crate::capture_words::{
-    SELECT_FIRST, Unreadable, bad_time, capture_facts, channel_about, left_out, stored, ticks_of,
-    time_of, took,
+    SELECT_FIRST, Unreadable, bad_time, capture_facts, channel_about, left_out, meta_of, stored,
+    taken_problem, ticks_of, time_of, took,
 };
+use crate::convert::{Converting, Progress};
 use crate::files::Kind;
 use crate::lines::live;
+use crate::save::{Chosen, Origin, Written};
+use crate::source::filename;
 
 /// The list's height until the reader drags it, and the least it takes.
 const LIST_HEIGHT: f32 = 260.0;
@@ -53,6 +61,8 @@ struct Row {
     take: bool,
     name: String,
     unit: String,
+    /// The unit the capture gives it, where it gives one.
+    own_unit: String,
     /// Its Time fields are open under it.
     times_open: bool,
     /// Moved by, Keep from and Keep to as typed, and as the shape last wrote them: a field left
@@ -92,23 +102,97 @@ pub struct Shaping {
     timebase: Ratio,
     /// What shaping last couldn't do, in the Open page's words, until it next does something.
     pub problem: Option<String>,
+    /// The recording's name, `<stem>.tickwave`, which Save offers.
+    pub recording: String,
+    /// The capture's reader and files, which Save converts again.
+    origin: Arc<Origin>,
+    /// What the first conversion took: Save with the list as it left it writes what it wrote.
+    first: Chosen,
+    /// Where the last Save wrote, which the next offers.
+    pub last: Option<PathBuf>,
+    saving: Option<Saving>,
+}
+
+/// What a capture's first conversion gives its list.
+pub struct First {
+    pub kind: Kind,
+    /// The capture as the list's heading names it.
+    pub name: String,
+    /// The recording's name, `<stem>.tickwave`.
+    pub recording: String,
+    pub described: Described,
+    /// Each analog channel's codes, the recording's size and the seconds the conversion took.
+    pub found: (Found, u64, f64),
+    pub origin: Arc<Origin>,
+}
+
+/// A Save under way: how far its conversion has got, and what it gives.
+struct Saving {
+    /// Stops the conversion when Cancel drops it.
+    converting: Converting,
+    /// Save copies the first conversion's recording, which has no passes to count.
+    copying: bool,
+    destination: PathBuf,
+    result: Pending<Result<Written, String>>,
+}
+
+/// What was pressed on the capture bar: Save and Save with its sidecar ask where; Shape again
+/// puts the saved recording away for the capture. The bar acts on the rest itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Save,
+    SaveWithSidecar,
+    Cancel,
+    Trim,
+    ShapeAgain,
+}
+
+/// What Save's place on the capture bar holds.
+enum Place<'a> {
+    /// Save, with the recording's name.
+    Save(&'a str),
+    Cancel,
+    ShapeAgain,
+}
+
+/// What the capture bar says after its controls.
+enum Line<'a> {
+    /// What the conversion found: its size and time, and how the analog channels are stored.
+    Facts(&'a str, &'a str),
+    /// How far a Save has got.
+    Saving(String),
+}
+
+/// How long the window's close waits for a cancelled Save's worker to stop.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A recording Save wrote from a capture, while the capture it came from waits to be shaped again,
+/// and what its conversion found.
+pub struct Saved {
+    pub again: Box<Capture>,
+    pub took: String,
+    pub stored: String,
 }
 
 impl Shaping {
-    /// `described` as the list shows it under `name`, every channel taken under its own name with
-    /// the converter's defaults, as the first conversion took them; `found` what that conversion
-    /// found: each analog channel's codes, the recording's size and the seconds it took.
-    /// `channels` are the recording's channels' names, `spans` where each one's data lies, and
-    /// `timebase` its ticks a second.
+    /// What `first` described as the list shows it, every channel taken under its own name with
+    /// the converter's defaults, as the first conversion took them, with what that conversion
+    /// found. `channels` are the recording's channels' names, `spans` where each one's data lies,
+    /// and `timebase` its ticks a second.
     pub fn new(
-        kind: Kind,
-        name: String,
-        described: Described,
-        found: (Found, u64, f64),
+        first: First,
         channels: &[&str],
         spans: Vec<Option<Range<i64>>>,
         timebase: Ratio,
     ) -> Self {
+        let First {
+            kind,
+            name,
+            recording,
+            described,
+            found,
+            origin,
+        } = first;
         // A unit the capture gives empty, as a sigrok session's analog channels' are, is none.
         let unitless: Vec<&str> = (described.channels.iter())
             .filter(|c| c.analog && c.unit.as_deref().is_none_or(str::is_empty))
@@ -130,6 +214,7 @@ impl Shaping {
                 take: true,
                 name: c.name.clone(),
                 unit: c.unit.clone().unwrap_or_default(),
+                own_unit: c.unit.clone().unwrap_or_default(),
                 times_open: false,
                 times: Default::default(),
                 written: Default::default(),
@@ -153,6 +238,128 @@ impl Shaping {
             spans,
             timebase,
             problem: None,
+            recording,
+            origin,
+            first: Chosen::first(&described),
+            last: None,
+            saving: None,
+        }
+    }
+
+    /// What Save converts the capture with, or what is wrong with the list, as the Open page's
+    /// Save checks it: the channels taken in the list's order under their names as typed, a unit
+    /// typed where it isn't the capture's, the rate, the title and metadata, the encoding, and
+    /// each taken channel's move and trim as its Time fields write them, in the recording's order.
+    pub fn chosen(&self) -> Result<Chosen, String> {
+        let taken: Vec<&Row> = self.rows.iter().filter(|r| r.take).collect();
+        let channels: Vec<(String, String)> = (taken.iter())
+            .map(|r| (r.source.clone(), r.name.trim().to_owned()))
+            .collect();
+        if let Some(problem) = taken_problem(&channels) {
+            return Err(problem);
+        }
+        let meta = meta_of(&self.meta)?;
+        let units = (taken.iter().zip(&channels))
+            .filter(|(r, _)| r.analog)
+            .filter_map(|(r, (_, to))| {
+                let u = r.unit.trim();
+                (!u.is_empty() && u != r.own_unit).then(|| (to.clone(), u.to_owned()))
+            })
+            .collect();
+        let (mut offsets, mut keeps) = (Vec::new(), Vec::new());
+        let tb = self.timebase;
+        for c in 0..self.spans.len() {
+            let Some(i) = taken.iter().position(|r| r.channel == c) else {
+                continue;
+            };
+            let name = &channels[i].1;
+            let d = self.shape.offset(c);
+            if d != 0 {
+                offsets.push((name.clone(), time_of(d, tb)));
+            }
+            if let Some(k) = self.shape.keep(c) {
+                keeps.push((
+                    name.clone(),
+                    Some(time_of(k.start, tb)),
+                    Some(time_of(k.end, tb)),
+                ));
+            }
+        }
+        let text = |t: &str| Some(t.trim().to_owned()).filter(|t| !t.is_empty());
+        Ok(Chosen {
+            channels,
+            rate: self.rate_missing.then(|| text(&self.rate)).flatten(),
+            title: text(&self.title),
+            meta,
+            level: self.level,
+            block_kib: self.block_kib,
+            units,
+            offsets,
+            keeps,
+        })
+    }
+
+    /// The list or the view differs from what the first conversion took, or can't be saved as it
+    /// stands: what a Save would write isn't the capture as converted.
+    pub fn changed(&self) -> bool {
+        self.chosen().as_ref() != Ok(&self.first)
+    }
+
+    /// Starts a Save of `chosen` to `destination` on a worker, counting its passes with
+    /// `progress`, and `bundle` bundled in it where it is a sidecar's files: a copy of the first
+    /// conversion's recording, read from `first`, where `chosen` is what that conversion took.
+    pub fn save(
+        &mut self,
+        ctx: &egui::Context,
+        chosen: Chosen,
+        bundle: Option<BTreeMap<String, String>>,
+        first: Option<std::fs::File>,
+        destination: PathBuf,
+        progress: Arc<Progress>,
+    ) {
+        let first = (first.filter(|_| chosen == self.first))
+            .map(|f| (f, self.took.clone(), self.stored.clone()));
+        let copying = first.is_some();
+        let plan = crate::save::Plan {
+            origin: Arc::clone(&self.origin),
+            chosen,
+            first,
+            bundle,
+            destination: destination.clone(),
+        };
+        let (worker, worker_ctx) = (Arc::clone(&progress), ctx.clone());
+        let started = Pending::cancellable(ctx, "tickwave save", move |cancelled| {
+            crate::save::save(&worker_ctx, plan, &worker, cancelled)
+        });
+        match started {
+            Ok(result) => {
+                self.problem = None;
+                self.saving = Some(Saving {
+                    converting: Converting(progress),
+                    copying,
+                    destination,
+                    result,
+                });
+            }
+            Err(why) => self.problem = Some(format!("Could not start the save: {why}")),
+        }
+    }
+
+    /// What the Save under way gave, once it has: the recording it wrote, opened, or why not.
+    /// Where it wrote is where the next Save offers.
+    pub fn poll_save(&mut self) -> Option<Result<Written, String>> {
+        let done = self.saving.as_ref()?.result.poll()?;
+        let saving = self.saving.take()?;
+        match done {
+            Ok(Ok(written)) => {
+                self.last = Some(saving.destination);
+                Some(Ok(written))
+            }
+            Ok(Err(why)) => Some(Err(why)),
+            Err(Stopped) => Some(Err(format!(
+                "Could not save {}: the save stopped",
+                filename(&saving.destination)
+            ))),
         }
     }
 
@@ -238,31 +445,50 @@ impl Shaping {
         self.write_times();
     }
 
-    /// The bar under the toolbar: Trim to the selection, which trims to the view's `selection`,
-    /// then what the conversion found, the recording's size and how long it took, and how each
-    /// analog channel is stored.
-    pub fn bar(&mut self, ui: &mut egui::Ui, selection: Option<Range<i64>>) {
-        egui::Panel::top("capture bar")
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 6)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    if ui.button("Trim to the selection").clicked() {
-                        self.trim_to(selection);
-                    }
-                    for said in [&self.took, &self.stored] {
-                        if !said.is_empty() {
-                            let line = ui.label(said.as_str());
-                            live(ui, line.id);
-                        }
-                    }
-                });
-            });
+    /// The bar under the toolbar: Save, Cancel in its place while it runs; its ▾, which holds
+    /// Save with its sidecar, enabled where Save `carries` a sidecar to bundle; Trim to the
+    /// selection, which trims to the view's `selection`; then what the conversion found, the
+    /// recording's size and how long it took, and how each analog channel is stored, or while
+    /// Save runs, how far it has got. What was pressed.
+    pub fn bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        selection: Option<Range<i64>>,
+        carries: bool,
+    ) -> Option<Pressed> {
+        let idle = self.saving.is_none();
+        let place = match idle {
+            true => Place::Save(&self.recording),
+            false => Place::Cancel,
+        };
+        let line = match &self.saving {
+            None => Line::Facts(&self.took, &self.stored),
+            Some(saving) if saving.copying => {
+                Line::Saving(format!("Saving {}", filename(&saving.destination)))
+            }
+            Some(saving) => Line::Saving(saving.converting.0.line()),
+        };
+        let pressed = bar(ui, &self.recording, place, idle && carries, idle, line);
+        match pressed {
+            Some(Pressed::Cancel) => self.saving = None,
+            Some(Pressed::Trim) => self.trim_to(selection),
+            _ => {}
+        }
+        pressed
+    }
+
+    /// Cancels a Save under way and waits, a few seconds at most, for its worker to stop, so
+    /// its partial file goes before the process does.
+    pub fn stop_save(&mut self) {
+        let Some(saving) = self.saving.take() else {
+            return;
+        };
+        saving.result.cancel();
+        saving.converting.0.cancel();
+        let waited = std::time::Instant::now();
+        while saving.result.poll().is_none() && waited.elapsed() < STOP_WAIT {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     /// The list under the view: the capture's name and what it offers, Take none or Take all, a
@@ -272,6 +498,7 @@ impl Shaping {
     /// Take changed, and whether it is taken now.
     pub fn list(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Vec<(usize, bool)> {
         let mut taken = Vec::new();
+        let idle = self.saving.is_none();
         egui::Panel::bottom("capture list")
             .default_size(LIST_HEIGHT)
             .resizable(true)
@@ -280,7 +507,10 @@ impl Shaping {
                 egui::ScrollArea::vertical()
                     .id_salt("capture list")
                     .auto_shrink([false, false])
-                    .show(ui, |ui| taken = self.fields(ui, palette));
+                    .show(ui, |ui| {
+                        // While Save runs it converts what the list said when it was pressed.
+                        ui.add_enabled_ui(idle, |ui| taken = self.fields(ui, palette));
+                    });
             });
         taken
     }
@@ -482,6 +712,133 @@ impl Shaping {
         }
         changed
     }
+}
+
+/// The list set as a test asks, as a reader's typing and ticking would set it.
+#[cfg(test)]
+impl Shaping {
+    /// Each `[name in the capture, name]` of `channels` taken under its name, in that order; the
+    /// rest not taken, after them.
+    pub fn take_as(&mut self, channels: &[(String, String)]) {
+        let place = |r: &Row| channels.iter().position(|(c, _)| *c == r.source);
+        self.rows.sort_by_key(|r| place(r).unwrap_or(usize::MAX));
+        for row in &mut self.rows {
+            row.take = place(row).is_some();
+            if let Some(i) = place(row) {
+                row.name = channels[i].1.clone();
+            }
+        }
+    }
+
+    /// The unit typed for the channel named `name`.
+    pub fn unit_as(&mut self, name: &str, unit: &str) {
+        if let Some(row) = self.rows.iter_mut().find(|r| r.name == name) {
+            row.unit = unit.into();
+        }
+    }
+
+    /// The rate, the title, the metadata field's text and the encoding, as typed.
+    pub fn fields_as(&mut self, rate: &str, title: &str, meta: &str, level: i32, block_kib: u32) {
+        self.rate = rate.into();
+        self.title = title.into();
+        self.meta = meta.into();
+        self.level = level;
+        self.block_kib = block_kib;
+    }
+
+    /// The recording's channel the row named `name` stands for, and where its data lies.
+    pub fn channel_named(&self, name: &str) -> Option<(usize, Range<i64>)> {
+        let row = self.rows.iter().find(|r| r.name == name)?;
+        Some((row.channel, self.spans.get(row.channel)?.clone()?))
+    }
+}
+
+impl Saved {
+    /// The bar under the toolbar once Save has written the recording, laid out as the shaped
+    /// capture's: Shape again in Save's place, the ▾ and Trim to the selection held there
+    /// disabled, then what the Save's conversion found. Whether Shape again was pressed.
+    pub fn bar(&self, ui: &mut egui::Ui) -> Option<Pressed> {
+        let recording = (self.again.shaping.as_ref()).map_or("", |s| s.recording.as_str());
+        let line = Line::Facts(&self.took, &self.stored);
+        bar(ui, recording, Place::ShapeAgain, false, false, line)
+    }
+}
+
+/// The capture bar under the toolbar, as wide a place for Save as its widest words, Save
+/// `recording`, Cancel and Shape again need, so each stands where the others did; Save with its
+/// sidecar enabled where `bundle`, and Trim to the selection where `trim`.
+fn bar(
+    ui: &mut egui::Ui,
+    recording: &str,
+    place: Place,
+    bundle: bool,
+    trim: bool,
+    line: Line,
+) -> Option<Pressed> {
+    let mut pressed = None;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let widest = [
+        format!("Save {recording}"),
+        "Cancel".into(),
+        "Shape again".into(),
+    ]
+    .into_iter()
+    .map(|w| ui.fonts_mut(|f| f.layout_no_wrap(w, font.clone(), color).size().x))
+    .fold(0.0, f32::max);
+    let width = widest + 2.0 * ui.spacing().button_padding.x;
+    egui::Panel::top("capture bar")
+        .resizable(false)
+        .frame(
+            egui::Frame::new()
+                .fill(ui.visuals().panel_fill)
+                .inner_margin(egui::Margin::symmetric(16, 6)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                let (words, says) = match place {
+                    Place::Save(name) => (format!("Save {name}"), Pressed::Save),
+                    Place::Cancel => ("Cancel".into(), Pressed::Cancel),
+                    Place::ShapeAgain => ("Shape again".into(), Pressed::ShapeAgain),
+                };
+                let button = egui::Button::new(words).min_size(egui::vec2(width, 0.0));
+                if ui.add(button).clicked() {
+                    pressed = Some(says);
+                }
+                // Beside Save, as the toolbar's ▾ stands beside Open….
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.x = ui.spacing().button_padding.x;
+                    ui.menu_button("▾", |ui| {
+                        let item = egui::Button::new("Save with its sidecar");
+                        if ui.add_enabled(bundle, item).clicked() {
+                            pressed = Some(Pressed::SaveWithSidecar);
+                        }
+                    })
+                    .response
+                    .on_hover_text("More ways to save");
+                });
+                let button = egui::Button::new("Trim to the selection");
+                if ui.add_enabled(trim, button).clicked() {
+                    pressed = Some(Pressed::Trim);
+                }
+                match line {
+                    Line::Facts(took, stored) => {
+                        for said in [took, stored] {
+                            if !said.is_empty() {
+                                let line = ui.label(said);
+                                live(ui, line.id);
+                            }
+                        }
+                    }
+                    Line::Saving(said) => {
+                        let line = ui.label(said);
+                        live(ui, line.id);
+                    }
+                }
+            });
+        });
+    pressed
 }
 
 /// A cell of the list's table, `width` wide whatever it holds.

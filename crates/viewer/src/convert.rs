@@ -13,11 +13,13 @@ use escapement_tickwave_import::capture::Capture as Captured;
 use escapement_tickwave_import::convert::{self, Pass, Settings, Step};
 
 use crate::capture::Capture;
+use crate::capture_list::First;
 use crate::capture_words::{
     capture_name, failed, left_out, no_channels, pass_count, pass_label, unread,
 };
 use crate::explain::Failure;
 use crate::files::{CaptureFiles, Kind};
+use crate::save::Origin;
 use crate::source::{self, Item, Source};
 use crate::spool;
 
@@ -176,19 +178,25 @@ pub fn open(
         .map_err(|e| say(failed(&e.to_string(), false)))?;
     let seconds = started.elapsed().as_secs_f64();
     let size = (spool.as_file().metadata()).map_or(0, |m| m.len());
+    let recording = format!("{}.tickwave", chosen.stem);
     let converted_source = source::Converted {
         spool,
-        name: format!("{}.tickwave", chosen.stem),
+        name: recording.clone(),
         beside: lead.beside(chosen.kind == Kind::Saleae),
     };
     let mut capture =
         Capture::open_source(ctx, Source::Converted(Arc::new(converted_source)), None)?;
-    capture.start_shaping(
-        chosen.kind,
+    capture.start_shaping(First {
+        kind: chosen.kind,
         name,
+        recording,
         described,
-        (converted.codes, size, seconds),
-    );
+        found: (converted.codes, size, seconds),
+        origin: Arc::new(Origin {
+            captured,
+            _files: items.to_vec(),
+        }),
+    });
     Ok(capture)
 }
 

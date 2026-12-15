@@ -1,5 +1,5 @@
 {
-  "about": "What the Open page says of a capture as it converts and shapes it, and the native viewer with it: the capture's name and what it holds, each channel's place in it, what the reader left out, why there is nothing to convert or the conversion failed, each pass under way and how far it has got, the recording's size and how each analog channel is stored, a channel's move and trim as its Time fields write and read them, and what shaping says it can't do. A timebase is ticks a second, `num` over `den`; a Time field that reads as no time is `unreadable`. `kind` is a capture's kind as the converter names it: `saleae`, `sigrok` or `vcd`. A pass is `check`, `codes` or `encode`. `skipped` and `codes` are lists of pairs: a name and why it was left out, or a name and the bits of its exact codes, null where it is stored as floats.",
+  "about": "What the Open page says of a capture as it converts and shapes it, and the native viewer with it: the capture's name and what it holds, each channel's place in it, what the reader left out, why there is nothing to convert or the conversion failed, each pass under way and how far it has got, the recording's size and how each analog channel is stored, a channel's move and trim as its Time fields write and read them, what shaping says it can't do, and what Save refuses in the list: the channels it takes, each `[its name in the capture, its name as typed]`, and the metadata field's lines, a refusal as `{\"refuse\": …}`. A timebase is ticks a second, `num` over `den`; a Time field that reads as no time is `unreadable`. `kind` is a capture's kind as the converter names it: `saleae`, `sigrok` or `vcd`. A pass is `check`, `codes` or `encode`. `skipped` and `codes` are lists of pairs: a name and why it was left out, or a name and the bits of its exact codes, null where it is stored as floats.",
   "source": "site/capture.ts",
   "tests": [
     {
@@ -122,6 +122,24 @@
       "rows": [
         {"fn":"bad_time","args":{"name":"digital_3_1"},"expect":"digital_3_1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.","note":"A Time field that reads as no time, by the channel's name in the capture."},
         {"fn":"select_first","args":{},"expect":"Select a span first: drag along the view's time axis.","note":"Trim to the selection with nothing selected."}
+      ]
+    },
+    {
+      "name": "taken_problem and meta_of: what Save refuses in the list",
+      "rows": [
+        {"fn":"taken_problem","args":{"taken":[]},"expect":"Take at least one channel.","note":"Every channel's Take cleared."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWCLK"], ["digital_3_1", ""]]},"expect":"Give digital_3_1 a name.","note":"A name emptied, by the channel's name in the capture."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", ""], ["digital_3_1", ""]]},"expect":"Give digital_3_0 a name.","note":"The first emptied name is the one said."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWD"], ["digital_3_1", "SWD"]]},"expect":"Two channels are named SWD: each needs its own name.","note":"Two channels under one name."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWD"], ["digital_3_1", ""], ["digital_3_2", "SWD"]]},"expect":"Give digital_3_1 a name.","note":"An empty name is said before a name taken twice."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWCLK"], ["digital_3_1", "SWDIO"]]},"expect":null,"note":"Each taken and named once."},
+        {"fn":"meta_of","args":{"text":""},"expect":[],"note":"No metadata."},
+        {"fn":"meta_of","args":{"text":"firmware = verge"},"expect":[["firmware", "verge"]],"note":"A key and its value, the spaces around them dropped."},
+        {"fn":"meta_of","args":{"text":"a=b\n\n  c = d  \n"},"expect":[["a", "b"], ["c", "d"]],"note":"Empty lines passed over."},
+        {"fn":"meta_of","args":{"text":"k = v = w"},"expect":[["k", "v = w"]],"note":"The first = splits the line."},
+        {"fn":"meta_of","args":{"text":"firmware"},"expect":{"refuse": "Each metadata line is key = value; this one isn't: firmware"},"note":"A line with no =."},
+        {"fn":"meta_of","args":{"text":"a = b\n = v"},"expect":{"refuse": "Each metadata line is key = value; this one isn't: = v"},"note":"A value with no key, after a good line."},
+        {"fn":"meta_of","args":{"text":"k =  "},"expect":{"refuse": "Each metadata line is key = value; this one isn't: k ="},"note":"A key with no value, the line as said trimmed."}
       ]
     }
   ]

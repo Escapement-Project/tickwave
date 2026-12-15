@@ -8,7 +8,7 @@ import { formatSourceInterval } from "../web/src/readouts.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { SELECT_FIRST, badTime, captureFacts, captureName, channelAbout, failed, leftOut, noChannels, passCount, passLabel, stored, ticksOf, timeOf, took, unread } from "./capture.ts";
+import { SELECT_FIRST, badTime, captureFacts, captureName, channelAbout, failed, leftOut, metaOf, noChannels, passCount, passLabel, stored, takenProblem, ticksOf, timeOf, took, unread } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { CAPTURE, NOTHING_HERE, RECORDING, SIDECAR, ZIP, capture as captureFiles, pickTitle, taken } from "./files.ts";
@@ -644,17 +644,7 @@ function openPage(): void {
   }
 
   /** The metadata field's lines, or what is wrong with one. */
-  function metaOf(): [string, string][] | string {
-    const meta: [string, string][] = [];
-    for (const line of byId<HTMLTextAreaElement>("meta").value.split("\n")) {
-      if (!line.trim()) continue;
-      const at = line.indexOf("=");
-      const [k, v] = at < 0 ? ["", ""] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
-      if (!k || !v) return `Each metadata line is key = value; this one isn't: ${line.trim()}`;
-      meta.push([k, v]);
-    }
-    return meta;
-  }
+  const metaField = () => metaOf(byId<HTMLTextAreaElement>("meta").value);
 
   /** The block size from its field, or what is wrong with it, the field marked so. */
   function blockKibOf(): number | string {
@@ -681,13 +671,9 @@ function openPage(): void {
       const u = unit?.value.trim() ?? "";
       if (unit && u && u !== (c.unit ?? "")) units.push([to, u]);
     }
-    if (taken.length === 0) return "Take at least one channel.";
-    const blank = taken.find(([, to]) => to === "");
-    if (blank) return `Give ${blank[0]} a name.`;
-    const names = taken.map(([, to]) => to);
-    const twice = names.find((n, i) => names.indexOf(n) !== i);
-    if (twice) return `Two channels are named ${twice}: each needs its own name.`;
-    const meta = metaOf();
+    const problem = takenProblem(taken);
+    if (problem) return problem;
+    const meta = metaField();
     if (typeof meta === "string") return meta;
     if (typeof blockKib === "string") return blockKib;
     return {
@@ -1238,7 +1224,7 @@ function openPage(): void {
     if (empty >= 0) return `Take at least one channel of ${inputs[empty].name}, or remove it.`;
     const twice = names.find((n, i) => names.indexOf(n) !== i);
     if (twice) return `Two channels are named ${twice}: each needs its own name.`;
-    const meta = metaOf();
+    const meta = metaField();
     if (typeof meta === "string") return meta;
     if (typeof blockKib === "string") return blockKib;
     const title = byId<HTMLInputElement>("title").value.trim() || null;

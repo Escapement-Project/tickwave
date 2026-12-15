@@ -131,8 +131,7 @@ pub struct Unreadable;
 /// A Time field's text in ticks: ticks as written, or a time such as -40 ns. None where it is
 /// empty.
 pub fn ticks_of(text: &str, timebase: Ratio) -> Result<Option<i64>, Unreadable> {
-    // JavaScript's trim: Unicode's white space but U+0085, and U+FEFF.
-    let t = text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
+    let t = js_trim(text);
     if t.is_empty() {
         return Ok(None);
     }
@@ -143,6 +142,12 @@ pub fn ticks_of(text: &str, timebase: Ratio) -> Result<Option<i64>, Unreadable> 
     (parse_time(t).and_then(|spec| to_ticks(&spec, timebase)))
         .map(Some)
         .ok_or(Unreadable)
+}
+
+/// `text` as JavaScript's `trim` leaves it: Unicode's white space gone from both ends, but U+0085,
+/// and U+FEFF too.
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 /// A move or a kept span's end as a Time field writes it: a time that reads back as the same tick,
@@ -167,6 +172,42 @@ pub fn bad_time(name: &str) -> String {
 
 /// Trim to the selection with nothing selected.
 pub const SELECT_FIRST: &str = "Select a span first: drag along the view's time axis.";
+
+/// What is wrong with the channels a Save takes, each its name in the capture and its name as
+/// typed, in order; None where nothing is.
+pub fn taken_problem(taken: &[(String, String)]) -> Option<String> {
+    if taken.is_empty() {
+        return Some("Take at least one channel.".into());
+    }
+    if let Some((source, _)) = taken.iter().find(|(_, to)| to.is_empty()) {
+        return Some(format!("Give {source} a name."));
+    }
+    let twice = (taken.iter().enumerate())
+        .find(|(i, (_, to))| taken[..*i].iter().any(|(_, before)| before == to));
+    twice.map(|(_, (_, to))| format!("Two channels are named {to}: each needs its own name."))
+}
+
+/// The metadata field's lines, `key = value` each, empty lines passed over; or what is wrong with
+/// one.
+pub fn meta_of(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut meta = Vec::new();
+    for line in text.split('\n') {
+        if js_trim(line).is_empty() {
+            continue;
+        }
+        let (k, v) = line
+            .split_once('=')
+            .map_or(("", ""), |(k, v)| (js_trim(k), js_trim(v)));
+        if k.is_empty() || v.is_empty() {
+            let line = js_trim(line);
+            return Err(format!(
+                "Each metadata line is key = value; this one isn't: {line}"
+            ));
+        }
+        meta.push((k.to_owned(), v.to_owned()));
+    }
+    Ok(meta)
+}
 
 /// The recording's size, and the seconds its conversion or merge took.
 pub fn took(size: u64, seconds: f64, merged: bool) -> String {
@@ -315,6 +356,16 @@ mod tests {
                     }
                     "bad_time" => bad_time(s("name")).into(),
                     "select_first" => SELECT_FIRST.into(),
+                    "taken_problem" => {
+                        let taken: Vec<(String, String)> = (a["taken"].as_array().unwrap().iter())
+                            .map(|t| (t[0].as_str().unwrap().into(), t[1].as_str().unwrap().into()))
+                            .collect();
+                        taken_problem(&taken).into()
+                    }
+                    "meta_of" => match meta_of(s("text")) {
+                        Ok(meta) => serde_json::json!(meta),
+                        Err(refuse) => serde_json::json!({ "refuse": refuse }),
+                    },
                     other => panic!("[{i}]: capture.json has no {other}"),
                 };
                 if got != row["expect"] {
@@ -323,7 +374,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 75, "{checked} rows");
+        assert!(checked >= 89, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
