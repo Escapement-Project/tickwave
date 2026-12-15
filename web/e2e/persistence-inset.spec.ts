@@ -311,3 +311,31 @@ test("scale holds its time a pixel where around lies more to one side: the windo
   expect(Math.abs((await timeAt(page, inset, 13 + left - 5)) - (-300 + 10))).toBeLessThanOrEqual(3);
   expect(await readsAt(page, inset, 13 + left + 15)).toBe(false);
 });
+
+test("an inset given another src while a table's first fold is under way shows the table again from the new recording, with no error", async ({ page }) => {
+  // The moment the sidecar is in, before the analog table's first fold lands, the page points the
+  // inset at another copy of the recording and turns its series: nothing is read from the old one.
+  await page.addInitScript(() => {
+    const w = window as unknown as { problems: string[] };
+    w.problems = [];
+    addEventListener("error", (e) => w.problems.push(`page: ${e.message}`));
+    document.addEventListener("tickwave-error", (e) => w.problems.push((e as CustomEvent).detail.message));
+    let moved = false;
+    document.addEventListener("tickwave-persistences", (e) => {
+      if (moved) return;
+      moved = true;
+      const i = e.target as HTMLElement;
+      i.setAttribute("src", `${i.getAttribute("src")}?tag=again`);
+      // After the update the src queued, before the new recording is in: the palette changes.
+      void Promise.resolve().then(() => i.setAttribute("series", "verge"));
+    });
+  });
+  await page.goto("/e2e/pages/inset.html?src=fixtures/persistence-analog.bundle.tickwave&persistence=load");
+  const inset = page.locator("#i");
+  await expect.poll(() => inset.evaluate((i) => i.getAttribute("src"))).toContain("tag=again");
+  await expect.poll(() => inset.evaluate((i) => (i as Inset).persistences.length), { timeout: 20_000 }).toBe(2);
+  await inset.evaluate((i) => (i as Inset).settled());
+  await expect(overlay(inset)).toBeVisible();
+  await expect(inset.locator(".key .counted > span").first()).toHaveText(/^share of [\d,]+ occurrences?$/);
+  expect(await page.evaluate(() => (window as unknown as { problems: string[] }).problems)).toEqual([]);
+});

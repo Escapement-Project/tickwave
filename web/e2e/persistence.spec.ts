@@ -907,3 +907,38 @@ test("the view tells its persistence views once its sidecar is read, none includ
   // The property holds each list as it is told.
   for (const t of await told()) expect(t.property).toEqual(t.detail);
 });
+
+test("a view given another src while a table's first fold is under way shows the table again from the new recording, with no error", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { problems: string[] };
+    w.problems = [];
+    addEventListener("error", (e) => w.problems.push(`page: ${e.message}`));
+    document.addEventListener("tickwave-error", (e) => w.problems.push((e as CustomEvent).detail.message));
+    let moved = false;
+    document.addEventListener("tickwave-persistences", (e) => {
+      if (moved) return;
+      moved = true;
+      const v = e.target as HTMLElement;
+      v.setAttribute("src", `${v.getAttribute("src")}?tag=again`);
+      // After the update the src queued, before the new recording is in: the palette changes.
+      void Promise.resolve().then(() => v.setAttribute("series", "verge"));
+    });
+  });
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave&persistence=load");
+  const view = page.locator("#v");
+  await expect.poll(() => view.evaluate((v) => v.getAttribute("src"))).toContain("tag=again");
+  await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(2);
+  await view.evaluate((v) => (v as View).settled());
+  await expect(view.locator(".persistence")).toBeVisible();
+  await expect(view.locator(".key .counted > span").first()).toHaveText(/^share of [\d,]+ occurrences?$/);
+  expect(await page.evaluate(() => (window as unknown as { problems: string[] }).problems)).toEqual([]);
+  // Another src once the fold is complete: the key counts none until the new recording's fold.
+  const meanwhile = await view.evaluate(async (v) => {
+    v.setAttribute("src", `${v.getAttribute("src")}x`);
+    // After the update the attribute queued, before anything is read.
+    await Promise.resolve();
+    return v.shadowRoot!.querySelector(".key .counted > span")!.textContent;
+  });
+  expect(meanwhile).toBe("share of 0 so far");
+  await expect(view.locator(".key .counted > span").first()).toHaveText(/^share of [\d,]+ occurrences?$/);
+});

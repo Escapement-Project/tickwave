@@ -440,6 +440,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#persistAnnotations = null;
       this.#loaded = null;
       this.#missing = null;
+      this.#persistence.reload();
       this.clearProblems();
       this.forgetPersistences();
       this.#readSpans = [];

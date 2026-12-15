@@ -842,6 +842,7 @@ export class TickwaveView extends TickwaveElement {
     if (key !== this.#loadKey) {
       this.#loadKey = key;
       this.#loaded = null;
+      this.#persistence.reload();
       this.#readyFired = false;
       this.#annotated = false;
       this.forgetPersistences();

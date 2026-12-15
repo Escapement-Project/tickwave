@@ -758,8 +758,10 @@ that grows the view to the table's own height, and the view keeps it. The timeli
 stay where they are, hidden, and so do the stepper and the Panel button. Removing `persistence`
 gives the timeline back as it was: its window, cursors and selection, and the roles' key. An id the
 sidecar doesn't have, or a table it leaves out, leaves the timeline shown, and the view's notice and
-a `tickwave-error` say why. No attribute declares a persistence view. The sidecar does, so a
-recording downloaded with its sidecar shows the same view wherever it's opened.
+a `tickwave-error` say why. Another `src` or `annotations` stops the fold, and the view folds the
+table again from the new recording once its sidecar is in. No attribute declares a persistence view.
+The sidecar does, so a recording downloaded with its sidecar shows the same view wherever it's
+opened.
 
 The view folds the table's occurrences in the decode worker (Loading, above), in the order they come
 in the recording, and draws each image the worker sends, so the view grows denser while the key

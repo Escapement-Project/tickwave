@@ -216,12 +216,33 @@ export class PersistenceView {
     return new Promise((resolve) => this.#waiters.push(resolve));
   }
 
+  /** The host reads another recording or sidecar: the fold stops, its image goes and the key counts
+   * none, and the table comes again from the new recording once its sidecar is in (`sync`). The
+   * box keeps its place, so nothing under it moves meanwhile. */
+  reload(): void {
+    if (this.#id === null) return;
+    this.#stopFold();
+    clearTimeout(this.#settle);
+    this.#settle = 0;
+    this.#of = null;
+    this.#src = "";
+    this.#shown = null;
+    this.#plot.image?.bitmap.close();
+    this.#plot.image = null;
+    this.#plot.invalidate();
+    this.#before = null;
+    this.#named = null;
+    this.#renderKey();
+    this.#release();
+  }
+
   /** The page's face or fonts changed: the colours go to the worker, which shades again. */
   restyle(): void {
-    if (this.#id === null) return;
+    const l = this.#host.loaded();
+    if (this.#id === null || !l) return;
     this.#plot.palette = this.#host.palette();
     this.#plot.forgetMeasures();
-    this.#plot.traces = this.#traces(this.#host.loaded()!, this.#plot.traces.map((t) => t.range));
+    this.#plot.traces = this.#traces(l, this.#plot.traces.map((t) => t.range));
     this.#relayout();
     const looks = this.#colours();
     const persisting = this.#fold?.persisting;
