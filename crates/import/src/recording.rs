@@ -74,6 +74,19 @@ impl Check {
         Ok(())
     }
 
+    /// Decodes every block of channel `c`, `stopped` asked before each.
+    pub(crate) fn channel_until<E: From<Error>>(
+        &self,
+        c: usize,
+        stopped: impl Fn() -> Result<(), E>,
+    ) -> Result<(), E> {
+        for b in self.0.refs.get(c).into_iter().flatten() {
+            stopped()?;
+            self.0.decode(c, b)?;
+        }
+        Ok(())
+    }
+
     /// Channel `c`'s blocks, as the index places them on the recording's axis.
     pub(crate) fn blocks(&self, c: usize) -> &[BlockRef] {
         &self.0.refs[c]

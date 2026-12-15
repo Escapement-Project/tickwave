@@ -1,6 +1,6 @@
 //! Stopping a conversion or a merge. A progress that gives a stop flag stops each pass at its next
 //! run of 65,536 items once the flag is set, and the conversion returns `Stopped`. A merge stops
-//! before the next channel it decodes, or with its encoding's next run or copied block, and
+//! before the next block it decodes, or with its encoding's next run or copied block, and
 //! returns its own `Stopped`. Each channel here holds three runs and more, so a pass that runs to
 //! its end reports three runs where a stopped one reports one.
 
@@ -457,4 +457,79 @@ fn a_stop_ends_a_copying_merge_between_its_blocks() {
     // The one block it copied, of each input's two channels' blocks of 16 KiB.
     let encoded = progress.encoded.load(Ordering::Relaxed);
     assert!(encoded > 0 && encoded < ITEMS, "{encoded} items encoded");
+}
+
+/// A recording in memory that sets `flag` at its first read once `armed`, and counts the reads
+/// from then.
+struct Tripping {
+    bytes: Arc<[u8]>,
+    armed: Arc<AtomicBool>,
+    flag: Arc<AtomicBool>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl Input for Tripping {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) {
+        if self.armed.load(Ordering::Relaxed) {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.flag.store(true, Ordering::Relaxed);
+        }
+        let at = offset as usize;
+        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
+    }
+}
+
+/// A stop set as the merge's decode check reads a channel's first block ends the merge before
+/// that channel's next block: the check of a channel of many blocks doesn't run whole once begun.
+#[test]
+fn a_stop_ends_a_merges_check_between_a_channels_blocks() {
+    let mut out = Cursor::new(Vec::new());
+    let small = Settings {
+        block_kib: 1,
+        ..settings()
+    };
+    convert::convert(&|| Ok(capture(Arc::default())), &small, &Quiet, &mut out).unwrap();
+    let bytes: Arc<[u8]> = out.into_inner().into();
+    let index = escapement_tickwave_format::decode::Index::of_file(&bytes).unwrap();
+    assert!(
+        index.blocks[0].len() > 2,
+        "{} blocks",
+        index.blocks[0].len()
+    );
+    let progress = Stopping::at(None);
+    let (armed, reads) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let open = || {
+        let got = (["a", "b"].into_iter())
+            .map(|stem| {
+                let input = Tripping {
+                    bytes: Arc::clone(&bytes),
+                    armed: Arc::clone(&armed),
+                    flag: Arc::clone(&progress.flag),
+                    reads: Arc::clone(&reads),
+                };
+                merge::Input::read(Arc::new(input), stem)
+            })
+            .collect();
+        armed.store(true, Ordering::Relaxed);
+        got
+    };
+    let mut out = Cursor::new(Vec::new());
+    let merged = merge::merge(&open, &merge_settings(), &progress, &mut out);
+    assert!(
+        matches!(merged, Err(merge::Error::Stopped)),
+        "{:?}",
+        merged.map(|_| ())
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        1,
+        "blocks read once the inputs opened"
+    );
 }

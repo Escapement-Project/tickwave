@@ -1727,7 +1727,9 @@ fn count_cut_edges(
         .filter(|c| c.cut && c.samples.is_none())
     {
         halt(stop)?;
-        inputs[c.input].check.channel(c.channel)?;
+        inputs[c.input]
+            .check
+            .channel_until(c.channel, || halt(stop))?;
     }
     let mut channels: Vec<Vec<Option<Channel>>> = inputs
         .into_iter()
@@ -2159,7 +2161,7 @@ fn carried(
 /// A channel keeps its input's blocks as they are where they can be copied (`copies`), and the
 /// rest are encoded at `settings`' level and block size. `open` is called once, and once more
 /// where a cut digital channel's edges need counting first. Once `progress`'s stop flag is set it
-/// returns `Error::Stopped` before the next channel it decodes, or with the encoding's next run
+/// returns `Error::Stopped` before the next block it decodes, or with the encoding's next run
 /// of items or next copied block, and `out` then holds nothing to keep.
 /// `tickwave verify` checks a merged recording against its inputs, through `expected`.
 pub fn merge<F: Write + Seek>(
@@ -2198,7 +2200,9 @@ pub fn merge<F: Write + Seek>(
     // anything is written, not later as a channel short of its count.
     for c in &layout.channels {
         halt(&stop)?;
-        inputs[c.input].check.channel(c.channel)?;
+        inputs[c.input]
+            .check
+            .channel_until(c.channel, || halt(&stop))?;
     }
     let analog = layout
         .channels
