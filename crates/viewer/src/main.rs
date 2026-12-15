@@ -3,6 +3,9 @@
 mod annotation_bundle;
 mod annotation_edit;
 mod capture;
+mod capture_list;
+mod capture_words;
+mod convert;
 mod explain;
 mod facts;
 #[cfg(feature = "figures")]
@@ -52,18 +55,15 @@ const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
-/// What the empty window says opens: the Open page's words, less its sentence on captures,
-/// since only the page converts them.
+/// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
-                    .toml and .jsonl files if it has them. A folder or a .zip of any of these \
-                    opens too.";
+                    .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
+                    export's folder, or a sigrok .sr or .vcd file. A folder or a .zip of any of \
+                    these opens too.";
 /// The most the pick list takes of the window's height; past it, it scrolls.
 const PICK_HEIGHT: f32 = 160.0;
-/// The names Open… offers: a recording, its sidecar's files, and a zip of them.
-const PICKED: [&str; 4] = ["tickwave", "toml", "jsonl", "zip"];
-/// What a capture dropped or picked says: the Open page converts one, the viewer doesn't.
-const CONVERT_FIRST: &str = "The viewer opens .tickwave recordings. Convert the capture first, \
-                             with tickwave convert or on the Open page.";
+/// The names Open… offers: a recording, its sidecar's files, a capture's, and a zip of them.
+const PICKED: [&str; 7] = ["tickwave", "toml", "jsonl", "zip", "sr", "vcd", "bin"];
 const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 /// Open an address…: the desktop's open-location key.
@@ -77,7 +77,8 @@ const STILL_LOADING: &str = "Still loading after 5 s.";
 #[derive(Parser)]
 #[command(version, about = "Open a tickwave capture in the native viewer")]
 struct Args {
-    /// A finished .tickwave capture to open: a file, or an http:// or https:// address.
+    /// What to open: a finished .tickwave recording, a file or an http:// or https:// address; or
+    /// a capture to convert, a folder or a zip, as Open… takes them.
     capture: Option<PathBuf>,
     /// Open with this annotation sidecar: a file, or an address.
     #[arg(long, requires = "capture")]
@@ -101,6 +102,8 @@ struct Opening {
     /// When it began, in input time.
     began: f64,
     received: Arc<Received>,
+    /// A capture converting as it opens: how far it has got, stopped when the open is put away.
+    converting: Option<convert::Converting>,
     result: Pending<Result<Capture, Failure>>,
 }
 
@@ -132,9 +135,11 @@ struct Repairing {
     result: Pending<Result<(), String>>,
 }
 
-/// Zips being unzipped, `names` theirs, before their files are taken with the rest of a set.
+/// Zips being unzipped, `names` theirs, before their files are taken with the rest of a set:
+/// a Saleae export among them is named after `folder`.
 struct Unzipping {
     names: String,
+    folder: Option<String>,
     result: Pending<Result<Vec<Item>, String>>,
 }
 
@@ -174,8 +179,8 @@ enum Next {
     Pick,
     Folder,
     Annotations,
-    /// The files dropped, a dropped folder's own files in its place.
-    Dropped(Vec<PathBuf>),
+    /// The files dropped, a dropped folder's own files in its place, with its name.
+    Dropped(Vec<PathBuf>, Option<String>),
     /// The pick list's recording at this place.
     Member(usize),
     /// Repair a copy… of the file the last open found cut off, which then opens.
@@ -235,6 +240,9 @@ struct App {
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
     closing: bool,
+    /// Where a test holds a conversion's passes.
+    #[cfg(test)]
+    conversion_gate: Option<Arc<testing::Gate>>,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -275,6 +283,8 @@ impl App {
             address: None,
             leaving: None,
             closing: false,
+            #[cfg(test)]
+            conversion_gate: None,
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
@@ -301,7 +311,9 @@ impl App {
         self.open_source(ctx, Source::File(path), annotations.map(Hand::Path), target);
     }
 
-    /// Opens what the command line gave: a file or an address, with a sidecar that is either.
+    /// Opens what the command line gave: a file or an address, with a sidecar that is either;
+    /// with neither a sidecar nor a place to open at, a folder, a capture or a zip as Open… takes
+    /// it. Any other file opens as a recording, whatever its name.
     fn open_given(
         &mut self,
         ctx: &Context,
@@ -311,6 +323,22 @@ impl App {
     ) {
         let text = |p: &PathBuf| p.to_string_lossy().into_owned();
         let sidecar = annotations.as_ref().map(text);
+        let plain = sidecar.is_none() && target.id.is_none() && target.window.is_none();
+        if plain && !is_address(&text(&capture)) {
+            if capture.is_dir() {
+                match own_files(&capture) {
+                    Ok(paths) => self.take(ctx, paths, folder_name(&capture)),
+                    Err(why) => {
+                        self.error = Some(format!("Could not read {}: {why}", capture.display()))
+                    }
+                }
+                return;
+            }
+            let taken = files::taken(&[filename(&capture)], false);
+            if matches!(taken, Taken::Convert | Taken::Unzip { .. }) {
+                return self.take(ctx, vec![capture], None);
+            }
+        }
         match (is_address(&text(&capture)), &sidecar) {
             (true, _) => self.open_address(ctx, text(&capture), sidecar, target),
             (false, Some(sidecar)) if is_address(sidecar) => {
@@ -413,6 +441,7 @@ impl App {
                     replace_annotations,
                     began: ctx.input(|i| i.time),
                     received,
+                    converting: None,
                     result,
                 });
             }
@@ -467,8 +496,8 @@ impl App {
     fn pick(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let dialog = AsyncFileDialog::new()
             .set_parent(frame)
-            .set_title("Open tickwave recordings")
-            .add_filter("tickwave recording, sidecar or zip", &PICKED);
+            .set_title("Open tickwave recordings or a capture")
+            .add_filter("tickwave recording, sidecar, capture or zip", &PICKED);
         let picked = picker::pick_files(ctx, self.folder(dialog));
         self.ask(picked.map(Dialog::Open));
     }
@@ -477,20 +506,22 @@ impl App {
     fn pick_folder(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let dialog = AsyncFileDialog::new()
             .set_parent(frame)
-            .set_title("Open a folder of tickwave recordings");
+            .set_title("Open a folder of tickwave recordings, or a Saleae export");
         let picked = picker::pick_folder(ctx, self.folder(dialog));
         self.ask(picked.map(Dialog::Folder));
     }
 
     /// Opens what the files at `paths` take, as the Open page takes a set (`files::taken`): a
-    /// recording with its sidecar, the pick list for several, a sidecar over the recording shown;
-    /// or says why not. A new set puts the last one's list away.
-    fn take(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
-        self.take_items(ctx, paths.into_iter().map(Item::path).collect());
+    /// recording with its sidecar, the pick list for several, a sidecar over the recording shown,
+    /// a capture converted; or says why not. A new set puts the last one's list away.
+    /// `folder` names the folder they are the files of, where a folder was dropped or chosen.
+    fn take(&mut self, ctx: &Context, paths: Vec<PathBuf>, folder: Option<String>) {
+        self.take_items(ctx, paths.into_iter().map(Item::path).collect(), folder);
     }
 
-    /// `take` over a set's files, files from a zip among them.
-    fn take_items(&mut self, ctx: &Context, items: Vec<Item>) {
+    /// `take` over a set's files, files from a zip among them, `folder` the name of the folder or
+    /// zip they came from.
+    fn take_items(&mut self, ctx: &Context, items: Vec<Item>, folder: Option<String>) {
         self.set = None;
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let shown = self.capture.as_ref().map(|c| c.source.clone());
@@ -514,7 +545,10 @@ impl App {
                     self.open_source(ctx, shown, hand, OpenAt::default());
                 }
             }
-            Taken::Convert => self.error = Some(CONVERT_FIRST.into()),
+            Taken::Convert => match files::capture(&names, folder.as_deref()) {
+                Ok(chosen) => self.convert(ctx, chosen, items),
+                Err(say) => self.error = Some(say.into()),
+            },
             Taken::Unzip { zips, rest } => {
                 let zips = (zips.iter())
                     .filter_map(|&z| match &items[z].at {
@@ -523,15 +557,24 @@ impl App {
                     })
                     .collect();
                 let rest = rest.iter().map(|&r| items[r].clone()).collect();
-                self.unzip(ctx, zips, rest);
+                self.unzip(ctx, zips, rest, folder);
             }
             Taken::Refuse(say) => self.error = Some(say.into()),
         }
     }
 
     /// Unzips `zips` on a worker, their deflated files into spool files; their files are then
-    /// taken with `rest`, as the Open page's unzip worker hands them on.
-    fn unzip(&mut self, ctx: &Context, zips: Vec<PathBuf>, rest: Vec<Item>) {
+    /// taken with `rest`, as the Open page's unzip worker hands them on, named after `folder` or
+    /// else the first zip.
+    fn unzip(
+        &mut self,
+        ctx: &Context,
+        zips: Vec<PathBuf>,
+        rest: Vec<Item>,
+        folder: Option<String>,
+    ) {
+        let stem = |z: &PathBuf| z.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let folder = folder.or_else(|| zips.first().and_then(stem));
         let names = zips
             .iter()
             .map(|z| filename(z))
@@ -548,7 +591,11 @@ impl App {
         match started {
             Ok(result) => {
                 self.error = None;
-                self.unzipping = Some(Unzipping { names, result });
+                self.unzipping = Some(Unzipping {
+                    names,
+                    folder,
+                    result,
+                });
             }
             Err(why) => self.error = Some(format!("Could not start unzipping {names}: {why}")),
         }
@@ -560,12 +607,30 @@ impl App {
             return;
         };
         match done {
-            Ok(Ok(items)) => self.take_items(ctx, items),
+            Ok(Ok(items)) => self.take_items(ctx, items, unzipping.folder),
             Ok(Err(words)) => self.error = Some(words),
             Err(Stopped) => {
                 let names = unzipping.names;
                 self.error = Some(format!("Unzipping {names} stopped without an answer."));
             }
+        }
+    }
+
+    /// Converts the capture `chosen` names among `items` on a worker as the open under way, and
+    /// opens it, the toolbar saying how far each pass has got.
+    fn convert(&mut self, ctx: &Context, chosen: files::CaptureFiles, items: Vec<Item>) {
+        let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
+        let name = capture_words::capture_name(chosen.kind, &chosen.stem, first);
+        #[cfg(not(test))]
+        let progress = convert::Progress::new(ctx);
+        #[cfg(test)]
+        let progress = convert::Progress::gated(ctx, self.conversion_gate.clone());
+        let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
+        self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
+            convert::open(ctx, &chosen, &items, &spools, &worker, cancelled)
+        });
+        if let Some(opening) = &mut self.opening {
+            opening.converting = Some(convert::Converting(progress));
         }
     }
 
@@ -673,13 +738,13 @@ impl App {
             }
         };
         if let Dialog::Open(_) = dialog {
-            self.take(ctx, paths);
+            self.take(ctx, paths, None);
             return;
         }
         if let Dialog::Folder(_) = dialog {
             let folder = paths.pop().unwrap_or_default();
             match own_files(&folder) {
-                Ok(paths) => self.take(ctx, paths),
+                Ok(paths) => self.take(ctx, paths, folder_name(&folder)),
                 Err(why) => {
                     self.error = Some(format!("Could not read {}: {why}", folder.display()))
                 }
@@ -758,7 +823,7 @@ impl App {
     /// annotations.
     fn go(&mut self, ctx: &Context, frame: &eframe::Frame, next: Next) {
         match next {
-            Next::Dropped(paths) => self.take(ctx, paths),
+            Next::Dropped(paths, folder) => self.take(ctx, paths, folder),
             Next::Member(place) => self.open_member(ctx, place),
             Next::Pick => self.pick(ctx, frame),
             Next::Folder => self.pick_folder(ctx, frame),
@@ -983,7 +1048,7 @@ impl App {
     ) -> Option<Next> {
         if !dropped.is_empty() {
             return match dropped_set(dropped) {
-                Ok(paths) => Some(Next::Dropped(paths)),
+                Ok((paths, folder)) => Some(Next::Dropped(paths, folder)),
                 Err(why) => {
                     self.error = Some(format!("Could not read the folder dropped: {why}"));
                     None
@@ -1012,7 +1077,8 @@ impl App {
 
     /// The toolbar's buttons for what is under way, in one place on its row: Stop repair while a
     /// copy is written, else Repair a copy… after an open finds a local file cut off; and Stop
-    /// while an address opens. Whether Repair a copy… and Stop were pressed.
+    /// while an address opens, Cancel while a capture converts. Whether Repair a copy… and Stop or
+    /// Cancel were pressed.
     fn toolbar_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
         let mut repair = false;
         if let Some(repairing) = &self.repairing {
@@ -1025,11 +1091,15 @@ impl App {
                 .on_hover_text("Writes a repaired copy where you choose, then opens it")
                 .clicked();
         }
-        let address = (self.opening.as_ref()).filter(|o| o.address);
+        let stops = (self.opening.as_ref()).filter(|o| o.address || o.converting.is_some());
+        let words = match stops {
+            Some(o) if o.converting.is_some() => "Cancel",
+            _ => "Stop",
+        };
         let stop = self.repairing.is_none()
             && self.unzipping.is_none()
-            && address.is_some()
-            && ui.button("Stop").clicked();
+            && stops.is_some()
+            && ui.button(words).clicked();
         (repair, stop)
     }
 
@@ -1045,6 +1115,9 @@ impl App {
         }
         if let Some(unzipping) = &self.unzipping {
             return Some(Said::Plain(format!("Unzipping {}…", unzipping.names)));
+        }
+        if let Some(converting) = self.opening.as_ref().and_then(|o| o.converting.as_ref()) {
+            return Some(Said::Live(converting.0.line()));
         }
         if let Some(opening) = &self.opening {
             let got = opening.received.got.load(Ordering::Relaxed);
@@ -1113,7 +1186,7 @@ struct Pressed {
     address: bool,
     annotations: bool,
     repair: bool,
-    /// Stop, while an address opens.
+    /// Stop, while an address opens, or Cancel, while a capture converts.
     stop: bool,
 }
 
@@ -1207,12 +1280,18 @@ fn own_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-/// The files dropped, as a set to take: a folder dropped alone stands for its own files, as the
-/// Open page takes one; with other things, a folder is left out.
-fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<Vec<PathBuf>> {
+/// A folder's name, as a Saleae export in it is named after it.
+fn folder_name(folder: &Path) -> Option<String> {
+    Some(folder.file_name()?.to_string_lossy().into_owned())
+}
+
+/// The files dropped, as a set to take, with the name of the folder they are the files of: a
+/// folder dropped alone stands for its own files, as the Open page takes one; with other things,
+/// a folder is left out.
+fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<(Vec<PathBuf>, Option<String>)> {
     match dropped.as_slice() {
-        [one] if one.is_dir() => own_files(one),
-        _ => Ok(dropped.into_iter().filter(|p| !p.is_dir()).collect()),
+        [one] if one.is_dir() => Ok((own_files(one)?, folder_name(one))),
+        _ => Ok((dropped.into_iter().filter(|p| !p.is_dir()).collect(), None)),
     }
 }
 
@@ -1362,6 +1441,9 @@ impl eframe::App for App {
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
         let mut pressed = self.toolbar(ui, idle, now, theme);
+        if let Some(shaping) = self.capture.as_ref().and_then(|c| c.shaping.as_ref()) {
+            shaping.bar(ui);
+        }
         pressed.pick |= shortcut;
         pressed.address |= address_key;
         if let Some(capture) = &mut self.capture {
@@ -1391,6 +1473,9 @@ impl eframe::App for App {
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
 
         if let Some(capture) = &mut self.capture {
+            if let Some(shaping) = &mut capture.shaping {
+                shaping.list(ui, &self.palettes[theme]);
+            }
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
             capture.details_panel(ui, &self.palettes[theme]);
@@ -1547,6 +1632,7 @@ mod tests {
             address: None,
             leaving: None,
             closing: false,
+            conversion_gate: None,
             #[cfg(feature = "figures")]
             figures: None,
         }
@@ -2047,7 +2133,7 @@ mod tests {
             let mut items: Vec<Item> = recordings.iter().map(|r| Item::path(d.join(r))).collect();
             items.extend(sidecar.iter().cloned());
             let mut app = app(None);
-            app.take_items(&ctx, items);
+            app.take_items(&ctx, items, None);
             if app.set.is_some() {
                 press(&mut app, &ctx, "identify-swd.tickwave");
             }
@@ -2812,7 +2898,7 @@ mod tests {
 
     /// A sidecar dropped alone is read over the recording shown, as Open annotations… reads one;
     /// with nothing shown it says, in the Open page's words, that it has nothing to draw. A capture
-    /// says to convert it first.
+    /// dropped converts.
     #[test]
     fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
         if !generated("identify-swd.swd.jsonl") {
@@ -2850,7 +2936,8 @@ mod tests {
             "/../../testdata/import/demo-logic.vcd"
         ));
         dropping(&mut app, &ctx, &[vcd]);
-        assert_eq!(app.error.as_deref(), Some(CONVERT_FIRST));
+        assert_eq!(app.error, None);
+        assert!(app.opening.as_ref().is_some_and(|o| o.converting.is_some()));
     }
 
     /// Choosing from the list with the annotations' changes not saved asks first, in the web's
@@ -3154,9 +3241,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes.tickwave");
         std::fs::write(&notes, "not a recording\n".repeat(4000)).unwrap();
-        let said = "notes.tickwave isn't a tickwave recording. The viewer opens .tickwave \
-                    recordings: convert a capture into one first, with tickwave convert or on the \
-                    Open page.";
+        let said = "notes.tickwave isn't a tickwave recording. The viewer reads .tickwave files, \
+                    and converts a capture into one first.";
         let ctx = Context::default();
         desktop::install(&ctx);
         ctx.enable_accesskit();
@@ -3302,4 +3388,6 @@ mod tests {
         assert!(directory.is_dir());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
+
+    mod converting;
 }

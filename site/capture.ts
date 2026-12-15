@@ -1,0 +1,67 @@
+// What the Open page says of a capture as it converts it: what the capture holds and leaves out,
+// each pass under way, what the conversion found, and why one didn't happen. The native viewer
+// says the same, both held to testdata/view/capture.json.
+
+import { formatBytes } from "../web/src/readouts.ts";
+import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
+
+/** A count as the page writes it: 15,286. */
+export const count = (n: number) => n.toLocaleString("en-GB");
+
+/** Names in a sentence: "A", "A and B", "A, B and C". */
+export const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** The capture as its heading names it: a Saleae export by its recording's name, a file by its own. */
+export const captureName = (kind: SourceKind, stem: string, file: string) => (kind === "saleae" ? stem : file);
+
+/** What the capture is and how many channels it offers, and where an analog channel's capture gives
+ * no unit, that one can be typed: `unitless` names those channels. */
+export function captureFacts(kind: SourceKind, channels: number, unitless: readonly string[]): string {
+  const what = kind === "saleae" ? "a Saleae Logic 2 binary export" : kind === "sigrok" ? "a sigrok session" : "a value change dump";
+  const noUnit = unitless.length === 0 ? "" : ` ${listed(unitless)} ${unitless.length === 1 ? "has" : "have"} no unit in the capture: type one under Unit to give ${unitless.length === 1 ? "its values" : "their values"} one.`;
+  return `${what}, with ${channels === 1 ? "one channel" : `${channels} channels`} tickwave can take.${noUnit}`;
+}
+
+/** A channel's place in the capture, after its name: "digital, 15,286 edges", or "analog" where
+ * the capture states no count. */
+export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "analog" : "digital"}${n === null ? "" : `, ${count(n)} ${analog ? "samples" : "edges"}`}`;
+
+/** The files and signals the reader left out, each with why; empty where it left none. */
+export const leftOut = (skipped: readonly (readonly [string, string])[]) => (skipped.length ? `Left out: ${skipped.map(([name, why]) => `${name}: ${why}`).join("; ")}.` : "");
+
+/** A capture with nothing to take. */
+export const noChannels = (name: string) => `${name} has no channels tickwave can take.`;
+
+/** A capture its reader refused: an export, or the one file `file`. */
+export const unread = (kind: SourceKind, file: string, message: string) => `${kind === "saleae" ? "The export" : file} couldn't be read: ${message}`;
+
+/** A conversion, or a merge, that failed. */
+export const failed = (message: string, merging: boolean) => `${merging ? "The merge" : "The conversion"} failed: ${message}`;
+
+/** A pass under way, `channel` the analog channel whose codes it looks for. */
+export const passLabel = (pass: Pass, channel: string, merging: boolean) =>
+  ({
+    check: "Checking the export's edges",
+    codes: `Looking for exact codes in ${channel}`,
+    encode: merging ? "Merging" : "Encoding",
+  })[pass];
+
+/** How far a pass has got. */
+export const passCount = (taken: number, total: number) => `${count(taken)} of ${count(total)}`;
+
+/** The recording's size, and the seconds its conversion or merge took. */
+export const took = (size: number, seconds: number, merged: boolean) => `${formatBytes(size)}, ${merged ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
+
+/** How each analog channel is stored: `codes` names each, with the bits of its exact codes, or null
+ * where it is stored as floats. Empty where there are none. */
+export function stored(codes: readonly (readonly [string, number | null])[]): string {
+  const exact = codes.filter(([, bits]) => bits !== null).map(([n, bits]) => `${n} (${bits} ${bits === 1 ? "bit" : "bits"})`);
+  const f32 = codes.filter(([, bits]) => bits === null).map(([n]) => n);
+  const are = (n: number) => (n === 1 ? "is" : "are");
+  return [
+    exact.length ? `${listed(exact)} ${are(exact.length)} stored exactly, as the capture's whole-number codes.` : "",
+    f32.length ? `${listed(f32)} ${are(f32.length)} stored as 32-bit floating point, to about 7 significant digits.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}

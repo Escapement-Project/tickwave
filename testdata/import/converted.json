@@ -133,6 +133,48 @@
       "args": ["--channel", "digital_4_0=SWCLK", "--channel", "analog_0=VTREF", "--keep", "VTREF=10us..30us", "--keep", "SWCLK=..3ms", "--level", "3", "--block-kib", "64"],
       "expect": {"contentId": "blake3:aa7a1673699ebf2a5f0118848912809a82b8b2ed0b13c3460650acbd34c0dac8", "files": ["digital_4_0.bin", "analog_0.bin"], "title": null, "meta": {}, "converter": "zstd 3, blocks of 64 KiB", "rate": null, "codes": [["VTREF", 5]]},
       "note": "An analog channel kept from 10 to 30 µs, its codes found in the samples kept, and a digital one with an open start."
+    },
+    {
+      "name": "identify-swd, every channel under its own name", "kind": "saleae", "source": "saleae/identify-swd",
+      "settings": {"channels": [["digital_3_0", "digital_3_0"], ["digital_3_1", "digital_3_1"], ["digital_3_2", "digital_3_2"]]},
+      "args": ["--channel", "digital_3_0=digital_3_0", "--channel", "digital_3_1=digital_3_1", "--channel", "digital_3_2=digital_3_2"],
+      "expect": {"contentId": "blake3:cc5ce0f7b1ac4040cde2ec599a2fe8a8755d39f47c51d546391de897d5dd4030", "files": ["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": []},
+      "note": "The first conversion as the Open page and the native viewer make it on opening the export: every channel taken, named as the capture names it, the defaults otherwise."
+    },
+    {
+      "name": "identify-swd as version 0, every channel under its own name", "kind": "saleae", "source": "saleae/identify-swd", "v0": true,
+      "settings": {"channels": [["digital_3_0", "digital_3_0"], ["digital_3_1", "digital_3_1"], ["digital_3_2", "digital_3_2"]]},
+      "args": ["--channel", "digital_3_0=digital_3_0", "--channel", "digital_3_1=digital_3_1", "--channel", "digital_3_2=digital_3_2"],
+      "expect": {"contentId": "blake3:cc5ce0f7b1ac4040cde2ec599a2fe8a8755d39f47c51d546391de897d5dd4030", "files": ["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": "inferred", "codes": []},
+      "note": "The same of a version 0 copy: the rate inferred from the edges, the content the version 1 export's."
+    },
+    {
+      "name": "session50-cut, every channel under its own name", "kind": "saleae", "source": "saleae/session50-cut",
+      "settings": {"channels": [["analog_0", "analog_0"], ["analog_1", "analog_1"], ["digital_4_0", "digital_4_0"]]},
+      "args": ["--channel", "analog_0=analog_0", "--channel", "analog_1=analog_1", "--channel", "digital_4_0=digital_4_0"],
+      "expect": {"contentId": "blake3:0334d4ae383cb4c70403c524501d3987e86dccba94cde0976caa5f4f0003187f", "files": ["analog_0.bin", "analog_1.bin", "digital_4_0.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["analog_0", 12], ["analog_1", 12]]},
+      "note": "Every channel, in the order the list gives them: numbers in order, analog before digital by name."
+    },
+    {
+      "name": "session50-cut as version 0, every channel under its own name", "kind": "saleae", "source": "saleae/session50-cut", "v0": true,
+      "settings": {"channels": [["analog_0", "analog_0"], ["analog_1", "analog_1"], ["digital_4_0", "digital_4_0"]]},
+      "args": ["--channel", "analog_0=analog_0", "--channel", "analog_1=analog_1", "--channel", "digital_4_0=digital_4_0"],
+      "expect": {"contentId": "blake3:0334d4ae383cb4c70403c524501d3987e86dccba94cde0976caa5f4f0003187f", "files": ["analog_0.bin", "analog_1.bin", "digital_4_0.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["analog_0", 12], ["analog_1", 12]]},
+      "note": "A version 0 copy whose analog files give the rate."
+    },
+    {
+      "name": "swd50-cut, every channel under its own name", "kind": "saleae", "source": "saleae/swd50-cut",
+      "settings": {"channels": [["analog_0", "analog_0"], ["analog_1", "analog_1"], ["digital_4_0", "digital_4_0"]]},
+      "args": ["--channel", "analog_0=analog_0", "--channel", "analog_1=analog_1", "--channel", "digital_4_0=digital_4_0"],
+      "expect": {"contentId": "blake3:52720e3aed66760045f1adcc555d31bd8c87c57db8f8c302bcce89b285d1abb9", "files": ["analog_0.bin", "analog_1.bin", "digital_4_0.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["analog_0", 12], ["analog_1", 10]]},
+      "note": "Every channel, as the export names them."
+    },
+    {
+      "name": "swd50-cut as version 0, every channel under its own name", "kind": "saleae", "source": "saleae/swd50-cut", "v0": true,
+      "settings": {"channels": [["analog_0", "analog_0"], ["analog_1", "analog_1"], ["digital_4_0", "digital_4_0"]]},
+      "args": ["--channel", "analog_0=analog_0", "--channel", "analog_1=analog_1", "--channel", "digital_4_0=digital_4_0"],
+      "expect": {"contentId": "blake3:52720e3aed66760045f1adcc555d31bd8c87c57db8f8c302bcce89b285d1abb9", "files": ["analog_0.bin", "analog_1.bin", "digital_4_0.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["analog_0", 12], ["analog_1", 10]]},
+      "note": "A version 0 copy whose analog files give the rate."
     }
   ]
 }

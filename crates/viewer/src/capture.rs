@@ -19,6 +19,7 @@ use escapement_tickwave_egui::{
 };
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
+use crate::capture_list::Shaping;
 use crate::explain::Failure;
 use crate::facts;
 use crate::lines::{Line, NONE, WAITING, figures, live, words};
@@ -41,6 +42,9 @@ const VIEW: [(&str, egui::Key, &str); 3] = [
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
     pub source: Source,
+    /// A capture converted as it opened, while it is shaped: the list that describes it and what
+    /// its conversion found.
+    pub shaping: Option<Shaping>,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -372,6 +376,7 @@ impl Capture {
         });
         let mut capture = Self {
             source,
+            shaping: None,
             placed,
             busy_since: None,
             viewer: Arc::new(viewer),
@@ -675,6 +680,12 @@ impl Capture {
     #[cfg(test)]
     pub fn set_window(&mut self, window: Range<i64>) {
         self.state.window = Window::At(window);
+    }
+
+    /// The viewer the graph reads.
+    #[cfg(test)]
+    pub fn viewer(&self) -> &Viewer {
+        &self.viewer
     }
 
     /// Whether the plot's data is on its way.

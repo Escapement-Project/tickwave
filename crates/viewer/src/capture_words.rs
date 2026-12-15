@@ -1,0 +1,286 @@
+//! What the viewer says of a capture as it converts it, in the Open page's words
+//! (site/capture.ts): what the capture holds and leaves out, each pass under way, what the
+//! conversion found, and why one didn't happen. Both are held to testdata/view/capture.json.
+
+use escapement_tickwave_egui::view::readouts::{format_bytes, format_count};
+use escapement_tickwave_import::convert::Pass;
+
+use crate::files::Kind;
+
+/// Names in a sentence: "A", "A and B", "A, B and C".
+fn listed<S: AsRef<str>>(names: &[S]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.as_ref().to_owned(),
+        [rest @ .., last] => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            format!("{} and {}", rest.join(", "), last.as_ref())
+        }
+    }
+}
+
+/// The capture as its heading names it: a Saleae export by its recording's name, a file by its
+/// own.
+pub fn capture_name(kind: Kind, stem: &str, file: &str) -> String {
+    match kind {
+        Kind::Saleae => stem.to_owned(),
+        Kind::Sigrok | Kind::Vcd => file.to_owned(),
+    }
+}
+
+/// What the capture is and how many channels it offers, and where an analog channel's capture
+/// gives no unit, that one can be typed: `unitless` names those channels.
+pub fn capture_facts<S: AsRef<str>>(kind: Kind, channels: usize, unitless: &[S]) -> String {
+    let what = match kind {
+        Kind::Saleae => "a Saleae Logic 2 binary export",
+        Kind::Sigrok => "a sigrok session",
+        Kind::Vcd => "a value change dump",
+    };
+    let channels = match channels {
+        1 => "one channel".to_owned(),
+        n => format!("{n} channels"),
+    };
+    let no_unit = match unitless.len() {
+        0 => String::new(),
+        1 => format!(
+            " {} has no unit in the capture: type one under Unit to give its values one.",
+            listed(unitless)
+        ),
+        _ => format!(
+            " {} have no unit in the capture: type one under Unit to give their values one.",
+            listed(unitless)
+        ),
+    };
+    format!("{what}, with {channels} tickwave can take.{no_unit}")
+}
+
+/// A channel's place in the capture, after its name: "digital, 15,286 edges", or "analog" where
+/// the capture states no count.
+pub fn channel_about(analog: bool, count: Option<u64>) -> String {
+    let (what, items) = match analog {
+        true => ("analog", "samples"),
+        false => ("digital", "edges"),
+    };
+    match count {
+        Some(n) => format!("{what}, {} {items}", format_count(n as i64)),
+        None => what.to_owned(),
+    }
+}
+
+/// The files and signals the reader left out, each with why; empty where it left none.
+pub fn left_out(skipped: &[(String, String)]) -> String {
+    if skipped.is_empty() {
+        return String::new();
+    }
+    let each: Vec<String> = (skipped.iter())
+        .map(|(name, why)| format!("{name}: {why}"))
+        .collect();
+    format!("Left out: {}.", each.join("; "))
+}
+
+/// A capture with nothing to take.
+pub fn no_channels(name: &str) -> String {
+    format!("{name} has no channels tickwave can take.")
+}
+
+/// A capture its reader refused: an export, or the one file `file`.
+pub fn unread(kind: Kind, file: &str, message: &str) -> String {
+    match kind {
+        Kind::Saleae => format!("The export couldn't be read: {message}"),
+        Kind::Sigrok | Kind::Vcd => format!("{file} couldn't be read: {message}"),
+    }
+}
+
+/// A conversion, or a merge, that failed.
+pub fn failed(message: &str, merging: bool) -> String {
+    let what = if merging {
+        "The merge"
+    } else {
+        "The conversion"
+    };
+    format!("{what} failed: {message}")
+}
+
+/// A pass under way. Verify is the CLI's alone, and isn't one a conversion runs.
+pub fn pass_label(pass: Pass<'_>, merging: bool) -> String {
+    match pass {
+        Pass::Check => "Checking the export's edges".into(),
+        Pass::Codes(channel) => format!("Looking for exact codes in {channel}"),
+        Pass::Encode if merging => "Merging".into(),
+        Pass::Encode => "Encoding".into(),
+        Pass::Verify => "Verifying".into(),
+    }
+}
+
+/// How far a pass has got.
+pub fn pass_count(taken: u64, total: u64) -> String {
+    format!(
+        "{} of {}",
+        format_count(taken as i64),
+        format_count(total as i64)
+    )
+}
+
+/// The recording's size, and the seconds its conversion or merge took.
+pub fn took(size: u64, seconds: f64, merged: bool) -> String {
+    let what = if merged { "merged" } else { "converted" };
+    let seconds = match seconds < 10.0 {
+        true => tenths(seconds),
+        false => format!("{}", seconds.round()),
+    };
+    format!("{}, {what} in {seconds} s", format_bytes(size))
+}
+
+/// `x`, not negative, to one decimal as the web's `x.toFixed(1)` writes it: rounded from its exact
+/// value, a tie taking the larger of the two.
+fn tenths(x: f64) -> String {
+    // Its decimal places, to 64: rounding that far down can't carry into the first two.
+    let exact = format!("{x:.64}");
+    let (whole, places) = exact.split_once('.').unwrap_or((&exact, ""));
+    let digit = |i: usize| u64::from(places.as_bytes().get(i).map_or(0, |b| b - b'0'));
+    let mut tenths = whole.parse::<u64>().unwrap_or(0) * 10 + digit(0);
+    if digit(1) >= 5 {
+        tenths += 1;
+    }
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// How each analog channel is stored: `codes` names each, with the bits of its exact codes, or
+/// None where it is stored as floats. Empty where there are none.
+pub fn stored(codes: &[(String, Option<u8>)]) -> String {
+    let exact: Vec<String> = (codes.iter())
+        .filter_map(|(name, bits)| {
+            let bits = (*bits)?;
+            let unit = if bits == 1 { "bit" } else { "bits" };
+            Some(format!("{name} ({bits} {unit})"))
+        })
+        .collect();
+    let floats: Vec<&str> = (codes.iter())
+        .filter(|(_, bits)| bits.is_none())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let are = |n: usize| if n == 1 { "is" } else { "are" };
+    let mut said = Vec::new();
+    if !exact.is_empty() {
+        said.push(format!(
+            "{} {} stored exactly, as the capture's whole-number codes.",
+            listed(&exact),
+            are(exact.len())
+        ));
+    }
+    if !floats.is_empty() {
+        said.push(format!(
+            "{} {} stored as 32-bit floating point, to about 7 significant digits.",
+            listed(&floats),
+            are(floats.len())
+        ));
+    }
+    said.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::Value;
+
+    use super::*;
+
+    fn kind(v: &Value) -> Kind {
+        match v.as_str().unwrap() {
+            "saleae" => Kind::Saleae,
+            "sigrok" => Kind::Sigrok,
+            "vcd" => Kind::Vcd,
+            other => panic!("no kind {other}"),
+        }
+    }
+
+    fn strings(v: &Value) -> Vec<String> {
+        (v.as_array().unwrap().iter())
+            .map(|s| s.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// Every row of testdata/view/capture.json, which site/capture.ts is held to too.
+    #[test]
+    fn the_words_are_the_open_pages() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/view/capture.json");
+        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let (mut checked, mut failures) = (0, Vec::new());
+        for group in table["tests"].as_array().unwrap() {
+            for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+                let a = &row["args"];
+                let s = |k: &str| a[k].as_str().unwrap();
+                let b = |k: &str| a[k].as_bool().unwrap();
+                let n = |k: &str| a[k].as_u64().unwrap();
+                let pairs = |k: &str| -> Vec<(String, Value)> {
+                    (a[k].as_array().unwrap().iter())
+                        .map(|p| (p[0].as_str().unwrap().to_owned(), p[1].clone()))
+                        .collect()
+                };
+                let got = match row["fn"].as_str().unwrap() {
+                    "capture_name" => capture_name(kind(&a["kind"]), s("stem"), s("file")),
+                    "capture_facts" => capture_facts(
+                        kind(&a["kind"]),
+                        n("channels") as usize,
+                        &strings(&a["unitless"]),
+                    ),
+                    "channel_about" => channel_about(b("analog"), a["count"].as_u64()),
+                    "left_out" => {
+                        let skipped: Vec<(String, String)> = (pairs("skipped").into_iter())
+                            .map(|(n, why)| (n, why.as_str().unwrap().to_owned()))
+                            .collect();
+                        left_out(&skipped)
+                    }
+                    "no_channels" => no_channels(s("name")),
+                    "unread" => unread(kind(&a["kind"]), s("file"), s("message")),
+                    "failed" => failed(s("message"), b("merging")),
+                    "pass_label" => {
+                        let pass = match s("pass") {
+                            "check" => Pass::Check,
+                            "codes" => Pass::Codes(s("channel")),
+                            "encode" => Pass::Encode,
+                            other => panic!("[{i}]: no pass {other}"),
+                        };
+                        pass_label(pass, b("merging"))
+                    }
+                    "pass_count" => pass_count(n("taken"), n("total")),
+                    "took" => took(n("size"), a["seconds"].as_f64().unwrap(), b("merged")),
+                    "stored" => {
+                        let codes: Vec<(String, Option<u8>)> = (pairs("codes").into_iter())
+                            .map(|(n, bits)| (n, bits.as_u64().map(|b| b as u8)))
+                            .collect();
+                        stored(&codes)
+                    }
+                    other => panic!("[{i}]: capture.json has no {other}"),
+                };
+                if got != row["expect"] {
+                    failures.push(format!("{} [{i}]: {got:?}", group["name"]));
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 40, "{checked} rows");
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// `toFixed(1)` at ties and next to them, each as Node writes it: a tie rounds up, a double
+    /// just under one rounds down. Round-half-to-even would give 0.2 for 0.25 and 1.2 for 1.25.
+    #[test]
+    fn tenths_round_as_to_fixed_does() {
+        for (x, want) in [
+            (0.0, "0.0"),
+            (0.05, "0.1"),
+            (0.25, "0.3"),
+            (0.35, "0.3"),
+            (0.75, "0.8"),
+            (1.25, "1.3"),
+            (9.95, "9.9"),
+            (9.96, "10.0"),
+            (2.0, "2.0"),
+        ] {
+            assert_eq!(tenths(x), want, "{x}");
+        }
+    }
+}

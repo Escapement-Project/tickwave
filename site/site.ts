@@ -4,19 +4,20 @@
 
 import { previewMerge, recordingInfo, registerFile, type ChannelShape, type MergedSource, type RecordingInfo, type TickwaveView } from "tickwave";
 import { parseWindow } from "../web/src/attributes.ts";
-import { formatBytes, formatSourceInterval } from "../web/src/readouts.ts";
+import { formatSourceInterval } from "../web/src/readouts.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
+import { captureFacts, captureName, channelAbout, failed, leftOut, noChannels, passCount, passLabel, stored, took, unread } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
-import { CAPTURE, NOTHING_HERE, RECORDING, SIDECAR, ZIP, pickTitle, taken } from "./files.ts";
+import { CAPTURE, NOTHING_HERE, RECORDING, SIDECAR, ZIP, capture as captureFiles, pickTitle, taken } from "./files.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
 import { attachEditor, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import { timeText } from "./editor-fields.ts";
-import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type MergeInput, type MergeSettings, type Pass, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
+import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -62,8 +63,6 @@ async function dropped(data: DataTransfer): Promise<{ files: File[]; folder: str
   );
   return { files, folder: dir.name };
 }
-
-const count = (n: number) => n.toLocaleString("en-GB");
 
 /** The most KiB a block aims for, as the command line's `--block-kib` takes. */
 const MAX_BLOCK_KIB = 2048;
@@ -441,23 +440,14 @@ function openPage(): void {
     reset();
     capture = null;
     captureNotes = null;
-    const sr = list.filter((f) => /\.sr$/i.test(f.name));
-    const vcd = list.filter((f) => /\.vcd$/i.test(f.name));
-    const bin = list.filter((f) => /\.bin$/i.test(f.name));
-    const singles = [...sr, ...vcd];
-    if (singles.length > 1 || (singles.length === 1 && bin.length > 0)) {
-      say("Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file.");
+    const chosen = captureFiles(list.map((f) => f.name), folder);
+    if ("refuse" in chosen) {
+      say(chosen.refuse);
       return;
     }
-    if (singles.length === 1) {
-      kind = sr.length ? "sigrok" : "vcd";
-      files = singles;
-      stem = singles[0].name.replace(/\.(sr|vcd)$/i, "");
-    } else {
-      kind = "saleae";
-      files = bin;
-      stem = folder ?? "capture";
-    }
+    kind = chosen.kind;
+    files = chosen.files.map((i) => list[i]);
+    stem = chosen.stem;
     job({ op: "describe", kind, files }, (m) => {
       if (m.op === "described") {
         end();
@@ -467,34 +457,26 @@ function openPage(): void {
         if (show(m.described)) run(settings() as Settings);
       } else if (m.op === "failed") {
         end();
-        say(`${kind === "saleae" ? "The export" : files[0].name} couldn't be read: ${m.message}`);
+        say(unread(kind, files[0].name, m.message));
       }
     });
   }
 
-  /** Names in a sentence: "A", "A and B", "A, B and C". */
-  const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
-
   /** The capture's channels in the table. False when it has none to take. */
   function show(described: Described): boolean {
     channels = described.channels;
-    const what = kind === "saleae" ? "a Saleae Logic 2 binary export" : kind === "sigrok" ? "a sigrok session" : "a value change dump";
-    byId("source").textContent = kind === "saleae" ? stem : files[0].name;
+    const name = captureName(kind, stem, files[0].name);
+    byId("source").textContent = name;
     // An analog channel the capture gives no unit: its values have none until one is typed in.
     const unitless = channels.filter((c) => c.analog && !c.unit).map((c) => c.name);
-    const noUnit = unitless.length === 0 ? "" : ` ${listed(unitless)} ${unitless.length === 1 ? "has" : "have"} no unit in the capture: type one under Unit to give ${unitless.length === 1 ? "its values" : "their values"} one.`;
-    byId("source-facts").textContent = `${what}, with ${channels.length === 1 ? "one channel" : `${channels.length} channels`} tickwave can take.${noUnit}`;
-    const skipped = described.skipped.map((s) => `${s.name}: ${s.reason}`);
+    byId("source-facts").textContent = captureFacts(kind, channels.length, unitless);
+    const skipped = described.skipped.map((s) => [s.name, s.reason] as const);
     if (channels.length === 0) {
-      say(`${byId("source").textContent} has no channels tickwave can take.`, skipped);
+      say(noChannels(name), skipped.map(([n, why]) => `${n}: ${why}`));
       return false;
     }
-    rows.replaceChildren(
-      ...channels.flatMap((c) =>
-        withTimes(channelRow(c.name, c.name, c.analog, c.unit, c.analog ? `analog${c.count === null ? "" : `, ${count(c.count)} samples`}` : `digital${c.count === null ? "" : `, ${count(c.count)} edges`}`)),
-      ),
-    );
-    skippedBox.textContent = skipped.length ? `Left out: ${skipped.join("; ")}.` : "";
+    rows.replaceChildren(...channels.flatMap((c) => withTimes(channelRow(c.name, c.name, c.analog, c.unit, channelAbout(c.analog, c.count)))));
+    skippedBox.textContent = leftOut(skipped);
     skippedBox.hidden = skipped.length === 0;
     rateRow.hidden = !described.rateMissing;
     rateField.value = "";
@@ -732,13 +714,6 @@ function openPage(): void {
     };
   }
 
-  const label = (pass: Pass, channel: string, merging: boolean) =>
-    ({
-      check: "Checking the export's edges",
-      codes: `Looking for exact codes in ${channel}`,
-      encode: merging ? "Merging" : "Encoding",
-    })[pass];
-
   /** Converts the capture with `chosen`; a Save's conversion with its sidecar where `bundle`. */
   function run(chosen: Settings, bundle = false): void {
     work({ op: "convert", kind, files, settings: chosen }, (m) => {
@@ -759,7 +734,7 @@ function openPage(): void {
     job(message, (m) => {
       switch (m.op) {
         case "start":
-          byId("pass").textContent = label(m.pass, m.channel, message.op === "merge");
+          byId("pass").textContent = passLabel(m.pass, m.channel, message.op === "merge");
           total = m.total;
           taken = 0;
           bar.max = Math.max(total, 1);
@@ -769,7 +744,7 @@ function openPage(): void {
         case "step":
           taken += m.n;
           bar.value = taken;
-          byId("count").textContent = `${count(taken)} of ${count(total)}`;
+          byId("count").textContent = passCount(taken, total);
           break;
         case "converted":
         case "merged":
@@ -780,7 +755,7 @@ function openPage(): void {
         case "failed":
           end();
           idle();
-          say(`${message.op === "merge" ? "The merge" : "The conversion"} failed: ${m.message}`);
+          say(failed(m.message, message.op === "merge"));
           break;
       }
     });
@@ -801,18 +776,8 @@ function openPage(): void {
 
   /** What the conversion found, beside Save: how each analog channel is stored, in words. */
   function conversionFacts(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
-    const exact = codes.filter(([, bits]) => bits !== null).map(([n, bits]) => `${n} (${bits} ${bits === 1 ? "bit" : "bits"})`);
-    const f32 = codes.filter(([, bits]) => bits === null).map(([n]) => n);
-    const are = (n: number) => (n === 1 ? "is" : "are");
-    byId("took").textContent = `${formatBytes(file.size)}, ${report ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
-    found.textContent = report
-      ? report.join(" ")
-      : [
-          exact.length ? `${listed(exact)} ${are(exact.length)} stored exactly, as the capture's whole-number codes.` : "",
-          f32.length ? `${listed(f32)} ${are(f32.length)} stored as 32-bit floating point, to about 7 significant digits.` : "",
-        ]
-          .filter(Boolean)
-          .join(" ");
+    byId("took").textContent = took(file.size, seconds, report !== null);
+    found.textContent = report ? report.join(" ") : stored(codes);
   }
 
   /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. */
@@ -1081,7 +1046,7 @@ function openPage(): void {
       end();
       const described = m.described;
       if (described.channels.length === 0) {
-        giveUp(`${name} has no channels tickwave can take.`);
+        giveUp(noChannels(name));
         return;
       }
       const chosen: Settings = { ...DEFAULTS, channels: described.channels.map((c) => [c.name, c.name]) };

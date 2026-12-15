@@ -1,7 +1,9 @@
 // What a set of chosen or dropped files opens as, told apart by their names: a recording with its
 // sidecar's files, a list of recordings to choose from, zips to unzip first, a capture to convert,
-// or nothing, in words. The native viewer takes a set by the same rule, both held to
-// testdata/view/files.json.
+// or nothing, in words; and which capture a set converts. The native viewer takes a set by the
+// same rules, both held to testdata/view/files.json.
+
+import type { SourceKind } from "../web/src/convert/protocol.ts";
 
 /** A recording, its sidecar's files, a capture to convert, and a zip, told apart by name. */
 export const RECORDING = /\.tickwave$/i;
@@ -57,4 +59,25 @@ export function taken(names: readonly string[]): Taken {
   }
   if (names.some((n) => CAPTURE.test(n))) return { take: "convert" };
   return { take: "refuse", say: NOTHING_HERE };
+}
+
+export const ONE_CAPTURE = "Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+
+/** A capture to convert: its kind, its files by their places in the set, and the name its
+ * recording takes, without .tickwave; or why the set isn't one capture. */
+export type CaptureFiles =
+  | { readonly kind: SourceKind; readonly files: readonly number[]; readonly stem: string }
+  | { readonly refuse: string };
+
+/** The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr or
+ * .vcd file, named after itself, or a Saleae export's .bin files, named after their folder. */
+export function capture(names: readonly string[], folder: string | null): CaptureFiles {
+  const at = (end: RegExp) => names.flatMap((n, i) => (end.test(n) ? [i] : []));
+  const sr = at(/\.sr$/i);
+  const vcd = at(/\.vcd$/i);
+  const bin = at(/\.bin$/i);
+  const singles = [...sr, ...vcd];
+  if (singles.length > 1 || (singles.length === 1 && bin.length > 0)) return { refuse: ONE_CAPTURE };
+  if (singles.length === 1) return { kind: sr.length ? "sigrok" : "vcd", files: singles, stem: names[singles[0]].replace(/\.(sr|vcd)$/i, "") };
+  return { kind: "saleae", files: bin, stem: folder ?? "capture" };
 }

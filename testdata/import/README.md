@@ -10,7 +10,7 @@ Two files hold cases that every converter reads, so each is held to the same ans
 | File | Holds | Readers |
 | --- | --- | --- |
 | `described.json` | what each capture fixture offers to convert, as the Open page lists it: its channels, what the reader left out and why, and whether a Saleae export records no sample rate | `import::capture`'s `describe`, in `crates/import/tests/capture.rs`; convert-wasm's `describe`, in `web/test/convert.test.ts` |
-| `converted.json` | conversions of the fixtures with settings as the Open page sends them and as `tickwave convert` takes them, and the facts of the recording each one writes: its content id, title, metadata, the converter's settings, where its sample rate came from, and each analog channel's codes | `import::capture`'s `convert`, in `crates/import/tests/capture.rs`; convert-wasm's `convert` and the CLI, in `web/test/convert.test.ts`, which also holds their bytes equal |
+| `converted.json` | conversions of the fixtures with settings as the Open page sends them and as `tickwave convert` takes them, and the facts of the recording each one writes: its content id, title, metadata, the converter's settings, where its sample rate came from, and each analog channel's codes | `import::capture`'s `convert`, in `crates/import/tests/capture.rs`; convert-wasm's `convert` and the CLI, in `web/test/convert.test.ts`, which also holds their bytes equal; the native viewer's conversion of a capture as it opens, every channel under its own name, in `crates/viewer/src/tests/converting.rs` |
 
 Each file's `about` says what a case's fields mean.
 

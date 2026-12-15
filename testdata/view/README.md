@@ -3,8 +3,8 @@
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
 does the same work. The web's unit tests in `web/test/` read every file. On the Rust side, the view
 core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode view reads
-`seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json` and
-`files.json`, and `present` reads `ends.json`. So each pair of implementations is held to one set
+`seek.json`, the native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json` and
+`capture.json`, and `present` reads `ends.json`. So each pair of implementations is held to one set
 of cases.
 
 | File | Holds | Web module; test | Rust module; test |
@@ -25,8 +25,9 @@ of cases.
 | `seek.json` | the look past the window for a selected decoded item's previous or next of its kind: where it looks, how far, and the item it finds or the window it goes back to | `web/src/decode/seek.ts`; `seek.test.ts` | egui's decode view's planner, `crates/egui/src/decode/seek.rs`; its tests |
 | `steps.json` | the stepper's rules: the kinds to choose from, one kind's annotations in the order it steps through them, where ‹ and › go, the annotation that names a selected decoded item, and the count | `web/src/annotations.ts`; `steps.test.ts` | the native viewer's `steps`, `crates/viewer/src/steps.rs`; its tests |
 | `facts.json` | a recording's details as the Open page lists them: from a description of the recording as the page reads it, and from fixtures each side opens with its own reader | `site/facts.ts`; `facts.test.ts` | the native viewer's `facts`, `crates/viewer/src/facts.rs`; its tests |
-| `explain.json` | why a recording didn't open, in the Open page's words, by case, those only one side meets marked `only`: a cross-origin read and an address that doesn't end in `.tickwave` for the web, a cut-off recording read by its address or in a zip for the native viewer; and a file that isn't a recording, a row for each side | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
-| `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not; and, in rows marked `only`, what the native viewer takes while a recording is shown (`shown`), where a sidecar dropped alone is read over it, and where there's nothing to open, a row for each side | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
+| `explain.json` | why a recording didn't open, in the Open page's words, by case, those only one side meets marked `only`: a cross-origin read and an address that doesn't end in `.tickwave` for the web, a cut-off recording read by its address or in a zip for the native viewer | `site/explain.ts`; `explain.test.ts` | the native viewer's `explain`, `crates/viewer/src/explain.rs`; its tests |
+| `files.json` | what a set of chosen or dropped files opens as, by their names: one recording with its sidecar, a list of several in order, zips to unzip first, a capture to convert, or words saying why not; which capture a set converts, its kind, its files and its recording's name, or why it isn't one capture; and, in rows marked `only`, what the native viewer takes while a recording is shown (`shown`), where a sidecar dropped alone is read over it | `site/files.ts`; `files.test.ts` | the native viewer's `files`, `crates/viewer/src/files.rs`; its tests |
+| `capture.json` | what a viewer says of a capture as it converts it: its name and what it holds, a channel's place in it, what the reader left out, why there is nothing to convert or the conversion failed, each pass under way and how far it has got, and the recording's size and how each analog channel is stored | `site/capture.ts`; `capture.test.ts` | the native viewer's `capture_words`, `crates/viewer/src/capture_words.rs`; its tests |
 | `ends.json` | what a viewer says of an item's end the recording doesn't hold: a cut's words by the boundary that made it, and the note on a decoder older than contract 1.2 | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label` and `LEGACY_ENDS`, `crates/present/src/text.rs`; its tests |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:

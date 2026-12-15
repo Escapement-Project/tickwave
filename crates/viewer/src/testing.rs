@@ -96,3 +96,37 @@ pub fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
         vec![button(false)],
     ]
 }
+
+/// A gate a worker waits at while it is shut, for a test to catch it part way.
+#[derive(Default)]
+pub struct Gate {
+    shut: std::sync::Mutex<bool>,
+    opened: std::sync::Condvar,
+    /// How many have reached it while it was shut.
+    pub reached: std::sync::atomic::AtomicUsize,
+}
+
+impl Gate {
+    pub fn shut() -> std::sync::Arc<Self> {
+        let gate = Self::default();
+        *gate.shut.lock().unwrap() = true;
+        std::sync::Arc::new(gate)
+    }
+
+    pub fn open(&self) {
+        *self.shut.lock().unwrap() = false;
+        self.opened.notify_all();
+    }
+
+    /// Waits while it is shut.
+    pub fn pass(&self) {
+        let mut shut = self.shut.lock().unwrap();
+        if *shut {
+            self.reached
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        while *shut {
+            shut = self.opened.wait(shut).unwrap();
+        }
+    }
+}

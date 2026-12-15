@@ -1,16 +1,14 @@
-//! What a set of chosen or dropped files opens as, told apart by their names, as the Open page
-//! takes them (site/files.ts), both held to testdata/view/files.json; and the list of a set's
-//! recordings to choose from.
+//! What a set of chosen or dropped files opens as, told apart by their names, and which capture a
+//! set converts, as the Open page takes them (site/files.ts), both held to
+//! testdata/view/files.json; and the list of a set's recordings to choose from.
 
 use std::cmp::Ordering;
 
 use crate::source::{self, Hand, Item, Source};
 
-/// The native viewer's words where the Open page says it would open or convert: it converts
-/// nothing, and says where a capture converts.
-pub const NOTHING_HERE: &str = "There's nothing here to open. The viewer opens .tickwave \
-                                recordings: convert a capture into one first, with tickwave \
-                                convert or on the Open page.";
+pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
+                                recording, or convert a capture: a Saleae export's folder, or a \
+                                sigrok .sr or .vcd file.";
 pub const SIDECAR_ALONE: &str =
     "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
 
@@ -183,6 +181,62 @@ pub fn order(a: &str, b: &str) -> Ordering {
         .then_with(|| unequal(ra.iter().zip(&rb).map(|(x, y)| case(x, y))))
 }
 
+pub const ONE_CAPTURE: &str =
+    "Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+
+/// A capture's kind, as the converter names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Saleae,
+    Sigrok,
+    Vcd,
+}
+
+/// A capture to convert: its kind, its files by their places in the set, and the name its
+/// recording takes, without .tickwave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaptureFiles {
+    pub kind: Kind,
+    pub files: Vec<usize>,
+    pub stem: String,
+}
+
+/// The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr
+/// or .vcd file, named after itself, or a Saleae export's .bin files, named after their folder; or
+/// why the set isn't one capture.
+pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &'static str> {
+    let at = |end: &str| -> Vec<usize> {
+        (0..names.len())
+            .filter(|&i| ends(&names[i], &[end]))
+            .collect()
+    };
+    let (sr, vcd, bin) = (at(".sr"), at(".vcd"), at(".bin"));
+    let singles = [sr.as_slice(), vcd.as_slice()].concat();
+    if singles.len() > 1 || (singles.len() == 1 && !bin.is_empty()) {
+        return Err(ONE_CAPTURE);
+    }
+    if let &[one] = singles.as_slice() {
+        let name = &names[one];
+        // The extension is ASCII, so its length in bytes is its length in the name.
+        let stem = &name[..name.len() - if sr.is_empty() { 4 } else { 3 }];
+        let kind = if sr.is_empty() {
+            Kind::Vcd
+        } else {
+            Kind::Sigrok
+        };
+        return Ok(CaptureFiles {
+            kind,
+            files: vec![one],
+            stem: stem.to_owned(),
+        });
+    }
+    Ok(CaptureFiles {
+        kind: Kind::Saleae,
+        files: bin,
+        stem: folder.unwrap_or("capture").to_owned(),
+    })
+}
+
 /// A recording of a set, to open with its sidecar's hand-written file.
 #[derive(Clone, Debug)]
 pub struct Member {
@@ -272,6 +326,17 @@ mod tests {
                 let t = taken(&names, a["shown"].as_bool().unwrap_or(false));
                 let got = match row["fn"].as_str().unwrap() {
                     "taken" => named(&t, &names),
+                    "capture" => {
+                        let folder = a["folder"].as_str();
+                        match capture(&names, folder) {
+                            Ok(c) => json!({
+                                "kind": format!("{:?}", c.kind).to_lowercase(),
+                                "files": c.files.iter().map(|&i| json!(names[i])).collect::<Vec<_>>(),
+                                "stem": c.stem,
+                            }),
+                            Err(say) => json!({"refuse": say}),
+                        }
+                    }
                     "order" => match &t {
                         Taken::Pick { members, .. } => {
                             Value::Array(members.iter().map(|&(r, _)| json!(names[r])).collect())

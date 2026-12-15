@@ -1,7 +1,7 @@
 // What a set of files opens as, from testdata/view/files.json, which the native viewer's tests read
 // too. The rule gives files by their places in the set; the table names them.
 
-import { taken, type Taken } from "../../site/files.ts";
+import { capture, taken, type Taken } from "../../site/files.ts";
 import { runTable } from "./tables.ts";
 
 /** `t` with each place given as the name there. */
@@ -25,5 +25,9 @@ runTable("files", {
     const t = taken(a.names);
     if (t.take !== "pick") throw new Error(`${a.names.join(", ")} make no list`);
     return t.members.map((m) => a.names[m.recording]);
+  },
+  capture: (a) => {
+    const c = capture(a.names, a.folder);
+    return "refuse" in c ? c : { ...c, files: c.files.map((i) => a.names[i]) };
   },
 });

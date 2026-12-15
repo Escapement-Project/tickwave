@@ -1,6 +1,6 @@
 //! What a recording is opened from: a file; a file in a zip, read in place where the zip stores
-//! it and from a spool file where it deflates it; or an address. And a zip's files, as a set
-//! takes them.
+//! it and from a spool file where it deflates it; a capture converted into a spool file; or an
+//! address. And a zip's files, as a set takes them, and a capture's files as import reads them.
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_egui::view::Bytes;
 use escapement_tickwave_format::record::MAX_BUNDLE;
-use escapement_tickwave_import::input;
+use escapement_tickwave_import::input::{self, Input};
 use escapement_tickwave_import::zipped::{Data, Limits, Zipped as ZipFile};
 use tempfile::NamedTempFile;
 
@@ -25,6 +25,18 @@ pub enum Source {
     /// One reader for the address, which the view, the decode and the editor share, and with it
     /// the pages it keeps.
     Url(Arc<Http>),
+    /// A capture converted as it opened.
+    Converted(Arc<Converted>),
+}
+
+/// A capture's recording, converted into a spool file, which goes with the last source holding it.
+#[derive(Debug)]
+pub struct Converted {
+    pub spool: NamedTempFile,
+    /// `<stem>.tickwave`, as the Open page names the file it converts.
+    pub name: String,
+    /// The folder the capture is in: a Saleae export's folder's, a file's or a zip's.
+    pub beside: PathBuf,
 }
 
 /// A file in a zip: by its name out of its folders, and where its bytes are.
@@ -56,34 +68,37 @@ impl Source {
             Source::File(path) => filename(path),
             Source::Zipped(z) => z.name.clone(),
             Source::Url(http) => http.name().to_owned(),
+            Source::Converted(c) => c.name.clone(),
         }
     }
 
-    /// Where it stands among the files: a file's path, or a zip's file's name in the zip's
-    /// folder, where its sidecar goes and its dialogs start. An address's name alone, which
-    /// stands nowhere.
+    /// Where it stands among the files: a file's path, a zip's file's name in the zip's folder,
+    /// or a converted capture's name beside the capture, where its sidecar goes and its dialogs
+    /// start. An address's name alone, which stands nowhere.
     pub fn path(&self) -> PathBuf {
         match self {
             Source::File(path) => path.clone(),
             Source::Zipped(z) => z.zip.with_file_name(&z.name),
             Source::Url(http) => PathBuf::from(http.name()),
+            Source::Converted(c) => c.beside.join(&c.name),
         }
     }
 
-    /// Where a sidecar of its own would be on disk, beside it; none for an address.
+    /// Where a sidecar of its own would be on disk, beside it; none for an address, or for a
+    /// capture converted as it opened, whose recording isn't on disk yet.
     pub fn beside(&self) -> Option<PathBuf> {
         match self {
-            Source::Url(_) => None,
+            Source::Url(_) | Source::Converted(_) => None,
             _ => Some(Sidecar::adjacent(&self.path())),
         }
     }
 
-    /// The file on disk it is, which a repair can read: a file's own, none for a zip's file or
-    /// an address.
+    /// The file on disk it is, which a repair can read: a file's own, none for a zip's file, an
+    /// address or a converted capture.
     pub fn file(&self) -> Option<&Path> {
         match self {
             Source::File(path) => Some(path),
-            Source::Zipped(_) | Source::Url(_) => None,
+            Source::Zipped(_) | Source::Url(_) | Source::Converted(_) => None,
         }
     }
 
@@ -100,6 +115,7 @@ impl Source {
                 Entry::Spooled(spool) => Ok(Arc::new(spool.reopen()?)),
             },
             Source::Url(http) => Ok(Arc::clone(http) as Arc<dyn Bytes>),
+            Source::Converted(c) => Ok(Arc::new(c.spool.reopen()?)),
         }
     }
 }
@@ -176,6 +192,23 @@ impl Hand {
     }
 }
 
+/// `size` bytes of an input from `start`: a file a zip stores as it is, as import reads it.
+struct Part {
+    input: Arc<dyn Input>,
+    start: u64,
+    size: u64,
+}
+
+impl Input for Part {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) {
+        self.input.read_at(self.start + offset, buf);
+    }
+}
+
 /// A file of a set: its name, and where it is.
 #[derive(Clone, Debug)]
 pub struct Item {
@@ -197,6 +230,42 @@ impl Item {
         Self {
             name: filename(&path),
             at: At::Path(path),
+        }
+    }
+
+    /// Its bytes as import reads a capture's file: the file mapped, a zip's stored file as its
+    /// part of the zip mapped, or a deflated one's spool file mapped. With its name, which the
+    /// readers' words name it by, as the Open page's do.
+    pub fn input(&self) -> io::Result<(PathBuf, Arc<dyn Input>)> {
+        let input = match &self.at {
+            At::Path(path) => input::map(path)?,
+            At::Zipped(Source::Zipped(z)) => match &z.data {
+                Entry::Stored { start, size } => Arc::new(Part {
+                    input: input::map(&z.zip)?,
+                    start: *start,
+                    size: *size,
+                }),
+                Entry::Spooled(spool) => input::map(spool.path())?,
+            },
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} isn't a capture's file", self.name),
+                ));
+            }
+        };
+        Ok((PathBuf::from(&self.name), input))
+    }
+
+    /// The folder of the capture it is a file of: a file's own folder, or the one its Saleae
+    /// export's folder is in where `export`; a zip's file's, the zip's folder.
+    pub fn beside(&self, export: bool) -> PathBuf {
+        let parent = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
+        match &self.at {
+            At::Path(path) if export => parent(&parent(path)),
+            At::Path(path) => parent(path),
+            At::Zipped(Source::Zipped(z)) => parent(&z.zip),
+            _ => PathBuf::new(),
         }
     }
 
@@ -257,7 +326,8 @@ pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
     let entries = zipped.entries().to_vec();
     if entries.is_empty() {
         return Err(format!(
-            "{name} holds nothing to open: no .tickwave recording."
+            "{name} holds nothing to open or convert: no .tickwave recording, and no capture (a \
+             Saleae export's .bin files, or a sigrok .sr or .vcd file)."
         ));
     }
     let mut out = Vec::with_capacity(entries.len());
@@ -447,7 +517,8 @@ mod tests {
             ),
             (
                 "nothing.zip",
-                "nothing.zip holds nothing to open: no .tickwave recording.",
+                "nothing.zip holds nothing to open or convert: no .tickwave recording, and no \
+                 capture (a Saleae export's .bin files, or a sigrok .sr or .vcd file).",
             ),
         ] {
             assert_eq!(
