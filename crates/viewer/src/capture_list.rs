@@ -993,9 +993,9 @@ impl Shaping {
                 // As wide as the widest alignment under a second this merge's tick writes.
                 let tb = self.timebase;
                 let second = i64::try_from(tb.num() / tb.den()).unwrap_or(i64::MAX);
-                let widest = time_of(1 - second.max(2), tb);
-                let field =
-                    text_width(ui, &widest, &palette.figures) + 2.0 * ui.spacing().button_padding.x;
+                let longest = time_of(1 - second.max(2), tb);
+                let field = text_width(ui, &longest, &palette.figures)
+                    + 2.0 * ui.spacing().button_padding.x;
                 let field = field.max(TIME_WIDTH);
                 for (g, head) in heads.iter_mut().enumerate() {
                     let (aligned, removed) = head_ui(ui, head, [width, field], height, palette);
@@ -1074,19 +1074,23 @@ impl Shaping {
         let body = egui::TextStyle::Body.resolve(ui.style());
         let button = egui::TextStyle::Button.resolve(ui.style());
         let color = ui.visuals().text_color();
-        let plain = |text: &str, font: &egui::FontId| {
-            egui::text::LayoutJob::simple_singleline(text.into(), font.clone(), color)
+        // A row's own name in one line, any newline in it included.
+        let own = |r: &Row| {
+            width(egui::text::LayoutJob::simple_singleline(
+                r.own.clone(),
+                body.clone(),
+                color,
+            ))
         };
-        let take = width(plain("Take", &body)).max(ui.spacing().icon_width);
+        let take = text_width(ui, "Take", &body).max(ui.spacing().icon_width);
         let from = match self.of {
             Of::Capture { .. } => "In the capture",
             Of::Merge { .. } => "In its recording",
         };
         let capture = (self.rows.iter())
-            .map(|r| width(plain(&r.own, &body)) + 6.0 + width(figured(&r.about, ui, palette)))
-            .fold(width(plain(from, &body)), f32::max);
-        let time = width(plain("Time ▸", &button)).max(width(plain("Time ▾", &button)))
-            + 2.0 * ui.spacing().button_padding.x;
+            .map(|r| own(r) + 6.0 + width(figured(&r.about, ui, palette)))
+            .fold(text_width(ui, from, &body), f32::max);
+        let time = widest(ui, &["Time ▸", "Time ▾"], &button) + 2.0 * ui.spacing().button_padding.x;
         [take, capture, NAME_WIDTH, UNIT_WIDTH, time]
     }
 
@@ -1096,11 +1100,8 @@ impl Shaping {
         let every = self.rows.iter().all(|r| r.take);
         let words = if every { "Take none" } else { "Take all" };
         let font = egui::TextStyle::Button.resolve(ui.style());
-        let width = |text: &str| {
-            let color = ui.visuals().text_color();
-            ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font.clone(), color).size().x)
-        };
-        let room = width("Take none").max(width("Take all")) + 2.0 * ui.spacing().button_padding.x;
+        let room =
+            widest(ui, &["Take none", "Take all"], &font) + 2.0 * ui.spacing().button_padding.x;
         let mut changed = Vec::new();
         if ui
             .add(egui::Button::new(words).min_size(egui::vec2(room, 0.0)))
@@ -1180,16 +1181,9 @@ fn bar(
 ) -> Option<Pressed> {
     let mut pressed = None;
     let font = egui::TextStyle::Button.resolve(ui.style());
-    let color = ui.visuals().text_color();
-    let widest = [
-        format!("Save {recording}"),
-        "Cancel".into(),
-        "Shape again".into(),
-    ]
-    .into_iter()
-    .map(|w| ui.fonts_mut(|f| f.layout_no_wrap(w, font.clone(), color).size().x))
-    .fold(0.0, f32::max);
-    let width = widest + 2.0 * ui.spacing().button_padding.x;
+    let save = format!("Save {recording}");
+    let width =
+        widest(ui, &[&save, "Cancel", "Shape again"], &font) + 2.0 * ui.spacing().button_padding.x;
     egui::Panel::top("capture bar")
         .resizable(false)
         .frame(
@@ -1383,6 +1377,14 @@ fn head_ui(
 fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
     let color = ui.visuals().text_color();
     ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font.clone(), color).size().x)
+}
+
+/// The widest of `texts` in `font`: the width a control takes so it keeps its place as its words
+/// change.
+fn widest(ui: &egui::Ui, texts: &[&str], font: &egui::FontId) -> f32 {
+    (texts.iter())
+        .map(|t| text_width(ui, t, font))
+        .fold(0.0, f32::max)
 }
 
 /// A cell of the list's table, `width` wide whatever it holds.

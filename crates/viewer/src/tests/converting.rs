@@ -545,6 +545,22 @@ fn the_list_describes_the_capture() {
     }
 }
 
+/// In the capture is as wide as its widest row, a channel's own name and its facts, so every
+/// row's Name field stands in one column.
+#[test]
+fn every_rows_name_field_stands_in_one_column() {
+    let ctx = desktop_context();
+    let mut app = app(None);
+    dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
+    let nodes = settled(&mut app, &ctx, "swd50-cut");
+    let names: Vec<(&String, f32)> = (nodes.iter())
+        .filter(|(l, _)| l.starts_with("Name for "))
+        .map(|(l, r)| (l, r.left()))
+        .collect();
+    assert!(names.len() > 1, "{nodes:?}");
+    assert!(names.iter().all(|n| n.1 == names[0].1), "{names:?}");
+}
+
 /// A converted capture reads no sidecar from disk: its recording isn't on disk yet, and a sidecar
 /// beside where it would be belongs to another recording. The CLI's conversion, written there,
 /// reads that sidecar.
