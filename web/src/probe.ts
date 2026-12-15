@@ -284,7 +284,7 @@ export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, le
 
 /** A share from 0 to 1 as a percentage to a tenth: the bounds a duty gives are 1/28 apart, and an
  * exact share to more would only crowd the label. */
-const percent = (x: number) => `${(100 * x).toFixed(1)} %`;
+export const percent = (x: number) => `${(100 * x).toFixed(1)} %`;
 
 /** A crowded pixel's figures as the label's lines: its edges over its time, then its share of
  * that time high, where any of it is known. `step` as `pulseFigures` takes it, for the time. */
