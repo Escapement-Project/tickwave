@@ -776,8 +776,8 @@ holds, the chain takes the record again.
 
 A change keeps the selection while its analysis decodes again. Once the decode has settled where
 the window holds the item, and the item isn't there, nothing is selected, and Selected says "The
-decoders' change leaves no such item here." A change that binds the analyses afresh, one removed or
-a port moved, keeps the selection where an analysis of its id is still bound, at its place there.
+change leaves no such item here." A change that binds the analyses afresh, one removed or a port
+moved, keeps the selection where an analysis of its id is still bound, at its place there.
 
 "Use the recording's settings", in the host's menu, puts the recording's tables back in place of the
 reader's analyses, in their order. Then it reads "Use my settings" until taken again, which puts the

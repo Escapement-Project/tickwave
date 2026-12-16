@@ -139,7 +139,7 @@ test("a selection kept across a decoder change is read again once the change has
   const swapped = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWDIO", SWDIO = "SWCLK" }\n';
   await setRecipe(view, swapped + ADI + IDR);
   await expect.poll(() => selected(view)).toBeNull();
-  await expect(panel.locator(".note")).toHaveText("The decoders' change leaves no such item here.");
+  await expect(panel.locator(".note")).toHaveText("The change leaves no such item here.");
 });
 
 test.describe("about 257 px wide", () => {

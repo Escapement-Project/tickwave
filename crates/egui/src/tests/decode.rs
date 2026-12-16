@@ -2817,7 +2817,7 @@ fn sessions_joined() -> crate::decode::Change {
 }
 
 /// What Selected says where a change of the decoders leaves no item where the one selected was.
-const GONE: &str = "The decoders' change leaves no such item here.";
+const GONE: &str = "The change leaves no such item here.";
 
 /// The decode view's selection after `change`, frame by frame: the frames, `held` of them at
 /// least, the selection is as it was, and the first that differs, or `still` frames more of it.

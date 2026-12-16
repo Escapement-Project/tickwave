@@ -38,8 +38,9 @@ const DETAILS_BELOW = "The item's details are below";
 /** The view's width at which the panel opens beside the plot, where the page sets no
  * `--tickwave-panel-beside`. */
 const BESIDE_AT = "1200px";
-/** Why nothing is selected where a decoder change left the selected item undecoded. */
-const GONE = "The decoders' change leaves no such item here.";
+/** Why nothing is selected where a decoder change, or a change of the moves the recording is read
+ * with, left the selected item undecoded. */
+const GONE = "The change leaves no such item here.";
 
 /** The view's CSS for what the decoding draws over and beside the plot. */
 export const DECODING_CSS = `.column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }

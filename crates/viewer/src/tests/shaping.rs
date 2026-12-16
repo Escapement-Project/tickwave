@@ -470,7 +470,7 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
         let panel = app.capture.as_ref().unwrap().decode_panel();
         panel.is_some_and(|p| p.selected.is_none())
     });
-    let gone = "The decoders' change leaves no such item here.";
+    let gone = "The change leaves no such item here.";
     assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == gone));
     assert_eq!(
         decoded(&mut app, &ctx, "swd/transfer/377096057"),
@@ -532,7 +532,7 @@ fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
     until(&mut app, &ctx, "the pass finished", |app| {
         app.capture.as_ref().unwrap().decode_finished()
     });
-    let gone = "The decoders' change leaves no such item here.";
+    let gone = "The change leaves no such item here.";
     for _ in 0..2 {
         assert!(!quiet(&mut app, &ctx).iter().any(|(l, _)| l == gone));
     }
