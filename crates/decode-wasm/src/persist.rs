@@ -7,14 +7,11 @@
 
 use crate::bytes::Held;
 use crate::session::Session;
-use escapement_tickwave_decode::KindId;
-use escapement_tickwave_present::decoding::Walked;
-use escapement_tickwave_present::decoding::cite::Cited;
+use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::persistence::{
     Anchor, Fold, Given, Grid, MOVED, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan, Persistence,
-    Progress, Row, RowGrid, SpanOf, rows, shades, unbound_analysis_words, undeclared_kind_words,
-    undeclared_role_words, waiting_words,
+    Progress, Row, RowGrid, SpanOf, rows, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Recording};
@@ -85,19 +82,6 @@ struct PaintIn {
     arrival: u64,
 }
 
-/// A decoded anchor's place among the table's anchors, and the lane and kind the walk looks for.
-type Looked = (usize, (usize, KindId));
-
-/// Where the walk of the decoded items stands.
-enum Walk {
-    /// The table needs none.
-    Unneeded,
-    /// Waiting for the decode session's first feed, or for the span it resolves.
-    Waiting,
-    Walking(Vec<Looked>),
-    Done,
-}
-
 pub struct Persist {
     held: Arc<Held>,
     rec: Recording,
@@ -108,17 +92,14 @@ pub struct Persist {
     row_of: Vec<usize>,
     looks: Vec<Look>,
     cancel: AtomicBool,
-    walk: Walk,
+    /// What the view's decode session feeds the fold, where it has one.
+    feed: Option<Feed>,
     /// The span, where known: the table's ticks, what `@<id>` names once resolved, or the whole
     /// recording.
     span: Option<Range<i64>>,
-    roles: Vec<String>,
-    /// Why the fold can't go on, in the words `annotations check --decode` gives.
+    /// Why the fold can't go on, where the page's side of it says: the view's decode didn't bind,
+    /// the span names nothing, or a channel shows moved. The feed says its own (`refused`).
     refused: Option<String>,
-    /// Why the walk failed, where it did: the fold goes on with what it found before.
-    failed: Option<String>,
-    /// The decode session's line on its record, which the waiting words take.
-    decode_said: Option<String>,
     /// The tick the plan has fetched through, and the synchronous reads counted when it last
     /// planned: it plans the next stretch once a step had to read past it.
     planned: i64,
@@ -187,14 +168,6 @@ impl Persist {
                 _ => {}
             }
         }
-        let walk = match table
-            .anchors()
-            .iter()
-            .any(|a| matches!(a, Anchor::Decoded { .. }))
-        {
-            true => Walk::Waiting,
-            false => Walk::Unneeded,
-        };
         let span = match table.span() {
             Some(SpanOf::Ticks { start, end }) => Some(*start..*end),
             Some(SpanOf::Annotation { .. }) => None,
@@ -210,25 +183,18 @@ impl Persist {
             row_of,
             looks,
             cancel: AtomicBool::new(false),
-            walk,
+            feed: None,
             span,
-            roles: vec![],
             refused: None,
-            failed: None,
-            decode_said: None,
             planned: planned.max(0),
             sync_seen: 0,
         })
     }
 
     /// Takes what the page resolved (`GivenIn`). Where the decode session feeds the fold, the
-    /// walk gives the rest and says when everything is in.
+    /// feed gives the rest and says when everything is in.
     pub fn give(&mut self, given: &str) -> Result<(), String> {
         let g: GivenIn = serde_json::from_str(given).map_err(|e| format!("the given: {e}"))?;
-        self.roles = g.roles;
-        if g.decode && self.table.paint().is_some() && matches!(self.walk, Walk::Unneeded) {
-            self.walk = Walk::Waiting;
-        }
         if let (Some([a, b]), None) = (g.span, &self.span) {
             self.span = Some(a..b);
             self.planned = a.saturating_add(self.table.around().start).max(0);
@@ -243,7 +209,11 @@ impl Persist {
                 from: PaintFrom::Sidecar { arrival: p.arrival },
             })
             .collect();
-        let waits = matches!(self.walk, Walk::Waiting | Walk::Walking(_));
+        let decoded = (self.table.anchors().iter()).any(|a| matches!(a, Anchor::Decoded { .. }));
+        let waits = decoded || (g.decode && self.table.paint().is_some());
+        if g.decode && self.feed.is_none() {
+            self.feed = Some(Feed::new(&self.table, self.span.clone(), g.roles));
+        }
         if !g.decode && waits {
             self.refused = Some(NO_DECODE.into());
         }
@@ -267,112 +237,23 @@ impl Persist {
     /// Takes what the view's decode session `s` has walked since the last call, starting its walk
     /// on the first, once the span is known: an alias's from the session's aliases.
     pub fn feed(&mut self, s: &mut Session) {
-        if self.refused.is_some() || matches!(self.walk, Walk::Done) {
-            return;
-        }
-        self.decode_said = s.record_line_said()["said"].as_str().map(str::to_owned);
-        let r = s.running_mut();
-        if self.span.is_none()
-            && let Some(SpanOf::Annotation { id }) = self.table.span()
-        {
-            match r.cites.iter().find(|c| c.alias.id == *id).map(|c| &c.state) {
-                Some(Cited::Current { marker, .. }) => {
-                    let (a, end) = (marker.start, marker.end);
-                    let span = a..end.unwrap_or(a).max(a + 1);
-                    self.planned = (a + self.table.around().start).max(0);
-                    self.span = Some(span.clone());
-                    let mut given = Given::default();
-                    given.span = Some(span);
-                    given.through = i64::MIN;
-                    self.fold.give(given);
-                }
-                Some(Cited::Pending(_)) => return,
-                Some(Cited::Missing(why)) => {
-                    self.refused = Some(format!("span names {id:?}: {why}"));
-                    return;
-                }
-                None => {
-                    self.refused = Some(format!("span names no annotation {id:?}"));
-                    return;
-                }
-            }
-        }
-        let Some(span) = self.span.clone() else {
+        let Some(feed) = self.feed.as_mut().filter(|_| self.refused.is_none()) else {
             return;
         };
-        match std::mem::replace(&mut self.walk, Walk::Done) {
-            Walk::Unneeded => self.walk = Walk::Unneeded,
-            Walk::Done => {}
-            Walk::Waiting => match self.kinds(r) {
-                Err(why) => self.refused = Some(why),
-                Ok(looked) => {
-                    let channel = (self.table.paint())
-                        .and_then(|(c, _)| self.rec.channels().get(c))
-                        .map(|c| c.name.clone());
-                    let kinds: Vec<(usize, KindId)> = looked.iter().map(|&(_, k)| k).collect();
-                    match r.walk_span(span, &kinds, channel.as_deref()) {
-                        Ok(()) => self.walk = Walk::Walking(looked),
-                        Err(why) => {
-                            self.failed = Some(why);
-                            self.end_walk();
-                        }
-                    }
-                }
-            },
-            Walk::Walking(looked) => match r.walked() {
-                None => {
-                    self.failed = Some("a chain it walked was decoded again".into());
-                    self.end_walk();
-                }
-                Some(w) => {
-                    let done = w.done;
-                    self.failed = self.failed.take().or_else(|| w.failed.clone());
-                    self.fold.give(given_of(w, &looked));
-                    if !done {
-                        self.walk = Walk::Walking(looked);
-                    }
-                }
-            },
+        if let Some(given) = feed.feed(s.running_mut()) {
+            self.fold.give(given);
+        }
+        if self.span.is_none()
+            && let Some(span) = feed.span()
+        {
+            self.planned = (span.start + self.table.around().start).max(0);
+            self.span = Some(span);
         }
     }
 
-    /// Tells the fold that nothing more comes from the walk.
-    fn end_walk(&mut self) {
-        let mut given = Given::default();
-        given.done = true;
-        self.fold.give(given);
-    }
-
-    /// The decoded anchors' kinds as the walk looks for them; Err, in `annotations check
-    /// --decode`'s words, for a kind its decoder doesn't declare or a paint role neither the
-    /// sidecar nor a decoder declares.
-    fn kinds(
-        &self,
-        r: &escapement_tickwave_present::decoding::Running,
-    ) -> Result<Vec<Looked>, String> {
-        let mut out = Vec::new();
-        for (a, anchor) in self.table.anchors().iter().enumerate() {
-            let Anchor::Decoded { analysis, kind } = anchor else {
-                continue;
-            };
-            let lanes = &r.lanes;
-            let Some(k) = (0..lanes.len()).find(|&k| r.host.name(lanes[k].id) == analysis) else {
-                return Err(unbound_analysis_words(analysis, kind));
-            };
-            let Some(id) = lanes[k].schema.kind_id(kind) else {
-                let decoder = &r.host.definition(lanes[k].id).name;
-                return Err(undeclared_kind_words(analysis, kind, decoder));
-            };
-            out.push((a, (k, id)));
-        }
-        if let Some((_, role)) = self.table.paint() {
-            let declared = self.roles.iter().any(|r| r == role);
-            let decoded = (r.lanes.iter()).any(|l| l.schema.roles.iter().any(|n| n == role));
-            if !declared && !decoded {
-                return Err(undeclared_role_words(role));
-            }
-        }
-        Ok(out)
+    /// Why the fold can't go on: the page's side's reason, else the feed's.
+    fn refusal(&self) -> Option<&str> {
+        (self.refused.as_deref()).or_else(|| self.feed.as_ref().and_then(Feed::refused))
     }
 
     /// Folds while `more` says to and the fold can go on; then where it stands, as JSON:
@@ -380,7 +261,7 @@ impl Persist {
     /// anchor; `shown` by trace, each analog trace's least and greatest value over the window so
     /// far as [low, high] (`Fold::values`), null for a digital one or one with none yet.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
-        if self.refused.is_none() {
+        if self.refusal().is_none() {
             loop {
                 let at = (self.fold)
                     .step(&self.rec, BATCH, &self.cancel)
@@ -396,17 +277,18 @@ impl Persist {
     /// Where the fold stands (`step`'s answer).
     pub fn state(&self) -> Json {
         let anchors = 0..self.table.anchors().len();
-        let waiting = match &self.refused {
+        let feed = self.feed.as_ref();
+        let waiting = match self.refusal() {
             Some(_) => None,
-            None => waiting_words(&self.fold.needs(), self.decode_said.as_deref()),
+            None => waiting_words(&self.fold.needs(), feed.and_then(Feed::said)),
         };
         json!({
             "folded": anchors.clone().map(|a| self.fold.folded(a)).collect::<Vec<_>>(),
             "total": anchors.map(|a| self.fold.total(a)).collect::<Vec<_>>(),
             "complete": self.fold.complete(),
             "waiting": waiting,
-            "failed": self.failed,
-            "refused": self.refused,
+            "failed": feed.and_then(Feed::failed),
+            "refused": self.refusal(),
             "shown": (0..self.table.traces().len())
                 .map(|k| self.fold.values(k).map(|v| [v.lo, v.hi]))
                 .collect::<Vec<_>>(),
@@ -582,22 +464,4 @@ fn over(px: &mut [u8], rgb: [u8; 3], a: u8) {
         px[c] = v.round().clamp(0.0, 255.0) as u8;
     }
     px[3] = (oa * 255.0).round().clamp(0.0, 255.0) as u8;
-}
-
-/// What the walk found, as the fold takes it: each kind's starts under its anchor's place, and each
-/// stretch driven on the channel as a decoded item's paint.
-fn given_of(w: Walked, looked: &[Looked]) -> Given {
-    let mut given = Given::default();
-    given.occurrences = (w.starts.into_iter())
-        .filter_map(|(i, starts)| Some((looked.get(i)?.0, starts)))
-        .collect();
-    given.paint = (w.paint.into_iter())
-        .map(|(analysis, span, role)| PaintSpan {
-            span,
-            role,
-            from: PaintFrom::Decoded { analysis },
-        })
-        .collect();
-    (given.through, given.done) = (w.through, w.done);
-    given
 }
