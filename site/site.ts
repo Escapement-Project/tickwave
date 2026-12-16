@@ -323,13 +323,18 @@ function openPage(): void {
   }
 
   /** What was chosen or dropped: a recording opens, a capture converts first, and a zip opens as
-   * its files would. */
+   * its files would. Files that open as nothing, a sidecar's alone among them, say why and put
+   * nothing away: what the page shows stays, and nothing asks first. */
   function take(list: File[], folder: string | null): void {
+    const t = taken(list.map((f) => f.name));
+    if (t.take === "refuse") {
+      say(t.say);
+      return;
+    }
     if (!leaveEdits()) return;
     pick.hidden = true;
     inputs = [];
     merged = null;
-    const t = taken(list.map((f) => f.name));
     if (t.take === "unzip") unpack(t.zips.map((i) => list[i]), t.rest.map((i) => list[i]), folder);
     else takeFiles(list, folder);
   }
@@ -378,7 +383,7 @@ function openPage(): void {
         return;
       case "refuse":
       case "unzip":
-        // A zip's files hold no zip: `take` has unzipped every one.
+        // A zip's files hold no zip: `take` has unzipped every one, and refused a set handed to it.
         reset();
         say(t.take === "refuse" ? t.say : NOTHING_HERE);
         return;
