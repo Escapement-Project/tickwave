@@ -372,3 +372,32 @@ fn a_move_says_the_decoders_read_the_capture_unmoved() {
     until_said(&mut app, record);
     assert!(!said(&mut app, DECODED_UNMOVED), "nothing moved");
 }
+
+/// While a capture is shaped, Open annotations… is off, and a sidecar dropped alone is refused at
+/// once in its words, the capture changed or not, which stays as it was: no ask comes first. Nor
+/// for files that can't open at all.
+#[test]
+fn a_shaped_capture_takes_no_sidecar() {
+    use crate::files::{CAPTURE_SIDECAR, NOTHING_HERE};
+    let (ctx, mut app) = shaped();
+    let clk = channel(&app, "digital_4_0");
+    let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    shaping.shape.set_offset(clk, 1000);
+    assert!(app.capture.as_ref().unwrap().unsaved(), "a change to lose");
+    let nodes = nodes(&mut app, &ctx);
+    assert!(node(&nodes, "Open annotations…").off, "off while shaped");
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("notes.annotations.toml");
+    std::fs::write(&notes, "format = \"tickwave-annotations/1\"\n").unwrap();
+    let other = dir.path().join("notes.txt");
+    std::fs::write(&other, "words\n").unwrap();
+    for (dropped, said) in [(&notes, CAPTURE_SIDECAR), (&other, NOTHING_HERE)] {
+        frame(&mut app, &ctx, vec![], false, Some(dropped)).drop_without_applying_deltas();
+        quiet(&mut app, &ctx);
+        assert!(app.leaving.is_none(), "no ask for {dropped:?}");
+        assert_eq!(app.error.as_deref(), Some(said));
+        let capture = app.capture.as_ref().unwrap();
+        assert!(capture.shaping.is_some(), "the capture stays");
+        assert!(capture.unsaved(), "as it was");
+    }
+}

@@ -4,6 +4,7 @@
 
 use std::cmp::Ordering;
 
+use crate::capture::MERGE_UNEDITED;
 use crate::source::{self, Hand, Item, Source};
 
 pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
@@ -11,6 +12,21 @@ pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a 
                                 sigrok .sr or .vcd file.";
 pub const SIDECAR_ALONE: &str =
     "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
+/// Why a shaped capture takes no sidecar: Open annotations…'s words while it is off, and a sidecar
+/// dropped over the capture's.
+pub const CAPTURE_SIDECAR: &str = "A capture takes no sidecar: notes on it go in the editor, and \
+                                   Save carries them into the recording.";
+
+/// What is shown as a set is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Nothing,
+    Recording,
+    /// A capture shaped, which takes no sidecar.
+    Capture,
+    /// A merge being made, which has no annotations to edit.
+    Merge,
+}
 
 /// What a set takes, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,8 +49,8 @@ pub enum Taken {
     },
     Convert,
     /// Read the hand-written file `hand` over the recording shown, as Open annotations… does: a
-    /// sidecar dropped alone while one is shown. The Open page has no recording shown to read it
-    /// over, and refuses it.
+    /// sidecar dropped alone while one is shown, but for a shaped capture or a merge being made.
+    /// The Open page has no recording shown to read it over, and refuses it.
     Annotate {
         hand: usize,
     },
@@ -72,8 +88,8 @@ fn zipped(names: &[String]) -> Option<(Vec<usize>, Vec<usize>)> {
     (!zips.is_empty()).then(|| (zips, places(names, &|n| !ends(n, ZIP))))
 }
 
-/// What the files named `names` open as, `shown` whether a recording is shown already.
-pub fn taken(names: &[String], shown: bool) -> Taken {
+/// What the files named `names` open as, with `shown` shown already.
+pub fn taken(names: &[String], shown: Shown) -> Taken {
     if let Some((zips, rest)) = zipped(names) {
         return Taken::Unzip { zips, rest };
     }
@@ -91,7 +107,9 @@ pub fn taken(names: &[String], shown: bool) -> Taken {
         .collect();
     if recordings.is_empty() {
         return match (shown, tomls.as_slice()) {
-            (true, &[hand]) => Taken::Annotate { hand },
+            (Shown::Capture, _) => Taken::Refuse(CAPTURE_SIDECAR),
+            (Shown::Merge, _) => Taken::Refuse(MERGE_UNEDITED),
+            (Shown::Recording, &[hand]) => Taken::Annotate { hand },
             _ => Taken::Refuse(SIDECAR_ALONE),
         };
     }
@@ -405,7 +423,13 @@ mod tests {
                 let names: Vec<String> = (a["names"].as_array().unwrap().iter())
                     .map(|n| n.as_str().unwrap().to_owned())
                     .collect();
-                let t = taken(&names, a["shown"].as_bool().unwrap_or(false));
+                let shown = match (a["shaped"].as_str(), a["shown"].as_bool()) {
+                    (Some("capture"), _) => Shown::Capture,
+                    (Some("merge"), _) => Shown::Merge,
+                    (_, Some(true)) => Shown::Recording,
+                    _ => Shown::Nothing,
+                };
+                let t = taken(&names, shown);
                 let all =
                     |is: &[usize]| Value::Array(is.iter().map(|&i| json!(names[i])).collect());
                 let got = match row["fn"].as_str().unwrap() {

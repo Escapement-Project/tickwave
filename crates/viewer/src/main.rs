@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use capture::Capture;
+use capture::{Capture, MERGE_UNEDITED};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
@@ -49,7 +49,7 @@ use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
 use explain::Failure;
-use files::{Added, Set, Taken};
+use files::{Added, CAPTURE_SIDECAR, Set, Shown, Taken};
 use http::Http;
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
@@ -364,7 +364,7 @@ impl App {
                 }
                 return;
             }
-            let taken = files::taken(&[filename(&capture)], false);
+            let taken = files::taken(&[filename(&capture)], Shown::Nothing);
             if matches!(taken, Taken::Convert | Taken::Unzip { .. }) {
                 return self.take(ctx, vec![capture], None);
             }
@@ -502,6 +502,25 @@ impl App {
         }
     }
 
+    /// What is shown, as a set of files is taken over it.
+    fn shown(&self) -> Shown {
+        match &self.capture {
+            None => Shown::Nothing,
+            Some(c) if c.merging.is_some() => Shown::Merge,
+            Some(c) if c.shaping.is_some() => Shown::Capture,
+            Some(_) => Shown::Recording,
+        }
+    }
+
+    /// Why the files at `paths`, dropped, can't be opened over what is shown, where they can't.
+    fn refused(&self, paths: &[PathBuf]) -> Option<&'static str> {
+        let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
+        match files::taken(&names, self.shown()) {
+            Taken::Refuse(say) => Some(say),
+            _ => None,
+        }
+    }
+
     /// The folder a dialog starts in: the open capture's, where it is a file's or a zip's.
     fn folder(&self, dialog: AsyncFileDialog) -> AsyncFileDialog {
         let path = self.capture.as_ref().map(Capture::path);
@@ -554,8 +573,9 @@ impl App {
     fn take_items(&mut self, ctx: &Context, items: Vec<Item>, folder: Option<String>) {
         self.set = None;
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+        let taken = files::taken(&names, self.shown());
         let shown = self.capture.as_ref().map(|c| c.source.clone());
-        match files::taken(&names, shown.is_some()) {
+        match taken {
             Taken::Open { recording, sidecar } => {
                 let Some(source) = items[recording].source() else {
                     return;
@@ -1229,12 +1249,17 @@ impl App {
                             .on_hover_text("More ways to open");
                         });
                     });
-                    pressed.annotations = ui
-                        .add_enabled(
-                            self.capture.is_some() && idle,
-                            egui::Button::new("Open annotations…"),
-                        )
-                        .clicked();
+                    let shown = self.shown();
+                    let annotations = ui.add_enabled(
+                        matches!(shown, Shown::Recording) && idle,
+                        egui::Button::new("Open annotations…"),
+                    );
+                    pressed.annotations = match shown {
+                        Shown::Capture => annotations.on_disabled_hover_text(CAPTURE_SIDECAR),
+                        Shown::Merge => annotations.on_disabled_hover_text(MERGE_UNEDITED),
+                        _ => annotations,
+                    }
+                    .clicked();
                     (pressed.add, pressed.add_folder) = self.add_buttons(ui, idle);
                     ui.separator();
                     if let Some(capture) = &mut self.capture {
@@ -1785,14 +1810,20 @@ impl eframe::App for App {
             && let Some(next) = next
         {
             // Another capture, or annotations in place of these, asks first where it would lose
-            // their changes; an Add, where it would lose the annotations'.
+            // their changes; an Add, where it would lose the annotations'. Files that can't open
+            // lose nothing: they say why at once.
+            let refused = match &next {
+                Next::Dropped(paths, _) => self.refused(paths),
+                _ => None,
+            };
             let loses = match next {
                 Next::Add { .. } => (self.capture.as_ref()).is_some_and(Capture::editing_changed),
                 _ => unsaved,
             };
-            match loses {
-                true => self.leaving = Some(Leave::Open(next)),
-                false => self.go(&ctx, frame, next),
+            match (refused, loses) {
+                (Some(say), _) => self.error = Some(say.into()),
+                (None, true) => self.leaving = Some(Leave::Open(next)),
+                (None, false) => self.go(&ctx, frame, next),
             }
         }
         self.ask_to_leave(&ctx, frame);
