@@ -1667,10 +1667,9 @@ fn bound(
         if moves.is_empty() {
             return Ok(Arc::new(recording));
         }
-        let channels = recording.channels();
         let mut by = Vec::with_capacity(moves.len());
         for (name, d) in &moves {
-            let c = (channels.iter().position(|c| c.name == *name))
+            let c = (recording.channel(name))
                 .ok_or_else(|| format!("the recording has no channel {name} to move"))?;
             by.push((c, *d));
         }
