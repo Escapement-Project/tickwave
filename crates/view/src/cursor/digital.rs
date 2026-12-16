@@ -695,7 +695,8 @@ pub fn whole_line(
     Ok(out)
 }
 
-/// The mapping from channel `c`'s source's timeline to the axis: its own, without its offset.
+/// The mapping from channel `c`'s source's timeline to the axis: its own (`Recording::mapping`),
+/// without its offset, so a move the recording puts on the timeline isn't in it.
 pub fn timeline_map(rec: &Recording, c: usize) -> Result<Mapping, Error> {
     let m = match place_of(rec, c)? {
         Place::Digital { map, .. } | Place::Analog { map, .. } => *map,

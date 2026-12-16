@@ -2183,7 +2183,8 @@ impl Recording {
 
     /// Where channel `channel`'s source ticks lie on the axis (FORMAT.md, "Times"): its source's
     /// `m`, origin and its own offset, for a readout exact to the source's tick. A derived
-    /// channel's is its operands'.
+    /// channel's is its operands'. On a recording read moved it holds the channel's move, split
+    /// between its origin and its offset as `moved` says.
     pub fn mapping(&self, channel: usize) -> Result<Mapping, Error> {
         match self.place(channel)? {
             Place::Digital { map, .. } | Place::Analog { map, .. } => {
@@ -2531,10 +2532,15 @@ impl Recording {
     ///
     /// A move of a whole number of a channel's source's ticks is on the source's timeline, as the
     /// recording Save writes holds it: `mapping` gives it in the channel's offset, and the cursors'
-    /// timeline moves with it, so channels of one source moved apart still share one. A source's
-    /// channels moved by part of its tick, alike or apart by whole ticks, as a merge's alignment
-    /// moves them, give that part by its origin. Channels of one source moved apart by part of its
-    /// tick share no timeline.
+    /// timeline moves with it, so channels of one source moved apart by whole ticks still share
+    /// one, and a decoder over them gives the citations Save's recording gives. Where a source's
+    /// moves aren't all whole ticks but lie whole ticks apart, as a merge's alignment of part of a
+    /// tick puts them, the least of them goes in each channel's origin and the rest on the
+    /// timeline. Save puts the alignment alone in the origin, so where the channel moved least
+    /// also has a move of its own of `k` of the source's ticks, each tick on the timeline, a
+    /// citation's anchor included, is Save's less `k`. Channels of one source moved apart by part
+    /// of its tick share no timeline, and a decoder over them is refused. A recording read moved
+    /// places no decode record (`decode_place`).
     pub fn moved(&self, moves: &[(usize, i64)]) -> Result<Recording, Error> {
         let mut by = vec![0; self.places.len()];
         for &(c, d) in moves {

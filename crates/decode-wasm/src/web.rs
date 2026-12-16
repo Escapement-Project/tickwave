@@ -180,7 +180,8 @@ impl DecodeSession {
     }
 
     /// Reads the recording with the channels `moves`, a JSON array of `[name, ticks]`, names moved
-    /// by their ticks, in place of the moves it had (`Session::set_moves`).
+    /// by their ticks, in place of the moves it had (`Session::set_moves`). A name the recording
+    /// hasn't is refused, the decode left as it was.
     #[wasm_bindgen(js_name = setMoves)]
     pub fn set_moves(&mut self, moves: &str) -> Result<(), JsError> {
         self.s.set_moves(read_moves(moves)?).map_err(err)

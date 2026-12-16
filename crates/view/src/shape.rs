@@ -64,8 +64,8 @@ pub fn on_source_ticks(ticks: i64, step: Ratio) -> i64 {
 
 /// How far a key moves a grip or a trim bar at `per_px` ticks a pixel: about a pixel, a tick at
 /// least, or ten times that with Shift. A channel's grip moves by whole ticks of its source, whose
-/// tick spans `step` of the axis's (`on_source_ticks`), one at least; a trim bar's and a group's
-/// step is 1.
+/// tick spans `step` of the axis's: a pixel's worth landed as `on_source_ticks` lands a move, and
+/// `step`'s numerator at least, the least move whole in both. A trim bar's and a group's step is 1.
 pub fn key_step(per_px: f64, shift: bool, step: Ratio) -> i64 {
     let px = (per_px.round() as i64).max(1);
     let unit = i64::try_from(step.num()).unwrap_or(i64::MAX);
