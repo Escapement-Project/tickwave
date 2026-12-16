@@ -693,13 +693,13 @@ mod tests {
         )]);
         let dir = tempfile::tempdir().unwrap();
         let from_file = dir.path().join("file.tickwave");
-        crate::annotation_bundle::write(&file, &from_file, id, files.clone()).unwrap();
+        crate::annotation_bundle::write(&file, &from_file, id, files.clone(), false).unwrap();
         let bundled = fs::read(&from_file).unwrap();
         for name in ["stored.zip", "deflated.zip"] {
             let items = unzip(&zip(name), dir.path()).unwrap();
             let out = dir.path().join(name).with_extension("tickwave");
             let source = items[0].source().unwrap();
-            crate::annotation_bundle::write(&source, &out, id, files.clone()).unwrap();
+            crate::annotation_bundle::write(&source, &out, id, files.clone(), false).unwrap();
             assert!(fs::read(&out).unwrap() == bundled, "{name}");
         }
     }

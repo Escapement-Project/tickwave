@@ -21,8 +21,14 @@ pub fn write(
     path: &Path,
     expected: ContentId,
     files: BTreeMap<String, String>,
+    over: bool,
 ) -> Result<(), Error> {
+    if over && crate::same_file(&capture.path(), path) {
+        let why = "The copy can't take the place of the recording it copies.";
+        return Err(io::Error::other(why).into());
+    }
     match fs::symlink_metadata(path) {
+        Ok(_) if over => {}
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -34,7 +40,10 @@ pub fn write(
         Err(error) => return Err(error.into()),
     }
     let out = bundled(capture, path, expected, files)?;
-    out.persist_noclobber(path).map_err(|error| error.error)?;
+    match over {
+        true => out.persist(path).map_err(|error| error.error)?,
+        false => out.persist_noclobber(path).map_err(|error| error.error)?,
+    };
     Ok(())
 }
 
