@@ -334,6 +334,26 @@ pub fn shade(count: u32, folded: u64) -> u8 {
         .clamp(0.0, 255.0) as u8
 }
 
+/// A trace's pixels shaded, into `out`: `shade` of each of its `counts` of `folded` occurrences,
+/// rows of `columns`, and 0 in each column its `dash` leaves out (`overlay::dash_columns`, dash
+/// and gap lengths in the grid's pixels; none, or one that isn't a dash, leaves out none). Render,
+/// the decode worker and egui shade a fold's counts with it.
+pub fn shades(counts: &[u32], folded: u64, columns: usize, dash: &[f64], out: &mut Vec<u8>) {
+    out.clear();
+    out.extend(counts.iter().map(|&c| shade(c, folded)));
+    if dash.is_empty() {
+        return;
+    }
+    let kept = crate::overlay::dash_columns(columns, dash);
+    for row in out.chunks_mut(columns.max(1)) {
+        for (a, &keep) in row.iter_mut().zip(&kept) {
+            if !keep {
+                *a = 0;
+            }
+        }
+    }
+}
+
 /// The key's words: `folded` occurrences folded of `total` where it is known, whether the fold is
 /// `complete`, and whether the table gives a span, which the words for none name.
 pub fn key_words(folded: u64, total: Option<u64>, complete: bool, spanned: bool) -> String {
@@ -623,6 +643,21 @@ mod tests {
             edge: Edge::Rise,
         };
         assert_eq!(lost.text(&channels), "?:rise");
+    }
+
+    /// Two rows of four columns of 4 occurrences: 1 of 4 is the floor, 0.2 × 255 = 51; 2 of 4
+    /// half the log scale, (0.2 + 0.8 / 2) × 255 = 153; all 4, 255. A dash of one pixel and a gap
+    /// of one keeps the columns whose middles, 0.5 and 2.5, fall in a dash.
+    #[test]
+    fn a_traces_shades_are_its_counts_shaded_and_cut_by_its_dash() {
+        let counts = [1, 2, 4, 4, 0, 1, 2, 4];
+        let mut out = vec![9; 3];
+        shades(&counts, 4, 4, &[], &mut out);
+        assert_eq!(out, [51, 153, 255, 255, 0, 51, 153, 255]);
+        shades(&counts, 4, 4, &[1.0, 1.0], &mut out);
+        assert_eq!(out, [51, 0, 255, 0, 0, 0, 153, 0]);
+        shades(&counts, 4, 4, &[0.0, 0.0], &mut out);
+        assert_eq!(out, [51, 153, 255, 255, 0, 51, 153, 255], "not a dash");
     }
 
     #[test]

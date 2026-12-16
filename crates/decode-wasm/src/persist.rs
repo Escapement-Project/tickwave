@@ -11,10 +11,9 @@ use escapement_tickwave_decode::KindId;
 use escapement_tickwave_present::decoding::Walked;
 use escapement_tickwave_present::decoding::cite::Cited;
 use escapement_tickwave_view::format::annotations;
-use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
     Anchor, Fold, Given, Grid, MOVED, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan, Persistence,
-    Progress, Row, RowGrid, SpanOf, rows, shade, unbound_analysis_words, undeclared_kind_words,
+    Progress, Row, RowGrid, SpanOf, rows, shades, unbound_analysis_words, undeclared_kind_words,
     undeclared_role_words, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
@@ -424,30 +423,29 @@ impl Persist {
     }
 
     /// The counts shaded, RGBA a pixel row by row, `size` big: each trace in its colour at the
-    /// share's shade (`persistence::shade`), cut by its dash, each over the traces before it.
+    /// share's shade, cut by its dash (`persistence::shades`), each over the traces before it.
     pub fn image(&self) -> Vec<u8> {
         let (w, h) = self.size();
         let (w, h) = (w as usize, h as usize);
         let mut out = vec![0u8; w * h * 4];
+        let mut alpha = Vec::new();
         for (k, t) in self.table.traces().iter().enumerate() {
             let (Some(row), Some(look)) = (self.grid.rows.get(self.row_of[k]), self.looks.get(k))
             else {
                 continue;
             };
-            let counts = self.fold.counts(k);
             let folded = self.fold.folded(t.anchor());
-            let kept = overlay::dash_columns(w, look.dash.as_deref().unwrap_or_default());
-            for (j, line) in counts.chunks(w.max(1)).enumerate() {
+            let dash = look.dash.as_deref().unwrap_or_default();
+            shades(self.fold.counts(k), folded, w, dash, &mut alpha);
+            for (j, line) in alpha.chunks(w.max(1)).enumerate() {
                 let y = row.top as usize + j;
                 if y >= h {
                     break;
                 }
-                for (x, &count) in line.iter().enumerate() {
-                    let a = shade(count, folded);
-                    if a == 0 || !kept[x] {
-                        continue;
+                for (x, &a) in line.iter().enumerate() {
+                    if a > 0 {
+                        over(&mut out[(y * w + x) * 4..][..4], look.rgb, a);
                     }
-                    over(&mut out[(y * w + x) * 4..][..4], look.rgb, a);
                 }
             }
         }

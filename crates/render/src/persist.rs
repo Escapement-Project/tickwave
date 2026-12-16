@@ -16,7 +16,7 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
     Anchor, Fold, Given, Grid, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid, SpanOf,
-    anchor_rule, annotation_given, key_words, rows, shade, unbound_analysis_words,
+    anchor_rule, annotation_given, key_words, rows, shades, unbound_analysis_words,
     undeclared_kind_words, undeclared_role_words,
 };
 use escapement_tickwave_view::roles::Dash;
@@ -201,10 +201,9 @@ pub(crate) fn scene(
             continue;
         };
         let folded = fold.folded(t.anchor());
-        let mut alpha: Vec<u8> = fold.counts(k).iter().map(|&c| shade(c, folded)).collect();
-        if let Some(d) = &looks[k].dash {
-            cut(&mut alpha, columns as usize, d, s);
-        }
+        let dash = in_pixels(looks[k].dash.as_deref(), s);
+        let mut alpha = Vec::new();
+        shades(fold.counts(k), folded, columns as usize, &dash, &mut alpha);
         if alpha.iter().all(|&a| a == 0) {
             continue;
         }
@@ -347,17 +346,10 @@ fn keys<'a>(
         .collect()
 }
 
-/// Zeroes each column of `alpha`, rows of `columns`, that `dash`, in line widths, leaves out.
-fn cut(alpha: &mut [u8], columns: usize, dash: &[f64], s: f64) {
-    let pattern: Vec<f64> = dash.iter().map(|w| w * LINE_WEIGHT * s).collect();
-    let kept = overlay::dash_columns(columns, &pattern);
-    for row in alpha.chunks_mut(columns.max(1)) {
-        for (a, &keep) in row.iter_mut().zip(&kept) {
-            if !keep {
-                *a = 0;
-            }
-        }
-    }
+/// `dash`, in line widths, in the output's pixels at scale `s`; none for a solid line.
+fn in_pixels(dash: Option<&[f64]>, s: f64) -> Vec<f64> {
+    let d = dash.unwrap_or_default();
+    d.iter().map(|w| w * LINE_WEIGHT * s).collect()
 }
 
 /// What the key says of an anchor: that it has no occurrence where its channel is `unreadable` to
@@ -430,20 +422,19 @@ fn key(
 fn swatch(x: f64, y: f64, folded: u64, trace: usize, dash: Option<&[f64]>, s: f64) -> Item {
     let width = (overlaid::KEY_SWATCH * s).round().max(1.0) as u32;
     let height = (SWATCH_HEIGHT * s).round().max(1.0) as u32;
-    let columns: Vec<u8> = (0..width)
+    let columns: Vec<u32> = (0..width)
         .map(|c| {
             let at = f64::from(c) / f64::from(width.saturating_sub(1).max(1));
             let count = (folded as f64)
                 .powf(at)
                 .round()
                 .clamp(1.0, f64::from(u32::MAX));
-            shade(count as u32, folded)
+            count as u32
         })
         .collect();
-    let mut alpha: Vec<u8> = (0..height).flat_map(|_| columns.iter().copied()).collect();
-    if let Some(d) = dash {
-        cut(&mut alpha, width as usize, d, s);
-    }
+    let counts: Vec<u32> = (0..height).flat_map(|_| columns.iter().copied()).collect();
+    let (dash, mut alpha) = (in_pixels(dash, s), Vec::new());
+    shades(&counts, folded, width as usize, &dash, &mut alpha);
     Item::Shade {
         left: (x * s).round(),
         top: (y * s).round(),
@@ -649,6 +640,7 @@ fn given_of(w: Walked, kinds: &[Looked]) -> Given {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use escapement_tickwave_view::persistence::shade;
 
     #[test]
     fn the_key_says_an_unreadable_channel_then_a_failed_decode_then_the_count() {
