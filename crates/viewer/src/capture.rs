@@ -98,7 +98,11 @@ pub struct Capture {
     /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
     /// recording: a decode bound again in place takes the document's text as it is then.
     viewed: Arc<Mutex<Option<Arc<Sidecar>>>>,
-    /// How many decodes have started.
+    /// The moves the decode's opener reads the recording with each time it opens it, by channel
+    /// index: the shaped capture's, once they settle (`follow_moves`). A name typed in the list
+    /// renames nothing in the recording, so a channel keeps its move.
+    decoded_moves: Arc<Mutex<Vec<(usize, i64)>>>,
+    /// How many decodes have started, or started again in place.
     #[cfg(test)]
     starts: usize,
     /// An annotation or a citation asked for by ID (`--at`, the panel's Go), shown once the
@@ -414,6 +418,7 @@ impl Capture {
             editing: Editing::Idle,
             recipe: Recipe::default(),
             viewed: Arc::new(Mutex::new(sidecar)),
+            decoded_moves: Arc::default(),
             #[cfg(test)]
             starts: 0,
             target: None,
@@ -537,9 +542,8 @@ impl Capture {
             Some(Landed::Shown { aliases }) => {
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
                 *self.viewed() = self.read_sidecar();
-                if aliases && let Some((decode, _)) = &self.decode {
-                    let recipe = decode.recipe();
-                    self.start_decode(ui.ctx(), recipe);
+                if aliases {
+                    self.restart_decode();
                 }
             }
             Some(Landed::Discarded { aliases, tables }) => {
@@ -751,6 +755,64 @@ impl Capture {
         self.state.selection = span;
     }
 
+    /// Decodes `recipe`, as a decoder added in the decoder dialog does.
+    #[cfg(test)]
+    pub fn decode_with(&mut self, ctx: &egui::Context, recipe: Recipe) {
+        self.start_decode(ctx, recipe);
+    }
+
+    /// The span on the axis of the decoded item `citation` names, selected and shown, as `--at`
+    /// shows one, once the decode finds it; why it can't where the decode refused.
+    #[cfg(test)]
+    pub fn decoded_span(&mut self, citation: &str) -> Result<Option<Range<i64>>, String> {
+        let (decode, state) = self.decode.as_mut().ok_or("no decode")?;
+        let span = decode.select_citation(state, citation)?;
+        if let Some(span) = &span {
+            self.focus_span(span.clone());
+        }
+        Ok(span)
+    }
+
+    /// The decode's panel, as the reader left it.
+    #[cfg(test)]
+    pub fn decode_panel(&self) -> Option<&escapement_tickwave_egui::panel::PanelState> {
+        Some(&self.decode.as_ref()?.1.panel)
+    }
+
+    /// The citation of the decoded item the panel shows selected, where the window's decode
+    /// holds it.
+    #[cfg(test)]
+    pub fn decode_selected(&self) -> Option<String> {
+        let (decode, state) = self.decode.as_ref()?;
+        Some(decode.selected(state)?.citation)
+    }
+
+    /// The decode has run every analysis to the recording's end.
+    #[cfg(test)]
+    pub fn decode_finished(&self) -> bool {
+        use escapement_tickwave_egui::Progress;
+        let Some((decode, _)) = &self.decode else {
+            return false;
+        };
+        match decode.progress() {
+            Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
+            _ => false,
+        }
+    }
+
+    /// The decode's recipe as the reader has it, and the one last bound or written.
+    #[cfg(test)]
+    pub fn decode_recipes(&self) -> Option<(Recipe, Recipe)> {
+        let (decode, _) = self.decode.as_ref()?;
+        Some((decode.recipe(), self.recipe.clone()))
+    }
+
+    /// How many decodes have started, or started again in place.
+    #[cfg(test)]
+    pub fn starts(&self) -> usize {
+        self.starts
+    }
+
     /// The viewer the graph reads.
     #[cfg(test)]
     pub fn viewer(&self) -> &Viewer {
@@ -914,6 +976,7 @@ impl Capture {
         #[cfg(test)]
         let path = self.path();
         let viewed = Arc::clone(&self.viewed);
+        let moves = Arc::clone(&self.decoded_moves);
         self.recipe = recipe.clone();
         #[cfg(test)]
         {
@@ -934,11 +997,49 @@ impl Capture {
                     Some(sidecar) => recording.with_sidecar(&sidecar.hand, &sidecar.included())?,
                     None => recording,
                 };
-                Ok(Arc::new(recording))
+                let moves = moves.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                Ok(Arc::new(match moves.is_empty() {
+                    true => recording,
+                    false => recording.moved(&moves)?,
+                }))
             },
         );
         self.decode = Some((decode, DecodeState::default()));
         self.record_shown = false;
+    }
+
+    /// Binds the decode again in place (`Decode::restart`): its opener reads the sidecar and the
+    /// moves as they are now, and the panel, the dialog and what the decode started with stay. The
+    /// item selected stays where the recording opened now holds it.
+    fn restart_decode(&mut self) {
+        if let Some((decode, state)) = &mut self.decode {
+            #[cfg(test)]
+            {
+                self.starts += 1;
+            }
+            decode.restart(state);
+        }
+    }
+
+    /// The decode reads the shaped capture moved as the plot reads it: where the shape's moves
+    /// differ from those it read with, it binds again with them, but not while a drag is under
+    /// way or an arrow key is held. A drag or a held key restarts it once, as it ends, and a
+    /// typed Time as it lands.
+    fn follow_moves(&mut self, ctx: &egui::Context) {
+        let Some(shaping) = &self.shaping else {
+            return;
+        };
+        let mut moves = shaping.shape.moves();
+        moves.retain(|&(c, _)| c < self.channels.len());
+        let held = ctx.dragged_id().is_some()
+            || ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
+        let mut read = self.decoded_moves.lock().unwrap_or_else(|e| e.into_inner());
+        if held || *read == moves {
+            return;
+        }
+        *read = moves;
+        drop(read);
+        self.restart_decode();
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
@@ -1586,6 +1687,7 @@ impl Capture {
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
+        self.follow_moves(ui.ctx());
         let readout_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
@@ -3492,8 +3594,9 @@ start = 999999999999
             .collect()
     }
 
-    /// An alias of a decoded item added in the editor resolves: the decode binds again, as it
-    /// binds a sidecar's aliases only as it starts.
+    /// An alias of a decoded item added in the editor resolves: the decode binds again in place,
+    /// as it binds a sidecar's aliases only as it starts, once, the item the panel shows still
+    /// selected.
     #[test]
     fn an_alias_added_binds_the_decode_again() {
         if !generated("decoding.bundle.tickwave") {
@@ -3504,6 +3607,18 @@ start = 999999999999
         fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
         let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
         capture.state.window = Window::At(377_000_000..377_600_000);
+        let t = Instant::now();
+        loop {
+            capture.whole(vec![]);
+            let (decode, state) = capture.decode.as_mut().unwrap();
+            if let Ok(Some(_)) = decode.select_citation(state, "wire/transfer/377230978") {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "the item selected");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let selected = capture.decode.as_ref().unwrap().1.panel.selected;
+        let starts = capture.starts;
         capture.edit();
         capture.state.selection = Some(377_200_000..377_300_000);
         capture.press("New annotation");
@@ -3534,6 +3649,9 @@ start = 999999999999
             capture.whole(vec![]);
             std::thread::sleep(Duration::from_millis(2));
         }
+        assert_eq!(capture.starts, starts + 1, "bound again once");
+        let now = capture.decode.as_ref().unwrap().1.panel.selected;
+        assert_eq!(now, selected, "the item still selected");
     }
 
     /// An alias the decode resolved stays resolved through a change that leaves the aliases as

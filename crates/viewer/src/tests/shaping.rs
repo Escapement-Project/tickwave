@@ -401,3 +401,246 @@ fn a_shaped_capture_takes_no_sidecar() {
         assert!(capture.unsaved(), "as it was");
     }
 }
+
+/// identify-swd's Saleae export dropped and converted, SWD decoding it: SWCLK is digital_3_0 and
+/// SWDIO digital_3_1 in the capture, which keeps the export's names.
+fn decoding_swd(ctx: &Context) -> App {
+    let mut app = app(None);
+    dropping(&mut app, ctx, &[data().join("saleae/identify-swd")]);
+    settled(&mut app, ctx, "identify-swd");
+    let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }\n";
+    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
+    app.capture.as_mut().unwrap().decode_with(ctx, recipe);
+    app
+}
+
+/// Where the span starts that the decode gives the item `citation` names, selected, once it
+/// finds it; why not where it refused.
+fn decoded(app: &mut App, ctx: &Context, citation: &str) -> Result<i64, String> {
+    let t = std::time::Instant::now();
+    loop {
+        quiet(app, ctx);
+        match app.capture.as_mut().unwrap().decoded_span(citation) {
+            Ok(Some(span)) => return Ok(span.start),
+            Ok(None) => {}
+            Err(why) => return Err(why),
+        }
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(20),
+            "{citation}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Frames until the decode has started `n` times.
+fn started(app: &mut App, ctx: &Context, n: usize) {
+    until(app, ctx, "the decode started again", |app| {
+        app.capture.as_ref().unwrap().starts() == n
+    });
+}
+
+/// Decoders on a shaped capture read it as the plot does, the moves testdata/view/decode-moved.json
+/// holds to Save's recording: as recorded, SWD's first transfer at 377,095,057; both channels
+/// 1000 later, it is 1000 later and its citation follows its tick; SWCLK alone 1000 later, the
+/// first item is the one Save's recording decodes, a transfer at 377,141,060. Each citation selects
+/// a span starting the same way before its item's tick, and the item selected goes as its tick
+/// moves. A Time typed starts the decode again as it lands. A name typed for SWCLK in the list
+/// renames nothing the decode reads, which takes the moves by channel index: the move stays, and
+/// the decode doesn't start again.
+#[test]
+fn decoders_read_the_capture_moved_as_the_plot_does() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    // The span a citation selects starts a little before its item's tick, the same way each time.
+    let lead = 377_095_057 - decoded(&mut app, &ctx, "swd/transfer/377095057").unwrap();
+    let at = |tick: i64| Ok(tick - lead);
+    let (clk, dio) = (channel(&app, "digital_3_0"), channel(&app, "digital_3_1"));
+    let offset = |app: &mut App, c: usize, d: i64| {
+        let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+        shaping.shape.set_offset(c, d);
+    };
+    let n = app.capture.as_ref().unwrap().starts();
+    offset(&mut app, clk, 1000);
+    offset(&mut app, dio, 1000);
+    started(&mut app, &ctx, n + 1);
+    // The item selected, at its tick unmoved, is gone, and the panel says so.
+    until(&mut app, &ctx, "the selection read again", |app| {
+        let panel = app.capture.as_ref().unwrap().decode_panel();
+        panel.is_some_and(|p| p.selected.is_none())
+    });
+    let gone = "The decoders' change leaves no such item here.";
+    assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == gone));
+    assert_eq!(
+        decoded(&mut app, &ctx, "swd/transfer/377096057"),
+        at(377_096_057)
+    );
+    // A Time typed lands on Enter, not as it is typed.
+    press(&mut app, &ctx, "Time of digital_3_1");
+    typing(&mut app, &ctx, "Move digital_3_1 by", "0");
+    for _ in 0..4 {
+        quiet(&mut app, &ctx);
+    }
+    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 1, "as typed");
+    type_into(&mut app, &ctx, "Move digital_3_1 by", "0");
+    assert_eq!(shape(&app).offset(dio), 0);
+    started(&mut app, &ctx, n + 2);
+    assert_eq!(
+        decoded(&mut app, &ctx, "swd/transfer/377141060"),
+        at(377_141_060)
+    );
+    press(&mut app, &ctx, "Time of digital_3_0");
+    type_into(&mut app, &ctx, "Name for digital_3_0", "CLK");
+    for _ in 0..4 {
+        quiet(&mut app, &ctx);
+    }
+    assert_eq!(
+        app.capture.as_ref().unwrap().starts(),
+        n + 2,
+        "renamed, not started again"
+    );
+    assert_eq!(shape(&app).offset(clk), 1000);
+    assert_eq!(
+        decoded(&mut app, &ctx, "swd/transfer/377141060"),
+        at(377_141_060)
+    );
+}
+
+/// A move starts the decode again in place: the panel keeps the item selected and its tab, and
+/// the decoders stay as the reader has them and as they were bound. digital_3_2, which SWD
+/// doesn't read, is moved, so the item stays where it was.
+#[test]
+fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    let first = decoded(&mut app, &ctx, "swd/transfer/377095057");
+    assert!(first.is_ok(), "{first:?}");
+    let capture = app.capture.as_ref().unwrap();
+    let (panel, recipes, n) = (
+        capture.decode_panel().cloned().unwrap(),
+        capture.decode_recipes().unwrap(),
+        capture.starts(),
+    );
+    assert!(panel.selected.is_some());
+    let other = channel(&app, "digital_3_2");
+    let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    shaping.shape.set_offset(other, 500);
+    started(&mut app, &ctx, n + 1);
+    // Until the decode bound again has finished its pass, by when it has read the selection
+    // again, and a frame more.
+    until(&mut app, &ctx, "the pass finished", |app| {
+        app.capture.as_ref().unwrap().decode_finished()
+    });
+    let gone = "The decoders' change leaves no such item here.";
+    for _ in 0..2 {
+        assert!(!quiet(&mut app, &ctx).iter().any(|(l, _)| l == gone));
+    }
+    let shown = app.capture.as_ref().unwrap().decode_selected();
+    let shown = shown.as_deref();
+    assert_eq!(
+        shown,
+        Some("swd/transfer/377095057"),
+        "the item shown still"
+    );
+    let capture = app.capture.as_ref().unwrap();
+    let now = capture.decode_panel().unwrap();
+    assert_eq!(
+        (now.selected, now.tab, now.collapsed),
+        (panel.selected, panel.tab, panel.collapsed),
+        "the panel as it was"
+    );
+    assert_eq!(capture.decode_recipes().unwrap(), recipes);
+    assert_eq!(decoded(&mut app, &ctx, "swd/transfer/377095057"), first);
+}
+
+/// A drag of a grip moves the plot's channel every frame and starts the decode again once, at its
+/// let-go, with the move it ends at.
+#[test]
+fn a_drag_starts_the_decode_again_once_at_its_let_go() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    let first = decoded(&mut app, &ctx, "swd/transfer/377095057");
+    assert!(first.is_ok(), "{first:?}");
+    let n = app.capture.as_ref().unwrap().starts();
+    let clk = channel(&app, "digital_3_0");
+    let grip = (nodes(&mut app, &ctx).into_iter())
+        .find(|n| n.label.starts_with("Move digital_3_0,"))
+        .unwrap()
+        .rect
+        .center();
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut events = vec![
+        vec![egui::Event::PointerMoved(grip)],
+        vec![button(grip, true)],
+    ];
+    events.extend((1..=12).map(|k| {
+        vec![egui::Event::PointerMoved(
+            grip + egui::vec2(k as f32 * 5.0, 0.0),
+        )]
+    }));
+    let mut moves = Vec::new();
+    for e in events {
+        frame(&mut app, &ctx, e, false, None).drop_without_applying_deltas();
+        moves.push(shape(&app).offset(clk));
+        assert_eq!(
+            app.capture.as_ref().unwrap().starts(),
+            n,
+            "while the drag holds"
+        );
+    }
+    moves.dedup();
+    assert!(moves.len() > 3, "the plot follows the drag: {moves:?}");
+    let end = grip + egui::vec2(60.0, 0.0);
+    frame(&mut app, &ctx, vec![button(end, false)], false, None).drop_without_applying_deltas();
+    started(&mut app, &ctx, n + 1);
+    for _ in 0..8 {
+        quiet(&mut app, &ctx);
+    }
+    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 1, "once");
+    assert_eq!(shape(&app).offset(clk), *moves.last().unwrap());
+}
+
+/// A grip's arrow key held moves the plot's channel at each repeat and starts the decode again
+/// once, at its release, with the move it ends at.
+#[test]
+fn a_held_key_starts_the_decode_again_once_at_its_release() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    assert!(decoded(&mut app, &ctx, "swd/transfer/377095057").is_ok());
+    let clk = channel(&app, "digital_3_0");
+    focus(&mut app, &ctx, "Move digital_3_0,");
+    let n = app.capture.as_ref().unwrap().starts();
+    let arrow = |pressed, repeat| egui::Event::Key {
+        key: egui::Key::ArrowRight,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut moves = Vec::new();
+    for repeat in [false, true, true, true] {
+        frame(&mut app, &ctx, vec![arrow(true, repeat)], false, None)
+            .drop_without_applying_deltas();
+        moves.push(shape(&app).offset(clk));
+        assert_eq!(
+            app.capture.as_ref().unwrap().starts(),
+            n,
+            "while it is held"
+        );
+    }
+    moves.dedup();
+    assert_eq!(moves.len(), 4, "each repeat moves the plot: {moves:?}");
+    frame(&mut app, &ctx, vec![arrow(false, false)], false, None).drop_without_applying_deltas();
+    started(&mut app, &ctx, n + 1);
+    for _ in 0..8 {
+        quiet(&mut app, &ctx);
+    }
+    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 1, "once");
+    assert_eq!(shape(&app).offset(clk), moves[3]);
+}
