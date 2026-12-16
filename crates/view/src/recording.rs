@@ -1069,6 +1069,7 @@ struct Moved {
     moves: Vec<i64>,
     /// The part of each channel's move its mapping takes by its origin (`parts_by_origin`): the
     /// rest is a whole number of its source's ticks, which it takes on its source's timeline.
+    /// Empty where no channel's mapping takes any by its origin.
     along: Vec<i64>,
     /// Each moved digital channel's gaps, moved, made the first time `known` asks.
     gaps: Vec<OnceLock<Vec<Gap>>>,
@@ -1522,18 +1523,21 @@ fn whole(d: i128, m: Ratio) -> bool {
 /// whole number of its ticks. Else, where they differ from each other by whole ticks, as a
 /// merge's alignment of part of a tick and its channels' own moves do, each takes the least by
 /// its origin. Else a move of part of a tick goes wholly by its origin and a whole one stays on
-/// the timeline, so channels moved apart by part of a tick share no timeline.
+/// the timeline, so channels moved apart by part of a tick share no timeline. Empty where every
+/// part is none.
 fn parts_by_origin(rec: &Recording, moves: &[i64]) -> Vec<i64> {
     let m_of = |c: usize| match &rec.places[c] {
         Place::Digital { map, .. } | Place::Analog { map, .. } => Some(map.m()),
         Place::Unavailable(_) => None,
     };
-    let mut along: Vec<i64> = (moves.iter().enumerate())
-        .map(|(c, &d)| match m_of(c) {
-            Some(m) if whole(d.into(), m) => 0,
-            _ => d,
-        })
-        .collect();
+    let part = |(c, &d): (usize, &i64)| match m_of(c) {
+        Some(m) if whole(d.into(), m) => 0,
+        _ => d,
+    };
+    if moves.iter().enumerate().all(|cd| part(cd) == 0) {
+        return Vec::new();
+    }
+    let mut along: Vec<i64> = moves.iter().enumerate().map(part).collect();
     let stored = rec.places.len() - rec.products.len();
     let mut by_source: Vec<(u32, usize)> = (0..stored)
         .filter(|&c| m_of(c).is_some())
