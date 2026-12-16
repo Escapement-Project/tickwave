@@ -15,10 +15,6 @@ import { join } from "node:path";
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
 const DATA = join(REPO, "testdata");
-/** What the record line says while decoders run with a channel moved, from the table both viewers
- * read. Imported from web/src/shape-rules.ts, it fails to load in a run with convert.spec.ts, whose
- * site/editor-fields.ts imports web/src/readouts.ts too. */
-const DECODED_UNMOVED: string = (JSON.parse(readFileSync(join(DATA, "view/capture.json"), "utf8")) as { tests: { rows: { fn: string; expect: string }[] }[] }).tests.flatMap((g) => g.rows).find((r) => r.fn === "decoded_unmoved")!.expect;
 
 function cli(args: string[]): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-cli-"));
@@ -346,23 +342,6 @@ test("a grip dragged over the row above trades places with it, and the view keep
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move SWCLK/);
 });
 
-test("while decoders run with a channel moved, the record line says they read the channels where the recording has them, and the record's own line is back once none is moved or the view stops shaping", async ({ page }) => {
-  const view = await ready(page);
-  await settled(view);
-  await view.evaluate((v) => ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n'));
-  const line = view.locator('[part="record-line"]');
-  const record = /^Decoded from the start/;
-  await expect(line).toHaveText(record);
-  await setShape(view, { SWDIO: { offset: 1000, keep: null } });
-  await expect(line).toHaveText(DECODED_UNMOVED);
-  await setShape(view, { SWDIO: { offset: 0, keep: null } });
-  await expect(line).toHaveText(record);
-  await setShape(view, { SWCLK: { offset: -40, keep: null } });
-  await expect(line).toHaveText(DECODED_UNMOVED);
-  await view.evaluate((v) => ((v as unknown as { shaping: boolean }).shaping = false));
-  await expect(line).toHaveText(record);
-});
-
 test("without shaping, the view has no grips or trim handles and keeps no room for them, and draws the recording where it was recorded", async ({ page }) => {
   // The names column's width, which each row's height handle spans, in a view that never shaped.
   await page.goto("/e2e/pages/view.html?open");
@@ -429,4 +408,173 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(page.locator("#facts")).toContainText(/digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
   await page.locator('[part~="stage-menu-button"]').click();
   await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
+});
+
+// Decoders on a shaped view read the recording moved as the view draws it, as the recording Save
+// writes with the same moves decodes it: testdata/view/decode-moved.json's rows for this capture,
+// SWCLK and SWDIO, give the first transfer's tick.
+const SWD = '[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+const CLOCK = '[[decode]]\nid = "clock"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "SWCLK" }\n';
+const GONE = "The change leaves no such item here.";
+type Item = { citation: string; start: number } | null;
+const selectedItem = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: Item }).selectedItem);
+const select = (view: Locator, citation: string) => view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
+const setRecipe = (view: Locator, text: string) => view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), text);
+const recipeOf = (view: Locator) => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe);
+const decoderIds = (view: Locator) => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id));
+/** Counts the moves the page hands the decode worker from now: each one binds the decode again in
+ * place over the recording moved. Set up before the page loads. */
+const countMoves = (page: Page) =>
+  page.addInitScript(() => {
+    const w = window as unknown as { moves: number };
+    w.moves = 0;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: never[]) {
+      if ((m as { op?: string } | null)?.op === "moves") w.moves++;
+      return (post as (m: unknown, ...rest: never[]) => void).call(this, m, ...rest);
+    } as typeof post;
+  });
+const restarts = (page: Page) => page.evaluate(() => (window as unknown as { moves: number }).moves);
+
+/** The item `citation` names, selected once the decode finds it. */
+async function selectOn(view: Locator, citation: string): Promise<{ citation: string; start: number }> {
+  await select(view, citation);
+  await expect.poll(async () => (await selectedItem(view))?.citation ?? null).toBe(citation);
+  return (await selectedItem(view))!;
+}
+
+/** `view` with `recipe` bound and decoding. */
+async function decoding(page: Page, recipe: string, ids: string[]): Promise<Locator> {
+  await countMoves(page);
+  const view = await ready(page, `&window=${377_000_000}%20${377_300_000}`);
+  await settled(view);
+  await setRecipe(view, recipe);
+  await expect.poll(() => decoderIds(view)).toEqual(ids);
+  return view;
+}
+
+test("decoders on a shaped view read it moved as it is drawn, as Save's recording decodes: the first transfer's citation follows a move of both its channels, and SWCLK moved alone gives Save's first item; the item selected goes as its tick moves, and the panel says so", async ({ page }) => {
+  const view = await decoding(page, SWD, ["swd"]);
+  const first = await selectOn(view, "swd/transfer/377095057");
+  // Its span starts a little before its tick, the same way for each transfer.
+  const lead = 377_095_057 - first.start;
+  await setShape(view, { SWCLK: { offset: 1000, keep: null }, SWDIO: { offset: 1000, keep: null } });
+  await expect.poll(() => selectedItem(view)).toBeNull();
+  await expect(view.locator(".panel .note")).toHaveText(GONE);
+  expect((await selectOn(view, "swd/transfer/377096057")).start).toBe(377_096_057 - lead);
+  await setShape(view, { SWDIO: { offset: 0, keep: null } });
+  await expect.poll(() => selectedItem(view)).toBeNull();
+  expect((await selectOn(view, "swd/transfer/377141060")).start).toBe(377_141_060 - lead);
+  // Moved, the record line is the decode's own, as unmoved.
+  await expect(view.locator('[part="record-line"]')).toHaveText(/^Decod(ed|ing) from the start/);
+  // Unmoved again: the first transfer is where the recording has it.
+  await setShape(view, { SWCLK: { offset: 0, keep: null } });
+  expect((await selectOn(view, "swd/transfer/377095057")).start).toBe(first.start);
+});
+
+test("a decoder added to a view already moved binds over the recording moved, and needs no restart", async ({ page }) => {
+  await countMoves(page);
+  const view = await ready(page, `&window=${377_000_000}%20${377_300_000}`);
+  await settled(view);
+  await setShape(view, { SWCLK: { offset: 1000, keep: null } });
+  await setRecipe(view, SWD);
+  await expect.poll(() => decoderIds(view)).toEqual(["swd"]);
+  await selectOn(view, "swd/transfer/377141060");
+  expect(await restarts(page)).toBe(0);
+});
+
+test("a grip's drag starts the decode again once, at its let-go, and its arrow key held once, at its release", async ({ page }) => {
+  const view = await decoding(page, SWD, ["swd"]);
+  await selectOn(view, "swd/transfer/377095057");
+  const grip = view.locator(".grip").nth(1);
+  const b = (await grip.boundingBox())!;
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const seen = new Set<number>();
+  for (let k = 1; k <= 6; k++) {
+    await page.mouse.move(x + 20 * k, y);
+    seen.add((await shape(view)).SWDIO.offset);
+  }
+  expect(seen.size, "the view follows the drag").toBeGreaterThan(3);
+  await settled(view);
+  expect(await restarts(page), "while the drag holds").toBe(0);
+  await page.mouse.up();
+  await expect.poll(() => restarts(page)).toBe(1);
+  await settled(view);
+  expect(await restarts(page), "once").toBe(1);
+  // The arrow key held repeats: each repeat moves the channel, and the decode waits for the release.
+  await grip.focus();
+  const before = (await shape(view)).SWDIO.offset;
+  for (let k = 0; k < 4; k++) await page.keyboard.down("ArrowRight");
+  const held = (await shape(view)).SWDIO.offset;
+  expect(held).toBeGreaterThan(before);
+  await settled(view);
+  expect(await restarts(page), "while the key is held").toBe(1);
+  await page.keyboard.up("ArrowRight");
+  await expect.poll(() => restarts(page)).toBe(2);
+  await settled(view);
+  expect(await restarts(page), "once").toBe(2);
+  expect((await shape(view)).SWDIO.offset).toBe(held);
+});
+
+test("a move starts the decode again in place: the panel keeps an item no moved channel decodes selected, and the recipe stays as it was", async ({ page }) => {
+  const view = await decoding(page, SWD + "\n" + CLOCK, ["swd", "clock"]);
+  const recipe = await recipeOf(view);
+  const panel = view.locator(".panel");
+  await selectOn(view, "clock/clock/377095057");
+  const heading = await panel.locator(".heading").innerText();
+  await page.evaluate(() => {
+    const w = window as unknown as { recipes: number };
+    w.recipes = 0;
+    document.addEventListener("tickwave-recipe", () => w.recipes++);
+  });
+  // SWDIO moves: SWD decodes again, the clock on SWCLK decodes the same items.
+  await setShape(view, { SWDIO: { offset: 500, keep: null } });
+  await expect.poll(() => restarts(page)).toBe(1);
+  await settled(view);
+  await expect(panel.locator(".heading")).toHaveText(heading);
+  expect((await selectedItem(view))?.citation).toBe("clock/clock/377095057");
+  await expect(panel.getByText(GONE)).toHaveCount(0);
+  expect(await recipeOf(view)).toBe(recipe);
+  expect(await page.evaluate(() => (window as unknown as { recipes: number }).recipes), "no recipe change").toBe(0);
+});
+
+test("on the Open page, a Time typed starts the decode again with the move once it lands, and a name typed for the channel keeps its move, which goes to the decode by the recorded name", async ({ page }) => {
+  await countMoves(page);
+  await page.goto("/dist/site/open.html");
+  await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
+  await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
+  const view = page.locator("tickwave-view");
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await settled(view);
+  const recipe = SWD.replace('SWCLK = "SWCLK", SWDIO = "SWDIO"', 'SWCLK = "digital_3_0", SWDIO = "digital_3_1"');
+  await setRecipe(view, recipe);
+  await expect.poll(() => decoderIds(view)).toEqual(["swd"]);
+  await show(view, 377_000_000, 377_300_000);
+  await selectOn(view, "swd/transfer/377095057");
+  const moved = page.getByLabel("Move digital_3_0 by");
+  await openTimes(page, "digital_3_0");
+  await moved.fill("1 µs");
+  await settled(view);
+  expect(await restarts(page), "as typed").toBe(0);
+  await moved.press("Tab");
+  await expect.poll(() => restarts(page)).toBe(1);
+  await selectOn(view, "swd/transfer/377141060");
+  // The name shows in the view; the decode reads the recording by its recorded names.
+  const name = page.getByLabel("Name for digital_3_0");
+  await name.fill("SWCLK");
+  await name.press("Tab");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_0: "SWCLK" });
+  await settled(view);
+  expect(await restarts(page), "renamed, not started again").toBe(1);
+  expect((await shape(view)).digital_3_0.offset).toBe(1000);
+  expect((await selectedItem(view))?.citation).toBe("swd/transfer/377141060");
+  // SWDIO moved with it: the renamed channel's move goes to the decode by its recorded name.
+  const dio = page.getByLabel("Move digital_3_1 by");
+  await openTimes(page, "digital_3_1");
+  await dio.fill("1 µs");
+  await dio.press("Tab");
+  await expect.poll(() => restarts(page)).toBe(2);
+  await selectOn(view, "swd/transfer/377096057");
 });

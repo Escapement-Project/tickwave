@@ -14,7 +14,7 @@ use super::{
     last_block, moved_batch, moved_error, place_of, promise_of, source_of, walk,
 };
 use crate::read::check;
-use crate::recording::{Error, Place, Recording, Revision, Store, moved_map};
+use crate::recording::{Error, Place, Recording, Revision, Store};
 
 #[derive(Clone, Copy, Debug)]
 struct Boundary {
@@ -146,7 +146,7 @@ pub struct DigitalCursor {
     pos: DigitalPos,
     /// The channel's move: the cursor reads the channel's ticks unmoved, and gives them moved.
     shift: i64,
-    /// The channel's mapping, with the move: what the cursor gives times by.
+    /// The channel's mapping, with the move: what the cursor gives times and its timeline by.
     map: Mapping,
 }
 
@@ -170,7 +170,8 @@ impl DigitalCursor {
     /// timeline: what `source` and `end` say of a cursor on it, read from the header alone.
     pub fn bounds(rec: &Recording, channel: usize) -> Result<(u32, Option<i64>), Error> {
         let f = facts(rec, channel)?;
-        let end = f.end.map(|e| e.saturating_add(f.map.offset()));
+        let offset = rec.moved_mapping(channel, f.map).offset();
+        let end = f.end.map(|e| e.saturating_add(offset));
         Ok((source_of(rec, channel), end))
     }
 
@@ -185,7 +186,7 @@ impl DigitalCursor {
     ) -> Result<Self, Error> {
         let d = rec.shift(channel);
         let cur = Self::seek_at(rec, channel, t.saturating_sub(d), budget, cancel);
-        Ok(cur.map_err(|e| moved_error(e, d))?.moved_by(d))
+        Ok(cur.map_err(|e| moved_error(e, d))?.moved_by(rec))
     }
 
     /// `seek` to axis tick `t` of the channel's data unmoved, on a cursor that gives its ticks
@@ -291,10 +292,10 @@ impl DigitalCursor {
         })
     }
 
-    /// It, giving its ticks moved `d` later.
-    fn moved_by(mut self, d: i64) -> Self {
-        self.shift = d;
-        self.map = moved_map(self.unmoved, d);
+    /// It, giving its ticks moved as `rec` moves its channel.
+    fn moved_by(mut self, rec: &Recording) -> Self {
+        self.shift = rec.shift(self.channel);
+        self.map = rec.moved_mapping(self.channel, self.unmoved);
         self
     }
 
@@ -309,7 +310,7 @@ impl DigitalCursor {
     ) -> Result<Self, Error> {
         let f = facts(rec, channel)?;
         let d = rec.shift(channel);
-        let k = u.saturating_sub(f.map.offset());
+        let k = u.saturating_sub(rec.moved_mapping(channel, f.map).offset());
         let t = f.map.axis_saturating(k);
         if let Some(s) = settled(rec, channel, f.start, &f.map, cancel)?
             && k > s.source
@@ -324,7 +325,7 @@ impl DigitalCursor {
             ));
         }
         let cur = Self::seek_at(rec, channel, t, budget, cancel);
-        let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(d);
+        let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(rec);
         // Seeking by axis tick can land on an earlier source tick that shares it.
         let mut skipped = Vec::new();
         loop {
@@ -394,9 +395,10 @@ impl DigitalCursor {
         Exact::new(num, u128::from(d) * u128::from(self.map.m().den()))
     }
 
-    /// Source tick `k` on the source's timeline: moved by the channel's offset.
+    /// Source tick `k` on the source's timeline: moved by the channel's offset, and by its move
+    /// where that is on the timeline (`Recording::moved`).
     pub fn timeline(&self, k: i64) -> i64 {
-        k.saturating_add(self.unmoved.offset())
+        k.saturating_add(self.map.offset())
     }
 
     /// Observations before axis tick `until`, at most the budget's, appended to `out`.
@@ -462,7 +464,7 @@ impl DigitalCursor {
     ) -> Result<Batch, Error> {
         let c = self.channel;
         let settled = settled(rec, c, self.start, &self.unmoved, cancel)?;
-        let offset = self.unmoved.offset();
+        let offset = self.map.offset();
         let limit = until.cap(settled, offset);
         let mut p = self.pos.clone();
         if !p.revision.same_recording(rec.revision) {
@@ -650,7 +652,7 @@ pub fn whole_line(
     // From the start of the channel's data, wherever its move puts it.
     let d = rec.shift(c);
     let cur = DigitalCursor::seek_at(rec, c, 0, &budget, cancel);
-    let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(d);
+    let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(rec);
     let mut out: Vec<Stretch> = Vec::new();
     let mut open: Option<Stretch> = None;
     let mut seen = Vec::new();
@@ -693,15 +695,13 @@ pub fn whole_line(
     Ok(out)
 }
 
-/// The mapping from channel `c`'s source's timeline to the axis: its own, without its offset.
+/// The mapping from channel `c`'s source's timeline to the axis: its own (`Recording::mapping`),
+/// without its offset, so a move the recording puts on the timeline isn't in it.
 pub fn timeline_map(rec: &Recording, c: usize) -> Result<Mapping, Error> {
     let m = match place_of(rec, c)? {
         Place::Digital { map, .. } | Place::Analog { map, .. } => *map,
         Place::Unavailable(_) => return Err(Error::NoChannel(c)),
     };
-    Ok(Mapping::new(
-        m.origin().saturating_add(rec.shift(c)),
-        0,
-        m.m(),
-    ))
+    let m = rec.moved_mapping(c, m);
+    Ok(Mapping::new(m.origin(), 0, m.m()))
 }

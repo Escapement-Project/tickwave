@@ -67,7 +67,11 @@ where they stand, taking no turns, for a view whose decode record gives what the
 - `wire` (default): a wire analysis's input read from a recording through the view core's
   cursors, merged in exact time order. Blocks come through the recording's cache, so the graph and
   a window's decode share what either decoded. The forward pass reads each block once and keeps
-  none there, so it crowds no window's out.
+  none there, so it crowds no window's out. A wire analysis reads its ports on one source's
+  timeline: channels of different sources are refused (`BindWire::Sources`), and so are channels of
+  one source that a recording read moved (`Recording::moved`) puts apart by part of its tick
+  (`BindWire::Apart`). Its binding holds where each port lies, so a checkpoint restores only onto
+  the recording read with its ports where they lay when it was taken.
 - `live` (default): wire input from a recording a writer in the same process is still writing.
 - `recipe`: the analyses to run over a recording, as a recipe's `[[decode]]` tables name them,
   bound through a `Registry` of decoders the host application passes. `Recipe::from_tables` reads

@@ -213,6 +213,21 @@ impl Decode {
         }
     }
 
+    /// Opens the recording and binds the analyses again, as the reader has them, on the worker,
+    /// and starts the pass from the beginning: for an opener that now opens it otherwise, such as
+    /// moved. What the decode started with, the reader's analyses kept aside for "Use my
+    /// settings", and the window asked for stay, and so does the decode view's `state`. Its
+    /// selection is read again as a change of the decoders reads it: where the recording opened
+    /// now holds no such item, it goes, and the panel says so.
+    pub fn restart(&self, state: &mut DecodeState) {
+        if let Phase::Running(r) = &self.lock().phase
+            && let Some(carried) = carry(r, &state.panel)
+        {
+            state.reselect = Some(carried);
+        }
+        self.rebuild(self.recipe());
+    }
+
     /// The recipe as the reader has it: the one started with, as the reader changed it.
     pub fn recipe(&self) -> Recipe {
         self.lock().recipe.clone()

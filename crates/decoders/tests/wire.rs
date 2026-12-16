@@ -214,6 +214,25 @@ fn a_checkpoint_key_follows_the_recordings_content_not_its_length() {
     assert_eq!(open(&wb), open(&wb), "the same file opened again");
 }
 
+/// A copy read moved shares its file's content id, so the key holds where each port lies: a
+/// checkpoint of the file read one way never restores onto it read another.
+#[test]
+fn a_checkpoint_key_follows_the_moves() {
+    let (b, _) = bits(&[dp_read(0x0, 0x0BC1_1477)]);
+    let rec = Recording::open(Arc::new(recording(&wires(&b, P))), Cache::new(8 << 20)).unwrap();
+    let key = |moves: &[(usize, i64)]| {
+        let moved = Arc::new(rec.moved(moves).unwrap());
+        WireSource::new(moved, vec![0, 1]).unwrap().binding()
+    };
+    let unmoved = key(&[]);
+    assert_eq!(key(&[(0, 0)]), unmoved, "moved by nothing");
+    assert_ne!(key(&[(0, 5)]), unmoved, "one moved");
+    assert_ne!(key(&[(0, 5), (1, 5)]), unmoved, "both moved alike");
+    assert_ne!(key(&[(0, 5), (1, 5)]), key(&[(0, 5)]), "one moved, or both");
+    assert_ne!(key(&[(1, 5)]), key(&[(0, 5)]), "the other moved");
+    assert_eq!(key(&[(0, 5)]), key(&[(0, 5)]), "the same moves");
+}
+
 #[test]
 fn a_port_left_out_is_not_read_and_the_others_keep_their_numbers() {
     let (b, _) = bits(&[dp_read(0x0, 0x0BC1_1477)]);

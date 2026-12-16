@@ -402,8 +402,10 @@ fn shape() {
         }
         "key_step" => json!(shape::key_step(
             f(&a["per_px"]),
-            a["shift"].as_bool().unwrap()
+            a["shift"].as_bool().unwrap(),
+            a.get("step").map_or(Ratio::ONE, ratio)
         )),
+        "on_source_ticks" => json!(shape::on_source_ticks(int(&a["ticks"]), ratio(&a["step"]))),
         other => panic!("shape has no {other}"),
     });
 }

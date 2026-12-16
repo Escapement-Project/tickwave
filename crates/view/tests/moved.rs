@@ -15,11 +15,15 @@ use std::sync::{Arc, Mutex};
 
 use common::{fixture, open, tabled};
 use escapement_tickwave_bench::digital_declaration;
+use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::mapping::Mapping;
-use escapement_tickwave_format::model::{Gap, Ratio};
+use escapement_tickwave_format::model::{
+    Channel, ChannelData, Digital, Gap, Kept, Offset, Ratio, Recording as Model, Shaping, Source,
+    SourceFormat as Format,
+};
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 use escapement_tickwave_view::cursor::{
     AnalogCursor, Budget, DigitalCursor, Exact, Groups, Merge, Seen, Until, timeline_map,
@@ -141,8 +145,10 @@ struct Runs {
     ticks: Vec<i64>,
 }
 
+/// `m` moved `by` ticks, on its source's timeline: every fixture's source ticks with the axis.
 fn moved_map(m: Mapping, by: i64) -> Mapping {
-    Mapping::new(m.origin() + by, m.offset(), m.m())
+    assert_eq!(m.m(), Ratio::ONE, "a fixture ticks at its source's rate");
+    Mapping::new(m.origin(), m.offset() + by, m.m())
 }
 
 fn moved_exact(e: Exact, by: i64) -> Exact {
@@ -597,7 +603,12 @@ fn cursor(moved: &Recording, rec: &Recording, c: usize, a: i64, b: i64, by: i64,
             assert_eq!(me, ue, "{what}: exact");
             assert_eq!(
                 (mc.level(), mc.next_ordinal(), mc.end(), mc.source()),
-                (uc.level(), uc.next_ordinal(), uc.end(), uc.source()),
+                (
+                    uc.level(),
+                    uc.next_ordinal(),
+                    uc.end().map(|e| e + by),
+                    uc.source()
+                ),
                 "{what}"
             );
         }
@@ -610,31 +621,49 @@ fn cursor(moved: &Recording, rec: &Recording, c: usize, a: i64, b: i64, by: i64,
     }
 }
 
-/// On the source's timeline nothing moves: a digital cursor sought there, the channel's whole
-/// line, and the mapping from the timeline to the axis, its origin moved.
+/// On the source's timeline the channel moves as its offset would: a digital cursor sought
+/// there, the channel's whole line, and the mapping from the timeline to the axis, unmoved.
 fn timeline(moved: &Recording, rec: &Recording, c: usize, by: i64, what: &str) {
     let budget = BUDGET;
-    let timeline = |r: &Recording| -> Result<_, Error> {
+    let timeline = |r: &Recording, by: i64| -> Result<_, Error> {
         let (_, end) = DigitalCursor::bounds(r, c)?;
-        let u = end.unwrap_or(0) / 2;
+        let u = (end.unwrap_or(0) - by) / 2 + by;
         let mut cur = DigitalCursor::seek_timeline(r, c, u, &budget, &NEVER)?;
         let mut out = Vec::new();
         cur.next(r, i64::MAX, &budget, &NEVER, &mut out)?;
-        Ok((out.first().map(|s| (s.source_tick(), s.axis())), end))
+        Ok((
+            out.first()
+                .map(|s| (s.source_tick(), s.axis(), cur.timeline(s.source_tick()))),
+            end,
+        ))
     };
     both(
-        timeline(moved),
-        timeline(rec).map(|(s, end)| (s.map(|(k, t)| (k, t + by)), end)),
+        timeline(moved, by),
+        timeline(rec, 0)
+            .map(|(s, end)| (s.map(|(k, t, u)| (k, t + by, u + by)), end.map(|e| e + by))),
         &format!("{what}: timeline"),
     );
+    let line = |r: &Recording, by: i64| {
+        whole_line(r, c, i64::MAX, &NEVER).map(|l| {
+            let l: Vec<_> = (l.into_iter())
+                .map(|mut st| {
+                    st.from += by;
+                    st.to = st.to.saturating_add(by);
+                    st.edges.iter_mut().for_each(|e| *e += by);
+                    st
+                })
+                .collect();
+            format!("{l:?}")
+        })
+    };
     both(
-        whole_line(moved, c, i64::MAX, &NEVER).map(|l| format!("{l:?}")),
-        whole_line(rec, c, i64::MAX, &NEVER).map(|l| format!("{l:?}")),
+        line(moved, 0),
+        line(rec, by),
         &format!("{what}: whole line"),
     );
     both(
         timeline_map(moved, c),
-        timeline_map(rec, c).map(|m| moved_map(m, by)),
+        timeline_map(rec, c),
         &format!("{what}: timeline map"),
     );
 }
@@ -675,6 +704,34 @@ fn analog_cursor(
             "{what}: moved {:?}, unmoved {:?}",
             m.map(|x| x.1),
             u.map(|x| x.1)
+        ),
+    }
+    // On the source's timeline, to the tick where the span ends, the channel's ticks move with
+    // it: its observations and the ticks it reached there.
+    let on_timeline = |r: &Recording, from: i64, u: i64| -> Result<_, Error> {
+        let mut cur = AnalogCursor::seek(r, c, from, &NEVER)?;
+        let mut out = Vec::new();
+        let batch = cur.next_in(r, Until::Source(u), &budget, &NEVER, &mut out)?;
+        let ticks: Vec<i64> = out.iter().map(|s| cur.timeline(s.source_tick())).collect();
+        Ok((out, ticks, batch.reached))
+    };
+    let Ok(map) = rec.mapping(c) else {
+        return;
+    };
+    let u = map.first_at(b) + map.offset();
+    match (on_timeline(moved, a + by, u + by), on_timeline(rec, a, u)) {
+        (Ok((mo, mt, mr)), Ok((uo, ut, ur))) => {
+            let uo: Vec<Seen> = uo.into_iter().map(|s| seen(s, by)).collect();
+            assert_eq!(mo, uo, "{what}: seen on the timeline");
+            let ut: Vec<i64> = ut.into_iter().map(|t| t + by).collect();
+            assert_eq!(mt, ut, "{what}: timeline");
+            assert_eq!(mr, ur + by, "{what}: reached on the timeline");
+        }
+        (Err(m), Err(u)) => assert_eq!(m.to_string(), u.to_string(), "{what}"),
+        (m, u) => panic!(
+            "{what}: on the timeline, moved {:?}, unmoved {:?}",
+            m.map(|x| x.2),
+            u.map(|x| x.2)
         ),
     }
 }
@@ -1118,9 +1175,7 @@ fn live_moved(by: i64) {
     assert!(extended > 0, "moved {by}: no answer extended");
 }
 
-/// A merge over channels moved alike groups their observations at their moved exact times; over
-/// channels moved apart, a bound on their source's timeline is refused, since they no longer share
-/// one.
+/// A merge over channels moved alike groups their observations at their moved exact times.
 #[test]
 fn a_merge_over_moved_channels_groups_at_their_moved_times() {
     let rec = open(&fixture("identify-swd.tickwave"));
@@ -1160,19 +1215,238 @@ fn a_merge_over_moved_channels_groups_at_their_moved_times() {
             (ub.taken, ub.reached + by),
             "moved {by}: batch"
         );
-        let apart = rec.moved(&[(0, by)]).unwrap();
-        let cursors = (ports.clone())
-            .map(|c| DigitalCursor::seek(&apart, c, 0, &budget, &NEVER).unwrap())
+    }
+}
+
+/// Digital channel `name` of source `source`, its `edges` in its source's ticks, kept from its
+/// tick 0 to `end`, and moved by `offset` of its source's ticks.
+fn digital(name: &str, source: u32, edges: Vec<i64>, end: i64, offset: i64) -> Channel {
+    Channel {
+        name: name.into(),
+        source_name: name.to_lowercase(),
+        source,
+        data: ChannelData::Digital(Digital {
+            initial: false,
+            end,
+            count: edges.len() as u64,
+            edges: Box::new(edges.into_iter()),
+            gaps: Vec::new(),
+        }),
+        shaping: Shaping::default()
+            .with_offset((offset != 0).then(|| Offset::new(offset, Offset::DELAY.into())))
+            .with_kept(Some(Kept { from: 0, to: end })),
+    }
+}
+
+/// Two sources' digital channels, each kept from its source's tick 0 to its end as a recording
+/// of several sources states: X ticking at the axis's 3 MHz, its channels A and B, and Y at
+/// 1 MHz, three axis ticks a tick, its channels C and D. Each channel moved by `offsets`, in its
+/// source's ticks, and Y aligned by `align` axis ticks, as Save writes moves; the recording starts
+/// where the earliest channel does, which lies `base` axis ticks from the capture's tick 0.
+fn two_sources(offsets: [i64; 4], align: i64) -> (Vec<u8>, i64) {
+    let x: Vec<i64> = (10..2_900).step_by(7).collect();
+    let c: Vec<i64> = (3..990).step_by(5).collect();
+    let wires: [(&str, u32, Vec<i64>, i64); 4] = [
+        ("A", 0, x, 3_000),
+        ("B", 0, vec![33, 90, 400, 401, 1_200, 2_500, 2_998], 3_000),
+        ("C", 1, c, 1_000),
+        ("D", 1, vec![7, 50, 51, 300, 998], 1_000),
+    ];
+    let m = [1, 3];
+    let shift = [0, align];
+    // Where each channel starts and ends on the axis before the recording's start is moved to 0.
+    let start = |k: usize| shift[wires[k].1 as usize] + m[wires[k].1 as usize] * offsets[k];
+    let base = (0..4).map(start).min().unwrap();
+    let length = (0..4)
+        .map(|k| start(k) + m[wires[k].1 as usize] * wires[k].3)
+        .max()
+        .unwrap()
+        - base;
+    let channels = (wires.iter().zip(offsets))
+        .map(|((name, source, edges, end), offset)| {
+            digital(name, *source, edges.clone(), *end, offset)
+        })
+        .collect();
+    let sources = [3_000_000, 1_000_000]
+        .into_iter()
+        .zip(shift)
+        .map(|(hz, s)| {
+            let mut source = Source::new(Format::Other("test".into()), Ratio::integer(hz).unwrap());
+            source.origin = s - base;
+            source
+        });
+    let model = Model {
+        timebase: Ratio::integer(3_000_000).unwrap(),
+        length,
+        channels,
+        derived: Vec::new(),
+        sources: sources.collect(),
+    };
+    (encode(model, &Options::default()).unwrap(), base)
+}
+
+/// A group's tick on its source's timeline, its exact time and its observations by port.
+type OnTimeline = (i64, Exact, Vec<(usize, Seen)>);
+
+/// The groups a merge over `ports` gives on their source's timeline, from its start, a few at a
+/// time as a wire source reads them: each group's tick there, and its exact time and observations
+/// moved `by` along the axis.
+fn on_timeline(r: &Recording, ports: &[usize], by: i64) -> Result<Vec<OnTimeline>, Error> {
+    const FAR: i64 = 1 << 40;
+    let budget = Budget {
+        items: 64,
+        ..Budget::LARGE
+    };
+    let cursors = (ports.iter())
+        .map(|&c| DigitalCursor::seek_timeline(r, c, -FAR, &budget, &NEVER))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut merge = Merge::new(cursors);
+    let (mut groups, mut out) = (Groups::new(), Vec::new());
+    loop {
+        groups.clear();
+        let b = merge.next_in(r, Until::Source(FAR), &budget, &NEVER, &mut groups)?;
+        for g in groups.iter() {
+            let s = g.seen.iter().map(|&(p, s)| (p, seen(s, by))).collect();
+            out.push((merge.timeline(&g).unwrap(), moved_exact(g.at, by), s));
+        }
+        if b.reached >= FAR || b.taken == 0 {
+            return Ok(out);
+        }
+    }
+}
+
+/// A capture's channels moved through `moved` read on their source's timeline as the recording
+/// Save writes with those moves reads: the same mapping but for the recording's start, the same
+/// timeline, ends and groups, each group at the same exact time but for the start. A move of
+/// whole ticks of a channel's source goes on the timeline, as Save's offset does. A source's
+/// common part of a tick, Y's alignment, goes in its origin, as Save's alignment does, with the
+/// least of its channels' moves: where that one has a move of its own, the timeline lies that
+/// many of Y's ticks later than Save's. Channels of one source moved apart by part of its tick
+/// share no timeline, which a bound on it refuses.
+#[test]
+fn channels_moved_read_on_their_timeline_as_the_recording_saved_with_their_moves() {
+    let (capture, none) = two_sources([0; 4], 0);
+    assert_eq!(none, 0, "the capture starts at its tick 0");
+    let capture = open(&capture);
+    // Each channel's offset in its source's ticks, Y's alignment in axis ticks, and how many of
+    // Y's ticks its timeline lies past Save's.
+    let cases: [(&str, [i64; 4], i64, i64); 8] = [
+        ("A apart", [5, 0, 0, 0], 0, 0),
+        ("A and B alike", [5, 5, 0, 0], 0, 0),
+        ("A before tick 0", [-40, 0, 0, 0], 0, 0),
+        ("A past B's end", [3_500, 0, 0, 0], 0, 0),
+        ("both far later", [123_456, 123_456, 0, 0], 0, 0),
+        ("C apart by two of Y's ticks", [0, 0, 2, 0], 0, 0),
+        ("Y aligned off its grid, C apart", [0, 0, 2, 0], 4, 0),
+        (
+            "Y aligned off its grid, D before tick 0",
+            [0, 0, 0, -30],
+            4,
+            30,
+        ),
+    ];
+    let m = [1, 1, 3, 3];
+    for (what, offsets, align, later) in cases {
+        let (saved, base) = two_sources(offsets, align);
+        let saved = open(&saved);
+        let moves: Vec<(usize, i64)> = (0..4)
+            .map(|k| (k, if k < 2 { 0 } else { align } + m[k] * offsets[k]))
             .collect();
-        let mut merge = Merge::new(cursors);
-        let r = merge.next_in(
-            &apart,
-            Until::Source(until),
-            &budget,
-            &NEVER,
-            &mut Groups::new(),
+        let moved = capture.moved(&moves).unwrap();
+        // The recording Save writes starts where the earliest moved channel does, and Y's
+        // timeline lies `later` of its ticks before the moved one's.
+        let later = |c: usize| if c < 2 { 0 } else { later };
+        let start = |c: usize, map: Mapping| {
+            let k = later(c);
+            Mapping::new(map.origin() + base - m[c] * k, map.offset() + k, map.m())
+        };
+        // A timeline's mapping has no offset of its own.
+        let timeline = |c: usize, map: Mapping| {
+            let map = start(c, map);
+            Mapping::new(map.origin(), 0, map.m())
+        };
+        for c in 0..4 {
+            assert_eq!(
+                moved.mapping(c).unwrap(),
+                start(c, saved.mapping(c).unwrap()),
+                "{what}: channel {c}'s mapping"
+            );
+            assert_eq!(
+                timeline_map(&moved, c).unwrap(),
+                timeline(c, timeline_map(&saved, c).unwrap()),
+                "{what}: channel {c}'s timeline"
+            );
+            let (source, end) = DigitalCursor::bounds(&saved, c).unwrap();
+            assert_eq!(
+                DigitalCursor::bounds(&moved, c).unwrap(),
+                (source, end.map(|e| e + later(c))),
+                "{what}: channel {c}'s end on its timeline"
+            );
+        }
+        for ports in [[0, 1], [2, 3]] {
+            let got = on_timeline(&moved, &ports, -base).unwrap();
+            let want = on_timeline(&saved, &ports, 0).unwrap();
+            let want: Vec<_> = (want.into_iter())
+                .map(|(u, at, seen)| (u + later(ports[0]), at, seen))
+                .collect();
+            assert!(!want.is_empty(), "{what}: {ports:?} read nothing");
+            assert_eq!(got, want, "{what}: {ports:?}");
+        }
+    }
+    // C moved apart from D by one of the axis's ticks, a third of its source's.
+    let apart = capture.moved(&[(2, 1)]).unwrap();
+    let r = on_timeline(&apart, &[2, 3], 0);
+    assert!(
+        matches!(r, Err(Error::Timeline)),
+        "a third of a tick apart: {r:?}"
+    );
+}
+
+/// A move of whole ticks of a channel's source goes on its timeline only where its offset holds
+/// that many: a source stretched to half an axis tick a tick gives two of its ticks an axis tick.
+#[test]
+fn a_move_past_what_an_offset_holds_goes_by_the_origin() {
+    let hz = Ratio::integer(1_000_000).unwrap();
+    let mut source = Source::new(Format::Other("test".into()), hz);
+    source.stretch = Some(Ratio::new(1, 2).unwrap());
+    let channel = |name: &str| digital(name, 0, vec![10, 11, 400], 2_000, 0);
+    let model = Model {
+        timebase: hz,
+        length: 1_000,
+        channels: vec![channel("A"), channel("B")],
+        derived: Vec::new(),
+        sources: vec![source],
+    };
+    let rec = open(&encode(model, &Options::default()).unwrap());
+    let half = Ratio::new(1, 2).unwrap();
+    assert_eq!(rec.mapping(0).unwrap(), Mapping::new(0, 0, half));
+    // 2 axis ticks are 4 of the source's; 2^62 are 2^63, past an i64.
+    let far = 1 << 62;
+    for (d, want) in [
+        (2, Mapping::new(0, 4, half)),
+        (far, Mapping::new(far, 0, half)),
+    ] {
+        let moved = rec.moved(&[(0, d)]).unwrap();
+        assert_eq!(moved.mapping(0).unwrap(), want, "moved {d}");
+        let (_, end) = DigitalCursor::bounds(&moved, 0).unwrap();
+        assert_eq!(
+            end,
+            Some(2_000 + want.offset()),
+            "moved {d}: the end on the timeline"
         );
-        assert!(matches!(r, Err(Error::Timeline)), "moved {by} apart: {r:?}");
+        let mut cur = DigitalCursor::seek_timeline(&moved, 0, 0, &BUDGET, &NEVER).unwrap();
+        let mut out = Vec::new();
+        cur.next(&moved, i64::MAX, &BUDGET, &NEVER, &mut out)
+            .unwrap();
+        let first = out.iter().find_map(|s| match s {
+            Seen::Edge(e) => Some((e.source_tick, e.axis, cur.timeline(e.source_tick))),
+            _ => None,
+        });
+        assert_eq!(
+            first,
+            Some((10, 5 + d, 10 + want.offset())),
+            "moved {d}: the first edge"
+        );
     }
 }
 

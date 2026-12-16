@@ -498,7 +498,7 @@ fn main() {
         ] {
             let prefixed = |data: &[u8]| -> Vec<u8> {
                 match target {
-                    "view" => [&[0u8; 48][..], data].concat(),
+                    "view" => [&[0u8; fz::VIEW_ASKS][..], data].concat(),
                     "against" => [&[0u8][..], data].concat(),
                     _ => data.to_vec(),
                 }

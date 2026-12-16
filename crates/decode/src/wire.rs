@@ -10,6 +10,7 @@ use crate::{
 use escapement_tickwave_view::{
     Error, Recording,
     cursor::{Budget, DigitalCursor, Groups, Merge, Seen, Until},
+    readouts::format_source_interval,
 };
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -22,6 +23,18 @@ pub enum BindWire {
     /// A decoder reads one source's timeline; ports on several sources need exact axis time.
     #[error("channels {0} and {1} come from different sources")]
     Sources(usize, usize),
+    /// Two channels of one source moved apart by part of its tick (`Recording::moved`): they
+    /// share no timeline, which a decoder reads its ports on.
+    #[error(
+        "{first} and {second} are moved apart by part of a {tick} tick of their source: a decoder \
+         reads them together only moved apart by whole ticks"
+    )]
+    Apart {
+        first: String,
+        second: String,
+        /// The source's tick, as a readout says it.
+        tick: String,
+    },
     #[error("more channels than a window numbers ports")]
     TooMany,
     /// Every port left out: a source with nothing to read never ends.
@@ -87,6 +100,20 @@ impl WireSource {
                 end = Some(end.map_or(e, |x| x.min(e)));
             }
         }
+        // One timeline: every port mapped from one origin at one rate.
+        let first = channels[0];
+        let map = recording.mapping(first)?;
+        for &c in &channels[1..] {
+            let other = recording.mapping(c)?;
+            if (other.origin(), other.m()) != (map.origin(), map.m()) {
+                let name = |c: usize| recording.channels()[c].name.clone();
+                return Err(BindWire::Apart {
+                    first: name(first),
+                    second: name(c),
+                    tick: format_source_interval(1, recording.timebase(), map.m()),
+                });
+            }
+        }
         Ok(Self {
             recording,
             ports,
@@ -144,17 +171,23 @@ impl Source for WireSource {
     }
 
     /// A finished recording's content id, which a recompressed or compacted copy keeps, and the
-    /// channels; a live one's identity in this process, since what it holds is still growing.
+    /// channels, each with where it lies on the axis: a copy read moved shares the content id.
+    /// A live recording's identity in this process, since what it holds is still growing.
     fn binding(&self) -> Binding {
         let rec = &*self.recording;
         // A finished recording by its content's 32 bytes, each below 256; one still being written
-        // by its reader's identity after `u64::MAX`. The ports follow either.
+        // by its reader's identity after `u64::MAX`. The ports follow either, then each port's
+        // mapping's origin and offset, two words for every port, one left out included.
         let id: Vec<u64> = match rec.content_id() {
             Some(c) => c.as_bytes().iter().map(|&b| u64::from(b)).collect(),
             None => vec![u64::MAX, rec.identity()],
         };
         let ports = self.ports.iter().map(|c| c.map_or(u64::MAX, |c| c as u64));
-        Binding::new(id.into_iter().chain(ports))
+        let placed = self.ports.iter().flat_map(|c| {
+            let map = c.and_then(|c| rec.mapping(c).ok());
+            map.map_or([u64::MAX; 2], |m| [m.origin() as u64, m.offset() as u64])
+        });
+        Binding::new(id.into_iter().chain(ports).chain(placed))
     }
 
     fn ports(&self) -> Vec<bool> {

@@ -280,6 +280,41 @@ fn aligned_by_and_the_heads_grip_set_one_alignment() {
     assert_eq!(written, time_of(moved, timebase).replace('\u{a0}', " "));
 }
 
+/// In a merge a channel's own move lands on whole ticks of its source, as Save writes it, and its
+/// Time field shows it landed: identify-swd's SWCLK ticks at 1 GHz, 12 of the merge's 12 GHz ticks,
+/// so 1.5 ns typed, 18 merged ticks, is 1.5 of its ticks and lands on 2, a half going later; its
+/// grip's arrow moves it by one of its ticks at least. energy's I ticks at 96 MHz, 125 merged
+/// ticks (`save_takes_each_time_on_its_own_ticks` lands a move of it). An alignment takes any
+/// merged tick.
+#[test]
+fn a_channels_own_move_in_a_merge_lands_on_its_sources_ticks() {
+    let ctx = desktop_context();
+    let (_dir, mut app) = merging(&ctx);
+    let (clk, i) = (channel(&app, "SWCLK"), channel(&app, "I"));
+    let ticks = |n| escapement_tickwave_format::model::Ratio::integer(n).unwrap();
+    assert_eq!(
+        (shape(&app).step(clk), shape(&app).step(i)),
+        (ticks(12), ticks(125))
+    );
+    let timebase = (app.capture.as_ref().unwrap().viewer()).recording(|r| r.timebase());
+    let value = |app: &mut App, label: &str| node(&nodes(app, &ctx), label).value.clone();
+    press(&mut app, &ctx, "Time of SWCLK");
+    typed(&mut app, &ctx, "Move SWCLK by", "1.5 ns");
+    assert_eq!(shape(&app).offset(clk), 24);
+    assert_eq!(
+        value(&mut app, "Move SWCLK by"),
+        time_of(24, timebase).replace('\u{a0}', " ")
+    );
+    focus(&mut app, &ctx, "Move SWCLK,");
+    for events in [vec![key(egui::Key::ArrowRight)], vec![]] {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    let moved = shape(&app).offset(clk);
+    assert!(moved > 24 && moved % 12 == 0, "the arrow: {moved}");
+    typed(&mut app, &ctx, "Align energy.tickwave by", "7");
+    assert_eq!(shape(&app).align(1), 7);
+}
+
 /// A recording that is itself a merge is one tick of its finest source in the facts: identify-swd
 /// and the energy fixture merged tick at 12 GHz, and identify-swd's 1 GHz source gives the digit,
 /// as capture.json's row has it. Its channels are one recording's, by its run of two sources in
@@ -784,8 +819,8 @@ fn save_says_what_a_merges_list_cant_save() {
 /// channel's move on its source's nearest tick, a kept span on its recording's nearest ticks, and
 /// an alignment at the merge's tick, each written close enough to its tick for the merge, which
 /// holds a move and an alignment to within 0.01 of one; and the merge takes them. 130 merged ticks
-/// at 12 GHz is 1.04 of the energy capture's ticks at 96 MHz, which the Time field writes as 10 ns,
-/// 0.96 of one; and 7 is 583.3 ps, which it writes as 580 ps.
+/// at 12 GHz is 1.04 of the energy capture's ticks at 96 MHz, which the shape lands on one, 125
+/// merged ticks, and Save writes as 10 ns; and 7 is 583.3 ps, which it writes as 580 ps.
 #[test]
 fn save_takes_each_time_on_its_own_ticks() {
     let ctx = desktop_context();
@@ -795,6 +830,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     let list = capture.shaping.as_mut().unwrap();
     let (v, span) = list.channel_named("V").unwrap();
     list.shape.set_offset(i, 130);
+    assert_eq!(list.shape.offset(i), 125, "landed on the source's tick");
     list.shape
         .set_keep(v, Some(span.start + 130..span.start + 260));
     list.shape.set_align(1, 7);

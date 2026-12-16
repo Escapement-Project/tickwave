@@ -489,6 +489,12 @@ where positive (`offset`, `set_offset`), and the span of its own data it keeps, 
 before the move (`keep`, `set_keep`). Each row draws at its channel's move, and the parts of its
 data outside the kept span fade under the surface.
 
+`ShapeState::set_steps` gives each channel's step: the axis ticks one tick of its source spans, as
+in a merge, where a slower recording's tick spans several of the merge's. A channel's own move then
+lands on a whole number of its source's ticks, as Save writes it (`landed`): `set_offset`, a drag
+and the keys all land there, and a key steps a whole number of its source's ticks. A group's
+alignment takes any tick. Without steps, as for a capture, a move takes any tick.
+
 A grip at the left of each row's name moves its channel. A drag sideways moves it in time, an edge
 of it landing on another row's edge shown within 6 points unless Alt is held, and a drag up or down
 over another row moves its row there. A bar at each end of the kept span trims it: a drag moves that
@@ -525,6 +531,10 @@ reads its recording moved (`Recording::moved`) from its next query on; while a d
 a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its
 channel's move since, with a note or a paint on that one channel, so a drag never waits for a query.
 The probe reads none of those rows meanwhile, nor anything while a grip or a bar drags.
+
+A decode opens the recording through its own opener, apart from the graph's viewer. To decode the
+channels moved, as the native viewer does, open the recording moved in the decode's opener and
+call `Decode::restart` once the moves settle: at a drag's let-go, a key's release or a typed move.
 
 `Graph::names` shows the channels listed under names the host gives, in the names column, the
 probe's reading, AccessKit's labels and the decoder dialog's channel choosers and words, as the web
@@ -641,7 +651,11 @@ keep the `ViewState`. A channel on a port that several drivers take turns on, su
 is drawn in the look of the role that drives each part of its analysis's items;
 `DecodedGraph::painted` names other channels. `DecodedGraph::panel` places the side panel beside the
 plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
-let go of the file and open it again, as the viewer's do.
+let go of the file and open it again, as the viewer's do. `Decode::restart` opens the recording and
+binds the analyses again on the worker, as the reader has them, for an opener that now opens it
+otherwise, such as moved (`Recording::moved`). What the decode started with, the reader's analyses
+kept for "Use my settings", the window asked for and the `DecodeState` stay. The selection is read
+again as after a change of the decoders (below).
 
 Nothing in the graph or the side panel adds a decoder, so place `Decode::menu` in a menu of your
 own, as the demo does in its top bar. It adds "Add decoder…" and "Use the recording's settings" to
@@ -776,8 +790,8 @@ holds, the chain takes the record again.
 
 A change keeps the selection while its analysis decodes again. Once the decode has settled where
 the window holds the item, and the item isn't there, nothing is selected, and Selected says "The
-decoders' change leaves no such item here." A change that binds the analyses afresh, one removed or
-a port moved, keeps the selection where an analysis of its id is still bound, at its place there.
+change leaves no such item here." A change that binds the analyses afresh, one removed or a port
+moved, keeps the selection where an analysis of its id is still bound, at its place there.
 
 "Use the recording's settings", in the host's menu, puts the recording's tables back in place of the
 reader's analyses, in their order. Then it reads "Use my settings" until taken again, which puts the

@@ -13,7 +13,7 @@ use super::{
     place_of, promise_of, source_of, walk,
 };
 use crate::read::check;
-use crate::recording::{Error, Place, Recording, Revision, Store, moved_map};
+use crate::recording::{Error, Place, Recording, Revision, Store};
 
 /// What the recording states of an analog channel now, apart from its breaks. A live
 /// recording's count grows, and its first run comes with its first samples.
@@ -168,7 +168,7 @@ pub struct AnalogCursor {
     pos: AnalogPos,
     /// The channel's move: the cursor reads the channel's ticks unmoved, and gives them moved.
     shift: i64,
-    /// The channel's mapping, with the move: what the cursor gives times by.
+    /// The channel's mapping, with the move: what the cursor gives times and its timeline by.
     map: Mapping,
 }
 
@@ -185,7 +185,7 @@ impl AnalogCursor {
         let mut cur = Self::seek_at(rec, channel, t.saturating_sub(d), cancel)
             .map_err(|e| moved_error(e, d))?;
         cur.shift = d;
-        cur.map = moved_map(cur.unmoved, d);
+        cur.map = rec.moved_mapping(channel, cur.unmoved);
         Ok(cur)
     }
 
@@ -335,9 +335,10 @@ impl AnalogCursor {
         Exact::new(num, den).unwrap_or(Exact::whole(axis_of(&self.map, self.grid, place)))
     }
 
-    /// Source tick `k` on the source's timeline: moved by the channel's offset.
+    /// Source tick `k` on the source's timeline: moved by the channel's offset, and by its move
+    /// where that is on the timeline (`Recording::moved`).
     pub fn timeline(&self, k: i64) -> i64 {
-        k.saturating_add(self.unmoved.offset())
+        k.saturating_add(self.map.offset())
     }
 
     fn lost(&self, from: i128, to: i128, count: u64) -> Seen {
@@ -414,7 +415,7 @@ impl AnalogCursor {
     ) -> Result<Batch, Error> {
         let c = self.channel;
         let f = facts(rec, c)?;
-        let offset = self.unmoved.offset();
+        let offset = self.map.offset();
         let limit = until.cap(settled(rec, c, &f)?, offset);
         let grid = self.grid;
         let mut p = self.pos.clone();

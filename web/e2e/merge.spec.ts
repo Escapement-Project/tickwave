@@ -87,6 +87,33 @@ test("a channel's grip moves its row only among its own input's rows", async ({ 
   await expect(view).toHaveAttribute("channels", "V I range under_range DIO0 P A B");
 });
 
+test("a channel's own move lands on whole ticks of its source, as Save writes it, and an alignment on any merged tick", async ({ page }) => {
+  const view = await ready(page);
+  const set = (shape: Shape) => view.evaluate((v, shape) => ((v as unknown as Shaped).shape = shape), shape);
+  // middle-gap's A ticks at 1 GHz, 12 merged ticks; the energy fixture's I at 96 MHz, 125.
+  await set({ A: { offset: 18, keep: null }, I: { offset: 130, keep: null } });
+  let s = await state(view);
+  expect([s.shape.A.offset, s.shape.I.offset]).toEqual([24, 125]);
+  // Half of A's tick earlier goes later, to none.
+  await set({ A: { offset: -6, keep: null } });
+  expect((await state(view)).shape.A.offset).toBe(0);
+  const grip = view.locator('.grip[aria-label^="Move A,"]');
+  await grip.focus();
+  await page.keyboard.press("ArrowRight");
+  const keyed = (await state(view)).shape.A.offset;
+  expect(keyed).toBeGreaterThan(0);
+  expect(keyed % 12).toBe(0);
+  await page.keyboard.down("Alt");
+  await drag(page, grip, 37);
+  await page.keyboard.up("Alt");
+  const dragged = (await state(view)).shape.A.offset;
+  expect(dragged).toBeGreaterThan(keyed);
+  expect(dragged % 12).toBe(0);
+  await view.evaluate((v) => ((v as unknown as Shaped).aligns = { "middle-gap": 7 }));
+  s = await state(view);
+  expect([s.aligns["middle-gap"], s.shape.A.offset]).toEqual([7, dragged]);
+});
+
 test("a derived channel moves with its first operand", async ({ page }) => {
   const view = await ready(page);
   // P is I times V, placed on I's samples: it moves with I, and an offset of its own is not set.

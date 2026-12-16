@@ -2817,7 +2817,7 @@ fn sessions_joined() -> crate::decode::Change {
 }
 
 /// What Selected says where a change of the decoders leaves no item where the one selected was.
-const GONE: &str = "The decoders' change leaves no such item here.";
+const GONE: &str = "The change leaves no such item here.";
 
 /// The decode view's selection after `change`, frame by frame: the frames, `held` of them at
 /// least, the selection is as it was, and the first that differs, or `still` frames more of it.
@@ -3849,6 +3849,34 @@ fn the_list_lists_a_selected_sessions_span_for_the_analysis_it_lists() {
     let clock = meets("clock");
     assert!(!clock.is_empty());
     assert_eq!(listed(&h.state().decode, 2).unwrap(), clock);
+}
+
+/// A restart binds the decode again in place, its analyses as the reader has them, its turnaround
+/// changed: what the decode started with stays, so "Use the recording's settings" still puts the
+/// recording's tables back, and "Use my settings" the reader's.
+#[test]
+fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
+    let mut h = configuring(SWD, 0..1_000_000);
+    let running = |d: &Decode| matches!(d.progress(), Progress::Running(_));
+    stepped(&mut h, "bound", running);
+    h.run_steps(2);
+    super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
+    let mine = h.state().decode.recipe();
+    assert_ne!(mine, Recipe::parse(SWD).unwrap());
+    let state = h.state_mut();
+    state.decode.restart(&mut state.decoded);
+    assert!(!running(&h.state().decode), "binding again");
+    stepped(&mut h, "bound again", running);
+    h.run_steps(2);
+    assert_eq!(h.state().decode.recipe(), mine, "the reader's analyses");
+    super::from_host(&mut h, "Use the recording's settings");
+    stepped(&mut h, "the recording's", |d| {
+        d.recipe() == Recipe::parse(SWD).unwrap()
+    });
+    stepped(&mut h, "bound", running);
+    h.run_steps(2);
+    super::from_host(&mut h, "Use my settings");
+    stepped(&mut h, "mine again", |d| d.recipe() == mine);
 }
 
 /// The host's menu: "Use the recording's settings" puts the recording's tables back in place

@@ -150,12 +150,6 @@
       ]
     },
     {
-      "name": "decoded_unmoved: what a shaped capture's decoders say while a channel is moved",
-      "rows": [
-        {"fn":"decoded_unmoved","args":{},"expect":"The decoders read the channels where the capture has them, not as moved. The recording Save writes decodes them as moved.","note":"Over the plot, in the record line's place, while decoders run and any channel is moved."}
-      ]
-    },
-    {
       "name": "taken_problem and meta_of: what Save refuses in the list",
       "rows": [
         {"fn":"taken_problem","args":{"taken":[]},"expect":"Take at least one channel.","note":"Every channel's Take cleared."},

@@ -107,6 +107,17 @@ reaches below it, and `length` and `extent` reach the latest moved end. An annot
 channel moves with it, and one on none or several stays. A move replaces the one the recording had,
 so `moved(&[])` reads it unmoved again. `testdata/view/shaped.json` holds its reads to the web's.
 
+A move of a whole number of a channel's source's ticks goes on the source's timeline, as the
+recording Save writes keeps it: `mapping` gives it in the channel's offset, and the cursors'
+timeline moves with it. So channels of one source moved apart by whole ticks still share a
+timeline, and a decoder over them gives the same items and citations as the recording Save writes
+with the same moves. Where a source's moves aren't all whole ticks but lie whole ticks apart, as a
+merge's alignment of part of a tick puts them, the least of them goes in each channel's origin and
+the rest on the timeline. Channels of one source moved apart by part of its tick share no timeline,
+and a decoder over them is refused as it binds (the decode crate's `BindWire::Apart`). A recording
+read moved places no decode record, since the record holds the channels where the file has them:
+`decode_place` says so.
+
 `periods` gives a digital channel's periods over a span, as the web viewer's readout counts them:
 how many, the least, median and most, and the running clock. It reads the span's blocks a group at
 a time and never joins their edges, so a span of any length takes bounded memory, and it keeps a
@@ -215,7 +226,7 @@ the writer can still add comes before what it has reported.
 | `roles` | `web/src/roles.ts` | a paint role's look, field by field from the host's setting, held to a declaration's bounds, then its declaration, and for its colour its place; which role draws each stretch of a row; and where a dash's phase starts |
 | `notes` | `web/src/render/notes.ts`, `web/src/render/fit.ts`'s `elide`, the lane's parts of `web/src/annotations.ts` | the annotation lane: which annotations it takes, in what order and with what text (an annotation's `number` value, then its label), where each note lies across the plot and in which sub-lane, a label cut to its room, the span a view shows an annotation over, and the one an inset shows it over (`inset_window`) |
 | `overlay` | `web/src/render/overlay.ts` | overlaid channels: the rows a view lays out for the channels it shows, an overlay's value ranges and scale limits, shared or each its own, the resolution each trace is rounded and marked by (`resolutions`) and its whole range (`wholes`), a gesture on an overlaid row's scale (`zoom_each`, `move_each`), a trace's colour and dash by its place in the list, the neutral dashes' tokens and fallbacks, the length of a trace's swatch in the key, and where a dash cuts a trace drawn as its columns' bands (`dash_runs`). An `Overlay` comes only from `Recording::overlays`: a host chooses among a recording's overlays, and declares none of its own |
-| `shape` | `web/src/shape-rules.ts` | the shaping editor's rules: the least further move that lands an edge of the rows being moved on another row's edge (`snap`), the part of a channel a trim keeps, inside its data and a tick long at least (`held_keep`), and how far a key moves a grip or a trim bar (`key_step`) |
+| `shape` | `web/src/shape-rules.ts` | the shaping editor's rules: the least further move that lands an edge of the rows being moved on another row's edge (`snap`), the part of a channel a trim keeps, inside its data and a tick long at least (`held_keep`), how far a key moves a grip or a trim bar (`key_step`), and where a channel's own move lands, on whole ticks of its source, as Save rounds a move (`on_source_ticks`) |
 | `persistence` | `web/src/persistence.ts` | persistence views: the rows a view lays a table out in (`rows`), a pixel's shade by its share of the occurrences (`shade`), the most pixels a fold counts (`PIXELS_AT_MOST`), and the key's and the pointer's words (`key_words`, `reading_words`). The role painting a channel at a tick (`paint_at`), the key's words while a fold waits (`waiting_words`) and small folds are held to the same cases, with no TypeScript port: the browser folds through this crate |
 
 Each port takes the same inputs and gives the same outputs as its TypeScript module, and both are

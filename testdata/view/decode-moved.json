@@ -1,0 +1,35 @@
+{
+  "about": "SWD decoded over a capture read with its channels moved, as a shaped capture's preview decodes it, against the recording Save writes with the same moves. `captures` names each capture: `swd` is web/fixtures/identify-swd.tickwave, which Save converts again from testdata/saleae/identify-swd with the channels it names; `merged` is identify-swd.tickwave and energy.tickwave merged at 12 GHz, energy aligned 1 ms later, which Save merges again. A row's `moves` moves each channel by name, in the capture's axis ticks; `save` gives Save's settings: offsets by name in the channel's source's own ticks or time, and, for a merge, each input's alignment at the merged rate. `expect` gives the items SWD decodes, the axis ticks of the first two on the capture's axis, and `base`: where the recording Save writes starts on the capture's axis, so that each item lies `base` ticks earlier on the capture's axis than on Save's. Or `refused`: why binding SWD is refused, in full. The unmoved rows' counts and ticks are the decoder's, measured once; every other row's ticks follow from them by hand where the channels move alike, and are measured where they move apart, which is what makes a decode that ignores the moves disagree. Every row also holds the preview's items to Save's, the same items at the same times but for `base`.",
+  "captures": {
+    "swd": {
+      "fixture": "identify-swd.tickwave",
+      "saleae": "identify-swd",
+      "channels": [["digital_3_0", "SWCLK"], ["digital_3_1", "SWDIO"]]
+    },
+    "merged": {
+      "merge": ["identify-swd.tickwave", "energy.tickwave"],
+      "aligns": [null, "1 ms"]
+    }
+  },
+  "tests": [
+    {
+      "name": "a capture moved decodes as the recording Save writes",
+      "rows": [
+        {"fn":"decode_moved","args":{"capture":"swd","moves":{},"save":{"offsets":[]}},"expect":{"items":875,"first":[377095057,377103058],"base":0},"note":"Unmoved: the decoder's count and ticks over the capture as converted."},
+        {"fn":"decode_moved","args":{"capture":"swd","moves":{"SWCLK":1000},"save":{"offsets":[["SWCLK","1000"]]}},"expect":{"items":870,"first":[377141060,377238978],"base":0},"note":"SWCLK 1 us later than SWDIO: the bits sampled change, and 870 items is not the unmoved 875. Nothing moves before tick 0, so Save's recording starts where the capture does."},
+        {"fn":"decode_moved","args":{"capture":"swd","moves":{"SWCLK":1000,"SWDIO":1000},"save":{"offsets":[["SWCLK","1 us"],["SWDIO","1000"]]}},"expect":{"items":875,"first":[377096057,377104058],"base":1000},"note":"Both 1000 later: the unmoved items, each 1000 later. Save's recording starts where its earliest channel does, 1000 into the capture. SWCLK's move is given as a time, as Save writes one."},
+        {"fn":"decode_moved","args":{"capture":"swd","moves":{"SWCLK":-1000},"save":{"offsets":[["SWCLK","-1000"]]}},"expect":{"items":885,"first":[377095057,377103058],"base":-1000},"note":"SWCLK 1000 earlier, before tick 0: Save's recording starts at SWCLK's start, 1000 before the capture's tick 0."},
+        {"fn":"decode_moved","args":{"capture":"swd","moves":{"SWDIO":-500,"SWCLK":700},"save":{"offsets":[["SWDIO","-500"],["SWCLK","700"]]}},"expect":{"items":711,"first":[377140760,377238678],"base":-500},"note":"Apart both ways: Save's recording starts at SWDIO's start, 500 before the capture's tick 0."},
+        {"fn":"decode_moved","args":{"capture":"swd","moves":{"SWCLK":600000000},"save":{"offsets":[["SWCLK","600000000"]]}},"expect":{"items":0,"first":[],"base":0},"note":"SWCLK past the capture's end, which is past SWDIO's: the two never overlap, and SWD reads nothing."}
+      ]
+    },
+    {
+      "name": "a merge moved decodes as the merge Save writes",
+      "rows": [
+        {"fn":"decode_moved","args":{"capture":"merged","moves":{"SWCLK":1200},"save":{"offsets":[["SWCLK","100"]],"aligns":[null,"1 ms"]}},"expect":{"items":715,"first":[4525141884,4525237896],"base":0},"note":"identify-swd ticks 12 of the merge's: 1200 is 100 of its own ticks, on SWCLK's timeline as Save's offset puts them."},
+        {"fn":"decode_moved","args":{"capture":"merged","moves":{"SWCLK":1213,"SWDIO":13},"save":{"offsets":[["SWCLK","100"]],"aligns":["13","1 ms"]}},"expect":{"items":715,"first":[4525141897,4525237909],"base":13},"note":"identify-swd aligned 13 merged ticks, part of its tick, and SWCLK 100 of its own ticks on top: the 715 items of the row before, 13 later. Save's merge starts at identify-swd's start, 13 into the capture."},
+        {"fn":"decode_moved","args":{"capture":"merged","moves":{"SWCLK":1000},"save":null},"expect":{"refused":"swd: SWCLK and SWDIO are moved apart by part of a 1 ns tick of their source: a decoder reads them together only moved apart by whole ticks"},"note":"1000 merged ticks are 83 1/3 of identify-swd's 1 ns ticks: SWCLK and SWDIO share no timeline. Save would round the move to 83 ticks."}
+      ]
+    }
+  ]
+}

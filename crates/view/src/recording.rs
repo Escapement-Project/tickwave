@@ -1067,6 +1067,10 @@ pub struct Recording {
 struct Moved {
     /// Each channel's move along the axis, in ticks.
     moves: Vec<i64>,
+    /// The part of each channel's move its mapping takes by its origin (`parts_by_origin`): the
+    /// rest is a whole number of its source's ticks, which it takes on its source's timeline.
+    /// Empty where no channel's mapping takes any by its origin.
+    along: Vec<i64>,
     /// Each moved digital channel's gaps, moved, made the first time `known` asks.
     gaps: Vec<OnceLock<Vec<Gap>>>,
     /// Every marker, each on one moved channel moved with it, read the first time it is asked
@@ -1486,12 +1490,72 @@ pub(crate) fn widen(extent: &mut Option<Range<i64>>, r: Range<i64>) {
     }
 }
 
-/// `m` with its origin moved `d` ticks: its source's ticks placed `d` later.
-pub(crate) fn moved_map(m: Mapping, d: i64) -> Mapping {
-    match d {
-        0 => m,
-        d => Mapping::new(m.origin().saturating_add(d), m.offset(), m.m()),
+/// Why a reader ignores the decode record of a recording read moved.
+const MOVED_RECORD: &str = "the recording is read with channels moved, and its decode record holds them where the file has them";
+
+/// `m` with its source's ticks placed `d` axis ticks later: `along` of them by its origin, and the
+/// rest, which `Recording::moved` keeps to a whole number of its source's ticks, on its source's
+/// timeline, by its offset.
+fn moved_map(m: Mapping, d: i64, along: i64) -> Mapping {
+    if d == 0 {
+        return m;
     }
+    let r = m.m();
+    let rest = i128::from(d) - i128::from(along);
+    let n = rest * i128::from(r.den()) / i128::from(r.num());
+    Mapping::new(
+        m.origin().saturating_add(along),
+        m.offset().saturating_add(n as i64),
+        r,
+    )
+}
+
+/// Whether `d` axis ticks are a whole number of ticks of a source whose `m` is `m`, and a number
+/// an offset holds.
+fn whole(d: i128, m: Ratio) -> bool {
+    let x = d * i128::from(m.den());
+    let num = i128::from(m.num());
+    x % num == 0 && i64::try_from(x / num).is_ok()
+}
+
+/// The part of each of `moves` a channel's mapping takes by its origin (`moved_map`); the rest
+/// goes on its source's timeline. A source's moves go wholly on its timeline where each is a
+/// whole number of its ticks. Else, where they differ from each other by whole ticks, as a
+/// merge's alignment of part of a tick and its channels' own moves do, each takes the least by
+/// its origin. Else a move of part of a tick goes wholly by its origin and a whole one stays on
+/// the timeline, so channels moved apart by part of a tick share no timeline. Empty where every
+/// part is none.
+fn parts_by_origin(rec: &Recording, moves: &[i64]) -> Vec<i64> {
+    let m_of = |c: usize| match &rec.places[c] {
+        Place::Digital { map, .. } | Place::Analog { map, .. } => Some(map.m()),
+        Place::Unavailable(_) => None,
+    };
+    let part = |(c, &d): (usize, &i64)| match m_of(c) {
+        Some(m) if whole(d.into(), m) => 0,
+        _ => d,
+    };
+    if moves.iter().enumerate().all(|cd| part(cd) == 0) {
+        return Vec::new();
+    }
+    let mut along: Vec<i64> = moves.iter().enumerate().map(part).collect();
+    let stored = rec.places.len() - rec.products.len();
+    let mut by_source: Vec<(u32, usize)> = (0..stored)
+        .filter(|&c| m_of(c).is_some())
+        .map(|c| (crate::cursor::source_of(rec, c), c))
+        .collect();
+    by_source.sort_unstable();
+    for one in by_source.chunk_by(|a, b| a.0 == b.0) {
+        let Some(m) = m_of(one[0].1) else { continue };
+        if one.iter().all(|&(_, c)| along[c] == 0) {
+            continue;
+        }
+        let least = one.iter().map(|&(_, c)| moves[c]).min().unwrap_or(0);
+        let apart = |c: usize| i128::from(moves[c]) - i128::from(least);
+        if one.iter().all(|&(_, c)| whole(apart(c), m)) {
+            one.iter().for_each(|&(_, c)| along[c] = least);
+        }
+    }
+    along
 }
 
 fn span_of(markers: &[Marker]) -> Option<Range<i64>> {
@@ -2078,6 +2142,13 @@ impl Recording {
             .unwrap_or(0)
     }
 
+    /// Channel `c`'s stored mapping `m`, moved: a whole number of its source's ticks of its move
+    /// on its source's timeline.
+    pub(crate) fn moved_mapping(&self, c: usize, m: Mapping) -> Mapping {
+        let along = (self.moved.as_ref()).and_then(|m| m.along.get(c).copied());
+        moved_map(m, self.shift(c), along.unwrap_or(0))
+    }
+
     /// Each stored channel, then each derived one; a channel's index here is the one a query
     /// names.
     pub fn channels(&self) -> &[ChannelInfo] {
@@ -2112,11 +2183,12 @@ impl Recording {
 
     /// Where channel `channel`'s source ticks lie on the axis (FORMAT.md, "Times"): its source's
     /// `m`, origin and its own offset, for a readout exact to the source's tick. A derived
-    /// channel's is its operands'.
+    /// channel's is its operands'. On a recording read moved it holds the channel's move, split
+    /// between its origin and its offset as `moved` says.
     pub fn mapping(&self, channel: usize) -> Result<Mapping, Error> {
         match self.place(channel)? {
             Place::Digital { map, .. } | Place::Analog { map, .. } => {
-                Ok(moved_map(*map, self.shift(channel)))
+                Ok(self.moved_mapping(channel, *map))
             }
             Place::Unavailable(why) => Err(Error::Unavailable {
                 channel,
@@ -2270,12 +2342,17 @@ impl Recording {
     /// Where a finished file's header places its decode record (FORMAT.md, "Decode record"), for
     /// a reader to fetch with `stored`, its head first: None where it places none, or while the
     /// file is being written, and why a reader ignores it where the place lies outside the records
-    /// between the preamble and the footer (`auxiliary::decode_place`).
+    /// between the preamble and the footer (`auxiliary::decode_place`), or where the recording is
+    /// read moved: the record holds a decode of its channels where the file has them.
     pub fn decode_place(
         &self,
     ) -> Option<Result<escapement_tickwave_format::decode_record::Place, String>> {
         let f = self.finished()?;
-        escapement_tickwave_format::auxiliary::decode_place(&f.footer())
+        let place = escapement_tickwave_format::auxiliary::decode_place(&f.footer())?;
+        match self.is_moved() {
+            true => Some(Err(MOVED_RECORD.into())),
+            false => Some(place),
+        }
     }
 
     /// Where the top index places the pages of channel `c`'s block table, as offset and length:
@@ -2405,7 +2482,7 @@ impl Recording {
             .place(channel)?
             .runs()
             .ok_or(Error::NoChannel(channel))?;
-        runs.map = moved_map(runs.map, self.shift(channel));
+        runs.map = self.moved_mapping(channel, runs.map);
         Ok(runs)
     }
 
@@ -2433,7 +2510,7 @@ impl Recording {
                 }),
             },
             ChannelPlace::Analog { mut runs, end } => {
-                runs.map = moved_map(runs.map, d);
+                runs.map = self.moved_mapping(channel, runs.map);
                 ChannelPlace::Analog {
                     runs,
                     end: end.saturating_add(d),
@@ -2452,6 +2529,18 @@ impl Recording {
     /// annotation on one moved channel moves with it; one on none or several stays. A move
     /// replaces the one the recording had, so `moved(&[])` reads it unmoved again.
     /// `Error::NoChannel` for a channel past the last.
+    ///
+    /// A move of a whole number of a channel's source's ticks is on the source's timeline, as the
+    /// recording Save writes holds it: `mapping` gives it in the channel's offset, and the cursors'
+    /// timeline moves with it, so channels of one source moved apart by whole ticks still share
+    /// one, and a decoder over them gives the citations Save's recording gives. Where a source's
+    /// moves aren't all whole ticks but lie whole ticks apart, as a merge's alignment of part of a
+    /// tick puts them, the least of them goes in each channel's origin and the rest on the
+    /// timeline. Save puts the alignment alone in the origin, so where the channel moved least
+    /// also has a move of its own of `k` of the source's ticks, each tick on the timeline, a
+    /// citation's anchor included, is Save's less `k`. Channels of one source moved apart by part
+    /// of its tick share no timeline, and a decoder over them is refused. A recording read moved
+    /// places no decode record (`decode_place`).
     pub fn moved(&self, moves: &[(usize, i64)]) -> Result<Recording, Error> {
         let mut by = vec![0; self.places.len()];
         for &(c, d) in moves {
@@ -2497,6 +2586,7 @@ impl Recording {
             moved: any.then(|| {
                 Box::new(Moved {
                     gaps: by.iter().map(|_| OnceLock::new()).collect(),
+                    along: parts_by_origin(self, &by),
                     moves: by,
                     markers: OnceLock::new(),
                 })

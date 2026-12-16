@@ -104,8 +104,9 @@ struct Columns {
     label: f32,
 }
 
-/// What Selected says where a change of the decoders leaves no item where the one selected was.
-const GONE: &str = "The decoders' change leaves no such item here.";
+/// What Selected says where a change of the decoders, or of the moves the recording is read with,
+/// leaves no item where the one selected was.
+const GONE: &str = "The change leaves no such item here.";
 
 /// What a key in the List asked: the active row moved to this row, or this row selected.
 enum Listed {
@@ -288,7 +289,7 @@ pub struct PanelState {
     /// The focus was in the panel as the last frame ended. egui lets go of the focus as Escape
     /// comes, so the frame Escape comes in reads where it was.
     focus_in: bool,
-    /// A change of the decoders left no item where the one selected was: Selected says so
+    /// A change of the decoders or the moves left no item where the one selected was: Selected says so
     /// (`GONE`) until another is selected.
     pub(crate) gone: bool,
     /// Each analysis's store as the panel has read it, by its place.

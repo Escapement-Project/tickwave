@@ -78,8 +78,8 @@ impl Until {
         }
     }
 
-    /// The bound on a moved channel's ticks unmoved: an axis tick `d` earlier. The source's
-    /// timeline doesn't move.
+    /// The bound on a moved channel's ticks unmoved: an axis tick `d` earlier. A bound on the
+    /// source's timeline stays: the cursor keys its ticks there by its moved mapping's offset.
     #[inline]
     fn back(self, d: i64) -> Self {
         match self {
@@ -337,7 +337,7 @@ fn place_of(rec: &Recording, c: usize) -> Result<&Place, Error> {
 }
 
 /// Channel `c`'s source, by its index among the recording's sources.
-fn source_of(rec: &Recording, c: usize) -> u32 {
+pub(crate) fn source_of(rec: &Recording, c: usize) -> u32 {
     match &rec.store {
         Store::Finished(f) => f.footer().header.channels.get(c).map_or(0, |ch| ch.source),
         #[cfg(feature = "live")]

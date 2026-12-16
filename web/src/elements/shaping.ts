@@ -7,11 +7,12 @@ import { parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
-import { alignedBy, gripLabel, heldKeep, keyStep, snap } from "../shape-rules.ts";
+import { alignedBy, gripLabel, heldKeep, keyStep, onSourceTicks, snap } from "../shape-rules.ts";
 import { ShapedSource } from "../shaped-source.ts";
-import { channelStart, readingStep } from "../source.ts";
+import { channelStart, readingStep, type Ratio } from "../source.ts";
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import type { Loaded } from "./base.ts";
+import type { Moves } from "../decode/protocol.ts";
 
 /** A channel's grip's width, in the names column. */
 export const GRIP_PX = 14;
@@ -57,6 +58,9 @@ export interface ShapingHost {
   /** The element's `channels` attribute, and setting it. */
   channels(): string | null;
   setChannels(names: string): void;
+  /** The moves have settled, as a grip is let go or its key released, or a shape or an alignment
+   * is set: what reads the recording moved (`moves`) may read it again. Never during a drag. */
+  movesSettled(): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
 }
@@ -95,9 +99,14 @@ export class ShapingEditor {
     return this.#on;
   }
 
-  /** Whether the view shapes its recording with any channel moved, by itself or with its group. */
-  get moved(): boolean {
-    return this.#on && (this.#shaped?.offsets.some((d) => d !== 0) ?? false);
+  /** Each channel moved while the view shapes, by its name in the recording, and its move in
+   * ticks, its group's alignment and a derived channel's operand's move included; none while it
+   * doesn't shape. */
+  get moves(): Moves {
+    const s = this.#shaped;
+    const channels = this.#asLoaded?.info.channels;
+    if (!this.#on || !s || !channels) return [];
+    return s.offsets.flatMap((d, i) => (d === 0 ? [] : [[channels[i].name, d] as const]));
   }
 
   /** The view's `shape`. */
@@ -120,6 +129,7 @@ export class ShapingEditor {
       this.#setKeep(i, s.keep);
     }
     this.place();
+    this.#host.movesSettled();
   }
 
   /** The view's `groups`. */
@@ -148,6 +158,7 @@ export class ShapingEditor {
       this.#moveGroup(name, ticks);
     }
     this.place();
+    this.#host.movesSettled();
   }
 
   /** Each channel's group from `groups`, by channel index, for the recording shown. */
@@ -220,6 +231,7 @@ export class ShapingEditor {
     }
     this.#host.layout();
     this.place();
+    this.#host.movesSettled();
   }
 
   /** Channel `i`'s group's alignment. */
@@ -276,10 +288,12 @@ export class ShapingEditor {
     if (raw) this.#host.setLoaded({ ...this.#host.loaded()!, annotations: this.#moved(raw) });
   }
 
-  /** Moves channel `i` to `to` ticks of its own from where the recording has it. */
+  /** Moves channel `i` to `to` ticks of its own from where the recording has it, landed on whole
+   * ticks of its source as Save rounds a move (`onSourceTicks`). */
   #moveChannel(i: number, to: number): void {
-    if (!this.#shaped || !Number.isFinite(to) || this.#derived(i)) return;
-    this.#shift(i, Math.round(to) - this.#own(i));
+    const info = this.#asLoaded?.info;
+    if (!this.#shaped || !info || !Number.isFinite(to) || this.#derived(i)) return;
+    this.#shift(i, onSourceTicks(Math.round(to), readingStep(info, [i])) - this.#own(i));
   }
 
   /** Aligns group `name` at `to` ticks from where the recording has it: every channel in it moves. */
@@ -369,9 +383,10 @@ export class ShapingEditor {
     return snap(rows(true), rows(false), by, { from: Math.ceil(start), to: Math.floor(end) + 1 }, px * this.#host.plot.perPx);
   }
 
-  /** How far a key moves a grip or a trim: about a pixel, or ten with Shift. */
-  #keyStep(shift: boolean): number {
-    return keyStep(this.#host.plot.perPx, shift);
+  /** How far a key moves a grip or a trim: about a pixel, or ten with Shift; a channel's grip by
+   * whole ticks of its source, whose tick spans `step` of the axis's. */
+  #keyStep(shift: boolean, step?: Ratio): number {
+    return keyStep(this.#host.plot.perPx, shift, step);
   }
 
   /** Each shown row's grip and trim handles, and each group's head grip, where the rows lie. */
@@ -510,16 +525,21 @@ export class ShapingEditor {
       if (drag?.id !== e.pointerId) return;
       drag = null;
       g.classList.remove("dragging");
+      this.#host.movesSettled();
     };
     g.addEventListener("pointerup", end);
     g.addEventListener("pointercancel", end);
+    g.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") this.#host.movesSettled();
+    });
     g.addEventListener("keydown", (e) => {
       const s = this.#shaped;
       if (!s || browserKey(e)) return;
       const at = this.#host.plot.tracks.findIndex((t) => t.index === i);
       let change: "move" | "order";
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        this.#moveChannel(i, this.#own(i) + (e.key === "ArrowLeft" ? -1 : 1) * this.#keyStep(e.shiftKey));
+        const by = this.#keyStep(e.shiftKey, readingStep(this.#asLoaded!.info, [i]));
+        this.#moveChannel(i, this.#own(i) + (e.key === "ArrowLeft" ? -1 : 1) * by);
         change = "move";
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         this.#reorder(i, at + (e.key === "ArrowUp" ? -1 : 1));
@@ -611,9 +631,13 @@ export class ShapingEditor {
       drag = null;
       says.remove();
       g.classList.remove("dragging");
+      this.#host.movesSettled();
     };
     g.addEventListener("pointerup", end);
     g.addEventListener("pointercancel", end);
+    g.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") this.#host.movesSettled();
+    });
     g.addEventListener("keydown", (e) => {
       if (!this.#shaped || browserKey(e) || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
       e.preventDefault();

@@ -11,10 +11,9 @@ import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/decoded.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, Moves, RecordLine, Selected } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
-import { DECODED_UNMOVED } from "../shape-rules.ts";
 import type { DecoderDialog } from "./decoders.ts";
 import { el, scroller } from "./dom.ts";
 import { Menu } from "./menu.ts";
@@ -38,8 +37,9 @@ const DETAILS_BELOW = "The item's details are below";
 /** The view's width at which the panel opens beside the plot, where the page sets no
  * `--tickwave-panel-beside`. */
 const BESIDE_AT = "1200px";
-/** Why nothing is selected where a decoder change left the selected item undecoded. */
-const GONE = "The decoders' change leaves no such item here.";
+/** Why nothing is selected where a decoder change, or a change of the moves the recording is read
+ * with, left the selected item undecoded. */
+const GONE = "The change leaves no such item here.";
 
 /** The view's CSS for what the decoding draws over and beside the plot. */
 export const DECODING_CSS = `.column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
@@ -86,6 +86,8 @@ export interface DecodingHost {
   readonly panel: DecodePanel;
   readonly dialog: DecoderDialog;
   loaded(): Loaded | null;
+  /** The channels the view draws moved, by name, which the decode reads moved too. */
+  moves(): Moves;
   open(): boolean;
   /** The column a crowded track counts under the pointer, its analysis and ticks, if any. */
   hoverColumn(): { readonly analysis: number; readonly start: number; readonly end: number } | null;
@@ -184,11 +186,8 @@ export class Decoding {
   /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
   readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number }>();
   readonly #recordLine: HTMLElement;
-  /** The decode's record line, as it last gave it. */
-  #line: RecordLine | null = null;
-  /** The view shapes its recording with a channel moved: the record line says the decoders read
-   * the channels unmoved, in place of the record's words. */
-  #moved = false;
+  /** The moves the decode reads the recording with, as bound or last given, as JSON. */
+  #movesKey = "[]";
 
   constructor(host: DecodingHost) {
     this.#host = host;
@@ -284,6 +283,8 @@ export class Decoding {
     const target = key ? decodeTarget(l.src) : null;
     plot.decodeHeld = target !== null;
     if (!target) return;
+    const moves = this.#host.moves();
+    this.#movesKey = JSON.stringify(moves);
     const decode = new ViewDecode(target, d.analyses, d.pending, {
       changed: () => {
         if (this.#decode !== decode) return;
@@ -316,7 +317,6 @@ export class Decoding {
         this.#dialog.refresh();
         this.#host.renderKinds();
         this.#host.emit("tickwave-decode", this.decoders);
-        this.#renderRecordLine();
         for (const w of this.#watchers) w();
       },
       aliased: () => {
@@ -325,7 +325,7 @@ export class Decoding {
       failed: (e) => {
         if (this.#decode === decode) this.#host.fail(e);
       },
-    }, { generators: d.generators });
+    }, { generators: d.generators, moves });
     this.#decode = decode;
     void decode.ready.then((bound) => {
       if (this.#decode !== decode) return;
@@ -344,8 +344,34 @@ export class Decoding {
         this.#host.emit("tickwave-decode", this.decoders);
         void this.#applyRecipe();
         void this.#applyCite();
+        void this.#applyMoves();
       }
     });
+  }
+
+  /** The view's moves have settled (`ShapingHost.movesSettled`): where they differ from those the
+   * decode reads with, it binds again in place over the recording moved as the view draws it. The
+   * panel, the dialog and the record line stay, and the selection is read again
+   * (`decoders` hook, `#reselect`): one on a moved channel goes, as its item's id moves with it. */
+  movesSettled(): void {
+    void this.#applyMoves();
+  }
+
+  async #applyMoves(): Promise<void> {
+    const decode = this.#decode;
+    if (!decode?.bound) return;
+    const moves = this.#host.moves();
+    const key = JSON.stringify(moves);
+    const was = this.#movesKey;
+    if (key === was) return;
+    this.#movesKey = key;
+    try {
+      await decode.setMoves(moves);
+    } catch (e) {
+      if (this.#decode !== decode || isAbort(e)) return;
+      if (this.#movesKey === key) this.#movesKey = was;
+      this.#host.fail(e);
+    }
   }
 
   /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
@@ -523,31 +549,14 @@ export class Decoding {
    * change that has the record give every analysis again moves nothing under the reader. */
   #showRecordLine(line: RecordLine | null, fresh = false): void {
     if (fresh) this.#recordLine.hidden = true;
-    this.#line = line;
-    this.#renderRecordLine();
-  }
-
-  /** Whether the view shapes its recording with a channel moved (`ShapingEditor.moved`). */
-  set moved(on: boolean) {
-    if (on === this.#moved) return;
-    this.#moved = on;
-    this.#renderRecordLine();
-  }
-
-  /** The record line's words: `DECODED_UNMOVED` while decoders run with a channel moved, else the
-   * decode's line, where it gives one. */
-  #renderRecordLine(): void {
-    const decoders = (this.#decode?.analyses?.analyses.length ?? 0) > 0;
-    const unmoved = this.#moved && decoders;
-    const said = unmoved ? DECODED_UNMOVED : (this.#line?.said ?? null);
-    if (said === null) {
+    if (line === null) {
       this.#recordLine.style.visibility = "hidden";
       return;
     }
     this.#recordLine.hidden = false;
     this.#recordLine.style.visibility = "";
-    if (this.#recordLine.textContent !== said) this.#recordLine.textContent = said;
-    this.#recordLine.title = unmoved ? "" : (this.#line?.worker ?? "");
+    if (this.#recordLine.textContent !== line.said) this.#recordLine.textContent = line.said;
+    this.#recordLine.title = line.worker;
   }
 
   /** The view's `decoders`. */

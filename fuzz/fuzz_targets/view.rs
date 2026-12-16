@@ -1,7 +1,8 @@
 //! The view's `Recording::open` on any file, and on a file that opens: queries, an extend, the
 //! statistics, the markers by range and whole, edges read and counted, its persistence views,
 //! their rows and a short fold of each, and the readers' helpers, at spans and columns the input
-//! picks.
+//! picks; then the file read with channels moved, and two channels merged on their source's
+//! timeline as a wire source reads them.
 #![no_main]
 
 use std::ops::Range;
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use arbitrary::{Arbitrary, Unstructured};
+use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Until, timeline_map};
 use escapement_tickwave_view::persistence::{Fold, Grid, Persistence, Progress, Row, RowGrid};
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{
@@ -45,6 +47,52 @@ struct Asks {
     moved: u16,
     stats: (At, At),
     index: u64,
+    /// Channels moved, each by any number of ticks.
+    moves: [(u8, i64); 2],
+    /// The channels merged on their source's timeline, and where on it the merge starts.
+    ports: (u8, u8),
+    on: At,
+}
+
+/// What a wire source reads of a merge for a host's turn: at most so many groups, and no block
+/// larger than a fuzzed file's reads take elsewhere.
+const TURN: Budget = Budget {
+    items: 256,
+    block_bytes: 1 << 20,
+    keep: true,
+};
+
+/// `rec` with the channels `a.moves` names moved, and two of its channels merged on their
+/// source's timeline from `a.on`, a few turns as a wire source reads them; each one's end there
+/// and its timeline's mapping.
+fn moved(rec: &Recording, a: &Asks, cancel: &AtomicBool) {
+    let n = rec.channels().len().max(1);
+    let moves = a.moves.map(|(c, d)| (usize::from(c) % n, d));
+    let Ok(rec) = rec.moved(&moves) else {
+        return;
+    };
+    let ports = [a.ports.0, a.ports.1].map(|p| usize::from(p) % n);
+    for c in ports {
+        let _ = (DigitalCursor::bounds(&rec, c), timeline_map(&rec, c));
+    }
+    let from = a.on.tick(rec.length());
+    let cursors = ports.map(|c| DigitalCursor::seek_timeline(&rec, c, from, &TURN, cancel));
+    let Ok(cursors) = cursors.into_iter().collect::<Result<Vec<_>, _>>() else {
+        return;
+    };
+    let mut merge = Merge::new(cursors);
+    let (mut groups, mut until) = (Groups::new(), from);
+    for _ in 0..4 {
+        groups.clear();
+        until = until.saturating_add(1 << 17);
+        let Ok(b) = merge.next_in(&rec, Until::Source(until), &TURN, cancel, &mut groups) else {
+            return;
+        };
+        for g in groups.iter() {
+            let _ = merge.timeline(&g);
+        }
+        until = b.reached;
+    }
 }
 
 /// A short fold of table `p`: its rows on a grid of a few columns over its window, the
@@ -93,7 +141,7 @@ fn fold(rec: &Recording, p: &Persistence, a: &Asks, span: Range<i64>, cancel: &A
 }
 
 fuzz_target!(|data: &[u8]| {
-    let (asks, file) = data.split_at(data.len().min(48));
+    let (asks, file) = data.split_at(data.len().min(escapement_tickwave_fuzz::VIEW_ASKS));
     let file = escapement_tickwave_fuzz::file(file);
     let Ok(rec) = Recording::open(Arc::new(file), Cache::new(1 << 20)) else {
         return;
@@ -191,4 +239,5 @@ fuzz_target!(|data: &[u8]| {
         }
         let _ = (rec.lost(c), rec.gaps(c), rec.mapping(c));
     }
+    moved(&rec, &a, &cancel);
 });

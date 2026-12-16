@@ -424,6 +424,7 @@ export class TickwaveView extends TickwaveElement {
       panel: this.#panel,
       dialog: this.#dialog,
       loaded: () => this.#loaded,
+      moves: () => this.#editor.moves,
       open: () => this.open,
       hoverColumn: () => this.#hoverColumn,
       layout: (force) => this.#layout(force),
@@ -472,7 +473,6 @@ export class TickwaveView extends TickwaveElement {
         this.#loaded = l;
         // A note on one channel moves with it while the view shapes.
         if (moved) this.#decoding.aliased();
-        this.#decoding.moved = this.#editor.moved;
       },
       hideProbe: () => this.#prober.hide(),
       local: (e) => this.#local(e),
@@ -481,6 +481,10 @@ export class TickwaveView extends TickwaveElement {
       pan: (ticks) => this.#panBy(ticks),
       channels: () => this.getAttribute("channels"),
       setChannels: (names) => this.setAttribute("channels", names),
+      movesSettled: () => {
+        this.#decoding.movesSettled();
+        this.#persistence.movesSettled();
+      },
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
@@ -508,6 +512,7 @@ export class TickwaveView extends TickwaveElement {
         return l.annotations.partial ? readAnnotations(l.src, this.getAttribute("annotations"), this.#annotationsText, null) : l.annotations;
       },
       decode: () => this.#decoding.decode,
+      moved: () => this.#editor.moves.length > 0,
       shownName: (name) => this.#plot.shownName({ name }),
       timelineKey: () => {
         this.#keyShown = null;
@@ -858,7 +863,6 @@ export class TickwaveView extends TickwaveElement {
           this.#plot.keepLane = this.#laneKept;
           const first = (l: Loaded) => {
             this.#loaded = this.#editor.wrap(l);
-            this.#decoding.moved = this.#editor.moved;
             this.#windowAttr = null;
             this.#apply();
             if (this.#editor.on) this.#editor.applyPending();
