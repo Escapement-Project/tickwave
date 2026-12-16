@@ -444,11 +444,9 @@ impl Document {
         self.entries.len()
     }
 
-    /// What Save carries: the hand-written file's text, the files it includes, and the header
-    /// they are held to.
-    pub fn carrying(&self) -> (String, Vec<(String, String)>, Arc<Header>) {
-        let files = self.baseline.files.clone();
-        (self.hand.clone(), files, Arc::clone(&self.header))
+    /// What Save carries: the hand-written file's text, and the header it is held to.
+    pub fn carrying(&self) -> (String, Arc<Header>) {
+        (self.hand.clone(), Arc::clone(&self.header))
     }
 
     /// The ticks a note on `channels` is drawn moved by: its channel's move where it is on one.

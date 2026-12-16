@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use escapement_tickwave_format::annotations::{self, Included};
+use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::{Capture as Captured, Described};
@@ -101,10 +101,10 @@ pub struct Written {
 }
 
 /// The notes and decoders on a capture, which Save carries into the recording it writes: the
-/// capture's sidecar text and the files it includes, and the capture's header they're held to.
+/// capture's sidecar text, and the capture's header it's held to. It includes no files: no sidecar
+/// is read over a capture.
 pub struct Carrying {
     pub hand: String,
-    pub files: Vec<(String, String)>,
     pub header: Arc<Header>,
 }
 
@@ -216,10 +216,7 @@ pub fn save(
         Some(carry) => {
             let bytes = written.bytes().map_err(|e| could_not(&e))?;
             let header = (annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?).header;
-            carried(carry, &header, &name).unwrap_or_else(|e| {
-                let said = format!("The notes on the capture couldn't be carried: {e}");
-                (None, Some(said))
-            })
+            carried_or_said(carry, &header, &name)
         }
         None => (None, None),
     };
@@ -324,6 +321,18 @@ pub fn save_merge(
     })
 }
 
+/// `carried`, or where the notes can't be carried, no sidecar and words saying why.
+fn carried_or_said(
+    carry: Carry,
+    header: &Header,
+    recording: &str,
+) -> (Option<String>, Option<String>) {
+    carried(carry, header, recording).unwrap_or_else(|e| {
+        let said = format!("The notes on the capture couldn't be carried: {e}");
+        (None, Some(said))
+    })
+}
+
 /// The new sidecar of the recording `header` describes, named `recording`, holding what `carry`
 /// carries of the capture's notes and decoders, and what Save says of them; no sidecar where
 /// nothing was carried.
@@ -337,15 +346,8 @@ fn carried(
         kept,
         bundle,
     } = carry;
-    let Carrying {
-        hand,
-        files,
-        header: from,
-    } = carrying;
-    let included: Vec<Included<'_>> = (files.iter())
-        .map(|(name, text)| Included { name, text })
-        .collect();
-    let resolved = annotations::resolve_lenient(&hand, &included, &from, None);
+    let Carrying { hand, header: from } = carrying;
+    let resolved = annotations::resolve_lenient(&hand, &[], &from, None);
     let own = |id: &str| (resolved.annotations.iter()).find(|a| a.source.is_none() && a.id == id);
     let notes: Vec<Note> = (edit::fields(&hand).map_err(|e| e.to_string())?.into_iter())
         .filter_map(|fields| {
@@ -366,7 +368,7 @@ fn carried(
             })
         })
         .collect();
-    let (tables, _) = annotations::analyses(&hand, &included, &from);
+    let (tables, _) = annotations::analyses(&hand, &[], &from);
     let origin = |h: &Header| h.sources.first().map_or(0, |s| s.origin);
     let saved = Saved {
         channels: kept,
@@ -401,4 +403,32 @@ fn carried(
         text = edit::edit(&text, &op).map_err(|e| e.to_string())?;
     }
     Ok((Some(text), said))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Notes Save can't carry, in a sidecar text the editor's fields refuse, leave the recording
+    /// with no sidecar, and say why.
+    #[test]
+    fn notes_that_cant_be_carried_say_why() {
+        let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
+        let header = annotation_bundle::footer(&bytes).unwrap().header;
+        let carrying = Carrying {
+            hand: "format = \"tickwave-annotations/1\"\nannotation = 3\n".into(),
+            header: Arc::new(header.clone()),
+        };
+        let carry = Carry {
+            carrying,
+            kept: Vec::new(),
+            bundle: false,
+        };
+        let said = "The notes on the capture couldn't be carried: `annotation` is not an array of \
+                    `[[annotation]]` tables, which is what the editor edits";
+        assert_eq!(
+            carried_or_said(carry, &header, "saved.tickwave"),
+            (None, Some(said.into()))
+        );
+    }
 }

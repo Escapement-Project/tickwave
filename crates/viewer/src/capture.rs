@@ -1284,19 +1284,15 @@ impl Capture {
     }
 
     /// What Save carries into the recording it writes, where there are notes or decoders on the
-    /// shaped capture: its sidecar's text and includes, and the header they're held to.
+    /// shaped capture: its sidecar's text, and the header it's held to.
     pub fn carried(&self) -> Option<Carrying> {
         self.shaping.as_ref()?;
         let doc = self.editing.document()?;
         if doc.notes() == 0 && self.recipe.analyses.is_empty() {
             return None;
         }
-        let (hand, files, header) = doc.carrying();
-        Some(Carrying {
-            hand,
-            files,
-            header,
-        })
+        let (hand, header) = doc.carrying();
+        Some(Carrying { hand, header })
     }
 
     /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
