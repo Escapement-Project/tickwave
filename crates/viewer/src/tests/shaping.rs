@@ -8,6 +8,7 @@
 //! fields show in the test's window; a field the list scrolls past takes no click.
 
 use egui::accesskit;
+use escapement_tickwave_egui::Progress;
 
 use super::converting::{data, settled};
 use super::*;
@@ -364,6 +365,9 @@ fn a_shaped_capture_takes_no_sidecar() {
     }
 }
 
+/// What Selected says where a move leaves no item where the one selected was.
+const GONE: &str = "The change leaves no such item here.";
+
 /// identify-swd's Saleae export dropped and converted, SWD decoding it: SWCLK is digital_3_0 and
 /// SWDIO digital_3_1 in the capture, which keeps the export's names.
 fn decoding_swd(ctx: &Context) -> App {
@@ -430,11 +434,10 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     started(&mut app, &ctx, n + 1);
     // The item selected, at its tick unmoved, is gone, and the panel says so.
     until(&mut app, &ctx, "the selection read again", |app| {
-        let panel = app.capture.as_ref().unwrap().decode_panel();
-        panel.is_some_and(|p| p.selected.is_none())
+        let decoding = app.capture.as_ref().unwrap().decoding();
+        decoding.is_some_and(|(_, state, _)| state.panel.selected.is_none())
     });
-    let gone = "The change leaves no such item here.";
-    assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == gone));
+    assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == GONE));
     assert_eq!(
         decoded(&mut app, &ctx, "swd/transfer/377096057"),
         at(377_096_057)
@@ -485,9 +488,10 @@ fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
     let first = decoded(&mut app, &ctx, "swd/transfer/377095057");
     assert!(first.is_ok(), "{first:?}");
     let capture = app.capture.as_ref().unwrap();
+    let (decode, state, recipe) = capture.decoding().unwrap();
     let (panel, recipes, n) = (
-        capture.decode_panel().cloned().unwrap(),
-        capture.decode_recipes().unwrap(),
+        state.panel.clone(),
+        (decode.recipe(), recipe.clone()),
         capture.starts(),
     );
     assert!(panel.selected.is_some());
@@ -498,27 +502,29 @@ fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
     // Until the decode bound again has finished its pass, by when it has read the selection
     // again, and a frame more.
     until(&mut app, &ctx, "the pass finished", |app| {
-        app.capture.as_ref().unwrap().decode_finished()
+        let decoding = app.capture.as_ref().unwrap().decoding();
+        decoding.is_some_and(|(decode, ..)| match decode.progress() {
+            Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
+            _ => false,
+        })
     });
-    let gone = "The change leaves no such item here.";
     for _ in 0..2 {
-        assert!(!quiet(&mut app, &ctx).iter().any(|(l, _)| l == gone));
+        assert!(!quiet(&mut app, &ctx).iter().any(|(l, _)| l == GONE));
     }
-    let shown = app.capture.as_ref().unwrap().decode_selected();
-    let shown = shown.as_deref();
+    let (decode, state, recipe) = app.capture.as_ref().unwrap().decoding().unwrap();
+    let shown = decode.selected(state).map(|s| s.citation);
     assert_eq!(
-        shown,
+        shown.as_deref(),
         Some("swd/transfer/377095057"),
         "the item shown still"
     );
-    let capture = app.capture.as_ref().unwrap();
-    let now = capture.decode_panel().unwrap();
+    let now = &state.panel;
     assert_eq!(
         (now.selected, now.tab, now.collapsed),
         (panel.selected, panel.tab, panel.collapsed),
         "the panel as it was"
     );
-    assert_eq!(capture.decode_recipes().unwrap(), recipes);
+    assert_eq!((decode.recipe(), recipe.clone()), recipes);
     assert_eq!(decoded(&mut app, &ctx, "swd/transfer/377095057"), first);
 }
 

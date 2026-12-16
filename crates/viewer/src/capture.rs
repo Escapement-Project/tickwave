@@ -772,38 +772,11 @@ impl Capture {
         Ok(span)
     }
 
-    /// The decode's panel, as the reader left it.
+    /// The decode and its view's state, and the decoders as last bound or written.
     #[cfg(test)]
-    pub fn decode_panel(&self) -> Option<&escapement_tickwave_egui::panel::PanelState> {
-        Some(&self.decode.as_ref()?.1.panel)
-    }
-
-    /// The citation of the decoded item the panel shows selected, where the window's decode
-    /// holds it.
-    #[cfg(test)]
-    pub fn decode_selected(&self) -> Option<String> {
+    pub fn decoding(&self) -> Option<(&Decode, &DecodeState, &Recipe)> {
         let (decode, state) = self.decode.as_ref()?;
-        Some(decode.selected(state)?.citation)
-    }
-
-    /// The decode has run every analysis to the recording's end.
-    #[cfg(test)]
-    pub fn decode_finished(&self) -> bool {
-        use escapement_tickwave_egui::Progress;
-        let Some((decode, _)) = &self.decode else {
-            return false;
-        };
-        match decode.progress() {
-            Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
-            _ => false,
-        }
-    }
-
-    /// The decode's recipe as the reader has it, and the one last bound or written.
-    #[cfg(test)]
-    pub fn decode_recipes(&self) -> Option<(Recipe, Recipe)> {
-        let (decode, _) = self.decode.as_ref()?;
-        Some((decode.recipe(), self.recipe.clone()))
+        Some((decode, state, &self.recipe))
     }
 
     /// How many decodes have started, or started again in place.
