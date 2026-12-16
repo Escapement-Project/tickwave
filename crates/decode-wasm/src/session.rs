@@ -52,6 +52,9 @@ pub struct BindWith {
     /// The names of the sidecar's generators, beside its aliases: an analysis a reader adds takes
     /// none of them as its id (`tab_added`).
     pub generators: Vec<String>,
+    /// Each channel moved, by its name in the recording, and its move in axis ticks: the recording
+    /// is read moved (`Recording::moved`), as a shaped capture's view draws it.
+    pub moves: Vec<(String, i64)>,
 }
 
 impl Default for BindWith {
@@ -61,6 +64,7 @@ impl Default for BindWith {
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
             generators: vec![],
+            moves: vec![],
         }
     }
 }
@@ -555,6 +559,16 @@ impl Session {
         self.listed = None;
         self.kept.clear();
         self.ask_again()
+    }
+
+    /// Reads the recording with each of `moves`' channels moved, by name, in place of the moves it
+    /// had: the analyses as the reader has them are bound afresh over it. What the tables bound,
+    /// the reader's analyses kept aside and the citations watched stay. Or why not, where a name
+    /// is none of the recording's or the moves don't bind, which leaves the decode as it was.
+    pub fn set_moves(&mut self, moves: Vec<(String, i64)>) -> Result<(), String> {
+        let was = std::mem::replace(&mut self.with.moves, moves);
+        let recipe = self.recipe.clone();
+        self.afresh(recipe).inspect_err(|_| self.with.moves = was)
     }
 
     /// With `on`, every analysis takes the recording's settings again, and the analyses the
@@ -1646,9 +1660,21 @@ fn bound(
 ) -> Result<Running, String> {
     let bytes = Arc::clone(held);
     let cache = with.cache.clone();
+    let moves = with.moves.clone();
     let open = move || -> Result<Arc<Recording>, BindFailure> {
         let b: Arc<dyn Bytes> = bytes.clone();
-        Ok(Arc::new(Recording::open(b, cache.clone())?))
+        let recording = Recording::open(b, cache.clone())?;
+        if moves.is_empty() {
+            return Ok(Arc::new(recording));
+        }
+        let channels = recording.channels();
+        let mut by = Vec::with_capacity(moves.len());
+        for (name, d) in &moves {
+            let c = (channels.iter().position(|c| c.name == *name))
+                .ok_or_else(|| format!("the recording has no channel {name} to move"))?;
+            by.push((c, *d));
+        }
+        Ok(Arc::new(recording.moved(&by)?))
     };
     Running::bind_aliased(
         &open,
