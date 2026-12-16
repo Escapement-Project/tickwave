@@ -334,6 +334,8 @@ export class TickwaveInset extends TickwaveElement {
         return this.#persistAnnotations;
       },
       decode: () => this.#persistenceDecode(),
+      // An inset never shapes its recording.
+      moved: () => false,
       shownName: (name) => this.#plot.shownName({ name }),
       timelineKey: () => this.#renderKey(),
       label: (said) => {

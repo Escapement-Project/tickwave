@@ -482,7 +482,10 @@ export class TickwaveView extends TickwaveElement {
       pan: (ticks) => this.#panBy(ticks),
       channels: () => this.getAttribute("channels"),
       setChannels: (names) => this.setAttribute("channels", names),
-      movesSettled: () => this.#decoding.movesSettled(),
+      movesSettled: () => {
+        this.#decoding.movesSettled();
+        this.#persistence.movesSettled();
+      },
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
@@ -510,6 +513,7 @@ export class TickwaveView extends TickwaveElement {
         return l.annotations.partial ? readAnnotations(l.src, this.getAttribute("annotations"), this.#annotationsText, null) : l.annotations;
       },
       decode: () => this.#decoding.decode,
+      moved: () => this.#editor.moves.length > 0,
       shownName: (name) => this.#plot.shownName({ name }),
       timelineKey: () => {
         this.#keyShown = null;

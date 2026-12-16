@@ -69,6 +69,8 @@ export interface PersistenceHost {
   /** The recording's annotations whole: a bundle's every part read. */
   annotations(): Promise<Resolved>;
   decode(): ViewDecode | null;
+  /** Whether the view shows a channel moved, as it shapes a capture: a fold refuses then. */
+  moved(): boolean;
   shownName(channel: string): string;
   /** The timeline's key, back in its place. */
   timelineKey(): void;
@@ -99,6 +101,8 @@ interface Fold {
   state: PersistState | null;
   /** Complete, refused or stopped: it goes no further. */
   ended: boolean;
+  /** Started while the view showed a channel moved, so refused. */
+  moved: boolean;
 }
 
 export class PersistenceView {
@@ -251,6 +255,15 @@ export class PersistenceView {
       void persisting.colours(looks).catch((e) => this.#host.fail(e));
     }
     this.#renderKey();
+  }
+
+  /** The view's moves have settled (`ShapingHost.movesSettled`): where a channel is moved now and
+   * wasn't as the fold started, or the other way round, it folds again, which refuses while any is
+   * moved and folds as before once none is. */
+  movesSettled(): void {
+    const f = this.#fold;
+    if (this.#id === null || !f || f.moved === this.#host.moved()) return;
+    void this.#start();
   }
 
   /** The plot's box changed size, or the pixel ratio did: laid out again. */
@@ -560,7 +573,8 @@ export class PersistenceView {
     }
     this.#stopFold();
     const seq = ++this.#seq;
-    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false };
+    const moved = this.#host.moved();
+    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, moved };
     this.#fold = fold;
     const stale = () => this.#fold !== fold;
     try {
@@ -594,7 +608,7 @@ export class PersistenceView {
       fold.grid = JSON.stringify(grid);
       fold.window = { start: grid.window[0], end: grid.window[1] };
       fold.ratio = this.#plot.ratio;
-      const given = this.#given(table, annotations, decoding !== null);
+      const given = { ...this.#given(table, annotations, decoding !== null), moved };
       const located = await withTail(target);
       if (stale()) return;
       // Before the worker's first push, which can say it completed.

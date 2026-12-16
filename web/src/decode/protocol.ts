@@ -60,6 +60,8 @@ export interface PersistGiven {
   readonly paint?: readonly { readonly span: readonly [number, number]; readonly role: string; readonly arrival: number }[];
   readonly roles?: readonly string[];
   readonly decode?: boolean;
+  /** The view shows a channel moved: the fold, which reads the recording as converted, refuses. */
+  readonly moved?: boolean;
 }
 
 /** Where a fold stands, its counts by its table's anchors: the occurrences folded, their totals
