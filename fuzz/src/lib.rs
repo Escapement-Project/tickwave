@@ -51,6 +51,10 @@ use escapement_tickwave_format::index::{Entry, PAGE_HEAD, PageHead, Table};
 use escapement_tickwave_format::parts::PartRow;
 use escapement_tickwave_format::record::{self, BlockHead, Kind, Next, OverviewHead};
 
+/// The bytes the view target's input begins with, which pick what it asks of the file the rest
+/// makes; a seed's are zeros.
+pub const VIEW_ASKS: usize = 96;
+
 /// Flags: a trailer after the last footer record, made for it.
 pub const AUTO_TRAILER: u8 = 1;
 /// Flags: the index pointed at the records written.
