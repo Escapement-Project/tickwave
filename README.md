@@ -125,7 +125,8 @@ one named after it, or the only `.toml` file beside the only recording. A folder
 files in it, but not those in folders inside it. Choose or drop several recordings, and a list under
 the toolbar names them, numbers in order, so you can open one at a time, each with the sidecar named
 after it. The list stays until you close it, or choose or drop other files. A sidecar chosen or
-dropped on its own while a recording is shown is read over it, as Open annotations… does.
+dropped on its own while a recording is shown is read over it, as Open annotations… does. Files
+that open as nothing say why and leave what is shown as it was.
 
 A capture converts as it opens, as on the Open page: a Saleae export's folder or its `.bin` files,
 or a sigrok `.sr` or `.vcd` file, every channel it offers under its own name. While it converts, the
@@ -146,9 +147,9 @@ and →, and Home on the start bar or End on the end bar keeps the channel's dat
 its end again. Time, at the end of a row, opens the channel's move and the span it keeps as fields,
 in ticks or as times such as `-40 ns`. They follow the grips and bars, and a time typed into one
 moves or trims the channel. Trim to the selection, on the bar under the toolbar, trims every channel
-to the span selected. A name typed for a channel shows in the plot and in the decoder dialog's
-channel choosers as you type it, and a channel you don't take leaves the plot. Take none, over the
-list, unticks every channel, and Take all ticks them again.
+to the span selected. A name typed for a channel shows in the plot, in the decoder dialog's channel
+choosers and in its words as you type it, and a channel you don't take leaves the plot. Take none,
+over the list, unticks every channel, and Take all ticks them again.
 
 Save, at the start of the bar, asks where to write the recording. It offers `<stem>.tickwave` beside
 the capture first, then wherever the last Save wrote. With the list and the plot as the capture
@@ -161,16 +162,19 @@ changed the list or the plot, or put notes or decoders on the capture, closing t
 another file asks first.
 
 Notes and decoders you add to a shaped capture go into the recording Save writes. The editor says so
-where it would name its sidecar file, and has no save of its own. A note on one channel moves with
-that channel, in the plot and in the editor's list and form, while the capture keeps it where it was
-written. Save carries the notes and decoders into a new sidecar for the saved recording, each
-channel under its new name, and the bar says what it carried and what it left out: notes outside the
-recording or on channels you didn't take, names of decoded items, and decoders reading a channel you
-didn't take. The new sidecar opens with the recording, not saved yet, and the editor's Save writes
-it beside the recording, asking first where a file is already there. Save with its sidecar, in
-Save's ▾ once there are notes or decoders to carry, writes the recording with the sidecar bundled in
-it instead, the recording opens with it as its own, and the bar says the sidecar saved in it holds
-what it carried. Shape again asks before it drops notes on the saved recording that aren't saved.
+where it would name its sidecar file, and has no save of its own. A capture takes no sidecar: Open
+annotations… is off while it is shaped, and a sidecar dropped on it is refused. A note on one
+channel moves with that channel, in the plot and in the editor's list and form, while the capture
+keeps it where it was written. While a channel is moved, the line over the plot says the decoders
+read the channels where the capture has them, and that the recording Save writes decodes them moved.
+Save carries the notes and decoders into a new sidecar for the saved recording, each channel under
+its new name, and the bar says what it carried and what it left out: notes outside the recording or
+on channels you didn't take, names of decoded items, and decoders reading a channel you didn't take.
+The new sidecar opens with the recording, not saved yet, and the editor's Save writes it beside the
+recording, asking first where a file is already there. Save with its sidecar, in Save's ▾ once there
+are notes or decoders to carry, writes the recording with the sidecar bundled in it instead, the
+recording opens with it as its own, and the bar says the sidecar saved in it holds what it carried.
+Shape again asks before it drops notes on the saved recording that aren't saved.
 
 Add…, after Open's controls on the toolbar, merges another recording with the one shown, as the Open
 page's Add does. Choose one or more recordings with their sidecars' files, a zip, or one capture;
@@ -370,14 +374,15 @@ uses that match what you type. Each edit you apply shows at once in the plot, th
 Annotations panel, before any save. While the editor is open the lane stays over the first row, and
 where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
 the channels shown". Save sidecar writes the active TOML, or creates one beside the recording, and
-the view stays where it is. Where it would write over a file other than the sidecar the editor
-read, it asks first. A sidecar read by its address or from a zip has no file on disk to write
-to, and nor has a new one for a recording read either way, so the first Save sidecar asks where,
-offering `<name>.annotations.toml` in your Downloads folder. Discard changes… puts the sidecar back
-as it was last saved, its decoders too. With the editor closed, the toolbar gives the editor's words
-while there are changes not saved. Closing the window, or opening anything else, asks first while
-there are changes not saved. Save a copy can write the sidecar with its included files or make a new
-`.tickwave` recording with the sidecar built in.
+the view stays where it is. Where it would write over a file other than the sidecar the editor read,
+it asks first, unless you chose that file in the save dialog, which has asked already. A sidecar
+read by its address or from a zip has no file on disk to write to, and nor has a new one for a
+recording read either way, so the first Save sidecar asks where, offering `<name>.annotations.toml`
+in your Downloads folder. Discard changes… puts the sidecar back as it was last saved, its decoders
+too. With the editor closed, the toolbar gives the editor's words while there are changes not saved.
+Closing the window, or opening anything else, asks first while there are changes not saved. Save a
+copy can write the sidecar with its included files or make a new `.tickwave` recording with the
+sidecar built in.
 
 Decoder settings from the active sidecar open with the recording. To add an analysis, choose
 Decoders, then Add decoder…; with nothing decoded yet, the same press starts decoding. A decoder you
