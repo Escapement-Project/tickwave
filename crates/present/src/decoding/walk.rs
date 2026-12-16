@@ -382,7 +382,7 @@ fn paint_of(w: &mut Walk, k: usize, lane: &Lane, item: &Item) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
@@ -426,7 +426,7 @@ mod tests {
     /// ticks from tick 8, a line reset, DPIDR read, SELECT, CSW and TAR written, then DRW to
     /// `transfers` transfers in all, every third a read. Transfer `j`'s bits start at tick
     /// 280 + 192 `j`.
-    fn swd(transfers: u32) -> Vec<u8> {
+    pub(in crate::decoding) fn swd(transfers: u32) -> Vec<u8> {
         let mut bits = vec![true; 60];
         bits.extend([false; 8]);
         transfer(&mut bits, false, true, 0x0, 0x2ba0_1477);
@@ -469,7 +469,7 @@ mod tests {
     }
 
     /// `file` opened, with a sidecar of version 1.3 holding `WIRE` and `body` where given.
-    fn opened(file: Vec<u8>, body: Option<&str>) -> Arc<Recording> {
+    pub(in crate::decoding) fn opened(file: Vec<u8>, body: Option<&str>) -> Arc<Recording> {
         let id = Footer::parse_file(&file).unwrap().header.content_id;
         let bytes: Arc<dyn Bytes> = Arc::new(file);
         let rec = Recording::open(bytes, Cache::new(64 << 20)).unwrap();
@@ -486,7 +486,7 @@ mod tests {
     }
 
     /// `WIRE` bound over `rec`.
-    fn bound(rec: &Arc<Recording>, options: &DecodeOptions) -> Running {
+    pub(in crate::decoding) fn bound(rec: &Arc<Recording>, options: &DecodeOptions) -> Running {
         bound_to(rec, WIRE, options)
     }
 

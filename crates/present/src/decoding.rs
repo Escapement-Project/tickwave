@@ -1,9 +1,9 @@
 //! A decode view's analyses as a recipe binds them over a recording: the host's forward pass,
 //! what each analysis draws, the window chains a view derives, the recording's decode record where
 //! it is current, the sidecar's aliases of decoded items, and a persistence view's walk over a span
-//! (`walk_span`). A host runs it where it chooses, as egui's `Decode` runs it on a worker thread:
-//! it steps the host and calls `after_step`, hands it the window its view shows with `ask`, and
-//! reads what each analysis draws with `source`.
+//! (`walk_span`), which `persist::Feed` hands to its fold. A host runs it where it chooses, as
+//! egui's `Decode` runs it on a worker thread: it steps the host and calls `after_step`, hands it
+//! the window its view shows with `ask`, and reads what each analysis draws with `source`.
 //!
 //! The forward pass keeps no items. Each analysis's tally of what it decoded, counted as items
 //! close, draws zoomed out; zoomed in, the window the view shows and a width either side of it
@@ -18,6 +18,7 @@
 //! reads the record again for the analyses as changed.
 
 pub mod cite;
+pub mod persist;
 pub mod settings;
 mod walk;
 
