@@ -1,0 +1,132 @@
+{
+  "about": "The merged axis, names and sources: what a merge of these recordings with no settings puts on its axis. The Open page's preview (web/src/merged-source.ts) and import::merge both give it, so the page's preview and the native viewer's, which is the merge's own output, show the same channels at the same ticks. Each input is a recording: its stem, its rate, its length in its own ticks, and its channels, as its file lists them, stored ones before derived ones. A channel ends at the length unless it gives its `end` on the input's axis. A digital channel has one edge, at tick 1, an analog one a sample every tick from 0, and a derived one multiplies its operands. An input of one source has it at its own rate, at tick 0. An input of several gives them, each channel its `source`, and `parts` says how import makes it: a merge of those recordings, each moved by its `align` in that merge's ticks. Expected values are worked by hand. `ratios` are each input's ticks in merged ticks. `channels` are each channel's merged name and its input, derived ones included, a derived one's input its operands', and in no order: the merged header lists every derived channel after every stored one, the preview each input's after its own. `sources` are the merged recording's, in order, as [rate, origin, align], and `derived` each derived channel's operands by their merged names.",
+  "source": "web/src/merged-source.ts (MergedSource, mergedTimebase, mergeAxis, uniqueNames); crates/import/src/merge.rs (merge, merged_timebase, fastest_rate, unique)",
+  "cases": [
+    {
+      "name": "one rate",
+      "inputs": [
+        { "stem": "a", "timebase": [96000000, 1], "length": 300, "channels": [{ "name": "CLK", "kind": "digital" }, { "name": "I", "kind": "analog", "unit": "A" }] },
+        { "stem": "b", "timebase": [96000000, 1], "length": 200, "channels": [{ "name": "CLK", "kind": "digital" }, { "name": "V", "kind": "analog", "unit": "V" }] }
+      ],
+      "expect": {
+        "timebase": [96000000, 1],
+        "ratios": [[1, 1], [1, 1]],
+        "length": 300,
+        "channels": [["CLK", 0], ["I", 0], ["b/CLK", 1], ["V", 1]],
+        "sources": [[[96000000, 1], 0, null], [[96000000, 1], 0, null]],
+        "derived": []
+      },
+      "note": "One rate is its own multiple. b's CLK clashes with a's and takes b's stem; V doesn't clash. The longer input sets the length."
+    },
+    {
+      "name": "rates at a multiple",
+      "inputs": [
+        { "stem": "a", "timebase": [2000000, 1], "length": 10, "channels": [{ "name": "A", "kind": "digital" }] },
+        { "stem": "b", "timebase": [3000000, 1], "length": 10, "channels": [{ "name": "B", "kind": "digital" }] }
+      ],
+      "expect": {
+        "timebase": [6000000, 1],
+        "ratios": [[3, 1], [2, 1]],
+        "length": 30,
+        "channels": [["A", 0], ["B", 1]],
+        "sources": [[[2000000, 1], 0, null], [[3000000, 1], 0, null]],
+        "derived": []
+      },
+      "note": "lcm(2 MHz, 3 MHz) = 6 MHz: a tick of a is 3 merged ones, of b 2. a's 10 ticks are 30, b's 20."
+    },
+    {
+      "name": "rates with denominators",
+      "inputs": [
+        { "stem": "a", "timebase": [3, 2], "length": 4, "channels": [{ "name": "A", "kind": "digital" }] },
+        { "stem": "b", "timebase": [5, 4], "length": 3, "channels": [{ "name": "B", "kind": "digital" }] }
+      ],
+      "expect": {
+        "timebase": [15, 2],
+        "ratios": [[5, 1], [6, 1]],
+        "length": 20,
+        "channels": [["A", 0], ["B", 1]],
+        "sources": [[[3, 2], 0, null], [[5, 4], 0, null]],
+        "derived": []
+      },
+      "note": "The multiple of 3/2 and 5/4 ticks a second is lcm(3, 5) / gcd(2, 4) = 15/2: 5 merged ticks a tick of a, 6 of b. a's 4 ticks are 20, b's 3 are 18."
+    },
+    {
+      "name": "rates whose multiple passes 2^53 merge at the fastest",
+      "inputs": [
+        { "stem": "fast", "timebase": [5559060566555523, 1], "length": 200, "channels": [{ "name": "F", "kind": "digital" }] },
+        { "stem": "slow", "timebase": [4503599627370496, 1], "length": 200, "channels": [{ "name": "S", "kind": "digital" }] }
+      ],
+      "expect": {
+        "timebase": [5559060566555523, 1],
+        "ratios": [[1, 1], [5559060566555523, 4503599627370496]],
+        "length": 246,
+        "channels": [["F", 0], ["S", 1]],
+        "sources": [[[5559060566555523, 1], 0, null], [[4503599627370496, 1], 0, null]],
+        "derived": []
+      },
+      "note": "3^33 and 2^52 ticks a second share no factor, so their multiple is their product, past 2^53: the axis ticks at the faster, 3^33, and a tick of slow is 3^33 / 2^52 merged ones, about 1.234. Its 200 ticks end at floor(200 x 3^33 / 2^52) = 246, past fast's 200. A rule that took the multiple anyway, or the slower rate, gives another timebase."
+    },
+    {
+      "name": "a name clashing twice takes its stem, then its stem numbered",
+      "inputs": [
+        { "stem": "a", "timebase": [1000000, 1], "length": 10, "channels": [{ "name": "CLK", "kind": "digital" }] },
+        { "stem": "b", "timebase": [1000000, 1], "length": 10, "channels": [{ "name": "CLK", "kind": "digital" }] },
+        { "stem": "b", "timebase": [1000000, 1], "length": 10, "channels": [{ "name": "CLK", "kind": "digital" }] }
+      ],
+      "expect": {
+        "timebase": [1000000, 1],
+        "ratios": [[1, 1], [1, 1], [1, 1]],
+        "length": 10,
+        "channels": [["CLK", 0], ["b/CLK", 1], ["b-2/CLK", 2]],
+        "sources": [[[1000000, 1], 0, null], [[1000000, 1], 0, null], [[1000000, 1], 0, null]],
+        "derived": []
+      },
+      "note": "Two inputs of one stem, as two folders' b.tickwave: the third input's CLK finds b/CLK taken too, and takes b-2/CLK, not b/CLK again."
+    },
+    {
+      "name": "derived channels follow their operands' names",
+      "inputs": [
+        { "stem": "a", "timebase": [96000000, 1], "length": 960, "channels": [{ "name": "V", "kind": "analog", "unit": "V" }, { "name": "I", "kind": "analog", "unit": "A" }, { "name": "P", "kind": "derived", "unit": "W", "operands": ["I", "V"] }] },
+        { "stem": "b", "timebase": [96000000, 1], "length": 960, "channels": [{ "name": "V", "kind": "analog", "unit": "V" }, { "name": "I", "kind": "analog", "unit": "A" }, { "name": "P", "kind": "derived", "unit": "W", "operands": ["I", "V"] }] }
+      ],
+      "expect": {
+        "timebase": [96000000, 1],
+        "ratios": [[1, 1], [1, 1]],
+        "length": 960,
+        "channels": [["V", 0], ["I", 0], ["P", 0], ["b/V", 1], ["b/I", 1], ["b/P", 1]],
+        "sources": [[[96000000, 1], 0, null], [[96000000, 1], 0, null]],
+        "derived": [["P", ["I", "V"]], ["b/P", ["b/I", "b/V"]]]
+      },
+      "note": "b's P clashes as its operands do, and its operands are their merged names."
+    },
+    {
+      "name": "an input of two sources brings both, restated",
+      "inputs": [
+        {
+          "stem": "m",
+          "timebase": [12000000000, 1],
+          "length": 38500,
+          "channels": [{ "name": "CLK", "kind": "digital", "source": 0, "end": 24000 }, { "name": "y/CLK", "kind": "digital", "source": 1 }, { "name": "I", "kind": "analog", "unit": "A", "source": 1 }],
+          "sources": [{ "timebase": [500000000, 1], "origin": 0, "align": null }, { "timebase": [96000000, 1], "origin": 1000, "align": 1000 }],
+          "parts": {
+            "inputs": [
+              { "stem": "x", "timebase": [500000000, 1], "length": 1000, "channels": [{ "name": "CLK", "kind": "digital" }] },
+              { "stem": "y", "timebase": [96000000, 1], "length": 300, "channels": [{ "name": "CLK", "kind": "digital" }, { "name": "I", "kind": "analog", "unit": "A" }] }
+            ],
+            "align": [null, "1000"]
+          }
+        },
+        { "stem": "c", "timebase": [36000000000, 1], "length": 3000, "channels": [{ "name": "X", "kind": "digital" }] }
+      ],
+      "expect": {
+        "timebase": [36000000000, 1],
+        "ratios": [[3, 1], [1, 1]],
+        "length": 115500,
+        "channels": [["CLK", 0], ["y/CLK", 0], ["I", 0], ["X", 1]],
+        "sources": [[[500000000, 1], 0, null], [[96000000, 1], 3000, 3000], [[36000000000, 1], 0, null]],
+        "derived": []
+      },
+      "note": "m is x and y merged at 12 GHz, y moved 1,000 merged ticks later: its sources keep their rates, y's origin and align at 1,000. With c at 36 GHz, a tick of m is 3 merged ones: y's origin and align become 3,000, and its channels end at 3 x (1,000 + 300 x 125) = 115,500. Each channel keeps its source, so m's two sources come before c's."
+    }
+  ]
+}

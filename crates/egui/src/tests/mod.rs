@@ -11,6 +11,9 @@ mod ease;
 mod fallback;
 mod gestures;
 mod graph;
+mod grips;
+mod groups;
+mod heads;
 mod host;
 mod keys;
 mod lanes;
@@ -24,6 +27,7 @@ mod record;
 mod roles;
 mod rows;
 mod select;
+mod shape;
 mod strip;
 mod tail;
 mod viewer;
@@ -599,6 +603,12 @@ pub struct Host {
         expect(dead_code, reason = "a decode view frames")
     )]
     pub frame: Option<std::ops::Range<i64>>,
+    /// The shape the rows draw at, where a test shapes them (`Graph::shaping`).
+    pub shape: Option<crate::ShapeState>,
+    /// The names the rows show channels under (`Graph::names`).
+    pub names: Vec<(usize, &'static str)>,
+    /// What each frame's grips, bars and keys changed of the shape, in order.
+    pub shape_changes: Vec<crate::ShapeChange>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -663,6 +673,9 @@ pub fn harness_sized(
         note_rules: false,
         overlays: None,
         frame: None,
+        shape: None,
+        names: Vec::new(),
+        shape_changes: Vec::new(),
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -738,6 +751,12 @@ pub fn harness_sized(
             if let Some(overlays) = &host.overlays {
                 graph = graph.overlays(Some(overlays));
             }
+            if let Some(shape) = &mut host.shape {
+                graph = graph.shaping(shape);
+            }
+            if !host.names.is_empty() {
+                graph = graph.names(&host.names);
+            }
             #[cfg(feature = "decode")]
             if let Some(item) = host.frame.take() {
                 graph = graph.frame(item);
@@ -747,6 +766,8 @@ pub fn harness_sized(
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
+            host.shape_changes
+                .extend(host.shown.as_ref().and_then(|s| s.shape_change));
             if host.strip {
                 host.strip_id = Some(ui.make_persistent_id(IdSalt::new(STRIP_SALT)));
                 let response = ui.add(

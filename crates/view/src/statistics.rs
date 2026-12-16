@@ -362,13 +362,15 @@ impl Recording {
         r: &Reading,
         interval: Range<i64>,
     ) -> Result<Statistics, Error> {
-        // Each channel's place over the interval alone: a list in pages reads only the pages it
-        // needs.
-        let span = interval.start.max(0)..interval.end.min(self.length).max(interval.start.max(0));
         let channels = (0..self.places.len())
             .map(|c| match self.places.get(c) {
                 Some(Place::Analog { .. }) => {
-                    let place = self.place_over(r, c, span.clone())?;
+                    // The interval moved back by the channel's move, and its place over that
+                    // alone: a list in pages reads only the pages it needs.
+                    let (interval, _) = self.back(c, interval.clone());
+                    let start = interval.start.max(0);
+                    let span = start..interval.end.min(self.length).max(start);
+                    let place = self.place_over(r, c, span)?;
                     self.channel_statistics(r, c, &place, &interval).map(Some)
                 }
                 _ => Ok(None),

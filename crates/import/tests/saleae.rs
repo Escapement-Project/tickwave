@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use common::saleae_v0::v1_to_v0;
 use escapement_tickwave_format::model::{
     ChannelData, Gap, RateOrigin, Ratio, Sample, Samples, SourceFormat,
 };
@@ -502,41 +503,11 @@ fn reads_session50() {
     }
 }
 
-/// Rewrites a version 1 file as Logic 8, Logic Pro 8 and Logic Pro 16 write it, in version 0:
-/// no chunk count, and no rate in a digital file or trigger in an analog one.
-fn v1_to_v0(v1: &[u8]) -> Vec<u8> {
-    let kind = i32::from_le_bytes(v1[12..16].try_into().unwrap());
-    let mut v0 = v1[..8].to_vec();
-    v0.extend(0i32.to_le_bytes());
-    v0.extend(kind.to_le_bytes());
-    match kind {
-        // initial, begin, end, count, times
-        0 => {
-            v0.extend(&v1[24..28]);
-            v0.extend(&v1[36..]);
-        }
-        // begin, rate as u64, downsample, count, samples
-        1 => {
-            v0.extend(&v1[24..32]);
-            let rate = f64::from_le_bytes(v1[40..48].try_into().unwrap());
-            v0.extend((rate as u64).to_le_bytes());
-            v0.extend(&v1[48..]);
-        }
-        _ => panic!("type {kind}"),
-    }
-    v0
-}
-
 /// A version 0 copy of the export in `src`, in a fresh directory.
 fn v0_copy(src: &str, test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let v1 = fs::read(entry.path()).unwrap();
-        fs::write(dir.join(entry.file_name()), v1_to_v0(&v1)).unwrap();
-    }
+    common::saleae_v0::v0_copy(Path::new(src), &dir);
     dir
 }
 

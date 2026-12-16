@@ -1,7 +1,9 @@
 // What a set of chosen or dropped files opens as, told apart by their names: a recording with its
 // sidecar's files, a list of recordings to choose from, zips to unzip first, a capture to convert,
-// or nothing, in words. The native viewer takes a set by the same rule, both held to
-// testdata/view/files.json.
+// or nothing, in words; which capture a set converts; and what a set added to a merge brings. The
+// native viewer takes a set by the same rules, both held to testdata/view/files.json.
+
+import type { SourceKind } from "../web/src/convert/protocol.ts";
 
 /** A recording, its sidecar's files, a capture to convert, and a zip, told apart by name. */
 export const RECORDING = /\.tickwave$/i;
@@ -44,10 +46,7 @@ export function taken(names: readonly string[]): Taken {
     if (recordings.length === 0) return { take: "refuse", say: SIDECAR_ALONE };
     const tomls = sidecar.filter((i) => /\.toml$/i.test(names[i]));
     const jsonl = sidecar.filter((i) => !tomls.includes(i));
-    /** The recording's own sidecar, named after it; or the only one, beside the only recording. */
-    const handOf = (r: number) =>
-      tomls.find((t) => names[t].toLowerCase() === names[r].replace(RECORDING, ".annotations.toml").toLowerCase()) ??
-      (recordings.length === 1 && tomls.length === 1 ? tomls[0] : null);
+    const handOf = (r: number) => handWritten(names, r, recordings, tomls);
     if (recordings.length === 1) {
       const hand = handOf(recordings[0]);
       return { take: "open", recording: recordings[0], sidecar: hand === null ? [] : [hand, ...jsonl] };
@@ -57,4 +56,78 @@ export function taken(names: readonly string[]): Taken {
   }
   if (names.some((n) => CAPTURE.test(n))) return { take: "convert" };
   return { take: "refuse", say: NOTHING_HERE };
+}
+
+/** Recording `r`'s hand-written sidecar, of the `.toml` files `tomls` among the files named
+ * `names`: the one named after it, in any case; or the only one, beside the only recording of
+ * `recordings`. */
+function handWritten(names: readonly string[], r: number, recordings: readonly number[], tomls: readonly number[]): number | null {
+  const own = names[r].replace(RECORDING, ".annotations.toml").toLowerCase();
+  return tomls.find((t) => names[t].toLowerCase() === own) ?? (recordings.length === 1 && tomls.length === 1 ? tomls[0] : null);
+}
+
+export const ONE_CAPTURE = "Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+
+/** A capture to convert: its kind, its files by their places in the set, and the name its
+ * recording takes, without .tickwave; or why the set isn't one capture. */
+export type CaptureFiles =
+  | { readonly kind: SourceKind; readonly files: readonly number[]; readonly stem: string }
+  | { readonly refuse: string };
+
+/** The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr or
+ * .vcd file, named after itself, or a Saleae export's .bin files, named after their folder. */
+export function capture(names: readonly string[], folder: string | null): CaptureFiles {
+  return captureOf(names, folder, ONE_CAPTURE);
+}
+
+/** `capture`, saying `refuse` where the files hold more than one. */
+function captureOf(names: readonly string[], folder: string | null, refuse: string): CaptureFiles {
+  const at = (end: RegExp) => names.flatMap((n, i) => (end.test(n) ? [i] : []));
+  const sr = at(/\.sr$/i);
+  const vcd = at(/\.vcd$/i);
+  const bin = at(/\.bin$/i);
+  const singles = [...sr, ...vcd];
+  if (singles.length > 1 || (singles.length === 1 && bin.length > 0)) return { refuse };
+  if (singles.length === 1) return { kind: sr.length ? "sigrok" : "vcd", files: singles, stem: names[singles[0]].replace(/\.(sr|vcd)$/i, "") };
+  return { kind: "saleae", files: bin, stem: folder ?? "capture" };
+}
+
+export const NOTHING_TO_ADD =
+  "There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, or a sigrok .sr or .vcd file.";
+export const ONE_CAPTURE_TO_ADD = "Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+
+/** A recording a merge takes, with its sidecar's files: its hand-written one, then every `.jsonl`
+ * of the set; none where it has no hand-written one. */
+export interface Joining {
+  readonly recording: number;
+  readonly sidecar: readonly number[];
+}
+
+/** What a set added to a merge brings, its files by their places in it. */
+export type Added =
+  /** Unzip `zips` first, then add their files with `rest`. */
+  | { readonly add: "unzip"; readonly zips: readonly number[]; readonly rest: readonly number[] }
+  /** The recordings join in the set's order, then the capture converts whole and joins, where
+   * there is one. */
+  | { readonly add: "join"; readonly recordings: readonly Joining[]; readonly capture: CaptureFiles | null }
+  | { readonly add: "refuse"; readonly say: string };
+
+/** What the files named `names`, `folder` the folder or zip they came from, add to a merge. */
+export function added(names: readonly string[], folder: string | null): Added {
+  const at = (test: (n: string) => boolean) => names.flatMap((n, i) => (test(n) ? [i] : []));
+  const zips = at((n) => ZIP.test(n));
+  if (zips.length > 0) return { add: "unzip", zips, rest: at((n) => !ZIP.test(n)) };
+  const recordings = at((n) => RECORDING.test(n));
+  const captures = at((n) => CAPTURE.test(n));
+  if (recordings.length === 0 && captures.length === 0) return { add: "refuse", say: NOTHING_TO_ADD };
+  const tomls = at((n) => /\.toml$/i.test(n));
+  const jsonl = at((n) => /\.jsonl$/i.test(n));
+  return {
+    add: "join",
+    recordings: recordings.map((recording) => {
+      const h = handWritten(names, recording, recordings, tomls);
+      return { recording, sidecar: h === null ? [] : [h, ...jsonl] };
+    }),
+    capture: captures.length > 0 ? captureOf(names, folder, ONE_CAPTURE_TO_ADD) : null,
+  };
 }

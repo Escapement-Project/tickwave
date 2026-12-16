@@ -3,7 +3,7 @@
 
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
-import { initSync, convert, describe } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import { initSync, convert, describe, merge } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { DEFAULTS, request, type Described, type Pass, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 
 let memory: WebAssembly.Memory | null = null;
@@ -53,6 +53,19 @@ export function convertFiles(kind: SourceKind, paths: string[], settings: Partia
     const out = convert(request(kind, files, { ...DEFAULTS, ...settings }));
     try {
       return { file: out.file, codes: JSON.parse(out.codes) };
+    } finally {
+      out.free();
+    }
+  });
+}
+
+/** Merges the recordings at `paths` with the request the browser's worker sends, which `request`
+ * makes from the files as the module names them, in the order of `paths`. */
+export function mergeFiles(paths: string[], request: (files: { id: number; name: string; size: number }[]) => object): { file: Uint8Array; report: string[] } {
+  return withFiles(paths, {}, (files) => {
+    const out = merge(JSON.stringify(request(files)));
+    try {
+      return { file: out.file, report: JSON.parse(out.report) };
     } finally {
       out.free();
     }

@@ -1,0 +1,209 @@
+{
+  "about": "What the Open page says of a capture as it converts and shapes it, and the native viewer with it: the capture's name and what it holds, each channel's place in it, what the reader left out, why there is nothing to convert or the conversion failed, each pass under way and how far it has got, the recording's size and how each analog channel is stored, a channel's move and trim as its Time fields write and read them, what shaping says it can't do, what its decoders say while a channel is moved, and what Save refuses in the list: the channels it takes, each `[its name in the capture, its name as typed]`, and the metadata field's lines, a refusal as `{\"refuse\": …}`; and of a merge, its table's heading, its facts and its head rows' labels, a recording's name in it and its own, and why one wasn't added. The merge's rows the native viewer doesn't read are marked `only` `web`. A timebase is ticks a second, `num` over `den`; a Time field that reads as no time is `unreadable`. `kind` is a capture's kind as the converter names it: `saleae`, `sigrok` or `vcd`. A pass is `check`, `codes` or `encode`. `skipped` and `codes` are lists of pairs: a name and why it was left out, or a name and the bits of its exact codes, null where it is stored as floats.",
+  "source": "site/capture.ts",
+  "tests": [
+    {
+      "name": "capture_name: the capture's heading",
+      "rows": [
+        {"fn":"capture_name","args":{"kind":"saleae","stem":"identify-swd","file":"digital_3_0.bin"},"expect":"identify-swd","note":"An export by the name its recording takes, its folder's."},
+        {"fn":"capture_name","args":{"kind":"vcd","stem":"demo-logic","file":"demo-logic.vcd"},"expect":"demo-logic.vcd","note":"A file by its own name."},
+        {"fn":"capture_name","args":{"kind":"sigrok","stem":"demo-mixed","file":"demo-mixed.sr"},"expect":"demo-mixed.sr","note":"A sigrok session is one file too."}
+      ]
+    },
+    {
+      "name": "capture_facts: what the capture is and offers",
+      "rows": [
+        {"fn":"capture_facts","args":{"kind":"saleae","channels":3,"unitless":[]},"expect":"a Saleae Logic 2 binary export, with 3 channels tickwave can take.","note":"Every analog channel has a unit, or there is none."},
+        {"fn":"capture_facts","args":{"kind":"sigrok","channels":1,"unitless":[]},"expect":"a sigrok session, with one channel tickwave can take.","note":"One channel, in words."},
+        {"fn":"capture_facts","args":{"kind":"vcd","channels":12,"unitless":["top.vref"]},"expect":"a value change dump, with 12 channels tickwave can take. top.vref has no unit in the capture: type one under Unit to give its values one.","note":"One analog channel without a unit."},
+        {"fn":"capture_facts","args":{"kind":"sigrok","channels":4,"unitless":["A0","A1"]},"expect":"a sigrok session, with 4 channels tickwave can take. A0 and A1 have no unit in the capture: type one under Unit to give their values one.","note":"Two, joined by and."},
+        {"fn":"capture_facts","args":{"kind":"sigrok","channels":4,"unitless":["A0","A1","A2"]},"expect":"a sigrok session, with 4 channels tickwave can take. A0, A1 and A2 have no unit in the capture: type one under Unit to give their values one.","note":"Three: commas, then and before the last."},
+        {"fn":"capture_facts","args":{"kind":"saleae","channels":0,"unitless":[]},"expect":"a Saleae Logic 2 binary export, with 0 channels tickwave can take.","note":"None, as a number."}
+      ]
+    },
+    {
+      "name": "channel_about: a channel's place in the capture",
+      "rows": [
+        {"fn":"channel_about","args":{"analog":false,"count":15286},"expect":"digital, 15,286 edges","note":"Thousands set off by commas, as en-GB writes them."},
+        {"fn":"channel_about","args":{"analog":true,"count":50000},"expect":"analog, 50,000 samples","note":"An analog channel's samples."},
+        {"fn":"channel_about","args":{"analog":false,"count":1234567},"expect":"digital, 1,234,567 edges","note":"A comma every three digits."},
+        {"fn":"channel_about","args":{"analog":false,"count":999},"expect":"digital, 999 edges","note":"No comma under a thousand."},
+        {"fn":"channel_about","args":{"analog":false,"count":0},"expect":"digital, 0 edges","note":"A channel that never changes."},
+        {"fn":"channel_about","args":{"analog":true,"count":null},"expect":"analog","note":"A capture that states no count before it is read."}
+      ]
+    },
+    {
+      "name": "recording_about: a channel's place in its recording, in a merge's table",
+      "rows": [
+        {"fn":"recording_about","args":{"analog":true,"unit":"V"},"expect":"analog, V","note":"An analog channel with its unit."},
+        {"fn":"recording_about","args":{"analog":true,"unit":""},"expect":"analog","note":"One whose recording states no unit: no comma."},
+        {"fn":"recording_about","args":{"analog":false,"unit":null},"expect":"digital","note":"A digital channel has no unit."}
+      ]
+    },
+    {
+      "name": "left_out: what the reader left out",
+      "rows": [
+        {"fn":"left_out","args":{"skipped":[]},"expect":"","note":"Nothing left out: nothing said."},
+        {"fn":"left_out","args":{"skipped":[["notes.bin","not a Saleae binary export"]]},"expect":"Left out: notes.bin: not a Saleae binary export.","note":"One, with why."},
+        {"fn":"left_out","args":{"skipped":[["D2","disabled"],["top.str","a string signal"]]},"expect":"Left out: D2: disabled; top.str: a string signal.","note":"Several, set off by semicolons."}
+      ]
+    },
+    {
+      "name": "refusals: nothing to convert, or a conversion that failed",
+      "rows": [
+        {"fn":"no_channels","args":{"name":"empty.vcd"},"expect":"empty.vcd has no channels tickwave can take.","note":"A capture whose channels the reader all left out."},
+        {"fn":"unread","args":{"kind":"saleae","file":"digital_0.bin","message":"digital_0.bin: too short for a Saleae header"},"expect":"The export couldn't be read: digital_0.bin: too short for a Saleae header","note":"An export, as a whole."},
+        {"fn":"unread","args":{"kind":"vcd","file":"broken.vcd","message":"line 3: no $enddefinitions"},"expect":"broken.vcd couldn't be read: line 3: no $enddefinitions","note":"A file, by its name."},
+        {"fn":"failed","args":{"message":"encoding: out of space","merging":false},"expect":"The conversion failed: encoding: out of space","note":"A conversion."},
+        {"fn":"failed","args":{"message":"encoding: out of space","merging":true},"expect":"The merge failed: encoding: out of space","note":"A merge."}
+      ]
+    },
+    {
+      "name": "pass_label and pass_count: a pass under way",
+      "rows": [
+        {"fn":"pass_label","args":{"pass":"check","channel":"","merging":false},"expect":"Checking the export's edges","note":"A Saleae export's edges, read once first."},
+        {"fn":"pass_label","args":{"pass":"codes","channel":"VTREF","merging":false},"expect":"Looking for exact codes in VTREF","note":"An analog channel's codes, by its name."},
+        {"fn":"pass_label","args":{"pass":"encode","channel":"","merging":false},"expect":"Encoding","note":"The recording written."},
+        {"fn":"pass_label","args":{"pass":"encode","channel":"","merging":true},"expect":"Merging","note":"A merge's writing."},
+        {"fn":"pass_count","args":{"taken":65536,"total":131072},"expect":"65,536 of 131,072","note":"Items taken of the pass's items."},
+        {"fn":"pass_count","args":{"taken":0,"total":0},"expect":"0 of 0","note":"A pass with nothing to take."}
+      ]
+    },
+    {
+      "name": "took and stored: what the conversion found",
+      "rows": [
+        {"fn":"took","args":{"size":5209,"seconds":0.0521,"merged":false},"expect":"5.1 KiB, converted in 0.1 s","note":"5209 / 1024 = 5.087 KiB; under 10 s, one decimal."},
+        {"fn":"took","args":{"size":124008,"seconds":0.25,"merged":false},"expect":"121 KiB, converted in 0.3 s","note":"124008 / 1024 = 121.1 KiB. 0.25 is a tie, and toFixed takes the larger of the two: 0.3. Round-half-to-even would give 0.2."},
+        {"fn":"took","args":{"size":124008,"seconds":0.35,"merged":false},"expect":"121 KiB, converted in 0.3 s","note":"0.35 as a double is 0.34999999999999997, below the tie."},
+        {"fn":"took","args":{"size":1023,"seconds":9.96,"merged":false},"expect":"1023 bytes, converted in 10.0 s","note":"Under 10, so a decimal, and it rounds to 10.0."},
+        {"fn":"took","args":{"size":1023,"seconds":10.0,"merged":false},"expect":"1023 bytes, converted in 10 s","note":"10 s itself is no longer under 10: a whole number."},
+        {"fn":"took","args":{"size":1023,"seconds":10.5,"merged":false},"expect":"1023 bytes, converted in 11 s","note":"10 s and over, a whole number: Math.round takes the half up."},
+        {"fn":"took","args":{"size":124008,"seconds":12.4,"merged":true},"expect":"121 KiB, merged in 12 s","note":"A merge's."},
+        {"fn":"stored","args":{"codes":[]},"expect":"","note":"No analog channel: nothing said."},
+        {"fn":"stored","args":{"codes":[["VTREF",12]]},"expect":"VTREF (12 bits) is stored exactly, as the capture's whole-number codes.","note":"One channel's codes."},
+        {"fn":"stored","args":{"codes":[["VTREF",12],["I",10]]},"expect":"VTREF (12 bits) and I (10 bits) are stored exactly, as the capture's whole-number codes.","note":"Two, each with its bits."},
+        {"fn":"stored","args":{"codes":[["EN",1]]},"expect":"EN (1 bit) is stored exactly, as the capture's whole-number codes.","note":"One bit, in the singular."},
+        {"fn":"stored","args":{"codes":[["A0",null]]},"expect":"A0 is stored as 32-bit floating point, to about 7 significant digits.","note":"Values with no exact codes."},
+        {"fn":"stored","args":{"codes":[["VTREF",12],["A0",null],["A1",null]]},"expect":"VTREF (12 bits) is stored exactly, as the capture's whole-number codes. A0 and A1 are stored as 32-bit floating point, to about 7 significant digits.","note":"Codes first, then floats, each in the list's order."}
+      ]
+    },
+    {
+      "name": "ticks_of and time_of: a channel's move and trim in its Time fields",
+      "rows": [
+        {"fn":"ticks_of","args":{"text":"","timebase":{"num":1000000000,"den":1}},"expect":null,"note":"An empty field: no time."},
+        {"fn":"ticks_of","args":{"text":"  ","timebase":{"num":1000000000,"den":1}},"expect":null,"note":"Spaces alone are empty too."},
+        {"fn":"ticks_of","args":{"text":"1234","timebase":{"num":1000000000,"den":1}},"expect":1234,"note":"Ticks as written."},
+        {"fn":"ticks_of","args":{"text":"-40","timebase":{"num":1000000000,"den":1}},"expect":-40,"note":"Ticks before the recorded place."},
+        {"fn":"ticks_of","args":{"text":"-40 ns","timebase":{"num":1000000000,"den":1}},"expect":-40,"note":"A time before, at a tick a nanosecond."},
+        {"fn":"ticks_of","args":{"text":"1.2 ms","timebase":{"num":1000000000,"den":1}},"expect":1200000,"note":"A decimal with its unit."},
+        {"fn":"ticks_of","args":{"text":" 40ns ","timebase":{"num":1000000000,"den":1}},"expect":40,"note":"No space before the unit, and spaces around."},
+        {"fn":"ticks_of","args":{"text":"40 µs","timebase":{"num":1000000000,"den":1}},"expect":40000,"note":"The micro sign."},
+        {"fn":"ticks_of","args":{"text":"0.4 ns","timebase":{"num":1000000000,"den":1}},"expect":0,"note":"To the nearest tick."},
+        {"fn":"ticks_of","args":{"text":"0.5 ns","timebase":{"num":1000000000,"den":1}},"expect":1,"note":"A half away from zero."},
+        {"fn":"ticks_of","args":{"text":"-0.5 ns","timebase":{"num":1000000000,"den":1}},"expect":-1,"note":"A half away from zero, before."},
+        {"fn":"ticks_of","args":{"text":"-40 ns","timebase":{"num":50000000,"den":1}},"expect":-2,"note":"At 50 MHz a tick is 20 ns."},
+        {"fn":"ticks_of","args":{"text":"30 ns","timebase":{"num":50000000,"den":1}},"expect":2,"note":"A tick and a half, away from zero."},
+        {"fn":"ticks_of","args":{"text":"2 s","timebase":{"num":3,"den":1}},"expect":6,"note":"At 3 ticks a second."},
+        {"fn":"ticks_of","args":{"text":"12 parsecs","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A unit that isn't a time's."},
+        {"fn":"ticks_of","args":{"text":"ns","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A unit with no number."},
+        {"fn":"ticks_of","args":{"text":"1,5 ms","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A comma isn't a decimal point."},
+        {"fn":"ticks_of","args":{"text":"- 40","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A sign apart from its number."},
+        {"fn":"ticks_of","args":{"text":"+40","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A plus sign isn't taken."},
+        {"fn":"ticks_of","args":{"text":"1.5","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"A decimal needs its unit."},
+        {"fn":"ticks_of","args":{"text":"40 NS","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"Units are lower case."},
+        {"fn":"ticks_of","args":{"text":"40 ns\u0085","timebase":{"num":1000000000,"den":1}},"expect":"unreadable","note":"JavaScript's trim leaves U+0085, which a unit can't end with."},
+        {"fn":"time_of","args":{"ticks":-40,"timebase":{"num":1000000000,"den":1}},"expect":"-40 ns","note":"Before the recorded place."},
+        {"fn":"time_of","args":{"ticks":40,"timebase":{"num":1000000000,"den":1}},"expect":"40 ns","note":"After it."},
+        {"fn":"time_of","args":{"ticks":0,"timebase":{"num":1000000000,"den":1}},"expect":"0 ns","note":"A kept span's end at tick 0."},
+        {"fn":"time_of","args":{"ticks":1200000,"timebase":{"num":1000000000,"den":1}},"expect":"1.200000 ms","note":"To the digit of a tick."},
+        {"fn":"time_of","args":{"ticks":376716000,"timebase":{"num":1000000000,"den":1}},"expect":"376.716000 ms","note":"A kept span's end far in."},
+        {"fn":"time_of","args":{"ticks":-2,"timebase":{"num":50000000,"den":1}},"expect":"-40 ns","note":"At 50 MHz, a tick 20 ns."},
+        {"fn":"time_of","args":{"ticks":3,"timebase":{"num":50000000,"den":1}},"expect":"60 ns","note":"Three of them."},
+        {"fn":"time_of","args":{"ticks":1,"timebase":{"num":3,"den":1}},"expect":"300 ms","note":"At 3 ticks a second, to the tenth that reads back as the tick."},
+        {"fn":"time_of","args":{"ticks":2,"timebase":{"num":3,"den":1}},"expect":"700 ms","note":"Two of them."},
+        {"fn":"time_of","args":{"ticks":-1,"timebase":{"num":3,"den":1}},"expect":"-300 ms","note":"One before."},
+        {"fn":"time_of","args":{"ticks":5,"timebase":{"num":1024,"den":1}},"expect":"4.9 ms","note":"At 1024 ticks a second."}
+      ]
+    },
+    {
+      "name": "setting_time: a move, an alignment or a kept end as Save's settings write it, within 0.01 of its tick, as the converter and the merge take it",
+      "rows": [
+        {"fn":"setting_time","args":{"ticks":1,"timebase":{"num":96000000,"den":1}},"expect":"10.4 ns","note":"A tick at 96 MHz, 10.416… ns: the field's 10 ns is 0.96 of one, and 10.4 ns within 0.01."},
+        {"fn":"setting_time","args":{"ticks":-1,"timebase":{"num":96000000,"den":1}},"expect":"-10.4 ns","note":"One before."},
+        {"fn":"setting_time","args":{"ticks":2,"timebase":{"num":96000000,"den":1}},"expect":"20.8 ns","note":"Two: 20 ns and 21 ns are each more than 0.01 of a tick off."},
+        {"fn":"setting_time","args":{"ticks":200,"timebase":{"num":96000000,"den":1}},"expect":"2.0833 µs","note":"Two more decimals than the field's 2.08 µs."},
+        {"fn":"setting_time","args":{"ticks":96,"timebase":{"num":96000000,"den":1}},"expect":"1.00 µs","note":"Exact at the field's digits: as the field writes it."},
+        {"fn":"setting_time","args":{"ticks":0,"timebase":{"num":96000000,"den":1}},"expect":"0 ns","note":"No time, as the field writes it."},
+        {"fn":"setting_time","args":{"ticks":7,"timebase":{"num":12000000000,"den":1}},"expect":"583 ps","note":"Seven ticks at 12 GHz: the field's 580 ps is 6.96 of them."},
+        {"fn":"setting_time","args":{"ticks":1,"timebase":{"num":31500,"den":1}},"expect":"32 µs","note":"A tick at 31.5 kHz: 32 µs is 1.008 of one, the field's 30 µs 0.945."},
+        {"fn":"setting_time","args":{"ticks":12345678,"timebase":{"num":31500,"den":1}},"expect":"391.926286 s","note":"Far in: one decimal more than the field's."},
+        {"fn":"setting_time","args":{"ticks":1,"timebase":{"num":3,"den":1}},"expect":"330 ms","note":"At 3 ticks a second: 330 ms is 0.99 of a tick, 0.01 off, which the converter takes."},
+        {"fn":"setting_time","args":{"ticks":10,"timebase":{"num":3,"den":1}},"expect":"3.33 s","note":"Ten of them, 0.01 off again."},
+        {"fn":"setting_time","args":{"ticks":5,"timebase":{"num":1024,"den":1}},"expect":"4.88 ms","note":"At 1024 ticks a second, the field's 4.9 ms is 5.0176 ticks."}
+      ]
+    },
+    {
+      "name": "bad_time and select_first: what shaping says it can't do",
+      "rows": [
+        {"fn":"bad_time","args":{"name":"digital_3_1"},"expect":"digital_3_1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.","note":"A Time field that reads as no time, by the channel's name in the capture."},
+        {"fn":"select_first","args":{},"expect":"Select a span first: drag along the view's time axis.","note":"Trim to the selection with nothing selected."}
+      ]
+    },
+    {
+      "name": "decoded_unmoved: what a shaped capture's decoders say while a channel is moved",
+      "rows": [
+        {"fn":"decoded_unmoved","args":{},"expect":"The decoders read the channels where the capture has them, not as moved. The recording Save writes decodes them as moved.","note":"Over the plot, in the record line's place, while decoders run and any channel is moved."}
+      ]
+    },
+    {
+      "name": "taken_problem and meta_of: what Save refuses in the list",
+      "rows": [
+        {"fn":"taken_problem","args":{"taken":[]},"expect":"Take at least one channel.","note":"Every channel's Take cleared."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWCLK"], ["digital_3_1", ""]]},"expect":"Give digital_3_1 a name.","note":"A name emptied, by the channel's name in the capture."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", ""], ["digital_3_1", ""]]},"expect":"Give digital_3_0 a name.","note":"The first emptied name is the one said."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWD"], ["digital_3_1", "SWD"]]},"expect":"Two channels are named SWD: each needs its own name.","note":"Two channels under one name."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWD"], ["digital_3_1", ""], ["digital_3_2", "SWD"]]},"expect":"Give digital_3_1 a name.","note":"An empty name is said before a name taken twice."},
+        {"fn":"taken_problem","args":{"taken":[["digital_3_0", "SWCLK"], ["digital_3_1", "SWDIO"]]},"expect":null,"note":"Each taken and named once."},
+        {"fn":"meta_of","args":{"text":""},"expect":[],"note":"No metadata."},
+        {"fn":"meta_of","args":{"text":"firmware = verge"},"expect":[["firmware", "verge"]],"note":"A key and its value, the spaces around them dropped."},
+        {"fn":"meta_of","args":{"text":"a=b\n\n  c = d  \n"},"expect":[["a", "b"], ["c", "d"]],"note":"Empty lines passed over."},
+        {"fn":"meta_of","args":{"text":"k = v = w"},"expect":[["k", "v = w"]],"note":"The first = splits the line."},
+        {"fn":"meta_of","args":{"text":"firmware"},"expect":{"refuse": "Each metadata line is key = value; this one isn't: firmware"},"note":"A line with no =."},
+        {"fn":"meta_of","args":{"text":"a = b\n = v"},"expect":{"refuse": "Each metadata line is key = value; this one isn't: = v"},"note":"A value with no key, after a good line."},
+        {"fn":"meta_of","args":{"text":"k =  "},"expect":{"refuse": "Each metadata line is key = value; this one isn't: k ="},"note":"A key with no value, the line as said trimmed."}
+      ]
+    },
+    {
+      "name": "merge_report: what a merge left out or renamed, after Save, each note a sentence",
+      "rows": [
+        {"fn":"merge_report","args":{"notes":["input 1 (identify-swd): 8 hand-written annotations left out, since their times are the input's","input 1 (identify-swd): 687 generated annotations carried","input 2 (energy): 5 generated annotations carried"]},"expect":"Input 1 (identify-swd): 8 hand-written annotations left out, since their times are the input's. Input 1 (identify-swd): 687 generated annotations carried. Input 2 (energy): 5 generated annotations carried.","note":"The merge's notes as import writes them, one a line on the command line: on the bar, each a sentence."},
+        {"fn":"merge_report","args":{"notes":["no two inputs give an analog or derived channel one name, so no overlay is written, and the sidecar is bundled"]},"expect":"No two inputs give an analog or derived channel one name, so no overlay is written, and the sidecar is bundled.","note":"One note."},
+        {"fn":"merge_report","args":{"notes":["one already ends."]},"expect":"One already ends.","note":"A note that ends a sentence keeps its one stop."},
+        {"fn":"merge_report","args":{"notes":[]},"expect":"","note":"A merge with nothing to say says nothing."}
+      ]
+    },
+    {
+      "name": "merge: the Merging table, and why a recording wasn't added",
+      "rows": [
+        {"fn":"merging_heading","args":{"n":2},"expect":"Merging 2 recordings","note":"Two recordings: a merge has two or more."},
+        {"fn":"merging_heading","args":{"n":3},"expect":"Merging 3 recordings","note":"Three."},
+        {"fn":"merging_facts","args":{"inputs":[{"name":"identify-swd.tickwave","timebase":{"num":1000000000,"den":1},"step":{"num":1,"den":1}},{"name":"energy.tickwave","timebase":{"num":96000000,"den":1},"step":{"num":1,"den":1}}]},"expect":"On one time axis, each at its own tick: identify-swd.tickwave, 1\u00a0ns; energy.tickwave, 10\u00a0ns.","note":"One tick of each at its own last digit: 1 ns at 1 GHz; at 96 MHz, 10.4 ns, whose last digit is the 10 ns place."},
+        {"fn":"merging_facts","args":{"inputs":[{"name":"identify-swd+energy.tickwave","timebase":{"num":12000000000,"den":1},"step":{"num":12,"den":1}},{"name":"clock.tickwave","timebase":{"num":50000000,"den":1},"step":{"num":1,"den":1}}]},"expect":"On one time axis, each at its own tick: identify-swd+energy.tickwave, 1\u00a0ns; clock.tickwave, 20\u00a0ns.","note":"A merged recording ticks at 12 GHz, a tick 83 ps, but its finest source ticks 12 of them, 1 ns: that gives its digit. At 50 MHz, 20 ns."},
+        {"fn":"input_name","args":{"name":"energy.tickwave","names":[]},"expect":"energy.tickwave","note":"The first recording keeps its name."},
+        {"fn":"input_name","args":{"name":"energy.tickwave","names":["identify-swd.tickwave","energy.tickwave"]},"expect":"energy.tickwave (2)","note":"A name a recording in the merge has takes (2)."},
+        {"fn":"input_name","args":{"name":"energy.tickwave","names":["energy.tickwave","energy.tickwave (2)"]},"expect":"energy.tickwave (3)","note":"Then (3), past each one taken."},
+        {"fn":"input_name","args":{"name":"energy.tickwave","names":["energy.tickwave (2)"]},"expect":"energy.tickwave","note":"The bare name is free, though (2) is taken."},
+        {"fn":"merged_name","args":{"stems":["identify-swd","energy"]},"expect":"identify-swd+energy","note":"The stems joined by +."},
+        {"fn":"merged_name","args":{"stems":["energy","energy","clock"]},"expect":"energy+energy+clock","note":"A stem twice, as twice."},
+        {"fn":"align_label","args":{"name":"energy.tickwave"},"expect":"Align energy.tickwave by","note":"The head row's field."},
+        {"fn":"remove_label","args":{"name":"energy.tickwave (2)"},"expect":"Remove energy.tickwave (2)","note":"Its Remove, by the recording's name in the merge."},
+        {"fn":"not_added","args":{"message":"the recording can't be read: the file ends early"},"expect":"That can't be added: the recording can't be read: the file ends early","note":"A recording that wouldn't read."},
+        {"fn":"unread_to_add","args":{"name":"export","message":"no channel files"},"expect":"export couldn't be read: no channel files","note":"An export by its folder's name, where a conversion's words say The export."},
+        {"fn":"unread_to_add","args":{"name":"demo.vcd","message":"line 3: no timescale"},"expect":"demo.vcd couldn't be read: line 3: no timescale","note":"A file by its name."},
+        {"fn":"added_unopened","args":{"name":"demo.vcd","message":"no channels"},"expect":"demo.vcd was converted, but it won't open: no channels","note":"The conversion made, unreadable."},
+        {"fn":"not_merged","args":{"message":"timebases past the axis"},"expect":"These recordings can't be merged: timebases past the axis","note":"No one time axis for them."},
+        {"fn":"merge_not_ready","args":{},"expect":"The merge isn't ready yet.","note":"Save before the merge's preview shows.","only":"web"}
+      ]
+    }
+  ]
+}

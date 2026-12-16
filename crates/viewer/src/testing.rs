@@ -96,3 +96,79 @@ pub fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
         vec![button(false)],
     ]
 }
+
+/// A gate a worker waits at while it is shut, for a test to catch it part way.
+#[derive(Default)]
+pub struct Gate {
+    shut: std::sync::Mutex<bool>,
+    opened: std::sync::Condvar,
+    /// How many have reached it while it was shut.
+    pub reached: std::sync::atomic::AtomicUsize,
+    /// How many have reached it at all.
+    pub arrived: std::sync::atomic::AtomicUsize,
+}
+
+impl Gate {
+    pub fn shut() -> std::sync::Arc<Self> {
+        let gate = Self::default();
+        *gate.shut.lock().unwrap() = true;
+        std::sync::Arc::new(gate)
+    }
+
+    pub fn open(&self) {
+        *self.shut.lock().unwrap() = false;
+        self.opened.notify_all();
+    }
+
+    /// Waits while it is shut.
+    pub fn pass(&self) {
+        self.arrived
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut shut = self.shut.lock().unwrap();
+        if *shut {
+            self.reached
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        while *shut {
+            shut = self.opened.wait(shut).unwrap();
+        }
+    }
+}
+
+/// Where `ctx`'s gate for conversion and merge passes is kept.
+fn gate_id() -> egui::Id {
+    egui::Id::unique("tickwave test pass gate")
+}
+
+/// Holds every conversion or merge pass started on `ctx` at `gate` once the pass has said what
+/// it is; none where `gate` is None.
+pub fn hold_passes(ctx: &egui::Context, gate: Option<std::sync::Arc<Gate>>) {
+    ctx.data_mut(|d| match gate {
+        Some(gate) => {
+            d.insert_temp(gate_id(), gate);
+        }
+        None => d.remove::<std::sync::Arc<Gate>>(gate_id()),
+    });
+}
+
+/// Waits at `ctx`'s gate, where `hold_passes` set one.
+pub fn pass_gate(ctx: &egui::Context) {
+    if let Some(gate) = ctx.data(|d| d.get_temp::<std::sync::Arc<Gate>>(gate_id())) {
+        gate.pass();
+    }
+}
+
+/// Where `ctx`'s Saves write in place of asking, for a test.
+fn save_id() -> egui::Id {
+    egui::Id::unique("tickwave test save to")
+}
+
+/// Every Save on `ctx` writes to `to`, with no file dialog.
+pub fn set_save_to(ctx: &egui::Context, to: PathBuf) {
+    ctx.data_mut(|d| d.insert_temp(save_id(), to));
+}
+
+/// Where a Save on `ctx` writes, where `set_save_to` said.
+pub fn save_to(ctx: &egui::Context) -> Option<PathBuf> {
+    ctx.data(|d| d.get_temp::<PathBuf>(save_id()))
+}

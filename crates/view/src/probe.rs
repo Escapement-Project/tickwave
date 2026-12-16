@@ -457,6 +457,20 @@ pub fn find_edge(
     forward: bool,
     cancel: &AtomicBool,
 ) -> Result<Option<i64>, Error> {
+    let (span, d) = rec.back(channel, lo..hi);
+    let found = find_edge_at(rec, channel, span.start, span.end, forward, cancel)?;
+    Ok(found.map(|t| t.saturating_add(d)))
+}
+
+/// `find_edge` over the channel's data unmoved.
+fn find_edge_at(
+    rec: &Recording,
+    channel: usize,
+    lo: i64,
+    hi: i64,
+    forward: bool,
+    cancel: &AtomicBool,
+) -> Result<Option<i64>, Error> {
     // Every edge lies in the recording's ticks.
     let (lo, hi) = (lo.max(0), hi.min(rec.length));
     if hi <= lo {
@@ -502,7 +516,7 @@ pub fn find_edge(
             continue;
         }
         // A bucket at the span's end can hold its edge outside the span: then the next one has it.
-        if let Some(found) = find_edge(rec, channel, s, e, forward, cancel)? {
+        if let Some(found) = find_edge_at(rec, channel, s, e, forward, cancel)? {
             return Ok(Some(found));
         }
     }
@@ -521,7 +535,7 @@ fn edge_in(
     forward: bool,
     cancel: &AtomicBool,
 ) -> Result<Option<i64>, Error> {
-    let (_, t) = rec.edges(channel, lo, hi, cancel)?;
+    let (_, t) = rec.edges_at(channel, lo, hi, cancel)?;
     Ok(if forward { t.first() } else { t.last() }
         .copied()
         .filter(|x| (lo..hi).contains(x)))
@@ -536,9 +550,43 @@ pub fn complete_pulse(
     known: Known,
     cancel: &AtomicBool,
 ) -> Result<Pulse, Error> {
+    let d = rec.shift(channel);
+    if d == 0 {
+        return complete_pulse_at(rec, channel, p, tick, known, cancel);
+    }
+    let edges = |p: &Pulse, by: &dyn Fn(i64) -> i64| {
+        let at = |e: EdgeAt| match e {
+            EdgeAt::Tick(t) => EdgeAt::Tick(by(t)),
+            other => other,
+        };
+        Pulse {
+            level: p.level,
+            start: at(p.start),
+            end: at(p.end),
+            next: at(p.next),
+        }
+    };
+    let back = |t: i64| t.saturating_sub(d);
+    let known = Known {
+        start: back(known.start),
+        end: back(known.end),
+    };
+    let unmoved = complete_pulse_at(rec, channel, &edges(p, &back), back(tick), known, cancel)?;
+    Ok(edges(&unmoved, &|t| t.saturating_add(d)))
+}
+
+/// `complete_pulse` over the channel's data unmoved.
+fn complete_pulse_at(
+    rec: &Recording,
+    channel: usize,
+    p: &Pulse,
+    tick: i64,
+    known: Known,
+    cancel: &AtomicBool,
+) -> Result<Pulse, Error> {
     let found = |x: Option<i64>| x.map_or(EdgeAt::Open, EdgeAt::Tick);
     let start = match p.start {
-        EdgeAt::Unread => found(find_edge(
+        EdgeAt::Unread => found(find_edge_at(
             rec,
             channel,
             known.start + 1,
@@ -549,18 +597,25 @@ pub fn complete_pulse(
         other => other,
     };
     let end = match p.end {
-        EdgeAt::Unread => found(find_edge(rec, channel, tick + 1, known.end, true, cancel)?),
+        EdgeAt::Unread => found(find_edge_at(
+            rec,
+            channel,
+            tick + 1,
+            known.end,
+            true,
+            cancel,
+        )?),
         other => other,
     };
     let next = match (p.next, end) {
         (EdgeAt::Unread, EdgeAt::Tick(e)) => {
             // A pulse the source stamped with one time: the period's last edge shares the tick
             // of `end`.
-            let (_, at_end) = rec.edges(channel, e, e + 1, cancel)?;
+            let (_, at_end) = rec.edges_at(channel, e, e + 1, cancel)?;
             if at_end.len() > 1 {
                 EdgeAt::Tick(e)
             } else {
-                found(find_edge(rec, channel, e + 1, known.end, true, cancel)?)
+                found(find_edge_at(rec, channel, e + 1, known.end, true, cancel)?)
             }
         }
         (EdgeAt::Unread, _) => EdgeAt::Open,
@@ -582,6 +637,7 @@ pub fn value_at(
     tick: i64,
     cancel: &AtomicBool,
 ) -> Result<Option<f64>, Error> {
+    let tick = tick.saturating_sub(rec.shift(channel));
     let reading = Reading::new(cancel);
     let place = rec.place_over(&reading, channel, tick..tick.saturating_add(1))?;
     let ChannelPlace::Analog { runs, end } = place.known() else {
@@ -618,6 +674,7 @@ pub fn pulse_at(
     tick: i64,
     cancel: &AtomicBool,
 ) -> Result<Option<PulseFigures>, Error> {
+    let tick = tick.saturating_sub(rec.shift(channel));
     let reading = Reading::new(cancel);
     let to = tick.saturating_add(1);
     let place = rec.place_at_pulse(&reading, channel, tick..to)?;
@@ -649,6 +706,6 @@ pub fn pulse_at(
         ticks: &ticks,
     };
     let initial = pulse_from_edges(&edges, tick, to, known, tick);
-    let pulse = complete_pulse(rec, channel, &initial, tick, known, cancel)?;
+    let pulse = complete_pulse_at(rec, channel, &initial, tick, known, cancel)?;
     Ok(Some(pulse_figures(&pulse, rec.timebase(), known, map.m())))
 }

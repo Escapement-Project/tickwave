@@ -1520,6 +1520,19 @@ meets this limit. It refuses a sample of a derived channel's operand that would 
 MiB of that operand's samples, in its coding, waiting for the other operand's: an operand can run
 ahead of its partner by at most that much.
 
+**Copied blocks.** `copy_block(c, span, frame, decoded_length)` takes a block of channel `c`
+whole from another recording of the channel's source, for a merge. The frame goes in as the block's
+payload as it is, so neither the level nor the target applies to it. The writer decodes the frame
+and takes its items as it takes any channel's, so the content id, the overview and every check are
+what the items would give. The open block closes at `span`'s start, and the copied block at its end.
+A gap goes in before the block that lists it, and a run before its first sample. So a block that
+lists a gap ending after its first edge, or holds a run starting after its first sample, has to go
+in as items: the writer refuses the first, and can't tell the second, whose samples would go on the
+run before. The encoder refuses both. It copies the blocks it is given for a channel, each at its
+start in axis order, and copies no item between them. A merge gives it a channel's blocks where the
+channel isn't cut, stretched or moved by part of one of its recording's ticks, holds no gap or
+break, and its recording's ticks are a whole number of the merged recording's.
+
 **Flush.** `flush(before)` promises `before`, closes at `before` every channel's open block that
 holds an item, or the end of a gap it has taken, before it, and then writes one known-through record
 at `before`, after every block record that flush closed. Items at or after `before` stay in the open

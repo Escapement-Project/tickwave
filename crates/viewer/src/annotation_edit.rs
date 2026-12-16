@@ -14,6 +14,7 @@ use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, Role, Stopped, picker, text};
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
 use escapement_tickwave_egui::view::readouts::format_interval;
+use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{Palette, Viewer};
 use escapement_tickwave_format::annotations::{
@@ -43,6 +44,9 @@ const NOTHING_TO_TAKE: &str = "There's no selection or cursor A to take: drag al
 /// What the editor asks where another annotation is picked while the form has changes.
 pub const ASK: &str = "The form has changes that aren't applied.";
 
+/// The editor's head on a capture shaped, in place of the sidecar's path: the page's words.
+pub const HELD: &str = "The notes go into the sidecar of the recording Save writes.";
+
 /// The Channels picker's words for an annotation on every channel.
 const EVERY: &str = "Every channel";
 
@@ -64,6 +68,18 @@ pub enum Editing {
     },
     Ready(Box<Document>),
     Failed(String),
+}
+
+/// How the document opens, beside the sidecar it reads.
+#[derive(Clone, Debug, Default)]
+pub struct Mode {
+    /// The baseline's path is where Save writes (`Document::placed`).
+    pub placed: bool,
+    /// The capture is shaped (`Document::held`).
+    pub held: bool,
+    /// A sidecar carried from the capture a recording was saved from, saved nowhere yet: the
+    /// document's text, over a new sidecar's.
+    pub carried: Option<String>,
 }
 
 /// What the capture takes in when a change to the document lands.
@@ -111,6 +127,12 @@ pub struct Document {
     placed: bool,
     /// A sidecar started here, saved nowhere yet.
     fresh: bool,
+    /// The capture is shaped: its notes go into the sidecar of the recording Save writes, so the
+    /// editor saves no file of its own, and the form and the list show each note where it is
+    /// drawn, moved with its one channel, while the file holds it unmoved.
+    held: bool,
+    /// Each moved channel's move, by its name, while the capture is shaped.
+    moves: Vec<(String, i64)>,
     hand: String,
     entries: Vec<Fields>,
     list: List,
@@ -130,6 +152,8 @@ pub struct Document {
     /// A Save a copy dialog that is open, and what to write where it says.
     dialog: Option<(Pending<Option<PathBuf>>, Output)>,
     confirm_discard: bool,
+    /// A file where Save writes that isn't the sidecar read, while the ask to replace it waits.
+    replacing: Option<PathBuf>,
     confirm_remove: bool,
     /// Another annotation picked while the form differs from the one it shows: the ask waits.
     asking: Option<Picked>,
@@ -160,6 +184,8 @@ enum Outcome {
     /// The edit left the text as it was: nothing for the viewer to read again.
     Unchanged,
     Saved(Sidecar),
+    /// Save found a file where it writes that isn't the sidecar read, and wrote nothing.
+    Exists(PathBuf),
     Copied(PathBuf),
 }
 
@@ -194,10 +220,10 @@ impl Editing {
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
-        placed: bool,
+        mode: Mode,
     ) -> Self {
         match Pending::spawn(ctx, "load annotations", move || {
-            Document::open(capture, viewer, sidecar, channels, selected_id, placed)
+            Document::open(capture, viewer, sidecar, channels, selected_id, mode)
         }) {
             Ok(pending) => Self::Loading {
                 pending,
@@ -262,6 +288,27 @@ impl Editing {
         }
     }
 
+    /// The capture's shape changed: each moved channel's move, by its name. The form and the list
+    /// show the notes where they are now drawn.
+    pub fn shaped(&mut self, moves: Vec<(String, i64)>) {
+        if let Self::Ready(doc) = self {
+            doc.shaped(moves);
+        }
+    }
+
+    /// `op` applied to the document once it is read: false while it isn't, or while a change is
+    /// under way.
+    #[cfg(test)]
+    pub fn apply(&mut self, ctx: &egui::Context, op: Op) -> bool {
+        match self {
+            Self::Ready(doc) if doc.pending.is_none() => {
+                doc.apply(ctx, op);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// An annotation the list asked the plot to show.
     pub fn take_show(&mut self) -> Option<Show> {
         match self {
@@ -299,8 +346,13 @@ impl Document {
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
         selected_id: Option<String>,
-        placed: bool,
+        mode: Mode,
     ) -> Result<Self, String> {
+        let Mode {
+            placed,
+            held,
+            carried,
+        } = mode;
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
         let header = Arc::new(
@@ -336,7 +388,7 @@ impl Document {
                 })
             })?),
         };
-        let hand = baseline.hand.clone();
+        let hand = carried.unwrap_or_else(|| baseline.hand.clone());
         let entries = edit::fields(&hand).map_err(message)?;
         let included = baseline.included();
         let list = List::read(&entries, &hand, &included, &header);
@@ -349,6 +401,8 @@ impl Document {
             external,
             placed,
             fresh,
+            held,
+            moves: Vec::new(),
             hand,
             entries,
             list,
@@ -363,6 +417,7 @@ impl Document {
             queued: None,
             dialog: None,
             confirm_discard: false,
+            replacing: None,
             confirm_remove: false,
             asking: None,
             then: None,
@@ -379,10 +434,56 @@ impl Document {
         self.hand != self.baseline.hand
     }
 
+    /// The capture is shaped, and the notes go into the recording Save writes.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
+    /// How many notes the hand-written file holds.
+    pub fn notes(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// What Save carries: the hand-written file's text, and the header it is held to.
+    pub fn carrying(&self) -> (String, Arc<Header>) {
+        (self.hand.clone(), Arc::clone(&self.header))
+    }
+
+    /// The ticks a note on `channels` is drawn moved by: its channel's move where it is on one.
+    fn moved(&self, channels: &[String]) -> i64 {
+        match channels {
+            [one] => (self.moves.iter()).find_map(|(c, d)| (c == one).then_some(*d)),
+            _ => None,
+        }
+        .unwrap_or(0)
+    }
+
+    /// The capture's moves changed: the form shows the note it holds where it is now drawn, a
+    /// generated one again as the list has it.
+    fn shaped(&mut self, moves: Vec<(String, i64)>) {
+        if self.moves == moves {
+            return;
+        }
+        self.moves = moves;
+        let Some(draft) = &self.draft else { return };
+        if let Shows::Generated(k) = draft.shows {
+            self.draft = Some(self.draft_of(Of::Generated(k)));
+            return;
+        }
+        let now = self.moved(&draft.ticked());
+        let tb = self.header.timebase;
+        if let Some(draft) = &mut self.draft {
+            draft.shift(now - draft.moved, tb);
+        }
+    }
+
     /// The save state, in the web's words (`showState`): a sidecar started here reads as one not
     /// saved yet until its first save, not as one with changes. Where the decoders' last change
     /// didn't go into the sidecar, why, until the next change.
     pub fn state(&self) -> String {
+        if self.held && self.unwritten.is_none() {
+            return String::new();
+        }
         if let Some(why) = &self.unwritten {
             why.clone()
         } else if self.fresh {
@@ -423,7 +524,10 @@ impl Document {
     pub fn rows(&self) -> Vec<[String; 3]> {
         let plain = |s: &str| s.replace('\u{a0}', " ");
         (self.list.rows.iter())
-            .map(|r| [plain(&r.what), plain(self.list.when(r)), plain(&r.from)])
+            .map(|r| {
+                let when = self.list.when(r, self.moved(&r.channels));
+                [plain(&r.what), plain(&when), plain(&r.from)]
+            })
             .collect()
     }
 
@@ -431,6 +535,12 @@ impl Document {
     #[cfg(test)]
     pub fn asking(&self) -> bool {
         self.asking.is_some()
+    }
+
+    /// No change is under way.
+    #[cfg(test)]
+    pub fn idle(&self) -> bool {
+        self.pending.is_none()
     }
 
     /// Whether a decoders' change waits for the change under way.
@@ -457,7 +567,11 @@ impl Document {
         palette: &Palette,
     ) {
         self.poll_dialog(ui.ctx());
-        ui.add(egui::Label::new(self.baseline.path.display().to_string()).truncate());
+        let head = match self.held {
+            true => HELD.to_owned(),
+            false => self.baseline.path.display().to_string(),
+        };
+        ui.add(egui::Label::new(head).truncate());
         let state = ui.add(egui::Label::new(self.state()).truncate());
         live(ui, state.id);
         // Under the head the body scrolls: in a short window the form runs past the panel's foot.
@@ -490,6 +604,10 @@ impl Document {
                 {
                     self.new_draft(None, plot);
                 }
+                // A capture's notes go into the recording Save writes: no file of their own.
+                if self.held {
+                    return;
+                }
                 if ui
                     .add_enabled(
                         !dirty && (!self.external || self.changed()),
@@ -498,7 +616,10 @@ impl Document {
                     .clicked()
                 {
                     match self.placed {
-                        true => self.write(ui.ctx(), self.baseline.path.clone(), Output::Save),
+                        true => {
+                            let path = self.baseline.path.clone();
+                            self.write(ui.ctx(), path, Output::Save, false);
+                        }
                         false => self.save_where(ui.ctx(), frame),
                     }
                 }
@@ -518,6 +639,17 @@ impl Document {
                     }
                     if ui.button("Keep editing").clicked() {
                         self.confirm_discard = false;
+                    }
+                });
+            }
+            if let Some(path) = self.replacing.clone() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(replace_words(&path));
+                    if ui.button("Replace").clicked() {
+                        self.write(ui.ctx(), path, Output::Save, true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.replacing = None;
                     }
                 });
             }
@@ -595,8 +727,8 @@ impl Document {
                             (Of::Generated(i), Some(Shows::Generated(j))) => i == j,
                             _ => false,
                         };
-                        let when = self.list.when(r);
-                        if row_button(ui, palette, r, when, width, row, current).clicked() {
+                        let when = self.list.when(r, self.moved(&r.channels));
+                        if row_button(ui, palette, r, &when, width, row, current).clicked() {
                             picked = Some(k);
                         }
                         if let Of::Hand(i) = r.of {
@@ -648,7 +780,7 @@ impl Document {
             && d.shows == self.list.rows[k].of.shows()
         {
             if picked.show {
-                self.show = self.list.rows[k].show.clone();
+                self.show = self.shown(k);
             }
             return;
         }
@@ -657,6 +789,19 @@ impl Document {
             return;
         }
         self.take(picked);
+    }
+
+    /// Where the plot shows row `k`'s annotation: a note on one channel moved, where it is drawn.
+    fn shown(&self, k: usize) -> Option<Show> {
+        let r = &self.list.rows[k];
+        let d = self.moved(&r.channels);
+        (r.show.clone()).map(|show| match show.at {
+            Destination::Marker(span) if d != 0 => Show {
+                at: Destination::Marker(span.start.saturating_add(d)..span.end.saturating_add(d)),
+                ..show
+            },
+            _ => show,
+        })
     }
 
     /// A note clicked in the lane: its row in the list, hand-written or generated.
@@ -682,7 +827,7 @@ impl Document {
         self.problem = None;
         self.draft = Some(self.draft_of(self.list.rows[k].of));
         if picked.show {
-            self.show = self.list.rows[k].show.clone();
+            self.show = self.shown(k);
         }
     }
 
@@ -692,7 +837,12 @@ impl Document {
             Of::Hand(i) => {
                 let fields = self.entries[i].clone();
                 let named = (fields.target.as_deref()).and_then(|t| self.list.generated(t));
-                Draft::new(Shows::Own(i), fields, named, self.header.timebase)
+                let on = match named {
+                    Some(a) => &a.channels,
+                    None => fields.channels.as_deref().unwrap_or_default(),
+                };
+                let moved = self.moved(on);
+                Draft::new(Shows::Own(i), fields, named, self.header.timebase, moved)
             }
             Of::Generated(k) => {
                 let a = &self.list.generated[k];
@@ -701,6 +851,7 @@ impl Document {
                     fields_of(a),
                     None,
                     self.header.timebase,
+                    self.moved(&a.channels),
                 )
             }
         }
@@ -822,8 +973,10 @@ impl Document {
         let Some((_, output)) = self.dialog.take() else {
             return;
         };
+        // The dialog asked before it gave a file that is there: Linux's portal, Windows' and
+        // macOS' dialogs each do.
         match picked {
-            Ok(Some(path)) => self.write(ctx, path, output),
+            Ok(Some(path)) => self.write(ctx, path, output, true),
             Ok(None) => {}
             Err(Stopped) => self.problem = Some("The file dialog stopped.".into()),
         }
@@ -834,6 +987,7 @@ impl Document {
     fn new_draft(&mut self, target: Option<String>, plot: &Plot) {
         let named = target.as_deref().and_then(|t| self.list.generated(t));
         let naming = target.is_some();
+        let moved = named.map_or(0, |a| self.moved(&a.channels));
         let mut draft = Draft::new(
             Shows::New,
             Fields {
@@ -842,6 +996,7 @@ impl Document {
             },
             named,
             self.header.timebase,
+            moved,
         );
         self.confirm_remove = false;
         self.problem = None;
@@ -858,7 +1013,7 @@ impl Document {
     /// The form's change as an edit: a new annotation added, or the one it shows replaced.
     fn submit(&self) -> Option<Op> {
         let draft = self.draft.as_ref()?;
-        let fields = draft.fields();
+        let fields = draft.fields(self.header.timebase);
         match draft.shows {
             Shows::New => Some(Op::Insert {
                 index: self.entries.len(),
@@ -944,6 +1099,7 @@ impl Document {
         if let Some(op) = op {
             self.apply(ui.ctx(), op);
         }
+        let ticked = self.draft.as_ref().map(Draft::ticked);
         match &mut self.draft {
             Some(draft) => draft.show(
                 ui,
@@ -955,7 +1111,7 @@ impl Document {
             ),
             None => {
                 ui.add_enabled_ui(false, |ui| {
-                    Draft::new(Shows::New, Fields::default(), None, self.header.timebase).show(
+                    Draft::new(Shows::New, Fields::default(), None, self.header.timebase, 0).show(
                         ui,
                         palette,
                         &self.channels,
@@ -965,6 +1121,13 @@ impl Document {
                     )
                 });
             }
+        }
+        // Its channels ticked otherwise, the times still say where the note is to be drawn.
+        let now = (self.draft.as_ref())
+            .filter(|d| Some(d.ticked()) != ticked)
+            .map(|d| self.moved(&d.ticked()));
+        if let (Some(now), Some(draft)) = (now, &mut self.draft) {
+            draft.moved = now;
         }
     }
 
@@ -1055,7 +1218,9 @@ impl Document {
         });
     }
 
-    fn write(&mut self, ctx: &egui::Context, path: PathBuf, output: Output) {
+    /// Writes `output` at `path`; over a file there where `over`, as the reader said to replace it,
+    /// in the save dialog or the editor's own ask.
+    fn write(&mut self, ctx: &egui::Context, path: PathBuf, output: Output, over: bool) {
         let baseline = Arc::clone(&self.baseline);
         let capture = self.capture.clone();
         let viewer = Arc::clone(&self.viewer);
@@ -1076,11 +1241,13 @@ impl Document {
                         return Err("The capture changed on disk. Reopen it before saving.".into());
                     }
                     // A sidecar of its own on disk is replaced; anything else is written new, with
-                    // its includes, where it is to go.
+                    // its includes, where it is to go, and over a file there once the reader says.
                     if replace {
                         baseline.replace(&hand)?;
+                    } else if !over && std::fs::symlink_metadata(&path).is_ok() {
+                        return Ok(Outcome::Exists(path));
                     } else {
-                        baseline.copy_to(&path, &hand)?;
+                        baseline.copy_to(&path, &hand, over)?;
                     }
                     // Read back as the next save reads the disk to check it: its includes in the
                     // file's order, which a bundle's need not be.
@@ -1089,7 +1256,7 @@ impl Document {
                     Ok(Outcome::Saved(saved))
                 }
                 Output::Export => {
-                    baseline.copy_to(&path, &hand)?;
+                    baseline.copy_to(&path, &hand, over)?;
                     Ok(Outcome::Copied(path))
                 }
                 Output::Bundle => {
@@ -1101,6 +1268,7 @@ impl Document {
                         &path,
                         expected,
                         baseline.bundle_files(hand),
+                        over,
                     )
                     .map_err(message)?;
                     Ok(Outcome::Copied(path))
@@ -1120,6 +1288,7 @@ impl Document {
     ) {
         self.problem = None;
         self.notice = None;
+        self.replacing = None;
         match Pending::spawn(ctx, name, job) {
             Ok(pending) => self.pending = Some((pending, after)),
             Err(error) => self.problem = Some(error.to_string()),
@@ -1178,6 +1347,7 @@ impl Document {
                 self.fresh = false;
                 return Some(Landed::Saved(sidecar));
             }
+            Ok(Ok(Outcome::Exists(path))) => self.replacing = Some(path),
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
             }
@@ -1240,6 +1410,15 @@ enum Answer {
     Keep,
 }
 
+/// The ask before Save writes over a file that isn't the sidecar read, in the words the portal's
+/// file dialog asks before it replaces one.
+fn replace_words(path: &Path) -> String {
+    format!(
+        "A file named “{}” already exists. Do you want to replace it?",
+        filename(path)
+    )
+}
+
 /// The viewer reads `sidecar`, or the recording's bundled annotations with None. It waits for the
 /// viewer's query thread, so it runs on a worker, never on the frame's thread. Whether the decoded
 /// items' aliases changed with it.
@@ -1279,6 +1458,8 @@ struct Row {
     when: OnceCell<String>,
     /// The span its times are, where it resolves to one.
     span: Option<(i64, Option<i64>)>,
+    /// The channels it is on, as it resolves: none for every channel.
+    channels: Vec<String>,
     from: String,
     of: Of,
     show: Option<Show>,
@@ -1375,6 +1556,7 @@ impl List {
                 what: what_words(&id, k, label),
                 when,
                 span,
+                channels: a.map(|a| a.channels.clone()).unwrap_or_default(),
                 from: f
                     .target
                     .as_ref()
@@ -1394,6 +1576,7 @@ impl List {
                 what: what_words(&a.id, a.kind.as_deref(), a.label.as_deref()),
                 when: OnceCell::new(),
                 span: Some((a.start, a.end)),
+                channels: a.channels.clone(),
                 from: match named {
                     Some(named) => format!("from {source}, named {named}"),
                     None => format!("from {source}"),
@@ -1414,12 +1597,19 @@ impl List {
     }
 
     /// Row `r`'s times as the list words them: a span's worked out the first time a frame draws the
-    /// row, so a change on a long list words only the rows shown.
-    fn when<'r>(&self, r: &'r Row) -> &'r str {
-        r.when.get_or_init(|| match (r.span, self.timebase) {
-            (Some((start, end)), Some(tb)) => span_words(start, end, tb),
-            _ => String::new(),
-        })
+    /// row, so a change on a long list words only the rows shown. A span `moved` ticks later, as
+    /// its note is drawn on a channel moved, is worded each time.
+    fn when<'r>(&self, r: &'r Row, moved: i64) -> std::borrow::Cow<'r, str> {
+        match (r.span, self.timebase) {
+            (Some((start, end)), Some(tb)) if moved != 0 => {
+                let later = |t: i64| t.saturating_add(moved);
+                std::borrow::Cow::Owned(span_words(later(start), end.map(later), tb))
+            }
+            _ => std::borrow::Cow::Borrowed(r.when.get_or_init(|| match (r.span, self.timebase) {
+                (Some((start, end)), Some(tb)) => span_words(start, end, tb),
+                _ => String::new(),
+            })),
+        }
     }
 
     /// The row `picked` names.
@@ -1530,14 +1720,23 @@ struct Draft {
     end: String,
     /// The times as the form showed them when it opened.
     times: (String, String),
+    /// The ticks the times are shown moved by: the move of the channels ticked.
+    moved: i64,
     id_typed: bool,
     named: Named,
 }
 
 impl Draft {
-    /// `tb` the recording's timebase: the times a form can't change read as the list's do.
-    fn new(shows: Shows, original: Fields, named: Option<&Annotation>, tb: Ratio) -> Self {
-        let words = |t: i64| read_only_time(t, tb);
+    /// `tb` the recording's timebase: the times a form can't change read as the list's do. Each
+    /// time shows `moved` ticks later, where its note is drawn.
+    fn new(
+        shows: Shows,
+        original: Fields,
+        named: Option<&Annotation>,
+        tb: Ratio,
+        moved: i64,
+    ) -> Self {
+        let words = |t: i64| read_only_time(t.saturating_add(moved), tb);
         let named = named.map_or_else(Named::default, |a| Named {
             label: a.label.clone(),
             kind: a.kind.clone(),
@@ -1547,7 +1746,7 @@ impl Draft {
         });
         let time = |t: Option<&Time>| match (shows, t) {
             (Shows::Generated(_), Some(Time::Ticks(t))) => words(*t),
-            _ => time_text(t),
+            _ => shifted(&time_text(t), moved, tb),
         };
         let (start, end) = match (&original.target, &named.span) {
             (Some(_), Some((start, end))) => (start.clone(), end.clone()),
@@ -1558,11 +1757,37 @@ impl Draft {
             times: (start.clone(), end.clone()),
             start,
             end,
+            moved,
             edited: original.clone(),
             original,
             id_typed: shows != Shows::New,
             named,
         }
+    }
+
+    /// The channels the form has ticked: an alias's, those of the annotation it names.
+    fn ticked(&self) -> Vec<String> {
+        match &self.edited.target {
+            Some(_) => self.named.channels.clone(),
+            None => self.edited.channels.clone().unwrap_or_default(),
+        }
+    }
+
+    /// The times shown `by` ticks later, as they were opened too, so the form differs no more
+    /// than it did: the note's channel moved.
+    fn shift(&mut self, by: i64, tb: Ratio) {
+        if by == 0 {
+            return;
+        }
+        for time in [
+            &mut self.start,
+            &mut self.end,
+            &mut self.times.0,
+            &mut self.times.1,
+        ] {
+            *time = shifted(time, by, tb);
+        }
+        self.moved += by;
     }
 
     /// The form as it stands is what it differs from from now on: a new annotation's span and id
@@ -1600,11 +1825,14 @@ impl Draft {
         self.edited.target.is_none()
     }
 
-    fn fields(&self) -> Fields {
+    /// The form as the file's fields, each time `tb`'s ticks earlier by the move it is shown
+    /// with: the file holds a note unmoved.
+    fn fields(&self, tb: Ratio) -> Fields {
         let mut fields = self.edited.clone();
         if self.is_timed() {
-            fields.start = time_value(&self.start, self.original.start.as_ref());
-            fields.end = time_value(&self.end, self.original.end.as_ref());
+            let back = |t: &str| shifted(t, -self.moved, tb);
+            fields.start = time_value(&back(&self.start), self.original.start.as_ref());
+            fields.end = time_value(&back(&self.end), self.original.end.as_ref());
         } else {
             fields.start = None;
             fields.end = None;
@@ -1982,6 +2210,26 @@ fn time_text(time: Option<&Time>) -> String {
     }
 }
 
+/// A form's time `by` ticks of `tb` later: ticks, or a time with its unit, as the page's `shifted`
+/// writes it. One that reads as neither stays as it is.
+fn shifted(text: &str, by: i64, tb: Ratio) -> String {
+    if by == 0 || text.trim().is_empty() {
+        return text.to_owned();
+    }
+    let t = text.trim();
+    let tick = match t.parse::<i64>() {
+        Ok(tick) => Some(tick),
+        Err(_) => parse_time(t).and_then(|spec| to_ticks(&spec, tb)),
+    };
+    match tick {
+        Some(tick) => match crate::carry::time_value(tick.saturating_add(by), tb) {
+            Time::Ticks(tick) => tick.to_string(),
+            Time::Text(text) => text,
+        },
+        None => text.to_owned(),
+    }
+}
+
 fn time_value(text: &str, original: Option<&Time>) -> Option<Time> {
     if text == time_text(original) {
         return original.cloned();
@@ -2019,6 +2267,14 @@ pub(crate) mod tests {
     use std::sync::{Condvar, Mutex};
     use std::thread::ThreadId;
     use std::time::{Duration, Instant};
+
+    /// A document's mode with only where Save writes given.
+    fn placed(placed: bool) -> Mode {
+        Mode {
+            placed,
+            ..Mode::default()
+        }
+    }
 
     /// What waits, by the viewer's address and the gate's name ("preview", "catalog"), each with
     /// the thread that holds it: the frame's.
@@ -2126,7 +2382,7 @@ values = {{ evidence = "17" }}
             sidecar,
             Vec::new(),
             Some("on-page".into()),
-            true,
+            placed(true),
         )
         .unwrap();
         assert_eq!(document.state(), "");
@@ -2138,7 +2394,11 @@ values = {{ evidence = "17" }}
                     .and_then(|m| m.annotation.label.clone())
             })
         };
-        let mut alias = document.draft.as_ref().unwrap().fields();
+        let mut alias = document
+            .draft
+            .as_ref()
+            .unwrap()
+            .fields(document.header.timebase);
         alias.label = Some("Ready to read".into());
         document.apply(
             &ctx,
@@ -2161,7 +2421,7 @@ values = {{ evidence = "17" }}
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), hand, "not saved yet");
         let dest = dir.path().join("share.tickwave");
-        document.write(&ctx, dest.clone(), Output::Bundle);
+        document.write(&ctx, dest.clone(), Output::Bundle, false);
         assert!(finish(&mut document).is_none());
         assert_eq!(fs::read(&capture).unwrap(), before);
         let bundled = Viewer::open(&ctx, &dest).unwrap();
@@ -2171,7 +2431,7 @@ values = {{ evidence = "17" }}
             assert_eq!(files["annotations.toml"], updated);
             assert_eq!(files["events.jsonl"], generated);
         });
-        document.write(&ctx, path.clone(), Output::Save);
+        document.write(&ctx, path.clone(), Output::Save, false);
         let Some(Landed::Saved(saved)) = finish(&mut document) else {
             panic!("saved");
         };
@@ -2183,7 +2443,11 @@ values = {{ evidence = "17" }}
             generated
         );
         // The next save checks against the file it wrote.
-        let mut alias = document.draft.as_ref().unwrap().fields();
+        let mut alias = document
+            .draft
+            .as_ref()
+            .unwrap()
+            .fields(document.header.timebase);
         alias.label = Some("Ready again".into());
         document.apply(
             &ctx,
@@ -2194,7 +2458,7 @@ values = {{ evidence = "17" }}
         );
         finish(&mut document);
         assert_eq!(document.state(), "Changes not saved");
-        document.write(&ctx, path.clone(), Output::Save);
+        document.write(&ctx, path.clone(), Output::Save, false);
         assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
         assert!(fs::read_to_string(&path).unwrap().contains("Ready again"));
     }
@@ -2235,7 +2499,7 @@ values = {{ evidence = "17" }}
         let folder = dir.path().join("bundled");
         fs::create_dir(&folder).unwrap();
         let capture = folder.join("capture.tickwave");
-        crate::annotation_bundle::write(&plain.clone().into(), &capture, id, files).unwrap();
+        crate::annotation_bundle::write(&plain.clone().into(), &capture, id, files, false).unwrap();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
         let mut document = Document::open(
             capture.clone(),
@@ -2243,7 +2507,7 @@ values = {{ evidence = "17" }}
             None,
             Vec::new(),
             None,
-            true,
+            placed(true),
         )
         .unwrap();
         let add = |document: &mut Document, name: &str| {
@@ -2255,7 +2519,7 @@ values = {{ evidence = "17" }}
             document.apply(&ctx, Op::Insert { index: 0, fields });
             finish(document);
             let path = document.baseline.path.clone();
-            document.write(&ctx, path, Output::Save);
+            document.write(&ctx, path, Output::Save, false);
             assert!(matches!(finish(document), Some(Landed::Saved(_))), "{name}");
         };
         add(&mut document, "first");
@@ -2292,8 +2556,15 @@ values = {{ evidence = "17" }}
         let viewer = Arc::new(viewer);
         let id = viewer.recording(|r| r.content_id()).unwrap();
         assert!(!source.path().exists(), "{:?}", source.path());
-        let mut document =
-            Document::open(source, Arc::clone(&viewer), sidecar, Vec::new(), None, true).unwrap();
+        let mut document = Document::open(
+            source,
+            Arc::clone(&viewer),
+            sidecar,
+            Vec::new(),
+            None,
+            placed(true),
+        )
+        .unwrap();
         let fields = Fields {
             id: Some("added".into()),
             start: Some(Time::Ticks(377_100_000)),
@@ -2302,14 +2573,14 @@ values = {{ evidence = "17" }}
         document.apply(&ctx, Op::Insert { index: 1, fields });
         finish(&mut document);
         let dest = dir.path().join("share.tickwave");
-        document.write(&ctx, dest.clone(), Output::Bundle);
+        document.write(&ctx, dest.clone(), Output::Bundle, false);
         assert!(finish(&mut document).is_none());
         Viewer::open(&ctx, &dest).unwrap().recording(|r| {
             assert_eq!(r.content_id(), Some(id));
             let files = r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files;
             assert_eq!(files["annotations.toml"], document.hand);
         });
-        document.write(&ctx, path.clone(), Output::Save);
+        document.write(&ctx, path.clone(), Output::Save, false);
         let Some(Landed::Saved(_)) = finish(&mut document) else {
             panic!("saved");
         };
@@ -2345,8 +2616,15 @@ values = {{ evidence = "17" }}
             hand: hand.clone(),
             files: vec![("more.jsonl".into(), generated.clone())],
         });
-        let mut document =
-            Document::open(capture, viewer, Some(sidecar), Vec::new(), None, false).unwrap();
+        let mut document = Document::open(
+            capture,
+            viewer,
+            Some(sidecar),
+            Vec::new(),
+            None,
+            placed(false),
+        )
+        .unwrap();
         assert!(!document.placed);
         let fields = Fields {
             id: Some("added".into()),
@@ -2357,7 +2635,7 @@ values = {{ evidence = "17" }}
         finish(&mut document);
         let chosen = dir.path().join("chosen").join("mine.annotations.toml");
         fs::create_dir(chosen.parent().unwrap()).unwrap();
-        document.write(&ctx, chosen.clone(), Output::Save);
+        document.write(&ctx, chosen.clone(), Output::Save, false);
         let Some(Landed::Saved(saved)) = finish(&mut document) else {
             panic!("saved");
         };
@@ -2370,16 +2648,98 @@ values = {{ evidence = "17" }}
         );
         assert!(!Path::new("capture.annotations.toml").exists());
         // From then on Save replaces it where it went.
-        let mut fields = document.draft.as_ref().unwrap().fields();
+        let mut fields = document
+            .draft
+            .as_ref()
+            .unwrap()
+            .fields(document.header.timebase);
         fields.label = Some("again".into());
         document.apply(&ctx, Op::Replace { index: 0, fields });
         finish(&mut document);
-        document.write(&ctx, document.baseline.path.clone(), Output::Save);
+        document.write(&ctx, document.baseline.path.clone(), Output::Save, false);
         assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
         assert!(
             fs::read_to_string(&chosen)
                 .unwrap()
                 .contains("label = \"again\"")
+        );
+    }
+
+    /// A file the save dialog gave has been asked about there: the first Save of a sidecar with
+    /// no place of its own writes over one, and so do Save a copy's sidecar and capture with
+    /// sidecar; but a copy can't take the place of the recording it copies.
+    #[test]
+    fn a_file_picked_in_the_save_dialog_is_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        let recorded = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        fs::write(&capture, recorded).unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        // As a sidecar by its address reads: no place of its own on disk.
+        let sidecar = Arc::new(Sidecar {
+            path: PathBuf::from("capture.annotations.toml"),
+            hand: format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n"),
+            files: Vec::new(),
+        });
+        let mut document = Document::open(
+            capture.clone(),
+            viewer,
+            Some(sidecar),
+            Vec::new(),
+            None,
+            placed(false),
+        )
+        .unwrap();
+        let fields = Fields {
+            id: Some("added".into()),
+            start: Some(Time::Ticks(377_100_000)),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        finish(&mut document);
+        // The dialog gives `path` for `output`.
+        let picked = |document: &mut Document, path: &Path, output: Output| {
+            let path = path.to_owned();
+            let answer = Pending::spawn(&ctx, "picked", move || Some(path)).unwrap();
+            document.dialog = Some((answer, output));
+            let t = Instant::now();
+            while document.dialog.is_some() {
+                document.poll_dialog(&ctx);
+                assert!(t.elapsed() < Duration::from_secs(20), "the dialog's answer");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            settle(document)
+        };
+        let stale = "# another file\n";
+        let chosen = dir.path().join("chosen.annotations.toml");
+        fs::write(&chosen, stale).unwrap();
+        let landed = picked(&mut document, &chosen, Output::Save);
+        assert!(
+            matches!(landed, Some(Landed::Saved(_))),
+            "{:?}",
+            document.problem
+        );
+        assert_eq!(fs::read_to_string(&chosen).unwrap(), document.hand);
+        let copy = dir.path().join("copy.toml");
+        fs::write(&copy, stale).unwrap();
+        picked(&mut document, &copy, Output::Export);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), document.hand);
+        let bundled = dir.path().join("bundled.tickwave");
+        fs::write(&bundled, stale).unwrap();
+        picked(&mut document, &bundled, Output::Bundle);
+        let files = Viewer::open(&ctx, &bundled)
+            .unwrap()
+            .recording(|r| r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files);
+        assert_eq!(files["annotations.toml"], document.hand);
+        picked(&mut document, &capture, Output::Bundle);
+        let problem = document.problem.clone().unwrap_or_default();
+        assert!(problem.contains("can't take the place"), "{problem}");
+        assert_eq!(
+            fs::read(&capture).unwrap(),
+            recorded,
+            "the recording as it was"
         );
     }
 
@@ -2417,7 +2777,7 @@ end = 376700000
         fs::write(&path, &hand).unwrap();
         let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
         let mut document =
-            Document::open(capture, viewer, sidecar, Vec::new(), None, true).unwrap();
+            Document::open(capture, viewer, sidecar, Vec::new(), None, placed(true)).unwrap();
         let words = "annotation 1: no channel \"NOPE\"\nannotation 2: ends before it starts";
         let fields = Fields {
             id: Some("fine".into()),
@@ -2439,7 +2799,7 @@ end = 376700000
             "the decoders'"
         );
         assert_eq!(document.hand, hand, "the text as it was");
-        document.write(&ctx, path.clone(), Output::Save);
+        document.write(&ctx, path.clone(), Output::Save, false);
         settle(&mut document);
         assert_eq!(document.problem(), Some(refused.as_str()), "the save");
         assert_eq!(
@@ -2461,7 +2821,8 @@ end = 376700000
         .unwrap();
         let ctx = egui::Context::default();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-        let mut document = Document::open(capture, viewer, None, Vec::new(), None, true).unwrap();
+        let mut document =
+            Document::open(capture, viewer, None, Vec::new(), None, placed(true)).unwrap();
         let here = |channel: &str| Fields {
             id: Some("here".into()),
             start: Some(Time::Ticks(377_100_000)),
@@ -2476,7 +2837,7 @@ end = 376700000
         document.apply(&ctx, Op::Insert { index: 0, fields });
         settle(&mut document);
         assert_eq!(document.problem(), None, "the problem cleared");
-        document.write(&ctx, dir.path().join("copy.toml"), Output::Export);
+        document.write(&ctx, dir.path().join("copy.toml"), Output::Export, false);
         settle(&mut document);
         assert!(document.notice.is_some(), "exported");
         document.apply(&ctx, Op::Remove { index: 0 });
@@ -2502,7 +2863,7 @@ end = 376700000
             None,
             Vec::new(),
             None,
-            true,
+            placed(true),
         )
         .unwrap();
         assert_eq!(document.state(), "New sidecar, not saved yet");
@@ -2541,6 +2902,89 @@ end = 376700000
     }
 
     /// What lands of the change under way, a refused one too.
+    /// On a capture shaped, the editor holds the notes for the recording Save writes: it says so
+    /// in place of a path and says no save state. A note on one moved channel shows where it is
+    /// drawn, in the list and in the form, and follows the move as it changes; one on every
+    /// channel stays. The form's times go back to the file unmoved.
+    #[test]
+    fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
+             [[annotation]]\nid = \"clk\"\nstart = 2000\nend = 3000\nchannels = [\"SWCLK\"]\n\n\
+             [[annotation]]\nid = \"all\"\nstart = 2000\nend = 3000\n"
+        );
+        let mode = Mode {
+            placed: true,
+            held: true,
+            carried: Some(hand),
+        };
+        let mut document = Document::open(capture, viewer, None, Vec::new(), None, mode).unwrap();
+        assert_eq!(document.state(), "", "no save state");
+        assert_eq!(document.notes(), 2);
+        let tb = document.header.timebase;
+        let when = |doc: &Document| {
+            doc.rows()
+                .into_iter()
+                .map(|r| r[1].clone())
+                .collect::<Vec<_>>()
+        };
+        let words = |a: i64, b: i64| span_words(a, Some(b), tb).replace('\u{a0}', " ");
+        assert_eq!(when(&document), [words(2000, 3000), words(2000, 3000)]);
+        document.shaped(vec![("SWCLK".into(), 500)]);
+        assert_eq!(
+            when(&document),
+            [words(2500, 3500), words(2000, 3000)],
+            "the list"
+        );
+        document.pick_id("clk");
+        let shown = |t: i64| match crate::carry::time_value(t, tb) {
+            Time::Text(text) => text,
+            Time::Ticks(t) => t.to_string(),
+        };
+        let times = |doc: &Document| {
+            let (start, end) = doc.draft_times().unwrap();
+            (start.to_owned(), end.to_owned())
+        };
+        assert_eq!(times(&document), (shown(2500), shown(3500)), "the form");
+        document.shaped(vec![("SWCLK".into(), 800)]);
+        assert_eq!(
+            times(&document),
+            (shown(2800), shown(3800)),
+            "the form follows"
+        );
+        assert!(
+            !document.draft.as_ref().unwrap().differs(),
+            "no change of its own"
+        );
+        let fields = document.draft.as_ref().unwrap().fields(tb);
+        let tick = |t: Option<Time>| match t {
+            Some(Time::Ticks(t)) => Some(t),
+            Some(Time::Text(text)) => parse_time(&text).and_then(|s| to_ticks(&s, tb)),
+            None => None,
+        };
+        assert_eq!(
+            (tick(fields.start), tick(fields.end)),
+            (Some(2000), Some(3000)),
+            "unmoved"
+        );
+        document.pick_id("all");
+        assert_eq!(
+            times(&document),
+            ("2000".to_owned(), "3000".to_owned()),
+            "every channel's"
+        );
+    }
+
     fn settle(document: &mut Document) -> Option<Landed> {
         let ctx = egui::Context::default();
         let deadline = Instant::now() + Duration::from_secs(5);

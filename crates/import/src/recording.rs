@@ -74,6 +74,29 @@ impl Check {
         Ok(())
     }
 
+    /// Decodes every block of channel `c`, `stopped` asked before each.
+    pub(crate) fn channel_until<E: From<Error>>(
+        &self,
+        c: usize,
+        stopped: impl Fn() -> Result<(), E>,
+    ) -> Result<(), E> {
+        for b in self.0.refs.get(c).into_iter().flatten() {
+            stopped()?;
+            self.0.decode(c, b)?;
+        }
+        Ok(())
+    }
+
+    /// Channel `c`'s blocks, as the index places them on the recording's axis.
+    pub(crate) fn blocks(&self, c: usize) -> &[BlockRef] {
+        &self.0.refs[c]
+    }
+
+    /// Block `b`'s zstd frame, its bytes as the file holds them.
+    pub(crate) fn frame(&self, b: &BlockRef) -> Result<Vec<u8>, Error> {
+        Ok(fetch(&*self.0.input)(b.row.offset, b.row.length)?)
+    }
+
     /// Digital channel `c`'s first edge at axis tick `from` or later that rises, or falls where
     /// `rise` is false, as its source tick; None where it has none. The index finds the block that
     /// holds `from`, and no block before it is decoded.

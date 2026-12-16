@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod saleae_v0;
+
 use std::path::PathBuf;
 
 use escapement_tickwave_format::model::{ChannelData, Ratio, Recording, Samples};

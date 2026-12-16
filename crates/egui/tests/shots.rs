@@ -1,5 +1,6 @@
 //! Screenshots of a graph with its strip, in the day and the night face, rendered through
-//! egui_kittest's wgpu renderer:
+//! egui_kittest's wgpu renderer, and of the same graph shaped, its grips and bars drawn, then with
+//! the pointer on a grip:
 //!
 //!     TICKWAVE_SHOTS=DIR TICKWAVE_HOUR=hour-100k.tickwave \
 //!         cargo test -p escapement-tickwave-egui --features face --test shots -- --ignored
@@ -15,8 +16,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
 use escapement_tickwave_desktop::{DAY, NIGHT};
-use escapement_tickwave_egui::{Graph, Palette, Strip, ViewState, Viewer, Window};
+use escapement_tickwave_egui::{Graph, Palette, ShapeState, Strip, ViewState, Viewer, Window};
 
 struct Host {
     viewer: Option<Viewer>,
@@ -25,6 +27,9 @@ struct Host {
     trace: usize,
     flag: Option<usize>,
     lanes: Vec<usize>,
+    /// The rows' moves and kept spans, where the graph shapes them, and the names shown.
+    shape: Option<ShapeState>,
+    names: Vec<(usize, &'static str)>,
 }
 
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 720.0);
@@ -70,6 +75,8 @@ fn harness(path: &Path, window: Window) -> Harness<'static, Host> {
         trace: 0,
         flag: None,
         lanes: Vec::new(),
+        shape: None,
+        names: Vec::new(),
     };
     let mut h = Harness::builder()
         .with_size(SIZE)
@@ -86,7 +93,12 @@ fn harness(path: &Path, window: Window) -> Harness<'static, Host> {
                     .flag(host.flag)
                     .lanes(&host.lanes)
                     .include_zero(true)
+                    .names(&host.names)
                     .height(ui.available_height() - STRIP - SPACE);
+                let graph = match &mut host.shape {
+                    Some(shape) => graph.shaping(shape),
+                    None => graph,
+                };
                 ui.add(graph);
                 ui.add_space(SPACE);
                 ui.add(
@@ -179,6 +191,33 @@ fn shots() {
     settle(&mut h);
     shoot(&mut h, &dir, "energy-whole");
 
+    // The first lane a tenth of the recording later, renamed, and the trace kept to its middle
+    // half: the rest of it faded.
+    let length = h.state().viewer.as_ref().unwrap().recording(|r| r.length());
+    let host = h.state_mut();
+    let (lane, trace) = (host.lanes[0], host.trace);
+    let mut shape = ShapeState::default();
+    shape.set_offset(lane, length / 10);
+    shape.set_keep(trace, Some(length / 4..length * 3 / 4));
+    host.shape = Some(shape);
+    host.names = vec![(lane, "Debug clock")];
+    // The recording read moved, its length reaching the moved lane's end, and its answer landed.
+    let moved = (0..2000).any(|_| {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+        let viewer = h.state().viewer.as_ref().unwrap();
+        viewer.recording(|r| r.length()) > length && viewer.answer().is_some() && !viewer.busy()
+    });
+    assert!(moved, "no answer read moved");
+    h.step();
+    shoot(&mut h, &dir, "energy-shaped");
+
+    // The pointer on the renamed lane's grip, which washes it.
+    let grip = h.get_by_label_contains("Move Debug clock,").rect().center();
+    h.hover_at(grip);
+    h.run_steps(2);
+    shoot(&mut h, &dir, "energy-grip");
+
     if let Ok(hour) = std::env::var("TICKWAVE_HOUR") {
         let hour = PathBuf::from(hour);
         let columns = plot_columns(&hour);
@@ -243,6 +282,8 @@ fn views() {
             trace: 0,
             flag: None,
             lanes: Vec::new(),
+            shape: None,
+            names: Vec::new(),
         };
         let mut h = Harness::builder()
             .with_size(egui::vec2(SIZE.x, height))
@@ -348,6 +389,8 @@ fn decoded() {
             trace: 0,
             flag: None,
             lanes: Vec::new(),
+            shape: None,
+            names: Vec::new(),
         };
         let ctx = egui::Context::default();
         let open = {

@@ -29,6 +29,83 @@ pub fn open(file: &[u8]) -> Recording {
     Recording::open(Arc::new(file.to_vec()), Cache::new(64 << 20)).unwrap()
 }
 
+/// A shared table's `recording` (testdata/view/README.md), as the web builds a `MemoryRecording`
+/// from it: each digital channel low or high at first with its edges, each analog channel f64
+/// samples in one run from `first` every `period`, every item written in tick order.
+pub fn tabled(r: &serde_json::Value) -> Vec<u8> {
+    let int = |v: &serde_json::Value| v.as_i64().unwrap();
+    let ratio = |v: &serde_json::Value| {
+        let n = |i: usize| v[i].as_u64().unwrap();
+        Ratio::new(n(0), n(1)).unwrap()
+    };
+    let timebase = ratio(&r["timebase"]);
+    let channels = r["channels"].as_array().unwrap();
+    let declared = channels.iter().map(|c| {
+        let name = c["name"].as_str().unwrap();
+        let kind = match c["kind"].as_str().unwrap() {
+            "digital" => DeclaredKind::digital(int(&c["initial"]) != 0),
+            _ => DeclaredKind::analog(
+                c["unit"].as_str().unwrap().into(),
+                ratio(&c["period"]),
+                AnalogCoding::F64,
+            ),
+        };
+        DeclaredChannel::new(name.into(), kind).with_source_name(name.to_lowercase())
+    });
+    let d = Declaration::new(
+        timebase,
+        declared.collect(),
+        vec![SourceHeader::new(
+            SourceFormat::Other("table".into()),
+            timebase,
+        )],
+    );
+    let options = WriteOptions::default().with_promise_with_items(true);
+    let mut w = Writer::new(d, options).unwrap();
+    // Every item with its tick, the runs first: (tick, channel, a sample's value).
+    let mut items: Vec<(i64, usize, Option<f64>)> = Vec::new();
+    for (c, ch) in channels.iter().enumerate() {
+        match ch["kind"].as_str().unwrap() {
+            "digital" => items.extend(
+                ch["ticks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| (int(t), c, None)),
+            ),
+            _ => {
+                let first = int(&ch["first"]);
+                w.run(c, first, 0).unwrap();
+                let period = ratio(&ch["period"]);
+                assert_eq!(period.den(), 1, "a whole period");
+                let values = ch["values"].as_array().unwrap();
+                items.extend(values.iter().enumerate().map(|(i, v)| {
+                    let t = first + i as i64 * period.num() as i64;
+                    (t, c, Some(v.as_f64().unwrap()))
+                }));
+            }
+        }
+    }
+    items.sort_by_key(|&(t, c, _)| (t, c));
+    for (t, c, value) in items {
+        match value {
+            Some(v) => w.sample(c, v).unwrap(),
+            None => w.edge(c, t).unwrap(),
+        }
+    }
+    let ends: Vec<i64> = (channels.iter())
+        .filter(|c| c["kind"] == "digital")
+        .map(|c| int(&c["end"]))
+        .collect();
+    let mut out = w.take_output();
+    out.extend(
+        w.finish(int(&r["length"]), &ends, Finish::default())
+            .unwrap()
+            .tail,
+    );
+    out
+}
+
 /// Channel `o`'s overview levels in a finished file, finest first, each whole: those in overview
 /// blocks, then the strip.
 pub fn levels(file: &[u8], o: usize) -> Vec<Level> {

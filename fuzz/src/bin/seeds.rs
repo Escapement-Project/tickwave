@@ -504,10 +504,22 @@ fn main() {
                 }
             };
             c.put(target, name, &prefixed(&s));
-            // The merge, as is and anchored: a fixture of digital channels, small enough to
-            // replay quickly.
-            if target == "against" && name == "identify-swd" {
-                for (what, mode) in [("merge", 2u8), ("anchored", 5)] {
+            // Behind each branch the first byte picks: 0 and 4 rebuild a merge's header, 1 and 3 a
+            // shaped conversion's, 2 merges it as it is and 5 anchored. A merge copies what it
+            // can of a recording that reads, so its blocks reach the writer whole. Over 6, a bit
+            // each: the merge cuts (1), moves (2) or stretches (4) the recording, each a channel
+            // it encodes in place of copying, or aligns the fixture by 7 merged ticks (8).
+            if target == "against" {
+                for (what, mode) in [
+                    ("shape", 1u8),
+                    ("merge", 2),
+                    ("anchored", 5),
+                    ("merge-cut", 2 + 6),
+                    ("merge-moved", 2 + 6 * 2),
+                    ("merge-stretched", 2 + 6 * 4),
+                    ("merge-aligned", 2 + 6 * 8),
+                    ("merge-shaped", 2 + 6 * 15),
+                ] {
                     c.put(
                         target,
                         &format!("{name}-{what}"),
@@ -558,6 +570,28 @@ fn main() {
         "against",
         "merged",
         &[&[0u8][..], &fz::structure(out.get_ref()).unwrap()].concat(),
+    );
+    // A merge whose first channel's source is stretched, so its ticks aren't whole ones of the
+    // merge's: merged again and moved a tick, behind 2 + 6 * 2, its blocks can't be copied.
+    let mut out = std::io::Cursor::new(Vec::new());
+    merge::merge(
+        &|| Ok(vec![read("identify-swd.tickwave"), read("energy.tickwave")]),
+        &merge::Settings {
+            inputs: vec![merge::InputSettings {
+                stretch: Some("+20ppm".into()),
+                ..merge::InputSettings::default()
+            }],
+            level: 1,
+            ..merge::Settings::default()
+        },
+        &Quiet,
+        &mut out,
+    )
+    .expect("the fixtures merge, one stretched");
+    c.put(
+        "against",
+        "merged-stretched-moved",
+        &[&[2 + 6 * 2][..], &fz::structure(out.get_ref()).unwrap()].concat(),
     );
     let vcd_path = repo.join("testdata/import/demo-logic.vcd");
     let vcd_bytes = fs::read(&vcd_path).unwrap();

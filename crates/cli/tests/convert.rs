@@ -1,0 +1,153 @@
+//! `tickwave convert` against testdata/import/converted.json: every case, converted with the
+//! case's arguments, has the content id and the header facts the case pins. import's tests and
+//! web/test/convert.test.ts hold `import::capture` and the browser's converter to the same table.
+
+mod common;
+#[path = "../../import/tests/common/saleae_v0.rs"]
+mod saleae_v0;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::tickwave;
+use saleae_v0::v1_to_v0;
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Deserialize)]
+struct Table {
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    kind: String,
+    /// Under testdata/.
+    source: String,
+    /// A version 0 copy of the export.
+    #[serde(default)]
+    v0: bool,
+    /// Files put beside the export's.
+    #[serde(default)]
+    add: Vec<(String, Add)>,
+    args: Vec<String>,
+    expect: Facts,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Add {
+    /// A copy of one of the export's files.
+    Copy(String),
+    Text(String),
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Facts {
+    content_id: String,
+    files: Vec<String>,
+    title: Option<String>,
+    meta: BTreeMap<String, String>,
+    converter: String,
+    rate: Option<String>,
+    codes: Vec<(String, Option<u8>)>,
+}
+
+fn data(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata")
+        .join(path)
+}
+
+/// Where a case's capture is on disk: the fixture, or a copy under `scratch` made as the case
+/// says.
+fn capture(case: &Case, scratch: &Path) -> PathBuf {
+    let from = data(&case.source);
+    if !case.v0 && case.add.is_empty() {
+        return from;
+    }
+    let dir = scratch.join(&case.name);
+    fs::create_dir_all(&dir).unwrap();
+    for entry in fs::read_dir(&from).unwrap() {
+        let entry = entry.unwrap();
+        let bytes = fs::read(entry.path()).unwrap();
+        let bytes = if case.v0 { v1_to_v0(&bytes) } else { bytes };
+        fs::write(dir.join(entry.file_name()), bytes).unwrap();
+    }
+    for (name, how) in &case.add {
+        match how {
+            Add::Copy(of) => fs::copy(dir.join(of), dir.join(name)).map(|_| ()),
+            Add::Text(text) => fs::write(dir.join(name), text),
+        }
+        .unwrap();
+    }
+    dir
+}
+
+/// The facts `tickwave info --json` gives of the recording at `path`, as the table states them.
+fn facts(path: &Path) -> Facts {
+    let (ok, out, err) = tickwave(&["info", "--json", path.to_str().unwrap()]);
+    assert!(ok, "info: {err}");
+    let info: Value = serde_json::from_str(&out).unwrap();
+    let h = &info["header"];
+    let source = &h["sources"][0];
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    let converter = source["converter"].as_str().unwrap_or_default();
+    Facts {
+        content_id: text(&h["content_id"]).unwrap(),
+        files: serde_json::from_value(source["files"].clone()).unwrap(),
+        title: text(&h["title"]),
+        meta: serde_json::from_value(h["meta"].clone()).unwrap_or_default(),
+        converter: (converter
+            .split_once(" (")
+            .map(|(_, s)| s.trim_end_matches(')')))
+        .unwrap_or(converter)
+        .to_owned(),
+        rate: text(&source["rate"]),
+        codes: (h["channels"].as_array().unwrap().iter())
+            .filter(|c| c["kind"] == "analog")
+            .map(|c| {
+                let codes = c["coding"]["type"] == "codes";
+                let bits = c["coding"]["bits"].as_u64().map(|b| b as u8);
+                (text(&c["name"]).unwrap(), bits.filter(|_| codes))
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn every_case_converts_to_the_content_and_facts_converted_json_pins() {
+    let table: Table =
+        serde_json::from_str(&fs::read_to_string(data("import/converted.json")).unwrap()).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut wrong = Vec::new();
+    for case in &table.cases {
+        let source = capture(case, scratch.path());
+        let out = scratch.path().join(format!("{}.tickwave", case.name));
+        let mut args = vec!["convert", case.kind.as_str(), source.to_str().unwrap()];
+        args.extend(["-o", out.to_str().unwrap()]);
+        args.extend(case.args.iter().map(String::as_str));
+        let (ok, _, err) = tickwave(&args);
+        if !ok {
+            wrong.push(format!("{}: {err}", case.name));
+            continue;
+        }
+        let got = facts(&out);
+        if got != case.expect {
+            wrong.push(format!(
+                "{}: {got:?}, expected {:?}",
+                case.name, case.expect
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} cases differ:\n{}",
+        wrong.len(),
+        table.cases.len(),
+        wrong.join("\n")
+    );
+}

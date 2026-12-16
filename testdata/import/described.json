@@ -1,0 +1,285 @@
+{
+  "about": "What each capture fixture offers to convert, as the Open page's list shows it: its channels by the source's names, each `[name, analog, count, unit]`, where count is the edges or samples the source states before it is read (null where it states none) and unit is the one the source gives (null for a digital channel); what the reader left out, each `[name, why]`; and whether a Saleae export's digital files record no sample rate, as version 0's don't. `source` is under testdata/. `v0` writes a version 0 copy of the export first, as Logic 8, Logic Pro 8 and Logic Pro 16 write them. `add` puts more files beside the export's, each a copy of one of its files or text. A Saleae export's files are named by their names alone, as the page names them.",
+  "cases": [
+    {
+      "name": "identify-swd", "kind": "saleae", "source": "saleae/identify-swd",
+      "expect": {
+        "channels": [
+          ["digital_3_0", false, 15286, null],
+          ["digital_3_1", false, 1874, null],
+          ["digital_3_2", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "Three digital files, in number order, each with the edges its header records. A version 1 digital file records its rate."
+    },
+    {
+      "name": "identify-swd as version 0", "kind": "saleae", "source": "saleae/identify-swd", "v0": true,
+      "expect": {
+        "channels": [
+          ["digital_3_0", false, 15286, null],
+          ["digital_3_1", false, 1874, null],
+          ["digital_3_2", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": true
+      },
+      "note": "The same channels and edges. A version 0 digital file records no rate, so the list asks for one."
+    },
+    {
+      "name": "session50-cut", "kind": "saleae", "source": "saleae/session50-cut",
+      "expect": {
+        "channels": [
+          ["analog_0", true, 50000, "V"],
+          ["analog_1", true, 50000, "V"],
+          ["digital_4_0", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "Two analog files in volts, as Logic 2 records them, each with the samples its header records, then a digital file whose header records no edges."
+    },
+    {
+      "name": "session50-cut as version 0", "kind": "saleae", "source": "saleae/session50-cut", "v0": true,
+      "expect": {
+        "channels": [
+          ["analog_0", true, 50000, "V"],
+          ["analog_1", true, 50000, "V"],
+          ["digital_4_0", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": true
+      },
+      "note": "Its digital file records no rate in version 0, though the analog files record theirs."
+    },
+    {
+      "name": "swd50-cut", "kind": "saleae", "source": "saleae/swd50-cut",
+      "expect": {
+        "channels": [
+          ["analog_0", true, 50000, "V"],
+          ["analog_1", true, 50000, "V"],
+          ["digital_4_0", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "Laid out as session50-cut."
+    },
+    {
+      "name": "swd50-cut as version 0", "kind": "saleae", "source": "saleae/swd50-cut", "v0": true,
+      "expect": {
+        "channels": [
+          ["analog_0", true, 50000, "V"],
+          ["analog_1", true, 50000, "V"],
+          ["digital_4_0", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": true
+      },
+      "note": "Laid out as session50-cut as version 0."
+    },
+    {
+      "name": "swd50-cut with two copies, a file that isn't one, and a text file", "kind": "saleae", "source": "saleae/swd50-cut", "add": [["analog_10.bin", {"copy": "analog_0.bin"}], ["analog_9.bin", {"copy": "analog_1.bin"}], ["analog_2.bin", {"text": "not an export"}], ["notes.txt", {"text": "left out: not a .bin"}]],
+      "expect": {
+        "channels": [
+          ["analog_0", true, 50000, "V"],
+          ["analog_1", true, 50000, "V"],
+          ["analog_9", true, 50000, "V"],
+          ["analog_10", true, 50000, "V"],
+          ["digital_4_0", false, 0, null]
+        ],
+        "skipped": [
+          ["analog_2.bin", "analog_2.bin: not a Saleae binary export"]
+        ],
+        "rateMissing": false
+      },
+      "note": "analog_9 sorts before analog_10 by its number, not its text. A .bin file that isn't Saleae's is left out with why. A file not named .bin isn't the export's, and isn't listed."
+    },
+    {
+      "name": "demo-analog.sr", "kind": "sigrok", "source": "import/demo-analog.sr",
+      "expect": {
+        "channels": [
+          ["A0", true, 1500, ""]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "One analog channel with the samples the session records and no unit, since a session records none."
+    },
+    {
+      "name": "demo-disabled.sr", "kind": "sigrok", "source": "import/demo-disabled.sr",
+      "expect": {
+        "channels": [
+          ["D1", false, null, null],
+          ["D5", false, null, null],
+          ["D10", false, null, null],
+          ["A1", true, 3000, ""]
+        ],
+        "skipped": [
+          ["probe1", "no probe1 key, so libsigrok treats it as disabled; its bit toggles"],
+          ["probe3", "no probe3 key, so libsigrok treats it as disabled; its bit toggles"],
+          ["probe4", "no probe4 key, so libsigrok treats it as disabled; its bit is always 0"],
+          ["probe5", "no probe5 key, so libsigrok treats it as disabled; its bit is always 0"],
+          ["probe7", "no probe7 key, so libsigrok treats it as disabled; its bit is always 0"],
+          ["probe8", "no probe8 key, so libsigrok treats it as disabled; its bit is always 0"],
+          ["probe9", "no probe9 key, so libsigrok treats it as disabled; its bit is always 0"],
+          ["probe10", "no probe10 key, so libsigrok treats it as disabled; its bit is always 0"],
+          ["probe12", "no probe12 key, so libsigrok treats it as disabled; its bit is always 0"]
+        ],
+        "rateMissing": false
+      },
+      "note": "Only the probes the session names are channels; each probe it doesn't name is left out with what its bit does. A digital channel's edges aren't known before its samples are read."
+    },
+    {
+      "name": "demo-logic.sr", "kind": "sigrok", "source": "import/demo-logic.sr",
+      "expect": {
+        "channels": [
+          ["D0", false, null, null],
+          ["D1", false, null, null],
+          ["D2", false, null, null],
+          ["D3", false, null, null],
+          ["D4", false, null, null],
+          ["D5", false, null, null],
+          ["D6", false, null, null],
+          ["D7", false, null, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "Eight digital channels, edges not known before reading."
+    },
+    {
+      "name": "demo-mixed.sr", "kind": "sigrok", "source": "import/demo-mixed.sr",
+      "expect": {
+        "channels": [
+          ["D0", false, null, null],
+          ["D1", false, null, null],
+          ["D2", false, null, null],
+          ["D3", false, null, null],
+          ["D4", false, null, null],
+          ["D5", false, null, null],
+          ["D6", false, null, null],
+          ["D7", false, null, null],
+          ["D8", false, null, null],
+          ["D9", false, null, null],
+          ["D10", false, null, null],
+          ["D11", false, null, null],
+          ["A0", true, 3000, ""],
+          ["A1", true, 3000, ""]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "Twelve digital channels, then two analog ones."
+    },
+    {
+      "name": "marker.sr", "kind": "sigrok", "source": "import/marker.sr",
+      "expect": {
+        "channels": [
+          ["GAP", false, null, null],
+          ["DIO0", false, null, null],
+          ["DIO1", false, null, null],
+          ["DIO2", false, null, null],
+          ["DIO3", false, null, null],
+          ["DIO_GAP", false, null, null],
+          ["V", true, 500, ""],
+          ["mA", true, 500, ""]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "verge's export: six digital channels, then two analog ones, named by the session."
+    },
+    {
+      "name": "markers-1000.sr", "kind": "sigrok", "source": "import/markers-1000.sr",
+      "expect": {
+        "channels": [
+          ["GAP", false, null, null],
+          ["DIO0", false, null, null],
+          ["DIO1", false, null, null],
+          ["DIO2", false, null, null],
+          ["DIO3", false, null, null],
+          ["DIO_GAP", false, null, null],
+          ["V", true, 3007, ""],
+          ["mA", true, 3007, ""]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "As marker.sr, with more samples."
+    },
+    {
+      "name": "demo-logic.vcd", "kind": "vcd", "source": "import/demo-logic.vcd",
+      "expect": {
+        "channels": [
+          ["libsigrok.D0", false, 1250, null],
+          ["libsigrok.D1", false, 1875, null],
+          ["libsigrok.D2", false, 1561, null],
+          ["libsigrok.D3", false, 1406, null],
+          ["libsigrok.D4", false, 1718, null],
+          ["libsigrok.D5", false, 1719, null],
+          ["libsigrok.D6", false, 1406, null],
+          ["libsigrok.D7", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "Each 1-bit signal is a digital channel named by its scope path, with the edges counted as the file is parsed: those libsigrok reads from demo-logic.sr."
+    },
+    {
+      "name": "demo-mixed.vcd", "kind": "vcd", "source": "import/demo-mixed.vcd",
+      "expect": {
+        "channels": [
+          ["libsigrok.D0", false, 750, null],
+          ["libsigrok.D1", false, 1125, null],
+          ["libsigrok.D2", false, 937, null],
+          ["libsigrok.D3", false, 844, null],
+          ["libsigrok.D4", false, 1032, null],
+          ["libsigrok.D5", false, 1033, null],
+          ["libsigrok.D6", false, 844, null],
+          ["libsigrok.D7", false, 0, null],
+          ["libsigrok.D8", false, 750, null],
+          ["libsigrok.D9", false, 1125, null],
+          ["libsigrok.D10", false, 937, null],
+          ["libsigrok.D11", false, 844, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "The twelve digital channels of demo-mixed.sr; sigrok-cli wrote no analog ones into it."
+    },
+    {
+      "name": "marker.vcd", "kind": "vcd", "source": "import/marker.vcd",
+      "expect": {
+        "channels": [
+          ["libsigrok.GAP", false, 0, null],
+          ["libsigrok.DIO0", false, 0, null],
+          ["libsigrok.DIO1", false, 0, null],
+          ["libsigrok.DIO2", false, 0, null],
+          ["libsigrok.DIO3", false, 99, null],
+          ["libsigrok.DIO_GAP", false, 1, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "marker.sr's digital channels: DIO3's edges, and DIO_GAP's one."
+    },
+    {
+      "name": "markers-1000.vcd", "kind": "vcd", "source": "import/markers-1000.vcd",
+      "expect": {
+        "channels": [
+          ["libsigrok.GAP", false, 0, null],
+          ["libsigrok.DIO0", false, 0, null],
+          ["libsigrok.DIO1", false, 0, null],
+          ["libsigrok.DIO2", false, 0, null],
+          ["libsigrok.DIO3", false, 602, null],
+          ["libsigrok.DIO_GAP", false, 0, null]
+        ],
+        "skipped": [],
+        "rateMissing": false
+      },
+      "note": "markers-1000.sr's digital channels."
+    }
+  ]
+}

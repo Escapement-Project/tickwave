@@ -28,9 +28,10 @@ use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{Bytes, Cache, Recording, axis, shade, time};
+use escapement_tickwave_view::{Bytes, Cache, Recording, axis, shade, shape, time};
 use serde_json::{Map, Value, json};
 
+mod common;
 #[path = "common/table.rs"]
 mod table;
 
@@ -110,8 +111,13 @@ fn bit(v: &Value) -> bool {
     }
 }
 
+/// The functions of a table that egui answers, not the view core: a grip's words, which egui's
+/// graph says and its own tests hold to shape.json.
+const EGUI: &[&str] = &["grip_label", "aligned_by"];
+
 /// Runs every row of `name`'s table through `call`, which gets a row's function, its arguments
-/// and, for a row's `then`, the result before it.
+/// and, for a row's `then`, the result before it. A row only the web answers, or one egui does
+/// (`EGUI`), is left out.
 fn run(name: &str, call: impl Fn(&str, &Value, Option<&Value>) -> Value) {
     run_groups(name, None, call);
 }
@@ -132,6 +138,9 @@ fn run_groups(
             continue;
         }
         for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+            if row["only"] == "web" || EGUI.contains(&row["fn"].as_str().unwrap()) {
+                continue;
+            }
             rows += 1;
             let at = format!("{test} [{i}] {}", row["fn"].as_str().unwrap());
             let close = row["close"].as_f64();
@@ -362,6 +371,40 @@ fn time() {
             }
         },
         other => panic!("time has no {other}"),
+    });
+}
+
+/// A span `[from, to]`, `to` left out.
+fn span(v: &Value) -> std::ops::Range<i64> {
+    int(&v[0])..int(&v[1])
+}
+
+#[test]
+fn shape() {
+    run("shape", |name, a, _| match name {
+        "snap" => {
+            let rows = |v: &Value| v.as_array().unwrap().iter().map(ticks).collect::<Vec<_>>();
+            let (moving, others) = (rows(&a["moving"]), rows(&a["others"]));
+            let moving: Vec<&[i64]> = moving.iter().map(Vec::as_slice).collect();
+            let others: Vec<&[i64]> = others.iter().map(Vec::as_slice).collect();
+            let reach = f(&a["reach"]);
+            json!(shape::snap(
+                &moving,
+                &others,
+                int(&a["by"]),
+                span(&a["window"]),
+                reach
+            ))
+        }
+        "held_keep" => {
+            let kept = shape::held_keep(span(&a["keep"]), span(&a["data"]));
+            json!(kept.map(|k| [k.start, k.end]))
+        }
+        "key_step" => json!(shape::key_step(
+            f(&a["per_px"]),
+            a["shift"].as_bool().unwrap()
+        )),
+        other => panic!("shape has no {other}"),
     });
 }
 
@@ -1246,6 +1289,57 @@ fn the_neutral_dashes_fallbacks_are_the_tokens() {
             .collect();
         assert_eq!(numbers, n.fallback, "{}", n.token);
     }
+}
+
+/// shaped.json: the table's recording read with its channels moved by each row's `offsets`.
+#[test]
+fn shaped() {
+    let file = common::tabled(&table("shaped")["recording"]);
+    let rec = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    let never = AtomicBool::new(false);
+    run("shaped", |name, args, _| {
+        let offsets = args["offsets"].as_array().unwrap();
+        let moves: Vec<(usize, i64)> = offsets.iter().map(int).enumerate().collect();
+        let moved = rec.moved(&moves).unwrap();
+        let c = || uint(&args["channel"]) as usize;
+        let (from, to) = (|| int(&args["from"]), || int(&args["to"]));
+        match name {
+            "info" => {
+                let channels: Vec<Value> = (0..moved.channels().len())
+                    .map(|c| {
+                        let known = moved.known(c).unwrap();
+                        json!({"start": known.start(), "end": known.end()})
+                    })
+                    .collect();
+                json!({"length": moved.length(), "channels": channels})
+            }
+            "edges" => {
+                let (level, ticks) = moved.edges(c(), from(), to(), &never).unwrap();
+                json!({"level": u8::from(level), "ticks": ticks})
+            }
+            "edge_count" => json!(moved.edge_count(c(), from(), to(), &never).unwrap()),
+            "periods" => match moved.periods(c(), from()..to(), &never).unwrap().stats {
+                None => Value::Null,
+                Some(s) => json!({
+                    "count": s.count, "median": s.median, "min": s.min, "max": s.max,
+                    "used": s.used, "runs": s.runs, "span": s.span,
+                }),
+            },
+            "samples" => {
+                let first = moved.index_at(c(), from()).unwrap();
+                let end = moved.index_at(c(), to()).unwrap();
+                let mut values = Vec::new();
+                moved
+                    .each_sample(c(), first, end, &never, |_, v, _| {
+                        values.push(num(v));
+                        Ok(())
+                    })
+                    .unwrap();
+                json!({"first": first, "values": values})
+            }
+            other => panic!("shaped: no fn {other}"),
+        }
+    });
 }
 
 /// A paint span as the table writes it: `{span: [start, end], role, from}`, `from` an analysis's

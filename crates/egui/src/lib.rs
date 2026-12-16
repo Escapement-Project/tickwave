@@ -7,7 +7,7 @@
 //!
 //! A frame's work is in `tracing` spans at debug level: `graph`, and in it `layout`,
 //! `build query`, `axes`, `trace`, `lane`, `notes` and `tessellate`, and `strip`. The query
-//! thread's are `sketch job`, `query job` and `snapshot`, around the view core's own.
+//! thread's are `sketch job`, `query job`, `shape job` and `snapshot`, around the view core's own.
 
 mod cursors;
 #[cfg(feature = "decode")]
@@ -39,10 +39,12 @@ pub use decode::{
     Place, Progress, Reached, RecordLine, SelectedItem, Step, UNDER, WINDOW_ITEMS_AT_MOST,
 };
 pub use escapement_tickwave_view as view;
-pub use graph::{ClickedNote, DecodedPaint, Driven, Extras, Graph, Notes, Shown, TraceState};
+pub use graph::{
+    ClickedNote, DecodedPaint, Driven, Extras, Graph, Notes, ShapeChange, Shown, TraceState,
+};
 pub use palette::Palette;
 pub use probe::Reading;
-pub use state::{ViewState, Window, Y};
+pub use state::{ShapeState, ViewState, Window, Y};
 pub use strip::Strip;
 pub use viewer::{Viewer, ViewerOptions};
 

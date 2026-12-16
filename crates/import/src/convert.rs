@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write};
+use std::ops::ControlFlow;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use escapement_tickwave_format::encode::{EncodeError, Options, encode_to};
 use escapement_tickwave_format::header::{AnalogCoding, Header};
@@ -16,6 +18,7 @@ use crate::{codes, saleae, sigrok, vcd};
 pub use crate::shape::Keep;
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error(transparent)]
     Saleae(#[from] saleae::Error),
@@ -33,6 +36,9 @@ pub enum Error {
     Encode(#[from] EncodeError),
     #[error(transparent)]
     Shape(#[from] shape::Error),
+    /// The progress's stop flag was set (`Progress::stop`).
+    #[error("the conversion was stopped")]
+    Stopped,
 }
 
 /// What a conversion is asked for, beyond the source and its channels.
@@ -91,6 +97,26 @@ pub trait Progress {
     fn end(&self, pass: Pass<'_>) {
         let _ = pass;
     }
+    /// A flag that stops the conversion once set: each pass, the check of a Saleae export's
+    /// edges and the count of a cut channel's edges end at their next run of items, and
+    /// `convert` and `check_saleae` return `Error::Stopped`, and `merge::merge` its own. None,
+    /// the default, never stops.
+    fn stop(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
+}
+
+pub(crate) fn stopped(stop: &Option<Arc<AtomicBool>>) -> bool {
+    stop.as_ref().is_some_and(|s| s.load(Ordering::Relaxed))
+}
+
+/// `Error::Stopped` once `stop` is set.
+fn halt(stop: &Option<Arc<AtomicBool>>) -> Result<(), Error> {
+    if stopped(stop) {
+        Err(Error::Stopped)
+    } else {
+        Ok(())
+    }
 }
 
 /// Each analog channel's name, and the bits of its exact codes where it has some.
@@ -148,46 +174,114 @@ pub fn set_units(mut recording: Recording, units: &[(String, String)]) -> Result
 /// Items taken between two reports.
 const STEP: u64 = 1 << 16;
 
+/// Items reported to `step` a run of `STEP` at a time; once `stop` is set, they end with the run.
+struct Counted<I> {
+    items: I,
+    taken: u64,
+    step: Step,
+    stop: Option<Arc<AtomicBool>>,
+    ended: bool,
+}
+
+impl<I> Counted<I> {
+    fn new(items: I, step: Step, stop: Option<Arc<AtomicBool>>) -> Self {
+        Self {
+            items,
+            taken: 0,
+            step,
+            stop,
+            ended: false,
+        }
+    }
+}
+
+impl<I: Iterator> Iterator for Counted<I> {
+    type Item = I::Item;
+
+    fn next(&mut self) -> Option<I::Item> {
+        if self.ended {
+            return None;
+        }
+        let item = self.items.next()?;
+        self.taken += 1;
+        if self.taken.is_multiple_of(STEP) {
+            (self.step)(STEP);
+            self.ended = stopped(&self.stop);
+        }
+        Some(item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (least, most) = self.items.size_hint();
+        match self.stop {
+            None => (least, most),
+            Some(_) => (0, most),
+        }
+    }
+}
+
+/// `recording` with each digital channel's edges ending at the end of a run once `stop` is set,
+/// for a read that reports no progress.
+fn stoppable(recording: Recording, stop: &Option<Arc<AtomicBool>>) -> Recording {
+    let Some(stop) = stop else {
+        return recording;
+    };
+    let quiet: Step = Arc::new(|_| {});
+    let channels = (recording.channels.into_iter())
+        .map(|mut c| {
+            c.data = match c.data {
+                ChannelData::Digital(mut d) => {
+                    let stop = Some(Arc::clone(stop));
+                    d.edges = Box::new(Counted::new(d.edges, Arc::clone(&quiet), stop));
+                    ChannelData::Digital(d)
+                }
+                analog => analog,
+            };
+            c
+        })
+        .collect();
+    Recording {
+        channels,
+        ..recording
+    }
+}
+
 /// Wraps every channel's iterator so `progress` hears of the items taken, after starting `pass`
-/// with their total.
+/// with their total. Where `progress` gives a stop flag, each iterator ends with its run of items
+/// once the flag is set.
 pub fn counted(recording: Recording, progress: &dyn Progress, pass: Pass<'_>) -> Recording {
-    let total: u64 = recording
+    let step = progress.start(pass, total(&recording));
+    counted_by(recording, step, progress.stop())
+}
+
+/// The items `counted` reports a pass over.
+pub(crate) fn total(recording: &Recording) -> u64 {
+    recording
         .channels
         .iter()
         .map(|c| match &c.data {
-            // A cut channel's edges are not known before they are read: at most the source's.
-            ChannelData::Digital(d) => {
-                let (least, most) = d.edges.size_hint();
-                most.unwrap_or(least) as u64
-            }
+            // The count the encoder holds the channel to: a channel's edges, read from a recording,
+            // may give no size hint.
+            ChannelData::Digital(d) => d.count,
             ChannelData::Analog(a) => a.count,
         })
-        .sum();
-    let step = progress.start(pass, total);
-    let tick = |step: Step| {
-        let mut n = 0u64;
-        move || {
-            n += 1;
-            if n.is_multiple_of(STEP) {
-                step(STEP);
-            }
-        }
-    };
+        .sum()
+}
+
+/// `counted`, its pass started: `step` hears of the items taken, and `stop` ends them.
+pub(crate) fn counted_by(
+    recording: Recording,
+    step: Step,
+    stop: Option<Arc<AtomicBool>>,
+) -> Recording {
     /// Counts each sample as it is taken.
-    struct Count(Step);
+    struct Count(Step, Option<Arc<AtomicBool>>);
     impl Wrap for Count {
         fn wrap<T: Send + 'static>(
             self,
             samples: Box<dyn Iterator<Item = T> + Send>,
         ) -> Box<dyn Iterator<Item = T> + Send> {
-            let mut n = 0u64;
-            let step = self.0;
-            Box::new(samples.inspect(move |_| {
-                n += 1;
-                if n.is_multiple_of(STEP) {
-                    step(STEP);
-                }
-            }))
+            Box::new(Counted::new(samples, self.0, self.1))
         }
     }
     let channels = recording
@@ -196,12 +290,12 @@ pub fn counted(recording: Recording, progress: &dyn Progress, pass: Pass<'_>) ->
         .map(|mut c| {
             c.data = match c.data {
                 ChannelData::Digital(mut d) => {
-                    let mut tick = tick(Arc::clone(&step));
-                    d.edges = Box::new(d.edges.inspect(move |_| tick()));
+                    let (step, stop) = (Arc::clone(&step), stop.clone());
+                    d.edges = Box::new(Counted::new(d.edges, step, stop));
                     ChannelData::Digital(d)
                 }
                 ChannelData::Analog(mut a) => {
-                    a.samples = a.samples.map(Count(Arc::clone(&step)));
+                    a.samples = a.samples.map(Count(Arc::clone(&step), stop.clone()));
                     ChannelData::Analog(a)
                 }
             };
@@ -220,8 +314,20 @@ pub fn check_saleae(
     headers: saleae::Headers,
     progress: &dyn Progress,
 ) -> Result<saleae::Export, Error> {
+    let stop = progress.stop();
     let step = progress.start(Pass::Check, headers.edges());
-    let export = headers.check(&mut |n| step(n))?;
+    let checked = headers.check_until(&mut |n| {
+        step(n);
+        if stopped(&stop) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })?;
+    halt(&stop)?;
+    let Some(export) = checked else {
+        return Err(Error::Stopped);
+    };
     progress.end(Pass::Check);
     Ok(export)
 }
@@ -275,20 +381,23 @@ fn recover_codes(
 
 /// Converts what `open` reads into `out`, from its start, moved and cut as `settings` asks.
 /// `open` is called once for each pass, to find analog codes and to encode, and once more before
-/// them where a cut digital channel's edges need counting.
+/// them where a cut digital channel's edges need counting. Once `progress`'s stop flag is set it
+/// returns `Error::Stopped`, and `out` then holds nothing to keep.
 pub fn convert<F: Write + Seek>(
     open: &dyn Fn() -> Result<Recording, Error>,
     settings: &Settings,
     progress: &dyn Progress,
     out: &mut F,
 ) -> Result<Converted, Error> {
+    let stop = progress.stop();
     let open = || set_units(open()?, &settings.units);
     // The first pass's recording resolves the moves and cuts, before any pass reads an item.
     let mut first = Some(open()?);
     let mut plan = Plan::new(first.as_ref().unwrap(), &settings.offsets, &settings.keeps)?;
     // A cut digital channel's edges kept are counted before any pass writes its declaration.
     if plan.cuts_edges() {
-        plan.count(open()?);
+        plan.count(stoppable(open()?, &stop));
+        halt(&stop)?;
     }
     let mut open = || -> Result<Recording, Error> {
         let recording = match first.take() {
@@ -298,6 +407,7 @@ pub fn convert<F: Write + Seek>(
         Ok(plan.apply(recording))
     };
     let (analog, codes) = recover_codes(open()?, progress);
+    halt(&stop)?;
     let options = {
         let mut o = Options::default();
         o.level = settings.level;
@@ -318,10 +428,29 @@ pub fn convert<F: Write + Seek>(
         counted(open()?, progress, Pass::Encode),
         &options,
         std::io::BufWriter::with_capacity(1 << 20, &mut *out),
-    )?;
+    );
+    // Items a stop ended short make the encoder's error: the stop is the cause.
+    halt(&stop)?;
+    let finished = finished?;
     progress.end(Pass::Encode);
     Ok(Converted {
         header: finished.header,
         codes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Items a stop can end short promise none at least: a consumer that reserves by the least
+    /// would hold room for items that never come.
+    #[test]
+    fn items_a_stop_can_end_promise_none_at_least() {
+        let quiet: Step = Arc::new(|_| {});
+        let whole = Counted::new(0..10, Arc::clone(&quiet), None);
+        assert_eq!(whole.size_hint(), (10, Some(10)));
+        let stoppable = Counted::new(0..10, quiet, Some(Arc::new(AtomicBool::new(false))));
+        assert_eq!(stoppable.size_hint(), (0, Some(10)));
+    }
 }

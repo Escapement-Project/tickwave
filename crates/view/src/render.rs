@@ -56,6 +56,7 @@ impl Recording {
         progress: &dyn Fn(u64, u64),
     ) -> Result<Drawn, Error> {
         check(cancel)?;
+        let (window, d) = self.back(channel, window);
         let width = window.end.saturating_sub(window.start).max(1);
         let window = window.start..window.start.saturating_add(width);
         let columns = columns.max(1);
@@ -75,7 +76,7 @@ impl Recording {
             over: oversample,
             items,
         };
-        self.rendered(channel, &g, &window, &r, how)
+        Ok(self.rendered(channel, &g, &window, &r, how)?.moved(d))
     }
 
     /// The edges or samples channel `c` holds in `window`.

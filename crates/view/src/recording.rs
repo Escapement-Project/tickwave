@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 #[cfg(feature = "live")]
 use std::collections::VecDeque;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
@@ -26,7 +26,7 @@ use escapement_tickwave_format::samples::{self, Product};
 
 use crate::bytes::{Bytes, read};
 use crate::cache::{Cache, Entry, Key, Reading, list_size};
-use crate::markers::{Marker, MarkerCursor};
+use crate::markers::{Marker, MarkerCursor, by_cursor};
 use crate::runs::{Runs, place_after};
 use crate::spans::ChannelPlace;
 #[cfg(feature = "live")]
@@ -351,9 +351,21 @@ pub(crate) enum Part {
 }
 
 pub(crate) enum Store {
-    Finished(Box<Finished>),
+    Finished(Arc<Finished>),
     #[cfg(feature = "live")]
     Live(Box<Live>),
+}
+
+impl Store {
+    /// The store for a moved copy: a finished file's shared, so each list and strip is read once
+    /// for both; a live one's copied, since each takes its own updates.
+    fn shared(&self) -> Self {
+        match self {
+            Self::Finished(f) => Self::Finished(Arc::clone(f)),
+            #[cfg(feature = "live")]
+            Self::Live(live) => Self::Live(live.clone()),
+        }
+    }
 }
 
 /// A finished file as far as a view has read it: its footer, and what it read since, each part
@@ -381,6 +393,7 @@ impl Finished {
 }
 
 #[cfg(feature = "live")]
+#[derive(Clone)]
 pub(crate) struct Live {
     pub snapshot: Snapshot,
     /// Each channel's blocks in the file.
@@ -867,12 +880,22 @@ impl Revision {
             snapshots: 0,
         }
     }
+
+    /// Another recording's, at the snapshots this one counts: a live copy's changes keep their
+    /// numbers.
+    fn another(self) -> Self {
+        Self {
+            snapshots: self.snapshots,
+            ..Self::new()
+        }
+    }
 }
 
 /// What snapshot `snapshots` changed: by channel index, the first axis tick whose data can
 /// differ; and by channel index, each overview level whose settled buckets moved, by shift, the
 /// first tick read from a different level.
 #[cfg(feature = "live")]
+#[derive(Clone)]
 struct Change {
     snapshots: u64,
     channels: Vec<i64>,
@@ -964,6 +987,7 @@ impl Open {
 /// How much of the writer's append-only lists the tables hold: each channel's gaps or runs, and
 /// the annotation parts in the file.
 #[cfg(feature = "live")]
+#[derive(Clone)]
 struct Seen {
     gaps: Vec<usize>,
     runs: Vec<usize>,
@@ -975,6 +999,7 @@ struct Seen {
 /// A part not yet in the file, as far as the markers read it: its generator, its row, the bytes
 /// of its lines read, and each line's cursor.
 #[cfg(feature = "live")]
+#[derive(Clone)]
 struct Pending {
     source: String,
     row: u64,
@@ -1031,11 +1056,27 @@ pub struct Recording {
     /// A finished file's columns over the extent that queries asked for last.
     pub(crate) wholes: crate::query::Wholes,
     pub(crate) revision: Revision,
+    /// A moved copy's moves; none where no channel moved. Every field above holds the recording
+    /// unmoved, and each public read moves its channel at its boundary.
+    moved: Option<Box<Moved>>,
+    /// The length with the moves: `length` while none moved.
+    moved_length: i64,
+}
+
+/// A moved copy's moves, and what it works out from them the first time it is asked.
+struct Moved {
+    /// Each channel's move along the axis, in ticks.
+    moves: Vec<i64>,
+    /// Each moved digital channel's gaps, moved, made the first time `known` asks.
+    gaps: Vec<OnceLock<Vec<Gap>>>,
+    /// Every marker, each on one moved channel moved with it, read the first time it is asked
+    /// for.
+    markers: OnceLock<Result<Markers, String>>,
 }
 
 /// A recording's markers in order, and from the first's start to the latest any reaches: what
 /// they add to the extent.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Markers {
     pub list: Vec<Marker>,
     pub span: Option<Range<i64>>,
@@ -1445,6 +1486,14 @@ pub(crate) fn widen(extent: &mut Option<Range<i64>>, r: Range<i64>) {
     }
 }
 
+/// `m` with its origin moved `d` ticks: its source's ticks placed `d` later.
+pub(crate) fn moved_map(m: Mapping, d: i64) -> Mapping {
+    match d {
+        0 => m,
+        d => Mapping::new(m.origin().saturating_add(d), m.offset(), m.m()),
+    }
+}
+
 fn span_of(markers: &[Marker]) -> Option<Range<i64>> {
     let mut span = None;
     for m in markers {
@@ -1478,7 +1527,7 @@ fn markers_of(annotations: Vec<Annotation>) -> Vec<Marker> {
             annotation,
         })
         .collect();
-    markers.sort_by_key(|m| m.cursor);
+    markers.sort_unstable_by_key(by_cursor);
     markers
 }
 
@@ -1566,9 +1615,10 @@ impl Recording {
                     .collect()
             })
             .collect();
+        let length = h.length;
         Ok(Self {
             timebase: h.timebase,
-            length: h.length,
+            length,
             sources: h.sources.clone(),
             title: h.title.clone(),
             meta: h.meta.clone(),
@@ -1589,7 +1639,7 @@ impl Recording {
             extent: OnceLock::new(),
             sketch_extent: OnceLock::new(),
             wholes: Default::default(),
-            store: Store::Finished(Box::new(Finished {
+            store: Store::Finished(Arc::new(Finished {
                 strips: (0..footer.channels.len())
                     .map(|_| OnceLock::new())
                     .collect(),
@@ -1597,6 +1647,8 @@ impl Recording {
                 listed,
             })),
             revision: Revision::new(),
+            moved: None,
+            moved_length: length,
         })
     }
 
@@ -1632,6 +1684,9 @@ impl Recording {
         markers.left_out = left_out;
         markers.decoded = resolved.pending;
         self.markers = OnceLock::from(Ok(markers));
+        if let Some(moved) = &mut self.moved {
+            moved.markers = OnceLock::new();
+        }
         self.bundled = None;
         Ok(self)
     }
@@ -1775,6 +1830,8 @@ impl Recording {
                 promises: vec![0; n],
             })),
             revision: Revision::new(),
+            moved: None,
+            moved_length: 0,
         };
         let fresh = rec.read_since(snapshot)?;
         rec.apply(fresh);
@@ -1967,6 +2024,11 @@ impl Recording {
         live.markers_since(markers, &written_parts, &unwritten_parts);
         self.extent = OnceLock::new();
         self.sketch_extent = OnceLock::new();
+        if let Some(moved) = &mut self.moved {
+            moved.gaps.iter_mut().for_each(|g| *g = OnceLock::new());
+            moved.markers = OnceLock::new();
+        }
+        self.moved_length = self.length_with_moves();
     }
 
     /// Ticks a second.
@@ -1975,9 +2037,45 @@ impl Recording {
     }
 
     /// The ticks the recording covers, `0..length`: a finished file's length, or, live, the later
-    /// of where what its writer holds ends and the writer's promise.
+    /// of where what its writer holds ends and the writer's promise. Moved, the later of that and
+    /// each moved channel's end as its footer places it: an analog channel whose list is in pages
+    /// ends at the length.
+    #[expect(
+        clippy::misnamed_getters,
+        reason = "the `length` field is the recording's own, unmoved, which its readers work in"
+    )]
     pub fn length(&self) -> i64 {
-        self.length
+        self.moved_length
+    }
+
+    /// `length`, worked out from the places a sketch reads, which read nothing past the footer.
+    /// Kept in a field so that `length` stays a bare field read: a caller's loop that reads it each
+    /// time keeps its registers.
+    fn length_with_moves(&self) -> i64 {
+        if self.moved.is_none() {
+            return self.length;
+        }
+        let end = |c: usize| {
+            let place = self.sketch_place(c).ok()?;
+            Some(place.known().end().saturating_add(self.shift(c)))
+        };
+        (0..self.places.len())
+            .filter(|&c| self.shift(c) != 0)
+            .filter_map(end)
+            .fold(self.length, i64::max)
+    }
+
+    /// Whether any channel moved.
+    pub(crate) fn is_moved(&self) -> bool {
+        self.moved.is_some()
+    }
+
+    /// Channel `c`'s move along the axis, in ticks: 0 for one not moved.
+    #[inline]
+    pub(crate) fn shift(&self, c: usize) -> i64 {
+        (self.moved.as_ref())
+            .and_then(|m| m.moves.get(c).copied())
+            .unwrap_or(0)
     }
 
     /// Each stored channel, then each derived one; a channel's index here is the one a query
@@ -2017,7 +2115,9 @@ impl Recording {
     /// channel's is its operands'.
     pub fn mapping(&self, channel: usize) -> Result<Mapping, Error> {
         match self.place(channel)? {
-            Place::Digital { map, .. } | Place::Analog { map, .. } => Ok(*map),
+            Place::Digital { map, .. } | Place::Analog { map, .. } => {
+                Ok(moved_map(*map, self.shift(channel)))
+            }
             Place::Unavailable(why) => Err(Error::Unavailable {
                 channel,
                 why: why.clone(),
@@ -2105,12 +2205,60 @@ impl Recording {
         }
     }
 
-    /// Every marker, a finished file's read from its bundle and parts the first time.
+    /// Every marker, a finished file's read from its bundle and parts the first time; moved,
+    /// each on one moved channel moved with it.
     pub(crate) fn read_markers(&self) -> Result<&Markers, Error> {
-        self.markers
-            .get_or_init(|| self.bundled_markers().map_err(annotations_cause))
+        self.markers_read()
             .as_ref()
             .map_err(|e| Error::Annotations(e.clone()))
+    }
+
+    /// The markers where they are read whole: a finished file's once every one is read, or a
+    /// sidecar's or a writer's. Moved, they are read whole the first time, so that one whose
+    /// channel moved reads at its moved tick wherever it lies in the file.
+    pub(crate) fn markers_held(&self) -> Option<&Result<Markers, String>> {
+        match self.moved {
+            None => self.markers.get(),
+            Some(_) => Some(self.markers_read()),
+        }
+    }
+
+    fn markers_read(&self) -> &Result<Markers, String> {
+        let unmoved = || {
+            self.markers
+                .get_or_init(|| self.bundled_markers().map_err(annotations_cause))
+        };
+        let Some(moved) = &self.moved else {
+            return unmoved();
+        };
+        moved.markers.get_or_init(|| {
+            let m = unmoved().as_ref().map_err(Clone::clone)?;
+            let index: HashMap<&str, usize> = (self.channels.iter().enumerate())
+                .map(|(c, info)| (info.name.as_str(), c))
+                .collect();
+            let by = |a: &Annotation| match &a.channels[..] {
+                [one] => index.get(one.as_str()).map_or(0, |&c| self.shift(c)),
+                _ => 0,
+            };
+            let mut list = m.list.clone();
+            for x in &mut list {
+                let d = by(&x.annotation);
+                if d != 0 {
+                    let a = &mut x.annotation;
+                    a.start = a.start.saturating_add(d);
+                    a.end = a.end.map(|e| e.saturating_add(d));
+                    x.cursor.tick = x.cursor.tick.saturating_add(d);
+                }
+            }
+            list.sort_unstable_by_key(by_cursor);
+            Ok(Markers {
+                span: span_of(&list),
+                list,
+                left_out: m.left_out.clone(),
+                decoded: m.decoded.clone(),
+                named: m.named.clone(),
+            })
+        })
     }
 
     /// What identifies a finished file's data, which a recompressed or compacted copy keeps; None
@@ -2219,27 +2367,31 @@ impl Recording {
         // The analog channels' places, and the digital ones' only where no analog channel has a
         // sample.
         let analog = |c: &usize| matches!(self.places[*c], Place::Analog { .. });
-        let places: Vec<Cow<'a, Place>> = (0..stored).filter(analog).filter_map(&place).collect();
-        for place in &places {
+        // Each channel's place with its move.
+        let moved = |c: usize| Some((self.shift(c), place(c)?));
+        let by = |r: Range<i64>, d: i64| r.start.saturating_add(d)..r.end.saturating_add(d);
+        let places: Vec<(i64, Cow<'a, Place>)> =
+            (0..stored).filter(analog).filter_map(moved).collect();
+        for (d, place) in &places {
             // From the first sample to where the last one's time ends, which a place from the
             // header alone puts at the length.
             if let Place::Analog { count, end, .. } = &**place
                 && *count > 0
                 && let Some(runs) = place.runs()
             {
-                widen(&mut extent, runs.start()..*end);
+                widen(&mut extent, by(runs.start()..*end, *d));
             }
         }
         if extent.is_none() {
-            for place in (0..stored).filter(|c| !analog(c)).filter_map(&place) {
+            for (d, place) in (0..stored).filter(|c| !analog(c)).filter_map(moved) {
                 if let Place::Digital { start, end, .. } = &*place {
-                    widen(&mut extent, *start..*end);
+                    widen(&mut extent, by(*start..*end, d));
                 }
             }
         }
-        for place in &places {
+        for (d, place) in &places {
             for lost in place.end_losses().into_iter().flatten() {
-                widen(&mut extent, lost);
+                widen(&mut extent, by(lost, *d));
             }
         }
         extent
@@ -2249,13 +2401,110 @@ impl Recording {
     /// breaks, as the recording holds them now, in its source's ticks, and its mapping to the
     /// axis, which the runs' methods apply.
     pub fn runs(&self, channel: usize) -> Result<Runs<'_>, Error> {
-        self.place(channel)?.runs().ok_or(Error::NoChannel(channel))
+        let mut runs = self
+            .place(channel)?
+            .runs()
+            .ok_or(Error::NoChannel(channel))?;
+        runs.map = moved_map(runs.map, self.shift(channel));
+        Ok(runs)
     }
 
     /// Where channel `channel`'s data lies: a digital channel's known span and gaps, an analog
     /// one's runs and the end of its last sample's time.
     pub fn known(&self, channel: usize) -> Result<ChannelPlace<'_>, Error> {
-        Ok(self.place(channel)?.known())
+        let known = self.place(channel)?.known();
+        let d = self.shift(channel);
+        let Some(moved) = self.moved.as_ref().filter(|_| d != 0) else {
+            return Ok(known);
+        };
+        Ok(match known {
+            ChannelPlace::Digital { start, end, gaps } => ChannelPlace::Digital {
+                start: start.saturating_add(d),
+                end: end.saturating_add(d),
+                gaps: moved.gaps[channel].get_or_init(|| {
+                    let by = |t: i64| t.saturating_add(d);
+                    (gaps.iter())
+                        .map(|g| Gap {
+                            from: by(g.from),
+                            to: by(g.to),
+                            level: g.level,
+                        })
+                        .collect()
+                }),
+            },
+            ChannelPlace::Analog { mut runs, end } => {
+                runs.map = moved_map(runs.map, d);
+                ChannelPlace::Analog {
+                    runs,
+                    end: end.saturating_add(d),
+                }
+            }
+        })
+    }
+
+    /// This recording with each listed channel moved along the axis by its ticks, later where
+    /// positive, read through the same bytes and cache: the convert flow's preview of a move
+    /// (web/src/shaped-source.ts). Every per-channel read answers at the moved ticks — a query's
+    /// columns, edges, gaps, lost spans and samples, `edges`, `edge_count`, `gap_ends`, `known`,
+    /// `runs`, `mapping`, the statistics, the probe's and the cursors' reads — and a read of a span
+    /// asks the channel's data over the span moved back. Nothing is resampled. A channel moved
+    /// before tick 0 reaches below it; `length` and `extent` reach the latest moved end. An
+    /// annotation on one moved channel moves with it; one on none or several stays. A move
+    /// replaces the one the recording had, so `moved(&[])` reads it unmoved again.
+    /// `Error::NoChannel` for a channel past the last.
+    pub fn moved(&self, moves: &[(usize, i64)]) -> Result<Recording, Error> {
+        let mut by = vec![0; self.places.len()];
+        for &(c, d) in moves {
+            *by.get_mut(c).ok_or(Error::NoChannel(c))? = d;
+        }
+        // A channel this version can't read has nothing to move.
+        for (d, place) in by.iter_mut().zip(&self.places) {
+            if matches!(place, Place::Unavailable(_)) {
+                *d = 0;
+            }
+        }
+        let any = by.iter().any(|&d| d != 0);
+        // The extent this recording found holds for a copy only where neither moved.
+        let fresh = |extent: &OnceLock<Option<Range<i64>>>| match any || self.is_moved() {
+            true => OnceLock::new(),
+            false => extent.clone(),
+        };
+        let mut copy = Recording {
+            bytes: Arc::clone(&self.bytes),
+            cache: self.cache.clone(),
+            store: self.store.shared(),
+            timebase: self.timebase,
+            length: self.length,
+            channels: self.channels.clone(),
+            places: self.places.clone(),
+            #[cfg(feature = "live")]
+            blocks: self.blocks.clone(),
+            levels: self.levels.clone(),
+            markers: self.markers.clone(),
+            given_persistences: self.given_persistences.clone(),
+            bundle: self.bundle.clone(),
+            bundled: self.bundled,
+            declared: self.declared.clone(),
+            sources: self.sources.clone(),
+            title: self.title.clone(),
+            meta: self.meta.clone(),
+            shaping: self.shaping.clone(),
+            products: self.products.clone(),
+            extent: fresh(&self.extent),
+            sketch_extent: fresh(&self.sketch_extent),
+            wholes: Default::default(),
+            revision: self.revision.another(),
+            moved: any.then(|| {
+                Box::new(Moved {
+                    gaps: by.iter().map(|_| OnceLock::new()).collect(),
+                    moves: by,
+                    markers: OnceLock::new(),
+                })
+            }),
+            moved_length: self.length,
+        };
+        copy.moved_length = copy.length_with_moves();
+        Ok(copy)
     }
 
     /// Derived channel `k`'s operands and rule; `Error::Unavailable` for one this version can't

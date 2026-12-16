@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
+import { SIDECAR_ALONE } from "../../site/files.ts";
 
 const PAGE = "/dist/site/open.html";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -202,6 +203,29 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await page.locator("#meta").fill("no equals sign");
   await page.locator("#save").click();
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
+});
+
+test("a sidecar chosen alone over a converted capture is refused in words, and the capture stays as it was, its notes and moves with it, nothing asking first", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await openTimes(page, "libsigrok.D1");
+  const move = page.getByLabel("Move libsigrok.D1 by", { exact: true });
+  await move.fill("-10");
+  await move.press("Tab");
+  const moved = await move.inputValue();
+  await noteAtA(page, "Kept");
+  await page.locator("#files").setInputFiles({ name: "notes.annotations.toml", mimeType: "text/plain", buffer: Buffer.from('format = "tickwave-annotations/1"\n') });
+  await expect(page.locator("#problem")).toHaveText(SIDECAR_ALONE);
+  expect(asked).toEqual([]);
+  await expect(page.locator("#stage tickwave-view")).toBeVisible();
+  await expect(page.locator("#notes li")).toHaveCount(1);
+  await expect(move).toHaveValue(moved);
 });
 
 test("a channel moved by one tick at 31.5 kHz, 31.746 µs, which the Time field writes as 30 µs, saves as the CLI converts it moved by that tick", async ({ page }) => {

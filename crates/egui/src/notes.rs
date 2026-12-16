@@ -75,6 +75,30 @@ pub(crate) struct Lane<'a> {
     pub channels: &'a [String],
     /// What the host has the lane say where it takes nothing.
     pub empty: Option<&'a str>,
+    /// The page's notes a row's move carries since the page was read (`moved`).
+    pub moved: &'a [Moved],
+}
+
+/// A note of a page moved: its place on the page, its annotation and its cursor.
+pub(crate) type Moved = (usize, Annotation, MarkerCursor);
+
+/// Each note on `page` that `by` gives a move, moved by it, in the page's order.
+pub(crate) fn moved(page: &Page, by: impl Fn(&Annotation) -> i64) -> Vec<Moved> {
+    let mut out = Vec::new();
+    for (k, m) in page.entries.iter().enumerate() {
+        let d = by(&m.annotation);
+        if d != 0 {
+            let mut a = m.annotation.clone();
+            a.start = a.start.saturating_add(d);
+            a.end = a.end.map(|e| e.saturating_add(d));
+            let cursor = MarkerCursor {
+                tick: m.cursor.tick.saturating_add(d),
+                ..m.cursor
+            };
+            out.push((k, a, cursor));
+        }
+    }
+    out
 }
 
 /// Points on the plot, `rect` across, a unit of a lane `width` whole points wide.
@@ -92,14 +116,25 @@ impl<'a> Lane<'a> {
         let row = self.label_row + 4.0;
         let none = Default::default();
         let window = &view.window;
-        let own = (self.page.into_iter().flat_map(|p| &p.entries)).map(|m| Note {
-            annotation: &m.annotation,
-            cursor: Some(m.cursor),
-            anchor: None,
-            arrival: m.cursor.arrival,
-            look: CitedLook::Current,
-            hover: None,
-            text: notes::text(&m.annotation),
+        let moved = self.moved;
+        let own = (self
+            .page
+            .into_iter()
+            .flat_map(|p| p.entries.iter().enumerate()))
+        .map(|(k, m)| {
+            let (annotation, cursor) = match moved.binary_search_by_key(&k, |x| x.0) {
+                Ok(j) => (&moved[j].1, moved[j].2),
+                Err(_) => (&m.annotation, m.cursor),
+            };
+            Note {
+                annotation,
+                cursor: Some(cursor),
+                anchor: None,
+                arrival: cursor.arrival,
+                look: CitedLook::Current,
+                hover: None,
+                text: notes::text(annotation),
+            }
         });
         let cited = (self.cited.iter())
             .filter(|c| window.contains(&c.anchor))

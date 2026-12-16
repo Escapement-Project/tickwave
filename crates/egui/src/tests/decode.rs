@@ -2699,6 +2699,8 @@ struct Configuring {
     /// The host's own "Add decoder…" pressed, in a layer of its own: `DecodeState::add_decoder`
     /// called in the next frame.
     add: bool,
+    /// The graph's `names`.
+    names: Vec<(usize, &'static str)>,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
@@ -2737,6 +2739,7 @@ fn configured(
                 let palette = palette();
                 let mut g = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                     .lanes(&v.lanes)
+                    .names(&v.names)
                     .motion(v.motion)
                     .decoded(&v.decode, &mut v.decoded)
                     .panel(Place::Beside(480.0));
@@ -2768,6 +2771,7 @@ fn configured(
                 cursors: None,
                 motion: true,
                 add: false,
+                names: vec![],
             },
         )
 }
@@ -3333,6 +3337,90 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
     });
     h.run_steps(2);
     assert!(!super::form_open(&h), "the dialog closed once saved");
+    super::open_form(&mut h, "SWD");
+    let t = Instant::now();
+    while h.query_all_by_label("decoded: 0 items").next().is_none() {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
+}
+
+/// With the graph showing the channels under other names, a wire port's chooser shows them under
+/// those names, while the port reads the channel by its own name, and the dialog's words on two
+/// ports on one channel name it as the chooser does.
+#[test]
+fn a_wire_ports_chooser_shows_the_names_the_graph_shows() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let mut h = configuring(SWD, 0..1_000_000);
+    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
+    h.state_mut().names = vec![(clk, "CLOCK"), (dio, "DATA")];
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::open_form(&mut h, "SWD");
+    let value = |n: &egui_kittest::Node<'_>| n.accesskit_node().value();
+    let choosers: Vec<_> = (h.get_all_by_role(Role::ComboBox))
+        .filter_map(|n| value(&n))
+        .collect();
+    assert!(
+        choosers.contains(&"CLOCK".to_owned()) && choosers.contains(&"DATA".to_owned()),
+        "{choosers:?}"
+    );
+    (h.get_all_by_role(Role::ComboBox))
+        .find(|n| value(n).as_deref() == Some("CLOCK"))
+        .expect("SWCLK's chooser")
+        .click();
+    h.run_steps(2);
+    (h.get_all_by_label("DATA (1,874 edges)"))
+        .find(|n| n.accesskit_node().role() == Role::Button)
+        .expect("the chooser's SWDIO, named DATA")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
+    assert_eq!(
+        inputs[0],
+        (
+            "SWCLK".to_owned(),
+            recipe::Input::Channel("SWDIO".to_owned())
+        ),
+        "read by its own name"
+    );
+    // Both ports on one channel: the dialog says so by the name the graph shows it under.
+    stepped(&mut h, "bound again", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::open_form(&mut h, "SWD");
+    let t = Instant::now();
+    while h.query_all_by_label("decoded: 0 items").next().is_none() {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    h.get_by_label("SWCLK and SWDIO are on the same channel, DATA.");
+}
+
+/// Where the graph shows two channels under one name, the dialog's words name each by its own,
+/// which tells them apart.
+#[test]
+fn channels_shown_alike_are_named_by_their_own_names_in_the_dialogs_words() {
+    let one = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"SWDIO\", SWDIO = \"SWDIO\" }\n";
+    let mut h = configuring(one, 0..1_000_000);
+    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
+    h.state_mut().names = vec![(clk, "WIRE"), (dio, "WIRE")];
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
     super::open_form(&mut h, "SWD");
     let t = Instant::now();
     while h.query_all_by_label("decoded: 0 items").next().is_none() {

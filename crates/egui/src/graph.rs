@@ -27,8 +27,10 @@ use crate::notes;
 use crate::palette::Palette;
 use crate::probe::{self, Probed, REST, Reading, Row};
 use crate::rows::{self, Sized};
-use crate::state::{Kept, ViewState, Window, Y};
+use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
+
+mod shaping;
 
 /// The window's markers a graph with no lane of notes asks for.
 const MARKER_LIMIT: usize = 512;
@@ -65,6 +67,9 @@ pub(crate) const KEY_SWATCH: f32 = 18.0;
 pub(crate) const KEY_GAP: f32 = 4.0;
 pub(crate) const MARKS_GAP: f32 = 10.0;
 const MIN_TRACE: f32 = 40.0;
+/// A group's head band (`ShapeState::set_groups`): its name at the labels' size, with room above
+/// and below, as the web view's `HEAD_PX`.
+pub(crate) const HEAD: f32 = 22.0;
 const MIN_NAMED_TRACE: f32 = 112.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
@@ -172,6 +177,10 @@ pub struct Graph<'a> {
     note_rules: bool,
     /// The overlays drawn; None for the recording's.
     overlays: Option<&'a [Overlay]>,
+    /// The moves and kept spans the rows draw at (`shaping`).
+    shape: Option<&'a mut ShapeState>,
+    /// The names the rows show channels under, by channel (`names`).
+    names: &'a [(usize, &'a str)],
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -278,6 +287,8 @@ impl<'a> Graph<'a> {
             empty_notes: None,
             note_rules: false,
             overlays: None,
+            shape: None,
+            names: &[],
         }
     }
 
@@ -363,6 +374,12 @@ impl<'a> Graph<'a> {
     #[cfg(feature = "decode")]
     pub(crate) fn borrows(&self) -> (&'a Viewer, &'a Palette) {
         (self.viewer, self.palette)
+    }
+
+    /// The names the host shows channels under (`names`).
+    #[cfg(feature = "decode")]
+    pub(crate) fn shown_names(&self) -> &'a [(usize, &'a str)] {
+        self.names
     }
 
     /// Whether what moves eases (`motion`), for a widget that wraps it and moves things of its own.
@@ -553,8 +570,53 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Shapes the rows, as the web view's `shaping` attribute does: each row draws at its
+    /// channel's move in `shape`, and the parts of a channel's data outside the span `shape` keeps
+    /// of it fade under the surface. A grip at the left of each row's name moves its channel: a
+    /// drag sideways moves it in time, an edge of it landing on another row's edge shown within 6
+    /// points unless Alt is held, and up or down over another row moves its row there. A bar at
+    /// each end of the kept span trims it: a drag moves that end, landing on the channel's own
+    /// edge shown within 6 points. With a grip's focus, ← → move the channel about a point's
+    /// worth, ten with Shift, and ↑ ↓ its row; with a bar's, ← → move its end, and Home a start
+    /// bar and End an end bar to the data's own. A derived channel's row, an overlaid row and the
+    /// row of a channel this version can't read have neither. The graph changes `shape` itself and
+    /// says what it changed (`Shown::shape_change`). The rows stay in the host's `order`: a row
+    /// moves among them once the host puts it where `ShapeChange::Reordered` says, and its grip
+    /// stays under the pointer meanwhile.
+    ///
+    /// With the channels in groups (`ShapeState::set_groups`), a band with a group's name heads
+    /// each run of its rows in the host's order, every row of a group draws at its group's
+    /// alignment on top of its own move, and a channel's grip moves its row only among its group's
+    /// rows. A grip on each group's first band aligns the group: a drag sideways moves it by the
+    /// ticks the pointer crosses, an edge of it landing on another row's edge shown within 6
+    /// points, and on its let-go within 24, unless Alt is held, and beside the pointer it says the
+    /// alignment; held at the plot's edge it scrolls the window that way. With its focus, ← →
+    /// move the group about a point's worth, ten with Shift. It comes before its rows' grips in the
+    /// focus order, and says what it changed as `ShapeChange::Aligned`.
+    ///
+    /// A frame whose moves differ from those the graph last gave its viewer gives them, and the
+    /// viewer reads its recording moved (`Recording::moved`) from its next query on; while a drag
+    /// holds a grip or a bar, once it lets go. Until that answer lands, each row draws the answer
+    /// held moved by its channel's move since, a note or a paint on that one channel with it, and
+    /// the probe reads none of those rows, nor anything while a grip or a bar drags.
+    pub fn shaping(mut self, shape: &'a mut ShapeState) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+
+    /// Shows each listed channel under the name given, in the names column, the probe's reading,
+    /// AccessKit's labels and, with `decoded`, the decoder dialog's channel choosers, as the web
+    /// view shows a name as it is typed. What names a channel to the recording keeps its own name:
+    /// the lane of notes takes the annotations on it, a row draws the paints on it, and a decoder
+    /// reads it.
+    pub fn names(mut self, names: &'a [(usize, &'a str)]) -> Self {
+        self.names = names;
+        self
+    }
+
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
-    /// fixed height, the time axis, the key of the roles, and the lane of notes where it shows.
+    /// fixed height, the head bands of `shaping`'s groups, the time axis, the key of the roles, and
+    /// the lane of notes where it shows.
     /// For `Notes::Annotated`, before the graph's first frame and after, that is where the
     /// recording has annotations now. It draws this tall where `height`, or the space left, is
     /// less.
@@ -607,6 +669,8 @@ pub(crate) struct Layout {
     pub order: Vec<Row>,
     /// The overlaid rows, whose traces share the first's rect in `traces`.
     pub overlaid: Vec<Overlaid>,
+    /// The head bands of a graph that shapes grouped channels, from the top.
+    pub heads: Vec<Head>,
     pub axis: Rect,
     /// A label's row, a sub-lane's label among them.
     pub label_row: f32,
@@ -642,6 +706,16 @@ impl Layout {
     pub(crate) fn lead(&self, i: usize) -> usize {
         self.overlaid_of(i).map_or(i, |o| o.traces[0].0)
     }
+}
+
+/// A group's head band, above a row whose group differs from the row's above: the group, by its
+/// place in the host's `ShapeState`, the row it heads, by its place in the order, and the band,
+/// across the names column and the plot.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Head {
+    pub group: usize,
+    pub place: usize,
+    pub rect: Rect,
 }
 
 /// An overlaid row's name: the overlay's label, else its traces' channel names, `names`, joined.
@@ -685,12 +759,14 @@ impl Layout {
     }
 }
 
-/// The rows a graph lays out: in order, the overlaid ones, how each is sized, the band of the lane
-/// of notes over them, the key's height, and the least height the graph takes.
+/// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
+/// each headed row's place and its group, the band of the lane of notes over them, the key's
+/// height, and the least height the graph takes.
 struct Plan {
     order: Vec<Row>,
     overlaid: Vec<Overlaid>,
     sized: Vec<Sized>,
+    heads: Vec<(usize, usize)>,
     band: f32,
     key: f32,
     least: f32,
@@ -724,6 +800,89 @@ impl View {
     pub fn tick(&self, x: f32) -> f64 {
         self.window.start as f64 + f64::from(x - self.left) * self.per
     }
+
+    /// The view a row draws an answer through whose channel has moved `d` ticks since it was
+    /// read: the window `d` earlier.
+    pub(crate) fn shifted(&self, d: i64) -> Self {
+        let w = &self.window;
+        Self {
+            window: w.start.saturating_sub(d)..w.end.saturating_sub(d),
+            left: self.left,
+            width: self.width,
+            per: self.per,
+        }
+    }
+}
+
+/// Each channel whose row draws the answer held moved, by its move since that answer was read.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Shifts(Vec<(usize, i64)>);
+
+impl Shifts {
+    /// `live`'s move of each channel against `held`'s.
+    fn of_moves(live: &[(usize, i64)], held: &[(usize, i64)]) -> Self {
+        let at = |m: &[(usize, i64)], c: usize| m.iter().find(|x| x.0 == c).map_or(0, |x| x.1);
+        let mut shifts: Vec<(usize, i64)> = (live.iter().chain(held))
+            .map(|&(c, _)| (c, at(live, c).saturating_sub(at(held, c))))
+            .filter(|&(_, d)| d != 0)
+            .collect();
+        shifts.sort_unstable();
+        shifts.dedup();
+        Self(shifts)
+    }
+
+    /// Channel `c`'s.
+    pub(crate) fn of(&self, c: usize) -> i64 {
+        self.0.iter().find(|x| x.0 == c).map_or(0, |x| x.1)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// An annotation's on `channels`, by name: its one channel's, as `Recording::moved` moves an
+    /// annotation on one channel and leaves one on none or several.
+    pub(crate) fn of_named(&self, channels: &[String], facts: &Facts) -> i64 {
+        match channels {
+            [one] if !self.is_empty() => (facts.channels.iter())
+                .position(|c| c.name == *one)
+                .map_or(0, |c| self.of(c)),
+            _ => 0,
+        }
+    }
+}
+
+/// Holds the shape's moves back from the viewer of the graph `id` names, as a grip's drag does,
+/// until it is called with `on` false.
+#[cfg(test)]
+pub(crate) fn hold_moves(ctx: &egui::Context, id: egui::Id, on: bool) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Memory>(id).holding = on);
+}
+
+/// Channel `c`'s name as the rows show it: the one `names` gives it, else the recording's.
+pub(crate) fn shown_name<'n>(names: &[(usize, &'n str)], facts: &'n Facts, c: usize) -> &'n str {
+    match names.iter().find(|n| n.0 == c) {
+        Some(&(_, name)) => name,
+        None => facts.channels.get(c).map_or("", |i| i.name.as_str()),
+    }
+}
+
+/// What a grip, a bar or a key changed in a frame of a graph that shapes (`Graph::shaping`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ShapeChange {
+    /// The channel's move in the host's `ShapeState`.
+    Moved { channel: usize },
+    /// The span of the channel's data the host's `ShapeState` keeps.
+    Trimmed { channel: usize },
+    /// The reader moved the channel's row: the host puts the channel before channel `before` in
+    /// its order of channels, or last where that is None.
+    Reordered {
+        channel: usize,
+        before: Option<usize>,
+    },
+    /// Group `group`'s alignment in the host's `ShapeState`.
+    Aligned { group: usize },
 }
 
 /// What a graph drew in its last frame: the window across its plot, and the trace's value range.
@@ -755,6 +914,9 @@ pub struct Shown {
     pub scales: Vec<Rect>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
+    /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
+    /// both moves a row's channel and its row says it reordered it.
+    pub shape_change: Option<ShapeChange>,
     /// Enter on the plot this frame, with `Graph::items_on_enter`: the tick a decode view selects
     /// the item under.
     #[cfg_attr(
@@ -786,6 +948,7 @@ impl Shown {
             cursor_span: None,
             scales: Vec::new(),
             clicked_note: None,
+            shape_change: None,
             entered: None,
             #[cfg(test)]
             layout: Layout {
@@ -801,6 +964,7 @@ impl Shown {
                 notes: None,
                 key: None,
                 overlaid: Vec::new(),
+                heads: Vec::new(),
             },
             #[cfg(test)]
             placed: None,
@@ -931,6 +1095,10 @@ struct Memory {
     /// Whether the lane of notes shows, as `Notes::Annotated` decided it at the first layout of
     /// this viewer, by its id.
     notes: Option<(u64, bool)>,
+    /// A grip or a bar of `Graph::shaping` drags: the moves go to the viewer once it lets go.
+    holding: bool,
+    /// The grip's or the bar's drag under way.
+    shape_drag: Option<shaping::ShapeDrag>,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -1216,16 +1384,15 @@ impl<'a> Graph<'a> {
             let unit = facts.channels.get(c).map_or("", |c| c.unit.as_str());
             measure(format!("{MINUS}888.888{NBSP}M{unit}"), &p.figures)
         };
+        let name = |c: usize| shown_name(self.names, facts, c).to_owned();
         for c in self.trace_channels() {
             gutter = gutter.max(marks(c));
-            if let Some(info) = facts.channels.get(c).filter(|_| self.trace.is_none()) {
-                gutter = gutter.max(measure(info.name.clone(), &p.labels));
+            if self.trace.is_none() && c < facts.channels.len() {
+                gutter = gutter.max(measure(name(c), &p.labels));
             }
         }
-        for &c in self.lanes {
-            if let Some(info) = facts.channels.get(c) {
-                gutter = gutter.max(measure(info.name.clone(), &p.labels));
-            }
+        for &c in self.lanes.iter().filter(|&&c| c < facts.channels.len()) {
+            gutter = gutter.max(measure(name(c), &p.labels));
         }
         // An overlaid row's label and key, beside its marks: each own scale's with its trace's
         // swatch before them.
@@ -1234,12 +1401,7 @@ impl<'a> Graph<'a> {
             let traces: Vec<usize> = self.trace_channels().collect();
             let overlay = &overlays[o.overlay];
             let swatch = |place| p.swatch(overlay, place);
-            let name = |i: usize| {
-                facts
-                    .channels
-                    .get(traces[i])
-                    .map_or("", |c| c.name.as_str())
-            };
+            let name = |i: usize| shown_name(self.names, facts, traces[i]);
             let label = row_label(overlay, o.traces.iter().map(|&(i, _)| name(i)));
             let key = (o.traces.iter()).map(|&(i, place)| {
                 swatch(place) + KEY_GAP + measure(name(i).to_owned(), &p.labels)
@@ -1253,7 +1415,13 @@ impl<'a> Graph<'a> {
             };
             gutter = gutter.max(left + MARKS_GAP + right);
         }
-        let gutter = (gutter + 12.0).ceil().max(40.0).max(self.gutter);
+        // With `shaping`, room for the grips at the left.
+        let grip = if self.shape.is_some() {
+            shaping::GRIP
+        } else {
+            0.0
+        };
+        let gutter = ((gutter + 12.0).ceil().max(40.0) + grip).max(self.gutter);
         let height = match self.fixed() {
             true => self.height.unwrap_or_else(|| ui.available_height()),
             false => plan.least,
@@ -1266,7 +1434,10 @@ impl<'a> Graph<'a> {
             pos2(rect.left() + gutter, rect.top()),
             pos2(rect.right(), bottom),
         );
-        let room = self.fixed().then(|| bottom - rect.top() - plan.band);
+        let banded = HEAD * plan.heads.len() as f32;
+        let room = self
+            .fixed()
+            .then(|| bottom - rect.top() - plan.band - banded);
         let heights = rows::heights(&plan.sized, room);
         // A fixed height that no trace takes up is left over the rows.
         let over = room.map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
@@ -1278,7 +1449,18 @@ impl<'a> Graph<'a> {
             Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + plan.band))
         });
         let mut top = rect.top() + plan.band + over;
-        for (&r, &h) in plan.order.iter().zip(&heights) {
+        let mut heads = Vec::new();
+        for (place, (&r, &h)) in plan.order.iter().zip(&heights).enumerate() {
+            if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
+                let band =
+                    Rect::from_min_max(pos2(rect.left(), top), pos2(plot.right(), top + HEAD));
+                heads.push(Head {
+                    group,
+                    place,
+                    rect: band,
+                });
+                top += HEAD;
+            }
             let row = Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + h));
             match r {
                 Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
@@ -1307,6 +1489,7 @@ impl<'a> Graph<'a> {
             lanes,
             order: plan.order,
             overlaid: plan.overlaid,
+            heads,
             label_row,
             figure_row,
             notes,
@@ -1465,14 +1648,44 @@ impl<'a> Graph<'a> {
             false => 0.0,
         };
         let rows = rows::least(&sized, self.fixed());
+        let heads = self.headed(&order, &traces);
         Plan {
             order,
             overlaid,
             sized,
             band,
             key,
-            least: band + rows + AXIS_HEIGHT + key,
+            least: band + HEAD * heads.len() as f32 + rows + AXIS_HEIGHT + key,
+            heads,
         }
+    }
+
+    /// The rows of `order` a head band goes above, with `shaping` grouped: each whose group
+    /// differs from the row's above, by its place, with its group. An overlaid row is its first
+    /// trace's channel's, by index among `traces`.
+    fn headed(&self, order: &[Row], traces: &[usize]) -> Vec<(usize, usize)> {
+        let Some(shape) = self.shape.as_deref().filter(|s| !s.groups().is_empty()) else {
+            return Vec::new();
+        };
+        let group = |r: &Row| {
+            let channel = match *r {
+                Row::Trace(i) => traces[i],
+                Row::Lane(k) => self.lanes[k],
+            };
+            shape.group_of(channel)
+        };
+        let mut above = None;
+        let mut heads = Vec::new();
+        for (place, r) in order.iter().enumerate() {
+            let g = group(r);
+            if let Some(g) = g
+                && above != Some(g)
+            {
+                heads.push((place, g));
+            }
+            above = g;
+        }
+        heads
     }
 
     /// Trace `row`'s range as drawn over `view`, and the fit of the values it shows there, a
@@ -1489,7 +1702,7 @@ impl<'a> Graph<'a> {
         let trace = &traces[row];
         let raw = |t: &draw::TraceRow<'_>| {
             (t.data.as_ref())
-                .and_then(|d| d.fit(view))
+                .and_then(|d| d.fit(&view.shifted(t.shift)))
                 .map(|(lo, hi)| ValueRange { lo, hi })
         };
         let fit = match layout.overlaid_of(row).filter(|o| o.shared) {
@@ -2081,19 +2294,27 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Gives a drag that started on a handle's band to its grip. Where the press and the first
-    /// move land in one frame, egui hands the drag to the widget under the moved point: the plot
-    /// or a value scale. Called before those widgets read the drag; egui then reports the drag it
-    /// took from them as stopped this frame, one they never saw start.
-    fn flicked(&self, ui: &Ui, id: egui::Id, layout: &Layout) {
+    /// Gives a drag that started on a handle's band, or on a grip or a bar of `bands`, to that
+    /// control. Where the press and the first move land in one frame, egui hands the drag to the
+    /// widget under the moved point: the plot or a value scale. Called before those widgets read
+    /// the drag; egui then reports the drag it took from them as stopped this frame, one they
+    /// never saw start.
+    fn flicked(&self, ui: &Ui, id: egui::Id, layout: &Layout, bands: &[(egui::Id, Rect)]) {
         let ctx = ui.ctx();
         let ours = |w: egui::Id| w == id || self.trace_channels().any(|c| w == scale_id(id, c));
         if ctx.drag_started_id().is_some_and(ours)
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
-            && let Some((_, grip, _)) =
-                (self.handle_bands(id, layout).into_iter()).find(|(_, _, band)| band.contains(o))
         {
-            ctx.set_dragged_id(grip);
+            let handles = match self.handles {
+                true => self.handle_bands(id, layout),
+                false => Vec::new(),
+            };
+            let handles = handles.into_iter().map(|(_, grip, band)| (grip, band));
+            if let Some((grip, _)) =
+                (bands.iter().copied().chain(handles)).find(|(_, b)| b.contains(o))
+            {
+                ctx.set_dragged_id(grip);
+            }
         }
     }
 
@@ -2258,9 +2479,26 @@ impl<'a> Graph<'a> {
         shown
     }
 
-    /// Row `r`'s name: its channel's, or its overlaid row's label (`row_label`).
+    /// With `shaping`, each channel's move since the answer `held` was read. Where the shape's
+    /// moves differ from those the viewer was last given and no grip or bar holds them, it gives
+    /// them first, and drops the pulse measured and the one waiting on its measurement: both were
+    /// read at the moves before.
+    fn shape_moves(&self, facts: &Facts, held: Option<&Held>, memory: &mut Memory) -> Shifts {
+        let Some(shape) = self.shape.as_deref() else {
+            return Shifts::default();
+        };
+        let mut live = shape.moves();
+        live.retain(|&(c, _)| c < facts.channels.len());
+        if !memory.holding && self.viewer.asked().as_deref() != Some(&live[..]) {
+            self.viewer.shape(live.clone());
+            (memory.rest, memory.measured) = (None, None);
+        }
+        held.map_or_else(Shifts::default, |h| Shifts::of_moves(&live, &h.moves))
+    }
+
+    /// Row `r`'s name: its channel's as shown, or its overlaid row's label (`row_label`).
     fn row_name(&self, layout: &Layout, facts: &Facts, r: Row) -> String {
-        let name = |c: usize| facts.channels.get(c).map_or("", |c| c.name.as_str());
+        let name = |c: usize| shown_name(self.names, facts, c);
         let trace = |i: usize| self.trace_channels().nth(i).map_or("", name);
         match r {
             Row::Trace(i) => match layout.overlaid_of(i) {
@@ -2423,8 +2661,11 @@ impl Widget for Graph<'_> {
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         let notes = self.notes_laid_out(&facts, &mut memory);
         let layout = self.layout(ui, &facts, notes);
-        if self.handles {
-            self.flicked(ui, id, &layout);
+        // The bars where the last frame drew them, where a press lands.
+        let last = (memory.shown.as_ref()).map(|s| View::new(s.window.clone(), layout.plot));
+        let bands = self.shape_bands(id, &layout, &facts, last.as_ref());
+        if self.handles || !bands.is_empty() {
+            self.flicked(ui, id, &layout, &bands);
         }
         let (mut response, drag, tracks, scales) = self.interact(ui, id, &layout);
         // After the scales, so a handle takes the press over a scale's edge.
@@ -2434,15 +2675,6 @@ impl Widget for Graph<'_> {
         };
         let before = (self.state.window.clone(), self.state.selection.clone());
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
-        let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
-            .map(|(channel, &rect)| draw::TraceRow {
-                channel,
-                rect,
-                y: (0.0, 1.0),
-                marks: None,
-                data: held.as_ref().and_then(|h| Trace::of(h, channel)),
-            })
-            .collect();
         let time = ui.input(|i| i.time);
         // The host set a window other than the one the ease is going to: it jumps there.
         if memory
@@ -2454,6 +2686,29 @@ impl Widget for Graph<'_> {
         }
 
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
+        // After the handles, a row's grip then its bars, the order Tab takes them in; before the
+        // moves are given, so a drag let go of gives them this frame.
+        let (shape_change, controls) = self.shape_controls(
+            ui,
+            id,
+            &layout,
+            &facts,
+            held.as_ref(),
+            &view,
+            extent.as_ref(),
+            &mut memory,
+        );
+        let shifts = self.shape_moves(&facts, held.as_ref(), &mut memory);
+        let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
+            .map(|(channel, &rect)| draw::TraceRow {
+                channel,
+                rect,
+                shift: shifts.of(channel),
+                y: (0.0, 1.0),
+                marks: None,
+                data: held.as_ref().and_then(|h| Trace::of(h, channel)),
+            })
+            .collect();
         // After the window drawn is read, so the zoom eases from it.
         if let Some(item) = self.framing.take() {
             self.frame_item(item, layout.plot, extent.as_ref());
@@ -2501,6 +2756,13 @@ impl Widget for Graph<'_> {
             .collect();
         // The lane's width in whole points, the scale its page is asked and laid out at.
         let lane_width = layout.plot.width().round().max(1.0) as u32;
+        let moved_notes = (held.as_ref())
+            .filter(|_| layout.notes.is_some() && !shifts.is_empty())
+            .map_or_else(Vec::new, |h| {
+                notes::moved(&h.answer.markers.window, |a| {
+                    shifts.of_named(&a.channels, &facts)
+                })
+            });
         let notes = layout.notes.map(|rect| {
             let _span = tracing::debug_span!("notes").entered();
             let markers = held.as_ref().map(|h| &h.answer.markers);
@@ -2513,6 +2775,7 @@ impl Widget for Graph<'_> {
                 cited: self.decoded.cited,
                 channels: &names,
                 empty: self.empty_notes,
+                moved: &moved_notes,
             };
             lane.lay_out(ui, self.palette, &view)
         });
@@ -2557,7 +2820,8 @@ impl Widget for Graph<'_> {
         // graph.
         let probing = tracing::debug_span!("probe").entered();
         let pointer = hover.filter(|_| self.probe);
-        let pointer = pointer.filter(|_| !drag.dragged() && axis_drag.is_none());
+        let shaping = memory.shape_drag.is_some();
+        let pointer = pointer.filter(|_| !drag.dragged() && axis_drag.is_none() && !shaping);
         if memory.viewer != self.viewer.id() {
             (memory.rest, memory.measured) = (None, None);
             memory.viewer = self.viewer.id();
@@ -2575,7 +2839,14 @@ impl Widget for Graph<'_> {
             let measured = memory.measured.as_ref();
             let flag = (self.flag, self.flag_word.filter(|_| self.flag.is_some()));
             probe::read(
-                p, &layout, &view, h, &traces, self.lanes, &facts, flag, measured,
+                p,
+                &layout,
+                &view,
+                h,
+                (&traces, self.lanes, &shifts),
+                (&facts, self.names),
+                flag,
+                measured,
             )
         });
         // An overlaid row's reading goes under the row's name, a line a trace after its swatch.
@@ -2642,6 +2913,10 @@ impl Widget for Graph<'_> {
             )
         });
         let wash = probed.is_some() && !tall;
+        let fades = self
+            .shape
+            .as_deref()
+            .map_or_else(Vec::new, ShapeState::kept);
         draw::graph(
             ui,
             &draw::Frame {
@@ -2678,11 +2953,15 @@ impl Widget for Graph<'_> {
                     every: self.note_rules,
                 }),
                 overlays: self.overlays_in(&facts),
+                shifts: &shifts,
+                fades: &fades,
+                names: self.names,
             },
         );
         if let Some(cursors) = &self.cursors {
             cursors.paint(ui, &view, &layout, self.palette);
         }
+        self.paint_heads(ui, &layout);
         let painter = ui
             .painter()
             .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
@@ -2691,6 +2970,7 @@ impl Widget for Graph<'_> {
             let line = [pos2(rect.left() + 4.0, y), pos2(rect.right() - 4.0, y)];
             painter.line_segment(line, Stroke::new(2.0, self.palette.ink));
         }
+        Self::paint_controls(ui, &layout, &controls, self.palette);
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
         }
@@ -2750,6 +3030,7 @@ impl Widget for Graph<'_> {
                 .map(|(_, s)| s.rect)
                 .collect(),
             clicked_note,
+            shape_change,
             entered,
             y: traces.first().map_or_else(
                 || {
@@ -2997,7 +3278,7 @@ impl Graph<'_> {
         layout: &Layout,
         facts: &Facts,
     ) {
-        let name = |c: usize| facts.channels.get(c).map_or("", |c| c.name.as_str());
+        let name = |c: usize| shown_name(self.names, facts, c);
         let says = |t: &draw::TraceRow<'_>| {
             let unit = facts
                 .channels
@@ -3274,6 +3555,7 @@ mod wholes {
         let held = Held {
             wholes: wholes(&request, &answer),
             request: Arc::new(request),
+            moves: Arc::new([]),
             #[cfg(feature = "live")]
             generation: 1,
             query: Arc::new(query),

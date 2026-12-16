@@ -1,5 +1,5 @@
 {
-  "about": "What a set of chosen or dropped files opens as, by their names, as the Open page takes them; and the order its list of recordings takes, JavaScript's localeCompare with numeric set, at the cases pinned here. A result names files where the code gives their places. `shown` (native only) says a recording is shown.",
+  "about": "What a set of chosen or dropped files opens as, by their names, as the Open page takes them; the order its list of recordings takes, JavaScript's localeCompare with numeric set, at the cases pinned here; the capture a set to convert holds; and what a set added to a merge brings: zips to unzip first, the recordings that join in the set's order, each with its sidecar's files, and the capture to convert, where there is one, or words saying there's nothing. A result names files where the code gives their places. `shown` (native only) says a recording is shown, and `shaped`, `capture` or `merge`, that it is a capture shaped or a merge being made. `folder` is the name of the folder or zip the files came from, null where they were chosen or dropped on their own.",
   "source": "site/files.ts",
   "tests": [
     {
@@ -15,16 +15,33 @@
         {"fn":"taken","args":{"names":["a.annotations.toml"]},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"A sidecar alone has nothing to draw."},
         {"fn":"taken","args":{"names":["a.annotations.toml","a.swd.jsonl"]},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"Its included files with it, no more."},
         {"fn":"taken","args":{"names":["demo.vcd"]},"expect":{"take":"convert"},"note":"A capture converts first."},
+        {"fn":"taken","args":{"names":["digital_0.bin","digital_1.bin"]},"expect":{"take":"convert"},"note":"A Saleae export's files convert first too."},
+        {"fn":"taken","args":{"names":["demo.vcd","demo.annotations.toml"]},"expect":{"take":"convert"},"note":"With no recording among them, a sidecar's file beside a capture leaves it a capture."},
         {"fn":"taken","args":{"names":["a.tickwave","demo.vcd"]},"expect":{"take":"pick","members":[{"recording":"a.tickwave","hand":null},{"recording":"demo.vcd","hand":null}],"jsonl":[]},"note":"With a recording among them, every file that isn't a sidecar's is listed to open, a capture too, as the Open page lists it."},
-        {"fn":"taken","args":{"names":["readme.txt"]},"expect":{"take":"refuse","say":"There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"only":"web","note":"Nothing a recording or a capture."},
-        {"fn":"taken","args":{"names":["readme.txt"]},"expect":{"take":"refuse","say":"There's nothing here to open. The viewer opens .tickwave recordings: convert a capture into one first, with tickwave convert or on the Open page."},"only":"native","note":"The native viewer converts nothing. Nothing a recording or a capture."},
-        {"fn":"taken","args":{"names":[]},"expect":{"take":"refuse","say":"There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"only":"web","note":"No file at all."},
-        {"fn":"taken","args":{"names":[]},"expect":{"take":"refuse","say":"There's nothing here to open. The viewer opens .tickwave recordings: convert a capture into one first, with tickwave convert or on the Open page."},"only":"native","note":"The native viewer converts nothing. No file at all."},
+        {"fn":"taken","args":{"names":["readme.txt"]},"expect":{"take":"refuse","say":"There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"note":"Nothing a recording or a capture."},
+        {"fn":"taken","args":{"names":[]},"expect":{"take":"refuse","say":"There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"note":"No file at all."},
         {"fn":"taken","args":{"names":["set.zip","a.tickwave","b.ZIP"]},"expect":{"take":"unzip","zips":["set.zip","b.ZIP"],"rest":["a.tickwave"]},"note":"Zips unzip first, then their files are taken with the rest."},
         {"fn":"taken","args":{"names":["notes.annotations.toml"],"shown":true},"expect":{"take":"annotate","hand":"notes.annotations.toml"},"note":"With a recording shown, the native viewer reads a sidecar dropped alone over it, as its Open annotations\u2026 does.","only":"native"},
         {"fn":"taken","args":{"names":["a.toml","b.toml"],"shown":true},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"Two hand-written files: neither is taken over the recording shown.","only":"native"},
         {"fn":"taken","args":{"names":["a.swd.jsonl"],"shown":true},"expect":{"take":"refuse","say":"Choose a .tickwave recording too: the sidecar's files alone have nothing to draw."},"note":"An included file alone isn't a sidecar.","only":"native"},
-        {"fn":"taken","args":{"names":["a.tickwave","notes.toml"],"shown":true},"expect":{"take":"open","recording":"a.tickwave","sidecar":["notes.toml"]},"note":"With a recording among them, a recording shown changes nothing.","only":"native"}
+        {"fn":"taken","args":{"names":["a.tickwave","notes.toml"],"shown":true},"expect":{"take":"open","recording":"a.tickwave","sidecar":["notes.toml"]},"note":"With a recording among them, a recording shown changes nothing.","only":"native"},
+        {"fn":"taken","args":{"names":["notes.annotations.toml"],"shown":true,"shaped":"capture"},"expect":{"take":"refuse","say":"A capture takes no sidecar: notes on it go in the editor, and Save carries them into the recording."},"note":"Over a capture shaped, whose notes go in its editor, a sidecar dropped alone isn't read.","only":"native"},
+        {"fn":"taken","args":{"names":["notes.annotations.toml","notes.swd.jsonl"],"shown":true,"shaped":"capture"},"expect":{"take":"refuse","say":"A capture takes no sidecar: notes on it go in the editor, and Save carries them into the recording."},"note":"Nor with its included files.","only":"native"},
+        {"fn":"taken","args":{"names":["notes.annotations.toml"],"shown":true,"shaped":"merge"},"expect":{"take":"refuse","say":"A merge being made has no annotations to edit: Save it, then edit the recording Save writes."},"note":"Over a merge being made, which has no annotations to edit.","only":"native"},
+        {"fn":"taken","args":{"names":["a.tickwave"],"shown":true,"shaped":"capture"},"expect":{"take":"open","recording":"a.tickwave","sidecar":[]},"note":"A recording opens over a capture shaped as over any.","only":"native"}
+      ]
+    },
+    {
+      "name": "capture: the capture a set converts",
+      "rows": [
+        {"fn":"capture","args":{"names":["demo-logic.vcd"],"folder":null},"expect":{"kind":"vcd","files":["demo-logic.vcd"],"stem":"demo-logic"},"note":"A VCD file, its recording named after it."},
+        {"fn":"capture","args":{"names":["Demo-Mixed.SR"],"folder":"captures"},"expect":{"kind":"sigrok","files":["Demo-Mixed.SR"],"stem":"Demo-Mixed"},"note":"A sigrok session in any case is named after itself, not its folder."},
+        {"fn":"capture","args":{"names":["digital_3_1.bin","digital_3_0.bin","notes.txt","digital_3_2.BIN"],"folder":"identify-swd"},"expect":{"kind":"saleae","files":["digital_3_1.bin","digital_3_0.bin","digital_3_2.BIN"],"stem":"identify-swd"},"note":"A Saleae export: its .bin files in the order they came, any other file left out, its recording named after its folder."},
+        {"fn":"capture","args":{"names":["analog_0.bin"],"folder":null},"expect":{"kind":"saleae","files":["analog_0.bin"],"stem":"capture"},"note":"Files with no folder named: the recording is called capture."},
+        {"fn":"capture","args":{"names":["demo-logic.vcd","notes.annotations.toml"],"folder":null},"expect":{"kind":"vcd","files":["demo-logic.vcd"],"stem":"demo-logic"},"note":"A sidecar's file beside it goes unused."},
+        {"fn":"capture","args":{"names":["a.sr","b.vcd"],"folder":null},"expect":{"refuse":"Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file."},"note":"Two captures at once."},
+        {"fn":"capture","args":{"names":["a.vcd","b.vcd"],"folder":null},"expect":{"refuse":"Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file."},"note":"Two of one kind are two captures too."},
+        {"fn":"capture","args":{"names":["a.sr","digital_0.bin"],"folder":"x"},"expect":{"refuse":"Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file."},"note":"A sigrok session beside a Saleae export's files."}
       ]
     },
     {
@@ -36,6 +53,29 @@
         {"fn":"order","args":{"names":["x10.tickwave","x9.tickwave","x09.tickwave"]},"expect":["x9.tickwave","x09.tickwave","x10.tickwave"],"note":"9 and 09 are one value, and compare equal: they keep the order they came in."},
         {"fn":"order","args":{"names":["x10.tickwave","x09.tickwave","x9.tickwave"]},"expect":["x09.tickwave","x9.tickwave","x10.tickwave"],"note":"The same two, come the other way round."},
         {"fn":"order","args":{"names":["identify-swd.tickwave","identify-jtag.tickwave"]},"expect":["identify-jtag.tickwave","identify-swd.tickwave"],"note":"The fixtures' set.zip order."}
+      ]
+    },
+    {
+      "name": "added: what a set added to a merge brings",
+      "rows": [
+        {"fn":"added","args":{"names":["energy.tickwave"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"energy.tickwave","sidecar":[]}],"capture":null},"note":"A recording alone joins as it is."},
+        {"fn":"added","args":{"names":["identify-swd.tickwave","identify-swd.annotations.toml","identify-swd.swd.jsonl"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"identify-swd.tickwave","sidecar":["identify-swd.annotations.toml","identify-swd.swd.jsonl"]}],"capture":null},"note":"With its own sidecar, named after it, first, then every .jsonl file."},
+        {"fn":"added","args":{"names":["a.tickwave","notes.toml"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"a.tickwave","sidecar":["notes.toml"]}],"capture":null},"note":"The only TOML file beside the only recording is its sidecar, whatever its name."},
+        {"fn":"added","args":{"names":["a.tickwave","a.swd.jsonl"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"a.tickwave","sidecar":[]}],"capture":null},"note":"Included files without a hand-written one go unused."},
+        {"fn":"added","args":{"names":["Capture.TICKWAVE","capture.annotations.toml"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"Capture.TICKWAVE","sidecar":["capture.annotations.toml"]}],"capture":null},"note":"Names match in any case."},
+        {"fn":"added","args":{"names":["rec10.tickwave","rec2.tickwave","rec2.annotations.toml","x.jsonl"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"rec10.tickwave","sidecar":[]},{"recording":"rec2.tickwave","sidecar":["rec2.annotations.toml","x.jsonl"]}],"capture":null},"note":"Several recordings join in the set's order, not in the order Open lists them, each with its own sidecar and the .jsonl files only where it has one."},
+        {"fn":"added","args":{"names":["one.tickwave","two.tickwave","one.annotations.toml","two.annotations.toml","x.swd.jsonl"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"one.tickwave","sidecar":["one.annotations.toml","x.swd.jsonl"]},{"recording":"two.tickwave","sidecar":["two.annotations.toml","x.swd.jsonl"]}],"capture":null},"note":"Each with its own hand-written file, and every .jsonl file with each."},
+        {"fn":"added","args":{"names":["b.tickwave","a.tickwave","notes.toml"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"b.tickwave","sidecar":[]},{"recording":"a.tickwave","sidecar":[]}],"capture":null},"note":"A TOML file named after neither of two recordings is neither's."},
+        {"fn":"added","args":{"names":["demo.vcd"],"folder":null},"expect":{"add":"join","recordings":[],"capture":{"kind":"vcd","files":["demo.vcd"],"stem":"demo"}},"note":"A capture converts whole first, named after its file."},
+        {"fn":"added","args":{"names":["digital_0.bin","digital_1.bin"],"folder":"export"},"expect":{"add":"join","recordings":[],"capture":{"kind":"saleae","files":["digital_0.bin","digital_1.bin"],"stem":"export"}},"note":"A Saleae export's files, named after their folder."},
+        {"fn":"added","args":{"names":["digital_0.bin"],"folder":null},"expect":{"add":"join","recordings":[],"capture":{"kind":"saleae","files":["digital_0.bin"],"stem":"capture"}},"note":"Chosen without a folder, the export is named capture."},
+        {"fn":"added","args":{"names":["a.tickwave","demo.sr"],"folder":null},"expect":{"add":"join","recordings":[{"recording":"a.tickwave","sidecar":[]}],"capture":{"kind":"sigrok","files":["demo.sr"],"stem":"demo"}},"note":"A recording and a capture together: the recording joins, then the capture converts and joins."},
+        {"fn":"added","args":{"names":["a.sr","b.vcd"],"folder":null},"expect":{"add":"join","recordings":[],"capture":{"refuse":"Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file."}},"note":"Two captures: one at a time, in Add's words."},
+        {"fn":"added","args":{"names":["a.tickwave","a.sr","digital_0.bin"],"folder":"x"},"expect":{"add":"join","recordings":[{"recording":"a.tickwave","sidecar":[]}],"capture":{"refuse":"Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file."}},"note":"A sigrok session beside an export's files is two captures too. The recording is still listed: it is read before the capture is refused."},
+        {"fn":"added","args":{"names":["a.zip","b.tickwave"],"folder":null},"expect":{"add":"unzip","zips":["a.zip"],"rest":["b.tickwave"]},"note":"Zips are unzipped first, and their files added with the rest."},
+        {"fn":"added","args":{"names":["a.annotations.toml"],"folder":null},"expect":{"add":"refuse","say":"There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"note":"A sidecar alone adds no recording, where Open asks for one to go with it."},
+        {"fn":"added","args":{"names":["notes.txt"],"folder":null},"expect":{"add":"refuse","say":"There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"note":"A file tickwave doesn't read."},
+        {"fn":"added","args":{"names":[],"folder":null},"expect":{"add":"refuse","say":"There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, or a sigrok .sr or .vcd file."},"note":"Nothing chosen."}
       ]
     }
   ]

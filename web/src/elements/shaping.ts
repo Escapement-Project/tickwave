@@ -7,7 +7,7 @@ import { parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
-import { lowerBound } from "../search.ts";
+import { alignedBy, gripLabel, heldKeep, keyStep, snap } from "../shape-rules.ts";
 import { ShapedSource } from "../shaped-source.ts";
 import { channelStart, readingStep } from "../source.ts";
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
@@ -93,6 +93,11 @@ export class ShapingEditor {
   /** Whether the view shapes its recording. */
   get on(): boolean {
     return this.#on;
+  }
+
+  /** Whether the view shapes its recording with any channel moved, by itself or with its group. */
+  get moved(): boolean {
+    return this.#on && (this.#shaped?.offsets.some((d) => d !== 0) ?? false);
   }
 
   /** The view's `shape`. */
@@ -290,13 +295,7 @@ export class ShapingEditor {
   #setKeep(i: number, keep: { from: number; to: number } | null): void {
     const c = this.#asLoaded?.info.channels[i];
     if (!c || this.#derived(i)) return;
-    const lo = channelStart(c);
-    let kept = keep;
-    if (kept) {
-      const from = Math.min(Math.max(Math.round(kept.from), lo), c.end - 1);
-      const to = Math.max(Math.min(Math.round(kept.to), c.end), from + 1);
-      kept = from <= lo && to >= c.end ? null : { from, to };
-    }
+    const kept = keep && heldKeep({ from: Math.round(keep.from), to: Math.round(keep.to) }, { from: channelStart(c), to: c.end });
     for (const j of [i, ...this.#followers(i)]) {
       if (kept) this.#keep.set(j, kept);
       else this.#keep.delete(j);
@@ -363,31 +362,16 @@ export class ShapingEditor {
    * than now, on an edge shown of another row within `px` pixels; null where none is that near. */
   #snap(moving: ReadonlySet<number>, by: number, px = SNAP_PX): number | null {
     const { start, end } = this.#host.plot.view;
-    const limit = px * this.#host.plot.perPx;
-    let best: number | null = null;
-    for (const m of this.#host.plot.tracks) {
-      if (!moving.has(m.index) || m.tile?.kind !== "edges") continue;
-      for (const t of this.#host.plot.tracks) {
-        if (moving.has(t.index) || t.tile?.kind !== "edges") continue;
-        const theirs = t.tile.data.ticks;
-        for (const e of m.tile.data.ticks) {
-          const at = e + by;
-          if (at < start || at > end) continue;
-          const k = lowerBound(theirs, at);
-          for (const j of [k - 1, k]) {
-            if (j < 0 || j >= theirs.length) continue;
-            const d = theirs[j] - at;
-            if (Math.abs(d) <= limit && (best === null || Math.abs(d) < Math.abs(best))) best = d;
-          }
-        }
-      }
-    }
-    return best;
+    const shown = this.#host.plot.tracks.flatMap((t) => (t.tile?.kind === "edges" ? [{ index: t.index, ticks: t.tile.data.ticks }] : []));
+    const rows = (mine: boolean) => shown.filter((t) => moving.has(t.index) === mine).map((t) => t.ticks);
+    // `by` and the edges are whole ticks, so an edge moved lies in the view from ceil(start) to
+    // floor(end): a fractional `by` would need the view's own ends.
+    return snap(rows(true), rows(false), by, { from: Math.ceil(start), to: Math.floor(end) + 1 }, px * this.#host.plot.perPx);
   }
 
   /** How far a key moves a grip or a trim: about a pixel, or ten with Shift. */
   #keyStep(shift: boolean): number {
-    return Math.max(1, Math.round(this.#host.plot.perPx)) * (shift ? 10 : 1);
+    return keyStep(this.#host.plot.perPx, shift);
   }
 
   /** Each shown row's grip and trim handles, and each group's head grip, where the rows lie. */
@@ -421,14 +405,12 @@ export class ShapingEditor {
       }
       g.style.top = `${r.top}px`;
       g.style.height = `${r.height}px`;
-      const d = this.#own(i);
-      const tb = this.#host.loaded()!.info.timebase;
-      const where = d === 0 ? "where it was recorded" : `${formatInterval(Math.abs(d), tb, readingStep(this.#host.loaded()!.info, [i]))} ${d > 0 ? "later" : "earlier"} than recorded`;
+      const info = this.#host.loaded()!.info;
       const name = this.#host.plot.shownName(r.track.channel);
       const [start, end] = this.#trims.get(i)!;
       start.setAttribute("aria-label", `Start of what is kept of ${name}`);
       end.setAttribute("aria-label", `End of what is kept of ${name}`);
-      g.setAttribute("aria-label", `Move ${name}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`);
+      g.setAttribute("aria-label", gripLabel(name, this.#own(i), info.timebase, readingStep(info, [i]), false));
     }
     // A group's grip on its head band, the first where the group heads more than one.
     const heads = this.#on && l ? l.heads.filter((h, k) => l.heads.findIndex((o) => o.group === h.group) === k) : [];
@@ -446,11 +428,9 @@ export class ShapingEditor {
       }
       g.style.top = `${h.top}px`;
       g.style.height = `${h.height}px`;
-      const d = this.#aligns.get(h.group) ?? 0;
       const info = this.#host.loaded()!.info;
       const mine = [...this.#groupOf].flatMap(([i, n]) => (n === h.group ? [i] : []));
-      const where = d === 0 ? "where it was recorded" : `${formatInterval(Math.abs(d), info.timebase, readingStep(info, mine))} ${d > 0 ? "later" : "earlier"} than recorded`;
-      g.setAttribute("aria-label", `Move ${h.group}, now ${where}. Left and right move all its channels in time, with Shift further.`);
+      g.setAttribute("aria-label", gripLabel(h.group, this.#aligns.get(h.group) ?? 0, info.timebase, readingStep(info, mine), true));
     }
     // The keys go from grip to grip, and handle to handle, in the rows' order, a group's own grip
     // before its rows'.
@@ -652,7 +632,7 @@ export class ShapingEditor {
     if (!l) return;
     const a = this.#aligns.get(name) ?? 0;
     const mine = [...this.#groupOf].flatMap(([i, g]) => (g === name ? [i] : []));
-    says.textContent = `Aligned by ${formatInterval(a, l.info.timebase, readingStep(l.info, mine))}${snapped ? ", on an edge" : ""}`;
+    says.textContent = alignedBy(a, l.info.timebase, readingStep(l.info, mine), snapped);
     // Beside the pointer, on the side of it with room.
     const box = this.#host.plotBox.clientWidth;
     const left = x + 14 + says.offsetWidth > box ? x - 14 - says.offsetWidth : x + 14;

@@ -19,6 +19,41 @@ shows such a sidecar without its persistence views, and says so under the view.
 Save on the Open page takes a channel's move and a merge's alignment of any number of ticks, at
 any sample rate.
 
+A merge's progress, on the Open page and in `tickwave merge`, stays within its total. Where a
+conversion trims a channel, its progress counts only the items it keeps.
+
+After a merge, the Open page's report of what the merge carried, left out or renamed reads as
+sentences.
+
+`tickwave merge` and the Open page's merge copy each channel's blocks as its recording holds them,
+rather than compressing them again, so a merge takes less time. A channel is encoded again where it
+can't be copied: it is cut, stretched or moved by part of a tick of its recording, it holds a gap or
+a break, or its recording's ticks aren't a whole number of the merge's. `--level` and `--block-kib`
+apply to those channels alone. Copying changes a merged file's bytes, but not its content id. In
+`tickwave-viewer`, Cancel stops a merge without waiting for a large channel to finish.
+
+For hosts of the native renderer, `Graph::shaping` shapes a graph's rows as the Open page's editor
+does, from a `ShapeState` the host keeps. A grip at the left of each row's name moves its channel in
+time, landing an edge of it on another row's, or moves its row among the rows. A bar at each end of
+the channel's data trims it, and the part left out fades. Each takes keys and reads to a screen
+reader, and `Shown::shape_change` says what a frame changed (`ShapeChange`).
+`ShapeState::set_groups` puts channels in groups, each under a band with its name, and a row moves
+only among its group's. A grip on the band moves the whole group in time and reports
+`ShapeChange::Aligned`, and `ShapeState::align` and `set_align` hold each group's alignment.
+`ShapeState::moves` gives each channel's whole move, at which the graph's viewer reads the
+recording. `Graph::names` shows channels under names the host gives. The view crate's
+`Recording::moved` reads a recording with its channels moved, through the same bytes and cache, and
+its `shape` module gives the editor's rules: where a drag snaps, what a trim keeps, and how far a
+key moves a grip or a bar.
+
+The import crate's `capture` module describes a capture's channels, and converts or reads it, as
+`tickwave convert` does. A `convert::Progress` can give a stop flag, which ends a conversion with
+`convert::Error::Stopped` and a merge with `merge::Error::Stopped`. The format crate's
+`Writer::copy_block` takes a block whole from another recording of the same source, writing its
+frame as it is, and `encode::Options::copied` gives the encoder a channel's blocks to take that way.
+Rust callers matching the import crate's `convert::Error` or `merge::Error`, or the format crate's
+`WriteError` or `EncodeError`, need a wildcard arm: each can gain variants.
+
 `tickwave merge --anchor` lines recordings up by an event each one saw: the start of an annotation,
 `@<id>`, or a digital channel's first rising or falling edge, `<channel>:rise` or `<channel>:fall`,
 at or after `@<time>` where one is given. Each recording moves so its anchor lands on the first
@@ -180,13 +215,28 @@ address on the command line, reads a recording from a server as you move through
 sidecar from an address or a file. While you pan or zoom steadily along it, each request also
 fetches the parts just ahead. The recording shown stays until the next one opens. Where the plot's
 data doesn't load, the viewer asks for it again every three seconds. A recording that won't open
-says why, in the Open page's words. As the viewer converts nothing, it sends a capture to `tickwave
-convert` or the Open page. A file cut off before its end offers Repair a copy…, which writes a
-repaired copy where you choose and opens it. One read by its address or from a zip says to download
-or unzip it first, then finish it with `tickwave repair`. View → Recording details lists the
-recording's details as the Open page does, and the window takes the recording's title. A sidecar
+says why, in the Open page's words. A file cut off before its end offers Repair a copy…, which
+writes a repaired copy where you choose and opens it. One read by its address or from a zip says to
+download or unzip it first, then finish it with `tickwave repair`. View → Recording details lists
+the recording's details as the Open page does, and the window takes the recording's title. A sidecar
 with no file on disk to write to, as one read by its address or from a zip, asks where on its first
 save.
+
+`tickwave-viewer` converts and shapes captures, and merges recordings, as the Open page does. A
+capture converts as it opens, every channel under its own name: the toolbar says each pass as it
+runs, Cancel stops it, and a list under the plot describes the capture. Grips and trim bars in the
+plot, the list's Time fields and Trim to the selection move and trim its channels, and a name typed
+in the list shows in the plot as it is typed. Save writes the recording where you choose, with the
+list's settings and the plot's moves and trims, and opens it; Shape again goes back to the capture.
+A capture shaped and not saved asks before the window closes or another file opens. Notes and
+decoders on a shaped capture go into the recording Save writes, in a new sidecar beside it or, with
+Save with its sidecar, bundled in it. Add…, after Open's controls, takes another recording, a zip or
+a capture to merge with the one shown, and its ▾ an export's folder. The merge opens shaped: each
+recording's rows sit under a band with its name, whose grip moves the whole recording in time and
+lands an edge of it on another's, and the list heads them with the recording's name, Aligned by and
+Remove. Save merges the recordings where you choose, with the list's settings, the plot's moves,
+trims and alignments, and their generated annotations, then opens the result. Shape again goes back
+to the merge.
 
 `tickwave-viewer` reads the sidecar beside the recording, or one you open. Where a sidecar has
 problems, it lists them a line each and opens the recording without it. The annotations on the

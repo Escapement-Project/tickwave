@@ -1,6 +1,7 @@
 //! Spool files: what the viewer keeps on disk of a recording it reads but can't read in place, a
-//! zip's deflated file or a file a server sends whole. Each goes with the last reader holding it;
-//! one a run left behind goes at a later run's start.
+//! zip's deflated file or a file a server sends whole, and of one it makes, a capture converted or
+//! a merge shown before Save. Each goes with the last reader holding it; one a run left behind goes
+//! at a later run's start.
 
 use std::io;
 use std::path::{Path, PathBuf};

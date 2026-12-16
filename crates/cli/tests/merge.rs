@@ -1,9 +1,16 @@
-//! `tickwave merge` and `tickwave verify` run as a user runs them, on the committed fixtures.
+//! `tickwave merge` and `tickwave verify` run as a user runs them, on the committed fixtures, and
+//! `tickwave merge` against testdata/import/merged.json, which import's tests and
+//! web/test/convert.test.ts hold `import::merge` and the browser's merge to as well.
 
 mod common;
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use escapement_tickwave_format::decode::{Footer, from_memory};
+use serde::Deserialize;
 
 fn tickwave(args: &[&std::ffi::OsStr]) -> (bool, String, String) {
     let out = common::output(Command::new(env!("CARGO_BIN_EXE_tickwave")).args(args));
@@ -157,4 +164,131 @@ fn a_merged_recording_cut_off_is_not_re_cut() {
     );
     assert!(err.contains(&said), "{err}");
     assert!(!recut.exists());
+}
+
+#[derive(Deserialize)]
+struct Table {
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    inputs: Vec<CaseInput>,
+    stem: String,
+    args: Vec<String>,
+    expect: Facts,
+}
+
+#[derive(Deserialize)]
+struct CaseInput {
+    /// Under the repository's root.
+    file: String,
+    /// Under web/fixtures.
+    sidecar: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Facts {
+    content_id: String,
+    title: Option<String>,
+    meta: BTreeMap<String, String>,
+    sources: Vec<SourceFacts>,
+    bundled: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct SourceFacts {
+    files: Vec<String>,
+    title: Option<String>,
+    converter: Option<String>,
+    origin: i64,
+    align: Option<i64>,
+}
+
+fn root(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
+/// The facts the table states of the recording at `path`.
+fn facts(path: &Path) -> Facts {
+    let bytes = fs::read(path).unwrap();
+    let footer = Footer::parse_file(&bytes).unwrap();
+    let bundled = (footer.read_sidecar(from_memory(&bytes)).unwrap())
+        .map(|s| s.files.into_keys().collect())
+        .unwrap_or_default();
+    let h = footer.header;
+    Facts {
+        content_id: h.content_id.to_string(),
+        title: h.title,
+        meta: h.meta,
+        sources: (h.sources.into_iter())
+            .map(|s| SourceFacts {
+                files: s.files,
+                title: s.title,
+                converter: (s.converter.as_deref())
+                    .map(|c| c.splitn(3, ' ').nth(2).unwrap_or_default().to_owned()),
+                origin: s.origin,
+                align: s.align,
+            })
+            .collect(),
+        bundled,
+    }
+}
+
+#[test]
+fn every_merged_json_case_merges_to_the_facts_it_pins() {
+    let table: Table =
+        serde_json::from_str(&fs::read_to_string(root("testdata/import/merged.json")).unwrap())
+            .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut wrong = Vec::new();
+    let mut skipped = 0;
+    'case: for (k, case) in table.cases.iter().enumerate() {
+        // Each input in a folder of its own, with its sidecar and nothing else beside it.
+        let mut args = vec!["merge".to_owned()];
+        for (j, input) in case.inputs.iter().enumerate() {
+            let dir = scratch.path().join(format!("{k}/{j}"));
+            fs::create_dir_all(&dir).unwrap();
+            for name in &input.sidecar {
+                let from = root("web/fixtures").join(name);
+                // A file web/scripts/generate.ts writes rather than commits.
+                if !from.exists() {
+                    eprintln!("{}: skipped, {} is missing", case.name, from.display());
+                    skipped += 1;
+                    continue 'case;
+                }
+                fs::copy(&from, dir.join(name)).unwrap();
+            }
+            let from = root(&input.file);
+            let to = dir.join(from.file_name().unwrap());
+            fs::copy(&from, &to).unwrap();
+            args.push(to.to_str().unwrap().to_owned());
+        }
+        let out = scratch.path().join(format!("{k}/{}.tickwave", case.stem));
+        args.extend(["-o".to_owned(), out.to_str().unwrap().to_owned()]);
+        args.extend(case.args.iter().cloned());
+        let (ok, _, err) = common::tickwave(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        if !ok {
+            wrong.push(format!("{}: {err}", case.name));
+            continue;
+        }
+        let got = facts(&out);
+        if got != case.expect {
+            wrong.push(format!(
+                "{}: {got:?}, expected {:?}",
+                case.name, case.expect
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} cases differ:\n{}",
+        wrong.len(),
+        table.cases.len() - skipped,
+        wrong.join("\n")
+    );
 }

@@ -78,6 +78,16 @@ impl Until {
         }
     }
 
+    /// The bound on a moved channel's ticks unmoved: an axis tick `d` earlier. The source's
+    /// timeline doesn't move.
+    #[inline]
+    fn back(self, d: i64) -> Self {
+        match self {
+            Until::Axis(t) => Until::Axis(t.saturating_sub(d)),
+            source => source,
+        }
+    }
+
     /// The bound a batch stops at: the caller's, or a live channel's settled bound where that
     /// comes first.
     fn cap(self, settled: Option<Settled>, offset: i64) -> i64 {
@@ -97,6 +107,58 @@ impl Until {
 pub struct Batch {
     pub taken: usize,
     pub reached: i64,
+}
+
+/// What a cursor on a channel moved `d` later gives, read unmoved: the batch, in the terms of
+/// `until`, and the observations from `mark` on, their axis ticks moved; an error's ticks moved.
+#[inline]
+fn moved_batch(
+    read: Result<Batch, Error>,
+    until: Until,
+    out: &mut [Seen],
+    mark: usize,
+    d: i64,
+) -> Result<Batch, Error> {
+    match d {
+        0 => read,
+        d => move_batch(read, until, out, mark, d),
+    }
+}
+
+/// `moved_batch` for a move.
+#[cold]
+#[inline(never)]
+fn move_batch(
+    read: Result<Batch, Error>,
+    until: Until,
+    out: &mut [Seen],
+    mark: usize,
+    d: i64,
+) -> Result<Batch, Error> {
+    let mut b = read.map_err(|e| moved_error(e, d))?;
+    for s in out.iter_mut().skip(mark) {
+        *s = s.moved(d);
+    }
+    if let Until::Axis(_) = until {
+        b.reached = b.reached.saturating_add(d);
+    }
+    Ok(b)
+}
+
+/// `e`, its axis ticks moved `d` later.
+fn moved_error(e: Error, d: i64) -> Error {
+    match e {
+        Error::Unsettled {
+            channel,
+            at,
+            settled,
+        } => Error::Unsettled {
+            channel,
+            at: at.saturating_add(d),
+            settled: settled.saturating_add(d),
+        },
+        e => e,
+    }
 }
 
 /// One edge: its ordinal on the channel, its source tick, the axis tick that maps to, and the
@@ -159,6 +221,62 @@ pub enum Seen {
 }
 
 impl Seen {
+    /// Its axis ticks moved `d` later.
+    fn moved(self, d: i64) -> Self {
+        let by = |t: i64| t.saturating_add(d);
+        match self {
+            Seen::Edge(e) => Seen::Edge(Edge {
+                axis: by(e.axis),
+                ..e
+            }),
+            Seen::Sample(s) => Seen::Sample(Sampled {
+                axis: by(s.axis),
+                ..s
+            }),
+            Seen::Known {
+                source_tick,
+                axis,
+                level,
+            } => Seen::Known {
+                source_tick,
+                axis: by(axis),
+                level,
+            },
+            Seen::Unknown { source_tick, axis } => Seen::Unknown {
+                source_tick,
+                axis: by(axis),
+            },
+            Seen::Break {
+                index,
+                place,
+                source_tick,
+                axis,
+                lost,
+            } => Seen::Break {
+                index,
+                place,
+                source_tick,
+                axis: by(axis),
+                lost,
+            },
+            Seen::Lost {
+                from,
+                to,
+                source_tick,
+                axis,
+                to_axis,
+                count,
+            } => Seen::Lost {
+                from,
+                to,
+                source_tick,
+                axis: by(axis),
+                to_axis: by(to_axis),
+                count,
+            },
+        }
+    }
+
     pub fn axis(&self) -> i64 {
         match *self {
             Seen::Edge(e) => e.axis,

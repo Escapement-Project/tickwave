@@ -1,18 +1,32 @@
-//! What a set of chosen or dropped files opens as, told apart by their names, as the Open page
-//! takes them (site/files.ts), both held to testdata/view/files.json; and the list of a set's
-//! recordings to choose from.
+//! What a set of chosen or dropped files opens as, told apart by their names, and which capture a
+//! set converts, as the Open page takes them (site/files.ts), both held to
+//! testdata/view/files.json; and the list of a set's recordings to choose from.
 
 use std::cmp::Ordering;
 
+use crate::capture::MERGE_UNEDITED;
 use crate::source::{self, Hand, Item, Source};
 
-/// The native viewer's words where the Open page says it would open or convert: it converts
-/// nothing, and says where a capture converts.
-pub const NOTHING_HERE: &str = "There's nothing here to open. The viewer opens .tickwave \
-                                recordings: convert a capture into one first, with tickwave \
-                                convert or on the Open page.";
+pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
+                                recording, or convert a capture: a Saleae export's folder, or a \
+                                sigrok .sr or .vcd file.";
 pub const SIDECAR_ALONE: &str =
     "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
+/// Why a shaped capture takes no sidecar: Open annotations…'s words while it is off, and a sidecar
+/// dropped over the capture's.
+pub const CAPTURE_SIDECAR: &str = "A capture takes no sidecar: notes on it go in the editor, and \
+                                   Save carries them into the recording.";
+
+/// What is shown as a set is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Nothing,
+    Recording,
+    /// A capture shaped, which takes no sidecar.
+    Capture,
+    /// A merge being made, which has no annotations to edit.
+    Merge,
+}
 
 /// What a set takes, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,8 +49,8 @@ pub enum Taken {
     },
     Convert,
     /// Read the hand-written file `hand` over the recording shown, as Open annotations… does: a
-    /// sidecar dropped alone while one is shown. The Open page has no recording shown to read it
-    /// over, and refuses it.
+    /// sidecar dropped alone while one is shown, but for a shaped capture or a merge being made.
+    /// The Open page has no recording shown to read it over, and refuses it.
     Annotate {
         hand: usize,
     },
@@ -60,44 +74,49 @@ fn toml(name: &str) -> bool {
     ends(name, &[".toml"])
 }
 
-/// What the files named `names` open as, `shown` whether a recording is shown already.
-pub fn taken(names: &[String], shown: bool) -> Taken {
-    let at = |test: &dyn Fn(&str) -> bool| -> Vec<usize> {
-        (0..names.len()).filter(|&i| test(&names[i])).collect()
-    };
-    let zips = at(&|n| ends(n, &[".zip"]));
-    if !zips.is_empty() {
-        let rest = at(&|n| !ends(n, &[".zip"]));
+const ZIP: &[&str] = &[".zip"];
+const CAPTURE: &[&str] = &[".sr", ".vcd", ".bin"];
+
+/// The places in `names` of the names `test` passes.
+fn places(names: &[String], test: &dyn Fn(&str) -> bool) -> Vec<usize> {
+    (0..names.len()).filter(|&i| test(&names[i])).collect()
+}
+
+/// The zips among `names` and the rest, where it holds any zip.
+fn zipped(names: &[String]) -> Option<(Vec<usize>, Vec<usize>)> {
+    let zips = places(names, &|n| ends(n, ZIP));
+    (!zips.is_empty()).then(|| (zips, places(names, &|n| !ends(n, ZIP))))
+}
+
+/// What the files named `names` open as, with `shown` shown already.
+pub fn taken(names: &[String], shown: Shown) -> Taken {
+    if let Some((zips, rest)) = zipped(names) {
         return Taken::Unzip { zips, rest };
     }
-    let sidecars = at(&sidecar);
+    let sidecars = places(names, &sidecar);
     let alone = !names.is_empty() && sidecars.len() == names.len();
     if !(names.iter().any(|n| recording(n)) || alone) {
-        if names.iter().any(|n| ends(n, &[".sr", ".vcd", ".bin"])) {
+        if names.iter().any(|n| ends(n, CAPTURE)) {
             return Taken::Convert;
         }
         return Taken::Refuse(NOTHING_HERE);
     }
-    let recordings = at(&|n| !sidecar(n));
+    let recordings = places(names, &|n| !sidecar(n));
     let tomls: Vec<usize> = (sidecars.iter().copied())
         .filter(|&i| toml(&names[i]))
         .collect();
     if recordings.is_empty() {
         return match (shown, tomls.as_slice()) {
-            (true, &[hand]) => Taken::Annotate { hand },
+            (Shown::Capture, _) => Taken::Refuse(CAPTURE_SIDECAR),
+            (Shown::Merge, _) => Taken::Refuse(MERGE_UNEDITED),
+            (Shown::Recording, &[hand]) => Taken::Annotate { hand },
             _ => Taken::Refuse(SIDECAR_ALONE),
         };
     }
     let jsonl: Vec<usize> = (sidecars.iter().copied())
         .filter(|i| !tomls.contains(i))
         .collect();
-    // The recording's own sidecar, named after it; or the only one, beside the only recording.
-    let hand_of = |r: usize| {
-        let own = own_sidecar(&names[r]);
-        (tomls.iter().copied())
-            .find(|&t| names[t].to_lowercase() == own)
-            .or((recordings.len() == 1 && tomls.len() == 1).then(|| tomls[0]))
-    };
+    let hand_of = |r: usize| hand_written(names, r, &recordings, &tomls);
     if let &[r] = recordings.as_slice() {
         let sidecar = match hand_of(r) {
             Some(hand) => [vec![hand], jsonl].concat(),
@@ -114,6 +133,21 @@ pub fn taken(names: &[String], shown: bool) -> Taken {
         members: ordered.into_iter().map(|r| (r, hand_of(r))).collect(),
         jsonl,
     }
+}
+
+/// Recording `r`'s hand-written sidecar, of the `.toml` files `tomls` among the files named
+/// `names`: the one named after it, in any case; or the only one, beside the only recording of
+/// `recordings`.
+fn hand_written(
+    names: &[String],
+    r: usize,
+    recordings: &[usize],
+    tomls: &[usize],
+) -> Option<usize> {
+    let own = own_sidecar(&names[r]);
+    (tomls.iter().copied())
+        .find(|&t| names[t].to_lowercase() == own)
+        .or((recordings.len() == 1 && tomls.len() == 1).then(|| tomls[0]))
 }
 
 /// `<stem>.annotations.toml` for a recording named `name`, in lower case: the web's
@@ -181,6 +215,114 @@ pub fn order(a: &str, b: &str) -> Ordering {
     first
         .then_with(|| ra.len().cmp(&rb.len()))
         .then_with(|| unequal(ra.iter().zip(&rb).map(|(x, y)| case(x, y))))
+}
+
+pub const ONE_CAPTURE: &str =
+    "Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+
+/// A capture's kind, as the converter names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Saleae,
+    Sigrok,
+    Vcd,
+}
+
+/// A capture to convert: its kind, its files by their places in the set, and the name its
+/// recording takes, without .tickwave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaptureFiles {
+    pub kind: Kind,
+    pub files: Vec<usize>,
+    pub stem: String,
+}
+
+/// The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr
+/// or .vcd file, named after itself, or a Saleae export's .bin files, named after their folder; or
+/// why the set isn't one capture.
+pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &'static str> {
+    capture_of(names, folder, ONE_CAPTURE)
+}
+
+/// `capture`, saying `refuse` where the files hold more than one.
+fn capture_of(
+    names: &[String],
+    folder: Option<&str>,
+    refuse: &'static str,
+) -> Result<CaptureFiles, &'static str> {
+    let at = |end: &str| places(names, &|n| ends(n, &[end]));
+    let (sr, vcd, bin) = (at(".sr"), at(".vcd"), at(".bin"));
+    let singles = [sr.as_slice(), vcd.as_slice()].concat();
+    if singles.len() > 1 || (singles.len() == 1 && !bin.is_empty()) {
+        return Err(refuse);
+    }
+    if let &[one] = singles.as_slice() {
+        let name = &names[one];
+        // The extension is ASCII, so its length in bytes is its length in the name.
+        let stem = &name[..name.len() - if sr.is_empty() { 4 } else { 3 }];
+        let kind = if sr.is_empty() {
+            Kind::Vcd
+        } else {
+            Kind::Sigrok
+        };
+        return Ok(CaptureFiles {
+            kind,
+            files: vec![one],
+            stem: stem.to_owned(),
+        });
+    }
+    Ok(CaptureFiles {
+        kind: Kind::Saleae,
+        files: bin,
+        stem: folder.unwrap_or("capture").to_owned(),
+    })
+}
+
+pub const NOTHING_TO_ADD: &str = "There's nothing here to add. Add a .tickwave recording, or a \
+                                  capture: a Saleae export's folder, or a sigrok .sr or .vcd \
+                                  file.";
+pub const ONE_CAPTURE_TO_ADD: &str =
+    "Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+
+/// What a set added to a merge brings, its files by their places in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// Unzip `zips` first, then add their files with `rest`.
+    Unzip {
+        zips: Vec<usize>,
+        rest: Vec<usize>,
+    },
+    /// The recordings join in the set's order, each with its sidecar's files: its hand-written
+    /// one, then every `.jsonl` of the set; none where it has no hand-written one. Then the
+    /// capture converts whole and joins, where there is one.
+    Join {
+        recordings: Vec<(usize, Vec<usize>)>,
+        capture: Option<Result<CaptureFiles, &'static str>>,
+    },
+    Refuse(&'static str),
+}
+
+/// What the files named `names`, `folder` the folder or zip they came from, add to a merge.
+pub fn added(names: &[String], folder: Option<&str>) -> Added {
+    if let Some((zips, rest)) = zipped(names) {
+        return Added::Unzip { zips, rest };
+    }
+    let recordings = places(names, &recording);
+    let captures = places(names, &|n| ends(n, CAPTURE));
+    if recordings.is_empty() && captures.is_empty() {
+        return Added::Refuse(NOTHING_TO_ADD);
+    }
+    let tomls = places(names, &toml);
+    let jsonl = places(names, &|n| ends(n, &[".jsonl"]));
+    Added::Join {
+        recordings: (recordings.iter())
+            .map(|&r| match hand_written(names, r, &recordings, &tomls) {
+                Some(hand) => (r, [vec![hand], jsonl.clone()].concat()),
+                None => (r, Vec::new()),
+            })
+            .collect(),
+        capture: (!captures.is_empty()).then(|| capture_of(names, folder, ONE_CAPTURE_TO_ADD)),
+    }
 }
 
 /// A recording of a set, to open with its sidecar's hand-written file.
@@ -252,6 +394,18 @@ mod tests {
         }
     }
 
+    /// A capture's files as files.json names them, or its refusal.
+    fn captured(c: Result<CaptureFiles, &str>, names: &[String]) -> Value {
+        match c {
+            Ok(c) => json!({
+                "kind": format!("{:?}", c.kind).to_lowercase(),
+                "files": c.files.iter().map(|&i| json!(names[i])).collect::<Vec<_>>(),
+                "stem": c.stem,
+            }),
+            Err(say) => json!({"refuse": say}),
+        }
+    }
+
     /// Every row of testdata/view/files.json, which site/files.ts is held to too, those the web
     /// alone meets aside.
     #[test]
@@ -269,9 +423,34 @@ mod tests {
                 let names: Vec<String> = (a["names"].as_array().unwrap().iter())
                     .map(|n| n.as_str().unwrap().to_owned())
                     .collect();
-                let t = taken(&names, a["shown"].as_bool().unwrap_or(false));
+                let shown = match (a["shaped"].as_str(), a["shown"].as_bool()) {
+                    (Some("capture"), _) => Shown::Capture,
+                    (Some("merge"), _) => Shown::Merge,
+                    (_, Some(true)) => Shown::Recording,
+                    _ => Shown::Nothing,
+                };
+                let t = taken(&names, shown);
+                let all =
+                    |is: &[usize]| Value::Array(is.iter().map(|&i| json!(names[i])).collect());
                 let got = match row["fn"].as_str().unwrap() {
                     "taken" => named(&t, &names),
+                    "capture" => captured(capture(&names, a["folder"].as_str()), &names),
+                    "added" => match added(&names, a["folder"].as_str()) {
+                        Added::Unzip { zips, rest } => {
+                            json!({"add": "unzip", "zips": all(&zips), "rest": all(&rest)})
+                        }
+                        Added::Join {
+                            recordings,
+                            capture,
+                        } => json!({
+                            "add": "join",
+                            "recordings": (recordings.iter())
+                                .map(|(r, sidecar)| json!({"recording": names[*r], "sidecar": all(sidecar)}))
+                                .collect::<Vec<_>>(),
+                            "capture": capture.map(|c| captured(c, &names)),
+                        }),
+                        Added::Refuse(say) => json!({"add": "refuse", "say": say}),
+                    },
                     "order" => match &t {
                         Taken::Pick { members, .. } => {
                             Value::Array(members.iter().map(|&(r, _)| json!(names[r])).collect())
@@ -286,7 +465,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 20, "{checked} rows");
+        assert!(checked >= 52, "{checked} rows");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

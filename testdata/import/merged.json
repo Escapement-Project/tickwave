@@ -1,0 +1,67 @@
+{
+  "about": "Merges of web/fixtures' recordings with settings as the Open page sends them to the browser's merge and as `tickwave merge` takes them, and the facts of the recording each one writes. `inputs` are in order: `file` under the repository's root, `sidecar` the files under web/fixtures put beside it, which a merge reads where the recording bundles none, `align` its move on the merged axis, and `channels` those taken, each as [its name, its name in the merge]. An input's stem is its file's. A reader puts each input in a folder of its own with its sidecar and nothing else, since the CLI reads whatever sidecar sits beside a recording. `settings` are the rest of the page's request, `stem` the merged file's name without .tickwave, which names the generator files it bundles, and `args` the CLI's arguments for the same merge, the inputs and -o left out. Every merge is at the CLI's level and block size. `expect` is the recording's content id, title and metadata; each source's files, title, origin and align, and its converter without its first two words, `tickwave` and the version that converted it; and the names of the files it bundles.",
+  "cases": [
+    {
+      "name": "every channel of both",
+      "inputs": [
+        { "file": "web/fixtures/identify-swd.tickwave", "sidecar": [], "align": null, "channels": [] },
+        { "file": "web/fixtures/energy.tickwave", "sidecar": [], "align": null, "channels": [] }
+      ],
+      "settings": { "offsets": [], "keeps": [], "units": [], "title": null, "meta": [] },
+      "stem": "identify-swd+energy",
+      "args": [],
+      "expect": {
+        "contentId": "blake3:0c459b298d4cae7e171d15013d19897a6510cf279aeb65ac31c6b3d0125615eb",
+        "title": null,
+        "meta": {},
+        "sources": [
+          { "files": ["digital_3_0.bin", "digital_3_1.bin"], "title": null, "converter": "(zstd 19, blocks of 1024 KiB)", "origin": 0, "align": null },
+          { "files": [], "title": "A synthetic energy capture", "converter": "merge (zstd 19, blocks of 1024 KiB)", "origin": 0, "align": null }
+        ],
+        "bundled": ["identify-swd+energy.annotations.toml", "identify-swd+energy.verge.jsonl"]
+      }
+    },
+    {
+      "name": "the Open page's merge",
+      "inputs": [
+        { "file": "web/fixtures/identify-swd.tickwave", "sidecar": ["identify-swd.annotations.toml", "identify-swd.swd.jsonl"], "align": null, "channels": [["SWCLK", "SWCLK"], ["SWDIO", "SWDIO"]] },
+        { "file": "web/fixtures/energy.tickwave", "sidecar": [], "align": "1ms", "channels": [["V", "V"], ["I", "I"], ["range", "range"], ["DIO0", "DIO0"]] }
+      ],
+      "settings": { "offsets": [["DIO0", "-1us"]], "keeps": [], "units": [], "title": null, "meta": [] },
+      "stem": "identify-swd+energy",
+      "args": ["--channel", "1:SWCLK=SWCLK", "--channel", "1:SWDIO=SWDIO", "--channel", "2:V=V", "--channel", "2:I=I", "--channel", "2:range=range", "--channel", "2:DIO0=DIO0", "--align", "2=1ms", "--offset", "DIO0=-1us"],
+      "expect": {
+        "contentId": "blake3:320238aff846cfa65c324f99371425ae1d9802147ec16846a777858740406aaf",
+        "title": null,
+        "meta": {},
+        "sources": [
+          { "files": ["digital_3_0.bin", "digital_3_1.bin"], "title": null, "converter": "(zstd 19, blocks of 1024 KiB)", "origin": 0, "align": null },
+          { "files": [], "title": "A synthetic energy capture", "converter": "merge (zstd 19, blocks of 1024 KiB)", "origin": 12000000, "align": 12000000 }
+        ],
+        "bundled": ["identify-swd+energy.annotations.toml", "identify-swd+energy.swd.jsonl", "identify-swd+energy.verge.jsonl"]
+      },
+      "note": "web/e2e/merge-page.spec.ts's merge: identify-swd with its sidecar, under_range left out, the energy capture 1 ms later and its DIO0 1 µs earlier. identify-swd's sidecar includes a file web/scripts/generate.ts writes, so import's and the CLI's readers leave the case out where it hasn't run."
+    },
+    {
+      "name": "a channel cut, another moved, an input moved off its own ticks, a title and metadata",
+      "inputs": [
+        { "file": "web/fixtures/identify-swd.tickwave", "sidecar": [], "align": null, "channels": [] },
+        { "file": "web/fixtures/energy.tickwave", "sidecar": [], "align": "7", "channels": [] }
+      ],
+      "settings": { "offsets": [["range", "3"]], "keeps": [["SWDIO", "100ms", "200ms"]], "units": [], "title": "Two captures", "meta": [["purpose", "a table case"]] },
+      "stem": "swd-and-energy",
+      "args": ["--align", "2=7", "--offset", "range=3", "--keep", "SWDIO=100ms..200ms", "--title", "Two captures", "--meta", "purpose=a table case"],
+      "expect": {
+        "contentId": "blake3:915ede5b6630aebdd74ba46af6dd1ddfd68fad96d71e3c9bc891523801b9923d",
+        "title": "Two captures",
+        "meta": { "purpose": "a table case" },
+        "sources": [
+          { "files": ["digital_3_0.bin", "digital_3_1.bin"], "title": null, "converter": "(zstd 19, blocks of 1024 KiB)", "origin": 0, "align": null },
+          { "files": [], "title": "A synthetic energy capture", "converter": "merge (zstd 19, blocks of 1024 KiB)", "origin": 7, "align": 7 }
+        ],
+        "bundled": ["swd-and-energy.annotations.toml", "swd-and-energy.verge.jsonl"]
+      },
+      "note": "7 merged ticks is not a whole number of the energy capture's, 125 each. range moves 3 of its own ticks later, and SWDIO keeps 100 ms to 200 ms of identify-swd's time."
+    }
+  ]
+}

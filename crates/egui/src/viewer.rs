@@ -96,10 +96,16 @@ impl Request {
     }
 }
 
+/// Channels moved along the axis, each by index with its ticks (`Recording::moved`).
+pub(crate) type Moves = Arc<[(usize, i64)]>;
+
 /// The latest answer, the request it answers, and the query it was made for.
 #[derive(Clone, Debug)]
 pub(crate) struct Held {
     pub request: Arc<Request>,
+    /// The moves the recording had when it answered: a graph that shapes draws each row moved by
+    /// its channel's move since.
+    pub moves: Moves,
     /// The request's generation, which an extend after a snapshot keeps to.
     #[cfg(feature = "live")]
     pub generation: u64,
@@ -164,13 +170,27 @@ pub(crate) struct Facts {
     /// The overlays the sidecar declares (`Recording::overlays`), which a graph draws unless its
     /// host chooses others.
     pub overlays: Arc<[Overlay]>,
+    /// Where each channel's data lies, from the first tick it can hold data at to its end, in
+    /// its own ticks before any move; None for a channel this version can't read. Read once a
+    /// graph shapes the recording: a trim keeps a part of it.
+    pub spans: Option<Arc<[Option<Range<i64>>]>>,
 }
 
 impl Facts {
     /// What a frame reads of `r`. Its roles, stored view and overlays come from its bundle alone,
     /// read the first time, no annotation part with them; a bundle that doesn't read declares
-    /// none.
-    fn of(r: &Recording, live: bool) -> Self {
+    /// none. Where a graph shapes it, `moves` the moves `r` is read with, each channel's span
+    /// too, which may read a channel's list in pages.
+    fn of(r: &Recording, live: bool, moves: Option<&[(usize, i64)]>) -> Self {
+        let spans = moves.map(|moves| {
+            let d = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
+            (0..r.channels().len())
+                .map(|c| {
+                    let place = r.known(c).ok()?;
+                    Some(place.start().saturating_sub(d(c))..place.end().saturating_sub(d(c)))
+                })
+                .collect()
+        });
         Self {
             timebase: r.timebase(),
             channels: r.channels().into(),
@@ -183,6 +203,7 @@ impl Facts {
             roles: r.roles().unwrap_or_default().into(),
             stored: r.stored_view().ok().flatten().and_then(|v| v.colour),
             overlays: r.overlays().unwrap_or_default().into(),
+            spans,
         }
     }
 }
@@ -244,6 +265,14 @@ struct Slot {
     /// A recording to put in place of the one the viewer reads, with its number: `reopen`'s or
     /// `annotate`'s, the latest asked.
     replace: Option<(u64, Recording)>,
+    /// The moves a graph last asked the recording read with (`Viewer::shape`); None until a graph
+    /// shapes it.
+    asked: Option<Moves>,
+    /// Those moves, until the query thread puts the recording moved by them in place.
+    moving: Option<Moves>,
+    /// The moves the recording the viewer reads has. Only the query thread sets them, so an answer
+    /// it lands was read with these.
+    moves: Moves,
     /// Replacements asked for so far, and the number of the last one put in place.
     replaces: u64,
     replaced: u64,
@@ -351,6 +380,7 @@ impl Slot {
                 self.held = Some(Held {
                     wholes: graph::wholes(&job.request, &answer),
                     request: job.request,
+                    moves: Arc::clone(&self.moves),
                     #[cfg(feature = "live")]
                     generation: job.generation,
                     query: Arc::new(query),
@@ -590,9 +620,12 @@ impl Viewer {
                 #[cfg(feature = "live")]
                 snapshot: None,
                 replace: None,
+                asked: None,
+                moving: None,
+                moves: Arc::new([]),
                 replaces: 0,
                 replaced: 0,
-                facts: Facts::of(&recording, live),
+                facts: Facts::of(&recording, live, None),
                 #[cfg(test)]
                 snapshots: 0,
                 #[cfg(test)]
@@ -770,7 +803,9 @@ impl Viewer {
     }
 
     /// Reads the recording, for what it says of the whole capture: `lost`, `gaps`, `sources`,
-    /// `marker_count`. It waits while the query thread takes a snapshot, never for a query.
+    /// `marker_count`. It waits while the query thread takes a snapshot, never for a query. Where
+    /// a graph shapes it (`Graph::shaping`), it reads the recording moved as the graph last asked,
+    /// from when the query thread has put that in place.
     pub fn recording<R>(&self, read: impl FnOnce(&Recording) -> R) -> R {
         read(&self.shared.read())
     }
@@ -797,6 +832,32 @@ impl Viewer {
         drop(slot);
         self.shared.wake.notify_all();
         generation
+    }
+
+    /// Has the query thread read the recording with each of `moves`' channels moved, in place of
+    /// the moves it had (`Recording::moved`), before the next query. Cancels what runs, a snap
+    /// and a measurement too, and has the graph ask again. It doesn't wait.
+    pub(crate) fn shape(&self, moves: Vec<(usize, i64)>) {
+        let mut slot = self.shared.slot();
+        let moves: Moves = moves.into();
+        slot.asked = Some(Arc::clone(&moves));
+        slot.moving = Some(moves);
+        slot.snaps.cancel();
+        slot.measure = None;
+        if let Some((_, cancel)) = &slot.measuring {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        if let Some(cancel) = &slot.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        slot.sent = None;
+        drop(slot);
+        self.shared.wake.notify_all();
+    }
+
+    /// The moves a graph last asked the recording read with; None until a graph shapes it.
+    pub(crate) fn asked(&self) -> Option<Moves> {
+        self.shared.slot().asked.clone()
     }
 
     /// How long, in seconds of egui's input time `now`, until the failed query is due to be
@@ -1106,6 +1167,10 @@ fn answer(shared: &Shared) {
                     slot = replace_job(shared, slot, number, recording);
                     continue;
                 }
+                if let Some(moves) = slot.moving.take() {
+                    slot = shape_job(shared, slot, moves);
+                    continue;
+                }
                 if let Some(snap) = slot.snaps.pending.iter_mut().find_map(Option::take) {
                     slot = snap_job(shared, slot, snap);
                     continue;
@@ -1143,21 +1208,67 @@ fn answer(shared: &Shared) {
 }
 
 /// Puts `recording`, the slot's `replace` numbered `number`, in place of the recording the viewer
-/// reads, with its facts.
+/// reads, with its facts, moved as the one it replaces was. Where it can't be, it goes in unmoved
+/// and the graph asks for its moves again.
 fn replace_job<'s>(
     shared: &'s Shared,
     mut slot: MutexGuard<'s, Slot>,
     number: u64,
     recording: Recording,
 ) -> MutexGuard<'s, Slot> {
+    let moves = Arc::clone(&slot.moves);
+    let shaped = slot.asked.is_some();
     drop(slot);
-    let facts = Facts::of(&recording, false);
+    let (recording, moved) = match moves.is_empty() {
+        true => (recording, true),
+        false => match recording.moved(&moves) {
+            Ok(r) => (r, true),
+            Err(_) => (recording, false),
+        },
+    };
+    let read = match moved {
+        true => &moves[..],
+        false => &[],
+    };
+    let facts = Facts::of(&recording, false, shaped.then_some(read));
     *shared.write() = recording;
     slot = shared.slot();
+    if !moved {
+        (slot.moves, slot.asked) = (Arc::new([]), Some(Arc::new([]) as Moves));
+    }
     slot.facts = facts;
     slot.update_failure = None;
     slot.replaced = number;
     shared.replaced.notify_all();
+    slot
+}
+
+/// Puts the recording the viewer reads in place moved by `moves`, with its facts.
+fn shape_job<'s>(
+    shared: &'s Shared,
+    mut slot: MutexGuard<'s, Slot>,
+    moves: Moves,
+) -> MutexGuard<'s, Slot> {
+    let live = slot.facts.live;
+    drop(slot);
+    let moved = {
+        let _span = tracing::debug_span!("shape job").entered();
+        let recording = shared.read().moved(&moves);
+        recording.map(|r| {
+            let facts = Facts::of(&r, live, Some(&moves[..]));
+            *shared.write() = r;
+            facts
+        })
+    };
+    slot = shared.slot();
+    match moved {
+        Ok(facts) => {
+            slot.facts = facts;
+            slot.moves = moves;
+        }
+        Err(e) => slot.update_failure = Some(e.to_string()),
+    }
+    shared.ctx.request_repaint();
     slot
 }
 
@@ -1231,13 +1342,14 @@ fn snapshot_job<'s>(
     snapshot: Snapshot,
 ) -> (MutexGuard<'s, Slot>, Option<Job>) {
     slot.applying = true;
+    let moves = slot.asked.is_some().then(|| Arc::clone(&slot.moves));
     drop(slot);
     let updated = {
         let _span = tracing::debug_span!("snapshot").entered();
         let mut recording = shared.write();
         recording
             .update(snapshot)
-            .map(|()| Facts::of(&recording, true))
+            .map(|()| Facts::of(&recording, true, moves.as_deref()))
     };
     slot = shared.slot();
     slot.applying = false;
@@ -1359,6 +1471,7 @@ fn sketch(shared: &Shared, job: &Job, live: bool) {
         steps: vec![Ratio::ONE; job.request.channels.len()].into(),
         wholes: graph::wholes(&job.request, &answer),
         request: Arc::clone(&job.request),
+        moves: Arc::clone(&slot.moves),
         #[cfg(feature = "live")]
         generation: job.generation,
         query: Arc::new(query),
@@ -1402,6 +1515,9 @@ mod tests {
             #[cfg(feature = "live")]
             snapshot: None,
             replace: None,
+            asked: None,
+            moving: None,
+            moves: Arc::new([]),
             replaces: 0,
             replaced: 0,
             facts: Facts {
@@ -1413,6 +1529,7 @@ mod tests {
                 roles: Arc::new([]),
                 stored: None,
                 overlays: Arc::new([]),
+                spans: None,
             },
             snapshots: 0,
             runs: 0,
@@ -1464,6 +1581,7 @@ mod tests {
         let (a, q) = answer(&follow);
         let held = Held {
             request: Arc::clone(&follow),
+            moves: Arc::new([]),
             generation: 1,
             query: Arc::new(q.clone()),
             wholes: crate::graph::wholes(&follow, &a),

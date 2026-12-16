@@ -79,6 +79,40 @@ fn query_cold((rec, q): (Recording, Query)) {
     black_box(rec.query(black_box(&q), &AtomicBool::new(false)).unwrap());
 }
 
+/// The moves a shape previews: I later, `under_range`, which flags it, earlier, and DIO0 later.
+const MOVES: [(usize, i64); 3] = [(1, 12_345), (3, -6_789), (DIO0, 2_000)];
+
+/// `warm`'s recording, its channels moved.
+fn shaped_warm(capture: Capture, steps: u8) -> (Recording, Query) {
+    let (rec, q) = cold(capture, steps);
+    let rec = rec.moved(&MOVES).unwrap();
+    rec.query(&q, &AtomicBool::new(false)).unwrap();
+    (rec, q)
+}
+
+// `query_warm` of a recording with channels moved, as the convert flow's preview of a shape asks
+// it: each moved lane read over its window moved back.
+#[library_benchmark]
+#[bench::one_step_in(args = (Capture::Verge, 1), setup = shaped_warm)]
+fn query_moved((rec, q): (Recording, Query)) {
+    black_box(rec.query(black_box(&q), &AtomicBool::new(false)).unwrap());
+}
+
+/// A recording a query has read, to move.
+fn to_move(capture: Capture) -> Recording {
+    warm(capture, 1).0
+}
+
+// What a moved copy of a recording costs to make: it reads nothing, and shares the file's store.
+// Both are given back, so neither is dropped inside the count.
+#[library_benchmark]
+#[bench::verge(args = (Capture::Verge,), setup = to_move)]
+#[bench::markers(args = (Capture::Markers,), setup = to_move)]
+fn moved_recording(rec: Recording) -> (Recording, Recording) {
+    let moved = rec.moved(black_box(&MOVES)).unwrap();
+    (rec, moved)
+}
+
 #[library_benchmark]
 #[bench::verge(Capture::Verge)]
 fn open_recording(capture: Capture) {
@@ -578,6 +612,8 @@ library_benchmark_group!(
         merge_shared,
         query_warm,
         query_cold,
+        query_moved,
+        moved_recording,
         open_recording,
         statistics_each_sample,
         markers_by_range,

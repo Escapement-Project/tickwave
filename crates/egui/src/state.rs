@@ -1,6 +1,7 @@
 //! What the host keeps between frames: the window on screen, the value range, the selection.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::ops::Range;
 
 /// The time on screen, in ticks.
@@ -103,6 +104,177 @@ impl ViewState {
     pub(crate) fn unset_height(&mut self, k: Kept) {
         let (heights, key) = self.kept(k);
         heights.remove(&key);
+    }
+}
+
+/// The shape a host keeps for a `Graph` that shapes its rows (`Graph::shaping`), as it keeps a
+/// `ViewState`: each channel's move along the axis, in ticks, later where positive, and the span of
+/// its own data it keeps, in its own ticks before the move. Channels may move together in groups,
+/// each one input of a merge: a group's alignment moves every channel of it on top of its own
+/// move. The graph draws each row at its whole move and fades the parts outside its kept span; the
+/// host sets all of these, and so may the graph.
+///
+/// ```
+/// # use escapement_tickwave_egui::ShapeState;
+/// let mut shape = ShapeState::default();
+/// shape.set_offset(3, -1_500);
+/// shape.set_keep(3, Some(2_000..9_000));
+/// assert_eq!(shape.moves(), [(3, -1_500)]);
+/// shape.set_groups(vec![("energy".into(), vec![3, 4])]);
+/// shape.set_align(0, 500);
+/// assert_eq!(shape.moves(), [(3, -1_000), (4, 500)]);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ShapeState {
+    offsets: Keyed<i64>,
+    keeps: Keyed<Range<i64>>,
+    groups: Vec<(String, Vec<usize>)>,
+    aligns: Keyed<i64>,
+}
+
+/// Values by channel or group, in key order: a shape holds a handful, so a sorted list does
+/// what a map would.
+#[derive(Clone, PartialEq, Eq)]
+struct Keyed<T>(Vec<(usize, T)>);
+
+impl<T> Default for Keyed<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Keyed<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(self.0.iter().map(|(k, v)| (k, v)))
+            .finish()
+    }
+}
+
+impl<T> Keyed<T> {
+    fn get(&self, key: usize) -> Option<&T> {
+        let at = self.0.binary_search_by_key(&key, |e| e.0).ok()?;
+        Some(&self.0[at].1)
+    }
+
+    fn insert(&mut self, key: usize, value: T) {
+        match self.0.binary_search_by_key(&key, |e| e.0) {
+            Ok(at) => self.0[at].1 = value,
+            Err(at) => self.0.insert(at, (key, value)),
+        }
+    }
+
+    fn remove(&mut self, key: usize) {
+        if let Ok(at) = self.0.binary_search_by_key(&key, |e| e.0) {
+            self.0.remove(at);
+        }
+    }
+
+    fn keys(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().map(|e| e.0)
+    }
+}
+
+impl ShapeState {
+    /// Channel `channel`'s move, in ticks; 0 where it has none.
+    pub fn offset(&self, channel: usize) -> i64 {
+        self.offsets.get(channel).copied().unwrap_or(0)
+    }
+
+    /// Moves channel `channel` by `ticks` from where the recording has it, in place of the move
+    /// it had; 0 leaves it where the recording has it.
+    pub fn set_offset(&mut self, channel: usize, ticks: i64) {
+        match ticks {
+            0 => self.offsets.remove(channel),
+            _ => self.offsets.insert(channel, ticks),
+        }
+    }
+
+    /// The span of channel `channel`'s own data it keeps, in its own ticks; None keeps all of it.
+    pub fn keep(&self, channel: usize) -> Option<Range<i64>> {
+        self.keeps.get(channel).cloned()
+    }
+
+    /// Keeps `keep` of channel `channel`'s own data, in its own ticks, as given; None keeps all of
+    /// it.
+    pub fn set_keep(&mut self, channel: usize, keep: Option<Range<i64>>) {
+        match keep {
+            Some(k) => self.keeps.insert(channel, k),
+            None => self.keeps.remove(channel),
+        }
+    }
+
+    /// Channels that move together, each group under a head band with its name: one input of a
+    /// merge. A channel in no group has no head. An alignment stays with its group's place in the
+    /// list; one past the last goes.
+    pub fn set_groups(&mut self, groups: Vec<(String, Vec<usize>)>) {
+        self.aligns.0.retain(|&(g, _)| g < groups.len());
+        self.groups = groups;
+    }
+
+    /// The groups, each a name and its channels by index.
+    pub fn groups(&self) -> &[(String, Vec<usize>)] {
+        &self.groups
+    }
+
+    /// Group `group`'s alignment, in ticks, later where positive: every channel of it moves by
+    /// this on top of its own move. 0 where it has none.
+    pub fn align(&self, group: usize) -> i64 {
+        self.aligns.get(group).copied().unwrap_or(0)
+    }
+
+    /// Aligns group `group` by `ticks`, in place of the alignment it had; 0 leaves it where the
+    /// recording has it. A group past the last takes none.
+    pub fn set_align(&mut self, group: usize, ticks: i64) {
+        match ticks {
+            _ if group >= self.groups.len() => {}
+            0 => self.aligns.remove(group),
+            _ => self.aligns.insert(group, ticks),
+        }
+    }
+
+    /// Every channel moved, by index, with its whole move: its own and its group's alignment.
+    pub fn moves(&self) -> Vec<(usize, i64)> {
+        let aligned = (self.aligns.keys()).flat_map(|g| self.groups.get(g).map(|(_, c)| c));
+        let mut channels: Vec<usize> = (self.offsets.keys())
+            .chain(aligned.flatten().copied())
+            .collect();
+        channels.sort_unstable();
+        channels.dedup();
+        (channels.into_iter())
+            .map(|c| (c, self.moved(c)))
+            .filter(|&(_, d)| d != 0)
+            .collect()
+    }
+
+    /// Every channel where the recording has it, each kept whole, and every group unaligned. The
+    /// groups stay.
+    pub fn clear(&mut self) {
+        self.offsets.0.clear();
+        self.keeps.0.clear();
+        self.aligns.0.clear();
+    }
+
+    /// The group channel `channel` is in: the first that lists it.
+    pub(crate) fn group_of(&self, channel: usize) -> Option<usize> {
+        (self.groups.iter()).position(|(_, channels)| channels.contains(&channel))
+    }
+
+    /// Channel `channel`'s whole move: its own and its group's alignment.
+    pub(crate) fn moved(&self, channel: usize) -> i64 {
+        let align = self.group_of(channel).map_or(0, |g| self.align(g));
+        self.offset(channel).saturating_add(align)
+    }
+
+    /// Each channel's kept span where its row shows it: moved with the channel.
+    pub(crate) fn kept(&self) -> Vec<(usize, Range<i64>)> {
+        (self.keeps.0.iter())
+            .map(|&(c, ref k)| {
+                let d = self.moved(c);
+                (c, k.start.saturating_add(d)..k.end.saturating_add(d))
+            })
+            .collect()
     }
 }
 

@@ -1,15 +1,19 @@
-// The browser's converter, run in Node through the same WASM module and requests: for every test
-// capture it must write the CLI's bytes exactly, with the same settings. The CLI runs through cargo
-// (crates/convert-wasm/build.sh builds the module first).
+// The browser's converter, run in Node through the same WASM module and requests: for every case in
+// testdata/import/converted.json it must write the CLI's bytes exactly, with the same settings, and
+// the facts the case pins; for every capture fixture in described.json it must offer the channels
+// the case lists. Its merge is held to merged.json the same way. The CLI runs through cargo
+// (crates/convert-wasm/build.sh builds the module first). import's tests read the tables too.
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { convertFiles, describeFiles } from "../scripts/node-convert.ts";
-import type { Settings, SourceKind } from "../src/convert/protocol.ts";
+import { basename, join } from "node:path";
+import { failed } from "../../site/capture.ts";
+import { convertFiles, describeFiles, mergeFiles } from "../scripts/node-convert.ts";
+import { openTickwave } from "../scripts/node-wasm.ts";
+import { DEFAULTS, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 import { v0Copy } from "./saleae-v0.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -17,81 +21,152 @@ const DATA = join(REPO, "testdata");
 const OUT = mkdtempSync(join(tmpdir(), "tickwave-convert-"));
 after(() => rmSync(OUT, { recursive: true, force: true }));
 
-function cli(args: string[]): void {
-  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+/** Runs the CLI and gives what it printed. */
+function cli(args: string[]): string {
+  return execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "pipe", "pipe"] }).toString();
 }
 
 const IDENTIFY_V0 = v0Copy(join(DATA, "saleae/identify-swd"), join(OUT, "identify-swd-v0"));
 const SWD50_V0 = v0Copy(join(DATA, "saleae/swd50-cut"), join(OUT, "swd50-cut-v0"));
 
-interface Case {
+/** A capture fixture as a table names it. */
+interface Source {
   name: string;
   kind: SourceKind;
-  /** A Saleae export's directory, or the one file, from testdata/ or absolute. */
+  /** A Saleae export's directory, or the one file, under testdata/. */
   source: string;
-  settings: Partial<Settings>;
-  args: string[];
+  /** A version 0 copy of the export, written first. */
+  v0?: boolean;
+  /** Files put beside the export's: a copy of one of its files, or text. */
+  add?: [string, { copy: string } | { text: string }][];
 }
 
-const CASES: Case[] = [
-  {
-    name: "identify-swd, titled, with metadata",
-    kind: "saleae",
-    source: "saleae/identify-swd",
-    settings: { channels: [["digital_3_0", "SWCLK"], ["digital_3_1", "SWDIO"], ["digital_3_2", "NC"]], title: "identify", meta: [["probe", "verge"]] },
-    args: ["--channel", "digital_3_0=SWCLK", "--channel", "digital_3_1=SWDIO", "--channel", "digital_3_2=NC", "--title", "identify", "--meta", "probe=verge"],
-  },
-  {
-    name: "swd50-cut, analog codes and a unit",
-    kind: "saleae",
-    source: "saleae/swd50-cut",
-    settings: { channels: [["digital_4_0", "SWCLK"], ["analog_0", "VTREF"], ["analog_1", "I"]], units: [["I", "mA"]] },
-    args: ["--channel", "digital_4_0=SWCLK", "--channel", "analog_0=VTREF", "--channel", "analog_1=I", "--unit", "I=mA"],
-  },
-  {
-    name: "swd50-cut, level 3, 64 KiB blocks",
-    kind: "saleae",
-    source: "saleae/swd50-cut",
-    settings: { channels: [["analog_0", "VTREF"]], level: 3, blockKib: 64 },
-    args: ["--channel", "analog_0=VTREF", "--level", "3", "--block-kib", "64"],
-  },
-  {
-    name: "identify-swd as version 0, its rate inferred",
-    kind: "saleae",
-    source: IDENTIFY_V0,
-    settings: { channels: [["digital_3_0", "SWCLK"], ["digital_3_1", "SWDIO"]] },
-    args: ["--channel", "digital_3_0=SWCLK", "--channel", "digital_3_1=SWDIO"],
-  },
-  {
-    name: "identify-swd as version 0, its rate given",
-    kind: "saleae",
-    source: IDENTIFY_V0,
-    settings: { channels: [["digital_3_2", "NC"]], rate: " 1G " },
-    args: ["--channel", "digital_3_2=NC", "--rate", "1G"],
-  },
-  {
-    name: "swd50-cut as version 0, its rate from the analog files",
-    kind: "saleae",
-    source: SWD50_V0,
-    settings: { channels: [["digital_4_0", "SWCLK"], ["analog_0", "VTREF"]] },
-    args: ["--channel", "digital_4_0=SWCLK", "--channel", "analog_0=VTREF"],
-  },
-  ...["demo-analog", "demo-logic", "demo-mixed", "demo-disabled", "marker", "markers-1000"].map(
-    (f): Case => ({ name: `${f}.sr`, kind: "sigrok", source: `import/${f}.sr`, settings: {}, args: [] }),
-  ),
-  { name: "demo-mixed.sr, two channels renamed", kind: "sigrok", source: "import/demo-mixed.sr", settings: { channels: [["A1", "I"], ["D3", "CLK"]] }, args: ["--channel", "A1=I", "--channel", "D3=CLK"] },
-  ...["demo-logic", "demo-mixed", "marker", "markers-1000"].map((f): Case => ({ name: `${f}.vcd`, kind: "vcd", source: `import/${f}.vcd`, settings: {}, args: [] })),
-];
+interface Described extends Source {
+  expect: { channels: [string, boolean, number | null, string | null][]; skipped: [string, string][]; rateMissing: boolean };
+}
 
-for (const c of CASES) {
+interface Converted extends Source {
+  settings: Partial<Settings>;
+  args: string[];
+  expect: { contentId: string; files: string[]; title: string | null; meta: Record<string, string>; converter: string; rate: string | null; codes: [string, number | null][] };
+}
+
+const table = <T>(name: string): T[] => (JSON.parse(readFileSync(join(DATA, "import", name), "utf8")) as { cases: T[] }).cases;
+
+/** Where a case's capture is on disk: the fixture, or a copy made as the case says. */
+function capture(c: Source): string {
+  const from = join(DATA, c.source);
+  if (!c.v0 && !c.add) return from;
+  const dir = mkdtempSync(join(OUT, "capture-"));
+  if (c.v0) v0Copy(from, dir);
+  else for (const f of readdirSync(from)) copyFileSync(join(from, f), join(dir, f));
+  for (const [name, how] of c.add ?? []) {
+    if ("copy" in how) copyFileSync(join(dir, how.copy), join(dir, name));
+    else writeFileSync(join(dir, name), how.text);
+  }
+  return dir;
+}
+
+/** The files the page hands the worker: a Saleae export's, or the one file. */
+const files = (kind: SourceKind, source: string) => (kind === "saleae" ? readdirSync(source).map((f) => join(source, f)) : [source]);
+
+for (const c of table<Converted>("converted.json")) {
   test(`the browser's converter writes the CLI's bytes: ${c.name}`, () => {
-    const source = resolve(DATA, c.source);
-    const paths = c.kind === "saleae" ? readdirSync(source).map((f) => join(source, f)) : [source];
+    const source = capture(c);
     const native = join(OUT, `${c.name}.cli.tickwave`);
     cli(["convert", c.kind, source, "-o", native, ...c.args]);
-    const { file } = convertFiles(c.kind, paths, c.settings);
+    const { file, codes } = convertFiles(c.kind, files(c.kind, source), c.settings);
     writeFileSync(join(OUT, `${c.name}.wasm.tickwave`), file);
     assert.ok(Buffer.from(file).equals(readFileSync(native)), `${c.name}: the bytes differ (both in ${OUT})`);
+    const h = JSON.parse(cli(["info", "--json", native])).header;
+    const analog = (h.channels as { name: string; kind: string; coding?: { type: string; bits?: number } }[]).filter((ch) => ch.kind === "analog");
+    const facts = {
+      contentId: h.content_id,
+      files: h.sources[0].files,
+      title: h.title ?? null,
+      meta: h.meta ?? {},
+      converter: /\((.*)\)$/.exec(h.sources[0].converter)?.[1],
+      rate: h.sources[0].rate ?? null,
+      codes: analog.map((ch) => [ch.name, ch.coding?.type === "codes" ? ch.coding.bits : null]),
+    };
+    assert.deepEqual(facts, c.expect, `${c.name}: the header's facts`);
+    assert.deepEqual(codes, c.expect.codes, `${c.name}: the codes the converter reports`);
+  });
+}
+
+interface Merged {
+  name: string;
+  /** `file` under the repository's root, `sidecar` under web/fixtures. */
+  inputs: { file: string; sidecar: string[]; align: string | null; channels: [string, string][] }[];
+  settings: Omit<MergeSettings, "stem" | "level" | "blockKib">;
+  stem: string;
+  args: string[];
+  expect: {
+    contentId: string;
+    title: string | null;
+    meta: Record<string, string>;
+    sources: { files: string[]; title: string | null; converter: string | null; origin: number; align: number | null }[];
+    bundled: string[];
+  };
+}
+
+for (const c of table<Merged>("merged.json")) {
+  test(`the browser's merge writes the CLI's bytes: ${c.name}`, async () => {
+    // Each input in a folder of its own, with its sidecar and nothing else beside it, which the
+    // CLI reads where the recording bundles none, as the page reads the files given with it.
+    const dir = mkdtempSync(join(OUT, "merge-"));
+    const fixture = (name: string) => join(REPO, "web/fixtures", name);
+    const paths = c.inputs.map((i, j) => {
+      mkdirSync(join(dir, `${j}`));
+      for (const s of i.sidecar) copyFileSync(fixture(s), join(dir, `${j}`, s));
+      const to = join(dir, `${j}`, basename(i.file));
+      copyFileSync(join(REPO, i.file), to);
+      return to;
+    });
+    const native = join(dir, `${c.stem}.tickwave`);
+    cli(["merge", ...paths, "-o", native, ...c.args]);
+    const { file } = mergeFiles(paths, (files) => ({
+      inputs: c.inputs.map((i, j) => ({
+        file: files[j],
+        stem: basename(i.file, ".tickwave"),
+        align: i.align,
+        channels: i.channels,
+        ...(i.sidecar.length > 0 && { annotations: Object.fromEntries(i.sidecar.map((s) => [s, readFileSync(fixture(s), "utf8")])) }),
+      })),
+      ...c.settings,
+      level: DEFAULTS.level,
+      blockKib: DEFAULTS.blockKib,
+      stem: c.stem,
+    }));
+    writeFileSync(join(dir, `${c.stem}.wasm.tickwave`), file);
+    assert.ok(Buffer.from(file).equals(readFileSync(native)), `${c.name}: the bytes differ (both in ${dir})`);
+    const h = JSON.parse(cli(["info", "--json", native])).header;
+    const facts = {
+      contentId: h.content_id,
+      title: h.title ?? null,
+      meta: h.meta ?? {},
+      sources: (h.sources as { files: string[]; title?: string; converter?: string; origin: number; align?: number }[]).map((s) => ({
+        files: s.files,
+        title: s.title ?? null,
+        converter: s.converter?.split(" ").slice(2).join(" ") ?? null,
+        origin: s.origin,
+        align: s.align ?? null,
+      })),
+      bundled: Object.keys((await (await openTickwave(native)).bundle()) ?? {}).sort(),
+    };
+    assert.deepEqual(facts, c.expect, `${c.name}: the header's facts`);
+  });
+}
+
+for (const c of table<Described>("described.json")) {
+  test(`the browser's converter offers what described.json says: ${c.name}`, () => {
+    const d = describeFiles(c.kind, files(c.kind, capture(c)));
+    const offered = {
+      channels: d.channels.map((ch) => [ch.name, ch.analog, ch.count, ch.unit]),
+      skipped: d.skipped.map((s) => [s.name, s.reason]),
+      rateMissing: d.rateMissing,
+    };
+    assert.deepEqual(offered, c.expect);
   });
 }
 
@@ -115,26 +190,6 @@ test("a Saleae export's passes: its edges checked once, then codes and encoding,
   assert.deepEqual(steps, [], "fewer than 65,536 items a pass report no step");
 });
 
-test("a Saleae export's channels, in number order, and a file that is not one, skipped", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "tickwave-describe-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const f of readdirSync(join(DATA, "saleae/swd50-cut"))) copyFileSync(join(DATA, "saleae/swd50-cut", f), join(dir, f));
-  copyFileSync(join(DATA, "saleae/swd50-cut/analog_0.bin"), join(dir, "analog_10.bin"));
-  writeFileSync(join(dir, "analog_2.bin"), "not an export");
-  writeFileSync(join(dir, "notes.txt"), "left out: not a .bin");
-  const described = describeFiles("saleae", readdirSync(dir).map((f) => join(dir, f)));
-  assert.deepEqual(
-    described.channels.map((c) => [c.name, c.analog, c.count, c.unit]),
-    [
-      ["analog_0", true, 50000, "V"],
-      ["analog_1", true, 50000, "V"],
-      ["analog_10", true, 50000, "V"],
-      ["digital_4_0", false, 0, null],
-    ],
-  );
-  assert.deepEqual(described.skipped, [{ name: "analog_2.bin", reason: "analog_2.bin: not a Saleae binary export" }]);
-});
-
 test("a source's problem comes back as its message, and a channel not there names those that are", () => {
   const dir = join(DATA, "saleae/identify-swd");
   const paths = readdirSync(dir).map((f) => join(dir, f));
@@ -142,17 +197,14 @@ test("a source's problem comes back as its message, and a channel not there name
   assert.throws(() => convertFiles("vcd", [join(DATA, "import/marker.vcd")], { channels: [["nope", "X"]] }), /no channel "nope"; the source has/);
 });
 
-test("a version 0 export says it records no rate; one that records it doesn't", () => {
-  const files = (dir: string) => readdirSync(dir).map((f) => join(dir, f));
-  assert.equal(describeFiles("saleae", files(IDENTIFY_V0)).rateMissing, true);
-  assert.equal(describeFiles("saleae", files(join(DATA, "saleae/identify-swd"))).rateMissing, false);
-  assert.equal(describeFiles("vcd", [join(DATA, "import/marker.vcd")]).rateMissing, false);
-});
-
 test("a version 0 export with no edges asks for its rate, and a rate that isn't one is refused", () => {
   const paths = readdirSync(SWD50_V0).map((f) => join(SWD50_V0, f));
   assert.throws(() => convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]] }), /no edges to infer it from: give the rate the capture ran at$/);
-  assert.throws(() => convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]], rate: "50x" }), /expected a rate in hertz/);
+  // The page says it in the viewer's words (crates/viewer/src/tests/saving.rs), which read the rate natively.
+  assert.throws(
+    () => convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]], rate: "50x" }),
+    (e: Error) => failed(e.message, false) === 'The conversion failed: expected a rate in hertz, such as 50000000, 50M or 12.5M; got "50x"' || assert.fail(failed(e.message, false)),
+  );
   const { file } = convertFiles("saleae", paths, { channels: [["digital_4_0", "NRST"]], rate: "1G" });
   assert.ok(file.length > 0);
 });

@@ -7,11 +7,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use escapement_tickwave_format::model::{ChannelData, Recording};
-use escapement_tickwave_import::convert::{self, Keep, Pass, Progress, Settings, Step, select};
-use escapement_tickwave_import::input::{Input, read_all};
+use escapement_tickwave_import::capture::Capture;
+use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
+use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::saleae::SampleRate;
-use escapement_tickwave_import::{saleae, sigrok, vcd};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -111,42 +110,27 @@ fn hook() {
     std::panic::set_hook(Box::new(|info| panicked(&info.to_string())));
 }
 
-fn single(files: &[FileRef]) -> Result<&FileRef, JsError> {
-    match files {
-        [one] => Ok(one),
+/// The capture `files` hold: a Saleae export's files, or the one sigrok or VCD file.
+fn capture(kind: Kind, files: &[FileRef]) -> Result<Capture, JsError> {
+    let single = || match files {
+        [one] => Ok((one.name.clone(), one.input())),
         _ => Err(JsError::new("a sigrok or VCD source is one file")),
-    }
-}
-
-fn channels_of(recording: &Recording) -> Vec<ChannelInfo> {
-    recording
-        .channels
-        .iter()
-        .map(|c| match &c.data {
-            ChannelData::Digital(d) => ChannelInfo {
-                name: c.name.clone(),
-                analog: false,
-                count: d.edges.size_hint().1.map(|n| n as f64),
-                unit: None,
-            },
-            ChannelData::Analog(a) => ChannelInfo {
-                name: c.name.clone(),
-                analog: true,
-                count: Some(a.count as f64),
-                unit: Some(a.unit.clone()),
-            },
-        })
-        .collect()
-}
-
-fn skipped_of(skipped: Vec<sigrok::Skipped>) -> Vec<SkippedInfo> {
-    skipped
-        .into_iter()
-        .map(|s| SkippedInfo {
-            name: s.name,
-            reason: s.reason,
-        })
-        .collect()
+    };
+    Ok(match kind {
+        Kind::Saleae => Capture::Saleae(
+            (files.iter())
+                .map(|f| (PathBuf::from(&f.name), f.input()))
+                .collect(),
+        ),
+        Kind::Sigrok => {
+            let (name, input) = single()?;
+            Capture::Sigrok { name, input }
+        }
+        Kind::Vcd => {
+            let (name, input) = single()?;
+            Capture::Vcd { name, input }
+        }
+    })
 }
 
 #[derive(Deserialize)]
@@ -163,82 +147,25 @@ struct DescribeRequest {
 pub fn describe(request: &str) -> Result<String, JsError> {
     hook();
     let DescribeRequest { kind, files } = serde_json::from_str(request).map_err(js)?;
-    let described = match kind {
-        Kind::Saleae => {
-            let mut channels = Vec::new();
-            let mut skipped = Vec::new();
-            let mut rate_missing = false;
-            for f in &files {
-                let Some(stem) = f.name.strip_suffix(".bin") else {
-                    continue;
-                };
-                match saleae::file_info(PathBuf::from(&f.name), f.input()) {
-                    Ok(info) => {
-                        rate_missing |= info.rate.is_none();
-                        channels.push(ChannelInfo {
-                            name: stem.to_owned(),
-                            analog: info.analog,
-                            count: Some(info.count as f64),
-                            unit: info.analog.then(|| "V".to_owned()),
-                        })
-                    }
-                    Err(e) => skipped.push(SkippedInfo {
-                        name: f.name.clone(),
-                        reason: e.to_string(),
-                    }),
-                }
-            }
-            channels.sort_by_cached_key(|c| natural(&c.name));
-            Described {
-                channels,
-                skipped,
-                rate_missing,
-            }
-        }
-        Kind::Sigrok => {
-            let f = single(&files)?;
-            let import = sigrok::read_bytes(read_all(&*f.input()), &f.name).map_err(js)?;
-            Described {
-                channels: channels_of(&import.recording),
-                skipped: skipped_of(import.skipped),
-                rate_missing: false,
-            }
-        }
-        Kind::Vcd => {
-            let f = single(&files)?;
-            let bytes = read_all(&*f.input());
-            let import = vcd::read_from(&bytes[..], &f.name).map_err(js)?;
-            Described {
-                channels: channels_of(&import.recording),
-                skipped: skipped_of(import.skipped),
-                rate_missing: false,
-            }
-        }
+    let d = capture(kind, &files)?.describe().map_err(js)?;
+    let described = Described {
+        channels: (d.channels.into_iter())
+            .map(|c| ChannelInfo {
+                name: c.name,
+                analog: c.analog,
+                count: c.count.map(|n| n as f64),
+                unit: c.unit,
+            })
+            .collect(),
+        skipped: (d.skipped.into_iter())
+            .map(|s| SkippedInfo {
+                name: s.name,
+                reason: s.reason,
+            })
+            .collect(),
+        rate_missing: d.rate_missing,
     };
     serde_json::to_string(&described).map_err(js)
-}
-
-/// A name's runs of digits as numbers, so `digital_10` sorts after `digital_9`.
-fn natural(name: &str) -> Vec<(String, u64)> {
-    let mut out = Vec::new();
-    let mut text = String::new();
-    let mut digits = String::new();
-    for ch in name.chars() {
-        if ch.is_ascii_digit() {
-            digits.push(ch);
-        } else {
-            if !digits.is_empty() {
-                out.push((
-                    std::mem::take(&mut text),
-                    digits.parse().unwrap_or(u64::MAX),
-                ));
-                digits.clear();
-            }
-            text.push(ch);
-        }
-    }
-    out.push((text, digits.parse().unwrap_or(0)));
-    out
 }
 
 #[derive(Deserialize)]
@@ -257,9 +184,10 @@ struct Request {
     #[serde(default)]
     units: Vec<(String, String)>,
     /// A Saleae export's sample rate as typed, such as `50M`: none to take the rate its files
-    /// record, or to infer it.
+    /// record, or to infer it. Read after the request, so a rate that isn't one is refused in the
+    /// words the native viewer uses.
     #[serde(default)]
-    rate: Option<SampleRate>,
+    rate: Option<String>,
     /// `[name, time]`: channels to move, by the names stored, each by a time in the source's
     /// time. Positive moves the channel later.
     #[serde(default)]
@@ -397,37 +325,14 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         offsets: r.offsets,
         keeps: r.keeps,
     };
+    let rate = (r.rate.as_deref())
+        .map(str::parse::<SampleRate>)
+        .transpose()
+        .map_err(|why| JsError::new(&why))?;
     let mut out = std::io::Cursor::new(Vec::new());
-    let converted = match r.kind {
-        Kind::Saleae => {
-            let files = r
-                .files
-                .iter()
-                .map(|f| (PathBuf::from(&f.name), f.input()))
-                .collect();
-            let headers = saleae::Headers::read(files, &r.channels, r.rate).map_err(js)?;
-            let export = convert::check_saleae(headers, &Report).map_err(js)?;
-            convert::convert(&|| Ok(export.recording()), &settings, &Report, &mut out)
-        }
-        Kind::Sigrok => {
-            let f = single(&r.files)?;
-            let bytes: Arc<[u8]> = read_all(&*f.input()).into();
-            let open = || {
-                select(
-                    sigrok::read_bytes(Arc::clone(&bytes), &f.name)?.recording,
-                    &r.channels,
-                )
-            };
-            convert::convert(&open, &settings, &Report, &mut out)
-        }
-        Kind::Vcd => {
-            let f = single(&r.files)?;
-            let bytes = read_all(&*f.input());
-            let open = || select(vcd::read_from(&bytes[..], &f.name)?.recording, &r.channels);
-            convert::convert(&open, &settings, &Report, &mut out)
-        }
-    }
-    .map_err(js)?;
+    let converted = capture(r.kind, &r.files)?
+        .convert(&r.channels, rate, &settings, &Report, &mut out)
+        .map_err(js)?;
     Ok(Converted {
         codes: serde_json::to_string(&converted.codes).map_err(js)?,
         file: out.into_inner(),

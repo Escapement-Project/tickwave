@@ -1,0 +1,87 @@
+{
+  "about": "The shaping editor's rules. `snap`: the least further move that lands an edge of the rows being moved on an edge of another row. `moving` and `others` are rows' edges in ticks, each row's ascending, in the order the rows are drawn; an edge of `moving` counts moved `by` ticks more than now and only where that lands it in `window`, `[from, to]` with `to` left out; another row's edge counts wherever it lies, within `reach` ticks, `reach` itself included. Of moves as near, the first found wins: by moving row, then by other row, then by the moving row's edge, then the other row's edge before the landing place, then the one at or after it. null where no edge is that near. `held_keep`: the part of a channel's data `keep` asks for, held inside the data `[from, to]` and a tick long at least, or null where that keeps all of it. Both spans are `[from, to]`, `to` left out. `key_step`: how far a key moves a grip or a trim bar at `per_px` ticks a pixel: a pixel's worth rounded, half up, a tick at least, ten times that with Shift. `grip_label`: a grip's accessible name, a channel's or, with `group`, a recording's on its head band, moved `moved` ticks at `timebase`, to the digit of `step`, the ticks one tick of its source spans; `aligned_by`: what a recording's grip says beside the pointer as it drags, `snapped` where it lies on an edge. egui's graph answers `grip_label` and `aligned_by`, its tests reading those rows, and the view core the rest.",
+  "source": "web/src/shape-rules.ts",
+  "tests": [
+    {
+      "name": "snap: the least further move onto another row's edge",
+      "rows": [
+        {"fn":"snap","args":{"moving":[[100,200]],"others":[[105,300]],"by":0,"window":[0,1000],"reach":6},"expect":5,"note":"100 is 5 from 105; 200 is 100 from 300."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[150]],"by":47,"window":[0,1000],"reach":6},"expect":3,"note":"Moved 47 more, 100 lands at 147, 3 short of 150."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[95,103]],"by":0,"window":[0,1000],"reach":6},"expect":3,"note":"Both neighbours of 100: 95 is 5 away, 103 is 3."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[98,104]],"by":0,"window":[0,1000],"reach":6},"expect":-2,"note":"The neighbour before wins where it is nearer: 98 is 2 away, 104 is 4."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[97,103]],"by":0,"window":[0,1000],"reach":6},"expect":-3,"note":"97 and 103 are both 3 from 100: the neighbour before is found first."},
+        {"fn":"snap","args":{"moving":[[100,200]],"others":[[103,197]],"by":0,"window":[0,1000],"reach":6},"expect":3,"note":"100 to 103 and 200 to 197 are both 3: the moving row's earlier edge is found first."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[97],[103]],"by":0,"window":[0,1000],"reach":6},"expect":-3,"note":"Equally near edges on two rows: the row drawn first wins."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[95],[102]],"by":0,"window":[0,1000],"reach":6},"expect":2,"note":"The nearest edge of every other row: the second row's 102 beats the first's 95."},
+        {"fn":"snap","args":{"moving":[[100],[200]],"others":[[197],[103]],"by":0,"window":[0,1000],"reach":6},"expect":3,"note":"Moving rows before other rows: the first moving row's 100 to 103 is found before the second's 200 to 197, though 197's row is drawn first."},
+        {"fn":"snap","args":{"moving":[[100],[200]],"others":[[204]],"by":0,"window":[0,1000],"reach":6},"expect":4,"note":"Every moving row's edges: the second row's 200 is 4 from 204."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[100]],"by":0,"window":[0,1000],"reach":6},"expect":0,"note":"Already on the edge: a move of none, not null."},
+        {"fn":"snap","args":{"moving":[[-50]],"others":[[-63]],"by":-10,"window":[-100,0],"reach":6},"expect":-3,"note":"Before tick 0: -50 moved 10 earlier lands at -60, 3 after -63."}
+      ]
+    },
+    {
+      "name": "snap: how near, and where",
+      "rows": [
+        {"fn":"snap","args":{"moving":[[100]],"others":[[106]],"by":0,"window":[0,1000],"reach":6},"expect":6,"note":"An edge exactly `reach` away counts."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[107]],"by":0,"window":[0,1000],"reach":6},"expect":null,"note":"One tick further does not."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[94]],"by":0,"window":[0,1000],"reach":6},"expect":-6,"note":"`reach` away on the other side counts too."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[106]],"by":0,"window":[0,1000],"reach":6.5},"expect":6,"note":"A reach of a fractional number of ticks, a few pixels' worth: 6 is within 6.5."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[106]],"by":0,"window":[0,1000],"reach":5.9},"expect":null,"note":"6 is not within 5.9."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[100]],"by":0,"window":[101,200],"reach":6},"expect":null,"note":"A moving edge landing before the window doesn't count."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[100]],"by":0,"window":[0,100],"reach":6},"expect":null,"note":"Nor one landing on the window's end, which the window leaves out."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[100]],"by":0,"window":[0,101],"reach":6},"expect":0,"note":"One landing on the window's last tick counts."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[100]],"by":0,"window":[100,200],"reach":6},"expect":0,"note":"And one landing on its first."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[[103]],"by":0,"window":[0,101],"reach":6},"expect":3,"note":"Another row's edge counts outside the window: only the moving edge must land in it."},
+        {"fn":"snap","args":{"moving":[[100,500]],"others":[[503]],"by":0,"window":[0,300],"reach":6},"expect":null,"note":"500 is 3 from 503, but lands outside the window; 100 is far from 503."},
+        {"fn":"snap","args":{"moving":[],"others":[[100]],"by":0,"window":[0,1000],"reach":6},"expect":null,"note":"No moving row shows its edges."},
+        {"fn":"snap","args":{"moving":[[100]],"others":[],"by":0,"window":[0,1000],"reach":6},"expect":null,"note":"No other row shows its edges."},
+        {"fn":"snap","args":{"moving":[[]],"others":[[100]],"by":0,"window":[0,1000],"reach":6},"expect":null,"note":"A row with no edges in the span read."}
+      ]
+    },
+    {
+      "name": "held_keep: what a trim keeps, inside the channel's data",
+      "rows": [
+        {"fn":"held_keep","args":{"keep":[100,400],"data":[0,1000]},"expect":[100,400],"note":"Inside the data: as asked."},
+        {"fn":"held_keep","args":{"keep":[-50,400],"data":[0,1000]},"expect":[0,400],"note":"A start before the data's is the data's."},
+        {"fn":"held_keep","args":{"keep":[100,2000],"data":[0,1000]},"expect":[100,1000],"note":"An end past the data's is the data's."},
+        {"fn":"held_keep","args":{"keep":[0,1000],"data":[0,1000]},"expect":null,"note":"All of the data: none."},
+        {"fn":"held_keep","args":{"keep":[-5,2000],"data":[0,1000]},"expect":null,"note":"More than all of it, held to it: all of it, so none."},
+        {"fn":"held_keep","args":{"keep":[0,500],"data":[0,1000]},"expect":[0,500],"note":"From the data's start but short of its end."},
+        {"fn":"held_keep","args":{"keep":[500,1000],"data":[0,1000]},"expect":[500,1000],"note":"To the data's end but from after its start."},
+        {"fn":"held_keep","args":{"keep":[1000,1200],"data":[0,1000]},"expect":[999,1000],"note":"A start at the data's end is held to its last tick, and the span to that tick."},
+        {"fn":"held_keep","args":{"keep":[300,300],"data":[0,1000]},"expect":[300,301],"note":"An empty span is a tick long."},
+        {"fn":"held_keep","args":{"keep":[400,100],"data":[0,1000]},"expect":[400,401],"note":"An end before the start is held a tick after it."},
+        {"fn":"held_keep","args":{"keep":[-300,10],"data":[-200,50]},"expect":[-200,10],"note":"A channel whose data starts before tick 0."},
+        {"fn":"held_keep","args":{"keep":[-500,-400],"data":[0,1000]},"expect":[0,1],"note":"Wholly before the data: its first tick."}
+      ]
+    },
+    {
+      "name": "key_step: how far a key moves a grip or a trim bar",
+      "rows": [
+        {"fn":"key_step","args":{"per_px":0.25,"shift":false},"expect":1,"note":"Zoomed in past a tick a pixel: a tick."},
+        {"fn":"key_step","args":{"per_px":0.25,"shift":true},"expect":10,"note":"Ten with Shift."},
+        {"fn":"key_step","args":{"per_px":0,"shift":false},"expect":1,"note":"A tick at least."},
+        {"fn":"key_step","args":{"per_px":1,"shift":false},"expect":1,"note":"A tick a pixel."},
+        {"fn":"key_step","args":{"per_px":2.4,"shift":false},"expect":2,"note":"A pixel's worth, rounded."},
+        {"fn":"key_step","args":{"per_px":2.5,"shift":false},"expect":3,"note":"Half a tick rounds up."},
+        {"fn":"key_step","args":{"per_px":2.5,"shift":true},"expect":30,"note":"Shift multiplies the rounded step."},
+        {"fn":"key_step","args":{"per_px":1000000,"shift":true},"expect":10000000,"note":"Zoomed out: a million ticks a pixel, ten million with Shift."}
+      ]
+    },
+    {
+      "name": "grip_words: what a grip says of its move",
+      "rows": [
+        {"fn":"grip_label","args":{"name":"SWDIO","moved":0,"timebase":[1000000000,1],"step":[1,1],"group":false},"expect":"Move SWDIO, now where it was recorded. Left and right move it in time, with Shift further; up and down move its row.","note":"Not moved."},
+        {"fn":"grip_label","args":{"name":"SWDIO","moved":40,"timebase":[1000000000,1],"step":[1,1],"group":false},"expect":"Move SWDIO, now 40\u00a0ns later than recorded. Left and right move it in time, with Shift further; up and down move its row.","note":"40 ticks at 1 GHz."},
+        {"fn":"grip_label","args":{"name":"SWDIO","moved":-1200000,"timebase":[1000000000,1],"step":[1,1],"group":false},"expect":"Move SWDIO, now 1.200000\u00a0ms earlier than recorded. Left and right move it in time, with Shift further; up and down move its row.","note":"Earlier, as a length, to the digit of a tick."},
+        {"fn":"grip_label","args":{"name":"DIO0","moved":-12000,"timebase":[12000000000,1],"step":[125,1],"group":false},"expect":"Move DIO0, now 1.00\u00a0µs earlier than recorded. Left and right move it in time, with Shift further; up and down move its row.","note":"On a merge at 12 GHz, a channel whose source ticks at 96 MHz, 125 merged ticks: to the digit of its own tick, 10 ns, not the merged 10 ps."},
+        {"fn":"grip_label","args":{"name":"energy.tickwave","moved":12000000,"timebase":[12000000000,1],"step":[125,1],"group":true},"expect":"Move energy.tickwave, now 1.00000\u00a0ms later than recorded. Left and right move all its channels in time, with Shift further.","note":"A recording's grip on its head band, its channels' coarsest source tick giving the digit."},
+        {"fn":"grip_label","args":{"name":"middle-gap","moved":0,"timebase":[1000000000,1],"step":[1,1],"group":true},"expect":"Move middle-gap, now where it was recorded. Left and right move all its channels in time, with Shift further.","note":"Not moved."},
+        {"fn":"aligned_by","args":{"aligned":12000000,"timebase":[12000000000,1],"step":[125,1],"snapped":false},"expect":"Aligned by 1.00000\u00a0ms","note":"1 ms at 12 GHz, to the digit of the recording's 96 MHz tick."},
+        {"fn":"aligned_by","args":{"aligned":12000000,"timebase":[12000000000,1],"step":[125,1],"snapped":true},"expect":"Aligned by 1.00000\u00a0ms, on an edge","note":"Snapped to an edge."},
+        {"fn":"aligned_by","args":{"aligned":-12000000,"timebase":[12000000000,1],"step":[125,1],"snapped":false},"expect":"Aligned by \u22121.00000\u00a0ms","note":"Earlier: a signed time, with the minus sign, where the grip's label says earlier."},
+        {"fn":"aligned_by","args":{"aligned":0,"timebase":[1000000000,1],"step":[1,1],"snapped":true},"expect":"Aligned by 0\u00a0ns, on an edge","note":"Back where it was recorded, on an edge there."}
+      ]
+    }
+  ]
+}

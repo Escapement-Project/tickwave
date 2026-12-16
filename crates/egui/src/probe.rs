@@ -19,7 +19,7 @@ use escapement_tickwave_view::{
 };
 
 use crate::draw::{Pen, TraceRow, swatch};
-use crate::graph::{KEY_GAP, Layout, Overlaid, View};
+use crate::graph::{KEY_GAP, Layout, Overlaid, Shifts, View, shown_name};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held, Measure, Measured};
 
@@ -214,8 +214,10 @@ struct Head<'a> {
     c1: f64,
 }
 
-/// What the probe reads at `p`: the row there, from the answer `held` holds, drawn over `view`.
-/// `measured` is the last pulse measured, which reads at once anywhere within it.
+/// What the probe reads at `p`: the row there, from the answer `held` holds, drawn over `view`,
+/// each channel under the name `names` gives it, else its own. Nothing in a row drawn moved since
+/// that answer was read (`shifts`): the answer's ticks there aren't the axis's. `measured` is the
+/// last pulse measured, which reads at once anywhere within it.
 #[expect(
     clippy::too_many_arguments,
     reason = "a frame's pointer, layout, view, answer and channels, and what it was given"
@@ -225,9 +227,8 @@ pub(crate) fn read(
     layout: &Layout,
     view: &View,
     held: &Held,
-    traces: &[TraceRow<'_>],
-    lanes: &[usize],
-    facts: &Facts,
+    (traces, lanes, shifts): (&[TraceRow<'_>], &[usize], &Shifts),
+    (facts, names): (&Facts, &[(usize, &str)]),
     flag: (Option<usize>, Option<&str>),
     measured: Option<&Measured>,
 ) -> Option<Probed> {
@@ -236,6 +237,16 @@ pub(crate) fn read(
         Row::Trace(i) => traces.get(i)?.channel,
         Row::Lane(i) => *lanes.get(i)?,
     };
+    let moved = match row {
+        Row::Trace(i) => match layout.overlaid_of(i) {
+            Some(o) => o.traces.iter().any(|&(t, _)| traces[t].shift != 0),
+            None => traces[i].shift != 0,
+        },
+        Row::Lane(_) => shifts.of(channel) != 0,
+    };
+    if moved {
+        return None;
+    }
     let answer = &held.answer;
     let tick = view.tick(p.x).floor() as i64;
     let (grid, around) = (answer.grid, &answer.around);
@@ -290,13 +301,13 @@ pub(crate) fn read(
             probed(String::new()),
             o,
             traces,
-            facts,
+            |c| shown_name(names, facts, c),
             head,
             flag,
         ));
     }
     let (at, head) = head(channel)?;
-    let probed = probed(head.info.name.clone());
+    let probed = probed(shown_name(names, facts, channel).to_owned());
     match answer.channels.get(at)? {
         Drawn::Analog {
             columns,
@@ -324,13 +335,13 @@ pub(crate) fn read(
 }
 
 /// Overlaid row `o`'s reading: a line a trace it shows, in its list's order, its channel's name
-/// then its value or range as a channel's row reads it, marked by a spot; "–" where it holds none.
-/// `head` gives what reads a channel, where the answer holds it.
-fn read_overlaid<'h>(
+/// as `name` gives it, then its value or range as a channel's row reads it, marked by a spot; "–"
+/// where it holds none. `head` gives what reads a channel, where the answer holds it.
+fn read_overlaid<'h, 'n>(
     mut probed: Probed,
     o: &Overlaid,
     traces: &[TraceRow<'_>],
-    facts: &Facts,
+    name: impl Fn(usize) -> &'n str,
     head: impl Fn(usize) -> Option<(usize, Head<'h>)>,
     flag: (Option<usize>, Option<&str>),
 ) -> Probed {
@@ -338,7 +349,7 @@ fn read_overlaid<'h>(
     let mut channels = Vec::with_capacity(o.traces.len());
     for &(t, _) in &o.traces {
         let c = traces[t].channel;
-        let name = facts.channels.get(c).map_or("", |c| c.name.as_str());
+        let name = name(c);
         channels.push(c);
         let read = head(c).and_then(|(at, head)| {
             let Some(Drawn::Analog {

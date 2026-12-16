@@ -1,0 +1,177 @@
+{
+  "about": "The notes made on a capture and its decoders, carried into the sidecar of the recording Save writes from it, as site/carry.ts carries them and the native viewer with it. Each case gives the capture's hand-written `notes`, each with its `fields` as the file holds them and its ticks (`start`, `end`, null for a point) and `channels` (null for every channel); its `[[decode]]` `tables`; and what Save keeps: each kept `channels` entry `[its name in the capture, {name, moved, from, to}]`, its new name, its move and the part of its data kept, all in the capture's ticks; the capture's axis `from` and the saved recording's `to`, each a timebase (ticks a second, `num` over `den`) and the tick where the source's tick 0 lies, `to` with its length. `expect` holds the carried notes' `fields`, in order, whole: a time is a decimal with a unit where one reads back as the same tick, else ticks; the decoders kept, reading the channels' new names; the counts of notes `outside` what was kept and of what was left out; and `said`, what Save says of them, null for nothing. A case with `bundled` true is Save with its sidecar, which saves the sidecar in the recording. `rescale` rows hold a tick at one timebase as the nearest tick at another, halves away from zero.",
+  "source": "site/carry.ts",
+  "cases": [
+    {
+      "name": "a note on one channel moves with it, one on several or none keeps its time, and channels take their new names",
+      "notes": [
+        {"fields": {"id": "clk", "label": "a clock", "measure": {"channel": "CLK", "what": "rate"}}, "start": 2000, "end": 2500, "channels": ["CLK"]},
+        {"fields": {"id": "data", "kind": "bit"}, "start": 2000, "end": null, "channels": ["DATA"]},
+        {"fields": {"id": "both"}, "start": 2000, "end": 2500, "channels": ["CLK", "DATA"]},
+        {"fields": {"id": "all", "text": "every channel"}, "start": 2000, "end": 2500, "channels": null}
+      ],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "expect": {
+        "fields": [
+          {"id": "clk", "start": "2.500 ms", "end": "3.000 ms", "channels": ["CLK"], "label": "a clock", "measure": {"channel": "CLK", "what": "rate"}},
+          {"id": "data", "start": "2.000 ms", "channels": ["SDA"], "kind": "bit"},
+          {"id": "both", "start": "2.200 ms", "end": "2.700 ms", "channels": ["CLK", "SDA"]},
+          {"id": "all", "start": "2.200 ms", "end": "2.700 ms", "text": "every channel"}
+        ],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 0,
+        "said": "The new sidecar holds 4 notes from the capture."
+      },
+      "note": "CLK moved 300 ticks later and kept from 1000 to 9000 of its own; DATA moved 200 earlier, kept whole and named SDA. The saved recording starts at the capture's tick -200, so the source's tick 0 lies at its tick 200. clk: 2000 + 300 moved + 200; data: 2000 - 200 moved + 200."
+    },
+    {
+      "name": "a note outside what is kept of its channels stays, counted; one past the recording, on a channel left out, or naming a decoded item is left out",
+      "notes": [
+        {"fields": {"id": "before-kept"}, "start": 500, "end": 600, "channels": ["CLK"]},
+        {"fields": {"id": "data-only"}, "start": 9500, "end": null, "channels": null},
+        {"fields": {"id": "past"}, "start": 10000, "end": null, "channels": ["CLK"]},
+        {"fields": {"id": "at-the-end"}, "start": 9800, "end": null, "channels": ["CLK"]},
+        {"fields": {"id": "reaching", "measure": {"channel": "NOISE", "what": "rate"}}, "start": 9700, "end": 10000, "channels": ["CLK"]},
+        {"fields": {"id": "noise"}, "start": 3000, "end": null, "channels": ["NOISE"]},
+        {"fields": {"id": "part-noise"}, "start": 3000, "end": null, "channels": ["NOISE", "DATA"]},
+        {"fields": {"id": "named", "ref": "wire/transfer/2000"}, "start": 0, "end": null, "channels": null}
+      ],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "expect": {
+        "fields": [
+          {"id": "before-kept", "start": "1.000 ms", "end": "1.100 ms", "channels": ["CLK"]},
+          {"id": "data-only", "start": "9.700 ms"},
+          {"id": "reaching", "start": "10.200 ms", "end": "10.300 ms", "channels": ["CLK"]},
+          {"id": "part-noise", "start": "3.200 ms", "channels": ["SDA"]}
+        ],
+        "decode": [],
+        "outside": 2,
+        "past": 2,
+        "unkept": 1,
+        "aliases": 1,
+        "decoders": 0,
+        "said": "The new sidecar holds 4 notes from the capture, 2 outside what was kept. Left out: 2 notes outside the recording, 1 note on channels not kept, 1 note naming a decoded item."
+      },
+      "note": "before-kept: CLK's own 500..600 lies before its kept 1000, still in the recording at 1000..1100. data-only: every channel's, where only DATA's data is. past: moved past the recording's end at 10300; at-the-end: a point moved onto it, which lies past it too. reaching: a span past the end ends there, and its measure on NOISE goes."
+    },
+    {
+      "name": "a saved recording at another rate: its ticks are the capture's at its rate, exactly, the nearest with halves away from zero",
+      "notes": [
+        {"fields": {"id": "odd"}, "start": 3, "end": null, "channels": null},
+        {"fields": {"id": "clk"}, "start": 1001, "end": 1003, "channels": ["CLK"]}
+      ],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": -3, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "length": 25000}},
+      "expect": {
+        "fields": [
+          {"id": "odd", "start": "3.2 µs"},
+          {"id": "clk", "start": "998.0 µs", "end": "1.0000 ms", "channels": ["CLK"]}
+        ],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 0,
+        "said": "The new sidecar holds 2 notes from the capture."
+      },
+      "note": "3 at 2.5 a tick is 7.5: 8. On CLK, 1001 is 2502.5 and its move -3 is -7.5: 2503 - 8."
+    },
+    {
+      "name": "a capture whose source's tick 0 isn't its own tick 0: a note keeps its source tick",
+      "notes": [
+        {"fields": {"id": "all"}, "start": 2000, "end": null, "channels": null},
+        {"fields": {"id": "clk"}, "start": 2000, "end": null, "channels": ["CLK"]}
+      ],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 500}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 300, "length": 20000}},
+      "expect": {
+        "fields": [
+          {"id": "all", "start": "1.800 ms"},
+          {"id": "clk", "start": "2.100 ms", "channels": ["CLK"]}
+        ],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 0,
+        "said": "The new sidecar holds 2 notes from the capture."
+      },
+      "note": "Source tick 1500 in both: at 1800 in the saved recording, CLK's note 300 later."
+    },
+    {
+      "name": "a decoder stays on the channels kept, reading their new names, and one reading a channel left out goes with every decoder reading it",
+      "notes": [],
+      "tables": [
+        {"id": "wire", "decoder": "swd", "version": 1, "label": null, "inputs": {"SWCLK": "CLK", "SWDIO": "DATA"}, "settings": {"turnaround": 2}},
+        {"id": "mem", "decoder": "mem-ap", "version": 1, "label": null, "inputs": {"accesses": {"analysis": "noisy"}}, "settings": {}},
+        {"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}},
+        {"id": "noisy", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "NOISE"}, "settings": {}}
+      ],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "expect": {
+        "fields": [],
+        "decode": [
+          {"id": "wire", "decoder": "swd", "version": 1, "label": null, "inputs": {"SWCLK": "CLK", "SWDIO": "SDA"}, "settings": {"turnaround": 2}},
+          {"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}}
+        ],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 2,
+        "said": "The new sidecar holds 2 decoders from the capture. Left out: 2 decoders on channels not kept."
+      },
+      "note": "mem is listed before noisy, the decoder it reads, which goes."
+    },
+    {
+      "name": "Save with its sidecar says the sidecar it saved in the recording holds what it carried",
+      "notes": [{"fields": {"id": "clk"}, "start": 2000, "end": null, "channels": ["CLK"]}],
+      "tables": [
+        {"id": "noisy", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "NOISE"}, "settings": {}}
+      ],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 0, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "length": 10000}},
+      "bundled": true,
+      "expect": {
+        "fields": [
+          {"id": "clk", "start": "2.000 ms", "channels": ["CLK"]}
+        ],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 1,
+        "said": "The sidecar saved in the recording holds 1 note from the capture. Left out: 1 decoder on channels not kept."
+      }
+    },
+    {
+      "name": "Save says nothing where there were neither notes nor decoders",
+      "notes": [],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "expect": {
+        "fields": [],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 0,
+        "said": null
+      }
+    }
+  ],
+  "rescale": [
+    {"tick": -3, "from": {"num": 1000000, "den": 1}, "to": {"num": 2500000, "den": 1}, "expect": -8, "note": "-7.5, away from zero"},
+    {"tick": 3, "from": {"num": 1000000, "den": 1}, "to": {"num": 2500000, "den": 1}, "expect": 8, "note": "7.5, away from zero"},
+    {"tick": 9007199254740881, "from": {"num": 999999937, "den": 1}, "to": {"num": 999999929, "den": 1}, "expect": 9007199182683282, "note": "Past 2^53 in the product, where the float formula is a tick off."}
+  ]
+}

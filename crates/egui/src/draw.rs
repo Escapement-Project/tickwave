@@ -15,7 +15,9 @@ use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
-use crate::graph::{Decoded, KEY_GAP, Layout, Overlaid, View, fitted, row_label};
+use crate::graph::{
+    Decoded, KEY_GAP, Layout, Overlaid, Shifts, View, fitted, row_label, shown_name,
+};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held};
 
@@ -39,6 +41,8 @@ pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 const SWATCH: f32 = 18.0;
 const SWATCH_GAP: f32 = 5.0;
 const ROLE_GAP: f32 = 12.0;
+/// The opacity of the surface over the part of a channel a trim leaves out, as the web view's.
+const FADE: f32 = 0.7;
 
 /// One column of a trace, or the part of one, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -255,6 +259,8 @@ fn part(c: &Columns, from: i64, to: i64, clip: bool, out: &mut Vec<Piece>) {
 pub(crate) struct TraceRow<'a> {
     pub channel: usize,
     pub rect: Rect,
+    /// The channel's move since the answer held was read, which the row draws it moved by.
+    pub shift: i64,
     pub y: (f64, f64),
     /// What its scale labels over `y`: marks at their values, or under an overlaid row's own
     /// scale the range's ends; none where no round value falls inside.
@@ -304,12 +310,23 @@ pub(crate) struct Frame<'a> {
     pub notes: Option<crate::notes::Drawing<'a>>,
     /// The overlays the layout's overlaid rows draw.
     pub overlays: &'a [Overlay],
+    /// Each channel's move since the answer held was read: a lane draws it moved by it, and a
+    /// paint on that channel alone with it.
+    pub shifts: &'a Shifts,
+    /// Each channel's kept span on the axis: its row fades outside it.
+    pub fades: &'a [(usize, Range<i64>)],
+    /// The names the rows show channels under (`Graph::names`).
+    pub names: &'a [(usize, &'a str)],
 }
 
 impl Frame<'_> {
     /// The part of the plot and the lanes the graph draws over.
     fn field(&self) -> Rect {
         self.layout.plot
+    }
+
+    fn name(&self, c: usize) -> &str {
+        shown_name(self.names, self.facts, c)
     }
 
     fn across(&self, from: f64, to: f64, px: f32) -> Option<(f32, f32)> {
@@ -350,6 +367,24 @@ fn shade_lost(
             0.0,
             p.attention_fill.gamma_multiply(p.shade),
         );
+    }
+}
+
+/// The parts of `rect` outside channel `c`'s kept span, faded under the surface.
+fn fade(ui: &Ui, f: &Frame, c: usize, rect: Rect) {
+    let Some((_, kept)) = f.fades.iter().find(|k| k.0 == c) else {
+        return;
+    };
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let veil = f.palette.surface.gamma_multiply(FADE);
+    let (a, b) = (f.view.x(kept.start as f64), f.view.x(kept.end as f64));
+    for (x0, x1) in [
+        (rect.left(), a.min(rect.right())),
+        (b.max(rect.left()), rect.right()),
+    ] {
+        if x1 > x0 {
+            painter.rect_filled(Rect::from_x_y_ranges(x0..=x1, rect.y_range()), 0.0, veil);
+        }
     }
 }
 
@@ -1058,9 +1093,14 @@ fn stretches<'p>(
             Some((column(q.span.start), column(q.span.end), at + twin))
         }));
     }
+    // A paint on one channel moves with it, as `Recording::moved` moves it.
     let sidecar: Vec<(i64, i64, &str)> = (f.paints.iter())
         .filter(|q| q.channels.is_empty() || q.channels.iter().any(|n| n == name))
-        .map(|q| (column(q.span.start), column(q.span.end), q.role.as_str()))
+        .map(|q| {
+            let d = f.shifts.of_named(&q.channels, f.facts);
+            let at = |t: i64| column(t.saturating_add(d));
+            (at(q.span.start), at(q.span.end), q.role.as_str())
+        })
         .collect();
     let w = (rect.width() * ppp).round() as i64;
     let cut = over(
@@ -1263,32 +1303,35 @@ fn trace_row(
     shade: bool,
 ) {
     let _span = tracing::debug_span!("trace", channel = row.channel).entered();
+    let view = f.view.shifted(row.shift);
     let plot = ui.painter().with_clip_rect(row.rect);
     if shade && let Some(t) = &row.data {
-        shade_lost(
-            &plot,
-            f.view,
-            row.rect,
-            t.lost(&f.view.window),
-            px,
-            f.palette,
-        );
+        shade_lost(&plot, &view, row.rect, t.lost(&view.window), px, f.palette);
     }
     let cut = stretches(f, pens, plain, row.channel, row.rect);
     let dashed = cut.iter().any(|(_, pen)| pen.dash.is_some());
-    let ink = trace(f, row, dashed);
+    let ink = trace(f, &view, row, dashed);
     let measured = Measured::of(&ink, &cut, |_| true);
-    let _span = tracing::debug_span!("tessellate").entered();
-    paint_row(ui, row.rect, &cut, &[(ink, measured)], |_| 0);
+    {
+        let _span = tracing::debug_span!("tessellate").entered();
+        paint_row(ui, row.rect, &cut, &[(ink, measured)], |_| 0);
+    }
+    fade(ui, f, row.channel, row.rect);
 }
 
 /// Overlaid row `o`: where any of its traces lost data shaded once, then its traces, the later
 /// over the earlier, each in its own pen (`overlay_pen`) where no role paints it.
 fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
     let rect = f.traces[o.traces[0].0].rect;
+    // On the axis: each trace's moved by its shift.
     let mut lost: Vec<Range<i64>> = (o.traces.iter())
-        .filter_map(|&(t, _)| f.traces[t].data.as_ref())
-        .flat_map(|t| t.lost(&f.view.window))
+        .map(|&(t, _)| &f.traces[t])
+        .filter_map(|row| row.data.as_ref().map(|t| (row.shift, t)))
+        .flat_map(|(d, t)| {
+            let lost = t.lost(&f.view.shifted(d).window);
+            lost.into_iter()
+                .map(move |r| r.start.saturating_add(d)..r.end.saturating_add(d))
+        })
         .collect();
     lost.sort_by_key(|r| r.start);
     shade_lost(
@@ -1428,11 +1471,9 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
                 stacked_marks(f, o, rect, &painter, &mut labels);
                 continue;
             }
-        } else if f.named_traces
-            && let Some(info) = info
-        {
+        } else if f.named_traces && info.is_some() {
             labels.push((
-                info.name.clone(),
+                f.name(row.channel).to_owned(),
                 pos2(right, rect.center().y),
                 Align2::RIGHT_CENTER,
                 p.labels.clone(),
@@ -1469,10 +1510,10 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
         }
     }
     for (i, (&c, rect)) in f.lanes.iter().zip(&l.lanes).enumerate() {
-        if let Some(info) = f.facts.channels.get(c) {
+        if c < f.facts.channels.len() {
             let read = matches!(f.probed, Some((crate::probe::Row::Lane(k), _)) if k == i);
             labels.push((
-                info.name.clone(),
+                f.name(c).to_owned(),
                 pos2(l.gutter.right() - 6.0, {
                     let (high, low) = lane_levels(*rect);
                     (high + low) / 2.0
@@ -1501,8 +1542,7 @@ fn overlay_key(
 ) {
     let p = f.palette;
     let overlay = &f.overlays[o.overlay];
-    let name =
-        |t: usize| (f.facts.channels.get(f.traces[t].channel)).map_or("", |c| c.name.as_str());
+    let name = |t: usize| f.name(f.traces[t].channel);
     let line = f.layout.label_row;
     let top = rect.center().y - (o.traces.len() + 1) as f32 * line / 2.0;
     let x = f.layout.gutter.left() + 6.0;
@@ -1598,17 +1638,17 @@ fn stacked_marks(
 
 /// The trace's band fills, its lines and its dots, as tints of the colour each stretch draws in;
 /// its bands' runs where a stretch is `dashed`.
-fn trace(f: &Frame, row: &TraceRow<'_>, dashed: bool) -> Ink {
+fn trace(f: &Frame, view: &View, row: &TraceRow<'_>, dashed: bool) -> Ink {
     let p = f.palette;
     let mut ink = Ink::default();
     let Some(t) = &row.data else {
         return ink;
     };
-    let w = &f.view.window;
+    let w = &view.window;
     let mut chain = 0;
     bands(
         &t.pieces(w),
-        f.view,
+        view,
         |v| row.y_at(v),
         p,
         &mut ink,
@@ -1629,8 +1669,8 @@ fn trace(f: &Frame, row: &TraceRow<'_>, dashed: bool) -> Ink {
             }
             let c = Tint::trace(p, s.flagged);
             let (x0, x1, y) = (
-                f.view.x(s.tick as f64),
-                f.view.x(s.end as f64),
+                view.x(s.tick as f64),
+                view.x(s.end as f64),
                 row.y_at(s.value),
             );
             let joined = s.joined && drawing.is_some_and(|(_, end, _)| end == s.tick);
@@ -1660,10 +1700,10 @@ fn trace(f: &Frame, row: &TraceRow<'_>, dashed: bool) -> Ink {
             .iter()
             .filter(|s| s.tick >= w.start && s.tick < w.end)
             .count();
-        if shown > 0 && f.view.width / shown as f32 >= DOT_SPACING {
+        if shown > 0 && view.width / shown as f32 >= DOT_SPACING {
             for s in points.iter().filter(|s| !s.value.is_nan()) {
                 ink.dots.push((
-                    pos2(f.view.x(s.tick as f64), row.y_at(s.value)),
+                    pos2(view.x(s.tick as f64), row.y_at(s.value)),
                     Tint::trace(p, s.flagged),
                 ));
             }
@@ -1721,7 +1761,8 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
         .collect();
     let painter = ui.painter().with_clip_rect(rect);
     let (high, low) = lane_levels(rect);
-    let w = &f.view.window;
+    let view = f.view.shifted(f.shifts.of(c));
+    let w = &view.window;
     let a = &held.answer.around;
     // The answer's gaps inside `around`, the fallback's past it, so none is shaded twice.
     let mut shaded: Vec<(i64, i64)> = (gaps.iter())
@@ -1738,7 +1779,7 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
         if to <= from {
             continue;
         }
-        if let Some((x0, x1)) = f.across(from as f64, to as f64, px) {
+        if let Some((x0, x1)) = across(&view, f.layout.plot, from as f64, to as f64, px) {
             painter.rect_filled(
                 Rect::from_min_max(pos2(x0, high), pos2(x1, low)),
                 0.0,
@@ -1804,15 +1845,18 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     }
     let inks: Vec<(Ink, Measured)> = (widths.iter())
         .map(|&width| {
-            let ink = lane_ink(f, &runs, rect, px, width);
+            let ink = lane_ink(f, &view, &runs, rect, px, width);
             let measured = Measured::of(&ink, &cut, |p| p.width == width);
             (ink, measured)
         })
         .collect();
-    let _span = tracing::debug_span!("tessellate").entered();
-    paint_row(ui, rect, &cut, &inks, |pen| {
-        widths.iter().position(|&w| w == pen.width).unwrap_or(0)
-    });
+    {
+        let _span = tracing::debug_span!("tessellate").entered();
+        paint_row(ui, rect, &cut, &inks, |pen| {
+            widths.iter().position(|&w| w == pen.width).unwrap_or(0)
+        });
+    }
+    fade(ui, f, c, rect);
 }
 
 /// A run of a lane's columns: `ks` of `columns` on `grid`, each across no more of the ticks than
@@ -1851,8 +1895,8 @@ struct Col {
 }
 
 /// A lane's levels as lines and its crowded columns as fills, for a line `weight` points wide,
-/// from its `runs` in order.
-fn lane_ink(f: &Frame, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
+/// from its `runs` in order, across `view`.
+fn lane_ink(f: &Frame, view: &View, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
     let (high, low) = lane_levels(rect);
     let width = f64::from(weight / px);
     let mut cols: Vec<Col> = Vec::with_capacity(runs.iter().map(|r| r.ks.len()).sum());
@@ -1862,12 +1906,12 @@ fn lane_ink(f: &Frame, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
         for k in r.ks.clone() {
             let start = g.x0 + k as f64 * g.per;
             let pulse = match looks[k] {
-                Look::Pulse { at, .. } => f.view.x(g.x0 + at * g.per),
+                Look::Pulse { at, .. } => view.x(g.x0 + at * g.per),
                 _ => 0.0,
             };
             cols.push(Col {
-                x0: f.view.x(start.max(r.from)),
-                x1: f.view.x((g.x0 + (k + 1) as f64 * g.per).min(r.to)),
+                x0: view.x(start.max(r.from)),
+                x1: view.x((g.x0 + (k + 1) as f64 * g.per).min(r.to)),
                 state: r.columns.state[k],
                 at: r.columns.at[k],
                 look: looks[k],

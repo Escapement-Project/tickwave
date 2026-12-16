@@ -7,15 +7,20 @@
 //! rebuilds the merge from the header and its inputs alone.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::annotations::overlays::{
     LABEL_BYTES, OVERLAYS_AT_MOST, UNDASHED_AT_MOST,
 };
 use escapement_tickwave_format::annotations::roles::DASH_AT_MOST;
 use escapement_tickwave_format::annotations::{self, ExactTicks, Time};
-use escapement_tickwave_format::encode::{Bundle, EncodeError, Options, encode_to};
+use escapement_tickwave_format::decode::BlockRef;
+use escapement_tickwave_format::encode::{
+    Bundle, CopiedBlock, CopiedBlocks, EncodeError, Options, encode_to,
+};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, ContentId, Derived, Header, JSON_SAFE,
 };
@@ -25,11 +30,12 @@ use escapement_tickwave_format::model::{
 };
 use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
 
-use crate::convert::{Pass, Progress, counted};
+use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::recording::{Check, Opened};
 use crate::shape::{self, AnalogCut, Keep, Span, check_time, exact, off_grid, rounded};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("a merge takes at least two recordings; {0} given")]
     TooFew(usize),
@@ -217,6 +223,9 @@ pub enum Error {
     DerivedApart { name: String, a: String, b: String },
     #[error("encoding: {0}")]
     Encode(#[from] EncodeError),
+    /// The progress's stop flag was set (`Progress::stop`).
+    #[error("the merge was stopped")]
+    Stopped,
 }
 
 /// A recording to merge, as `recording::open` gives it, with what the model does not hold.
@@ -597,13 +606,10 @@ pub fn merged_timebase(rates: &[Ratio]) -> Result<Ratio, Error> {
 
 /// The fastest of `rates`, one rate at least.
 pub fn fastest_rate(rates: &[Ratio]) -> Ratio {
-    let faster = |a: Ratio, b: Ratio| {
-        u128::from(a.num()) * u128::from(b.den()) > u128::from(b.num()) * u128::from(a.den())
-    };
     rates
         .iter()
         .copied()
-        .reduce(|a, b| if faster(b, a) { b } else { a })
+        .reduce(|a, b| if a.less_than(b) { b } else { a })
         .expect("at least one rate")
 }
 
@@ -1710,13 +1716,20 @@ fn source_offsets<'a>(inputs: impl Iterator<Item = &'a Recording>) -> Vec<u32> {
 
 /// Reads `inputs`, the recordings the layout was made from, for each cut digital channel's edges
 /// in its kept span: the count the encoder holds the channel to.
-fn count_cut_edges(layout: &mut Layout, inputs: Vec<Input>) -> Result<(), Error> {
+fn count_cut_edges(
+    layout: &mut Layout,
+    inputs: Vec<Input>,
+    stop: &Option<Arc<AtomicBool>>,
+) -> Result<(), Error> {
     for c in layout
         .channels
         .iter()
         .filter(|c| c.cut && c.samples.is_none())
     {
-        inputs[c.input].check.channel(c.channel)?;
+        halt(stop)?;
+        inputs[c.input]
+            .check
+            .channel_until(c.channel, || halt(stop))?;
     }
     let mut channels: Vec<Vec<Option<Channel>>> = inputs
         .into_iter()
@@ -1733,6 +1746,125 @@ fn count_cut_edges(layout: &mut Layout, inputs: Vec<Input>) -> Result<(), Error>
         }
     }
     Ok(())
+}
+
+/// A merged channel whose blocks go into the merged file as its input holds them
+/// (`Options::copied`): the blocks, and where each lies on the merged axis.
+struct Copying {
+    check: Check,
+    refs: Vec<BlockRef>,
+    spans: Vec<Range<i64>>,
+    digital: bool,
+}
+
+impl Copying {
+    /// The blocks, `step` hearing of each one's items, each refused once `stop` is set.
+    fn blocks(self, step: &Step, stop: &Option<Arc<AtomicBool>>) -> CopiedBlocks {
+        let (step, stop) = (Arc::clone(step), stop.clone());
+        Arc::new(move |b| {
+            let r = self.refs.get(b)?;
+            if stopped(&stop) {
+                return Some(Err(EncodeError::Io(io::ErrorKind::Interrupted.into())));
+            }
+            let frame = match self.check.frame(r) {
+                Ok(frame) => frame,
+                Err(e) => return Some(Err(EncodeError::Io(io::Error::other(e.to_string())))),
+            };
+            step(u64::from(r.row.items(self.digital)));
+            let span = self.spans[b].clone();
+            Some(Ok(CopiedBlock::new(
+                span,
+                frame.into(),
+                r.row.decoded_length,
+            )))
+        })
+    }
+}
+
+/// The merged channels whose blocks can be copied, by channel. A channel copies where its
+/// input's ticks are a whole number of merged ones and aren't stretched, it isn't cut, its move
+/// is a whole number of its input's ticks, and it holds no gap or break. Its blocks keep their
+/// bounds on the merged axis, but the first starts at 0 and the last ends at the merged length,
+/// as every channel's blocks do.
+fn copies(inputs: &[Input], layout: &Layout) -> Vec<(usize, Copying)> {
+    let mut copied = Vec::new();
+    for (c, cm) in layout.channels.iter().enumerate() {
+        let (input, map) = (&inputs[cm.input], layout.inputs[cm.input]);
+        if cm.cut || map.q.den() != 1 || map.stretch.num() != map.stretch.den() {
+            continue;
+        }
+        let channel = &input.recording.channels[cm.channel];
+        let (digital, listed) = match &channel.data {
+            ChannelData::Digital(d) => (true, !d.gaps.is_empty()),
+            ChannelData::Analog(a) => (false, !a.breaks.is_empty()),
+        };
+        let Some(m) = input_mapping(&input.recording, channel).map(|m| m.m()) else {
+            continue;
+        };
+        // The merge's own move of the channel, in its source's ticks, then in its input's: a
+        // whole number of them, or the blocks' bounds don't move with their items.
+        let own = |s: &Shaping| s.offset.as_ref().map_or(0, |o| i128::from(o.ticks));
+        let moved = (own(&cm.shaping) - own(&channel.shaping)) * i128::from(m.num());
+        if listed || moved % i128::from(m.den()) != 0 {
+            continue;
+        }
+        let moved = moved / i128::from(m.den());
+        let refs = input.check.blocks(cm.channel).to_vec();
+        let last = refs.len().saturating_sub(1);
+        let at = |x: i64| {
+            let t = i128::from(map.moved) + (i128::from(x) + moved) * i128::from(map.q.num());
+            i64::try_from(t).ok()
+        };
+        let spans: Option<Vec<_>> = (refs.iter().enumerate())
+            .map(|(b, r)| {
+                let start = if b == 0 { Some(0) } else { at(r.start) }?;
+                let end = if b == last {
+                    Some(layout.length)
+                } else {
+                    at(r.end)
+                }?;
+                Some(start..end)
+            })
+            .collect();
+        let Some(spans) = spans else { continue };
+        copied.push((
+            c,
+            Copying {
+                check: input.check.clone(),
+                refs,
+                spans,
+                digital,
+            },
+        ));
+    }
+    copied
+}
+
+/// Whether a merge encodes every channel from its items, copying none, as it did before it
+/// copied blocks: this crate's tests compare the two.
+#[cfg(test)]
+fn encode_all() -> bool {
+    ENCODE_ALL.get()
+}
+
+#[cfg(not(test))]
+fn encode_all() -> bool {
+    false
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether the merges made on this thread encode every channel (`encode_all`).
+    static ENCODE_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `Error::Stopped` once `stop` is set.
+fn halt(stop: &Option<Arc<AtomicBool>>) -> Result<(), Error> {
+    if stopped(stop) {
+        Err(Error::Stopped)
+    } else {
+        Ok(())
+    }
 }
 
 /// The merged recording `layout` describes, from its inputs: each channel keeps its source's
@@ -2026,7 +2158,11 @@ fn carried(
 }
 
 /// Merges what `open` gives into `out`, from its start. It decodes only the channels it takes.
-/// `open` is called once, and once more where a cut digital channel's edges need counting first.
+/// A channel keeps its input's blocks as they are where they can be copied (`copies`), and the
+/// rest are encoded at `settings`' level and block size. `open` is called once, and once more
+/// where a cut digital channel's edges need counting first. Once `progress`'s stop flag is set it
+/// returns `Error::Stopped` before the next block it decodes, or with the encoding's next run
+/// of items or next copied block, and `out` then holds nothing to keep.
 /// `tickwave verify` checks a merged recording against its inputs, through `expected`.
 pub fn merge<F: Write + Seek>(
     open: &dyn Fn() -> Result<Vec<Input>, Error>,
@@ -2034,6 +2170,7 @@ pub fn merge<F: Write + Seek>(
     progress: &dyn Progress,
     out: &mut F,
 ) -> Result<Merged, Error> {
+    let stop = progress.stop();
     let inputs = open()?;
     let Plan {
         mut layout,
@@ -2057,19 +2194,22 @@ pub fn merge<F: Write + Seek>(
     };
     // A cut digital channel's edges kept are counted before the declaration is written.
     if layout.channels.iter().any(|c| c.cut && c.samples.is_none()) {
-        count_cut_edges(&mut layout, open()?)?;
+        count_cut_edges(&mut layout, open()?, &stop)?;
     }
     // Each channel taken is decoded first, so a damaged block is refused as itself before
     // anything is written, not later as a channel short of its count.
     for c in &layout.channels {
-        inputs[c.input].check.channel(c.channel)?;
+        halt(&stop)?;
+        inputs[c.input]
+            .check
+            .channel_until(c.channel, || halt(&stop))?;
     }
     let analog = layout
         .channels
         .iter()
         .map(|c| inputs[c.input].codings.get(c.channel).copied().flatten())
         .collect();
-    let options = {
+    let mut options = {
         let mut o = Options::default();
         o.level = settings.level;
         o.block_bytes = settings.block_kib as usize * 1024;
@@ -2087,14 +2227,26 @@ pub fn merge<F: Write + Seek>(
         o.carried = true;
         o
     };
+    let copied = if encode_all() {
+        Vec::new()
+    } else {
+        copies(&inputs, &layout)
+    };
     let recording = apply(&layout, inputs.into_iter().map(|i| i.recording).collect());
+    let step = progress.start(Pass::Encode, total(&recording));
+    options.copied = (copied.into_iter())
+        .map(|(c, copy)| (c, copy.blocks(&step, &stop)))
+        .collect();
     let io = |e| Error::Encode(EncodeError::Io(e));
     out.seek(SeekFrom::Start(0)).map_err(io)?;
     let finished = encode_to(
-        counted(recording, progress, Pass::Encode),
+        counted_by(recording, step, stop.clone()),
         &options,
         std::io::BufWriter::with_capacity(1 << 20, &mut *out),
-    )?;
+    );
+    // Items a stop ended short make the encoder's error: the stop is the cause.
+    halt(&stop)?;
+    let finished = finished?;
     progress.end(Pass::Encode);
     let sidecar = beside.map(|(annotations, heads)| {
         let id = finished.header.content_id;
@@ -2499,3 +2651,6 @@ pub fn expected(header: &Header, against: Vec<Recording>) -> Result<Recording, E
     };
     Ok(apply(&layout, against))
 }
+
+#[cfg(test)]
+mod copying;
