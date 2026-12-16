@@ -1489,6 +1489,9 @@ pub(crate) fn widen(extent: &mut Option<Range<i64>>, r: Range<i64>) {
     }
 }
 
+/// Why a reader ignores the decode record of a recording read moved.
+const MOVED_RECORD: &str = "the recording is read with channels moved, and its decode record holds them where the file has them";
+
 /// `m` with its source's ticks placed `d` axis ticks later: `along` of them by its origin, and the
 /// rest, which `Recording::moved` keeps to a whole number of its source's ticks, on its source's
 /// timeline, by its offset.
@@ -2339,12 +2342,17 @@ impl Recording {
     /// Where a finished file's header places its decode record (FORMAT.md, "Decode record"), for
     /// a reader to fetch with `stored`, its head first: None where it places none, or while the
     /// file is being written, and why a reader ignores it where the place lies outside the records
-    /// between the preamble and the footer (`auxiliary::decode_place`).
+    /// between the preamble and the footer (`auxiliary::decode_place`), or where the recording is
+    /// read moved: the record holds a decode of its channels where the file has them.
     pub fn decode_place(
         &self,
     ) -> Option<Result<escapement_tickwave_format::decode_record::Place, String>> {
         let f = self.finished()?;
-        escapement_tickwave_format::auxiliary::decode_place(&f.footer())
+        let place = escapement_tickwave_format::auxiliary::decode_place(&f.footer())?;
+        match self.is_moved() {
+            true => Some(Err(MOVED_RECORD.into())),
+            false => Some(place),
+        }
     }
 
     /// Where the top index places the pages of channel `c`'s block table, as offset and length:

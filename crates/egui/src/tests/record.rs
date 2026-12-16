@@ -2162,3 +2162,30 @@ fn a_decode_gives_its_record_line_where_the_record_does_not_give_every_analysis(
     until("bound", || matches!(whole.progress(), Progress::Running(_)));
     assert_eq!(whole.record_line(), None);
 }
+
+/// A recording read moved takes none of its decode record: the record holds the channels where
+/// the file has them. SWCLK 5 earlier keeps the recording's length, which the record is checked
+/// against. Read with no channel moved, it takes the record.
+#[test]
+fn a_moved_recording_takes_no_decode_record() {
+    let file = Arc::new(decoded(&fixture("identify-swd.tickwave"), SWD, SPACING));
+    let recipe = Recipe::parse(SWD).unwrap();
+    let bind = |moves: Vec<(usize, i64)>| {
+        let file = Arc::clone(&file);
+        let open: Opening = Box::new(move || {
+            let rec = Recording::open(Arc::clone(&file) as Arc<dyn Bytes>, Cache::new(64 << 20))?;
+            Ok(Arc::new(rec.moved(&moves)?))
+        });
+        Running::bind(&*open, &registry(), &recipe, &DecodeOptions::default()).unwrap()
+    };
+    let read = bind(vec![]);
+    assert!(matches!(read.record, Record::Read { .. }) && read.held(0));
+    let moved = bind(vec![(0, -5)]);
+    assert_eq!(moved.recording.length(), read.recording.length());
+    assert!(!moved.held(0) && moved.lanes[0].overview.is_none());
+    assert_eq!(
+        moved.recorded(0),
+        "decode record: ignored, the recording is read with channels moved, and its decode \
+         record holds them where the file has them"
+    );
+}

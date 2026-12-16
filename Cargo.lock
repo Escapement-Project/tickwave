@@ -1628,11 +1628,13 @@ dependencies = [
  "clap",
  "escapement-tickwave-decode",
  "escapement-tickwave-format",
+ "escapement-tickwave-import",
  "escapement-tickwave-view",
  "fastrand",
  "foldhash 0.2.0",
  "postcard",
  "serde",
+ "serde_json",
  "sha2",
  "thiserror 2.0.21",
 ]
