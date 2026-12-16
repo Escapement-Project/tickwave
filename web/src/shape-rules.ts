@@ -1,7 +1,7 @@
 // The shaping editor's rules, apart from the editor: where a drag snaps, what a trim keeps, how
-// far a key moves a grip or a trim bar, and what a grip says of the move it makes.
-// testdata/view/shape.json holds them, and the Rust view core's `shape` module is held to its cases
-// for drags, trims and keys.
+// far a key moves a grip or a trim bar, where a channel's own move lands, and what a grip says of
+// the move it makes. testdata/view/shape.json holds them, and the Rust view core's `shape` module
+// is held to its cases for drags, trims, keys and landings.
 
 import { formatInterval } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
@@ -51,10 +51,22 @@ export function heldKeep(keep: Span, data: Span): Span | null {
   return from <= data.from && to >= data.to ? null : { from, to };
 }
 
+/** Where a channel's own move of `ticks` lands, its source's tick spanning `step` of the axis's: on
+ * the nearest move that is a whole number of the source's ticks and of the axis's, a multiple of
+ * `step`'s numerator, a half going later, as Save rounds a move to its source's ticks. A source that
+ * ticks with the axis takes every move. */
+export function onSourceTicks(ticks: number, step: Ratio): number {
+  // `+ 0` makes a -0 from a half earlier rounding to none plain 0.
+  return Math.round(ticks / step.num) * step.num + 0;
+}
+
 /** How far a key moves a grip or a trim bar at `perPx` ticks a pixel: about a pixel, a tick at
- * least, or ten times that with Shift. */
-export function keyStep(perPx: number, shift: boolean): number {
-  return Math.max(1, Math.round(perPx)) * (shift ? 10 : 1);
+ * least, or ten times that with Shift. A channel's grip moves by whole ticks of its source, whose
+ * tick spans `step` of the axis's (`onSourceTicks`), one at least; a trim bar's and a group's step
+ * is 1. */
+export function keyStep(perPx: number, shift: boolean, step: Ratio = { num: 1, den: 1 }): number {
+  const px = Math.max(1, Math.round(perPx));
+  return Math.max(step.num, onSourceTicks(px, step)) * (shift ? 10 : 1);
 }
 
 /** Where a channel or a recording lies, `moved` ticks from where it was recorded, `step` the ticks

@@ -1,5 +1,5 @@
 {
-  "about": "The shaping editor's rules. `snap`: the least further move that lands an edge of the rows being moved on an edge of another row. `moving` and `others` are rows' edges in ticks, each row's ascending, in the order the rows are drawn; an edge of `moving` counts moved `by` ticks more than now and only where that lands it in `window`, `[from, to]` with `to` left out; another row's edge counts wherever it lies, within `reach` ticks, `reach` itself included. Of moves as near, the first found wins: by moving row, then by other row, then by the moving row's edge, then the other row's edge before the landing place, then the one at or after it. null where no edge is that near. `held_keep`: the part of a channel's data `keep` asks for, held inside the data `[from, to]` and a tick long at least, or null where that keeps all of it. Both spans are `[from, to]`, `to` left out. `key_step`: how far a key moves a grip or a trim bar at `per_px` ticks a pixel: a pixel's worth rounded, half up, a tick at least, ten times that with Shift. `grip_label`: a grip's accessible name, a channel's or, with `group`, a recording's on its head band, moved `moved` ticks at `timebase`, to the digit of `step`, the ticks one tick of its source spans; `aligned_by`: what a recording's grip says beside the pointer as it drags, `snapped` where it lies on an edge. egui's graph answers `grip_label` and `aligned_by`, its tests reading those rows, and the view core the rest.",
+  "about": "The shaping editor's rules. `snap`: the least further move that lands an edge of the rows being moved on an edge of another row. `moving` and `others` are rows' edges in ticks, each row's ascending, in the order the rows are drawn; an edge of `moving` counts moved `by` ticks more than now and only where that lands it in `window`, `[from, to]` with `to` left out; another row's edge counts wherever it lies, within `reach` ticks, `reach` itself included. Of moves as near, the first found wins: by moving row, then by other row, then by the moving row's edge, then the other row's edge before the landing place, then the one at or after it. null where no edge is that near. `held_keep`: the part of a channel's data `keep` asks for, held inside the data `[from, to]` and a tick long at least, or null where that keeps all of it. Both spans are `[from, to]`, `to` left out. `key_step`: how far a key moves a grip or a trim bar at `per_px` ticks a pixel: a pixel's worth rounded, half up, a tick at least, ten times that with Shift; a channel's grip in a merge, given `step`, the merged ticks one tick of its source spans (1 where not given), moves a pixel's worth landed as `on_source_ticks` lands a move, one landing step at least. `on_source_ticks`: where a channel's own move of `ticks` merged ticks lands: on the nearest multiple of `step`'s numerator, a whole number of its source's ticks and of the merged ticks, a half going later, as Save rounds a move to its source's ticks. `grip_label`: a grip's accessible name, a channel's or, with `group`, a recording's on its head band, moved `moved` ticks at `timebase`, to the digit of `step`, the ticks one tick of its source spans; `aligned_by`: what a recording's grip says beside the pointer as it drags, `snapped` where it lies on an edge. egui's graph answers `grip_label` and `aligned_by`, its tests reading those rows, and the view core the rest.",
   "source": "web/src/shape-rules.ts",
   "tests": [
     {
@@ -65,7 +65,31 @@
         {"fn":"key_step","args":{"per_px":2.4,"shift":false},"expect":2,"note":"A pixel's worth, rounded."},
         {"fn":"key_step","args":{"per_px":2.5,"shift":false},"expect":3,"note":"Half a tick rounds up."},
         {"fn":"key_step","args":{"per_px":2.5,"shift":true},"expect":30,"note":"Shift multiplies the rounded step."},
-        {"fn":"key_step","args":{"per_px":1000000,"shift":true},"expect":10000000,"note":"Zoomed out: a million ticks a pixel, ten million with Shift."}
+        {"fn":"key_step","args":{"per_px":1000000,"shift":true},"expect":10000000,"note":"Zoomed out: a million ticks a pixel, ten million with Shift."},
+        {"fn":"key_step","args":{"per_px":0.25,"shift":false,"step":[12,1]},"expect":12,"note":"A merged channel whose source's tick spans 12 merged ticks: one of its ticks at least."},
+        {"fn":"key_step","args":{"per_px":0.25,"shift":true,"step":[12,1]},"expect":120,"note":"Ten of its ticks with Shift."},
+        {"fn":"key_step","args":{"per_px":20,"shift":false,"step":[12,1]},"expect":24,"note":"20 merged ticks a pixel is 1 2/3 of its ticks: 2, 24 merged ticks."},
+        {"fn":"key_step","args":{"per_px":18,"shift":false,"step":[12,1]},"expect":24,"note":"18 is 1.5 of its ticks, and a half goes up: 2."},
+        {"fn":"key_step","args":{"per_px":1,"shift":false,"step":[3,2]},"expect":3,"note":"A source tick of 1.5 merged ticks: 3 merged ticks, 2 of its, is the least move whole in both."}
+      ]
+    },
+    {
+      "name": "on_source_ticks: where a channel's own move lands",
+      "rows": [
+        {"fn":"on_source_ticks","args":{"ticks":7,"step":[1,1]},"expect":7,"note":"A capture's channel, whose source ticks with the axis: every move as asked."},
+        {"fn":"on_source_ticks","args":{"ticks":-7,"step":[1,1]},"expect":-7,"note":"Earlier too."},
+        {"fn":"on_source_ticks","args":{"ticks":5,"step":[12,1]},"expect":0,"note":"A merged channel whose source's tick spans 12 merged ticks: 5 is 5/12 of its tick, which rounds to none."},
+        {"fn":"on_source_ticks","args":{"ticks":6,"step":[12,1]},"expect":12,"note":"Half its tick goes later: one tick, 12 merged ticks."},
+        {"fn":"on_source_ticks","args":{"ticks":17,"step":[12,1]},"expect":12,"note":"1 5/12 of its ticks: one."},
+        {"fn":"on_source_ticks","args":{"ticks":18,"step":[12,1]},"expect":24,"note":"1.5 of its ticks: two."},
+        {"fn":"on_source_ticks","args":{"ticks":-6,"step":[12,1]},"expect":0,"note":"Half its tick earlier goes later, to none, as Math.round takes -0.5: not -0."},
+        {"fn":"on_source_ticks","args":{"ticks":-7,"step":[12,1]},"expect":-12,"note":"7/12 of its tick earlier: one tick earlier."},
+        {"fn":"on_source_ticks","args":{"ticks":-12050,"step":[125,1]},"expect":-12000,"note":"merge-settings.json's DIO0, 96 MHz in a 12 GHz merge: 12,050 merged ticks earlier is 96.4 of its ticks, and Save writes 96, 12,000 merged ticks."},
+        {"fn":"on_source_ticks","args":{"ticks":3,"step":[2,1]},"expect":4,"note":"merge-settings.json's B1: 1.5 of its ticks, a tie, goes up to 2, as Save writes it."},
+        {"fn":"on_source_ticks","args":{"ticks":-3,"step":[2,1]},"expect":-2,"note":"merge-settings.json's B0: -1.5 goes up to -1."},
+        {"fn":"on_source_ticks","args":{"ticks":2,"step":[3,2]},"expect":3,"note":"A source tick of 1.5 merged ticks, as at the fastest of two rates: only an even number of its ticks is a whole number of merged ticks, so a move lands on a multiple of 3 merged ticks. 2 is 2/3 of 3: one 3."},
+        {"fn":"on_source_ticks","args":{"ticks":4,"step":[3,2]},"expect":3,"note":"4 is 1 1/3 of 3: one 3, 2 of its ticks."},
+        {"fn":"on_source_ticks","args":{"ticks":5,"step":[3,2]},"expect":6,"note":"5 is 1 2/3 of 3: two, 6 merged ticks, 4 of its ticks."}
       ]
     },
     {

@@ -1139,6 +1139,7 @@ impl Capture {
             self.timebase,
         );
         shaping.shape.set_groups(groups);
+        shaping.shape.set_steps(self.steps.clone());
         self.shaping = Some(shaping);
         self.merging = Some(merging);
         if let Some(fields) = fields {

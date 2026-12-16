@@ -105,12 +105,13 @@ test("Save takes an alignment and a move that are no round time: 7 merged ticks,
   await align.fill("7");
   await align.press("Tab");
   expect((await view.evaluate((v) => (v as unknown as Grouped).aligns))["energy.tickwave"]).toBe(7);
-  // 130 merged ticks is 1.04 of I's own: the move goes to the merge as one of them.
+  // 130 merged ticks is 1.04 of I's own: the move lands on one of them, 125 merged ticks, and goes
+  // to the merge as that one.
   await openTimes(page, "I");
   const move = page.getByLabel("Move I by");
   await move.fill("130");
   await move.press("Tab");
-  expect((await view.evaluate((v) => (v as unknown as { shape: Record<string, { offset: number }> }).shape)).I.offset).toBe(130);
+  expect((await view.evaluate((v) => (v as unknown as { shape: Record<string, { offset: number }> }).shape)).I.offset).toBe(125);
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
   const saved = readFileSync((await download.path())!);
   // The CLI given the same settings as ticks.

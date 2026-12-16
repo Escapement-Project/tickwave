@@ -1,7 +1,10 @@
-//! The shaping editor's rules (web/src/shape-rules.ts): where a drag snaps, what a trim keeps, and
-//! how far a key moves a grip or a trim bar. testdata/view/shape.json holds both to the same cases.
+//! The shaping editor's rules (web/src/shape-rules.ts): where a drag snaps, what a trim keeps, how
+//! far a key moves a grip or a trim bar, and where a channel's own move lands.
+//! testdata/view/shape.json holds both to the same cases.
 
 use std::ops::Range;
+
+use escapement_tickwave_format::model::Ratio;
 
 /// The least further move, in ticks, that lands an edge of the rows `moving` on an edge of the
 /// rows `others` within `reach` ticks; None where none is that near. Each row's edges are
@@ -49,9 +52,23 @@ pub fn held_keep(keep: Range<i64>, data: Range<i64>) -> Option<Range<i64>> {
     (from > data.start || to < data.end).then_some(from..to)
 }
 
+/// Where a channel's own move of `ticks` lands, its source's tick spanning `step` of the axis's:
+/// on the nearest move that is a whole number of the source's ticks and of the axis's, a multiple
+/// of `step`'s numerator, a half going later, as Save rounds a move to its source's ticks and
+/// JavaScript's `Math.round` rounds. A source that ticks with the axis takes every move.
+pub fn on_source_ticks(ticks: i64, step: Ratio) -> i64 {
+    let u = i128::from(step.num());
+    let n = (2 * i128::from(ticks) + u).div_euclid(2 * u);
+    (n * u).clamp(i64::MIN.into(), i64::MAX.into()) as i64
+}
+
 /// How far a key moves a grip or a trim bar at `per_px` ticks a pixel: about a pixel, a tick at
-/// least, or ten times that with Shift.
-pub fn key_step(per_px: f64, shift: bool) -> i64 {
-    let step = (per_px.round() as i64).max(1);
+/// least, or ten times that with Shift. A channel's grip moves by whole ticks of its source, whose
+/// tick spans `step` of the axis's (`on_source_ticks`), one at least; a trim bar's and a group's
+/// step is 1.
+pub fn key_step(per_px: f64, shift: bool, step: Ratio) -> i64 {
+    let px = (per_px.round() as i64).max(1);
+    let unit = i64::try_from(step.num()).unwrap_or(i64::MAX);
+    let step = on_source_ticks(px, step).max(unit);
     if shift { step.saturating_mul(10) } else { step }
 }

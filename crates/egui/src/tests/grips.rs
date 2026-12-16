@@ -139,7 +139,53 @@ fn a_grip_dragged_sideways_moves_its_channel_and_gives_the_move_once_let_go() {
     // The press gave the grip the focus, as a browser does, so its keys work after the drag.
     assert!(h.get_by_label_contains("Move DIO3,").is_focused());
     press(&mut h, Modifiers::NONE, egui::Key::ArrowRight);
-    assert_eq!(offset(&mut h, DIO3), 40 * PER + key_step(per(&h), false));
+    assert_eq!(
+        offset(&mut h, DIO3),
+        40 * PER + key_step(per(&h), false, Ratio::ONE)
+    );
+}
+
+/// In a merge a channel's own move lands on whole ticks of its source, as Save writes it: DIO3's
+/// source given a tick of 3 points' worth, its grip dragged a point lands nowhere, 2 points on one
+/// of its ticks, 4 still on one, which changes nothing, and 5 on two, a half going later; the
+/// let-go gives the move landed, and the grip's arrow moves it by one of its ticks.
+#[test]
+fn a_grip_lands_its_channels_move_on_whole_ticks_of_its_source() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let tick = 3 * PER;
+    let mut steps = vec![Ratio::ONE; DIO3 + 1];
+    steps[DIO3] = Ratio::integer(tick as u64).unwrap();
+    shape(&mut h).set_steps(steps);
+    let from = grip(&h, 3);
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    button(&mut h, from, true);
+    changes(&mut h);
+    let moved = || vec![ShapeChange::Moved { channel: DIO3 }];
+    for (dx, want, change) in [
+        (1.0, 0, vec![]),
+        (2.0, tick, moved()),
+        (4.0, tick, vec![]),
+        (5.0, 2 * tick, moved()),
+    ] {
+        h.event(egui::Event::PointerMoved(from + vec2(dx, 0.0)));
+        h.step();
+        assert_eq!(offset(&mut h, DIO3), want, "{dx} points");
+        assert_eq!(
+            changes(&mut h),
+            change,
+            "{dx} points: a move within a tick changes nothing"
+        );
+    }
+    button(&mut h, from + vec2(5.0, 0.0), false);
+    assert_eq!(asked(&h), [(DIO3, 2 * tick)]);
+    landed_moved(&mut h);
+    press(&mut h, Modifiers::NONE, egui::Key::ArrowRight);
+    assert_eq!(
+        offset(&mut h, DIO3),
+        3 * tick,
+        "a point's worth is less than its tick"
+    );
 }
 
 /// Verge's pulsed fixture with under_range high from 0.5 s to 0.52 s of each second, in a lane
@@ -308,7 +354,7 @@ fn a_grip_dragged_over_another_row_moves_its_row_there_and_stays_under_the_point
 #[test]
 fn a_grips_keys_move_its_channel_a_points_worth_ten_with_shift_and_its_row_up_or_down() {
     let (mut h, _gate) = shaped(pulsed().write(), true);
-    let step = key_step(per(&h), false);
+    let step = key_step(per(&h), false, Ratio::ONE);
     let node = h.get_by_label_contains("Move DIO3,");
     assert_eq!(node.accesskit_node().role_description(), Some("move grip"));
     node.focus();
@@ -430,7 +476,7 @@ fn a_bars_keys_move_its_end_and_home_and_end_keep_the_datas_own() {
     h.state_mut().state.window = Window::At(0..length);
     answered(&mut h, 0..length);
     h.run_steps(2);
-    let step = key_step(per(&h), false);
+    let step = key_step(per(&h), false, Ratio::ONE);
     h.get_by_label("Start of what is kept of DIO3").focus();
     h.step();
     changes(&mut h);

@@ -220,7 +220,7 @@ fn a_groups_grip_held_at_the_plots_edge_scrolls_the_window_that_way() {
 #[test]
 fn a_groups_grips_keys_move_it_a_points_worth_ten_with_shift_and_give_the_moves_at_once() {
     let (mut h, _gate) = grouped();
-    let step = key_step(PER as f64, false);
+    let step = key_step(PER as f64, false, Ratio::ONE);
     let node = h.get_by_label_contains("Move second,");
     assert_eq!(node.accesskit_node().role_description(), Some("move grip"));
     assert_eq!(

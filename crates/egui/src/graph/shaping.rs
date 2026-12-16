@@ -227,6 +227,21 @@ impl Graph<'_> {
         self.shape.as_deref().map_or(0, |s| s.offset(channel))
     }
 
+    /// The channel's step in the host's shape: the axis ticks one tick of its source spans, which
+    /// its own move lands on whole numbers of.
+    fn own_step(&self, channel: usize) -> Ratio {
+        self.shape
+            .as_deref()
+            .map_or(Ratio::ONE, |s| s.step(channel))
+    }
+
+    /// Where the channel's own move of `ticks` lands in the host's shape (`ShapeState::landed`).
+    fn landed(&self, channel: usize, ticks: i64) -> i64 {
+        self.shape
+            .as_deref()
+            .map_or(ticks, |s| s.landed(channel, ticks))
+    }
+
     /// The channel's whole move in the host's shape, its group's alignment with its own: where its
     /// row draws it.
     fn whole_move(&self, channel: usize) -> i64 {
@@ -502,11 +517,11 @@ impl Graph<'_> {
             if g.has_focus() {
                 let mut now = offset;
                 for (key, shift) in take_keys(ui, &GRIP_KEYS) {
-                    let by = key_step(view.per, shift);
+                    let by = key_step(view.per, shift, self.own_step(c));
                     match key {
                         Key::ArrowLeft | Key::ArrowRight => {
                             let sign = if key == Key::ArrowLeft { -1 } else { 1 };
-                            now = now.saturating_add(sign * by);
+                            now = self.landed(c, now.saturating_add(sign * by));
                             edits.push(Edit::Offset(c, now));
                             moved = Some(c);
                         }
@@ -552,6 +567,7 @@ impl Graph<'_> {
                     }
                     _ => to,
                 };
+                let to = self.landed(c, to);
                 if to != offset {
                     edits.push(Edit::Offset(c, to));
                     moved = Some(c);
@@ -595,7 +611,7 @@ impl Graph<'_> {
                 let mut to = None;
                 if b.has_focus() {
                     for (key, shift) in take_keys(ui, &BAR_KEYS) {
-                        let by = key_step(view.per, shift);
+                        let by = key_step(view.per, shift, Ratio::ONE);
                         let now = to.unwrap_or(bar.own);
                         to = match (key, bar.end) {
                             (Key::ArrowLeft, _) => Some(now.saturating_sub(by)),
@@ -756,7 +772,7 @@ impl Graph<'_> {
         let mut to = None;
         if r.has_focus() {
             for (key, shift) in take_keys(ui, &HEAD_KEYS) {
-                let by = key_step(f.view.per, shift);
+                let by = key_step(f.view.per, shift, Ratio::ONE);
                 let at = to.unwrap_or(now);
                 to = Some(match key {
                     Key::ArrowLeft => at.saturating_sub(by),

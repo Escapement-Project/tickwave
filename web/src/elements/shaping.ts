@@ -7,9 +7,9 @@ import { parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
-import { alignedBy, gripLabel, heldKeep, keyStep, snap } from "../shape-rules.ts";
+import { alignedBy, gripLabel, heldKeep, keyStep, onSourceTicks, snap } from "../shape-rules.ts";
 import { ShapedSource } from "../shaped-source.ts";
-import { channelStart, readingStep } from "../source.ts";
+import { channelStart, readingStep, type Ratio } from "../source.ts";
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import type { Loaded } from "./base.ts";
 
@@ -276,10 +276,12 @@ export class ShapingEditor {
     if (raw) this.#host.setLoaded({ ...this.#host.loaded()!, annotations: this.#moved(raw) });
   }
 
-  /** Moves channel `i` to `to` ticks of its own from where the recording has it. */
+  /** Moves channel `i` to `to` ticks of its own from where the recording has it, landed on whole
+   * ticks of its source as Save rounds a move (`onSourceTicks`). */
   #moveChannel(i: number, to: number): void {
-    if (!this.#shaped || !Number.isFinite(to) || this.#derived(i)) return;
-    this.#shift(i, Math.round(to) - this.#own(i));
+    const info = this.#asLoaded?.info;
+    if (!this.#shaped || !info || !Number.isFinite(to) || this.#derived(i)) return;
+    this.#shift(i, onSourceTicks(Math.round(to), readingStep(info, [i])) - this.#own(i));
   }
 
   /** Aligns group `name` at `to` ticks from where the recording has it: every channel in it moves. */
@@ -369,9 +371,10 @@ export class ShapingEditor {
     return snap(rows(true), rows(false), by, { from: Math.ceil(start), to: Math.floor(end) + 1 }, px * this.#host.plot.perPx);
   }
 
-  /** How far a key moves a grip or a trim: about a pixel, or ten with Shift. */
-  #keyStep(shift: boolean): number {
-    return keyStep(this.#host.plot.perPx, shift);
+  /** How far a key moves a grip or a trim: about a pixel, or ten with Shift; a channel's grip by
+   * whole ticks of its source, whose tick spans `step` of the axis's. */
+  #keyStep(shift: boolean, step?: Ratio): number {
+    return keyStep(this.#host.plot.perPx, shift, step);
   }
 
   /** Each shown row's grip and trim handles, and each group's head grip, where the rows lie. */
@@ -519,7 +522,8 @@ export class ShapingEditor {
       const at = this.#host.plot.tracks.findIndex((t) => t.index === i);
       let change: "move" | "order";
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        this.#moveChannel(i, this.#own(i) + (e.key === "ArrowLeft" ? -1 : 1) * this.#keyStep(e.shiftKey));
+        const by = this.#keyStep(e.shiftKey, readingStep(this.#asLoaded!.info, [i]));
+        this.#moveChannel(i, this.#own(i) + (e.key === "ArrowLeft" ? -1 : 1) * by);
         change = "move";
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         this.#reorder(i, at + (e.key === "ArrowUp" ? -1 : 1));

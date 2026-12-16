@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::shape::on_source_ticks;
+
 /// The time on screen, in ticks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Window {
@@ -111,8 +114,10 @@ impl ViewState {
 /// `ViewState`: each channel's move along the axis, in ticks, later where positive, and the span of
 /// its own data it keeps, in its own ticks before the move. Channels may move together in groups,
 /// each one input of a merge: a group's alignment moves every channel of it on top of its own
-/// move. The graph draws each row at its whole move and fades the parts outside its kept span; the
-/// host sets all of these, and so may the graph.
+/// move. In a merge a channel's own move lands on whole ticks of its source, as Save writes it,
+/// where the host gives each channel's step (`set_steps`); an alignment takes any merged tick. The
+/// graph draws each row at its whole move and fades the parts outside its kept span; the host sets
+/// all of these, and so may the graph.
 ///
 /// ```
 /// # use escapement_tickwave_egui::ShapeState;
@@ -131,6 +136,8 @@ pub struct ShapeState {
     keeps: Keyed<Range<i64>>,
     groups: Vec<(String, Vec<usize>)>,
     aligns: Keyed<i64>,
+    /// Each channel's step, by index: the axis ticks one tick of its source spans.
+    steps: Vec<Ratio>,
 }
 
 /// Values by channel or group, in key order: a shape holds a handful, so a sorted list does
@@ -183,12 +190,31 @@ impl ShapeState {
     }
 
     /// Moves channel `channel` by `ticks` from where the recording has it, in place of the move
-    /// it had; 0 leaves it where the recording has it.
+    /// it had, landed on whole ticks of its source (`landed`); 0 leaves it where the recording has
+    /// it.
     pub fn set_offset(&mut self, channel: usize, ticks: i64) {
-        match ticks {
+        match self.landed(channel, ticks) {
             0 => self.offsets.remove(channel),
-            _ => self.offsets.insert(channel, ticks),
+            ticks => self.offsets.insert(channel, ticks),
         }
+    }
+
+    /// Each channel's step, by index: the axis ticks one tick of its source spans, its source's
+    /// `m`. A channel's own move lands on whole ticks of its source; one past the last, or with
+    /// none given, ticks with the axis.
+    pub fn set_steps(&mut self, steps: Vec<Ratio>) {
+        self.steps = steps;
+    }
+
+    /// Channel `channel`'s step (`set_steps`): 1 where none is given.
+    pub fn step(&self, channel: usize) -> Ratio {
+        self.steps.get(channel).copied().unwrap_or(Ratio::ONE)
+    }
+
+    /// Where an own move of channel `channel` by `ticks` lands: on whole ticks of its source, as
+    /// Save rounds a move (`shape::on_source_ticks`).
+    pub fn landed(&self, channel: usize, ticks: i64) -> i64 {
+        on_source_ticks(ticks, self.step(channel))
     }
 
     /// The span of channel `channel`'s own data it keeps, in its own ticks; None keeps all of it.
