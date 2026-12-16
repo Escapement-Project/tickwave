@@ -1,7 +1,8 @@
 //! The view's queries on small recordings, as instructions and estimated cycles under Callgrind.
 //! Each set-up opens the recording and, for a warm query, asks it once first, so the bench counts
-//! the query alone. `merge_clocked` and `merge_shared` count the cursors a decoder's wire input
-//! reads instead, and `period_counter` and `periods_over_blocks` a span's periods.
+//! the query alone. `merge_clocked`, `merge_on_timeline` and `merge_shared` count the cursors a
+//! decoder's wire input reads instead, and `period_counter` and `periods_over_blocks` a span's
+//! periods.
 use std::hint::black_box;
 use std::ops::Range;
 use std::sync::Arc;
@@ -474,6 +475,39 @@ fn merge_clocked((rec, mut merge): (Recording, Merge)) -> usize {
     black_box(seen)
 }
 
+/// The clock's DIO0 to DIO3 from their start, DIO0 moved `by` ticks later, a whole number of
+/// their source's: a merge over them as a wire source makes it.
+fn on_timeline(by: i64) -> (Recording, Merge) {
+    let rec = open(Capture::Clock).moved(&[(DIO0, by)]).unwrap();
+    let merge = merge_of(&rec, DIO0..DIO0 + 4);
+    (rec, merge)
+}
+
+// `merge_clocked` over four ports bounded on their source's timeline, as a wire source bounds
+// them: as recorded, and with DIO0 moved apart from the other three.
+#[library_benchmark]
+#[bench::four_ports(args = (0,), setup = on_timeline)]
+#[bench::one_moved_apart(args = (1_000,), setup = on_timeline)]
+fn merge_on_timeline((rec, mut merge): (Recording, Merge)) -> usize {
+    let cancel = AtomicBool::new(false);
+    let (mut groups, mut seen, mut from) = (Groups::new(), 0, 0i64);
+    while seen < 100_000 {
+        groups.clear();
+        let b = merge
+            .next_in(
+                &rec,
+                Until::Source(from + WINDOW),
+                &TURN,
+                &cancel,
+                &mut groups,
+            )
+            .unwrap();
+        seen += groups.len();
+        from = b.reached;
+    }
+    black_box(seen)
+}
+
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
@@ -609,6 +643,7 @@ library_benchmark_group!(
     name = view,
     benchmarks = [
         merge_clocked,
+        merge_on_timeline,
         merge_shared,
         query_warm,
         query_cold,
