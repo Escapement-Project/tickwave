@@ -12,6 +12,7 @@ import { ShapedSource } from "../shaped-source.ts";
 import { channelStart, readingStep, type Ratio } from "../source.ts";
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import type { Loaded } from "./base.ts";
+import type { Moves } from "../decode/protocol.ts";
 
 /** A channel's grip's width, in the names column. */
 export const GRIP_PX = 14;
@@ -101,7 +102,7 @@ export class ShapingEditor {
   /** Each channel moved while the view shapes, by its name in the recording, and its move in
    * ticks, its group's alignment and a derived channel's operand's move included; none while it
    * doesn't shape. */
-  get moves(): readonly (readonly [string, number])[] {
+  get moves(): Moves {
     const s = this.#shaped;
     const channels = this.#asLoaded?.info.channels;
     if (!this.#on || !s || !channels) return [];

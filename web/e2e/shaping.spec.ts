@@ -551,7 +551,7 @@ test("on the Open page, a Time typed starts the decode again with the move once 
   const recipe = SWD.replace('SWCLK = "SWCLK", SWDIO = "SWDIO"', 'SWCLK = "digital_3_0", SWDIO = "digital_3_1"');
   await setRecipe(view, recipe);
   await expect.poll(() => decoderIds(view)).toEqual(["swd"]);
-  await view.evaluate((v, [s, e]) => (v as HTMLElement & { setWindow(s: number, e: number): void }).setWindow(s, e), [377_000_000, 377_300_000]);
+  await show(view, 377_000_000, 377_300_000);
   await selectOn(view, "swd/transfer/377095057");
   const moved = page.getByLabel("Move digital_3_0 by");
   await openTimes(page, "digital_3_0");
