@@ -20,11 +20,12 @@ use escapement_tickwave_format::model::Ratio;
 use crate::ChannelInfo;
 use crate::probe::percent;
 use crate::readouts::{format_interval, grouped};
+use crate::recording::{Error, Recording};
 use crate::scale::ValueRange;
 
 mod fold;
 
-pub use fold::{Fold, annotation_given};
+pub use fold::{Fold, annotation_given, named_span};
 
 /// The opacity of a pixel one occurrence of many passed through, so it still shows.
 const FLOOR: f64 = 0.2;
@@ -178,6 +179,19 @@ impl Persistence {
     /// fold's counts and the key count by.
     pub fn anchors(&self) -> &[Anchor] {
         &self.anchors
+    }
+
+    /// Whether a host folds it only with the decoders bound: an anchor of decoded items, a paint
+    /// filter where `rec`'s sidecar has analyses that may drive it, or a span `@<id>` that names an
+    /// alias of a decoded item, as an id no annotation of the sidecar has does (`named_span`).
+    pub fn decodes(&self, rec: &Recording) -> Result<bool, Error> {
+        let decoded = (self.anchors.iter()).any(|a| matches!(a, Anchor::Decoded { .. }));
+        let analyses = rec.analyses().is_ok_and(|(a, _)| !a.is_empty());
+        let alias = match &self.span {
+            Some(SpanOf::Annotation { id }) => named_span(rec, id)?.is_none(),
+            _ => false,
+        };
+        Ok(decoded || (analyses && self.paint.is_some()) || alias)
     }
 
     /// `p` with its channels by index, `digital` saying which are digital; None where `index`

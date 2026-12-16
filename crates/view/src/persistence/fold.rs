@@ -1053,6 +1053,24 @@ pub fn annotation_given(
     Ok(given)
 }
 
+/// The extent of the annotation `id` names in `rec`'s sidecar, a point's its tick alone, as a
+/// table's `span = "@<id>"` takes it; None where no annotation has that id, as for an alias of a
+/// decoded item, which only a decode resolves. Read a page of markers at a time.
+pub fn named_span(rec: &Recording, id: &str) -> Result<Option<Range<i64>>, Error> {
+    let mut after = None;
+    loop {
+        let page = rec.try_markers(0..rec.length(), after, MARKERS_A_PAGE)?;
+        if let Some(m) = page.entries.iter().find(|m| m.annotation.id == id) {
+            let (start, end) = (m.annotation.start, m.annotation.end);
+            return Ok(Some(start..end.unwrap_or(start).max(start + 1)));
+        }
+        match page.next {
+            Some(next) => after = Some(next),
+            None => return Ok(None),
+        }
+    }
+}
+
 /// Whether a fold can say whether an occurrence at `t` is kept: with no paint filter, or with the
 /// paint given whole past `t`, all of it or before `through`.
 fn decides(painted: bool, done: bool, through: i64, t: i64) -> bool {

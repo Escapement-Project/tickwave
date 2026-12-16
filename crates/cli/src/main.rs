@@ -2151,14 +2151,14 @@ fn check_annotations(
         [] => None,
         _ => Some(with_files(recording, &files)?),
     };
-    // The views asked for that need the decode, by `persistence::decodes`, as the check and a
+    // The views asked for that need the decode, by `Persistence::decodes`, as the check and a
     // render take them.
     let mut decoded = vec![];
     if let Some(rec) = &rec {
         let tables = rec.persistences()?;
         for id in persistence {
             if let Some(t) = tables.iter().find(|t| t.id() == id)
-                && persistence::decodes(rec, t)?
+                && t.decodes(rec)?
             {
                 decoded.push(id.clone());
             }

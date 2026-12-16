@@ -9,22 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::Result;
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_render::{Ask, Decode, Error, render_with};
-use escapement_tickwave_view::persistence::{Anchor, Persistence, SpanOf, key_words};
+use escapement_tickwave_view::persistence::{Anchor, key_words};
 use escapement_tickwave_view::{ChannelKind, Recording};
-
-/// Whether table `t` of `rec`'s sidecar needs the decode: an anchor of decoded items, a `paint` an
-/// analysis of the sidecar may drive, or a span `@<id>` that names an alias of a decoded item, as
-/// an id no annotation of the sidecar has names. `annotations check --persistence` and `tickwave
-/// render --persistence` bind the decoders where it does, and only there.
-pub fn decodes(rec: &Recording, t: &Persistence) -> Result<bool> {
-    let decoded = (t.anchors().iter()).any(|a| matches!(a, Anchor::Decoded { .. }));
-    let analyses = rec.analyses().is_ok_and(|(a, _)| !a.is_empty());
-    let alias = match t.span() {
-        Some(SpanOf::Annotation { id }) => !names_annotation(rec, id)?,
-        _ => false,
-    };
-    Ok(decoded || (analyses && t.paint().is_some()) || alias)
-}
 
 /// Each of `ids`, a `[[persistence]]` table of `rec`'s sidecar, folded until each of its anchors
 /// has an occurrence in its span, decoding through `registry` where it needs to: the ids that
@@ -49,7 +35,7 @@ pub fn check(
         if skip(id) {
             continue;
         }
-        let decode = match decodes(rec, table)? {
+        let decode = match table.decodes(rec)? {
             true => Decode::bind(rec, registry, None, None)?,
             false => None,
         };
@@ -95,22 +81,6 @@ pub fn check(
         }
     }
     Ok(checked)
-}
-
-/// Whether `rec`'s sidecar gives an annotation, hand-written or generated, the id `id`; where it
-/// doesn't, a span `@<id>` names an alias of a decoded item, which the decode finds.
-pub fn names_annotation(rec: &Recording, id: &str) -> Result<bool> {
-    let mut after = None;
-    loop {
-        let page = rec.try_markers(0..rec.length(), after, 1 << 12)?;
-        if page.entries.iter().any(|m| m.annotation.id == id) {
-            return Ok(true);
-        }
-        match page.next {
-            Some(next) => after = Some(next),
-            None => return Ok(false),
-        }
-    }
 }
 
 /// The channel an edge anchor is on, where this version can't read it.
@@ -372,7 +342,7 @@ traces = [{ channel = "SWCLK" }{trace}]
         let tables = rec.persistences().unwrap();
         let decodes = |id: &str| {
             let t = tables.iter().find(|t| t.id() == id).unwrap();
-            decodes(&rec, t).unwrap()
+            t.decodes(&rec).unwrap()
         };
         assert!(!decodes("hand"));
         assert!(decodes("alias") && decodes("reads") && decodes("painted"));

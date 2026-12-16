@@ -16,7 +16,7 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
     Anchor, Fold, Given, Grid, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid, SpanOf,
-    anchor_rule, annotation_given, key_words, rows, shades, unbound_analysis_words,
+    anchor_rule, annotation_given, key_words, named_span, rows, shades, unbound_analysis_words,
     undeclared_kind_words, undeclared_role_words,
 };
 use escapement_tickwave_view::roles::Dash;
@@ -36,8 +36,6 @@ const KEY_LINE: f64 = LABEL_PX + 3.0;
 /// A key's swatch's height, and the room after it, in CSS px.
 const SWATCH_HEIGHT: f64 = 8.0;
 const SWATCH_GAP: f64 = 4.0;
-/// Markers a page of the search for an annotation the span names.
-const MARKERS_A_PAGE: usize = 1 << 12;
 
 /// A decoded anchor's place among the table's anchors, and the lane and kind the walk looks for.
 type Looked = (usize, (usize, KindId));
@@ -469,16 +467,8 @@ fn span_of(
         Some(SpanOf::Annotation { id }) => id,
         _ => return Ok(0..rec.length()),
     };
-    let mut after = None;
-    loop {
-        let page = rec.try_markers(0..rec.length(), after, MARKERS_A_PAGE)?;
-        if let Some(m) = page.entries.iter().find(|m| m.annotation.id == *id) {
-            return Ok(point(m.annotation.start, m.annotation.end));
-        }
-        match page.next {
-            Some(next) => after = Some(next),
-            None => break,
-        }
+    if let Some(span) = named_span(rec, id)? {
+        return Ok(span);
     }
     // The format check's words where the id is no alias either.
     let none = || Error::Persistence(format!("span names no annotation {id:?}"));

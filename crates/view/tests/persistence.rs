@@ -384,3 +384,73 @@ fn tables_given_alone_replace_those_declared_before_and_the_last_given_win() {
         "{refused}"
     );
 }
+
+/// An id names its annotation's extent, hand-written or a generator's line by its full id; a
+/// point's is its tick alone. An id no annotation has names none.
+#[test]
+fn an_id_names_its_annotations_extent_and_a_point_its_tick_alone() {
+    let rec = common::open(&written(".3"));
+    let named = |id: &str| persistence::named_span(&rec, id).unwrap();
+    assert_eq!(named("first"), Some(100..200));
+    assert_eq!(named("dec/x/5"), Some(5..6));
+    assert_eq!(named("x/5"), None, "a generated line by its full id alone");
+    assert_eq!(named("dec/x/199"), Some(199..200));
+    assert_eq!(named("nothing"), None);
+
+    // Past the first page of markers the search reads, 4,096: 5,000 annotations, the last found.
+    let file = written(".3");
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    let mut hand = format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n");
+    for k in 0..5000 {
+        hand += &format!("\n[[annotation]]\nid = \"a{k}\"\nstart = {}\n", k % 1000);
+    }
+    let rec = common::open(&file).with_sidecar(&hand, &[]).unwrap();
+    assert_eq!(
+        persistence::named_span(&rec, "a4999").unwrap(),
+        Some(999..1000)
+    );
+}
+
+/// A table needs the decoders for an anchor of decoded items, for a paint filter where the
+/// sidecar has an analysis that may drive it, and for a span naming an alias of a decoded item;
+/// not for an edge's anchor, a paint filter with no analysis, or a span naming an annotation.
+#[test]
+fn a_table_decodes_where_an_anchor_its_paint_or_its_span_needs_the_decoders() {
+    let file = written(".3");
+    let decodes = |rec: &Recording, id: &str| {
+        let tables = rec.persistences().unwrap();
+        let t = tables.iter().find(|t| t.id() == id).unwrap();
+        t.decodes(rec).unwrap()
+    };
+    let bundled = common::open(&file);
+    // `eye` paints C, which the bundle's `wire` reads; `writes` spans `@first`, an annotation.
+    assert!(decodes(&bundled, "eye"));
+    assert!(!decodes(&bundled, "writes"));
+    assert!(decodes(&bundled, "transfers"));
+
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    let sidecar = |decode: bool, body: &str| {
+        let wire = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+                    inputs = { SWCLK = \"D\", SWDIO = \"C\" }\n\n\
+                    [[annotation]]\nid = \"read\"\nref = \"wire/transfer/5\"\n\n";
+        let hand = format!(
+            "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+             [[role]]\nname = \"probe\"\n\n{}{body}",
+            if decode { wire } else { "" }
+        );
+        common::open(&file).with_sidecar(&hand, &[]).unwrap()
+    };
+    let table = |id: &str, more: &str| {
+        format!(
+            "[[persistence]]\nid = \"{id}\"\nanchor = \"D:rise\"\naround = \"-1ms..1ms\"\n{more}\
+             traces = [{{ channel = \"D\" }}]\n\n"
+        )
+    };
+    let painted = table("painted", "paint = { channel = \"C\", role = \"probe\" }\n");
+    let none = sidecar(false, &painted);
+    assert!(!decodes(&none, "painted"), "no analysis to drive the paint");
+    let body = [table("edge", ""), table("alias", "span = \"@read\"\n")].concat();
+    let wire = sidecar(true, &body);
+    assert!(!decodes(&wire, "edge"));
+    assert!(decodes(&wire, "alias"));
+}
