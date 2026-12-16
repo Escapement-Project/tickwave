@@ -1495,7 +1495,7 @@ const MOVED_RECORD: &str = "the recording is read with channels moved, and its d
 /// `m` with its source's ticks placed `d` axis ticks later: `along` of them by its origin, and the
 /// rest, which `Recording::moved` keeps to a whole number of its source's ticks, on its source's
 /// timeline, by its offset.
-pub(crate) fn moved_map(m: Mapping, d: i64, along: i64) -> Mapping {
+fn moved_map(m: Mapping, d: i64, along: i64) -> Mapping {
     if d == 0 {
         return m;
     }
@@ -2137,17 +2137,11 @@ impl Recording {
             .unwrap_or(0)
     }
 
-    /// The part of channel `c`'s move its mapping takes by its origin.
-    fn along(&self, c: usize) -> i64 {
-        (self.moved.as_ref())
-            .and_then(|m| m.along.get(c).copied())
-            .unwrap_or(0)
-    }
-
     /// Channel `c`'s stored mapping `m`, moved: a whole number of its source's ticks of its move
     /// on its source's timeline.
     pub(crate) fn moved_mapping(&self, c: usize, m: Mapping) -> Mapping {
-        moved_map(m, self.shift(c), self.along(c))
+        let along = (self.moved.as_ref()).and_then(|m| m.along.get(c).copied());
+        moved_map(m, self.shift(c), along.unwrap_or(0))
     }
 
     /// Each stored channel, then each derived one; a channel's index here is the one a query
@@ -2548,10 +2542,6 @@ impl Recording {
             }
         }
         let any = by.iter().any(|&d| d != 0);
-        let along = match any {
-            true => parts_by_origin(self, &by),
-            false => Vec::new(),
-        };
         // The extent this recording found holds for a copy only where neither moved.
         let fresh = |extent: &OnceLock<Option<Range<i64>>>| match any || self.is_moved() {
             true => OnceLock::new(),
@@ -2585,7 +2575,7 @@ impl Recording {
             moved: any.then(|| {
                 Box::new(Moved {
                     gaps: by.iter().map(|_| OnceLock::new()).collect(),
-                    along,
+                    along: parts_by_origin(self, &by),
                     moves: by,
                     markers: OnceLock::new(),
                 })

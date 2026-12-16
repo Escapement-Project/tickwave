@@ -186,7 +186,7 @@ impl DigitalCursor {
     ) -> Result<Self, Error> {
         let d = rec.shift(channel);
         let cur = Self::seek_at(rec, channel, t.saturating_sub(d), budget, cancel);
-        Ok(cur.map_err(|e| moved_error(e, d))?.moved_by(rec, d))
+        Ok(cur.map_err(|e| moved_error(e, d))?.moved_by(rec))
     }
 
     /// `seek` to axis tick `t` of the channel's data unmoved, on a cursor that gives its ticks
@@ -292,9 +292,9 @@ impl DigitalCursor {
         })
     }
 
-    /// It, giving its ticks moved `d` later.
-    fn moved_by(mut self, rec: &Recording, d: i64) -> Self {
-        self.shift = d;
+    /// It, giving its ticks moved as `rec` moves its channel.
+    fn moved_by(mut self, rec: &Recording) -> Self {
+        self.shift = rec.shift(self.channel);
         self.map = rec.moved_mapping(self.channel, self.unmoved);
         self
     }
@@ -325,7 +325,7 @@ impl DigitalCursor {
             ));
         }
         let cur = Self::seek_at(rec, channel, t, budget, cancel);
-        let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(rec, d);
+        let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(rec);
         // Seeking by axis tick can land on an earlier source tick that shares it.
         let mut skipped = Vec::new();
         loop {
@@ -652,7 +652,7 @@ pub fn whole_line(
     // From the start of the channel's data, wherever its move puts it.
     let d = rec.shift(c);
     let cur = DigitalCursor::seek_at(rec, c, 0, &budget, cancel);
-    let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(rec, d);
+    let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(rec);
     let mut out: Vec<Stretch> = Vec::new();
     let mut open: Option<Stretch> = None;
     let mut seen = Vec::new();
