@@ -60,8 +60,8 @@ pub struct Look {
 
 /// What the page gives: the span `@<id>` names where it is the page's annotation, each `#<kind>`
 /// anchor's starts by its place in the table's anchors, the annotation paint on the paint
-/// filter's channel, the roles the sidecar declares, and whether the view's decode session feeds
-/// the fold.
+/// filter's channel, the roles the sidecar declares, whether the view's decode session feeds
+/// the fold, and whether the view shows any channel moved, which the fold doesn't follow.
 #[derive(Deserialize)]
 struct GivenIn {
     #[serde(default)]
@@ -74,7 +74,13 @@ struct GivenIn {
     roles: Vec<String>,
     #[serde(default)]
     decode: bool,
+    #[serde(default)]
+    moved: bool,
 }
+
+/// Why a fold refuses while the view shows a channel moved: it reads the recording as converted.
+const MOVED: &str =
+    "it folds the capture as converted: Save the capture to fold its channels moved";
 
 /// A stretch of annotation paint, `arrival` its annotation's place in sidecar order.
 #[derive(Deserialize)]
@@ -251,6 +257,9 @@ impl Persist {
             && self.span.is_none()
         {
             self.refused = Some(format!("span names no annotation {id:?}"));
+        }
+        if g.moved {
+            self.refused = Some(MOVED.into());
         }
         (given.through, given.done) = match waits && g.decode {
             true => (i64::MIN, false),
