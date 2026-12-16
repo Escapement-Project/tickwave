@@ -3349,7 +3349,8 @@ fn a_wire_ports_chooser_puts_it_on_another_channel() {
 }
 
 /// With the graph showing the channels under other names, a wire port's chooser shows them under
-/// those names, while the port reads the channel by its own name.
+/// those names, while the port reads the channel by its own name, and the dialog's words on two
+/// ports on one channel name it as the chooser does.
 #[test]
 fn a_wire_ports_chooser_shows_the_names_the_graph_shows() {
     use egui::accesskit::Role;
@@ -3391,6 +3392,44 @@ fn a_wire_ports_chooser_shows_the_names_the_graph_shows() {
         ),
         "read by its own name"
     );
+    // Both ports on one channel: the dialog says so by the name the graph shows it under.
+    stepped(&mut h, "bound again", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::open_form(&mut h, "SWD");
+    let t = Instant::now();
+    while h.query_all_by_label("decoded: 0 items").next().is_none() {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    h.get_by_label("SWCLK and SWDIO are on the same channel, DATA.");
+}
+
+/// Where the graph shows two channels under one name, the dialog's words name each by its own,
+/// which tells them apart.
+#[test]
+fn channels_shown_alike_are_named_by_their_own_names_in_the_dialogs_words() {
+    let one = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"SWDIO\", SWDIO = \"SWDIO\" }\n";
+    let mut h = configuring(one, 0..1_000_000);
+    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
+    h.state_mut().names = vec![(clk, "WIRE"), (dio, "WIRE")];
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::open_form(&mut h, "SWD");
+    let t = Instant::now();
+    while h.query_all_by_label("decoded: 0 items").next().is_none() {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded nothing");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
 }
 
 /// Escape in the decoder dialog while one of its dropdowns is open closes the dropdown alone;

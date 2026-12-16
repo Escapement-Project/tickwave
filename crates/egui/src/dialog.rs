@@ -25,6 +25,7 @@ use escapement_tickwave_present::decoding::{
     Change, Running, held, not_bound, on_channels, pass_says,
 };
 
+use crate::decode::shown_as;
 use crate::palette::Palette;
 use crate::panel::pick::{self, Choice, Pick};
 
@@ -89,9 +90,7 @@ pub(crate) struct Stack<'a> {
 impl Stack<'_> {
     /// The name channel `c` shows under: the host's, else its own.
     fn name<'c>(&'c self, c: &'c str) -> &'c str {
-        (self.shown.iter())
-            .find(|(r, _)| *r == c)
-            .map_or(c, |(_, n)| n)
+        shown_as(self.shown, c)
     }
 }
 

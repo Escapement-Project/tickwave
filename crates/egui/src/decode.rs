@@ -25,7 +25,7 @@ use egui::{
     Button, Color32, CursorIcon, EventFilter, Id, Key, Modifiers, Popup, Rect, Response, Role,
     Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::recipe::{Recipe, Registry};
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
 use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::Open;
@@ -46,7 +46,9 @@ pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
 pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
-pub(crate) use escapement_tickwave_present::decoding::{Asked, Change, Running, bring, tab_added};
+pub(crate) use escapement_tickwave_present::decoding::{
+    Asked, Change, Running, bring, tab_added, why_none,
+};
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
 
@@ -1861,6 +1863,42 @@ fn panel(
     }
 }
 
+/// Why lane `k`, bound to `inputs`, may decode nothing (`Running::why_none`), its channels under the
+/// names `shown` gives them, each name the recording's of one channel only; where two channels
+/// would read alike, under their own.
+fn why_none_shown(
+    r: &Running,
+    k: usize,
+    inputs: &[(String, recipe::Input)],
+    shown: &[(&str, &str)],
+) -> Option<String> {
+    let names: Vec<&str> = r.channels.iter().map(|c| shown_as(shown, c)).collect();
+    let apart = (names.iter().enumerate()).all(|(i, n)| !names[..i].contains(n));
+    if shown.is_empty() || !apart {
+        return r.why_none(k);
+    }
+    let named: Vec<(String, recipe::Input)> = (inputs.iter())
+        .map(|(port, input)| match input {
+            recipe::Input::Channel(c) => {
+                let c = shown_as(shown, c).to_owned();
+                (port.clone(), recipe::Input::Channel(c))
+            }
+            other => (port.clone(), other.clone()),
+        })
+        .collect();
+    why_none(&named, |n| {
+        let own = (r.channels.iter()).find(|c| shown_as(shown, c) == n);
+        r.edges_of(own.map_or(n, String::as_str))
+    })
+}
+
+/// The name channel `c` shows under: `shown`'s, else its own.
+pub(crate) fn shown_as<'a>(shown: &[(&'a str, &'a str)], c: &'a str) -> &'a str {
+    (shown.iter())
+        .find(|(of, _)| *of == c)
+        .map_or(c, |&(_, n)| n)
+}
+
 /// The decoder dialog where open, its channels under the names the graph shows them under,
 /// `names` on `viewer`'s channels; then what it, a track's name or the host's menu asked of the
 /// decode this frame: the recording's tables in place of the reader's analyses or the reader's
@@ -1888,6 +1926,10 @@ fn dialog(
     let mut change = None;
     state.dialog.refocus(ui.ctx());
     if state.dialog.is_open() {
+        let channels = viewer.facts().channels;
+        let shown: Vec<(&str, &str)> = (names.iter())
+            .filter_map(|&(c, n)| Some((channels.get(c)?.name.as_str(), n)))
+            .collect();
         let configured = (r.lanes.iter().enumerate())
             .map(|(k, l)| {
                 let id = r.host.name(l.id);
@@ -1905,14 +1947,10 @@ fn dialog(
                     items: r.items(k),
                     record: r.recorded(k),
                     record_said: r.recorded_plainly(k),
-                    why_none: r.why_none(k),
+                    why_none: why_none_shown(r, k, inputs, &shown),
                     recorded: r.settings_in_bound(k, started).unwrap_or_default(),
                 }
             })
-            .collect();
-        let channels = viewer.facts().channels;
-        let shown: Vec<(&str, &str)> = (names.iter())
-            .filter_map(|&(c, n)| Some((channels.get(c)?.name.as_str(), n)))
             .collect();
         let stack = Stack {
             analyses: configured,
