@@ -13,8 +13,8 @@ use escapement_tickwave_present::decoding::cite::Cited;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
-    Anchor, Fold, Given, Grid, PIXELS_AT_MOST, PaintFrom, PaintSpan, Persistence, Progress, Row,
-    RowGrid, SpanOf, rows, shade, unbound_analysis_words, undeclared_kind_words,
+    Anchor, Fold, Given, Grid, MOVED, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan, Persistence,
+    Progress, Row, RowGrid, SpanOf, rows, shade, unbound_analysis_words, undeclared_kind_words,
     undeclared_role_words, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
@@ -77,10 +77,6 @@ struct GivenIn {
     #[serde(default)]
     moved: bool,
 }
-
-/// Why a fold refuses while the view shows a channel moved: it reads the recording as converted.
-const MOVED: &str =
-    "it folds the capture as converted: Save the capture to fold its channels moved";
 
 /// A stretch of annotation paint, `arrival` its annotation's place in sidecar order.
 #[derive(Deserialize)]
@@ -250,7 +246,7 @@ impl Persist {
             .collect();
         let waits = matches!(self.walk, Walk::Waiting | Walk::Walking(_));
         if !g.decode && waits {
-            self.refused = Some("it needs the decoders, and the view's decode didn't bind".into());
+            self.refused = Some(NO_DECODE.into());
         }
         if !g.decode
             && let Some(SpanOf::Annotation { id }) = self.table.span()

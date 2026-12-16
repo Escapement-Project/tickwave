@@ -554,6 +554,15 @@ pub fn waiting_words(needs: &Needs, decode: Option<&str>) -> Option<String> {
     })
 }
 
+/// Why a fold refuses while its view shows a channel moved, as a shaped capture does: it reads the
+/// recording as converted.
+pub const MOVED: &str =
+    "it folds the capture as converted: Save the capture to fold its channels moved";
+
+/// Why a fold refuses a table that needs decoded items or paint where its view's decode didn't
+/// bind, or it has none.
+pub const NO_DECODE: &str = "it needs the decoders, and the view's decode didn't bind";
+
 /// Why decoded anchor `analysis/kind` can't fold: no analysis of that name binds. Each host that
 /// binds the decoders says it in these words.
 pub fn unbound_analysis_words(analysis: &str, kind: &str) -> String {
