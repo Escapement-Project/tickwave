@@ -21,6 +21,8 @@ export interface DecodersHost {
   change(change: Change): Promise<void>;
   /** `choices` ranked against `typed`, as every filtered list ranks them. */
   rank(typed: string, choices: readonly string[]): Promise<Ranked>;
+  /** The name each channel shows under, by its recorded name, where the view's `names` gives one. */
+  names(): ReadonlyMap<string, string>;
 }
 
 // Its top fixed, so nothing in it moves as what it holds grows or shrinks. Narrower than 320 px
@@ -77,11 +79,13 @@ const button = (word: string, key: string, click: (e: MouseEvent) => void): HTML
  * has none. */
 const said = (p: Progress | undefined, whyNone: string | null): string => ((p?.items ?? 0) === 0 && whyNone ? whyNone : (p?.pass ?? ""));
 
-/** A port's choices: each channel by name, with its edges in all where they are known. */
-const channelOptions = (a: Analyses): HTMLOptionElement[] =>
+/** A port's choices: each channel by the name it shows under, its value its recorded name, with its
+ * edges in all where they are known. */
+const channelOptions = (a: Analyses, names: ReadonlyMap<string, string>): HTMLOptionElement[] =>
   a.channels.map((c, k) => {
     const n = a.edges[k];
-    return new Option(n === null || n === undefined ? c : `${c} (${n.toLocaleString("en-US")} ${n === 1 ? "edge" : "edges"})`, c);
+    const shown = names.get(c) ?? c;
+    return new Option(n === null || n === undefined ? shown : `${shown} (${n.toLocaleString("en-US")} ${n === 1 ? "edge" : "edges"})`, c);
   });
 
 /** A setting's value or default as the form says it: a flag on or off, a list's rows by commas. */
@@ -271,7 +275,7 @@ export class DecoderDialog {
     const focused = this.#focus ?? (active && this.el.contains(active) ? (active.dataset.key ?? null) : null);
     const caret = active instanceof HTMLInputElement && active.type === "text" ? ([active.selectionStart, active.selectionEnd] as const) : null;
     // Drawn from the same, it stays as it is: a control the pointer is pressing keeps its element.
-    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refused, this.#refusedKey, this.#adding, this.#shown.map((s) => [s.add.id, s.matched]), this.#lit]);
+    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refused, this.#refusedKey, this.#adding, this.#shown.map((s) => [s.add.id, s.matched]), this.#lit, [...this.#host.names()]]);
     if (drawn === this.#drawn) return;
     // The add list as typed: its options drawn again, the field left as it is.
     const page = JSON.stringify([a?.add, aliases?.lines ?? [], this.#adding, this.#form]);
@@ -504,7 +508,7 @@ export class DecoderDialog {
           select.setAttribute("aria-label", `${name}: ${p.name}`);
           const none = new Option("none", "");
           none.disabled = !p.optional;
-          select.append(none, ...channelOptions(a));
+          select.append(none, ...channelOptions(a, this.#host.names()));
           select.value = typeof chosen === "string" ? chosen : "";
           select.addEventListener("change", () => {
             const inputs: Record<string, string | { readonly analysis: string }> = { ...table.inputs };

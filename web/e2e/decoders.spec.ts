@@ -659,6 +659,30 @@ for (const [width, over] of [
   });
 }
 
+test("a wire port's dropdown names each channel as the view's names show it, and binds the port to the channel's own name", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const d = await tab(view);
+  await view.evaluate((v) => ((v as unknown as { names: Record<string, string> }).names = { SWCLK: "CLOCK", SWDIO: "DATA" }));
+  await row(view, "SWD").click();
+  const port = d.getByRole("combobox", { name: "SWD: SWCLK", exact: true });
+  await expect(port).toHaveValue("SWCLK");
+  const said = () => port.locator("option").evaluateAll((os) => os.map((o) => [(o as HTMLOptionElement).value, (o as HTMLOptionElement).text]));
+  await expect.poll(said).toEqual([
+    ["", "none"],
+    ["SWCLK", expect.stringMatching(/^CLOCK \(/)],
+    ["SWDIO", expect.stringMatching(/^DATA \(/)],
+  ]);
+  // Renamed while the dialog shows: it follows.
+  await view.evaluate((v) => ((v as unknown as { names: Record<string, string> }).names = { SWCLK: "TCK" }));
+  await expect.poll(said).toEqual([
+    ["", "none"],
+    ["SWCLK", expect.stringMatching(/^TCK \(/)],
+    ["SWDIO", expect.stringMatching(/^SWDIO \(/)],
+  ]);
+  await edit(view, "SWD", {}, { "SWD: SWCLK": "SWDIO" });
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "")).toContain('SWCLK = "SWDIO"');
+});
+
 test("a wire port's dropdown in its analysis's dialog puts it on another channel, firing tickwave-recipe once saved, and back; the name stays where it was; on the other port's channel, the dialog says why nothing decodes", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await tab(view);

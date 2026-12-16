@@ -406,6 +406,7 @@ export class TickwaveView extends TickwaveElement {
       decoding: () => ({ analyses: this.#decoding.decode?.analyses ?? null, aliases: this.#decoding.decode?.aliases ?? null, progress: this.#decoding.decode?.progress ?? [] }),
       change: (c) => this.#decoding.readerChange((d) => d.change(c)),
       rank: (typed, choices) => rank(typed, choices),
+      names: () => this.#plot.shownNames,
     });
     this.root.append(this.#dialog.el);
     this.#plot = new Plot(this.root.querySelector("canvas")!, {
@@ -665,10 +666,11 @@ export class TickwaveView extends TickwaveElement {
 
   /**
    * The name each channel shows under, by its recorded name, as a page renaming it has it: the
-   * names column, the summary's facts, the readout and the controls' names give it. Nothing else
-   * changes: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events
-   * keep the recorded name, but for `tickwave-summary`, which gives the summary's facts. A name left
-   * empty, or set to the recorded one, shows the recorded one.
+   * names column, the summary's facts, the readout, the controls' names and the decoder dialog's
+   * channel choices give it. Nothing else changes: the recording, `shape`, `groups`, `channels`, the
+   * sidecar's annotations, the decoders' inputs and the events keep the recorded name, but for
+   * `tickwave-summary`, which gives the summary's facts. A name left empty, or set to the recorded
+   * one, shows the recorded one.
    */
   get names(): Record<string, string> {
     return Object.fromEntries(this.#plot.shownNames);
@@ -680,6 +682,7 @@ export class TickwaveView extends TickwaveElement {
     if (shown.size === was.size && [...shown].every(([k, n]) => was.get(k) === n)) return;
     this.#plot.shownNames = shown;
     this.#renderSummary();
+    this.#dialog.refresh();
     if (!this.#loaded) return;
     // The names column takes the widest name.
     this.#layout(true);
