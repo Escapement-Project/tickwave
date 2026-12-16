@@ -19,6 +19,7 @@ use escapement_tickwave_view::persistence::{
 type Looked = (usize, (usize, KindId));
 
 /// Where the walk of the decoded items stands.
+#[derive(Debug)]
 enum Walk {
     /// The table needs none.
     Unneeded,
@@ -29,6 +30,7 @@ enum Walk {
 }
 
 /// A table's decoded occurrences and paint, fed to its fold a `Given` at a time.
+#[derive(Debug)]
 pub struct Feed {
     table: Persistence,
     /// The role names the sidecar declares, which a paint filter's role may be.
