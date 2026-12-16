@@ -178,10 +178,9 @@ that aren't saved.
 
 Decoders on a shaped capture read its channels moved, as the plot draws them and as the recording
 Save writes holds them. They start again once a move settles: when you let go of a grip, release ←
-or →, or finish typing a Time. A drag doesn't restart them. The panel, its dialog and the decoders
-as you set them stay. A decoded item's citation follows its channels' ticks, so an item selected on
-a channel you moved is no longer there: nothing is selected, and Selected says "The change leaves
-no such item here." A note citing such an item shows as missing while its channel is moved.
+or →, or finish typing a Time. The panel, its dialog and the decoders as you set them stay. A
+decoded item's citation follows its channels' ticks, so an item selected on a channel you moved is
+no longer there: nothing is selected, and Selected says "The change leaves no such item here."
 
 Add…, after Open's controls on the toolbar, merges another recording with the one shown, as the Open
 page's Add does. Choose one or more recordings with their sidecars' files, a zip, or one capture;

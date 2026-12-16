@@ -23,10 +23,8 @@ On the Open page and in `tickwave-viewer`, decoders on a shaped capture read its
 the view draws them and as the recording Save writes holds them. They start again once a move
 settles, at a grip's let-go, an arrow key's release or a typed Time, and keep the panel, its dialog
 and the decoders as set. A decoded item's citation follows its channels' ticks, so an item selected
-on a moved channel goes, and a note citing one shows as missing while the channel is moved. Selected
-says "The change leaves no such item here." for a move and for a change of the decoders alike. In a
-merge, a channel's own move lands on a whole number of its own instrument's ticks, as Save writes
-it, and an alignment takes any tick. A persistence view on a shaped capture folds nothing while a
+on a moved channel goes. In a merge, a channel's own move lands on a whole number of its own
+instrument's ticks, as Save writes it, and an alignment takes any tick. A persistence view on a shaped capture folds nothing while a
 channel is moved, and says it folds the capture as converted.
 
 A merge's progress, on the Open page and in `tickwave merge`, stays within its total. Where a

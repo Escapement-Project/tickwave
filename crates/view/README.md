@@ -113,14 +113,10 @@ timeline moves with it. So channels of one source moved apart by whole ticks sti
 timeline, and a decoder over them gives the same items and citations as the recording Save writes
 with the same moves. Where a source's moves aren't all whole ticks but lie whole ticks apart, as a
 merge's alignment of part of a tick puts them, the least of them goes in each channel's origin and
-the rest on the timeline. Save puts the alignment alone in the origin. So where the channel moved
-least also has a move of its own, the timeline, and every citation on it, lies off Save's by that
-move, the other way: 30 of the source's ticks later where that channel moved 30 earlier. Channels
-of one source moved apart by part of its tick share no timeline, and a decoder over them is refused
-as it binds (the decode crate's `BindWire::Apart`). A recording read moved places no decode record,
-since the record holds the channels where the file has them: `decode_place` says so.
-`testdata/view/decode-moved.json` holds SWD's decode over a capture and a merge read moved to the
-decode of the recording Save writes.
+the rest on the timeline. Channels of one source moved apart by part of its tick share no timeline,
+and a decoder over them is refused as it binds (the decode crate's `BindWire::Apart`). A recording
+read moved places no decode record, since the record holds the channels where the file has them:
+`decode_place` says so.
 
 `periods` gives a digital channel's periods over a span, as the web viewer's readout counts them:
 how many, the least, median and most, and the running clock. It reads the span's blocks a group at

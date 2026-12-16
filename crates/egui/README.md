@@ -792,8 +792,6 @@ A change keeps the selection while its analysis decodes again. Once the decode h
 the window holds the item, and the item isn't there, nothing is selected, and Selected says "The
 change leaves no such item here." A change that binds the analyses afresh, one removed or a port
 moved, keeps the selection where an analysis of its id is still bound, at its place there.
-`Decode::restart` keeps it the same way. A decoded item's citation follows its channels' ticks, so
-after a restart over the recording moved, an item on a moved channel is no longer there and goes.
 
 "Use the recording's settings", in the host's menu, puts the recording's tables back in place of the
 reader's analyses, in their order. Then it reads "Use my settings" until taken again, which puts the
