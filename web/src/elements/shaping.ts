@@ -57,6 +57,9 @@ export interface ShapingHost {
   /** The element's `channels` attribute, and setting it. */
   channels(): string | null;
   setChannels(names: string): void;
+  /** The moves have settled, as a grip is let go or its key released, or a shape or an alignment
+   * is set: what reads the recording moved (`moves`) may read it again. Never during a drag. */
+  movesSettled(): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
 }
@@ -100,6 +103,16 @@ export class ShapingEditor {
     return this.#on && (this.#shaped?.offsets.some((d) => d !== 0) ?? false);
   }
 
+  /** Each channel moved while the view shapes, by its name in the recording, and its move in
+   * ticks, its group's alignment and a derived channel's operand's move included; none while it
+   * doesn't shape. */
+  get moves(): readonly (readonly [string, number])[] {
+    const s = this.#shaped;
+    const channels = this.#asLoaded?.info.channels;
+    if (!this.#on || !s || !channels) return [];
+    return s.offsets.flatMap((d, i) => (d === 0 ? [] : [[channels[i].name, d] as const]));
+  }
+
   /** The view's `shape`. */
   get shape(): Record<string, ChannelShape> {
     const l = this.#asLoaded;
@@ -120,6 +133,7 @@ export class ShapingEditor {
       this.#setKeep(i, s.keep);
     }
     this.place();
+    this.#host.movesSettled();
   }
 
   /** The view's `groups`. */
@@ -148,6 +162,7 @@ export class ShapingEditor {
       this.#moveGroup(name, ticks);
     }
     this.place();
+    this.#host.movesSettled();
   }
 
   /** Each channel's group from `groups`, by channel index, for the recording shown. */
@@ -220,6 +235,7 @@ export class ShapingEditor {
     }
     this.#host.layout();
     this.place();
+    this.#host.movesSettled();
   }
 
   /** Channel `i`'s group's alignment. */
@@ -513,9 +529,13 @@ export class ShapingEditor {
       if (drag?.id !== e.pointerId) return;
       drag = null;
       g.classList.remove("dragging");
+      this.#host.movesSettled();
     };
     g.addEventListener("pointerup", end);
     g.addEventListener("pointercancel", end);
+    g.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") this.#host.movesSettled();
+    });
     g.addEventListener("keydown", (e) => {
       const s = this.#shaped;
       if (!s || browserKey(e)) return;
@@ -615,9 +635,13 @@ export class ShapingEditor {
       drag = null;
       says.remove();
       g.classList.remove("dragging");
+      this.#host.movesSettled();
     };
     g.addEventListener("pointerup", end);
     g.addEventListener("pointercancel", end);
+    g.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") this.#host.movesSettled();
+    });
     g.addEventListener("keydown", (e) => {
       if (!this.#shaped || browserKey(e) || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
       e.preventDefault();

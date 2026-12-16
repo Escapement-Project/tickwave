@@ -424,6 +424,7 @@ export class TickwaveView extends TickwaveElement {
       panel: this.#panel,
       dialog: this.#dialog,
       loaded: () => this.#loaded,
+      moves: () => this.#editor.moves,
       open: () => this.open,
       hoverColumn: () => this.#hoverColumn,
       layout: (force) => this.#layout(force),
@@ -481,6 +482,7 @@ export class TickwaveView extends TickwaveElement {
       pan: (ticks) => this.#panBy(ticks),
       channels: () => this.getAttribute("channels"),
       setChannels: (names) => this.setAttribute("channels", names),
+      movesSettled: () => this.#decoding.movesSettled(),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });

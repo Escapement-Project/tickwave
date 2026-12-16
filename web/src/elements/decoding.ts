@@ -11,7 +11,7 @@ import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/decoded.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, Moves, RecordLine, Selected } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import { DECODED_UNMOVED } from "../shape-rules.ts";
@@ -87,6 +87,8 @@ export interface DecodingHost {
   readonly panel: DecodePanel;
   readonly dialog: DecoderDialog;
   loaded(): Loaded | null;
+  /** The channels the view draws moved, by name, which the decode reads moved too. */
+  moves(): Moves;
   open(): boolean;
   /** The column a crowded track counts under the pointer, its analysis and ticks, if any. */
   hoverColumn(): { readonly analysis: number; readonly start: number; readonly end: number } | null;
@@ -190,6 +192,8 @@ export class Decoding {
   /** The view shapes its recording with a channel moved: the record line says the decoders read
    * the channels unmoved, in place of the record's words. */
   #moved = false;
+  /** The moves the decode reads the recording with, as bound or last given, as JSON. */
+  #movesKey = "[]";
 
   constructor(host: DecodingHost) {
     this.#host = host;
@@ -285,6 +289,8 @@ export class Decoding {
     const target = key ? decodeTarget(l.src) : null;
     plot.decodeHeld = target !== null;
     if (!target) return;
+    const moves = this.#host.moves();
+    this.#movesKey = JSON.stringify(moves);
     const decode = new ViewDecode(target, d.analyses, d.pending, {
       changed: () => {
         if (this.#decode !== decode) return;
@@ -326,7 +332,7 @@ export class Decoding {
       failed: (e) => {
         if (this.#decode === decode) this.#host.fail(e);
       },
-    }, { generators: d.generators });
+    }, { generators: d.generators, moves });
     this.#decode = decode;
     void decode.ready.then((bound) => {
       if (this.#decode !== decode) return;
@@ -345,8 +351,34 @@ export class Decoding {
         this.#host.emit("tickwave-decode", this.decoders);
         void this.#applyRecipe();
         void this.#applyCite();
+        void this.#applyMoves();
       }
     });
+  }
+
+  /** The view's moves have settled (`ShapingHost.movesSettled`): where they differ from those the
+   * decode reads with, it binds again in place over the recording moved as the view draws it. The
+   * panel, the dialog and the record line stay, and the selection is read again
+   * (`decoders` hook, `#reselect`): one on a moved channel goes, as its item's id moves with it. */
+  movesSettled(): void {
+    void this.#applyMoves();
+  }
+
+  async #applyMoves(): Promise<void> {
+    const decode = this.#decode;
+    if (!decode?.bound) return;
+    const moves = this.#host.moves();
+    const key = JSON.stringify(moves);
+    const was = this.#movesKey;
+    if (key === was) return;
+    this.#movesKey = key;
+    try {
+      await decode.setMoves(moves);
+    } catch (e) {
+      if (this.#decode !== decode || isAbort(e)) return;
+      if (this.#movesKey === key) this.#movesKey = was;
+      this.#host.fail(e);
+    }
   }
 
   /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
