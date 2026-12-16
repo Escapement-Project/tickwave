@@ -15,11 +15,15 @@ use std::sync::{Arc, Mutex};
 
 use common::{fixture, open, tabled};
 use escapement_tickwave_bench::digital_declaration;
+use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::mapping::Mapping;
-use escapement_tickwave_format::model::{Gap, Ratio};
+use escapement_tickwave_format::model::{
+    Channel, ChannelData, Digital, Gap, Kept, Offset, Ratio, Recording as Model, Shaping, Source,
+    SourceFormat as Format,
+};
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 use escapement_tickwave_view::cursor::{
     AnalogCursor, Budget, DigitalCursor, Exact, Groups, Merge, Seen, Until, timeline_map,
@@ -1214,17 +1218,32 @@ fn a_merge_over_moved_channels_groups_at_their_moved_times() {
     }
 }
 
+/// Digital channel `name` of source `source`, its `edges` in its source's ticks, kept from its
+/// tick 0 to `end`, and moved by `offset` of its source's ticks.
+fn digital(name: &str, source: u32, edges: Vec<i64>, end: i64, offset: i64) -> Channel {
+    Channel {
+        name: name.into(),
+        source_name: name.to_lowercase(),
+        source,
+        data: ChannelData::Digital(Digital {
+            initial: false,
+            end,
+            count: edges.len() as u64,
+            edges: Box::new(edges.into_iter()),
+            gaps: Vec::new(),
+        }),
+        shaping: Shaping::default()
+            .with_offset((offset != 0).then(|| Offset::new(offset, Offset::DELAY.into())))
+            .with_kept(Some(Kept { from: 0, to: end })),
+    }
+}
+
 /// Two sources' digital channels, each kept from its source's tick 0 to its end as a recording
 /// of several sources states: X ticking at the axis's 3 MHz, its channels A and B, and Y at
 /// 1 MHz, three axis ticks a tick, its channels C and D. Each channel moved by `offsets`, in its
 /// source's ticks, and Y aligned by `align` axis ticks, as Save writes moves; the recording starts
 /// where the earliest channel does, which lies `base` axis ticks from the capture's tick 0.
 fn two_sources(offsets: [i64; 4], align: i64) -> (Vec<u8>, i64) {
-    use escapement_tickwave_format::encode::{Options, encode};
-    use escapement_tickwave_format::model::{
-        Channel, ChannelData, Digital, Kept, Offset, Recording as Model, Shaping, Source,
-        SourceFormat as Format,
-    };
     let x: Vec<i64> = (10..2_900).step_by(7).collect();
     let c: Vec<i64> = (3..990).step_by(5).collect();
     let wires: [(&str, u32, Vec<i64>, i64); 4] = [
@@ -1244,20 +1263,8 @@ fn two_sources(offsets: [i64; 4], align: i64) -> (Vec<u8>, i64) {
         .unwrap()
         - base;
     let channels = (wires.iter().zip(offsets))
-        .map(|((name, source, edges, end), offset)| Channel {
-            name: (*name).into(),
-            source_name: name.to_lowercase(),
-            source: *source,
-            data: ChannelData::Digital(Digital {
-                initial: false,
-                end: *end,
-                count: edges.len() as u64,
-                edges: Box::new(edges.clone().into_iter()),
-                gaps: Vec::new(),
-            }),
-            shaping: Shaping::default()
-                .with_offset((offset != 0).then(|| Offset::new(offset, Offset::DELAY.into())))
-                .with_kept(Some(Kept { from: 0, to: *end })),
+        .map(|((name, source, edges, end), offset)| {
+            digital(name, *source, edges.clone(), *end, offset)
         })
         .collect();
     let sources = [3_000_000, 1_000_000]
@@ -1399,27 +1406,10 @@ fn channels_moved_read_on_their_timeline_as_the_recording_saved_with_their_moves
 /// that many: a source stretched to half an axis tick a tick gives two of its ticks an axis tick.
 #[test]
 fn a_move_past_what_an_offset_holds_goes_by_the_origin() {
-    use escapement_tickwave_format::encode::{Options, encode};
-    use escapement_tickwave_format::model::{
-        Channel, ChannelData, Digital, Kept, Recording as Model, Shaping, Source,
-        SourceFormat as Format,
-    };
     let hz = Ratio::integer(1_000_000).unwrap();
     let mut source = Source::new(Format::Other("test".into()), hz);
     source.stretch = Some(Ratio::new(1, 2).unwrap());
-    let channel = |name: &str| Channel {
-        name: name.into(),
-        source_name: name.to_lowercase(),
-        source: 0,
-        data: ChannelData::Digital(Digital {
-            initial: false,
-            end: 2_000,
-            count: 3,
-            edges: Box::new([10, 11, 400].into_iter()),
-            gaps: Vec::new(),
-        }),
-        shaping: Shaping::default().with_kept(Some(Kept { from: 0, to: 2_000 })),
-    };
+    let channel = |name: &str| digital(name, 0, vec![10, 11, 400], 2_000, 0);
     let model = Model {
         timebase: hz,
         length: 1_000,
