@@ -166,16 +166,22 @@ Notes and decoders you add to a shaped capture go into the recording Save writes
 where it would name its sidecar file, and has no save of its own. A capture takes no sidecar: Open
 annotations… is off while it is shaped, and a sidecar dropped on it is refused. A note on one
 channel moves with that channel, in the plot and in the editor's list and form, while the capture
-keeps it where it was written. While a channel is moved, the line over the plot says the decoders
-read the channels where the capture has them, and that the recording Save writes decodes them moved.
-Save carries the notes and decoders into a new sidecar for the saved recording, each channel under
-its new name, and the bar says what it carried and what it left out: notes outside the recording or
-on channels you didn't take, names of decoded items, and decoders reading a channel you didn't take.
-The new sidecar opens with the recording, not saved yet, and the editor's Save writes it beside the
-recording, asking first where a file is already there. Save with its sidecar, in Save's ▾ once there
-are notes or decoders to carry, writes the recording with the sidecar bundled in it instead, the
-recording opens with it as its own, and the bar says the sidecar saved in it holds what it carried.
-Shape again asks before it drops notes on the saved recording that aren't saved.
+keeps it where it was written. Save carries the notes and decoders into a new sidecar for the saved
+recording, each channel under its new name, and the bar says what it carried and what it left out:
+notes outside the recording or on channels you didn't take, names of decoded items, and decoders
+reading a channel you didn't take. The new sidecar opens with the recording, not saved yet, and the
+editor's Save writes it beside the recording, asking first where a file is already there. Save with
+its sidecar, in Save's ▾ once there are notes or decoders to carry, writes the recording with the
+sidecar bundled in it instead, the recording opens with it as its own, and the bar says the sidecar
+saved in it holds what it carried. Shape again asks before it drops notes on the saved recording
+that aren't saved.
+
+Decoders on a shaped capture read its channels moved, as the plot draws them and as the recording
+Save writes holds them. They start again once a move settles: when you let go of a grip, release ←
+or →, or finish typing a Time. A drag doesn't restart them. The panel, its dialog and the decoders
+as you set them stay. A decoded item's citation follows its channels' ticks, so an item selected on
+a channel you moved is no longer there: nothing is selected, and Selected says "The change leaves
+no such item here." A note citing such an item shows as missing while its channel is moved.
 
 Add…, after Open's controls on the toolbar, merges another recording with the one shown, as the Open
 page's Add does. Choose one or more recordings with their sidecars' files, a zip, or one capture;
@@ -193,7 +199,9 @@ time: beside the pointer it says the alignment, and held at the plot's edge it s
 way. An edge of it lands on another recording's edge within a few pixels as you drag, and within 24
 points when you let go, unless you hold Alt. A focused band's grip takes ← and → too. Aligned by
 shows the move, and a time typed into it moves the recording. A channel's own grip moves only that
-channel, among its recording's rows. Remove merges the rest again, or shows the one left on its own.
+channel, among its recording's rows. A channel's own move, by its grip, ← and → or its Time, lands
+on a whole number of its own instrument's ticks, as Save writes it. An alignment takes any tick of
+the merge. Remove merges the rest again, or shows the one left on its own.
 Each new merge keeps the list's fields as you left them. Edit is off while you shape a merge.
 
 Save on a merge asks where, offering the recordings' names joined by `+`, as

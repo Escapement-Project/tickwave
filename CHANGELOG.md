@@ -19,6 +19,16 @@ shows such a sidecar without its persistence views, and says so under the view.
 Save on the Open page takes a channel's move and a merge's alignment of any number of ticks, at
 any sample rate.
 
+On the Open page and in `tickwave-viewer`, decoders on a shaped capture read its channels moved, as
+the view draws them and as the recording Save writes holds them. They start again once a move
+settles, at a grip's let-go, an arrow key's release or a typed Time, and keep the panel, its dialog
+and the decoders as set. A decoded item's citation follows its channels' ticks, so an item selected
+on a moved channel goes, and a note citing one shows as missing while the channel is moved. Selected
+says "The change leaves no such item here." for a move and for a change of the decoders alike. In a
+merge, a channel's own move lands on a whole number of its own instrument's ticks, as Save writes
+it, and an alignment takes any tick. A persistence view on a shaped capture folds nothing while a
+channel is moved, and says it folds the capture as converted.
+
 A merge's progress, on the Open page and in `tickwave merge`, stays within its total. Where a
 conversion trims a channel, its progress counts only the items it keeps.
 
@@ -41,10 +51,17 @@ reader, and `Shown::shape_change` says what a frame changed (`ShapeChange`).
 only among its group's. A grip on the band moves the whole group in time and reports
 `ShapeChange::Aligned`, and `ShapeState::align` and `set_align` hold each group's alignment.
 `ShapeState::moves` gives each channel's whole move, at which the graph's viewer reads the
-recording. `Graph::names` shows channels under names the host gives. The view crate's
-`Recording::moved` reads a recording with its channels moved, through the same bytes and cache, and
-its `shape` module gives the editor's rules: where a drag snaps, what a trim keeps, and how far a
-key moves a grip or a bar.
+recording. `ShapeState::set_steps` gives each channel's source tick, and a channel's own move then
+lands on whole ticks of its source (`ShapeState::landed`). `Graph::names` shows channels under names
+the host gives. The view crate's `Recording::moved` reads a recording with its channels moved,
+through the same bytes and cache. It puts a move of whole source ticks on the source's timeline, as
+the recording Save writes keeps it, so channels moved apart by whole ticks still decode together.
+The view crate's `shape` module gives the editor's rules: where a drag snaps, what a trim keeps,
+how far a key moves a grip or a bar, and where a channel's own move lands (`on_source_ticks`).
+`Decode::restart` binds a decode again on its worker over what its opener opens now, such as the
+recording moved, keeping what it started with, the reader's analyses and the selection where the
+item is still there. The decode crate refuses a wire analysis over channels that a recording read
+moved puts apart by part of their source's tick (`BindWire::Apart`).
 
 The import crate's `capture` module describes a capture's channels, and converts or reads it, as
 `tickwave convert` does. A `convert::Progress` can give a stop flag, which ends a conversion with
