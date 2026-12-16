@@ -7,6 +7,10 @@ import { formatInterval } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
 import type { Ratio } from "./source.ts";
 
+/** What the record line says while decoders run on a shaped recording with a channel moved: they
+ * read the channels where the recording has them. testdata/view/capture.json holds it. */
+export const DECODED_UNMOVED = "The decoders read the channels where the capture has them, not as moved. The recording Save writes decodes them as moved.";
+
 /** A span of ticks, `to` left out. */
 export interface Span {
   readonly from: number;

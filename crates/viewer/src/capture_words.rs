@@ -239,6 +239,10 @@ pub fn bad_time(name: &str) -> String {
 /// Trim to the selection with nothing selected.
 pub const SELECT_FIRST: &str = "Select a span first: drag along the view's time axis.";
 
+/// The line over the plot while decoders run on a shaped capture with a channel moved.
+pub const DECODED_UNMOVED: &str = "The decoders read the channels where the capture has them, \
+                                   not as moved. The recording Save writes decodes them as moved.";
+
 /// What is wrong with the channels a Save takes, each its name in the capture and its name as
 /// typed, in order; None where nothing is.
 pub fn taken_problem(taken: &[(String, String)]) -> Option<String> {
@@ -515,6 +519,7 @@ mod tests {
                     }
                     "bad_time" => bad_time(s("name")).into(),
                     "select_first" => SELECT_FIRST.into(),
+                    "decoded_unmoved" => DECODED_UNMOVED.into(),
                     "taken_problem" => {
                         let taken: Vec<(String, String)> = (a["taken"].as_array().unwrap().iter())
                             .map(|t| (t[0].as_str().unwrap().into(), t[1].as_str().unwrap().into()))

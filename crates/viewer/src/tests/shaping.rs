@@ -334,3 +334,41 @@ fn trim_to_the_selection_trims_every_channel() {
     assert_eq!(shape(&app).keep(a1), Some(49_999..50_000));
     assert_eq!(shape(&app).keep(d), Some(2_000_000..3_000_000));
 }
+
+/// While decoders run on the shaped capture with a channel moved, the line over the plot says
+/// they read the channels where the capture has them, in place of the record's line; once no
+/// channel is moved, the record's line is back. With no decoder, a move says nothing.
+#[test]
+fn a_move_says_the_decoders_read_the_capture_unmoved() {
+    use crate::capture_words::DECODED_UNMOVED;
+    let ctx = desktop_context();
+    let mut app = app(None);
+    dropping(&mut app, &ctx, &[data().join("saleae/identify-swd")]);
+    settled(&mut app, &ctx, "identify-swd");
+    let said = |app: &mut App, line: &str| quiet(app, &ctx).iter().any(|(l, _)| l == line);
+    let until_said = |app: &mut App, line: &str| {
+        let t = std::time::Instant::now();
+        while !said(app, line) {
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "{line}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let offset = |app: &mut App, c: usize, d: i64| {
+        let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+        shaping.shape.set_offset(c, d);
+    };
+    let dio = channel(&app, "digital_3_1");
+    offset(&mut app, dio, 1000);
+    assert!(!said(&mut app, DECODED_UNMOVED), "no decoder");
+    press(&mut app, &ctx, "Decoders");
+    press(&mut app, &ctx, "Add decoder…");
+    until_said(&mut app, "Clock");
+    press(&mut app, &ctx, "Clock");
+    press(&mut app, &ctx, "Save");
+    until_said(&mut app, DECODED_UNMOVED);
+    let record = "Decoded from the start, as the recording has no decode record";
+    assert!(!said(&mut app, record), "in the record line's place");
+    offset(&mut app, dio, 0);
+    until_said(&mut app, record);
+    assert!(!said(&mut app, DECODED_UNMOVED), "nothing moved");
+}

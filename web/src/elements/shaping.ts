@@ -95,6 +95,11 @@ export class ShapingEditor {
     return this.#on;
   }
 
+  /** Whether the view shapes its recording with any channel moved, by itself or with its group. */
+  get moved(): boolean {
+    return this.#on && (this.#shaped?.offsets.some((d) => d !== 0) ?? false);
+  }
+
   /** The view's `shape`. */
   get shape(): Record<string, ChannelShape> {
     const l = this.#asLoaded;
