@@ -473,7 +473,6 @@ export class TickwaveView extends TickwaveElement {
         this.#loaded = l;
         // A note on one channel moves with it while the view shapes.
         if (moved) this.#decoding.aliased();
-        this.#decoding.moved = this.#editor.moved;
       },
       hideProbe: () => this.#prober.hide(),
       local: (e) => this.#local(e),
@@ -864,7 +863,6 @@ export class TickwaveView extends TickwaveElement {
           this.#plot.keepLane = this.#laneKept;
           const first = (l: Loaded) => {
             this.#loaded = this.#editor.wrap(l);
-            this.#decoding.moved = this.#editor.moved;
             this.#windowAttr = null;
             this.#apply();
             if (this.#editor.on) this.#editor.applyPending();

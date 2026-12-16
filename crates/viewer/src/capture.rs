@@ -20,7 +20,6 @@ use escapement_tickwave_egui::{
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::capture_list::{First, Pressed, Saved, Shaping, TableFields};
-use crate::capture_words::DECODED_UNMOVED;
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
@@ -1816,12 +1815,10 @@ impl Capture {
 
     /// The decode record line, as the web view's: why the decode record doesn't give every
     /// analysis and how far the pass has come, in plain words, with the record's own words as its
-    /// hover text. While decoders run on a shaped capture with a channel moved, it says instead
-    /// that they read the channels unmoved, as the Open page's shaping view does.
+    /// hover text.
     fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         let line = self.decode.as_ref().and_then(|(d, _)| d.record_line());
-        let unmoved = self.decoded_unmoved();
-        self.record_shown |= line.is_some() || unmoved;
+        self.record_shown |= line.is_some();
         if !self.record_shown {
             return;
         }
@@ -1829,22 +1826,12 @@ impl Capture {
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), height));
-            if unmoved {
-                let job = record_job(DECODED_UNMOVED, ui, palette);
-                ui.add(egui::Label::new(job).truncate());
-            } else if let Some(line) = line {
+            if let Some(line) = line {
                 let job = record_job(&line.said, ui, palette);
                 ui.add(egui::Label::new(job).truncate())
                     .on_hover_text(line.worker);
             }
         });
-    }
-
-    /// Decoders run on the shaped capture with a channel moved: they read it where the capture
-    /// has it, and the recording Save writes is decoded moved.
-    fn decoded_unmoved(&self) -> bool {
-        let moved = (self.shaping.as_ref()).is_some_and(|s| !s.shape.moves().is_empty());
-        moved && self.decode.is_some() && !self.recipe.analyses.is_empty()
     }
 
     /// What the measurements panel reads of the capture this frame.

@@ -335,44 +335,6 @@ fn trim_to_the_selection_trims_every_channel() {
     assert_eq!(shape(&app).keep(d), Some(2_000_000..3_000_000));
 }
 
-/// While decoders run on the shaped capture with a channel moved, the line over the plot says
-/// they read the channels where the capture has them, in place of the record's line; once no
-/// channel is moved, the record's line is back. With no decoder, a move says nothing.
-#[test]
-fn a_move_says_the_decoders_read_the_capture_unmoved() {
-    use crate::capture_words::DECODED_UNMOVED;
-    let ctx = desktop_context();
-    let mut app = app(None);
-    dropping(&mut app, &ctx, &[data().join("saleae/identify-swd")]);
-    settled(&mut app, &ctx, "identify-swd");
-    let said = |app: &mut App, line: &str| quiet(app, &ctx).iter().any(|(l, _)| l == line);
-    let until_said = |app: &mut App, line: &str| {
-        let t = std::time::Instant::now();
-        while !said(app, line) {
-            assert!(t.elapsed() < std::time::Duration::from_secs(20), "{line}");
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-    };
-    let offset = |app: &mut App, c: usize, d: i64| {
-        let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
-        shaping.shape.set_offset(c, d);
-    };
-    let dio = channel(&app, "digital_3_1");
-    offset(&mut app, dio, 1000);
-    assert!(!said(&mut app, DECODED_UNMOVED), "no decoder");
-    press(&mut app, &ctx, "Decoders");
-    press(&mut app, &ctx, "Add decoder…");
-    until_said(&mut app, "Clock");
-    press(&mut app, &ctx, "Clock");
-    press(&mut app, &ctx, "Save");
-    until_said(&mut app, DECODED_UNMOVED);
-    let record = "Decoded from the start, as the recording has no decode record";
-    assert!(!said(&mut app, record), "in the record line's place");
-    offset(&mut app, dio, 0);
-    until_said(&mut app, record);
-    assert!(!said(&mut app, DECODED_UNMOVED), "nothing moved");
-}
-
 /// While a capture is shaped, Open annotations… is off, and a sidecar dropped alone is refused at
 /// once in its words, the capture changed or not, which stays as it was: no ask comes first. Nor
 /// for files that can't open at all.
@@ -446,9 +408,10 @@ fn started(app: &mut App, ctx: &Context, n: usize) {
 /// 1000 later, it is 1000 later and its citation follows its tick; SWCLK alone 1000 later, the
 /// first item is the one Save's recording decodes, a transfer at 377,141,060. Each citation selects
 /// a span starting the same way before its item's tick, and the item selected goes as its tick
-/// moves. A Time typed starts the decode again as it lands. A name typed for SWCLK in the list
-/// renames nothing the decode reads, which takes the moves by channel index: the move stays, and
-/// the decode doesn't start again.
+/// moves. Moved, the line over the plot is the decode record's own, as unmoved. A Time typed starts
+/// the decode again as it lands. A name typed for SWCLK in the list renames nothing the decode
+/// reads, which takes the moves by channel index: the move stays, and the decode doesn't start
+/// again.
 #[test]
 fn decoders_read_the_capture_moved_as_the_plot_does() {
     let ctx = desktop_context();
@@ -490,6 +453,11 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
         decoded(&mut app, &ctx, "swd/transfer/377141060"),
         at(377_141_060)
     );
+    // "Decoded from the start, as ...", or "Decoding from the start, 72 %, as ..." while it runs.
+    let own =
+        |l: &str| l.starts_with("Decod") && l.ends_with("as the recording has no decode record");
+    let said = quiet(&mut app, &ctx);
+    assert!(said.iter().any(|(l, _)| own(l)), "moved: {said:?}");
     press(&mut app, &ctx, "Time of digital_3_0");
     type_into(&mut app, &ctx, "Name for digital_3_0", "CLK");
     for _ in 0..4 {

@@ -15,10 +15,6 @@ import { join } from "node:path";
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
 const DATA = join(REPO, "testdata");
-/** What the record line says while decoders run with a channel moved, from the table both viewers
- * read. Imported from web/src/shape-rules.ts, it fails to load in a run with convert.spec.ts, whose
- * site/editor-fields.ts imports web/src/readouts.ts too. */
-const DECODED_UNMOVED: string = (JSON.parse(readFileSync(join(DATA, "view/capture.json"), "utf8")) as { tests: { rows: { fn: string; expect: string }[] }[] }).tests.flatMap((g) => g.rows).find((r) => r.fn === "decoded_unmoved")!.expect;
 
 function cli(args: string[]): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-cli-"));
@@ -346,23 +342,6 @@ test("a grip dragged over the row above trades places with it, and the view keep
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move SWCLK/);
 });
 
-test("while decoders run with a channel moved, the record line says they read the channels where the recording has them, and the record's own line is back once none is moved or the view stops shaping", async ({ page }) => {
-  const view = await ready(page);
-  await settled(view);
-  await view.evaluate((v) => ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n'));
-  const line = view.locator('[part="record-line"]');
-  const record = /^Decoded from the start/;
-  await expect(line).toHaveText(record);
-  await setShape(view, { SWDIO: { offset: 1000, keep: null } });
-  await expect(line).toHaveText(DECODED_UNMOVED);
-  await setShape(view, { SWDIO: { offset: 0, keep: null } });
-  await expect(line).toHaveText(record);
-  await setShape(view, { SWCLK: { offset: -40, keep: null } });
-  await expect(line).toHaveText(DECODED_UNMOVED);
-  await view.evaluate((v) => ((v as unknown as { shaping: boolean }).shaping = false));
-  await expect(line).toHaveText(record);
-});
-
 test("without shaping, the view has no grips or trim handles and keeps no room for them, and draws the recording where it was recorded", async ({ page }) => {
   // The names column's width, which each row's height handle spans, in a view that never shaped.
   await page.goto("/e2e/pages/view.html?open");
@@ -486,6 +465,8 @@ test("decoders on a shaped view read it moved as it is drawn, as Save's recordin
   await setShape(view, { SWDIO: { offset: 0, keep: null } });
   await expect.poll(() => selectedItem(view)).toBeNull();
   expect((await selectOn(view, "swd/transfer/377141060")).start).toBe(377_141_060 - lead);
+  // Moved, the record line is the decode's own, as unmoved.
+  await expect(view.locator('[part="record-line"]')).toHaveText(/^Decod(ed|ing) from the start/);
   // Unmoved again: the first transfer is where the recording has it.
   await setShape(view, { SWCLK: { offset: 0, keep: null } });
   expect((await selectOn(view, "swd/transfer/377095057")).start).toBe(first.start);

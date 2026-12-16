@@ -14,7 +14,6 @@ import { sameKey, countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/deco
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, Moves, RecordLine, Selected } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
-import { DECODED_UNMOVED } from "../shape-rules.ts";
 import type { DecoderDialog } from "./decoders.ts";
 import { el, scroller } from "./dom.ts";
 import { Menu } from "./menu.ts";
@@ -187,11 +186,6 @@ export class Decoding {
   /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
   readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number }>();
   readonly #recordLine: HTMLElement;
-  /** The decode's record line, as it last gave it. */
-  #line: RecordLine | null = null;
-  /** The view shapes its recording with a channel moved: the record line says the decoders read
-   * the channels unmoved, in place of the record's words. */
-  #moved = false;
   /** The moves the decode reads the recording with, as bound or last given, as JSON. */
   #movesKey = "[]";
 
@@ -323,7 +317,6 @@ export class Decoding {
         this.#dialog.refresh();
         this.#host.renderKinds();
         this.#host.emit("tickwave-decode", this.decoders);
-        this.#renderRecordLine();
         for (const w of this.#watchers) w();
       },
       aliased: () => {
@@ -556,31 +549,14 @@ export class Decoding {
    * change that has the record give every analysis again moves nothing under the reader. */
   #showRecordLine(line: RecordLine | null, fresh = false): void {
     if (fresh) this.#recordLine.hidden = true;
-    this.#line = line;
-    this.#renderRecordLine();
-  }
-
-  /** Whether the view shapes its recording with a channel moved (`ShapingEditor.moved`). */
-  set moved(on: boolean) {
-    if (on === this.#moved) return;
-    this.#moved = on;
-    this.#renderRecordLine();
-  }
-
-  /** The record line's words: `DECODED_UNMOVED` while decoders run with a channel moved, else the
-   * decode's line, where it gives one. */
-  #renderRecordLine(): void {
-    const decoders = (this.#decode?.analyses?.analyses.length ?? 0) > 0;
-    const unmoved = this.#moved && decoders;
-    const said = unmoved ? DECODED_UNMOVED : (this.#line?.said ?? null);
-    if (said === null) {
+    if (line === null) {
       this.#recordLine.style.visibility = "hidden";
       return;
     }
     this.#recordLine.hidden = false;
     this.#recordLine.style.visibility = "";
-    if (this.#recordLine.textContent !== said) this.#recordLine.textContent = said;
-    this.#recordLine.title = unmoved ? "" : (this.#line?.worker ?? "");
+    if (this.#recordLine.textContent !== line.said) this.#recordLine.textContent = line.said;
+    this.#recordLine.title = line.worker;
   }
 
   /** The view's `decoders`. */

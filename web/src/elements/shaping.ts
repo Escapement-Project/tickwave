@@ -98,11 +98,6 @@ export class ShapingEditor {
     return this.#on;
   }
 
-  /** Whether the view shapes its recording with any channel moved, by itself or with its group. */
-  get moved(): boolean {
-    return this.#on && (this.#shaped?.offsets.some((d) => d !== 0) ?? false);
-  }
-
   /** Each channel moved while the view shapes, by its name in the recording, and its move in
    * ticks, its group's alignment and a derived channel's operand's move included; none while it
    * doesn't shape. */

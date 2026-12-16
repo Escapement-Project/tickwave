@@ -117,9 +117,6 @@ export const badTime = (name: string) => `${name}: a time is ticks, or a decimal
 /** Trim to the selection with nothing selected. */
 export const SELECT_FIRST = "Select a span first: drag along the view's time axis.";
 
-/** What a shaped capture's decoders say while a channel is moved: the view says it. */
-export { DECODED_UNMOVED } from "../web/src/shape-rules.ts";
-
 /** What is wrong with the channels a Save takes, each `[its name in the capture, its name as
  * typed]`, in order; null where nothing is. */
 export function takenProblem(taken: readonly (readonly [string, string])[]): string | null {
