@@ -26,6 +26,9 @@ use crate::cursors::{PendingSnap, Snap};
 use crate::graph;
 use crate::state::Window;
 
+#[cfg_attr(not(test), expect(dead_code, reason = "no graph asks for a fold yet"))]
+mod fold;
+
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
 /// `around` decodes about 80 MB.
 const CACHE_BYTES: usize = 256 << 20;
@@ -319,6 +322,8 @@ struct Slot {
     #[cfg(feature = "live")]
     finished_live: bool,
     stopped: bool,
+    /// A persistence view's fold, which runs after every other job.
+    fold: fold::FoldSlot,
 }
 
 type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Ratio]>), Error>>;
@@ -340,6 +345,7 @@ impl Slot {
         if let Some(cancel) = &self.running {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.fold.cancel();
         self.sent = None;
         self.replaces
     }
@@ -376,7 +382,10 @@ impl Slot {
         match answered {
             Ok(Ok((answer, query, steps))) => {
                 #[cfg(test)]
-                self.landed.push((job.generation, self.issued));
+                {
+                    self.landed.push((job.generation, self.issued));
+                    self.fold.counts.landed_at.push(self.fold.counts.slices);
+                }
                 self.held = Some(Held {
                     wholes: graph::wholes(&job.request, &answer),
                     request: job.request,
@@ -652,6 +661,7 @@ impl Viewer {
                 #[cfg(feature = "live")]
                 finished_live: false,
                 stopped: false,
+                fold: fold::FoldSlot::default(),
             }),
             recording: RwLock::new(recording),
             wake: Condvar::new(),
@@ -776,6 +786,7 @@ impl Viewer {
             if let Some(cancel) = &slot.running {
                 cancel.store(true, Ordering::Relaxed);
             }
+            slot.fold.cancel();
             Arc::clone(&self.shared.bytes.lock().unwrap_or_else(|e| e.into_inner()))
         };
         // Waits for a read under way, then drops the opener's bytes: the file closes once
@@ -1130,6 +1141,7 @@ impl Drop for Viewer {
         if let Some(cancel) = &slot.running {
             cancel.store(true, Ordering::Relaxed);
         }
+        slot.fold.cancel();
         drop(slot);
         self.shared.wake.notify_all();
         if let Some(thread) = self.thread.take() {
@@ -1192,6 +1204,10 @@ fn answer(shared: &Shared) {
                     slot.running = Some(Arc::clone(&job.cancel));
                     break (job, slot.facts.live);
                 }
+                if slot.fold.due() {
+                    slot = fold::fold_job(shared, slot);
+                    continue;
+                }
                 #[cfg(test)]
                 {
                     slot.idle = true;
@@ -1238,6 +1254,7 @@ fn replace_job<'s>(
     }
     slot.facts = facts;
     slot.update_failure = None;
+    slot.fold.replaced();
     slot.replaced = number;
     shared.replaced.notify_all();
     slot
@@ -1264,6 +1281,7 @@ fn shape_job<'s>(
     match moved {
         Ok(facts) => {
             slot.facts = facts;
+            slot.fold.moved(!moves.is_empty());
             slot.moves = moves;
         }
         Err(e) => slot.update_failure = Some(e.to_string()),
@@ -1549,6 +1567,7 @@ mod tests {
             #[cfg(feature = "live")]
             finished_live: false,
             stopped: false,
+            fold: Default::default(),
         }
     }
 

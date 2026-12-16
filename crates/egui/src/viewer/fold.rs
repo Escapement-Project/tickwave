@@ -1,0 +1,1089 @@
+//! A persistence view's fold on its viewer's query thread (ANNOTATIONS.md, "Persistence"): the
+//! table a graph asks for, read from the recording's sidecar once one asks; its analog traces'
+//! whole ranges; and its occurrences folded a slice at a time, the thread's other jobs going
+//! first between slices. Each trace's counts are shaded and uploaded to a texture of its own, at
+//! most every `UPLOAD_EVERY` while the fold grows, the rows that changed alone.
+
+use std::num::NonZeroU32;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, MutexGuard};
+use std::time::{Duration, Instant};
+
+use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
+use escapement_tickwave_view::persistence::{
+    Fold, Grid, MOVED, NO_DECODE, Persistence, Progress, Row, SpanOf, annotation_given, named_span,
+    rows, shades, waiting_words,
+};
+use escapement_tickwave_view::scale::ValueRange;
+use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
+
+use super::{Shared, Slot, Viewer};
+
+/// Occurrences a slice folds at most, between the query thread's other jobs. `Fold::step` bounds
+/// the blocks it reads and the occurrences it passes over too.
+const SLICE: u64 = 4096;
+/// How often the textures take the counts while a fold grows. In this crate's tests, every slice.
+#[cfg(not(test))]
+const UPLOAD_EVERY: Duration = Duration::from_millis(100);
+#[cfg(test)]
+const UPLOAD_EVERY: Duration = Duration::ZERO;
+
+/// What a graph asks of its viewer's fold: the table, by id; the grid to fold it into, or None to
+/// read the table and its analog traces' whole ranges alone, which a grid's value ranges start
+/// from; and each trace's dash in the grid's pixels, empty for a solid one.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FoldAsk {
+    pub table: String,
+    pub grid: Option<Grid>,
+    pub dashes: Vec<Vec<f64>>,
+}
+
+/// Where a fold stands: each anchor's occurrences folded and its total where known, whether it is
+/// complete, and why it waits, refuses or failed; and each analog trace's values over the window
+/// so far (`Fold::values`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct FoldState {
+    pub folded: Vec<u64>,
+    pub total: Vec<Option<u64>>,
+    pub complete: bool,
+    pub waiting: Option<String>,
+    pub refused: Option<String>,
+    pub error: Option<String>,
+    pub values: Vec<Option<ValueRange>>,
+}
+
+/// The counts on screen: a texture a trace, white at each pixel's shade, of the fold of ask
+/// `generation` over `grid`; `folded` its anchors' occurrences together as it was uploaded.
+#[derive(Clone)]
+pub(crate) struct Image {
+    pub generation: u64,
+    pub grid: Grid,
+    pub textures: Vec<Option<TextureHandle>>,
+    pub folded: u64,
+    /// Each trace's shades as uploaded.
+    #[cfg(test)]
+    pub alphas: Vec<Vec<u8>>,
+}
+
+/// What a frame reads of the fold: the ask it is of, the table that ask names, its analog traces'
+/// whole ranges once measured, by trace; the image shown and where the fold it is of stands.
+/// The image stays the last fold's until the newest has folded as many occurrences or ends.
+#[derive(Clone, Default)]
+pub(crate) struct Folding {
+    pub generation: u64,
+    pub table: Option<Persistence>,
+    pub wholes: Option<Vec<Option<ValueRange>>>,
+    pub state: FoldState,
+    pub image: Option<Image>,
+}
+
+/// The counts at a pixel: each trace's whose row holds it (`Fold::at`), of the fold of ask
+/// `generation`, with each anchor's occurrences folded.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct At {
+    pub generation: u64,
+    pub counts: Vec<(usize, u32)>,
+    pub folded: Vec<u64>,
+}
+
+/// The fold's part of the slot.
+#[derive(Default)]
+pub(crate) struct FoldSlot {
+    /// The newest ask, by its generation; None while no graph asks.
+    asked: Option<(u64, FoldAsk)>,
+    generations: u64,
+    /// The fold of an ask the query thread has started, out of the slot while a slice runs.
+    job: Option<Job>,
+    /// A slice is running, and its fold's cancel.
+    running: Option<Arc<AtomicBool>>,
+    /// The recording's tables, read once a graph asks for one; None again once the recording is
+    /// replaced. A shape job keeps them: a recording read moved keeps its sidecar.
+    tables: Option<Arc<[Persistence]>>,
+    shown: Folding,
+    /// The pixel a frame asks the counts at, by its ask's number, and the answer to the last.
+    at: Option<(u64, u32, u32)>,
+    ats: u64,
+    answered: Option<(u64, At)>,
+    #[cfg(test)]
+    pub(super) counts: Counts,
+    /// Every slice panics, for the tests.
+    #[cfg(test)]
+    panics: bool,
+}
+
+/// What a fold that panicked says, as a query that does says "the query stopped on a fault".
+const FAULT: &str = "the fold stopped on a fault";
+
+/// What the fold job did, for the tests.
+#[cfg(test)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Counts {
+    pub slices: u64,
+    pub tables_read: u64,
+    pub starts: u64,
+    /// Folds let go for a newer ask, and slices of them cut short by their cancel.
+    pub cancelled: u64,
+    pub aborted: u64,
+    pub uploads: u64,
+    /// The slices run as each query's answer landed.
+    pub landed_at: Vec<u64>,
+}
+
+/// A fold under way, or one that has ended, kept for its counts.
+struct Job {
+    generation: u64,
+    ask: FoldAsk,
+    /// Whether the recording was read moved when it started: it refused then.
+    moved: bool,
+    table: Option<Persistence>,
+    /// Its analog traces' whole ranges, by trace, until the slot takes them.
+    wholes: Option<Vec<Option<ValueRange>>>,
+    fold: Option<Fold>,
+    /// Each trace's row in the grid.
+    row_of: Vec<usize>,
+    cancel: Arc<AtomicBool>,
+    /// Complete, refused, failed, or waiting on what nothing gives: no slice runs.
+    ended: bool,
+    state: FoldState,
+    textures: Vec<Option<TextureHandle>>,
+    uploaded: Vec<Vec<u8>>,
+    last: Option<Instant>,
+}
+
+impl FoldSlot {
+    /// Cancels the slice running, if one is.
+    pub(super) fn cancel(&self) {
+        if let Some(cancel) = &self.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the query thread has fold work: a new ask to start, or a slice of the one under way.
+    pub(super) fn due(&self) -> bool {
+        let Some((generation, _)) = &self.asked else {
+            return false;
+        };
+        match &self.job {
+            None => self.running.is_none(),
+            Some(job) => job.generation != *generation || !job.ended,
+        }
+    }
+
+    /// The recording was put in place of the one the fold read: the tables go, and the fold starts
+    /// again over the new one. The image goes with it, so no count of the old one shows.
+    pub(super) fn replaced(&mut self) {
+        self.tables = None;
+        self.job = None;
+        self.shown = Folding {
+            generation: self.shown.generation,
+            ..Folding::default()
+        };
+    }
+
+    /// The recording is read with moves now where `moves`: a fold that started otherwise starts
+    /// again, refusing or folding as it then reads.
+    pub(super) fn moved(&mut self, moves: bool) {
+        if self.job.as_ref().is_some_and(|j| j.moved != moves) {
+            self.job = None;
+        }
+    }
+}
+
+impl Viewer {
+    /// Asks for `ask`'s fold in place of the one asked before, or with None for none, which drops
+    /// the fold and its image. The same ask again changes nothing. A new grid keeps the table,
+    /// the whole ranges and the image until the new fold catches up; a new table drops them. The
+    /// ask's generation, which `Folding::generation` takes at once.
+    pub(crate) fn fold(&self, ask: Option<FoldAsk>) -> u64 {
+        let mut slot = self.shared.slot();
+        let f = &mut slot.fold;
+        if f.asked.as_ref().map(|(_, a)| a) == ask.as_ref() {
+            return f.asked.as_ref().map_or(0, |(g, _)| *g);
+        }
+        if let Some(cancel) = &f.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let Some(ask) = ask else {
+            (f.asked, f.job) = (None, None);
+            f.shown = Folding::default();
+            return 0;
+        };
+        f.generations += 1;
+        let generation = f.generations;
+        let same = (f.asked.as_ref()).is_some_and(|(_, a)| a.table == ask.table);
+        f.shown = match same {
+            true => Folding {
+                generation,
+                ..f.shown.clone()
+            },
+            false => Folding {
+                generation,
+                ..Folding::default()
+            },
+        };
+        f.asked = Some((generation, ask));
+        drop(slot);
+        self.shared.wake.notify_all();
+        generation
+    }
+
+    /// What a frame draws of the fold.
+    pub(crate) fn folding(&self) -> Folding {
+        self.shared.slot().fold.shown.clone()
+    }
+
+    /// Asks the counts at device pixel (`x`, `y`) of the fold's grid: `folded_at` gives them under
+    /// the number this returns, at once where no slice runs, else once it ends.
+    pub(crate) fn fold_at(&self, x: u32, y: u32) -> u64 {
+        let mut slot = self.shared.slot();
+        let f = &mut slot.fold;
+        f.ats += 1;
+        let ask = f.ats;
+        match &f.job {
+            Some(job) => f.answered = Some((ask, job.at(x, y))),
+            None => f.at = Some((ask, x, y)),
+        }
+        ask
+    }
+
+    /// The counts `fold_at`'s ask `ask` asked, once answered.
+    pub(crate) fn folded_at(&self, ask: u64) -> Option<At> {
+        let slot = self.shared.slot();
+        (slot.fold.answered.as_ref()).and_then(|(a, at)| (*a == ask).then(|| at.clone()))
+    }
+
+    /// What the fold job did so far.
+    #[cfg(test)]
+    pub(crate) fn fold_counts(&self) -> Counts {
+        self.shared.slot().fold.counts.clone()
+    }
+
+    /// Whether the query thread has fold work it hasn't taken up.
+    #[cfg(test)]
+    pub(crate) fn fold_due(&self) -> bool {
+        self.shared.slot().fold.due()
+    }
+
+    /// Has every slice of the fold panic from now on.
+    #[cfg(test)]
+    pub(crate) fn panic_fold_slices(&self) {
+        self.shared.slot().fold.panics = true;
+    }
+}
+
+impl Job {
+    fn new(generation: u64, ask: FoldAsk, moved: bool, cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            generation,
+            ask,
+            moved,
+            table: None,
+            wholes: None,
+            fold: None,
+            row_of: Vec::new(),
+            cancel,
+            ended: true,
+            state: FoldState::default(),
+            textures: Vec::new(),
+            uploaded: Vec::new(),
+            last: None,
+        }
+    }
+
+    fn at(&self, x: u32, y: u32) -> At {
+        At {
+            generation: self.generation,
+            counts: self.fold.as_ref().map_or_else(Vec::new, |f| f.at(x, y)),
+            folded: self.state.folded.clone(),
+        }
+    }
+
+    /// Takes where its fold stands into its state.
+    fn stand(&mut self) {
+        let (Some(fold), Some(table)) = (&self.fold, &self.table) else {
+            return;
+        };
+        let anchors = 0..table.anchors().len();
+        self.state.folded = anchors.clone().map(|a| fold.folded(a)).collect();
+        self.state.total = anchors.map(|a| fold.total(a)).collect();
+        self.state.complete = fold.complete();
+        self.state.values = (0..table.traces().len()).map(|k| fold.values(k)).collect();
+    }
+}
+
+/// Starts the fold of the newest ask where none of it has started, else runs a slice of the one
+/// under way: the job out of the slot and its work done with the slot let go, then put back
+/// unless a newer ask came meanwhile. A shown image takes a new fold's counts once that fold has
+/// folded as many occurrences as it shows, or has ended.
+pub(super) fn fold_job<'s>(
+    shared: &'s Shared,
+    mut slot: MutexGuard<'s, Slot>,
+) -> MutexGuard<'s, Slot> {
+    let Some((generation, ask)) = slot.fold.asked.clone() else {
+        return slot;
+    };
+    let job = slot.fold.job.take();
+    #[cfg(test)]
+    {
+        let stale = job.as_ref().is_some_and(|j| j.generation != generation);
+        slot.fold.counts.cancelled += u64::from(stale);
+    }
+    let job = job.filter(|j| j.generation == generation);
+    let started = job.is_none();
+    let moved = !slot.moves.is_empty();
+    let tables = slot.fold.tables.clone();
+    let cancel = job.as_ref().map_or_else(
+        || Arc::new(AtomicBool::new(false)),
+        |j| Arc::clone(&j.cancel),
+    );
+    slot.fold.running = Some(Arc::clone(&cancel));
+    #[cfg(test)]
+    let panics = slot.fold.panics;
+    #[cfg(not(test))]
+    let panics = false;
+    let faulted = Job::new(generation, ask.clone(), moved, Arc::clone(&cancel));
+    drop(slot);
+    let worked = {
+        let _span = tracing::debug_span!("fold job", generation).entered();
+        let recording = shared.read();
+        catch_unwind(AssertUnwindSafe(|| match job {
+            Some(mut job) => {
+                assert!(!panics, "a test's slice panics");
+                let aborted = slice(&recording, &mut job);
+                (job, None, aborted)
+            }
+            None => {
+                let (job, read) = start(&recording, tables, moved, generation, ask, cancel);
+                (job, read, false)
+            }
+        }))
+    };
+    slot = shared.slot();
+    slot.fold.running = None;
+    // A fold that panicked ends, saying so, and starts again only for a new ask.
+    let (mut job, read, aborted) = worked.unwrap_or_else(|_| {
+        let mut job = faulted;
+        job.state.error = Some(FAULT.into());
+        (job, None, false)
+    });
+    #[cfg(test)]
+    {
+        let c = &mut slot.fold.counts;
+        (c.starts, c.slices) = (
+            c.starts + u64::from(started),
+            c.slices + u64::from(!started),
+        );
+        c.tables_read += u64::from(read.is_some());
+        c.aborted += u64::from(aborted);
+    }
+    #[cfg(not(test))]
+    let _ = aborted;
+    if let Some(tables) = read {
+        slot.fold.tables = Some(tables);
+    }
+    let newest = slot.fold.asked.as_ref().map(|(g, _)| *g);
+    if job.cancel.load(Ordering::Relaxed) || newest != Some(job.generation) {
+        #[cfg(test)]
+        {
+            slot.fold.counts.cancelled += 1;
+        }
+        return slot;
+    }
+    let f = &mut slot.fold;
+    if started {
+        f.shown.table = job.table.clone();
+    }
+    if let Some(wholes) = job.wholes.take() {
+        f.shown.wholes = Some(wholes);
+    }
+    publish(&shared.ctx, f, &mut job);
+    if let Some((ask, x, y)) = f.at.take() {
+        f.answered = Some((ask, job.at(x, y)));
+    }
+    f.job = Some(job);
+    drop(slot);
+    shared.ctx.request_repaint();
+    shared.slot()
+}
+
+/// `job`'s state and its counts to the slot's `shown`, where the image shown is its own or none,
+/// or it has caught that image up, or it has ended; the counts uploaded at most every
+/// `UPLOAD_EVERY`, and whenever it ends. A job with no fold, refused or failed, takes the image
+/// away, so no fold's counts draw under its words.
+fn publish(ctx: &egui::Context, f: &mut FoldSlot, job: &mut Job) {
+    let folded: u64 = job.state.folded.iter().sum();
+    let catches = match &f.shown.image {
+        None => true,
+        Some(image) => image.generation == job.generation || folded >= image.folded,
+    };
+    if !(catches || job.ended) {
+        return;
+    }
+    let due = job.ended || job.last.is_none_or(|t| t.elapsed() >= UPLOAD_EVERY);
+    if !due {
+        return;
+    }
+    f.shown.state = job.state.clone();
+    f.shown.image = upload(ctx, job);
+    #[cfg(test)]
+    {
+        let image = f.shown.image.as_ref();
+        f.counts.uploads += image.map_or(0, |i| i.textures.iter().flatten().count() as u64);
+    }
+}
+
+/// Each trace's counts shaded (`persistence::shades`) into its texture, the rows that changed
+/// since the last upload alone; None without a fold.
+fn upload(ctx: &egui::Context, job: &mut Job) -> Option<Image> {
+    let (fold, table, grid) = (
+        job.fold.as_ref()?,
+        job.table.as_ref()?,
+        job.ask.grid.as_ref()?,
+    );
+    let columns = grid.columns as usize;
+    let traces = table.traces();
+    job.textures.resize(traces.len(), None);
+    job.uploaded.resize(traces.len(), Vec::new());
+    let mut alpha = Vec::new();
+    for (k, t) in traces.iter().enumerate() {
+        let height = grid
+            .rows
+            .get(job.row_of[k])
+            .map_or(0, |r| r.height as usize);
+        if columns == 0 || height == 0 {
+            continue;
+        }
+        let dash = job.ask.dashes.get(k).map_or(&[][..], Vec::as_slice);
+        shades(
+            fold.counts(k),
+            fold.folded(t.anchor()),
+            columns,
+            dash,
+            &mut alpha,
+        );
+        let old = &job.uploaded[k];
+        let image = |from: usize, to: usize| {
+            let pixels = alpha[from * columns..to * columns]
+                .iter()
+                .map(|&a| Color32::from_white_alpha(a))
+                .collect();
+            ColorImage::new([columns, to - from], pixels)
+        };
+        match &mut job.textures[k] {
+            Some(tex) if old.len() == alpha.len() => {
+                let row = |y: usize| y * columns..(y + 1) * columns;
+                let mut changed = (0..height).filter(|&y| alpha[row(y)] != old[row(y)]);
+                let first = changed.next();
+                if let (Some(a), Some(b)) = (first, changed.next_back().or(first)) {
+                    tex.set_partial([0, a], image(a, b + 1), TextureOptions::NEAREST);
+                }
+            }
+            texture => {
+                let name = format!("tickwave fold {} trace {k}", job.generation);
+                *texture = Some(ctx.load_texture(name, image(0, height), TextureOptions::NEAREST));
+            }
+        }
+        std::mem::swap(&mut job.uploaded[k], &mut alpha);
+    }
+    job.last = Some(Instant::now());
+    Some(Image {
+        generation: job.generation,
+        grid: grid.clone(),
+        textures: job.textures.clone(),
+        folded: job.state.folded.iter().sum(),
+        #[cfg(test)]
+        alphas: job.uploaded.clone(),
+    })
+}
+
+/// A slice of `job`'s fold: one step of at most `SLICE` occurrences. Whether its cancel cut it
+/// short.
+fn slice(rec: &Recording, job: &mut Job) -> bool {
+    let Some(fold) = job.fold.as_mut() else {
+        job.ended = true;
+        return false;
+    };
+    match fold.step(rec, SLICE, &job.cancel) {
+        Ok(Progress::Complete) => job.ended = true,
+        Ok(Progress::Waiting) => {
+            // Nothing gives a waiting fold anything yet: what it waits for is said, and it stops.
+            job.state.waiting = waiting_words(&fold.needs(), None);
+            job.ended = true;
+        }
+        Ok(_) => {}
+        Err(Error::Cancelled) => return true,
+        Err(e) => {
+            job.state.error = Some(e.to_string());
+            job.ended = true;
+        }
+    }
+    job.stand();
+    false
+}
+
+/// The job of ask `generation`: its table read, from `tables` where they were read before, else
+/// from `rec`, which it returns; its analog traces' whole ranges measured; and, with a grid, its
+/// fold made and given the sidecar's part, or why it refuses.
+fn start(
+    rec: &Recording,
+    tables: Option<Arc<[Persistence]>>,
+    moved: bool,
+    generation: u64,
+    ask: FoldAsk,
+    cancel: Arc<AtomicBool>,
+) -> (Job, Option<Arc<[Persistence]>>) {
+    let mut job = Job::new(generation, ask, moved, cancel);
+    let (tables, read) = match tables {
+        Some(t) => (t, None),
+        None => match rec.persistences() {
+            Ok(t) => {
+                let t: Arc<[Persistence]> = t.into();
+                (Arc::clone(&t), Some(t))
+            }
+            Err(e) => {
+                job.state.error = Some(e.to_string());
+                return (job, None);
+            }
+        },
+    };
+    let Some(table) = tables.iter().find(|t| t.id() == job.ask.table).cloned() else {
+        let id = &job.ask.table;
+        job.state.refused = Some(format!("the sidecar has no [[persistence]] table {id:?}"));
+        return (job, read);
+    };
+    let digital = |c: usize| {
+        matches!(
+            rec.channels().get(c).map(|i| &i.kind),
+            Some(ChannelKind::Digital)
+        )
+    };
+    job.row_of = vec![0; table.traces().len()];
+    for (r, row) in rows(&table, digital).into_iter().enumerate() {
+        match row {
+            Row::Digital { trace } => job.row_of[trace] = r,
+            Row::Analog { traces } => traces.into_iter().for_each(|k| job.row_of[k] = r),
+            _ => {}
+        }
+    }
+    job.wholes = Some(
+        (table.traces().iter())
+            .map(|t| whole(rec, t.channel(), &job.cancel))
+            .collect(),
+    );
+    job.table = Some(table.clone());
+    if moved {
+        job.state.refused = Some(MOVED.into());
+        return (job, read);
+    }
+    match table.decodes(rec) {
+        Ok(false) => {}
+        Ok(true) => {
+            job.state.refused = Some(NO_DECODE.into());
+            return (job, read);
+        }
+        Err(e) => {
+            job.state.error = Some(e.to_string());
+            return (job, read);
+        }
+    }
+    let Some(grid) = job.ask.grid.clone() else {
+        return (job, read);
+    };
+    let mut fold = match Fold::new(&table, grid) {
+        Ok(fold) => fold,
+        Err(e) => {
+            job.state.refused = Some(e.to_string());
+            return (job, read);
+        }
+    };
+    let span = match table.span() {
+        Some(SpanOf::Ticks { start, end }) => *start..*end,
+        Some(SpanOf::Annotation { id }) => match named_span(rec, id) {
+            Ok(Some(span)) => span,
+            // An id that names no annotation is an alias's, which `decodes` refused above.
+            Ok(None) => 0..0,
+            Err(e) => {
+                job.state.error = Some(e.to_string());
+                return (job, read);
+            }
+        },
+        _ => 0..rec.length(),
+    };
+    match annotation_given(rec, &table, span) {
+        Ok(given) => fold.give(given),
+        Err(e) => {
+            job.state.error = Some(e.to_string());
+            return (job, read);
+        }
+    }
+    job.fold = Some(fold);
+    job.ended = false;
+    job.stand();
+    (job, read)
+}
+
+/// Analog or derived channel `c`'s least and greatest value over the recording; None for one of
+/// another kind, or one with no value.
+fn whole(rec: &Recording, c: usize, cancel: &AtomicBool) -> Option<ValueRange> {
+    let kind = &rec.channels().get(c)?.kind;
+    if !matches!(kind, ChannelKind::Analog | ChannelKind::Derived { .. }) {
+        return None;
+    }
+    let over = Oversample::By(NonZeroU32::MIN);
+    let drawn = (rec.render_columns(c, 0..rec.length(), 1, over, cancel, &|_, _| {})).ok()?;
+    let Drawn::Analog { columns, .. } = drawn else {
+        return None;
+    };
+    let finite = |v: &&f64| v.is_finite();
+    let lo = (columns.min.iter())
+        .filter(finite)
+        .fold(f64::INFINITY, |a, &b| a.min(b));
+    let hi = (columns.max.iter())
+        .filter(finite)
+        .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+    (lo <= hi).then_some(ValueRange { lo, hi })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use escapement_tickwave_format::decode::Footer;
+    use escapement_tickwave_format::header::{
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_format::model::Ratio;
+    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+    use escapement_tickwave_view::persistence::{Grid, MOVED, NO_DECODE, RowGrid};
+    use escapement_tickwave_view::scale::ValueRange;
+    use escapement_tickwave_view::{MarkerQuery, Recording};
+
+    use super::{FoldAsk, Viewer};
+    use crate::Window;
+    use crate::tests::{Gate, Opens, gated};
+    use crate::viewer::Request;
+
+    /// C, D, digital; A, analog. 1 ns a tick.
+    const C: usize = 0;
+
+    /// C rising every 10 ns from 10 ns, `rises` times, and falling 5 ns after each; D rising at
+    /// 1 ns and high from then on; A's three samples, -1.5, 2 and 0.5, every 10 ns from 0. The
+    /// recording ends 10 ns after the last rise.
+    fn written(rises: i64) -> Vec<u8> {
+        let timebase = Ratio::integer(1_000_000_000).unwrap();
+        let digital = |n: &str| DeclaredChannel::new(n.into(), DeclaredKind::digital(false));
+        let analog =
+            DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), AnalogCoding::F32);
+        let channels = vec![
+            digital("C"),
+            digital("D"),
+            DeclaredChannel::new("A".into(), analog),
+        ];
+        let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+        let d = Declaration::new(timebase, channels, vec![source]);
+        let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+        w.run(2, 0, 0).unwrap();
+        for v in [-1.5f32, 2.0, 0.5] {
+            w.sample(2, v).unwrap();
+        }
+        w.edge(1, 1).unwrap();
+        for k in 1..=rises {
+            w.edge(C, 10 * k).unwrap();
+            w.edge(C, 10 * k + 5).unwrap();
+        }
+        let length = 10 * rises + 10;
+        let mut file = w.take_output();
+        file.extend(
+            w.finish(length, &[length, length], Finish::default())
+                .unwrap()
+                .tail,
+        );
+        file
+    }
+
+    /// The sidecar of `file` with `d`, D folded around C's rises over `around`, and `a`, A alone.
+    fn sidecar(file: &[u8], around: &str) -> String {
+        let id = Footer::parse_file(file).unwrap().header.content_id;
+        format!(
+            "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+             [[persistence]]\nid = \"d\"\nanchor = \"C:rise\"\naround = \"{around}\"\n\
+             traces = [{{ channel = \"D\" }}]\n\n\
+             [[persistence]]\nid = \"a\"\nanchor = \"C:rise\"\naround = \"-2ns..6ns\"\n\
+             traces = [{{ channel = \"A\" }}]\n"
+        )
+    }
+
+    /// A viewer of `rises` of C with the sidecar, its reads through `gate`, keeping none where
+    /// `keep` is false.
+    fn opened(ctx: &egui::Context, rises: i64, gate: &Arc<Gate>, keep: bool) -> Viewer {
+        let file = written(rises);
+        let hand = sidecar(&file, "-2ns..6ns");
+        let viewer = gated(ctx, file, gate, keep);
+        viewer.annotate(Some((&hand, &[]))).unwrap();
+        viewer
+    }
+
+    /// `d` over its window in `columns` columns, its row 3 pixels high.
+    fn ask(columns: u32) -> FoldAsk {
+        let grid = Grid::new(-2..6, columns, vec![RowGrid::new(0, 3, vec![])]);
+        FoldAsk {
+            table: "d".into(),
+            grid: Some(grid),
+            dashes: vec![vec![]],
+        }
+    }
+
+    /// Waits until the query thread has nothing to run, the fold's work among it.
+    fn settle(viewer: &Viewer) {
+        for _ in 0..100_000 {
+            if viewer.idle() && !viewer.fold_due() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        panic!("the query thread never went idle");
+    }
+
+    /// Waits until `done` holds of the viewer.
+    fn until(viewer: &Viewer, done: impl Fn(&Viewer) -> bool) {
+        for _ in 0..100_000 {
+            if done(viewer) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        panic!("it never happened");
+    }
+
+    /// D is high over every window, so each of the 40 occurrences marks the high rail, the top
+    /// pixel row, in all 8 columns: 40 of 40 is the darkest shade, 255, and the rows under it are
+    /// empty. The counts at a pixel say the same.
+    #[test]
+    fn a_fold_runs_to_its_end_and_its_texture_takes_its_counts() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let viewer = opened(&ctx, 40, &gate, true);
+        let generation = viewer.fold(Some(ask(8)));
+        settle(&viewer);
+        let f = viewer.folding();
+        assert_eq!(f.generation, generation);
+        assert_eq!(f.table.as_ref().map(|t| t.id()), Some("d"));
+        let s = &f.state;
+        assert_eq!(
+            (s.folded.as_slice(), s.total.as_slice()),
+            (&[40][..], &[Some(40)][..])
+        );
+        assert!(s.complete && s.refused.is_none() && s.error.is_none());
+        let image = f.image.expect("an image");
+        assert_eq!((image.generation, image.folded), (generation, 40));
+        assert_eq!(image.grid.columns, 8);
+        let texture = image.textures[0].as_ref().expect("a texture");
+        assert_eq!(texture.size(), [8, 3]);
+        let mut rails = vec![255; 8];
+        rails.extend([0; 16]);
+        assert_eq!(image.alphas[0], rails);
+        let top = viewer.fold_at(3, 0);
+        let at = viewer.folded_at(top).expect("answered at once");
+        assert_eq!((at.counts, at.folded), (vec![(0, 40)], vec![40]));
+        let low = viewer.fold_at(3, 2);
+        assert_eq!(viewer.folded_at(low).unwrap().counts, [(0, 0)]);
+        // Asking none drops the fold and what it showed.
+        assert_eq!(viewer.fold(None), 0);
+        let f = viewer.folding();
+        assert!(f.image.is_none() && f.table.is_none() && f.state.folded.is_empty());
+    }
+
+    /// Asked with no grid, a table's analog trace's whole range is measured, and nothing folds.
+    #[test]
+    fn a_table_asked_with_no_grid_gives_its_whole_ranges_alone() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let viewer = opened(&ctx, 40, &gate, true);
+        viewer.fold(Some(FoldAsk {
+            table: "a".into(),
+            grid: None,
+            dashes: vec![vec![]],
+        }));
+        settle(&viewer);
+        let f = viewer.folding();
+        assert_eq!(f.wholes, Some(vec![Some(ValueRange { lo: -1.5, hi: 2.0 })]));
+        assert!(f.image.is_none() && f.state.folded.is_empty());
+        assert_eq!(viewer.fold_counts().slices, 0);
+    }
+
+    /// A table the sidecar lacks refuses in the web's words; one that needs the decoders, which
+    /// the job has none of, refuses as the web's view does where its decode didn't bind.
+    #[test]
+    fn a_table_missing_or_needing_the_decoders_refuses() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let file = written(40);
+        let viewer = gated(&ctx, file.clone(), &gate, true);
+        let decoded = sidecar(&file, "-2ns..6ns")
+            + "\n[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"C\", SWDIO = \"D\" }\n\n\
+               [[persistence]]\nid = \"t\"\nanchor = \"wire/transfer\"\naround = \"-2ns..6ns\"\n\
+               traces = [{ channel = \"D\" }]\n";
+        viewer.annotate(Some((&decoded, &[]))).unwrap();
+        let refused = |table: &str| {
+            let mut a = ask(8);
+            a.table = table.into();
+            viewer.fold(Some(a));
+            settle(&viewer);
+            viewer.folding().state.refused
+        };
+        let missing = "the sidecar has no [[persistence]] table \"nothing\"";
+        assert_eq!(refused("nothing").as_deref(), Some(missing));
+        assert_eq!(refused("t").as_deref(), Some(NO_DECODE));
+        assert_eq!(refused("d"), None);
+    }
+
+    /// The alpha of texture `id` as the deltas egui hands its painter build it, from its first
+    /// whole image on; and how many of those deltas were partial.
+    fn painted(ctx: &egui::Context, id: egui::TextureId) -> (Vec<u8>, usize) {
+        let mut delta = ctx.tex_manager().write().take_delta();
+        let (mut out, mut width, mut partials) = (Vec::new(), 0, 0);
+        for d in delta.set.get(&id).into_iter().flatten() {
+            let egui::ImageData::Color(image) = &d.image;
+            let [w, h] = image.size;
+            match d.pos {
+                None => {
+                    width = w;
+                    out = image.pixels.iter().map(|p| p.a()).collect();
+                }
+                Some([x, y]) => {
+                    partials += 1;
+                    for j in 0..h {
+                        for i in 0..w {
+                            out[(y + j) * width + x + i] = image.pixels[j * w + i].a();
+                        }
+                    }
+                }
+            }
+        }
+        delta.clear();
+        (out, partials)
+    }
+
+    /// A request for C over the whole recording.
+    fn request(rises: i64) -> Request {
+        Request {
+            window: Window::At(0..10 * rises + 10),
+            now: None,
+            columns: 16,
+            channels: vec![C],
+            flags: Vec::new(),
+            strip: None,
+            fallbacks: Vec::new(),
+            selection: None,
+            markers: MarkerQuery::default(),
+        }
+    }
+
+    /// A fold of 100,000 occurrences, every read slowed and none kept, runs a slice at a time:
+    /// a query asked while a slice runs lands as that slice ends, before the next, and long
+    /// before the fold ends. Its texture is uploaded once whole and then by the rows that
+    /// changed, and what egui hands its painter ends as the counts' shades: the high rail, D
+    /// being high over every window, at 255, the rows under it empty.
+    #[test]
+    fn a_query_asked_while_a_fold_runs_lands_after_the_slice_under_way() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let _opens = Opens(Arc::clone(&gate));
+        let viewer = opened(&ctx, 100_000, &gate, false);
+        gate.slow(100);
+        viewer.fold(Some(ask(8)));
+        until(&viewer, |v| v.fold_counts().slices >= 2);
+        // Held in a slice's read, so no slice ends while the query is asked.
+        gate.close();
+        until(&viewer, |_| gate.holding() >= 1);
+        let asked = viewer.fold_counts().slices;
+        viewer.request(request(100_000));
+        gate.open();
+        let texture =
+            |v: &Viewer| (v.folding().image).and_then(|i| i.textures[0].as_ref().map(|t| t.id()));
+        let first = texture(&viewer).expect("a texture after two slices");
+        gate.slow(0);
+        settle(&viewer);
+        assert_eq!(texture(&viewer), Some(first), "the same texture, updated");
+        let (shown, partials) = painted(&ctx, first);
+        let mut rails = vec![255; 8];
+        rails.extend([0; 16]);
+        assert_eq!(shown, rails);
+        assert!(partials >= 1, "{partials}");
+        let counts = viewer.fold_counts();
+        assert_eq!(counts.landed_at.len(), 1, "{counts:?}");
+        assert_eq!(
+            counts.landed_at[0],
+            asked + 1,
+            "{counts:?} asked at {asked}"
+        );
+        assert!(counts.slices > counts.landed_at[0] + 1, "{counts:?}");
+        assert!(viewer.folding().state.complete);
+    }
+
+    /// A new ask while a slice of the fold before it waits on a read: the slice is cut short
+    /// once the read returns, that fold is let go, and the new one runs to its end in its place.
+    #[test]
+    fn a_new_ask_cancels_the_fold_under_way() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let _opens = Opens(Arc::clone(&gate));
+        let viewer = opened(&ctx, 100_000, &gate, false);
+        // Slowed, so the fold is still under way as the gate closes.
+        gate.slow(100);
+        let first = viewer.fold(Some(ask(8)));
+        until(&viewer, |v| v.fold_counts().slices >= 1);
+        gate.close();
+        until(&viewer, |_| gate.holding() >= 1);
+        let second = viewer.fold(Some(ask(4)));
+        assert!(second > first);
+        gate.slow(0);
+        gate.open();
+        settle(&viewer);
+        let counts = viewer.fold_counts();
+        assert_eq!((counts.aborted, counts.cancelled), (1, 1), "{counts:?}");
+        let f = viewer.folding();
+        let image = f.image.expect("the new fold's image");
+        assert_eq!((image.generation, image.grid.columns), (second, 4));
+        assert!(f.state.complete);
+        assert_eq!(f.state.folded, [100_000]);
+    }
+
+    /// The tables are read once, as the first ask comes; a shape job keeps them, and a fold that
+    /// started unmoved starts again and refuses, in the web's words, while a channel is moved, and
+    /// folds once none is. A new sidecar puts a new recording in place: its tables are read
+    /// again, and the fold starts over with them.
+    #[test]
+    fn the_tables_go_with_a_replaced_recording_and_stay_with_a_moved_one() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let file = written(40);
+        let viewer = gated(&ctx, file.clone(), &gate, true);
+        viewer
+            .annotate(Some((&sidecar(&file, "-2ns..6ns"), &[])))
+            .unwrap();
+        viewer.fold(Some(ask(8)));
+        settle(&viewer);
+        assert_eq!(viewer.fold_counts().tables_read, 1);
+        assert!(viewer.folding().state.complete);
+
+        assert!(viewer.folding().image.is_some());
+        viewer.shape(vec![(1, 3)]);
+        until(&viewer, |v| v.folding().state.refused.is_some());
+        settle(&viewer);
+        let f = viewer.folding();
+        assert_eq!(f.state.refused.as_deref(), Some(MOVED));
+        assert!(f.image.is_none(), "no fold's counts under the refusal");
+        assert_eq!(
+            viewer.fold_counts().tables_read,
+            1,
+            "a shape job keeps the tables"
+        );
+        viewer.shape(vec![]);
+        until(&viewer, |v| v.folding().state.refused.is_none());
+        settle(&viewer);
+        let f = viewer.folding();
+        assert_eq!((f.state.refused, f.state.complete), (None, true));
+        assert_eq!(f.state.folded, [40]);
+        assert!(f.image.is_some(), "the counts back once it folds");
+
+        viewer
+            .annotate(Some((&sidecar(&file, "-4ns..4ns"), &[])))
+            .unwrap();
+        settle(&viewer);
+        assert_eq!(viewer.fold_counts().tables_read, 2);
+        let f = viewer.folding();
+        assert_eq!(f.table.map(|t| t.around()), Some(-4..4));
+        assert!(f.state.complete);
+    }
+
+    /// A slice that panics ends its fold, which says so and takes its image away, and nothing
+    /// runs again until a new ask: the slices stop at the one that panicked.
+    #[test]
+    fn a_fold_whose_slice_panics_ends_and_says_so() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let _opens = Opens(Arc::clone(&gate));
+        let viewer = opened(&ctx, 100_000, &gate, false);
+        gate.slow(100);
+        viewer.fold(Some(ask(8)));
+        until(&viewer, |v| v.fold_counts().slices >= 1);
+        viewer.panic_fold_slices();
+        gate.slow(0);
+        until(&viewer, |v| v.folding().state.error.is_some());
+        settle(&viewer);
+        let f = viewer.folding();
+        assert_eq!(f.state.error.as_deref(), Some(super::FAULT));
+        assert!(f.image.is_none() && !f.state.complete);
+        let slices = viewer.fold_counts().slices;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(viewer.idle() && !viewer.fold_due());
+        assert_eq!(viewer.fold_counts().slices, slices, "no slice since");
+    }
+
+    /// A new fold's counts take the place of the image shown only once it has folded as many
+    /// occurrences as that image shows, or has ended: until then the key goes on saying where the
+    /// image's fold stood, as the web's does.
+    #[test]
+    fn a_new_fold_takes_the_image_shown_only_once_it_catches_it_up() {
+        use super::{FoldSlot, FoldState, Image, Job, publish};
+        let ctx = egui::Context::default();
+        let grid = Grid::new(-2..6, 8, vec![RowGrid::new(0, 3, vec![])]);
+        let mut f = FoldSlot::default();
+        f.shown.image = Some(Image {
+            generation: 1,
+            grid,
+            textures: vec![],
+            folded: 100,
+            alphas: vec![],
+        });
+        f.shown.state.folded = vec![100];
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut job = Job::new(2, ask(8), false, cancel);
+        job.ended = false;
+        // The job's state says it is the job's.
+        let at = |n: u64| FoldState {
+            folded: vec![n],
+            waiting: Some("the new fold".into()),
+            ..FoldState::default()
+        };
+        job.state = at(99);
+        publish(&ctx, &mut f, &mut job);
+        assert_eq!(f.shown.state.waiting, None, "99 of the 100 shown");
+        job.state = at(100);
+        publish(&ctx, &mut f, &mut job);
+        assert_eq!(f.shown.state, at(100));
+        f.shown.state = FoldState::default();
+        job.state = at(3);
+        job.ended = true;
+        publish(&ctx, &mut f, &mut job);
+        assert_eq!(
+            f.shown.state,
+            at(3),
+            "an ended fold takes it whatever it folded"
+        );
+    }
+
+    /// The recording these tests write reads back with its three channels and its sidecar.
+    #[test]
+    fn the_written_recording_holds_its_tables() {
+        let file = written(3);
+        let rec = Recording::open(
+            Arc::new(file.clone()),
+            escapement_tickwave_view::Cache::new(1 << 20),
+        )
+        .unwrap()
+        .with_sidecar(&sidecar(&file, "-2ns..6ns"), &[])
+        .unwrap();
+        let ids: Vec<String> = rec
+            .persistences()
+            .unwrap()
+            .iter()
+            .map(|t| t.id().into())
+            .collect();
+        assert_eq!(ids, ["d", "a"]);
+        assert_eq!(rec.length(), 40);
+    }
+}

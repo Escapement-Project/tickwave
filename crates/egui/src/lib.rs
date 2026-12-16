@@ -7,7 +7,8 @@
 //!
 //! A frame's work is in `tracing` spans at debug level: `graph`, and in it `layout`,
 //! `build query`, `axes`, `trace`, `lane`, `notes` and `tessellate`, and `strip`. The query
-//! thread's are `sketch job`, `query job`, `shape job` and `snapshot`, around the view core's own.
+//! thread's are `sketch job`, `query job`, `shape job`, `fold job` and `snapshot`, around the view
+//! core's own.
 
 mod cursors;
 #[cfg(feature = "decode")]
