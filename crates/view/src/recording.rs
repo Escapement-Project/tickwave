@@ -1517,11 +1517,12 @@ fn whole(d: i128, m: Ratio) -> bool {
     x % num == 0 && i64::try_from(x / num).is_ok()
 }
 
-/// The part of each of `moves` a channel's mapping takes by its origin (`moved_map`). A source's
-/// moves go on its timeline where each is a whole number of its ticks. Else, where they differ
-/// from each other by whole ticks, as a merge's alignment of part of a tick and its channels'
-/// own moves do, the least goes by the origin and the rest on the timeline. Else each goes by its
-/// origin, and its channels share no timeline.
+/// The part of each of `moves` a channel's mapping takes by its origin (`moved_map`); the rest
+/// goes on its source's timeline. A source's moves go wholly on its timeline where each is a
+/// whole number of its ticks. Else, where they differ from each other by whole ticks, as a
+/// merge's alignment of part of a tick and its channels' own moves do, each takes the least by
+/// its origin. Else a move of part of a tick goes wholly by its origin and a whole one stays on
+/// the timeline, so channels moved apart by part of a tick share no timeline.
 fn parts_by_origin(rec: &Recording, moves: &[i64]) -> Vec<i64> {
     let m_of = |c: usize| match &rec.places[c] {
         Place::Digital { map, .. } | Place::Analog { map, .. } => Some(map.m()),
