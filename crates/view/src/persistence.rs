@@ -1,9 +1,10 @@
 //! Persistence views (ANNOTATIONS.md, "Persistence"): a sidecar's `[[persistence]]` tables with
 //! their channels by index, the rows a view lays a table out in, the fold that counts the
 //! occurrences passing through each pixel, the role painting a paint filter's channel at an
-//! occurrence's tick, a pixel's shade by the share of occurrences that passed through it, and the
-//! key's and the pointer readout's words. `paint_at`, `shade`, the words and small folds are held
-//! to `testdata/view/persistence.json`, whose key and readout words the web's
+//! occurrence's tick, a pixel's shade by the share of occurrences that passed through it, the
+//! pixel ratio a fold's grid takes, and the words of the key, the pointer readout and the readout
+//! under the plot. `paint_at`, `shade`, the pixel ratio, the words and small folds are held to
+//! `testdata/view/persistence.json`, whose words and pixel ratio the web's
 //! `web/src/persistence.ts` reads too.
 //!
 //! A table comes from the recording's sidecar, through `Recording::persistences`, and has no
@@ -370,21 +371,84 @@ pub fn reading_words(
     count: u32,
     folded: u64,
 ) -> String {
-    // `format_interval` gives a time before the anchor its minus sign.
-    let sign = if from_anchor > 0 { "+" } else { "" };
-    let at = format_interval(from_anchor, timebase, step);
+    let at = from_the_anchor(from_anchor, timebase, step);
     let of = format!("{} of {}", grouped(count.into()), occurrences(folded));
     match folded {
-        0 => format!("{sign}{at} from the anchor \u{b7} {of}"),
-        n => format!(
-            "{sign}{at} from the anchor \u{b7} {of}, {}",
-            percent(f64::from(count) / n as f64)
-        ),
+        0 => format!("{at} \u{b7} {of}"),
+        n => format!("{at} \u{b7} {of}, {}", percent(f64::from(count) / n as f64)),
     }
+}
+
+/// `ticks` from the anchor at the source's resolution, as `reading_words` takes them: a plus sign
+/// after the anchor, and the minus sign `format_interval` gives a time before it.
+fn from_the_anchor(ticks: i64, timebase: Ratio, step: Ratio) -> String {
+    let sign = if ticks > 0 { "+" } else { "" };
+    format!(
+        "{sign}{} from the anchor",
+        format_interval(ticks, timebase, step)
+    )
+}
+
+/// The readout under a persistence view's plot, a line each: cursors `a` and `b` from the anchor,
+/// and B − A where both are placed; and the selection's start and end from the anchor, either
+/// way round, and its duration. Each line names its figures, each with its words. Ticks, at the
+/// source's resolution as `reading_words` takes them.
+pub fn readout_words(
+    a: Option<i64>,
+    b: Option<i64>,
+    selection: Option<(i64, i64)>,
+    timebase: Ratio,
+    step: Ratio,
+) -> Vec<Vec<(&'static str, String)>> {
+    let mut out = Vec::new();
+    if let Some(a) = a {
+        let mut line = vec![("A", from_the_anchor(a, timebase, step))];
+        if let Some(b) = b {
+            line.push(("B", from_the_anchor(b, timebase, step)));
+            let apart = format_interval(b.saturating_sub(a), timebase, step);
+            line.push(("B \u{2212} A", apart));
+        }
+        out.push(line);
+    }
+    if let Some((x, y)) = selection {
+        let (start, end) = (x.min(y), x.max(y));
+        out.push(vec![
+            ("start", from_the_anchor(start, timebase, step)),
+            ("end", from_the_anchor(end, timebase, step)),
+            (
+                "duration",
+                format_interval(end.saturating_sub(start), timebase, step),
+            ),
+        ]);
+    }
+    out
 }
 
 /// The most pixels a fold counts, over all its traces' rows: 64 MiB of counts.
 pub const PIXELS_AT_MOST: u64 = 1 << 24;
+
+/// The pixel ratio a fold's grid takes: `dpr`, the device's, where the grid holds no more than
+/// `most` pixels at it, `pixels` counting them at a ratio; else the largest ratio under that, down
+/// to 1. At 1 a grid past it is `Fold::new`'s to refuse. The web's `foldRatio` takes it the same
+/// way, to the same rows of `testdata/view/persistence.json`.
+pub fn fold_ratio(dpr: f64, pixels: impl Fn(f64) -> u64, most: u64) -> f64 {
+    if dpr <= 1.0 || pixels(dpr) <= most {
+        return dpr;
+    }
+    if pixels(1.0) > most {
+        return 1.0;
+    }
+    let (mut under, mut over) = (1.0, dpr);
+    for _ in 0..32 {
+        let mid = (under + over) / 2.0;
+        if pixels(mid) <= most {
+            under = mid;
+        } else {
+            over = mid;
+        }
+    }
+    under
+}
 
 /// What a fold counts into: the window shown, in ticks from the occurrence, its columns, and
 /// each row's place, `rows`'s rows for the table in their order.
