@@ -4,8 +4,8 @@
 import { parseTime, type Seconds, type TimeSpec } from "./time.ts";
 import { SERIES_TOKEN } from "./tokens.ts";
 
-export const VIEW_ATTRIBUTES = ["src", "annotations", "channels", "window", "open", "series", "shaping", "download", "values"];
-export const INSET_ATTRIBUTES = ["src", "annotations", "annotation", "channels", "pad", "scale", "sweep", "series", "for", "href"];
+export const VIEW_ATTRIBUTES = ["src", "annotations", "channels", "window", "open", "series", "shaping", "download", "values", "persistence"];
+export const INSET_ATTRIBUTES = ["src", "annotations", "annotation", "channels", "pad", "scale", "sweep", "series", "for", "href", "persistence"];
 export const REF_ATTRIBUTES = ["annotation", "for", "src", "annotations", "series", "points"];
 
 /** Channel names in display order; null for every channel. */

@@ -65,9 +65,11 @@ const VIEWS: Record<string, (result: unknown, args: Row["args"]) => unknown> = {
   },
 };
 
-/** One test a group of `name`'s table, each running its rows through `calls`. */
-export function runTable(name: string, calls: Record<string, Call>): void {
+/** One test a group of `name`'s table, each running its rows through `calls`: every group, or
+ * those `only` names, where another reader takes a file's other groups. */
+export function runTable(name: string, calls: Record<string, Call>, only?: readonly string[]): void {
   for (const group of groups(name)) {
+    if (only && !only.includes(group.name)) continue;
     test(group.name, async () => {
       const objects = new Map<string, unknown>();
       const shared = <T>(input: unknown, make: () => T): T => {

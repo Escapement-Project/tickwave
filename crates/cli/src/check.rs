@@ -22,6 +22,7 @@ use escapement_tickwave_format::annotations::{self, Annotation, Checked, Citatio
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::persistence::{undeclared_kind_words, undeclared_role_words};
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
 use tracing::{info_span, warn};
@@ -337,6 +338,69 @@ fn bind(
         }
     }
     (recipe, None)
+}
+
+/// Each `[[persistence]]` table of the sidecar `hand` with `included` held to the decoders its
+/// analyses bind, as a view holds it once they do: a decoded anchor's kind its decoder doesn't
+/// declare, and a `paint` role neither the sidecar nor a bound decoder declares (ANNOTATIONS.md,
+/// "Checks"). An analysis that doesn't bind is the decode's problem, so nothing is held to it.
+pub fn persistence_bound(
+    registry: &Registry,
+    rec: &Arc<Recording>,
+    header: &escapement_tickwave_format::header::Header,
+    hand: &str,
+    included: &[Included<'_>],
+) -> Vec<String> {
+    let (tables, _) = annotations::persistences(hand, included, header);
+    if tables.is_empty() {
+        return vec![];
+    }
+    let (analyses, _) = annotations::analyses(hand, included, header);
+    let mut ignored = vec![];
+    let (recipe, _) = recipe_and_named(&analyses, &Checked::default(), &[], &mut ignored);
+    let (_, binding) = bind(&recipe, registry, rec, &mut ignored);
+    let schemas: Vec<(&str, &Schema)> = match &binding {
+        Some(b) => (b.analyses.iter())
+            .map(|a| (b.host.name(a.id), &b.host.definition(a.id).schema))
+            .collect(),
+        None => vec![],
+    };
+    let decoder = |analysis: &str| {
+        let b = binding.as_ref()?;
+        let a = b.host.index(analysis)?;
+        Some(b.host.definition(a).name.to_string())
+    };
+    let (roles, _) = annotations::roles(hand, included);
+    let mut problems = vec![];
+    for (k, t) in tables.iter().enumerate() {
+        let which = format!("persistence {} ({:?})", k + 1, t.id);
+        let anchors =
+            std::iter::once(&t.anchor).chain(t.traces.iter().filter_map(|x| x.anchor.as_ref()));
+        let mut seen = HashSet::new();
+        for anchor in anchors {
+            let annotations::persistence::Anchor::Decoded { analysis, kind } = anchor else {
+                continue;
+            };
+            let Some((_, schema)) = schemas.iter().find(|(name, _)| name == analysis) else {
+                continue;
+            };
+            if schema.kind_id(kind).is_none() && seen.insert((analysis, kind)) {
+                let decoder = decoder(analysis).unwrap_or_default();
+                problems.push(format!(
+                    "{which}: {}",
+                    undeclared_kind_words(analysis, kind, &decoder)
+                ));
+            }
+        }
+        if let Some(paint) = &t.paint
+            && binding.is_some()
+            && !roles.iter().any(|r| r.name == paint.role)
+            && !(schemas.iter()).any(|(_, s)| s.roles.iter().any(|n| n.as_ref() == paint.role))
+        {
+            problems.push(format!("{which}: {}", undeclared_role_words(&paint.role)));
+        }
+    }
+    problems
 }
 
 /// The problem a check reports where the recording's decode record is stale (ANNOTATIONS.md,
@@ -1627,7 +1691,12 @@ inputs = { line = "other" }
                 &checked,
                 true,
                 false,
-                &cite,
+                &crate::Asked {
+                    items: true,
+                    cite: &cite,
+                    persistence: &[],
+                    decoded: &[],
+                },
                 &mut out,
             );
             (ended, serde_json::from_slice(&out).unwrap())
@@ -1913,6 +1982,7 @@ ref = "groups/group/100"
                     decode,
                     false,
                     &[],
+                    &[],
                     &mut out,
                 )
                 .map(|()| String::from_utf8(out).unwrap())
@@ -1933,6 +2003,7 @@ ref = "groups/group/100"
                 true,
                 decode,
                 false,
+                &[],
                 &[],
                 &mut vec![],
             )
@@ -2202,7 +2273,12 @@ ref = "groups/group/100"
             &checked,
             false,
             false,
-            &cite,
+            &crate::Asked {
+                items: true,
+                cite: &cite,
+                persistence: &[],
+                decoded: &[],
+            },
             &mut vec![],
         );
         let ended = ended.unwrap_err();
@@ -2327,7 +2403,21 @@ ref = "groups/group/100"
         let (checked, files) = crate::load_sidecar(&head.header, rec, sidecar).unwrap();
         let mut out = vec![];
         let ended = crate::check_decoded(
-            registry, rec, sidecar, &head, &files, &checked, json, true, cite, &mut out,
+            registry,
+            rec,
+            sidecar,
+            &head,
+            &files,
+            &checked,
+            json,
+            true,
+            &crate::Asked {
+                items: true,
+                cite,
+                persistence: &[],
+                decoded: &[],
+            },
+            &mut out,
         );
         let status = match ended {
             Ok(()) => 0,

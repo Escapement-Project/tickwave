@@ -1,11 +1,14 @@
 # The view's shared cases
 
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
-does the same work. The web's unit tests in `web/test/` read every file. On the Rust side, the view
-core's `crates/view/tests/tables.rs` reads the files of its modules, egui's decode view reads
-`seek.json` and its graph the grips' words in `shape.json`, the native viewer reads `steps.json`,
-`facts.json`, `explain.json`, `files.json`, `capture.json`, `merge-settings.json` and `carry.json`,
-and `present` reads `ends.json`. So each pair of implementations is held to one set of cases.
+does the same work. The web's unit tests in `web/test/` read every file, and of `persistence.json`
+only its rows, shade, words, readout and limits: the WASM module reads a sidecar's tables for the
+page. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
+modules, egui's decode view reads `seek.json` and its graph the grips' words in `shape.json`, the
+native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json`, `capture.json`,
+`merge-settings.json` and `carry.json`, `present` reads `ends.json`, and format, the CLI and the
+view core read `persistence.json`, each its own groups. So each pair of implementations is held to
+one set of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
@@ -31,6 +34,7 @@ and `present` reads `ends.json`. So each pair of implementations is held to one 
 | `merge-settings.json` | what a merge's Save takes from its table and the view's shape: each recording's alignment and channels, the channels' units, their moves in their sources' own ticks and their kept spans in their recordings' own ticks, each within 0.01 of its tick, or why it can't be saved | `site/merge-settings.ts`; `merge-settings.test.ts` | the native viewer's `merge_settings`, `crates/viewer/src/merge_settings.rs`; its tests |
 | `carry.json` | the notes and decoders on a capture, carried into the sidecar of the recording Save writes from it: each note moved with its one channel, or keeping its time, at the saved recording's rate, its channels under their new names; the decoders on the channels kept; what was left out, counted; and what Save, or Save with its sidecar, says of it. Its own layout, which its `about` gives, not the rows of a group | `site/carry.ts`; `carry.test.ts` | the native viewer's `carry`, `crates/viewer/src/carry.rs`; its tests |
 | `ends.json` | what a viewer says of an item's end the recording doesn't hold: a cut's words by the boundary that made it, and the note on a decoder older than contract 1.2 | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label` and `LEGACY_ENDS`, `crates/present/src/text.rs`; its tests |
+| `persistence.json` | a persistence table's anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; `tickwave merge --anchor`'s anchor, whose edge is split as `edge_anchor` splits a persistence anchor's, so rows of each hold the same splits; the rows a view lays a table out in; the role painting a paint filter's channel at an occurrence's tick; a pixel's shade by the share of occurrences that passed through it; a persistence view's key and pointer readout in words, and the key's while it waits on its host; the readout's lines under the plot for its cursors and its selection; the most pixels a fold counts; and small folds of a digital trace, worked by hand: the counts in each pixel | `web/src/persistence.ts`, the rows, the shade, the key's, the pointer readout's and the readout's words, and the pixel bound; `persistence.test.ts` | format's `annotations::persistence`, `crates/format/src/annotations/persistence.rs`; its tests. The CLI's `anchor`, `crates/cli/src/main.rs`; its tests. The view core's `persistence`, the rows, the paint, the shade, the words, the pixel bound and the fold; `tables.rs` |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 
@@ -38,7 +42,8 @@ A file holds `tests`, each a named group of rows that runs as one test. A row gi
 - `args`: its arguments by name. One left out takes the function's default: `step` and `runs` 1,
   an axis's `gap` 16. A timebase or a period is `[num, den]`.
 - `expect`: what it gives. An object expected of an object names only the keys checked, and one
-  expected of an array names the indices checked. A missing value is `null`.
+  expected of an array names the indices checked. A missing value is `null`. A refusal is
+  `{"refused": words}`, the words in full.
 - `close`, optionally: numbers match within it rather than exactly. Without it they match as
   `assert.deepStrictEqual` matches them, so NaN equals NaN and −0 is not +0.
 - `view`, optionally: what of the result is checked, in place of all of it. `span_and_place` is a

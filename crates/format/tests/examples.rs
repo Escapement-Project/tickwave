@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_format::annotations::{
-    Included, OverlayScale, analyses, generator_roles, generator_source, overlays, resolve, roles,
-    view,
+    Included, OverlayScale, analyses, generator_roles, generator_source, overlays, persistences,
+    resolve, roles, view,
 };
 use escapement_tickwave_format::header::Header;
 
@@ -85,6 +85,7 @@ fn every_example_in_annotations_md_reads() {
             | "Decoding"
             | "Decoded items"
             | "Overlays"
+            | "Persistence"
             | "Values" => "toml",
             "A generator's file" => "",
             other => panic!("an example under {other:?}, which this test has no rule for"),
@@ -99,6 +100,7 @@ fn every_example_in_annotations_md_reads() {
             ("Decoded items", 1),
             ("Decoding", 1),
             ("Overlays", 1),
+            ("Persistence", 1),
             ("Roles", 1),
             ("The hand-written file", 1),
             ("The stored view", 1),
@@ -170,6 +172,18 @@ fn every_example_in_annotations_md_reads() {
     let channels: Vec<&str> = got[0].traces.iter().map(|t| t.channel.as_str()).collect();
     assert_eq!(channels, currents);
     resolve(&overlaid, &inc, &amps, None).unwrap();
+
+    // Two persistence views, one on the analyses above: its role is left to their decoders.
+    let viewed = around(
+        ".3",
+        &format!("{decoding}\n{}", block(&all, "Persistence", 0)),
+    );
+    let (got, problems) = persistences(&viewed, &inc, &amps);
+    assert_eq!(problems, Vec::<String>::new());
+    let ids: Vec<&str> = got.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["swdio-eye", "supply-per-read"]);
+    assert_eq!(got[1].scale, Some(OverlayScale::Shared));
+    resolve(&viewed, &inc, &amps, None).unwrap();
 
     // Values, on an alias of a session the generator's file here doesn't hold: the test gives one.
     let session = format!(

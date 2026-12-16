@@ -43,6 +43,7 @@ import { reducedMotion } from "../face.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
+import { drawMarks, flagsOf, type Flag } from "./marks.ts";
 import { looks } from "./shade.ts";
 import { digitalTrace, type Fills, type Pen } from "./trace.ts";
 import { grain, Track, type Layer, type Tile } from "./track.ts";
@@ -338,6 +339,12 @@ const POINT = 3;
 
 /** The closest zoom: this many CSS pixels a tick. */
 const MAX_PX_PER_TICK = 40;
+
+/** The narrowest span a reader can zoom a plot `width` CSS px wide to, in ticks: MAX_PX_PER_TICK
+ * pixels a tick, and 2 ticks at least. */
+export function leastSpan(width: number): number {
+  return Math.max(2, width / MAX_PX_PER_TICK);
+}
 
 /** A span's figure: its box's height, and the room it keeps from the span's ends. */
 const FIGURE_BOX = 16;
@@ -1016,10 +1023,10 @@ export class Plot {
 
   // Coordinates --------------------------------------------------------------------------------
 
-  /** The narrowest span a reader can zoom to, in ticks: MAX_PX_PER_TICK pixels a tick. */
+  /** The narrowest span a reader can zoom to, in ticks (`leastSpan`). */
   get minSpan(): number {
     const l = this.layout;
-    return l ? Math.max(2, (l.plotRight - l.plotLeft) / MAX_PX_PER_TICK) : 2;
+    return l ? leastSpan(l.plotRight - l.plotLeft) : 2;
   }
 
   /** Ticks a CSS pixel in the plot. */
@@ -2348,51 +2355,14 @@ export class Plot {
   }
 
   /** Where the cursor flags go: an ink fill with page text, in the axis band. */
-  #flags(): { name: string; x: number; w: number }[] {
-    const l = this.layout!;
-    const font = this.#font(AXIS_PX, 600);
-    const out: { name: string; x: number; w: number }[] = [];
-    for (const [name, tick] of [["A", this.cursors.a], ["B", this.cursors.b]] as const) {
-      if (tick === null) continue;
-      const x = Math.round(this.xAt(tick)) + 0.5;
-      if (x < l.plotLeft || x > l.plotRight) continue;
-      const w = this.measure(name, font) + 8;
-      out.push({ name, x: Math.min(x - 0.5, l.plotRight - w), w });
-    }
-    return out;
+  #flags(): Flag[] {
+    return flagsOf(this, this.layout!, this.#font(AXIS_PX, 600));
   }
 
   #drawMarks(): void {
     const l = this.layout!;
-    const p = this.palette!;
-    const ctx = this.#ctx;
-    const top = l.laneTop + l.laneHeight;
-    const bottom = this.config.axis ? l.axisTop : l.height;
-    const vline = (tick: number) => {
-      const x = Math.round(this.xAt(tick)) + 0.5;
-      if (x < l.plotLeft || x > l.plotRight) return;
-      ctx.beginPath();
-      ctx.moveTo(x, top);
-      ctx.lineTo(x, bottom);
-      ctx.stroke();
-    };
-    ctx.strokeStyle = p.ink;
-    ctx.lineWidth = 1;
-    const sel = this.selection;
-    if (sel) {
-      vline(sel.start);
-      vline(sel.end);
-    }
-    for (const tick of [this.cursors.a, this.cursors.b]) if (tick !== null) vline(tick);
-    if (!this.config.axis) return;
-    ctx.font = this.#font(AXIS_PX, 600);
-    ctx.textAlign = "left";
-    for (const f of this.#flags()) {
-      ctx.fillStyle = p.ink;
-      ctx.fillRect(f.x, l.axisTop + 2, f.w, 16);
-      ctx.fillStyle = p.page;
-      ctx.fillText(f.name, f.x + 4, l.axisTop + 14);
-    }
+    const flags = this.config.axis ? { flags: this.#flags(), font: this.#font(AXIS_PX, 600) } : null;
+    drawMarks(this.#ctx, this.palette!, this, l, l.laneTop + l.laneHeight, this.config.axis ? l.axisTop : l.height, flags);
   }
 }
 

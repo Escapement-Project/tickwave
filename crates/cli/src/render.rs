@@ -16,6 +16,7 @@ use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_render::{Ask, Colours, Decode, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
+use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::time;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 use indicatif::ProgressStyle;
@@ -66,6 +67,8 @@ pub struct Asked {
     /// The face a PNG's colours are, day where not asked; an SVG carries both.
     pub face: Option<Face>,
     pub output: Option<PathBuf>,
+    /// The id of the `[[persistence]]` table to draw in place of a window.
+    pub persistence: Option<String>,
 }
 
 /// `--oversample`'s value: a whole number from 1, or `exact`.
@@ -201,6 +204,129 @@ impl Bars {
     }
 }
 
+/// Each anchor's fold as a span with its count, and a bar once its total is known.
+#[derive(Default)]
+struct Folds {
+    spans: RefCell<Vec<Option<(EnteredSpan, bool)>>>,
+}
+
+impl Folds {
+    fn tell(&self, anchors: &[String], a: usize, folded: u64, total: u64) {
+        let mut spans = self.spans.borrow_mut();
+        if spans.len() <= a {
+            spans.resize_with(a + 1, || None);
+        }
+        let (span, known) = spans[a].get_or_insert_with(|| {
+            let span = info_span!("fold", anchor = %anchors[a]);
+            let style = "{span_name} {span_fields} {pos} occurrences";
+            span.pb_set_style(&ProgressStyle::with_template(style).expect("a fixed template"));
+            (span.entered(), false)
+        });
+        if total > 0 && !*known {
+            let style = "{span_name} {span_fields} {wide_bar} {pos}/{len} {eta}";
+            span.pb_set_style(&ProgressStyle::with_template(style).expect("a fixed template"));
+            span.pb_set_length(total);
+            *known = true;
+        }
+        span.pb_set_position(folded);
+    }
+}
+
+/// The `[[persistence]]` table `id` of `rec`'s sidecar, `sidecar` where given and else the bundled
+/// one; where it is left out, its problems, printed, fail.
+fn table_of(
+    path: &Path,
+    file: &mut std::fs::File,
+    footer: &Footer,
+    sidecar: Option<(&Path, &SidecarFiles)>,
+    rec: &Recording,
+    id: &str,
+) -> Result<Persistence> {
+    let tables = rec
+        .persistences()
+        .with_context(|| format!("reading {}", path.display()))?;
+    if let Some(t) = tables.into_iter().find(|t| t.id() == id) {
+        return Ok(t);
+    }
+    // A given sidecar was checked whole, so only a bundled one can have left the table out.
+    let (name, files) = match sidecar {
+        Some((s, _)) => bail!("{}: no [[persistence]] table {id:?}", s.display()),
+        None => match record::bundled(path, file, footer)? {
+            Some(bundled) => bundled,
+            None => bail!(
+                "{}: bundles no sidecar to find [[persistence]] {id:?} in; give --sidecar",
+                path.display()
+            ),
+        },
+    };
+    let named = format!("({id:?}): ");
+    if let Err(problems) = crate::resolve_bundled(&footer.header, &files) {
+        let own: Vec<&String> = problems.iter().filter(|p| p.contains(&named)).collect();
+        for problem in &own {
+            eprintln!("{}: {problem}", name.display());
+        }
+        if !own.is_empty() {
+            bail!("{}: [[persistence]] {id:?} is left out", name.display());
+        }
+    }
+    bail!("{}: no [[persistence]] table {id:?}", name.display())
+}
+
+/// `tickwave render --persistence`: `table` folded and drawn, decoding the recording where the
+/// table needs decoded items.
+fn fold(
+    registry: &Registry,
+    asked: &Asked,
+    rec: &Arc<Recording>,
+    table: Persistence,
+    format: Format,
+    colours: Colours,
+) -> Result<()> {
+    let path = &asked.recording;
+    let decode = match crate::persistence::decodes(rec, &table)? {
+        true => Decode::bind(rec, registry, None, None)?,
+        false => None,
+    };
+    if let Some(name) = decode.as_ref().and_then(|d| d.from_start()) {
+        let given = (asked.sidecar.as_ref())
+            .map_or_else(String::new, |s| format!(" --sidecar {}", s.display()));
+        info!(
+            "{}: decoding {name} from the start, as no current decode record gives it; \
+             `tickwave decode {} --record{given}` writes one",
+            path.display(),
+            path.display()
+        );
+    }
+    let anchors: Vec<String> = (table.anchors().iter())
+        .map(|a| a.text(rec.channels()))
+        .collect();
+    let id = table.id().to_owned();
+    let ask = Ask::fold(table).width(asked.width).scale(asked.scale);
+    let cancel = AtomicBool::new(false);
+    let folds = Folds::default();
+    let scene = render_with(rec, &ask, decode, &cancel, &|a, folded, total| {
+        folds.tell(&anchors, a, folded, total)
+    })
+    .with_context(|| format!("{}: [[persistence]] {id:?}", path.display()))?;
+    drop(folds);
+    let bytes = match format {
+        Format::Svg => scene.svg()?.into_bytes(),
+        Format::Png => scene.png(colours)?,
+    };
+    match &asked.output {
+        Some(o) => {
+            crate::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
+            info!(
+                "{}: [[persistence]] {id:?}, {} bytes",
+                o.display(),
+                bytes.len()
+            );
+        }
+        None => std::io::stdout().lock().write_all(&bytes)?,
+    }
+    Ok(())
+}
+
 /// Runs `tickwave render`.
 pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     let format = format_of(asked.format, asked.output.as_deref())?;
@@ -236,6 +362,11 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         None => rec,
     };
     let rec = Arc::new(rec);
+    if let Some(id) = &asked.persistence {
+        let sidecar = sidecar.as_ref().map(|(s, files)| (*s, files));
+        let table = table_of(path, &mut file, &footer, sidecar, &rec, id)?;
+        return fold(registry, &asked, &rec, table, format, colours);
+    }
     let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
     let stored = rec.stored_view().ok().flatten();

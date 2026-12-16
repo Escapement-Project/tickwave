@@ -17,11 +17,13 @@ pub use crate::times::{ExactTicks, Time, exact_ticks, ticks};
 pub mod analyses;
 pub mod items;
 pub mod overlays;
+pub mod persistence;
 pub mod roles;
 pub mod view;
 pub use analyses::{Analysis, Input};
 pub use items::{Citation, Item, Pending, joined_label, joined_values};
 pub use overlays::{Overlay, OverlayScale, OverlayTrace};
+pub use persistence::{PaintFilter, Persistence, PersistenceTrace};
 pub use roles::{Colour, Role};
 pub use view::View;
 
@@ -30,9 +32,9 @@ pub const FORMAT: &str = "tickwave-annotations/1";
 /// The latest minor version of `FORMAT` this reader knows. A file that names a later one,
 /// `tickwave-annotations/1.<minor>`, may hold keys this reader doesn't, at its top level, in an
 /// annotation, a role, a `measure`, `[view]`, a `[[decode]]` table, an `[[overlay]]` table or one
-/// of its traces, and `measure`s of a `what` it doesn't know, which it leaves out (ANNOTATIONS.md,
-/// "Versions").
-const MINOR: u32 = 2;
+/// of its traces, a `[[persistence]]` table, its `paint` or one of its traces, and `measure`s of a
+/// `what` it doesn't know, which it leaves out (ANNOTATIONS.md, "Versions").
+const MINOR: u32 = 3;
 
 /// The minor version a format names, `FORMAT` itself being minor 0: None for any other format.
 pub(crate) fn minor(format: &str) -> Option<u32> {
@@ -60,7 +62,7 @@ fn newer(format: Option<FormatOnly>) -> bool {
         .is_some_and(|m| m > MINOR)
 }
 
-const HAND_KEYS: [&str; 9] = [
+const HAND_KEYS: [&str; 10] = [
     "format",
     "recording",
     "recording_id",
@@ -69,6 +71,7 @@ const HAND_KEYS: [&str; 9] = [
     "view",
     "decode",
     "overlay",
+    "persistence",
     "annotation",
 ];
 const HEAD_KEYS: [&str; 5] = ["format", "source", "version", "recording_id", "role"];
@@ -82,10 +85,11 @@ type Map = serde_json::Map<String, Value>;
 
 /// What a reader leaves out of a file of a later minor version than it knows (ANNOTATIONS.md,
 /// "Versions"), each named in `left` by where it sits: the top-level keys outside `top`, and the
-/// keys it doesn't know of each annotation, role, `[view]`, `[[decode]]` and `[[overlay]]` table
-/// the file holds, and of each overlay's traces.
+/// keys it doesn't know of each annotation, role, `[view]`, `[[decode]]`, `[[overlay]]` and
+/// `[[persistence]]` table the file holds, of each overlay's traces, and of each persistence
+/// table's `paint` and traces.
 fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
-    file.retain(|k, _| known(top, k, "", left));
+    keep_known(file, top, "", left);
     if let Some(Value::Array(list)) = file.get_mut("annotation") {
         for a in list.iter_mut().filter_map(Value::as_object_mut) {
             known_entry(a, left);
@@ -93,23 +97,36 @@ fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
     }
     if let Some(Value::Array(list)) = file.get_mut("role") {
         for r in list.iter_mut().filter_map(Value::as_object_mut) {
-            r.retain(|k, _| known(&roles::KEYS, k, "role.", left));
+            keep_known(r, &roles::KEYS, "role.", left);
         }
     }
     if let Some(Value::Array(list)) = file.get_mut("decode") {
         for t in list.iter_mut().filter_map(Value::as_object_mut) {
-            t.retain(|k, _| known(&analyses::KEYS, k, "decode.", left));
+            keep_known(t, &analyses::KEYS, "decode.", left);
         }
     }
     if let Some(Value::Object(v)) = file.get_mut("view") {
-        v.retain(|k, _| known(&view::KEYS, k, "view.", left));
+        keep_known(v, &view::KEYS, "view.", left);
     }
     if let Some(Value::Array(list)) = file.get_mut("overlay") {
         for o in list.iter_mut().filter_map(Value::as_object_mut) {
-            o.retain(|k, _| known(&overlays::KEYS, k, "overlay.", left));
+            keep_known(o, &overlays::KEYS, "overlay.", left);
             if let Some(Value::Array(traces)) = o.get_mut("traces") {
                 for t in traces.iter_mut().filter_map(Value::as_object_mut) {
-                    t.retain(|k, _| known(&overlays::TRACE_KEYS, k, "overlay.traces.", left));
+                    keep_known(t, &overlays::TRACE_KEYS, "overlay.traces.", left);
+                }
+            }
+        }
+    }
+    if let Some(Value::Array(list)) = file.get_mut("persistence") {
+        for p in list.iter_mut().filter_map(Value::as_object_mut) {
+            keep_known(p, &persistence::KEYS, "persistence.", left);
+            if let Some(Value::Object(paint)) = p.get_mut("paint") {
+                keep_known(paint, &persistence::PAINT_KEYS, "persistence.paint.", left);
+            }
+            if let Some(Value::Array(traces)) = p.get_mut("traces") {
+                for t in traces.iter_mut().filter_map(Value::as_object_mut) {
+                    keep_known(t, &persistence::TRACE_KEYS, "persistence.traces.", left);
                 }
             }
         }
@@ -119,11 +136,11 @@ fn known_file(file: &mut Map, top: &[&str], left: &mut BTreeSet<String>) {
 /// As `known_file`, for one annotation's fields: and its `measure` where that names a `what` this
 /// reader doesn't know.
 fn known_entry(fields: &mut Map, left: &mut BTreeSet<String>) {
-    fields.retain(|k, _| known(&ENTRY_KEYS, k, "annotation.", left));
+    keep_known(fields, &ENTRY_KEYS, "annotation.", left);
     let Some(Value::Object(m)) = fields.get_mut("measure") else {
         return;
     };
-    m.retain(|k, _| known(&MEASURE_KEYS, k, "annotation.measure.", left));
+    keep_known(m, &MEASURE_KEYS, "annotation.measure.", left);
     if let Some(Value::String(what)) = m.get("what")
         && serde_json::from_value::<MeasureKind>(Value::String(what.clone())).is_err()
     {
@@ -132,12 +149,15 @@ fn known_entry(fields: &mut Map, left: &mut BTreeSet<String>) {
     }
 }
 
-/// Whether `key` is among `keys`; where not, it is named in `left` after `at`.
-fn known(keys: &[&str], key: &str, at: &str, left: &mut BTreeSet<String>) -> bool {
-    keys.contains(&key) || {
-        left.insert(format!("{at}{key}"));
-        false
-    }
+/// Leaves out of `fields` each key outside `keys`, naming it in `left` after `at`. One function
+/// for every table, so the reader holds one copy of `retain` for them all.
+fn keep_known(fields: &mut Map, keys: &[&str], at: &str, left: &mut BTreeSet<String>) {
+    fields.retain(|key, _| {
+        keys.contains(&key.as_str()) || {
+            left.insert(format!("{at}{key}"));
+            false
+        }
+    });
 }
 
 /// The hand-written file, from its TOML. A file of a later minor version has what this reader
@@ -336,6 +356,9 @@ struct HandFile {
     /// Checked by `overlays::read`, which names a table in each problem.
     #[serde(default)]
     overlay: Vec<serde_json::Value>,
+    /// Checked by `persistence::read`, which names a table in each problem.
+    #[serde(default)]
+    persistence: Vec<serde_json::Value>,
     #[serde(default)]
     annotation: Vec<Entry>,
 }
@@ -801,6 +824,52 @@ pub fn overlays_json(hand: &str, header: &Header) -> (Vec<Overlay>, Vec<String>)
     }
 }
 
+/// A sidecar's persistence views (ANNOTATIONS.md, "Persistence"), `hand` its hand-written file's
+/// TOML and `included` the files it includes, each whole or its first line alone, held to the
+/// recording's `header`, the roles the sidecar declares and its analyses: the tables that hold to
+/// the rules, in the file's order, and every problem with them, as `resolve` reports them. A table
+/// that breaks a rule is left out. Whether a `span`'s `@<id>` names an annotation is `resolve`'s
+/// to check, which reads every annotation.
+#[cfg(feature = "toml")]
+pub fn persistences(
+    hand: &str,
+    included: &[Included<'_>],
+    header: &Header,
+) -> (Vec<Persistence>, Vec<String>) {
+    match hand_toml(hand) {
+        Ok(file) => persistences_of(&file, included, header),
+        Err(e) => (Vec::new(), vec![format!("the TOML file: {e}")]),
+    }
+}
+
+/// As `persistences`, with the hand-written file's TOML already parsed and written out as JSON.
+pub fn persistences_json(
+    hand: &str,
+    included: &[Included<'_>],
+    header: &Header,
+) -> (Vec<Persistence>, Vec<String>) {
+    match hand_json(hand) {
+        Ok(file) => persistences_of(&file, included, header),
+        Err(e) => (Vec::new(), vec![format!("the TOML file: {e}")]),
+    }
+}
+
+fn persistences_of(
+    file: &HandFile,
+    included: &[Included<'_>],
+    header: &Header,
+) -> (Vec<Persistence>, Vec<String>) {
+    let heads: Vec<Vec<Value>> = included.iter().map(|i| generator_roles(i.text)).collect();
+    let declared =
+        roles::names(std::iter::once(&file.role[..]).chain(heads.iter().map(Vec::as_slice)));
+    let tables = analyses_in(file, included, header);
+    let read = persistences_in(file, &declared, header, &tables);
+    (
+        read.kept.into_iter().map(|(_, p)| p).collect(),
+        read.problems,
+    )
+}
+
 /// As `view`, with the hand-written file's TOML already parsed and written out as JSON.
 pub fn view_json(hand: &str, header: &Header) -> Result<Option<View>, Vec<String>> {
     match hand_json(hand) {
@@ -1012,6 +1081,38 @@ fn overlays_in(file: &HandFile, header: &Header) -> overlays::Read {
         },
         Some(2..) => overlays::read(&file.overlay, header),
         _ => overlays::Read::default(),
+    }
+}
+
+/// The persistence views `file` declares (ANNOTATIONS.md, "Persistence"), held to `header`, the
+/// roles the sidecar declares, `declared`, and its analyses, `tables`: those of a file of minor
+/// version 3 or later. One of an earlier version holds none, and holding any is a problem.
+fn persistences_in(
+    file: &HandFile,
+    declared: &BTreeSet<&str>,
+    header: &Header,
+    tables: &analyses::Read,
+) -> persistence::Read {
+    if file.persistence.is_empty() {
+        return persistence::Read::default();
+    }
+    match minor(&file.format) {
+        Some(0..=2) => persistence::Read {
+            problems: vec![format!(
+                "the TOML file: [[persistence]] needs format \"{FORMAT}.3\""
+            )],
+            ..persistence::Read::default()
+        },
+        Some(3..) => {
+            let sidecar = persistence::Sidecar {
+                header,
+                roles: declared,
+                analyses: tables.kept.iter().map(|a| a.id.as_str()).collect(),
+                left_out: &tables.left_out,
+            };
+            persistence::read(&file.persistence, &sidecar)
+        }
+        None => persistence::Read::default(),
     }
 }
 
@@ -1490,11 +1591,18 @@ fn find<'a>(
     elsewhere: Option<Targets<'_>>,
 ) -> Found<'a> {
     let mut problems: Vec<(Owner<'a>, String)> = Vec::new();
-    let tables = check_head(&file, included, header, recording_file, &mut problems);
     let heads: Vec<Vec<serde_json::Value>> =
         included.iter().map(|i| generator_roles(i.text)).collect();
     let declared: BTreeSet<&str> =
         roles::names(std::iter::once(&file.role[..]).chain(heads.iter().map(Vec::as_slice)));
+    let (tables, views) = check_head(
+        &file,
+        included,
+        &declared,
+        header,
+        recording_file,
+        &mut problems,
+    );
     let item_refs = minor(&file.format).is_some_and(|m| m >= 1);
     let entries = gather_entries(
         file.annotation,
@@ -1511,6 +1619,22 @@ fn find<'a>(
     let followed = follow_refs(refs, &plain, elsewhere, item_refs, &mut problems);
     plain.extend(followed);
     check_places(&plain, header, &mut problems);
+    for (k, view) in &views.kept {
+        if let Some(persistence::SpanOf::Annotation { id }) = &view.span
+            && !plain.iter().any(|(.., a)| a.id == *id)
+            && !pending.iter().any(|(.., p)| p.id == *id)
+            && !elsewhere.is_some_and(|find| find(id).is_some())
+        {
+            problems.push((
+                Owner::Sidecar,
+                format!(
+                    "persistence {} ({:?}): span names no annotation {id:?}",
+                    k + 1,
+                    view.id
+                ),
+            ));
+        }
+    }
     plain.sort_by_key(|(position, ..)| *position);
     Found {
         annotations: plain,
@@ -1521,14 +1645,17 @@ fn find<'a>(
 }
 
 /// The sidecar's own problems: its format, the recording it names, what it includes, its view, its
-/// overlays and its analyses, which a reader keeps but for those that break a rule.
+/// overlays, its analyses and its persistence views, which a reader keeps but for those that break
+/// a rule, the roles the sidecar declares being `declared`. Gives the analyses and the persistence
+/// views read.
 fn check_head<'a>(
     file: &HandFile,
     included: &[Included<'a>],
+    declared: &BTreeSet<&str>,
     header: &Header,
     recording_file: Option<&str>,
     problems: &mut Vec<(Owner<'a>, String)>,
-) -> analyses::Read {
+) -> (analyses::Read, persistence::Read) {
     if minor(&file.format).is_none() {
         problems.push((
             Owner::Sidecar,
@@ -1572,11 +1699,13 @@ fn check_head<'a>(
     if let Some(Err(view_problems)) = file.view.as_ref().map(|v| view::view(v, header)) {
         problems.extend(view_problems.into_iter().map(|p| (Owner::Sidecar, p)));
     }
-    // A reader leaves out an analysis or an overlay that breaks a rule, and keeps the rest of the
-    // file.
+    // A reader leaves out an analysis, an overlay or a persistence view that breaks a rule, and
+    // keeps the rest of the file.
     problems.extend((overlays_in(file, header).problems.into_iter()).map(|p| (Owner::Sidecar, p)));
     let mut tables = analyses_in(file, included, header);
     problems.extend(tables.problems.drain(..).map(|p| (Owner::Sidecar, p)));
+    let mut views = persistences_in(file, declared, header, &tables);
+    problems.extend(views.problems.drain(..).map(|p| (Owner::Sidecar, p)));
     let listed: BTreeSet<&str> = file.include.iter().map(String::as_str).collect();
     let given: BTreeSet<&str> = included.iter().map(|i| i.name).collect();
     for name in listed.difference(&given) {
@@ -1585,7 +1714,7 @@ fn check_head<'a>(
     for name in given.difference(&listed) {
         problems.push((Owner::Sidecar, format!("{name}: provided but not included")));
     }
-    tables
+    (tables, views)
 }
 
 /// The entries in sidecar order, with where each comes from: the TOML file's annotations, then

@@ -4,9 +4,11 @@
 // tail and the magic, or the magic alone beside the viewer's tail the page hands over, then the
 // decode record's head and the block index pages of the channels its tables read, and before a
 // window derives, the frame and blocks its plan names. The sessions of one recording share what
-// it fetched. The host steps in slices, so an abort or a newer window gets in between.
+// it fetched. The host steps in slices, so an abort or a newer window gets in between. A
+// persistence view's fold runs beside them over the same bytes, in slices of its own, fed by its
+// view's decode session where it needs decoded items.
 
-import init, { DecodeFile, DecodeSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import init, { DecodeFile, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
 import { FileBytes, HttpBytes, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
@@ -24,6 +26,7 @@ import {
   type DecodeRequest,
   type Fetched,
   type LaneAnswer,
+  type PersistState,
   type ListPage,
   type Progress,
   type Ranked,
@@ -36,7 +39,10 @@ import {
 
 // A worker's own global, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer } };
-const scope = self as unknown as { postMessage(m: DecodeReply | DecodePush): void; onmessage: ((e: MessageEvent<ToDecodeWorker>) => void) | null };
+const scope = self as unknown as {
+  postMessage(m: DecodeReply | DecodePush, transfer?: Transferable[]): void;
+  onmessage: ((e: MessageEvent<ToDecodeWorker>) => void) | null;
+};
 
 /** How long the host steps before the worker turns to its messages, ms. */
 const SLICE = 8;
@@ -211,6 +217,23 @@ interface Open extends Fetching {
 }
 
 const sessions = new Map<string, Promise<Open>>();
+
+/** A persistence view's fold: its recording's store, which it leaves when it stops, and the key of
+ * the decode session that feeds it. */
+interface Folding {
+  readonly key: string;
+  readonly store: Store;
+  readonly shared: Shared;
+  readonly p: PersistSession;
+  /** Its image's width and height: the grid's columns, and the foot of its lowest row. */
+  readonly size: readonly [number, number];
+  readonly decode: string | null;
+  /** Stops its fetches; aborted when it stops. */
+  readonly stop: AbortController;
+  stopped: boolean;
+}
+
+const folds = new Map<string, Folding>();
 const running = new Map<number, AbortController>();
 
 const post = (m: DecodeReply | DecodePush) => scope.postMessage(m);
@@ -567,6 +590,109 @@ function failure(e: unknown): Error {
 
 const superseded = (gen: number) => new DOMException(`window ${gen} was superseded`, "AbortError");
 
+/** How long a fold that waits for the decode, or for what the page gives, waits between looks, ms. */
+const WAITING = 50;
+
+/** Stops fold `key`, where there is one, and lets it go. */
+function stopFold(key: string): void {
+  const f = folds.get(key);
+  if (!f) return;
+  folds.delete(key);
+  f.stopped = true;
+  f.stop.abort();
+  f.p.free();
+  release(f.shared);
+}
+
+/** Pushes fold `f`'s image and where it stands. */
+async function pushFold(f: Folding, state: PersistState): Promise<void> {
+  const [w, h] = f.size;
+  const bitmap = w > 0 && h > 0 ? await createImageBitmap(new ImageData(f.p.image() as Uint8ClampedArray<ArrayBuffer>, w, h)) : null;
+  if (f.stopped) {
+    bitmap?.close();
+    return;
+  }
+  scope.postMessage({ push: "persisted", key: f.key, bitmap, ...state }, bitmap ? [bitmap] : []);
+}
+
+/** Steps fold `f` a slice at a time, fetching each stretch's blocks ahead and taking what its decode
+ * session walked, until it can go no further: complete, refused, or stopped. It pushes its image at
+ * most every `PUSH_EVERY` ms, and once at the end. */
+async function runFold(f: Folding): Promise<void> {
+  let pushedAt = -Infinity;
+  try {
+    for (;;) {
+      for (let round = 0; round < ROUNDS; round++) {
+        const at = f.p.plan();
+        if (at.length === 0) break;
+        const ranges: [number, number][] = [];
+        for (let k = 0; k < at.length; k += 2) ranges.push([at[k], at[k + 1]]);
+        await fetchAhead(f.store, ranges, f.stop.signal);
+      }
+      if (f.stopped) return;
+      const o = f.decode ? await sessions.get(f.decode)?.catch(() => null) : null;
+      if (o && !o.closed) {
+        f.p.feed(o.session);
+        // The walk derives in the session's own steps.
+        step(o);
+      }
+      const state = JSON.parse(f.p.step(SLICE)) as PersistState;
+      const ended = state.complete || state.refused !== null;
+      const t = performance.now();
+      if (ended || t - pushedAt >= PUSH_EVERY) {
+        pushedAt = t;
+        await pushFold(f, state);
+      }
+      if (ended || f.stopped) return;
+      if (state.waiting !== null) await new Promise((r) => setTimeout(r, WAITING));
+      else await turn();
+      if (f.stopped) return;
+    }
+  } catch (e) {
+    if (f.stopped) return;
+    const err = failure(e);
+    post({ push: "failed", key: f.key, name: err.name, message: err.message });
+  }
+}
+
+/** Starts the fold `m` asks for, in place of `m.key`'s. */
+async function persist(m: Extract<DecodeRequest, { op: "persist" }>, signal: AbortSignal): Promise<null> {
+  stopFold(m.key);
+  const shared = share({ id: m.id, op: "bind", key: m.key, url: m.url, tail: m.tail, file: m.file, timeout: m.timeout, keepBytes: m.keepBytes, tables: [], aliases: [] });
+  let store: Store;
+  try {
+    store = await unlessAborted(shared.store, signal);
+  } catch (e) {
+    release(shared);
+    throw e;
+  }
+  let p: PersistSession;
+  try {
+    p = new PersistSession(store.file, JSON.stringify(m.table), JSON.stringify(m.grid), JSON.stringify(m.colours));
+  } catch (e) {
+    release(shared);
+    throw e;
+  }
+  try {
+    p.give(JSON.stringify(m.given));
+  } catch (e) {
+    p.free();
+    release(shared);
+    throw e;
+  }
+  const size = [m.grid.columns, Math.max(0, ...m.grid.rows.map((r) => r.top + r.height))] as const;
+  const f: Folding = { key: m.key, store, shared, p, size, decode: m.decode ?? null, stop: new AbortController(), stopped: false };
+  folds.set(m.key, f);
+  void runFold(f);
+  return null;
+}
+
+function folding(key: string): Folding {
+  const f = folds.get(key);
+  if (!f) throw new Error(`no fold ${key}`);
+  return f;
+}
+
 async function opened(key: string): Promise<Open> {
   const o = sessions.get(key);
   if (!o) throw new Error(`${key} is not bound`);
@@ -741,6 +867,24 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       if (o) close(await o);
       return null;
     }
+    case "persist":
+      return persist(m, signal);
+    case "persistGiven": {
+      folding(m.key).p.give(JSON.stringify(m.given));
+      return null;
+    }
+    case "persistColours": {
+      const f = folding(m.key);
+      f.p.setColours(JSON.stringify(m.colours));
+      // Shaded again from the counts it holds: one slice of folding at most comes with it.
+      await pushFold(f, JSON.parse(f.p.step(0)) as PersistState);
+      return null;
+    }
+    case "persistAt":
+      return JSON.parse(folding(m.key).p.countAt(m.x, m.y));
+    case "persistStop":
+      stopFold(m.key);
+      return null;
   }
 }
 

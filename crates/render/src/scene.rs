@@ -42,7 +42,7 @@ pub(crate) struct Dash {
 
 /// The roles a render draws with: none of them may be one the reader's contrast setting changes
 /// (tokens.rs holds it to that).
-pub(crate) const ROLES: [&str; 5] = ["surface", "ink", "ink-2", "hair", "attention-ink"];
+pub(crate) const ROLES: [&str; 6] = ["surface", "ink", "ink-2", "hair", "rule", "attention-ink"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Item {
@@ -109,6 +109,16 @@ pub(crate) enum Item {
     Clip {
         rects: Vec<(f64, f64, f64, f64)>,
         items: Vec<Item>,
+    },
+    /// A raster `width` by `height` device px from (`left`, `top`), each pixel filled in `paint`
+    /// at its opacity out of 255, row by row: a persistence view's shade of one trace.
+    Shade {
+        left: f64,
+        top: f64,
+        width: u32,
+        height: u32,
+        alpha: Vec<u8>,
+        paint: Paint,
     },
 }
 

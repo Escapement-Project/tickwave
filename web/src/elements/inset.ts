@@ -8,10 +8,15 @@
 // Its annotation may be an alias of a decoded item (ANNOTATIONS.md, "Decoded items"): it then
 // decodes the recording itself, with its sidecar's own tables, never a view's changed settings,
 // and draws the item's track under its channels, laid out once from what its span holds.
+//
+// With `persistence`, it shows that persistence view in place of any annotation, as a view does
+// (persistence.ts), its label in the header: no sweep, as the fold grows in its place, and no pad.
+// `scale` gives the fold's window from the anchor, so insets side by side compare.
 
 import { citationAlias, citesItem, covers, fromCore, insetWindow, type Annotation, type MeasureKind, type PendingAlias } from "../annotations.ts";
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
 import { decodeTarget, specOf, ViewDecode, type Shown } from "../decode/tracks.ts";
+import type { Resolved } from "../annotations.ts";
 import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
@@ -25,7 +30,10 @@ import { roleLook, swatch, type Colour } from "../roles.ts";
 import { edgesWithGaps, isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
 import { secondsValue, toTicks } from "../time.ts";
 import { browserKey } from "../keys.ts";
-import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { tableLabel, windowAtScale } from "../persistence.ts";
+import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
+import { deepActiveElement } from "./dom.ts";
 import type { TickwaveView } from "./view.ts";
 
 const CSS = `
@@ -86,7 +94,25 @@ canvas { display: block; }
 .decoded-note.missing > span { color: var(--attention-ink, CanvasText); }
 /* Until an alias's first frame, so the inset grows once, to its height, as a plain one does. */
 figure.held > figcaption, figure.held > .text, figure.held > .foot { display: none; }
-`;
+/* Under a persistence view the timeline's parts, and the annotation's text and measure, keep their
+   room unseen. */
+.frame.persisting { overflow: hidden; border-radius: 4px; }
+.frame.persisting > :not(.persistence) { visibility: hidden; }
+.frame.persisting:focus { outline: none; }
+.frame.persisting:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
+figure.persisting > .text, figure.persisting .line { visibility: hidden; }
+/* Open keeps to the line's end, with no line before it on an inset without an annotation. */
+figure.persisting .open { margin-left: auto; }
+/* The key keeps to its line, its words cut short where the inset is narrower than they are: a
+   decode's progress, for one. */
+figure.persisting .key > span { display: flex; align-items: center; min-width: 0; }
+figure.persisting .key .held { min-width: 0; grid-template-columns: minmax(0, max-content); }
+figure.persisting .key .held > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The persistence view's reading and value scale, styled as a view styles them; the foot's own
+   reading is a line of text. */
+${readingCss(".persistence .reading")}
+${SCALE_CSS}
+${PERSISTENCE_CSS}`;
 
 const HTML = `<figure part="inset"><figcaption part="label"></figcaption><p class="text" part="text" hidden></p>
 <div class="frame" part="frame"><canvas part="canvas" aria-hidden="true"></canvas><div class="decoded-note" part="decoded-note" hidden><span></span></div><a class="hit" part="plot" hidden></a><span class="opens-at" part="opens-at" aria-hidden="true" hidden>Opens here</span></div>
@@ -115,10 +141,21 @@ export class TickwaveInset extends TickwaveElement {
   readonly #hit: HTMLAnchorElement;
   readonly #opensAt: HTMLElement;
   readonly #open: HTMLAnchorElement;
+  /** The persistence view's name for the frame while a table shows; null while none does. */
+  #tableSaid: string | null = null;
+  /** What Enter on the frame opens while a table shows, as Open does, in the frame's name: empty
+   * where nothing opens. */
+  #tableOpens = "";
   readonly #line: HTMLElement;
   readonly #reading: HTMLElement;
   readonly #said: HTMLElement;
   readonly #note: HTMLElement;
+  /** The table `persistence` names, drawn over the frame in place of the annotation. */
+  readonly #persistence: PersistenceView;
+  /** A decode of the recording for a table's decoded anchors or paint, its sidecar's own tables,
+   * bound the first time the table asks; and every part of a bundle's annotations read for it. */
+  #persistDecode: ViewDecode | null = null;
+  #persistAnnotations: Promise<Resolved> | null = null;
   /** The alias of a decoded item the inset shows, and its own decode of the recording. */
   #alias: PendingAlias | null = null;
   /** A decoded item cited directly takes its caption once, as the inset first lays out, and holds
@@ -279,6 +316,43 @@ export class TickwaveInset extends TickwaveElement {
     hit.addEventListener("focus", () => this.#mark());
     hit.addEventListener("blur", () => this.#mark());
     hit.addEventListener("wheel", (e) => this.#wheeled(e), { passive: false });
+    this.#persistence = new PersistenceView({
+      root: this.root,
+      plotBox: this.#frame,
+      viewer: this.root.querySelector("figure")!,
+      key: this.#key,
+      readout: () => null,
+      // The annotation's, where the inset showed one; else the table's rows' own.
+      height: () => (this.#annotation && this.#plot.layout ? this.#frame.getBoundingClientRect().height : null),
+      home: (around, width) => this.#persistHome(around, width),
+      loaded: () => this.#loaded,
+      palette: () => this.palette,
+      annotations: () => {
+        const l = this.#loaded!;
+        if (!l.annotations.partial) return Promise.resolve(l.annotations);
+        this.#persistAnnotations ??= readAnnotations(l.src, this.getAttribute("annotations"), null, null);
+        return this.#persistAnnotations;
+      },
+      decode: () => this.#persistenceDecode(),
+      shownName: (name) => this.#plot.shownName({ name }),
+      timelineKey: () => this.#renderKey(),
+      label: (said) => {
+        this.#tableSaid = said;
+        this.#labelFrame();
+      },
+      hint: () => {},
+      emit: (name, detail) => this.emit(name, detail),
+      fail: (e) => this.fail(e),
+    });
+    this.#frame.addEventListener("keydown", (e) => {
+      if (e.target !== this.#frame) return;
+      if (this.#persistence.keydown(e)) e.stopPropagation();
+      else if ((e.key === "Enter" || e.key === " ") && this.#tableOpens !== "") {
+        // As Open does: the `for` view, the link, or the reference whose popover holds the inset.
+        e.preventDefault();
+        this.#open.click();
+      }
+    });
     this.#resize = new ResizeObserver(() => this.#sized());
     this.#intersect = new IntersectionObserver((seen) => {
       this.#inViewport = seen.some((s) => s.isIntersecting);
@@ -333,6 +407,7 @@ export class TickwaveInset extends TickwaveElement {
     if (width > 0 && (width !== this.#width || fresh)) {
       this.#width = width;
       this.#layout();
+      this.#persistence.sized();
     }
     this.#bindAlias();
     this.#maybeSweep();
@@ -352,6 +427,7 @@ export class TickwaveInset extends TickwaveElement {
     this.#plot.palette = this.palette;
     this.#layoutKey = "";
     this.#layout();
+    this.#persistence.restyle();
     this.#renderKey();
     // Fonts that arrived come here too.
     this.#fitMeasure();
@@ -365,9 +441,14 @@ export class TickwaveInset extends TickwaveElement {
     if (key !== this.#loadKey) {
       this.#loadKey = key;
       this.#setAlias(null);
+      this.#persistDecode?.close();
+      this.#persistDecode = null;
+      this.#persistAnnotations = null;
       this.#loaded = null;
       this.#missing = null;
+      this.#persistence.reload();
       this.clearProblems();
+      this.forgetPersistences();
       this.#readSpans = [];
       sidecarAhead(src, annotations);
       loadHead(src)
@@ -379,6 +460,7 @@ export class TickwaveInset extends TickwaveElement {
             for (const e of l.annotations.errors) this.fail(named("TickwaveSidecarError", e));
             for (const n of l.annotations.notes) this.note(n);
             this.#show();
+            this.tellPersistences(this.persistences);
           },
           (e) => {
             // A load the inset has moved on from says nothing about the one it shows now. A failed
@@ -442,6 +524,7 @@ export class TickwaveInset extends TickwaveElement {
           if (span) this.#readSpans.push(span);
           this.#loaded = { ...this.#loaded, annotations };
           this.#show();
+          this.tellPersistences(this.persistences);
         },
         // What was read stays; a span that failed is not asked for again until the view moves
         // past it, nor every annotation for one not found.
@@ -465,7 +548,51 @@ export class TickwaveInset extends TickwaveElement {
    * item, its track's. */
   async settled(): Promise<void> {
     await this.#finding;
+    // A table shown in place of the timeline: its fold, and any refold a move asked for.
+    if (this.#persistence.id !== null) return this.#persistence.settled();
     return this.#plot.whenSettled();
+  }
+
+  /** The id of the persistence view shown in place of the annotation, which comes back once this
+   * is null (ANNOTATIONS.md, "Persistence"). Reflects the `persistence` attribute. */
+  get persistence(): string | null {
+    return this.getAttribute("persistence");
+  }
+
+  set persistence(v: string | null) {
+    if (v === null) this.removeAttribute("persistence");
+    else this.setAttribute("persistence", v);
+  }
+
+  /** The persistence views the sidecar declares that hold to the rules, in file order, each its id
+   * and label: none until the sidecar is in. */
+  get persistences(): { id: string; label: string }[] {
+    const tables = this.#loaded?.annotations.declared.persistences ?? [];
+    return tables.map((t) => ({ id: t.id, label: tableLabel(t, (name) => this.#plot.shownName({ name })) }));
+  }
+
+  /** The window a table shows: `around`, or under `scale` as much time as the plot's `width` holds
+   * at that scale (`windowAtScale`). */
+  #persistHome(around: { start: number; end: number }, width: number): { start: number; end: number } {
+    const scale = parseScale(this.getAttribute("scale"));
+    const l = this.#loaded;
+    if (!scale || !l) return around;
+    return windowAtScale(around, (width * secondsValue(scale) * l.info.timebase.num) / l.info.timebase.den);
+  }
+
+  /** The decode a table's decoded anchors, alias span or paint come from, bound once asked. */
+  #persistenceDecode(): ViewDecode | null {
+    const l = this.#loaded;
+    const target = l && decodeTarget(l.src);
+    if (!l || !target) return null;
+    this.#persistDecode ??= new ViewDecode(
+      target,
+      l.annotations.decode.analyses,
+      [],
+      { changed: () => {}, aliased: () => {}, failed: (e) => this.fail(e) },
+      { ladders: false },
+    );
+    return this.#persistDecode;
   }
 
   /** A printed page shows every inset whole, swept or not. */
@@ -529,7 +656,18 @@ export class TickwaveInset extends TickwaveElement {
     // no text.
     const alias = pending?.alias;
     if (direct && this.#heldCaption === null && !this.#plot.decodeHeld) this.#heldCaption = a?.label || id;
-    this.#caption.textContent = alias ? alias.label || alias.id : direct ? (this.#heldCaption ?? id) : a ? (a.label ?? a.id) : "";
+    // A persistence view's label takes the header while it shows.
+    const pid = this.getAttribute("persistence");
+    const table = pid === null ? null : (l.annotations.declared.persistences.find((t) => t.id === pid) ?? null);
+    this.#caption.textContent = table
+      ? tableLabel(table, (name) => this.#plot.shownName({ name }))
+      : alias
+        ? alias.label || alias.id
+        : direct
+          ? (this.#heldCaption ?? id)
+          : a
+            ? (a.label ?? a.id)
+            : "";
     const text = this.root.querySelector(".text") as HTMLElement;
     text.textContent = (alias ? alias.text : a?.text) ?? "";
     text.hidden = !text.textContent;
@@ -560,6 +698,9 @@ export class TickwaveInset extends TickwaveElement {
     this.#renderKey();
     this.#renderHit();
     this.#readMore();
+    this.#persistence.sync(pid, true);
+    // `scale` sets the home window: laid out again, a fold of a moved grid folds again.
+    this.#persistence.sized();
   }
 
   // An alias of a decoded item ------------------------------------------------------------------
@@ -971,6 +1112,14 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   #maybeSweep(): void {
+    // A table shown grows its fold in the sweep's place.
+    if (this.#persistence.id !== null) {
+      cancelAnimationFrame(this.#sweepFrame);
+      this.#sweepFrame = 0;
+      this.#sweepWanted = false;
+      this.#plot.reveal = null;
+      return;
+    }
     if (!this.#visible || !this.#loaded || !this.#annotation || !this.#plot.layout) return;
     const id = `${this.#loadKey}\n${this.#annotation.id}`;
     // Resizes and scrolls ask again and again; a plot that never settles, after a failed read,
@@ -1057,11 +1206,12 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   /**
-   * `href` with the recording, its sidecar, the annotation `id` and, zoomed in, the `window` as its
-   * parameters, the others it has kept. A recording on the same site goes in by its path, relative
-   * where it lies under that page's folder; another site's whole.
+   * `href` with the recording, its sidecar, the annotation `id` where there is one, the persistence
+   * view `table` where one shows, else, zoomed in, the `window`, as its parameters, the others it
+   * has kept. A recording on the same site goes in by its path, relative where it lies under that
+   * page's folder; another site's whole.
    */
-  #address(id: string): string | null {
+  #address(id: string | null, table: string | null): string | null {
     const href = this.getAttribute("href");
     const src = this.getAttribute("src");
     if (href === null || !src) return null;
@@ -1076,9 +1226,12 @@ export class TickwaveInset extends TickwaveElement {
     const annotations = this.getAttribute("annotations");
     if (annotations) to.searchParams.set("annotations", from(annotations));
     else to.searchParams.delete("annotations");
-    to.searchParams.set("annotation", id);
+    if (id) to.searchParams.set("annotation", id);
+    else to.searchParams.delete("annotation");
+    if (table) to.searchParams.set("persistence", table);
+    else to.searchParams.delete("persistence");
     // Whole ticks that take in the zoomed span; the window reads no ticks before the first.
-    const z = this.#zoomed;
+    const z = table ? null : this.#zoomed;
     if (z) to.searchParams.set("window", `${Math.max(0, Math.floor(z.start))} ${Math.ceil(z.end)}`);
     else to.searchParams.delete("window");
     return to.href;
@@ -1095,13 +1248,18 @@ export class TickwaveInset extends TickwaveElement {
     hit.hidden = !this.#readable || !a;
     const id = this.#lit ?? a?.id ?? null;
     const view = this.#view;
-    const address = id && !view ? this.#address(id) : null;
-    if (address) hit.href = address;
+    // The persistence view shown, which Open opens where it shows one.
+    const pid = this.getAttribute("persistence");
+    const table = pid !== null && this.#loaded?.annotations.declared.persistences.some((t) => t.id === pid) ? pid : null;
+    const address = (id || table) && !view ? this.#address(id, table) : null;
+    if (address && id) hit.href = address;
     else hit.removeAttribute("href");
     const opens = !!address || !!view || this.#opener !== null;
     hit.classList.toggle("opens", opens);
     const open = this.#open;
-    open.hidden = hit.hidden || !opens;
+    open.hidden = (table ? !this.#readable : hit.hidden) || !opens;
+    this.#tableOpens = !table || open.hidden ? "" : address ? "Enter opens it on its page." : "Enter opens it in the view.";
+    this.#labelFrame();
     if (address) {
       open.href = address;
       open.removeAttribute("role");
@@ -1326,13 +1484,51 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   /** Opens `for`'s view at the lit note or the inset's annotation, over the zoomed span if there is
-   * one; true if it did. */
+   * one, or at the persistence view the inset shows; true if it did. */
   #openView(): boolean {
     const view = this.#view;
+    const table = this.#persistence.id;
+    if (view && table !== null) {
+      this.#openTable(view, table);
+      return true;
+    }
     const id = this.#lit ?? this.#annotation?.id;
     if (!view || !id) return false;
     void view.reveal(id, this.zoomed);
     return true;
+  }
+
+  /** Shows `table` in `view` and brings the view into sight, the focus on its plot: at the inset's
+   * annotation where it has one, as Open does for that, else where it stands. */
+  #openTable(view: TickwaveView, table: string): void {
+    view.persistence = table;
+    const id = this.#annotation?.id;
+    if (id) {
+      void view.reveal(id);
+      return;
+    }
+    // The view's plot takes the focus once it has drawn, unless the focus has moved meanwhile, as
+    // `reveal` has it: from the frame, from Open, or from nothing where a click focuses no link.
+    const from = deepActiveElement();
+    view.open = true;
+    view.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    void view.settled().then(() => {
+      if (deepActiveElement() === from) view.focus({ preventScroll: true });
+    });
+  }
+
+  /** The frame's name and role while a table shows, when it takes the keys and the timeline's link
+   * under it hides: a group, as a view's plot is, its name saying what Enter opens. */
+  #labelFrame(): void {
+    const frame = this.#frame;
+    if (this.#tableSaid === null) {
+      for (const a of ["aria-label", "tabindex", "role", "aria-roledescription"]) frame.removeAttribute(a);
+      return;
+    }
+    frame.setAttribute("aria-label", this.#tableOpens ? `${this.#tableSaid} ${this.#tableOpens}` : this.#tableSaid);
+    frame.setAttribute("role", "group");
+    frame.setAttribute("aria-roledescription", "capture");
+    frame.tabIndex = 0;
   }
 
   #clicked(e: MouseEvent): void {
@@ -1364,6 +1560,8 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   #renderKey(): void {
+    // A persistence view's key takes the place while it shows.
+    if (this.#persistence.id !== null) return;
     const l = this.#loaded;
     const a = this.#annotation;
     this.#key.textContent = "";

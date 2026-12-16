@@ -4,8 +4,8 @@ This crate draws a window of a recording once, as tickwave's web view draws it, 
 render`: a still figure for a page, a README or anything else that takes an image. Every rule it
 draws by comes from the view crate and from `escapement-tickwave-present`, the code the web view and
 the native renderer draw by: a column's look, the time axis, an analog row's range and marks, the
-rows a sidecar overlays, the lane of notes and a decode's tracks. This crate lays them out and
-writes them, as an SVG or a PNG.
+rows a sidecar overlays, the lane of notes and a decode's tracks, or a persistence view's fold in
+their place. This crate lays them out and writes them, as an SVG or a PNG.
 
 ## Drawing
 
@@ -40,6 +40,16 @@ items, and a channel this version can't read keeps its row and says so.
 `progress` is told, for each channel by its place in the ask, the edges or samples read so far and
 how many its window holds, while the channel is read from them. Setting the cancel flag stops the
 read, and `render` gives `Error::View` with the view crate's `Cancelled`.
+
+`Ask::fold` asks for a persistence view in place of a window and its channels (ANNOTATIONS.md,
+"Persistence"): a table `Recording::persistences` gives, its whole `around` over the width, its
+rows laid out as a view lays them out, with a line of the key over them for each anchor. Of the
+rest, `width`, `scale`, `series` and `decoders` apply. The fold runs to its end before anything is
+drawn, a decode's walk feeding it where the table needs decoded items, and `progress` is told each
+anchor's occurrences folded and how many there are, 0 until that's known. Each trace's shade is an
+item of its own, a raster of opacities in the trace's colour. `Scene::svg` writes it as a rect
+under a mask, an embedded PNG, so an SVG of a fold needs the `png` feature, and without it is
+refused with `Error::Persistence`.
 
 `render_with` draws from a `Decode` the caller binds instead of the one `decoders` binds, for a
 caller that needs the decode before it asks, as `tickwave render --annotation` finds a decoded

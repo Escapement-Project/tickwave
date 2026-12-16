@@ -1,8 +1,9 @@
 //! A decode view's analyses as a recipe binds them over a recording: the host's forward pass,
 //! what each analysis draws, the window chains a view derives, the recording's decode record where
-//! it is current, and the sidecar's aliases of decoded items. A host runs it where it chooses, as
-//! egui's `Decode` runs it on a worker thread: it steps the host and calls `after_step`, hands it
-//! the window its view shows with `ask`, and reads what each analysis draws with `source`.
+//! it is current, the sidecar's aliases of decoded items, and a persistence view's walk over a span
+//! (`walk_span`). A host runs it where it chooses, as egui's `Decode` runs it on a worker thread:
+//! it steps the host and calls `after_step`, hands it the window its view shows with `ask`, and
+//! reads what each analysis draws with `source`.
 //!
 //! The forward pass keeps no items. Each analysis's tally of what it decoded, counted as items
 //! close, draws zoomed out; zoomed in, the window the view shows and a width either side of it
@@ -18,6 +19,9 @@
 
 pub mod cite;
 pub mod settings;
+mod walk;
+
+pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
@@ -178,7 +182,8 @@ pub struct DecodeOptions {
     /// false: each overview is its finest level alone, which counts a window's items as the ladder
     /// does, without the coarser levels' memory or the building of them.
     pub ladders: bool,
-    /// The most items a span the List decodes for itself may hold (`Running::list_span`).
+    /// The most items a span the List decodes for itself may hold (`Running::list_span`), and a
+    /// piece of a walk (`Running::walk_span`).
     pub list_at_most: u64,
     /// The span on the axis each forward pass's tally counts, where a host draws no window outside
     /// it, as a render draws one: the tally's finest buckets are a window chain's, over this span
@@ -295,6 +300,8 @@ pub struct Running {
     pub cites: Vec<cite::Cite>,
     /// The span the List decodes for itself, where it lists one.
     listing: Option<ListChain>,
+    /// The span a fold walks, where one does (`walk_span`).
+    walk: Option<walk::Walk>,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
     /// measure come from.
     recipe: Recipe,
@@ -495,6 +502,7 @@ impl Running {
             skipped: vec![],
             cites: vec![],
             listing: None,
+            walk: None,
             recipe: recipe.clone(),
             registry: registry.clone(),
             generators,
@@ -1122,6 +1130,7 @@ impl Running {
         {
             (l.chain, l.summaries, l.state) = (None, None, Listing::Waiting);
         }
+        self.walk_restarted(root);
     }
 
     /// Has lane `k`'s chain decode exactly `axis` for the List, in a window chain of its own that
@@ -1709,6 +1718,9 @@ impl Running {
         // A span that fails to derive is let go, and the List lists the window again.
         if self.list_step().is_err() {
             self.drop_list();
+        }
+        if let Err(why) = self.walk_step() {
+            self.walk_failed(why);
         }
         swapped || cited
     }

@@ -2,6 +2,7 @@
 // /tickwave/. Expected values come from the converter's own report or by hand, not from the site.
 
 import { test, expect, type Page } from "@playwright/test";
+import { menuItems } from "./menus.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 
 const SITE = "/dist/site/";
@@ -119,6 +120,118 @@ test.describe("the viewer", () => {
     await expect(view.locator(".steps .count")).toHaveText("1 of 16");
     await expect(page.locator("#share a")).toHaveAttribute("href", /\?src=fixtures%2Fidentify-swd\.tickwave&annotations=/);
     await expect(page.locator("#problem")).toBeHidden();
+  });
+
+  test("picks one of the recording's persistence views from one dropdown, changes it, and goes back to the timeline", async ({ page }) => {
+    // The stage's controls, the view's own aside.
+    const controls = () => page.locator("#stage").evaluate((s) => [...s.querySelectorAll("button, input, select, textarea, a[href], summary")].filter((e) => (e as HTMLElement).checkVisibility()).length);
+    await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
+    await viewReady(page);
+    // A sidecar without tables: no dropdown.
+    await expect(page.locator("#tables")).toBeHidden();
+    const without = await controls();
+
+    await page.goto(`${SITE}open.html?src=${encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave")}`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const table = page.getByLabel("Persistence view", { exact: true });
+    await expect(table.locator("option")).toHaveText(["None", "V5 / V3 / EN / V1", "The load"]);
+    await expect(table).toHaveValue("");
+    // One control more than a recording without tables shows.
+    expect(await controls()).toBe(without + 1);
+    await table.selectOption({ label: "V5 / V3 / EN / V1" });
+    await expect(view).toHaveAttribute("persistence", "rails");
+    await expect(view.locator(".persistence")).toBeVisible();
+    await table.selectOption({ label: "The load" });
+    await expect(view).toHaveAttribute("persistence", "load");
+    await table.selectOption({ label: "None" });
+    await expect(view).not.toHaveAttribute("persistence");
+    await expect(view.locator(".persistence")).toHaveCount(0);
+    await expect(page.locator("#problem")).toBeHidden();
+  });
+
+  test("the page's link names the persistence view the dropdown shows, and opening the link shows it", async ({ page }) => {
+    const src = encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave");
+    const view = page.locator("tickwave-view");
+    const table = page.getByLabel("Persistence view", { exact: true });
+    const link = () => page.locator("#share a").getAttribute("href").then((h) => new URL(h!).searchParams.get("persistence"));
+    await page.goto(`${SITE}open.html?src=${src}&persistence=load`);
+    await viewReady(page);
+    await expect(view).toHaveAttribute("persistence", "load");
+    await expect(table).toHaveValue("load");
+    expect(await link()).toBe("load");
+    await table.selectOption({ label: "V5 / V3 / EN / V1" });
+    expect(await link()).toBe("rails");
+    expect(new URL(page.url()).searchParams.get("persistence")).toBe("rails");
+
+    await page.goto((await page.locator("#share a").getAttribute("href"))!);
+    await viewReady(page);
+    await expect(view).toHaveAttribute("persistence", "rails");
+    await expect(table).toHaveValue("rails");
+    await expect(view.locator(".persistence")).toBeVisible();
+    await table.selectOption({ label: "None" });
+    expect(await link()).toBeNull();
+    expect(new URL(page.url()).searchParams.has("persistence")).toBe(false);
+
+    // A table the sidecar doesn't have: the timeline, the dropdown at None, and a link naming none.
+    // The page and the view still say the recording has no table of that name.
+    await page.goto(`${SITE}open.html?src=${src}&persistence=nope`);
+    await viewReady(page);
+    await expect(table).toHaveValue("");
+    await expect.poll(link).toBeNull();
+    await expect(view.locator(".persistence")).toHaveCount(0);
+    const why = 'persistence "nope": the sidecar has no [[persistence]] table "nope"';
+    await expect(page.locator("#problem")).toContainText(why);
+    await expect(view.locator('[part="notice"]')).toContainText(why);
+  });
+
+  test("the dropdown follows the sidecar's tables: a decoder change that would leave one without its analysis doesn't go into the sidecar, and a sidecar handed in without the table shown drops it and the link's name for it", async ({ page }) => {
+    const sidecar = readFileSync("fixtures/identify-swd.annotations.toml", "utf8")
+      .replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.3"')
+      .replace(
+        'include = ["identify-swd.swd.jsonl"]\n',
+        'include = ["identify-swd.swd.jsonl"]\n\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+          '[[persistence]]\nid = "rises"\nanchor = "SWCLK:rise"\naround = "-1us..3us"\ntraces = [{ channel = "SWDIO" }]\n\n' +
+          '[[persistence]]\nid = "transfers"\nanchor = "wire/transfer"\naround = "-1us..12us"\ntraces = [{ channel = "SWDIO" }]\n',
+      );
+    expect(sidecar).toContain('id = "transfers"');
+    await page.route("**/fixtures/tables.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+    await page.addInitScript(() => {
+      const w = window as unknown as { told: string[][] };
+      w.told = [];
+      document.addEventListener("tickwave-persistences", (e) => w.told.push((e as CustomEvent).detail.persistences.map((t: { id: string }) => t.id)));
+    });
+    const told = () => page.evaluate(() => (window as unknown as { told: string[][] }).told);
+    await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/tables.annotations.toml`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const options = () => page.locator("#table option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    await expect.poll(options).toEqual(["", "rises", "transfers"]);
+    expect(await told()).toEqual([["rises", "transfers"]]);
+    // SWD removed from its name's ⋯: the sidecar would no longer check, so it keeps the decoder.
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "SWD", exact: true })).focus();
+    await view.getByRole("button", { name: "More for SWD", exact: true }).click();
+    await menuItems(view, "track").filter({ visible: true }).getByText("Remove", { exact: true }).click();
+    await expect(page.locator("#edit-state")).toHaveText(`The decoders' change can't go into the sidecar: persistence 2 ("transfers"): anchor "wire/transfer": no analysis "wire"`);
+    expect(await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText)).toContain('id = "wire"');
+    expect(await options()).toEqual(["", "rises", "transfers"]);
+    expect(await told()).toEqual([["rises", "transfers"]]);
+
+    // A sidecar handed to the view without the table shown: the dropdown follows, the view shows the
+    // timeline, and the link names none.
+    const table = page.getByLabel("Persistence view", { exact: true });
+    await table.selectOption("rises");
+    const link = () => page.locator("#share a").getAttribute("href").then((h) => new URL(h!).searchParams.get("persistence"));
+    expect(await link()).toBe("rises");
+    const text = (await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText))!;
+    const without = text.replace(/\[\[persistence\]\]\nid = "rises"\n[\s\S]*?(?=\[\[persistence\]\])/, "");
+    expect(without).not.toContain('id = "rises"');
+    await view.evaluate((v, t) => ((v as unknown as { annotationsText: string }).annotationsText = t), without);
+    await expect.poll(options).toEqual(["", "transfers"]);
+    await expect(view).not.toHaveAttribute("persistence");
+    await expect(table).toHaveValue("");
+    await expect.poll(link).toBeNull();
   });
 
   test("served by tickwave open (?local), shows the recording without the forms or a link to share, from the first paint", async ({ page }) => {

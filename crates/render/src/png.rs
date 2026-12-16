@@ -6,8 +6,8 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{GlyphId, MetadataProvider};
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Mask, Paint as Brush, Path, PathBuilder, Pixmap, Rect,
-    Stroke, StrokeDash, Transform,
+    Color, FillRule, LineCap, LineJoin, Mask, Paint as Brush, Path, PathBuilder, Pixmap,
+    PixmapPaint, PremultipliedColorU8, Rect, Stroke, StrokeDash, Transform,
 };
 
 use crate::scene::{Item, Paint, Scene, strip_runs};
@@ -266,9 +266,40 @@ fn draw(
                 let inner = both(mask, inner);
                 draw(pixmap, scene, items, Some(&inner), night)?;
             }
+            Item::Shade {
+                left,
+                top,
+                width,
+                height,
+                alpha,
+                paint,
+            } => {
+                let colour = value(*paint, scene, night).colour;
+                let [r, g, b] =
+                    rgb(&colour).ok_or_else(|| Error::Png(format!("colour {colour:?}")))?;
+                let Some(mut shade) = Pixmap::new(*width, *height) else {
+                    continue;
+                };
+                for (px, &a) in shade.pixels_mut().iter_mut().zip(alpha) {
+                    let by = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+                    if let Some(c) = PremultipliedColorU8::from_rgba(by(r), by(g), by(b), a) {
+                        *px = c;
+                    }
+                }
+                let paint = PixmapPaint::default();
+                let (x, y) = (*left as i32, *top as i32);
+                pixmap.draw_pixmap(x, y, shade.as_ref(), &paint, none, mask);
+            }
         }
     }
     Ok(())
+}
+
+/// `alpha`, `width` by `height`, as a white PNG whose alpha is each: an SVG's mask of a shade,
+/// which masks alike by luminance or by alpha.
+pub(crate) fn mask(width: u32, height: u32, alpha: &[u8]) -> Result<Vec<u8>, Error> {
+    let bytes: Vec<u8> = alpha.iter().flat_map(|&a| [255, a]).collect();
+    write(width, height, ::png::ColorType::GrayscaleAlpha, &bytes)
 }
 
 impl Scene {
@@ -295,25 +326,37 @@ impl Scene {
 /// `pixmap` as a PNG: three bytes a pixel where every pixel is opaque, their premultiplied colours
 /// their colours, as the surface drawn first leaves an image a whole number of device pixels each
 /// way; else four, demultiplied, as tiny-skia writes them.
+// Inline in Scene::png, its one caller: compiled apart, its loop over the pixels runs slower.
+#[inline]
 fn encode(pixmap: &Pixmap) -> Result<Vec<u8>, Error> {
     let (pixels, _) = pixmap.data().as_chunks::<4>();
     let mut rgb = Vec::with_capacity(pixels.len() * 3);
     for p in pixels {
         if p[3] != u8::MAX {
             let rgba = pixmap.clone().take_demultiplied();
-            return write(pixmap, ::png::ColorType::Rgba, &rgba);
+            return write(
+                pixmap.width(),
+                pixmap.height(),
+                ::png::ColorType::Rgba,
+                &rgba,
+            );
         }
         rgb.extend_from_slice(&p[..3]);
     }
-    write(pixmap, ::png::ColorType::Rgb, &rgb)
+    write(pixmap.width(), pixmap.height(), ::png::ColorType::Rgb, &rgb)
 }
 
-/// `bytes`, `pixmap`'s pixels as `colour` lays them out, as a PNG deflated at level 6, each row
-/// filtered as suits it.
-fn write(pixmap: &Pixmap, colour: ::png::ColorType, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+/// `bytes`, pixels `width` by `height` as `colour` lays them out, as a PNG deflated at level 6,
+/// each row filtered as suits it.
+fn write(
+    width: u32,
+    height: u32,
+    colour: ::png::ColorType,
+    bytes: &[u8],
+) -> Result<Vec<u8>, Error> {
     let failed = |e: ::png::EncodingError| Error::Png(e.to_string());
     let mut out = Vec::new();
-    let mut png = ::png::Encoder::new(&mut out, pixmap.width(), pixmap.height());
+    let mut png = ::png::Encoder::new(&mut out, width, height);
     png.set_color(colour);
     png.set_depth(::png::BitDepth::Eight);
     png.set_deflate_compression(::png::DeflateCompression::Level(6));

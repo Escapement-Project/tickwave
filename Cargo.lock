@@ -1537,6 +1537,7 @@ version = "0.0.0"
 dependencies = [
  "egui",
  "escapement-tickwave-decode",
+ "escapement-tickwave-decode-wasm",
  "escapement-tickwave-decoders",
  "escapement-tickwave-egui",
  "escapement-tickwave-format",
@@ -1546,6 +1547,7 @@ dependencies = [
  "escapement-tickwave-view",
  "gungraun",
  "serde_json",
+ "toml",
  "zip",
 ]
 
@@ -1715,6 +1717,7 @@ version = "0.2.0"
 dependencies = [
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
+ "escapement-tickwave-format",
  "escapement-tickwave-view",
  "fuzzy-matcher",
  "indexset",

@@ -400,7 +400,7 @@ impl Bounds {
 
 /// A share from 0 to 1 as a percentage to a tenth: the bounds a duty gives are 1/28 apart, and an
 /// exact share to more would only crowd the label.
-fn percent(x: f64) -> String {
+pub(crate) fn percent(x: f64) -> String {
     format!("{}\u{a0}%", js::to_fixed(100.0 * x, 1))
 }
 

@@ -46,7 +46,8 @@ label = "NXP's firmware misreads at 25 MHz"
 
 A file that uses what version 1.1 adds says so, with `format = "tickwave-annotations/1.1"`. Its
 `[[decode]]` tables and its refs to decoded items are described below. A file that overlays
-channels names version 1.2, `format = "tickwave-annotations/1.2"`, for its `[[overlay]]` tables.
+channels names version 1.2, `format = "tickwave-annotations/1.2"`, for its `[[overlay]]` tables, and
+a file that holds persistence views names version 1.3, for its `[[persistence]]` tables.
 
 ## A generator's file
 
@@ -323,6 +324,89 @@ values = { asked = "50 MHz" }
 
 An alias of a generated annotation joins nothing: its own fields replace the annotation's.
 
+## Persistence
+
+A hand-written file of version 1.3 or later may hold `[[persistence]]` tables, at most 64. Each one
+is a persistence view: a window of the recording around each occurrence of an anchor, laid over the
+others, as a scope's persistence display lays its sweeps. Each point is shaded by the share of
+occurrences that pass through it. A page shows a table by its id, in place of the timeline, and
+`tickwave render --persistence` draws one.
+
+```toml
+[[persistence]]
+id = "swdio-eye"
+label = "SWDIO around each SWCLK rise"
+anchor = "SWCLK:rise"
+around = "-20ns..80ns"
+span = "317.8ms..318.2ms"
+traces = [{ channel = "SWDIO" }]
+
+[[persistence]]
+id = "supply-per-read"
+anchor = "swd/transfer"
+around = "-2us..20us"
+paint = { channel = "SWDIO", role = "target" }
+scale = "shared"
+traces = [
+  { channel = "I (verge)", series = "verge" },
+  { channel = "I (stock)", series = "nxp", dash = [2, 1] },
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | What a page names the view by. Not empty, with no whitespace and no `/`, at most 200 bytes, and unique among the file's `[[persistence]]` tables. Required. |
+| `label` | Optional: the view's name, at most 200 bytes. Its traces' channel names, joined by ` / `, where it is left out. |
+| `anchor` | What an occurrence is, below. Required. |
+| `around` | The window around each occurrence, `"START..END"`: two times from the occurrence, such as `"-20ns..80ns"`. Once each rounds to a tick, START is zero or less and END more. Required. |
+| `span` | Optional: where the occurrences are taken from. `"START..END"` in the recording's own time, which lies in the capture and ends after it starts, as `[view]`'s span does. Or `"@<id>"`: the span of the annotation the sidecar gives that id, a generated one by its full id, and an alias of a decoded item by its item's span. The whole recording where it is left out. |
+| `paint` | Optional: `{ channel, role }`. Only the occurrences at whose tick that channel is painted that role count, below. The channel is any of the recording's but a derived one, which nothing paints. |
+| `scale` | `"shared"` or `"own"`, as an overlay's. Required where two or more traces are analog or derived, and a problem where fewer could be: a trace of a kind the reader doesn't know may be either. |
+| `traces` | 1 to 16 tables, in the order they draw. |
+| `traces[].channel` | A channel of the recording: digital, analog or derived, or one of a kind the reader doesn't know, which it holds to no kind. |
+| `traces[].series`, `colour`, `dash` | Optional, as an overlay trace's. The analog and derived traces share a row, and each takes the dash of its place among them, as an overlay's traces do. So a fifth one and later needs a dash of its own. |
+| `traces[].anchor` | Optional: the trace's own anchor, in place of the table's, such as each run's clock in a merged recording. A channel may be traced twice only under two different anchors. |
+
+An anchor is one of three:
+
+- `<channel>:rise`, `<channel>:fall` or `<channel>:edge`: each rising, falling or either edge of a
+  digital channel, or of one of a kind the reader doesn't know. The name ends at the last `:`, so it
+  may hold colons of its own.
+- `<analysis>/<kind>`: the start of each decoded item of that kind, from the analysis whose
+  `[[decode]]` table has that id. Each part is as a citation's (Decoded items): not empty, and with
+  no whitespace. The kind holds no `/`, because the anchor names a kind, not an item.
+- `#<kind>`: the start of each annotation of that kind. The kind may hold whitespace, as an
+  annotation's may, and is at most 200 bytes.
+
+A reader looks for the `#` first, so a channel whose name starts with `#` can't anchor by its edges.
+An anchor takes no `@<id>` or `@<time>`: `span` narrows the occurrences instead. Where an anchor
+names no analysis but is a channel's name, such as `run1/CLK`, the problem says so: an edge anchor
+ends in `:rise`, `:fall` or `:edge`.
+
+`around` and `span` give each time as a string with its unit (Times), never as a bare number of
+ticks. `around`'s may be negative. Each lies within 2^53 ticks of 0.
+
+Where a table has `paint`, an occurrence counts where the channel is painted that role at its tick.
+An annotation's paint there wins over a decoded item's, whatever their order, and among annotations
+the latest in sidecar order wins, as in a view (Roles). Where two analyses' items paint it there,
+the later analysis's wins. Analyses run in the order of their `[[decode]]` tables, each after the
+analyses it reads. The role is one the sidecar declares. Where the file keeps a `[[decode]]` table,
+it may be any role instead, because a decoder may declare it. `check --decode` holds such a role to
+the decoders, and so do a view and `tickwave render --persistence` once the analyses bind. A view of
+a table whose role no decoder declares says so, naming the role, and folds nothing, and a render of
+one fails, naming the role, and draws nothing.
+
+A table takes no other field, its `paint` no other and a trace no other. A reader leaves out a
+table that breaks a rule, and keeps every other. A table it leaves out takes no id, so a later one
+may give its id.
+
+A view counts, for each pixel, the occurrences whose trace passes through it, each once however
+often it crosses the pixel, and shades the pixel by their share. Where one occurrence's window holds
+more than 64 edges or samples a pixel column, the view draws that occurrence from the recording's
+overview, as it draws a wide window on the timeline. An overview's buckets lie where the recording
+puts them, not where the occurrence does, so a pixel there counts the occurrences whose overview
+reaches it.
+
 ## Measures
 
 `measure` takes the channel's edges at ticks in `[start, end)`, so an edge at `end` is outside. It
@@ -439,13 +523,29 @@ the prose cites breaks the build instead of the page. It checks that:
   more traces each naming an analog or derived channel of the recording, a channel in one overlay
   at most, a dash for a fifth trace and later, and for a shared scale one unit; a file holds at
   most 64, and a file of minor version 0 or 1 holds none;
+- each `[[persistence]]` table holds to the rules above: its fields, its `paint`'s and its traces',
+  a unique id, an anchor the grammar takes on a digital channel or a `[[decode]]` table the file
+  keeps, a window around the occurrence, a span in the capture or naming an annotation the sidecar
+  holds, a `paint` on a channel annotations can paint with a role the sidecar declares or leaves to
+  its analyses, 1 to 16 traces on the recording's channels with a channel once under each anchor, a
+  scale where two or more traces are analog or derived and none where fewer, a dash for a fifth of
+  those and later, and for a shared scale one unit; a file holds at most 64, and a file of minor
+  version 0 to 2 holds none;
 - with `--decode`: each analysis binds (its decoder is known, its major available, its inputs and
-  settings fit), each decoded item a `ref` names exists and is of its kind, and the recording's
-  decode record is present and up to date. Anything else exits non-zero.
+  settings fit), each decoded item a `ref` names exists and is of its kind, each persistence view's
+  `<analysis>/<kind>` anchor names a kind its decoder declares, each `paint` role the sidecar
+  doesn't declare is one a decoder declares, and the recording's decode record is present and up
+  to date. Anything else exits non-zero.
 
 `--cite <citation>` checks a citation a page makes directly, as `--decode` checks a `ref`: the
 decoded item exists and is of the kind the citation names. Give it once for each citation. With
 `--json`, it prints each one's kind and span.
+
+`--persistence <id>` checks a persistence view a page shows: the file has the table, keeps it, and
+each of its anchors has an occurrence in its span. Give it once for each table. It decodes as
+`--decode` does where an anchor, the `paint` or `@<id>` needs decoded items. It stops once each
+anchor has an occurrence, so it counts none. With `--json`, it lists the tables it checked beside
+the annotations, as `--cite` lists its citations.
 
 `--full` decodes as `--decode` does, then resolves each alias and citation again by a pass from the
 recording's start, and compares the two items whole: span, parent, status, fields, links and parts.
@@ -462,14 +562,14 @@ A file's `format` names its version: `tickwave-annotations/1` is version 1, mino
 `tickwave-annotations/1.<n>` is minor version `n`. A minor version adds what a reader of an earlier
 one can leave out and still read everything else as the file means it: top-level keys of the
 hand-written file or of a generator's first line, fields of an annotation, of a role, of `measure`,
-of the `[view]` table, of a `[[decode]]` table, of an `[[overlay]]` table and of its traces, and
-values of `measure`'s `what`.
+of the `[view]` table, of a `[[decode]]` table, of an `[[overlay]]` table and of its traces, of a
+`[[persistence]]` table, of its `paint` and of its traces, and values of `measure`'s `what`.
 
 In a file of a later minor version than it knows, a reader leaves out each such key it doesn't know,
 and each `measure` whose `what` it doesn't know. It says which in a note that isn't a problem, and
-keeps the annotation, role, view, analysis or overlay they were in. In a file of its own minor
-version or an earlier one, a key it doesn't know is an error, as everywhere else in these files.
-Any other version is another format, which `check` refuses.
+keeps the annotation, role, view, analysis, overlay or persistence view they were in. In a file of
+its own minor version or an earlier one, a key it doesn't know is an error, as everywhere else in
+these files. Any other version is another format, which `check` refuses.
 
 Version 1.1 adds `[[decode]]` tables and refs to decoded items. A file that names minor version 0
 and holds `[[decode]]` tables is a problem, and its tables aren't read. A 1.0 reader leaves out
@@ -479,6 +579,10 @@ annotation out, as a problem, and reads everything else.
 Version 1.2 adds `[[overlay]]` tables. A file that names minor version 0 or 1 and holds
 `[[overlay]]` tables is a problem, and its tables aren't read. A 1.1 reader leaves out `overlay` in
 a 1.2 file, with a note, and draws each channel in a row of its own.
+
+Version 1.3 adds `[[persistence]]` tables. A file that names minor version 0, 1 or 2 and holds
+`[[persistence]]` tables is a problem, and its tables aren't read. A 1.2 reader leaves out
+`persistence` in a 1.3 file, with a note, and reads everything else.
 
 A tool that writes these files again carries what it doesn't know rather than leaving it out. A
 re-cut and repair carry an annotation's keys and `measure`s they don't know, whatever its file's
@@ -495,8 +599,8 @@ them still leaves out, and names, a line that breaks a rule on a key it knows.
 writes a copy of the recording with the sidecar's files in it, so you can share a single file. The
 hand-written file and each generator file's first line go in its annotation bundle, and each
 generator file's other lines in annotation parts (FORMAT.md, "Annotations"). The content id stays
-the same. The roles, the stored view, the `[[decode]]` tables and the `[[overlay]]` tables are in
-the bundle, so a reader has them before it reads any part.
+the same. The roles, the stored view and the `[[decode]]`, `[[overlay]]` and `[[persistence]]`
+tables are in the bundle, so a reader has them before it reads any part.
 
 ## Merging
 
@@ -530,8 +634,8 @@ merged recording's. Two inputs whose generators declare one name differently, or
 breaks a rule above, stop the merge, because the merged sidecar would fail its check.
 
 A hand-written file's annotations aren't carried, since their times are the input's. The merge says
-how many it left out. Its roles, its stored view, its `[[decode]]` tables and its `[[overlay]]`
-tables aren't carried either. `tickwave merge --overlay` puts the merged recording's sidecar beside
-it, not in a bundle: a new hand-written file of version 1.2, with an `[[overlay]]` table for each
-name two or more inputs give an analog or derived channel, and the carried generator files it
-includes.
+how many it left out. Its roles, its stored view and its `[[decode]]`, `[[overlay]]` and
+`[[persistence]]` tables aren't carried either. `tickwave merge --overlay` puts the merged
+recording's sidecar beside it, not in a bundle: a new hand-written file of version 1.2, with an
+`[[overlay]]` table for each name two or more inputs give an analog or derived channel, and the
+carried generator files it includes.

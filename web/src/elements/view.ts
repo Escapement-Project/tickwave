@@ -12,10 +12,10 @@ import { lowerBound } from "../search.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, type Row, type RowRange } from "../render/plot.ts";
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
-import { moveEach, overlaysIn, zoomEach } from "../render/overlay.ts";
+import { moveEach, overlaysIn } from "../render/overlay.ts";
 import { named, readingStep, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
-import { DRAG_PX, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
@@ -27,7 +27,7 @@ import { rank } from "../decode/client.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
-import { scroller } from "./dom.ts";
+import { deepActiveElement, scroller } from "./dom.ts";
 import { PointerLabel } from "./label.ts";
 import { Readout } from "./readout.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
@@ -36,6 +36,9 @@ import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
 import { SUMMARY_CSS } from "./summary-style.ts";
 import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
+import { tableLabel } from "../persistence.ts";
+import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
+import { valueScale } from "./value-scale.ts";
 
 const CSS = `
 /* The view keeps its panel in place itself as a track comes in above it (readerChange in
@@ -95,14 +98,9 @@ canvas { display: block; }
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
-.reading { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; padding: 3px 7px; border-radius: 5px;
-  background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); color: var(--ink, CanvasText);
-  font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+${readingCss(".reading")}
 .reading .more { color: var(--ink-2, GrayText); }
-.reading .swatch { vertical-align: -1px; margin-right: 6px; }
-.scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
-.scale.dragging { cursor: grabbing; }
-.scale:focus-visible { outline-offset: -2px; border-radius: 4px; }
+${SCALE_CSS}
 .scale.fitted { pointer-events: none; }
 .row-handle { position: absolute; left: 0; height: 8px; margin-top: -4px; cursor: row-resize; touch-action: none; }
 @media (pointer: coarse) { .row-handle { height: 24px; margin-top: -12px; } }
@@ -137,7 +135,8 @@ ${DECODING_CSS}/* A recording's alignment beside the pointer while its grip is d
 .files .note { margin: 4px 8px; font-size: 12px; color: var(--ink-2, GrayText); }
 ${MENU_CSS}
 ${PANEL_CSS}
-${DIALOG_CSS}`;
+${DIALOG_CSS}
+${PERSISTENCE_CSS}`;
 
 const HTML = `
 <div class="summary" part="summary">
@@ -246,13 +245,6 @@ function sameItem(a: Picked | null, b: Picked | null): boolean {
 
 export type { ChannelGroup, ChannelShape } from "./shaping.ts";
 
-/** The element with the focus, inside whatever shadow roots hold it. */
-function deepActiveElement(): Element | null {
-  let a = document.activeElement;
-  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
-  return a;
-}
-
 export class TickwaveView extends TickwaveElement {
   static observedAttributes = VIEW_ATTRIBUTES;
   readonly #plot: Plot;
@@ -326,6 +318,8 @@ export class TickwaveView extends TickwaveElement {
   #hoverColumn: { readonly analysis: number; readonly start: number; readonly end: number } | null = null;
   readonly #panel: DecodePanel;
   readonly #decoding: Decoding;
+  /** The table `persistence` names, drawn over the timeline. */
+  readonly #persistence: PersistenceView;
   /** The decoder dialog: adding a decoder, and an analysis's ports and settings. */
   readonly #dialog: DecoderDialog;
   #key!: HTMLElement;
@@ -498,6 +492,35 @@ export class TickwaveView extends TickwaveElement {
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
+    this.#persistence = new PersistenceView({
+      root: this.root,
+      plotBox: this.#plotBox,
+      viewer: this.#viewer,
+      key: this.#key,
+      readout: () => this.root.querySelector<HTMLElement>(".readout:not(.persist)"),
+      // The timeline's: the view keeps its height.
+      height: () => this.#plotBox.getBoundingClientRect().height,
+      home: (around) => around,
+      loaded: () => this.#loaded,
+      palette: () => this.palette,
+      annotations: async () => {
+        const l = this.#loaded!;
+        return l.annotations.partial ? readAnnotations(l.src, this.getAttribute("annotations"), this.#annotationsText, null) : l.annotations;
+      },
+      decode: () => this.#decoding.decode,
+      shownName: (name) => this.#plot.shownName({ name }),
+      timelineKey: () => {
+        this.#keyShown = null;
+        this.#renderKey();
+      },
+      label: (said) => {
+        this.#persistenceSaid = said;
+        this.#labelPlot();
+      },
+      hint: () => this.#hint(),
+      emit: (name, detail) => this.emit(name, detail),
+      fail: (e) => this.fail(e),
+    });
     this.#plot.onDraw = () => {
       this.#followFit();
       this.#decoding.followTrackNames();
@@ -521,9 +544,14 @@ export class TickwaveView extends TickwaveElement {
       () => {
         const a = this.#decoding.decode?.analyses ?? null;
         return [
-          { label: "Fit the whole capture", keys: "Home", run: () => this.#fit() },
-          { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#zoomBy(1 / 1.6, null) },
-          { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#zoomBy(1.6, null) },
+          // A persistence view showing takes them, as it takes the keys.
+          {
+            label: this.#persistence.id === null ? "Fit the whole capture" : "Fit the window around each occurrence",
+            keys: "Home",
+            run: () => this.#persistence.fit() || this.#fit(),
+          },
+          { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#persistence.zoom(1 / 1.6) || this.#zoomBy(1 / 1.6, null) },
+          { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
           { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
             label: a?.mine ? "Use my settings" : "Use the recording's settings",
@@ -603,6 +631,26 @@ export class TickwaveView extends TickwaveElement {
     return this.#summary;
   }
 
+  /**
+   * The id of the persistence view shown in place of the timeline, which comes back as it was once
+   * this is null (ANNOTATIONS.md, "Persistence"). Reflects the `persistence` attribute.
+   */
+  get persistence(): string | null {
+    return this.getAttribute("persistence");
+  }
+
+  set persistence(v: string | null) {
+    if (v === null) this.removeAttribute("persistence");
+    else this.setAttribute("persistence", v);
+  }
+
+  /** The persistence views the sidecar declares that hold to the rules, in file order, each its id
+   * and label: none until the sidecar is in. */
+  get persistences(): { id: string; label: string }[] {
+    const tables = this.#loaded?.annotations.declared.persistences ?? [];
+    return tables.map((t) => ({ id: t.id, label: tableLabel(t, (name) => this.#plot.shownName({ name })) }));
+  }
+
   /** The visible span in ticks. */
   get window(): { start: number; end: number } {
     return { ...this.#plot.target };
@@ -667,10 +715,11 @@ export class TickwaveView extends TickwaveElement {
   /**
    * The name each channel shows under, by its recorded name, as a page renaming it has it: the
    * names column, the summary's facts, the readout, the controls' names and the decoder dialog's
-   * channel choices give it. Nothing else changes: the recording, `shape`, `groups`, `channels`, the
-   * sidecar's annotations, the decoders' inputs and the events keep the recorded name, but for
-   * `tickwave-summary`, which gives the summary's facts. A name left empty, or set to the recorded
-   * one, shows the recorded one.
+   * channel choices give it. Nothing else changes: the recording, `shape`, `groups`, `channels`,
+   * the sidecar's annotations, the decoders' inputs and the events keep the recorded name, but for
+   * `tickwave-summary`, which gives the summary's facts, and `persistences` and
+   * `tickwave-persistences`, whose labels name channels as shown. A name left empty, or set to the
+   * recorded one, shows the recorded one.
    */
   get names(): Record<string, string> {
     return Object.fromEntries(this.#plot.shownNames);
@@ -684,6 +733,7 @@ export class TickwaveView extends TickwaveElement {
     this.#renderSummary();
     this.#dialog.refresh();
     if (!this.#loaded) return;
+    if (this.#annotated) this.tellPersistences(this.persistences);
     // The names column takes the widest name.
     this.#layout(true);
     this.#plot.invalidate();
@@ -746,12 +796,14 @@ export class TickwaveView extends TickwaveElement {
   protected override pixelRatioChanged(): void {
     this.#layout(true);
     if (this.#prober.pointer) this.#prober.probe();
+    this.#persistence.sized();
   }
 
   protected paletteChanged(): void {
     this.#plot.palette = this.palette;
     this.#renderKey();
     if (this.#loaded) this.#layout(true);
+    this.#persistence.restyle();
   }
 
   /** The canvas takes the new face in the frame the page's colours change, not the next. */
@@ -787,8 +839,10 @@ export class TickwaveView extends TickwaveElement {
     if (key !== this.#loadKey) {
       this.#loadKey = key;
       this.#loaded = null;
+      this.#persistence.reload();
       this.#readyFired = false;
       this.#annotated = false;
+      this.forgetPersistences();
       this.#plot.emptyLane = null;
       this.clearProblems();
       const text = this.#annotationsText;
@@ -1020,10 +1074,7 @@ export class TickwaveView extends TickwaveElement {
     const l = this.#loaded;
     if (!l) return;
     this.#renderSummary();
-    this.#plotBox.setAttribute(
-      "aria-label",
-      `${l.info.title}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
-    );
+    this.#labelPlot();
     const { indices, missing } = channelIndices(l.info, this.#channelsShown(l.annotations.declared.view));
     for (const m of missing) this.fail(new Error(`no channel ${m}`));
     const recordingKey = `${l.src.href}\n${indices.join(" ")}`;
@@ -1073,7 +1124,24 @@ export class TickwaveView extends TickwaveElement {
     }
     const pending = this.#pendingWindow;
     if (pending) this.#showTicks(pending[0], pending[1]);
+    this.#persistence.sync(this.getAttribute("persistence"), this.#annotated);
+    if (this.#annotated) this.tellPersistences(this.persistences);
   }
+
+  /** The plot's accessible name: a persistence view's while one shows (`PersistenceView`), else the
+   * timeline's. */
+  #labelPlot(): void {
+    const l = this.#loaded;
+    if (!l) return;
+    this.#plotBox.setAttribute(
+      "aria-label",
+      this.#persistenceSaid ??
+        `${l.info.title}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
+    );
+  }
+
+  /** What a persistence view showing says the plot is; null while the timeline shows. */
+  #persistenceSaid: string | null = null;
 
   /** The view's `[[decode]]` tables as TOML, the reader's changes in them; null where it decodes
    * nothing. Setting it takes what its tables give: settings, analyses added, and analyses left
@@ -1195,6 +1263,7 @@ export class TickwaveView extends TickwaveElement {
     this.#size = { width, height };
     this.#layout(true);
     this.#decoding.fitPanel();
+    this.#persistence.sized();
   }
 
   #layout(force: boolean): void {
@@ -1373,114 +1442,24 @@ export class TickwaveView extends TickwaveElement {
       .join(", ");
   }
 
-  /**
-   * The scale over analog row `row`'s labels. Ctrl or Cmd with the wheel zooms its values about the
-   * pointer, a drag moves them, two fingers zoom them, and a double click fits them to what the view
-   * shows. Up and down move them, plus and minus zoom, Enter fits and Home shows the whole range.
-   */
+  /** The scale over analog row `row`'s labels (`valueScale`): its values fit to what the view
+   * shows. */
   #scale(row: number): HTMLElement {
-    const s = Object.assign(document.createElement("div"), { className: "scale", tabIndex: 0 });
-    s.setAttribute("role", "group");
-    s.setAttribute("aria-roledescription", "scale");
-    const rowOf = () => this.#plot.layout?.rows[row];
-    /** Where `y`, in the plot box's pixels, sits in the row's range: 0 at its foot, 1 at its top. */
-    const placeAt = (r: Row, y: number) => (r.top + r.height - 6 - y) / (r.height - 12);
-    const pointers = new Map<number, number>();
-    let drag: { y: number; ranges: ValueRange[] } | null = null;
-    let pinch: { distance: number; place: number; ranges: ValueRange[] } | null = null;
-    // The plot's own handlers pan, measure and place cursors: none of that while on a scale.
-    s.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-      const r = rowOf();
-      const traces = this.#plot.rowTraces(row);
-      if (e.button !== 0 || !r || !traces) return;
-      s.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, e.clientY);
-      this.#prober.hide();
-      const ranges = traces.map((t) => t.range);
-      if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        const top = this.#plotBox.getBoundingClientRect().top;
-        pinch = { distance: Math.abs(a - b) || 1, place: placeAt(r, (a + b) / 2 - top), ranges };
-        drag = null;
-      } else if (pointers.size === 1) {
-        drag = { y: e.clientY, ranges };
-        s.classList.add("dragging");
-      }
-    });
-    s.addEventListener("pointermove", (e) => {
-      // A pointer passing over lights the row, through the plot's handlers.
-      if (!pointers.has(e.pointerId)) return;
-      e.stopPropagation();
-      pointers.set(e.pointerId, e.clientY);
-      const r = rowOf();
-      const traces = this.#plot.rowTraces(row);
-      if (!r || !traces) return;
-      const limits = traces.map((t) => t.limits);
-      if (pinch && pointers.size === 2) {
-        // Each trace zooms about the value that was under the fingers' middle, which follows the
-        // middle as it moves.
-        const [a, b] = [...pointers.values()];
-        const now = placeAt(r, (a + b) / 2 - this.#plotBox.getBoundingClientRect().top);
-        const zoomed = zoomEach(pinch.ranges, limits, pinch.place, pinch.distance / (Math.abs(a - b) || 1));
-        this.#setRanges(row, moveEach(zoomed, limits, pinch.place - now));
-      } else if (drag) {
-        this.#setRanges(row, moveEach(drag.ranges, limits, (e.clientY - drag.y) / (r.height - 12)));
-      }
-    });
-    const end = (e: PointerEvent) => {
-      if (!pointers.delete(e.pointerId)) return;
-      e.stopPropagation();
-      // The finger left down after two moves nothing.
-      if (pinch) drag = null;
-      if (pointers.size < 2) pinch = null;
-      if (pointers.size === 0) s.classList.remove("dragging");
-    };
-    s.addEventListener("pointerup", end);
-    s.addEventListener("pointercancel", end);
-    s.addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      this.#fitScale(row);
-    });
-    s.addEventListener(
-      "wheel",
-      (e) => {
-        // Without Ctrl or Cmd, before a press in the plot, the plot's handler moves along the
-        // capture or says how to zoom.
-        if (!(e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey))) return;
-        const r = rowOf();
+    return valueScale({
+      place: () => this.#plot.layout?.rows[row] ?? null,
+      inset: 6,
+      traces: () => {
         const traces = this.#plot.rowTraces(row);
-        if (!r || !traces) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-        const place = placeAt(r, this.#local(e).y);
-        this.#setRanges(row, zoomEach(traces.map((t) => t.range), traces.map((t) => t.limits), place, Math.exp(e.deltaY * unit * 0.004)));
+        return traces && { ranges: traces.map((t) => t.range), limits: traces.map((t) => t.limits) };
       },
-      { passive: false },
-    );
-    s.addEventListener("keydown", (e) => {
-      // Under values="fit" no key does anything from a scale a script gave the focus, the plot's
-      // keys included, as no scale is a Tab stop.
-      if (this.#valuesFit) {
-        e.stopPropagation();
-        return;
-      }
-      const traces = this.#plot.rowTraces(row);
-      if (!traces || browserKey(e)) return;
-      const [ranges, limits] = [traces.map((t) => t.range), traces.map((t) => t.limits)];
-      // Up moves the trace up, as a drag up does: the values shown move down.
-      if (e.key === "ArrowUp") this.#setRanges(row, moveEach(ranges, limits, e.shiftKey ? -0.5 : -0.125));
-      else if (e.key === "ArrowDown") this.#setRanges(row, moveEach(ranges, limits, e.shiftKey ? 0.5 : 0.125));
-      else if (e.key === "+" || e.key === "=") this.#setRanges(row, zoomEach(ranges, limits, 0.5, 1 / 1.6));
-      else if (e.key === "-" || e.key === "_" || e.key === "−") this.#setRanges(row, zoomEach(ranges, limits, 0.5, 1.6));
-      else if (e.key === "Enter") this.#fitScale(row);
-      else if (e.key === "Home") this.#setRanges(row, null);
-      else return;
-      e.preventDefault();
-      e.stopPropagation();
+      boxTop: () => this.#plotBox.getBoundingClientRect().top,
+      wheelZooms: () => this.#wheelZooms,
+      frozen: () => this.#valuesFit,
+      pressed: () => this.#prober.hide(),
+      set: (ranges) => this.#setRanges(row, ranges),
+      ended: () => {},
+      fit: () => this.#fitScale(row),
     });
-    return s;
   }
 
   /** Analog row `row`'s traces' ranges, where any is zoomed in from its whole range; else null. */
@@ -1729,7 +1708,8 @@ export class TickwaveView extends TickwaveElement {
   #renderKey(): void {
     const roles = this.#loaded?.annotations.declared.roles ?? [];
     const p = this.palette;
-    if (!p) return;
+    // A persistence view's key takes the place while it shows.
+    if (!p || this.#persistence.id !== null) return;
     const key = { roles: JSON.stringify(roles), palette: p };
     const k = this.#keyShown;
     if (!k || k.roles !== key.roles || k.palette !== key.palette) {
@@ -1838,10 +1818,12 @@ export class TickwaveView extends TickwaveElement {
     queueMicrotask(() => this.emit("tickwave-ready", { height: this.offsetHeight }));
   }
 
-  /** Resolves after the next frame drawn with every row's data and the annotations. */
+  /** Resolves after the next frame drawn with every row's data and the annotations, and while a
+   * persistence view shows, once its fold can go no further. */
   async settled(): Promise<void> {
     await this.#loading;
     await this.#plot.whenSettled();
+    await this.#persistence.settled();
   }
 
   /** The tick under a viewport x, or null before the view is drawn. */
@@ -2029,6 +2011,7 @@ export class TickwaveView extends TickwaveElement {
       // A key a control in the plot acted on, or one on a track name's controls, is theirs.
       if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".track-name")) return;
       this.#unsay(KEYS_SAID);
+      if (this.#persistence.keydown(e)) return;
       const span = this.#plot.target.end - this.#plot.target.start;
       switch (e.key) {
         case "ArrowLeft":

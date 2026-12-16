@@ -27,6 +27,18 @@ pub struct Citation<'a> {
 const SHAPE: &str = "a decoded item's citation is <analysis>/<kind>/<anchor>, with .<discriminator> \
                      after it where the decoder gives one";
 
+/// Why a citation's analysis or its kind can't stand, where it can't: a persistence anchor's
+/// `<analysis>/<kind>` is held to the same.
+pub(super) fn part_problem(part: &str) -> Option<&'static str> {
+    if part.is_empty() {
+        Some("is empty")
+    } else if part.chars().any(char::is_whitespace) {
+        Some("holds whitespace")
+    } else {
+        None
+    }
+}
+
 /// Whether `digits` is a whole number written as `{}` writes one: digits, and no leading zero.
 fn whole(digits: &str) -> bool {
     !digits.is_empty()
@@ -48,11 +60,8 @@ impl<'a> Citation<'a> {
             return Err(SHAPE.into());
         };
         for (what, part) in [("analysis", analysis), ("kind", kind)] {
-            if part.is_empty() {
-                return Err(format!("{SHAPE}; its {what} is empty"));
-            }
-            if part.chars().any(char::is_whitespace) {
-                return Err(format!("{SHAPE}; its {what} holds whitespace"));
+            if let Some(problem) = part_problem(part) {
+                return Err(format!("{SHAPE}; its {what} {problem}"));
             }
         }
         let (anchor, discriminator) = match last.split_once('.') {
