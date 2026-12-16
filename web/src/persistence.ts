@@ -1,9 +1,8 @@
 /**
  * Persistence views' rows, shade and words: the key's, the pointer readout's and the readout's under
  * the plot. A port of the Rust view core's `persistence::rows`, `shade`, `key_words`,
- * `reading_words` and `PIXELS_AT_MOST`, held with it to testdata/view/persistence.json's `rows`,
- * `shade`, `words` and `limits` rows; the readout's words are held to its `readout` rows, which
- * egui reads too.
+ * `reading_words`, `readout_words`, `PIXELS_AT_MOST` and `fold_ratio`, held with it to
+ * testdata/view/persistence.json's `rows`, `shade`, `words`, `readout` and `limits` rows.
  */
 
 import type { DeclaredPersistence, PersistenceAnchor } from "./annotations.ts";
@@ -80,7 +79,7 @@ export const PIXELS_AT_MOST = 2 ** 24;
 
 /** The pixel ratio a fold's grid takes: `dpr`, the page's, where the grid holds no more than `most`
  * pixels at it, `pixels` counting them at a ratio; else the largest ratio under that, down to 1.
- * At 1 a grid past it is the fold's to refuse. */
+ * At 1 a grid past it is the fold's to refuse. The view core's `persistence::fold_ratio`. */
 export function foldRatio(dpr: number, pixels: (ratio: number) => number, most = PIXELS_AT_MOST): number {
   if (dpr <= 1 || pixels(dpr) <= most) return dpr;
   if (pixels(1) > most) return 1;
