@@ -1028,7 +1028,7 @@ impl Decode {
             self.stop_feeding();
             return;
         }
-        let folding = viewer.folding();
+        let folding = viewer.fold_shown();
         let (Some(want), Some(table)) = (folding.feeds.as_ref(), folding.table.as_ref()) else {
             self.stop_feeding();
             return;

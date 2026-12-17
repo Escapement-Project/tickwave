@@ -157,7 +157,7 @@ pub(crate) struct FoldSlot {
     /// The recording's tables, read once a graph asks for one; None again once the recording is
     /// replaced. A shape job keeps them: a recording read moved keeps its sidecar.
     tables: Option<Arc<[Persistence]>>,
-    shown: Folding,
+    shown: Arc<Folding>,
     /// The pixel a frame asks the counts at, by its ask's number, and the answer to the last.
     at: Option<(u64, u32, u32)>,
     ats: u64,
@@ -253,10 +253,10 @@ impl FoldSlot {
     pub(super) fn replaced(&mut self) {
         self.tables = None;
         self.job = None;
-        self.shown = Folding {
+        self.shown = Arc::new(Folding {
             generation: self.shown.generation,
             ..Folding::default()
-        };
+        });
     }
 
     /// The recording is read with moves now where `moves`: a fold that started otherwise starts
@@ -276,10 +276,10 @@ impl FoldSlot {
         self.generations += 1;
         let generation = self.generations;
         let kept = match keep {
-            true => std::mem::take(&mut self.shown),
+            true => Arc::unwrap_or_clone(std::mem::take(&mut self.shown)),
             false => Folding::default(),
         };
-        self.shown = Folding { generation, ..kept };
+        self.shown = Arc::new(Folding { generation, ..kept });
         self.asked = Some((generation, ask));
         generation
     }
@@ -300,7 +300,7 @@ impl Viewer {
             f.cancel();
             (f.inbox, f.fed) = (Vec::new(), Fed::default());
             (f.asked, f.job) = (None, None);
-            f.shown = Folding::default();
+            f.shown = Arc::default();
             return 0;
         };
         let same = (f.asked.as_ref()).is_some_and(|(_, a)| a.table == ask.table);
@@ -321,7 +321,7 @@ impl Viewer {
             return;
         };
         f.ask(ask, true);
-        f.shown.feeds = None;
+        Arc::make_mut(&mut f.shown).feeds = None;
         drop(slot);
         self.shared.wake.notify_all();
     }
@@ -336,8 +336,14 @@ impl Viewer {
     }
 
     /// What a frame draws of the fold.
+    pub(crate) fn fold_shown(&self) -> Arc<Folding> {
+        Arc::clone(&self.shared.slot().fold.shown)
+    }
+
+    /// What a frame draws of the fold, as a value of its own.
+    #[cfg(test)]
     pub(crate) fn folding(&self) -> Folding {
-        self.shared.slot().fold.shown.clone()
+        Folding::clone(&self.fold_shown())
     }
 
     /// Asks the counts at device pixel (`x`, `y`) of the fold's grid: `folded_at` gives them under
@@ -503,12 +509,14 @@ pub(super) fn fold_job<'s>(
     }
     let f = &mut slot.fold;
     if started {
-        f.shown.table = job.table.clone();
-        f.shown.feeds = job.feeds.clone();
+        let shown = Arc::make_mut(&mut f.shown);
+        shown.table = job.table.clone();
+        shown.feeds = job.feeds.clone();
     }
     if let Some(wholes) = job.wholes.take() {
-        f.shown.wholes = Some(wholes);
-        f.shown.step = job.step;
+        let shown = Arc::make_mut(&mut f.shown);
+        shown.wholes = Some(wholes);
+        shown.step = job.step;
     }
     publish(&shared.ctx, f, &mut job);
     if let Some((ask, x, y)) = f.at.take() {
@@ -538,8 +546,9 @@ fn publish(ctx: &egui::Context, f: &mut FoldSlot, job: &mut Job) {
     if !due {
         return;
     }
-    f.shown.state = job.state.clone();
-    f.shown.image = upload(ctx, job);
+    let shown = Arc::make_mut(&mut f.shown);
+    shown.state = job.state.clone();
+    shown.image = upload(ctx, job);
     #[cfg(test)]
     {
         let image = f.shown.image.as_ref();
@@ -1160,14 +1169,14 @@ mod tests {
         let ctx = egui::Context::default();
         let grid = Grid::new(-2..6, 8, vec![RowGrid::new(0, 3, vec![])]);
         let mut f = FoldSlot::default();
-        f.shown.image = Some(Image {
+        Arc::make_mut(&mut f.shown).image = Some(Image {
             generation: 1,
             grid,
             textures: vec![],
             folded: 100,
             alphas: vec![],
         });
-        f.shown.state.folded = vec![100];
+        Arc::make_mut(&mut f.shown).state.folded = vec![100];
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut job = Job::new(2, ask(8), false, cancel);
         job.run = Run::Slicing;
@@ -1183,7 +1192,7 @@ mod tests {
         job.state = at(100);
         publish(&ctx, &mut f, &mut job);
         assert_eq!(f.shown.state, at(100));
-        f.shown.state = FoldState::default();
+        Arc::make_mut(&mut f.shown).state = FoldState::default();
         job.state = at(3);
         job.run = Run::Ended;
         publish(&ctx, &mut f, &mut job);

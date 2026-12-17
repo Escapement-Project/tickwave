@@ -85,7 +85,7 @@ impl<'a> Graph<'a> {
     pub(super) fn table_least(&self, ctx: &egui::Context, id: &str, facts: &Facts) -> f32 {
         let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
         let figure_row = ctx.fonts_mut(|f| f.row_height(&self.palette.figures));
-        let folding = self.viewer.folding();
+        let folding = self.viewer.fold_shown();
         match folding.table.as_ref().filter(|t| t.id() == id) {
             Some(table) => {
                 let t = self.laid_table(table, &folding, facts);
@@ -116,7 +116,7 @@ impl<'a> Graph<'a> {
         .max(rows_least);
         // A host that shapes the rows while a table shows reads its fold moved, refused.
         self.give_moves(&facts, &mut memory);
-        let folding = self.viewer.folding();
+        let folding = self.viewer.fold_shown();
         let table = (folding.table.as_ref())
             .filter(|t| t.id() == table_id)
             .map(|t| self.laid_table(t, &folding, &facts));
@@ -199,7 +199,7 @@ impl<'a> Graph<'a> {
         // The image is of what the view shows.
         let exact = settled && fold_is(&folding, &ask);
         if let Some(t) = &table {
-            let shows = refused.is_none().then_some(&folding);
+            let shows = refused.is_none().then_some(&*folding);
             self.draw_rows(
                 &painter,
                 t,
