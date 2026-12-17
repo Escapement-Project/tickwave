@@ -11,7 +11,7 @@ use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::persistence::{
     Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan,
-    Persistence, Progress, Row, RowGrid, SpanOf, rows, shades, waiting_words,
+    Persistence, Progress, Row, RowGrid, STEP_PIXELS, SpanOf, rows, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Recording};
@@ -21,7 +21,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-/// Occurrences a call of the fold's step takes at most, between looks at the clock.
+/// Occurrences a call of the fold's step takes at most, between looks at the clock; it draws at
+/// most about `STEP_PIXELS` too.
 const BATCH: u64 = 256;
 /// About the bytes a plan fetches ahead: it takes the stretch of the region whose blocks come to
 /// between half and twice this.
@@ -264,7 +265,11 @@ impl Persist {
         if self.refusal().is_none() {
             loop {
                 let at = (self.fold)
-                    .step(&self.rec, Budget::occurrences(BATCH), &self.cancel)
+                    .step(
+                        &self.rec,
+                        Budget::occurrences(BATCH).pixels(STEP_PIXELS),
+                        &self.cancel,
+                    )
                     .map_err(|e| e.to_string())?;
                 if !matches!(at, Progress::Folded(_)) || !more() {
                     break;
