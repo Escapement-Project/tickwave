@@ -98,6 +98,20 @@ struct Args {
     /// Open at START..END in ticks or with time units.
     #[arg(long, requires = "capture", value_parser = parse_window, value_name = "START..END")]
     window: Option<Range<TimeSpec>>,
+    /// Open showing the persistence view the sidecar declares with this ID.
+    #[arg(long, requires = "capture", value_name = "ID")]
+    persistence: Option<String>,
+}
+
+impl Args {
+    /// Where the capture given opens: `--at`, `--window` and `--persistence`.
+    fn target(&mut self) -> OpenAt {
+        OpenAt {
+            id: self.at.take(),
+            window: self.window.take(),
+            persistence: self.persistence.take(),
+        }
+    }
 }
 
 struct Opening {
@@ -280,7 +294,7 @@ struct App {
 }
 
 impl App {
-    fn new(ctx: &Context, args: Args) -> Self {
+    fn new(ctx: &Context, mut args: Args) -> Self {
         desktop::install(ctx);
         desktop::follow_desktop_face(ctx);
         desktop::follow_desktop_motion(ctx);
@@ -318,11 +332,8 @@ impl App {
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
+        let target = args.target();
         if let Some(capture) = args.capture {
-            let target = OpenAt {
-                id: args.at,
-                window: args.window,
-            };
             app.open_given(ctx, capture, args.annotations, target);
         }
         app
@@ -1279,6 +1290,11 @@ impl App {
                     }
                     ui.separator();
                     self.face_choice(ui);
+                    // Last, after the face chooser: as it comes and goes with the sidecar's
+                    // tables, no control moves.
+                    if let Some(capture) = &mut self.capture {
+                        capture.picker(ui);
+                    }
                     rest_of_row(ui, |ui| {
                         (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
                         if let Some(said) = self.toolbar_says(now) {
@@ -1736,6 +1752,11 @@ impl eframe::App for App {
                 capture.keep_fitted(self.settings.keep_values_fitted);
                 if let Some(shown) = &self.capture {
                     capture.carry_view(shown);
+                    // Another capture starts at the rows; the same with another sidecar keeps
+                    // the table where it still has it.
+                    if opening.replace_annotations {
+                        capture.carry_table(shown);
+                    }
                 }
                 self.capture = Some(capture);
             }

@@ -600,6 +600,7 @@ fn the_command_line_converts_a_capture() {
     let at = OpenAt {
         id: Some("x".into()),
         window: None,
+        persistence: None,
     };
     app.open_given(&ctx, data().join("import/marker.vcd"), None, at);
     settled(&mut app, &ctx, "marker.vcd as a recording");
@@ -795,5 +796,152 @@ fn every_capture_lists_what_import_describes() {
             expect["rateMissing"] == true,
             "{name}: the rate's field"
         );
+    }
+}
+
+/// `--persistence` names a table beside `--at`, and only with a capture; an open asked for one
+/// shows it, and one the sidecar lacks opens at the rows, the toolbar's line saying so.
+#[test]
+fn the_persistence_flag_opens_showing_its_table_or_says_it_is_missing() {
+    use clap::Parser as _;
+    let args = [
+        "tickwave-viewer",
+        "overlaid.tickwave",
+        "--persistence",
+        "rails",
+    ];
+    let mut args = crate::Args::try_parse_from(args).unwrap();
+    assert_eq!(args.target().persistence.as_deref(), Some("rails"));
+    assert!(crate::Args::try_parse_from(["tickwave-viewer", "--persistence", "rails"]).is_err());
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let recording = crate::testing::fixture("overlaid.tickwave");
+    let bytes = std::fs::read(&recording).unwrap();
+    let id = escapement_tickwave_egui::view::format::decode::Footer::parse_file(&bytes)
+        .unwrap()
+        .header
+        .content_id;
+    let sidecar = dir.path().join("tabled.annotations.toml");
+    let text = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+         [[persistence]]\nid = \"rails\"\nlabel = \"Rails\"\nanchor = \"EN:edge\"\n\
+         around = \"-2ms..4ms\"\nscale = \"shared\"\n\
+         traces = [{{ channel = \"V5\" }}, {{ channel = \"V3\" }}]\n"
+    );
+    std::fs::write(&sidecar, text).unwrap();
+    for (asked, shows, says) in [
+        ("rails", Some("rails"), None),
+        (
+            "nothing",
+            None,
+            Some("Persistence: the sidecar has no [[persistence]] table \"nothing\""),
+        ),
+    ] {
+        let mut app = app(None);
+        let at = OpenAt {
+            persistence: Some(asked.into()),
+            ..OpenAt::default()
+        };
+        app.open_given(&ctx, recording.clone(), Some(sidecar.clone()), at);
+        // A table shown asks the rows nothing: the open has landed once the capture is in.
+        run_until(&mut app, &ctx, SIZE, asked, |app| {
+            app.opening.is_none() && app.capture.is_some()
+        });
+        let capture = app.capture.as_ref().unwrap();
+        assert_eq!(capture.persistence(), shows, "{asked}");
+        assert_eq!(capture.failure().as_deref(), says, "{asked}");
+    }
+}
+
+/// A sidecar dropped over a capture showing a table reads over it: the table stays where the new
+/// sidecar declares it, and where it doesn't the rows show and the toolbar's line says why.
+#[test]
+fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let recording = crate::testing::fixture("overlaid.tickwave");
+    let bytes = std::fs::read(&recording).unwrap();
+    let id = escapement_tickwave_egui::view::format::decode::Footer::parse_file(&bytes)
+        .unwrap()
+        .header
+        .content_id;
+    let head = format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n");
+    let rails = "[[persistence]]\nid = \"rails\"\nanchor = \"EN:edge\"\naround = \"-2ms..4ms\"\n\
+                 scale = \"shared\"\ntraces = [{ channel = \"V5\" }, { channel = \"V3\" }]\n";
+    let sidecar = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, format!("{head}{body}")).unwrap();
+        path
+    };
+    let first = sidecar("first.annotations.toml", rails);
+    for (dropped, shows, says) in [
+        (sidecar("kept.annotations.toml", rails), Some("rails"), None),
+        (
+            sidecar("bare.annotations.toml", ""),
+            None,
+            Some("Persistence: the sidecar has no [[persistence]] table \"rails\""),
+        ),
+    ] {
+        let mut shown = Capture::open(&ctx, recording.clone(), Some(first.clone())).unwrap();
+        shown.open_at(OpenAt {
+            persistence: Some("rails".into()),
+            ..OpenAt::default()
+        });
+        let mut app = app(Some(shown));
+        dropping(&mut app, &ctx, &[dropped]);
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none()
+        });
+        let capture = app.capture.as_ref().unwrap();
+        assert_eq!(capture.persistence(), shows);
+        assert_eq!(capture.failure().as_deref(), says);
+    }
+}
+
+/// The picker is the toolbar's last control: as it appears with a sidecar's tables and goes with
+/// them, the face chooser before it stays where it was.
+#[test]
+fn the_picker_comes_and_goes_after_the_face_chooser_moving_nothing() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let recording = crate::testing::fixture("overlaid.tickwave");
+    let bytes = std::fs::read(&recording).unwrap();
+    let id = escapement_tickwave_egui::view::format::decode::Footer::parse_file(&bytes)
+        .unwrap()
+        .header
+        .content_id;
+    let head = format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n");
+    let tables = "[[persistence]]\nid = \"rails\"\nanchor = \"EN:edge\"\naround = \"-2ms..4ms\"\n\
+                  scale = \"shared\"\ntraces = [{ channel = \"V5\" }, { channel = \"V3\" }]\n";
+    let sidecar = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, format!("{head}{body}")).unwrap();
+        path
+    };
+    let (bare, tabled) = (
+        sidecar("bare.annotations.toml", ""),
+        sidecar("tabled.annotations.toml", tables),
+    );
+    let face = |nodes: &[(String, egui::Rect)]| {
+        (nodes.iter())
+            .find(|(l, _)| l.starts_with("Day or night"))
+            .map(|(_, r)| *r)
+            .expect("the face chooser")
+    };
+    let picker =
+        |nodes: &[(String, egui::Rect)]| nodes.iter().any(|(l, _)| l == "Persistence view");
+    let shown = Capture::open(&ctx, recording.clone(), Some(bare.clone())).unwrap();
+    let mut app = app(Some(shown));
+    let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+    let at = face(&nodes);
+    assert!(!picker(&nodes), "no picker without tables");
+    for (dropped, shows) in [(tabled, true), (bare, false)] {
+        dropping(&mut app, &ctx, &[dropped]);
+        run_until(&mut app, &ctx, SIZE, "the open", |app| {
+            app.opening.is_none()
+        });
+        let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
+        assert_eq!(picker(&nodes), shows);
+        assert_eq!(face(&nodes), at, "the face chooser stays");
     }
 }
