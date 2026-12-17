@@ -50,6 +50,14 @@
 //! slice's 4,096 drawn, its reads held until the bench ends (`folding`); and the complete one
 //! with the pointer resting on D0's high rail after the anchor, the reading of its counts drawn
 //! beside it (`persistence_read`).
+//!
+//! And `table_refold`, the fold of a table anchored on swd-long's 4,003 decoded transfers, its
+//! decode's walk feeding it, over the decoded graph's 1,920 points by 600, from the fold complete:
+//! ↑ pressed once, which zooms the view in, and frames until the fold of the new grid is complete
+//! (`zoomed`); and five frames with nothing pressed (`still`). Besides the frames, on the threads
+//! of their own, each slice of the viewer's fold job and each step of the decode worker (its
+//! host's step, its `after_step` and its feed) are counted, the fold's and the walk's work in the
+//! setup included: `zoomed` less `still` is the refold's.
 use std::hint::black_box;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -800,6 +808,141 @@ fn table_frame(mut host: Tabled) -> Tabled {
     host
 }
 
+/// swd-long's SWD decode, and a table around its transfers: from a microsecond before each to the
+/// end of the read it starts.
+const REFOLD: &str = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+                      inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+const REFOLD_TABLE: &str = "[[persistence]]\nid = \"t\"\nanchor = \"swd/transfer\"\n\
+                            around = \"-1us..13us\"\ntraces = [{ channel = \"SWCLK\" }]\n";
+
+/// A decoded graph's host showing table "t" of `REFOLD_TABLE`, the key it presses next frame, and
+/// what the view last drew.
+struct Refold {
+    ctx: egui::Context,
+    viewer: Viewer,
+    state: ViewState,
+    palette: Palette,
+    decode: Decode,
+    decoded: DecodeState,
+    press: Option<egui::Key>,
+    folded: Option<Folded>,
+    time: f64,
+}
+
+fn refold_frame(r: &mut Refold) {
+    r.time += 1.0 / 60.0;
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 600.0))),
+        time: Some(r.time),
+        ..RawInput::default()
+    };
+    let Refold {
+        ctx,
+        viewer,
+        state,
+        palette,
+        decode,
+        decoded,
+        press,
+        folded,
+        ..
+    } = r;
+    let key = press.take();
+    let _ = ctx.run_ui(input, |ui| {
+        let graph = Graph::lanes_only(viewer, state, palette)
+            .lanes(&[0, 1])
+            .motion(false)
+            .persistence(Some("t"))
+            .press(key)
+            .decoded(decode, decoded);
+        let response = ui.add(graph);
+        *folded = Graph::shown(&response).and_then(|s| s.persistence);
+    });
+}
+
+/// Frames until the view's fold is complete over a window other than `from`, five frames over.
+fn refold_settle(r: &mut Refold, from: Option<Range<i64>>) {
+    let mut quiet = 0;
+    for _ in 0..200_000 {
+        refold_frame(r);
+        let f = r.folded.as_ref();
+        if f.is_some_and(|f| f.complete && Some(&f.window) != from.as_ref()) {
+            quiet += 1;
+            if quiet == 5 {
+                return;
+            }
+        } else {
+            quiet = 0;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    panic!("the fold never completed: {:?}", r.folded);
+}
+
+/// swd-long decoded by `REFOLD`, the fold of table "t" complete; and whether the bench zooms.
+fn refolding(zoom: bool) -> (Refold, bool) {
+    let ctx = egui::Context::default();
+    let path = Capture::SwdLong.path(DIR);
+    let bytes: Arc<[u8]> = std::fs::read(&path).unwrap().into();
+    let id = Footer::parse_file(&bytes).unwrap().header.content_id;
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n{REFOLD}\n{REFOLD_TABLE}"
+    );
+    let open_view = move || Ok(Arc::new(Arc::clone(&bytes)) as Arc<dyn Bytes>);
+    let viewer = Viewer::open_bytes(
+        &ctx,
+        open_view,
+        ViewerOptions::default(),
+        Some((&sidecar, &[])),
+    )
+    .unwrap();
+    let open = move || {
+        let file = std::fs::File::open(&path)?;
+        Ok(Arc::new(Recording::open(
+            Arc::new(file),
+            Cache::new(64 << 20),
+        )?))
+    };
+    let recipe = Recipe::parse(REFOLD).unwrap();
+    let decode = Decode::start(&ctx, DecodeOptions::default(), registry(), recipe, open);
+    let mut r = Refold {
+        palette: Palette::from_visuals(&egui::Visuals::dark()),
+        ctx,
+        viewer,
+        state: ViewState::default(),
+        decode,
+        decoded: DecodeState::default(),
+        press: None,
+        folded: None,
+        time: 0.0,
+    };
+    refold_settle(&mut r, None);
+    assert!(r.folded.as_ref().unwrap().anchors[0].folded > 4000);
+    (r, zoom)
+}
+
+#[library_benchmark(
+    config = LibraryBenchmarkConfig::default().tool(Callgrind::with_args([
+        "--toggle-collect=*viewer::fold::fold_job",
+        "--toggle-collect=*decode::host::Host>::step",
+        "--toggle-collect=*decoding::Running>::after_step",
+        "--toggle-collect=*decoding::persist::Feed>::feed",
+    ]))
+)]
+#[bench::still(args = (false,), setup = refolding)]
+#[bench::zoomed(args = (true,), setup = refolding)]
+fn table_refold((mut r, zoom): (Refold, bool)) -> Refold {
+    match zoom {
+        true => {
+            let from = r.folded.as_ref().map(|f| f.window.clone());
+            r.press = Some(egui::Key::ArrowUp);
+            refold_settle(&mut r, from);
+        }
+        false => (0..5).for_each(|_| refold_frame(&mut r)),
+    }
+    r
+}
+
 library_benchmark_group!(
     name = egui_graph,
     benchmarks = [
@@ -807,7 +950,8 @@ library_benchmark_group!(
         decoded_frame,
         decoded_roles,
         rows_frame,
-        table_frame
+        table_frame,
+        table_refold
     ]
 );
 
