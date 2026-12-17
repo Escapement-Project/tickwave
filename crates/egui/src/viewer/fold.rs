@@ -256,6 +256,23 @@ impl FoldSlot {
             self.job = None;
         }
     }
+
+    /// Asks `ask` under a new generation in place of the ask before, whose slice under way is
+    /// cancelled and whose feed's posts go. What a frame reads of the fold before stays where
+    /// `keep`, until the new fold catches up. The new generation.
+    fn ask(&mut self, ask: FoldAsk, keep: bool) -> u64 {
+        self.cancel();
+        (self.inbox, self.fed) = (Vec::new(), Fed::default());
+        self.generations += 1;
+        let generation = self.generations;
+        let kept = match keep {
+            true => std::mem::take(&mut self.shown),
+            false => Folding::default(),
+        };
+        self.shown = Folding { generation, ..kept };
+        self.asked = Some((generation, ask));
+        generation
+    }
 }
 
 impl Viewer {
@@ -269,29 +286,15 @@ impl Viewer {
         if f.asked.as_ref().map(|(_, a)| a) == ask.as_ref() {
             return f.asked.as_ref().map_or(0, |(g, _)| *g);
         }
-        if let Some(cancel) = &f.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        (f.inbox, f.fed) = (Vec::new(), Fed::default());
         let Some(ask) = ask else {
+            f.cancel();
+            (f.inbox, f.fed) = (Vec::new(), Fed::default());
             (f.asked, f.job) = (None, None);
             f.shown = Folding::default();
             return 0;
         };
-        f.generations += 1;
-        let generation = f.generations;
         let same = (f.asked.as_ref()).is_some_and(|(_, a)| a.table == ask.table);
-        f.shown = match same {
-            true => Folding {
-                generation,
-                ..f.shown.clone()
-            },
-            false => Folding {
-                generation,
-                ..Folding::default()
-            },
-        };
-        f.asked = Some((generation, ask));
+        let generation = f.ask(ask, same);
         drop(slot);
         self.shared.wake.notify_all();
         generation
@@ -304,23 +307,11 @@ impl Viewer {
     pub(crate) fn refold(&self, generation: u64) {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
-        let Some((g, ask)) = f.asked.clone() else {
+        let Some((_, ask)) = f.asked.clone().filter(|(g, _)| *g == generation) else {
             return;
         };
-        if g != generation {
-            return;
-        }
-        if let Some(cancel) = &f.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        f.generations += 1;
-        (f.inbox, f.fed) = (Vec::new(), Fed::default());
-        f.shown = Folding {
-            generation: f.generations,
-            feeds: None,
-            ..f.shown.clone()
-        };
-        f.asked = Some((f.generations, ask));
+        f.ask(ask, true);
+        f.shown.feeds = None;
         drop(slot);
         self.shared.wake.notify_all();
     }
@@ -434,12 +425,9 @@ pub(super) fn fold_job<'s>(
         return slot;
     };
     let job = slot.fold.job.take();
-    #[cfg(test)]
-    {
-        let stale = job.as_ref().is_some_and(|j| j.generation != generation);
-        slot.fold.counts.cancelled += u64::from(stale);
-    }
-    let job = job.filter(|j| j.generation == generation);
+    // A job of an ask before the newest is let go.
+    let stale = job.as_ref().is_some_and(|j| j.generation != generation);
+    let job = job.filter(|_| !stale);
     let started = job.is_none();
     let gives = match started {
         true => Vec::new(),
@@ -490,9 +478,10 @@ pub(super) fn fold_job<'s>(
         );
         c.tables_read += u64::from(read.is_some());
         c.aborted += u64::from(aborted);
+        c.cancelled += u64::from(stale);
     }
     #[cfg(not(test))]
-    let _ = aborted;
+    let _ = (stale, aborted);
     if let Some(tables) = read {
         slot.fold.tables = Some(tables);
     }
