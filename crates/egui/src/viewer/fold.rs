@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::{
-    Anchor, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, Row, SpanOf,
-    annotation_given, named_span, rows, shades, waiting_words,
+    Anchor, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, SpanOf, annotation_given,
+    named_span, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
@@ -199,8 +199,6 @@ struct Job {
     wholes: Option<Vec<Option<ValueRange>>>,
     step: Option<Ratio>,
     fold: Option<Fold>,
-    /// Each trace's row in the grid.
-    row_of: Vec<usize>,
     cancel: Arc<AtomicBool>,
     /// Complete, refused, failed, or waiting on what nothing gives: no slice runs.
     ended: bool,
@@ -379,7 +377,6 @@ impl Job {
             wholes: None,
             step: None,
             fold: None,
-            row_of: Vec::new(),
             cancel,
             ended: true,
             feeds: None,
@@ -552,21 +549,14 @@ fn upload(ctx: &egui::Context, job: &mut Job) -> Option<Image> {
     job.uploaded.resize(traces.len(), Vec::new());
     let mut alpha = Vec::new();
     for (k, t) in traces.iter().enumerate() {
-        let height = grid
-            .rows
-            .get(job.row_of[k])
-            .map_or(0, |r| r.height as usize);
-        if columns == 0 || height == 0 {
+        // A trace's counts cover its row of the grid.
+        let counts = fold.counts(k);
+        let height = counts.len().checked_div(columns).unwrap_or(0);
+        if height == 0 {
             continue;
         }
         let dash = job.ask.dashes.get(k).map_or(&[][..], Vec::as_slice);
-        shades(
-            fold.counts(k),
-            fold.folded(t.anchor()),
-            columns,
-            dash,
-            &mut alpha,
-        );
+        shades(counts, fold.folded(t.anchor()), columns, dash, &mut alpha);
         let old = &job.uploaded[k];
         let image = |from: usize, to: usize| {
             let pixels = alpha[from * columns..to * columns]
@@ -673,20 +663,6 @@ fn start(
         job.state.refused = Some(format!("the sidecar has no [[persistence]] table {id:?}"));
         return (job, read);
     };
-    let digital = |c: usize| {
-        matches!(
-            rec.channels().get(c).map(|i| &i.kind),
-            Some(ChannelKind::Digital)
-        )
-    };
-    job.row_of = vec![0; table.traces().len()];
-    for (r, row) in rows(&table, digital).into_iter().enumerate() {
-        match row {
-            Row::Digital { trace } => job.row_of[trace] = r,
-            Row::Analog { traces } => traces.into_iter().for_each(|k| job.row_of[k] = r),
-            _ => {}
-        }
-    }
     job.wholes = Some(
         (table.traces().iter())
             .map(|t| whole(rec, t.channel(), &job.cancel))
