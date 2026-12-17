@@ -54,8 +54,7 @@ pub(super) struct Persist {
     /// The next click or Enter places B.
     next_b: bool,
     pub selection: Option<Range<i64>>,
-    /// The reading's ask for the counts at a pixel of the fold's grid, and the pixel.
-    pub reading: Option<(u64, u32, u32)>,
+    pub reading: Option<Reading>,
     /// The key's lines the view's accessible name says: set as a fold starts and as it ends, not
     /// at each count.
     pub named: Option<Vec<String>>,
@@ -64,6 +63,15 @@ pub(super) struct Persist {
     on_axis: bool,
     /// A press in the graph since the pointer came onto it, for `wheel_after_press`.
     armed: bool,
+}
+
+/// The reading's first ask for the counts at a pixel of the fold's grid, the pixel, and the image
+/// shown when it last asked: its fold's generation and the occurrences it holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Reading {
+    since: u64,
+    pixel: (u32, u32),
+    image: (u64, u64),
 }
 
 /// What a primary drag on the view does.
@@ -443,15 +451,24 @@ impl Graph<'_> {
         let ratio = f64::from(image.grid.columns) / f64::from(a.plot.width().max(1.0));
         let x = (f64::from(p.x - a.plot.left()) * ratio).floor() as u32;
         let y = (f64::from(p.y - a.plot.top()) * ratio).floor() as u32;
-        let ask = match s.reading {
-            Some((ask, ax, ay)) if (ax, ay) == (x, y) => ask,
-            _ => {
-                let ask = self.viewer.fold_at(x, y);
-                s.reading = Some((ask, x, y));
-                ask
+        // Asked again as the image takes new counts, so a resting pointer's reading follows them;
+        // the answer to an ask before shows until the newest lands.
+        let (pixel, shown) = ((x, y), (image.generation, image.folded));
+        let since = match s.reading {
+            Some(r) if r.pixel == pixel && r.image == shown => r.since,
+            Some(r) if r.pixel == pixel => {
+                self.viewer.fold_at(x, y);
+                r.since
             }
+            _ => self.viewer.fold_at(x, y),
         };
-        let at = (self.viewer.folded_at(ask)).filter(|at| at.generation == image.generation)?;
+        s.reading = Some(Reading {
+            since,
+            pixel,
+            image: shown,
+        });
+        let at =
+            (self.viewer.folded_since(since)).filter(|at| at.generation == image.generation)?;
         if at.counts.is_empty() {
             return None;
         }

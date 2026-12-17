@@ -367,7 +367,7 @@ impl Viewer {
         Folding::clone(&self.fold_shown())
     }
 
-    /// Asks the counts at device pixel (`x`, `y`) of the fold's grid: `folded_at` gives them under
+    /// Asks the counts at device pixel (`x`, `y`) of the fold's grid: `folded_since` gives them from
     /// the number this returns, at once where no slice runs, else once it ends.
     pub(crate) fn fold_at(&self, x: u32, y: u32) -> u64 {
         let mut slot = self.shared.slot();
@@ -382,9 +382,16 @@ impl Viewer {
     }
 
     /// The counts `fold_at`'s ask `ask` asked, once answered.
+    #[cfg(test)]
     pub(crate) fn folded_at(&self, ask: u64) -> Option<At> {
         let slot = self.shared.slot();
         (slot.fold.answered.as_ref()).and_then(|(a, at)| (*a == ask).then(|| at.clone()))
+    }
+
+    /// The counts the latest of `fold_at`'s asks from `ask` on asked, once one is answered.
+    pub(crate) fn folded_since(&self, ask: u64) -> Option<At> {
+        let slot = self.shared.slot();
+        (slot.fold.answered.as_ref()).and_then(|(a, at)| (*a >= ask).then(|| at.clone()))
     }
 
     /// What the fold job did so far.

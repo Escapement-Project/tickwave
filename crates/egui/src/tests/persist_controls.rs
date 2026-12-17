@@ -536,3 +536,86 @@ fn another_table_drops_the_views_marks() {
     let f = folded(&mut h);
     assert_eq!(f.cursors, [None, None]);
 }
+
+/// The occurrences a reading's first line says it is of: "… of N occurrences, …".
+fn reading_of(f: &Folded) -> Option<u64> {
+    let line = f.reading.first()?;
+    let (_, after) = line.split_once(" of ")?;
+    let n = after.split(" occurrence").next()?;
+    n.replace(',', "").parse().ok()
+}
+
+/// C rises 20,000 times, every 10 ticks, and D is high throughout, in blocks of 512 bytes, each
+/// read slowed: the pointer resting on D's high rail reads the counts the image shows as the fold
+/// grows over its slices, and ends reading the whole fold, not the first slice's.
+#[test]
+fn a_resting_pointers_reading_follows_the_fold_to_its_end() {
+    use escapement_tickwave_bench::{digital_declaration, digital_file_with};
+    use escapement_tickwave_format::decode::Footer;
+    use escapement_tickwave_format::writer::WriteOptions;
+    use std::sync::Arc;
+
+    use super::{Gate, Opens, gated, harness_sized};
+    use crate::ViewState;
+
+    let rises = 20_000;
+    let c: Vec<i64> = (1..=rises).flat_map(|k| [10 * k, 10 * k + 5]).collect();
+    let d = digital_declaration(&["C", "D"], 1_000_000_000, "test", 6);
+    let options = WriteOptions::default().with_block_bytes(1 << 9);
+    let file = digital_file_with(d, &[c, vec![1]], 10 * rises + 10, options);
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+         [[persistence]]\nid = \"d\"\nanchor = \"C:rise\"\naround = \"-2ns..6ns\"\n\
+         traces = [{{ channel = \"D\" }}]\n"
+    );
+    let gate = Arc::new(Gate::default());
+    let _opens = Opens(Arc::clone(&gate));
+    let mut h = harness_sized(ViewState::default(), vec2(900.0, 360.0), 1.0, false);
+    let v = gated(&h.ctx, file, &gate, false);
+    v.annotate(Some((&hand, &[]))).unwrap();
+    let host = h.state_mut();
+    host.viewer = Some(v);
+    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    (host.lanes, host.traces) = (vec![1], vec![]);
+    super::wait(&mut h);
+    gate.slow(2000);
+    h.state_mut().persistence = Some("d");
+    until_growing(&mut h);
+    // D's high rail: 10 points down, the rows' 6 and the row's inset 4.
+    let p = at(&h, 0.7, 10.5);
+    h.event(egui::Event::PointerMoved(p));
+    let mut seen = Vec::new();
+    for _ in 0..20_000 {
+        h.step();
+        let f = view(&h);
+        if let Some(n) = reading_of(&f)
+            && seen.last() != Some(&n)
+        {
+            seen.push(n);
+        }
+        if f.complete && seen.last() == Some(&(rises as u64)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        seen.len() >= 2,
+        "the reading never followed the fold: {seen:?}"
+    );
+    assert_eq!(seen.last(), Some(&(rises as u64)), "{seen:?}");
+}
+
+/// Steps until the view shows an image of a fold that has started and isn't complete.
+fn until_growing(h: &mut Harness<'_, Host>) {
+    for _ in 0..20_000 {
+        h.step();
+        let growing = (drawn(h).persistence)
+            .is_some_and(|f| !f.complete && f.anchors.first().is_some_and(|a| a.folded > 0));
+        if growing && !textures(h).is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("the fold never showed growing: {:?}", drawn(h).persistence);
+}
