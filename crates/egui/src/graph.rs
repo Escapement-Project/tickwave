@@ -1294,6 +1294,34 @@ fn inside(w: Range<i64>, extent: Option<&Range<i64>>) -> Range<i64> {
     }
 }
 
+/// `view`'s window moved `by` points along time, held inside `held` where it fits there; None
+/// where it stays. `rest` carries the part of a tick not yet moved from one pan to the next.
+fn panned(view: &View, by: f32, rest: &mut f64, held: Option<&Range<i64>>) -> Option<Range<i64>> {
+    let ticks = *rest - f64::from(by) * view.per;
+    let whole = ticks.round();
+    *rest = ticks - whole;
+    if whole == 0.0 {
+        return None;
+    }
+    let (w, by) = (&view.window, whole as i64);
+    let to = inside(w.start.saturating_add(by)..w.end.saturating_add(by), held);
+    if to == *w {
+        *rest = 0.0;
+        return None;
+    }
+    Some(to)
+}
+
+/// Window `w` moved along time by ← or →, an eighth of its span or half with Shift, held inside
+/// `held` where it fits there.
+fn stepped(w: &Range<i64>, key: Key, shift: bool, held: Option<&Range<i64>>) -> Range<i64> {
+    let by = PAN_STEP[usize::from(shift)];
+    let by = if key == Key::ArrowLeft { -by } else { by };
+    let span = w.end - w.start;
+    let start = w.start.saturating_add((span as f64 * by).round() as i64);
+    inside(start..start.saturating_add(span), held)
+}
+
 /// The keys a row's height handle takes with the focus.
 const HANDLE_KEYS: [Key; 5] = [
     Key::ArrowUp,
@@ -1868,21 +1896,9 @@ impl<'a> Graph<'a> {
     /// Moves the window `view` shows `by` points along time, held inside the recording so far
     /// where it fits there. A window held where it is stays as it was, followed or not.
     fn pan(&mut self, view: &View, by: f32, extent: Option<&Range<i64>>, memory: &mut Memory) {
-        let ticks = memory.pan - f64::from(by) * view.per;
-        let whole = ticks.round();
-        memory.pan = ticks - whole;
-        if whole != 0.0 {
-            let by = whole as i64;
-            let w = &view.window;
-            let held = self.recorded(extent);
-            let to = inside(
-                w.start.saturating_add(by)..w.end.saturating_add(by),
-                held.as_ref(),
-            );
-            match to == *w {
-                true => memory.pan = 0.0,
-                false => self.moved(to),
-            }
+        let held = self.recorded(extent);
+        if let Some(to) = panned(view, by, &mut memory.pan, held.as_ref()) {
+            self.moved(to);
         }
     }
 
@@ -1982,39 +1998,13 @@ impl<'a> Graph<'a> {
             ..
         } = *frame;
         let (plot, live) = (layout.plot, toggle.is_some());
-        let pointer = ui.input(|i| i.pointer.hover_pos());
         let r = response.rect;
         let area = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + self.tracks));
-        // Read from the pointer: `contains_pointer` still holds in the frame it leaves the window.
-        let over = pointer.is_some() && ui.rect_contains_pointer(area);
-        if !over {
-            memory.armed = false;
-        } else if ui.input(|i| i.pointer.any_pressed()) {
-            memory.armed = true;
+        let (zooms, sideways) = self.wheel(ui, area, plot.left(), on_scale, &mut memory.armed);
+        for (x, factor) in zooms.into_iter().flatten() {
+            self.zoom(target, x, factor, live, extent);
         }
-        if over
-            && !on_scale
-            && let Some(p) = pointer
-        {
-            let factor = ui.input(|i| i.zoom_delta_2d().x);
-            if factor != 1.0 {
-                self.zoom(target, p.x, factor, live, extent);
-            }
-        }
-        let mut sideways = 0.0;
-        if over && let Some(p) = pointer.filter(|p| p.x >= plot.left()) {
-            let scroll = ui.input(|i| i.smooth_scroll_delta);
-            if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() {
-                if !self.wheel_after_press || memory.armed {
-                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
-                    self.zoom(target, p.x, (scroll.y * speed).exp(), live, extent);
-                }
-            } else if scroll.x != 0.0 {
-                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                sideways = scroll.x;
-            }
-        }
+        let pointer = ui.input(|i| i.pointer.hover_pos());
         let clamp = |x: f32| x.clamp(plot.left(), plot.right());
         let tick = |x: f32| view.tick(clamp(x)).round() as i64;
         let time = ui.input(|i| i.time);
@@ -2069,6 +2059,50 @@ impl<'a> Graph<'a> {
         if sideways + by != 0.0 {
             self.pan(target, sideways + by, extent, memory);
         }
+    }
+
+    /// Time's wheel and pinch over `area`, whose plot starts at `left`: a pinch, or Ctrl or Cmd
+    /// with the wheel, anywhere off a value scale (`on_scale`); right of the names column, the
+    /// wheel turned up or down, unless `wheel_after_press` holds it until `armed`, and turned
+    /// sideways, or with Shift, which pans. Each zoom about the pointer's x by its factor, the
+    /// pinch's then the wheel's, and how far the wheel pans, in points. `armed` is set by a press
+    /// in the area and cleared as the pointer leaves it.
+    fn wheel(
+        &self,
+        ui: &Ui,
+        area: Rect,
+        left: f32,
+        on_scale: bool,
+        armed: &mut bool,
+    ) -> ([Option<(f32, f32)>; 2], f32) {
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        // Read from the pointer: `contains_pointer` still holds in the frame it leaves the window.
+        let over = pointer.is_some() && ui.rect_contains_pointer(area);
+        if !over {
+            *armed = false;
+        } else if ui.input(|i| i.pointer.any_pressed()) {
+            *armed = true;
+        }
+        let Some(p) = pointer.filter(|_| over) else {
+            return ([None, None], 0.0);
+        };
+        let pinch = ui.input(|i| i.zoom_delta_2d().x);
+        let mut zooms = [(!on_scale && pinch != 1.0).then_some((p.x, pinch)), None];
+        let mut sideways = 0.0;
+        if p.x >= left {
+            let scroll = ui.input(|i| i.smooth_scroll_delta);
+            if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() {
+                if !self.wheel_after_press || *armed {
+                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
+                    zooms[1] = Some((p.x, (scroll.y * speed).exp()));
+                }
+            } else if scroll.x != 0.0 {
+                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                sideways = scroll.x;
+            }
+        }
+        (zooms, sideways)
     }
 
     /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows or
@@ -2161,6 +2195,35 @@ impl<'a> Graph<'a> {
         o.traces.iter().map(|&(t, _)| (t, shared)).collect()
     }
 
+    /// A value scale over `rect`: a Tab stop that takes its gestures, under a hand that grabs, or
+    /// with `value_gestures` off one that only hovers.
+    fn scale_widget(&self, ui: &Ui, rect: Rect, id: egui::Id) -> Response {
+        if !self.values {
+            return ui.interact(rect, id, Sense::hover());
+        }
+        let scale = ui.interact(rect, id, Sense::click_and_drag());
+        let icon = match scale.dragged() {
+            true => CursorIcon::Grabbing,
+            false => CursorIcon::Grab,
+        };
+        scale.on_hover_and_drag_cursor(icon)
+    }
+
+    /// What a value scale under the pointer zooms its values by this frame: a pinch's factor,
+    /// times the wheel's turned up or down, which it takes, as time's is held by
+    /// `wheel_after_press` until `armed`, a press in the graph since the pointer came onto it.
+    fn scale_zoom(&self, ui: &Ui, armed: bool) -> f32 {
+        let (pinch, scroll) = ui.input(|i| (i.zoom_delta_2d().y, i.smooth_scroll_delta));
+        let mut factor = pinch;
+        if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() && (!self.wheel_after_press || armed)
+        {
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+            let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
+            factor *= (scroll.y * speed).exp();
+        }
+        factor
+    }
+
     /// Fixes each trace of `scales` (`scales_of`) at its range of `to`.
     fn set_scales(&mut self, scales: &[(usize, Scale)], to: &[ValueRange]) {
         for (&(t, _), r) in scales.iter().zip(to) {
@@ -2229,16 +2292,7 @@ impl<'a> Graph<'a> {
             if let Some(p) = ui.input(|i| i.pointer.hover_pos())
                 && ui.rect_contains_pointer(scale.rect)
             {
-                let (pinch, scroll) = ui.input(|i| (i.zoom_delta_2d().y, i.smooth_scroll_delta));
-                let mut factor = pinch;
-                if scroll.y != 0.0
-                    && scroll.y.abs() >= scroll.x.abs()
-                    && (!self.wheel_after_press || memory.armed)
-                {
-                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
-                    factor *= (scroll.y * speed).exp();
-                }
+                let factor = self.scale_zoom(ui, memory.armed);
                 if factor != 1.0 {
                     let s = scales_of(self, row);
                     let place = s[0].1.place_at(p.y);
@@ -2332,9 +2386,10 @@ impl<'a> Graph<'a> {
             let middle = plot.center().x;
             match key {
                 Key::ArrowLeft | Key::ArrowRight => {
-                    let by = PAN_STEP[usize::from(shift)];
-                    let by = if key == Key::ArrowLeft { -by } else { by };
-                    self.step_along(&target.window, by, extent);
+                    let held = self.recorded(extent);
+                    self.moved(stepped(&target.window, key, shift, held.as_ref()));
+                    // As a window the reader moved: it glides there.
+                    self.glide = true;
                 }
                 Key::ArrowUp | Key::Plus | Key::Equals => {
                     self.zoom(&target, middle, STEP_ZOOM, live, extent);
@@ -2348,16 +2403,6 @@ impl<'a> Graph<'a> {
             }
         }
         enter
-    }
-
-    /// Moves window `w` `by` its span along time, held inside the recording so far where it fits
-    /// there, as a window the reader moved: it glides there.
-    fn step_along(&mut self, w: &Range<i64>, by: f64, extent: Option<&Range<i64>>) {
-        let span = w.end - w.start;
-        let start = w.start.saturating_add((span as f64 * by).round() as i64);
-        let held = self.recorded(extent);
-        self.moved(inside(start..start.saturating_add(span), held.as_ref()));
-        self.glide = true;
     }
 
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
@@ -3117,7 +3162,12 @@ impl Widget for Graph<'_> {
                 size, one_size, probed, tall, p, &layout, visible, live, band,
             );
             let galleys = if on_one { one } else { many };
-            probe::paint(ui, id, probed, galleys, on_one, rect, visible, self.palette);
+            let said = (
+                probed.name.as_str(),
+                &probed.reading.lines[..],
+                &probed.swatches[..],
+            );
+            probe::paint(ui, id, said, galleys, on_one, rect, visible, self.palette);
             #[cfg(test)]
             {
                 placed = Some(rect);
@@ -3225,16 +3275,7 @@ impl Graph<'_> {
                     pos2(layout.gutter.left(), rect.top()),
                     pos2(layout.gutter.right(), rect.bottom()),
                 );
-                let scale_id = scale_id(id, channel);
-                if !self.values {
-                    return (i, ui.interact(gutter, scale_id, Sense::hover()));
-                }
-                let scale = ui.interact(gutter, scale_id, Sense::click_and_drag());
-                let icon = match scale.dragged() {
-                    true => CursorIcon::Grabbing,
-                    false => CursorIcon::Grab,
-                };
-                (i, scale.on_hover_and_drag_cursor(icon))
+                (i, self.scale_widget(ui, gutter, scale_id(id, channel)))
             })
             .collect();
         (response, drag, tracks, scales)

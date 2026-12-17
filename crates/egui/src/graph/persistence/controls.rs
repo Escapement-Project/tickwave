@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use egui::{Key, PointerButton, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, pos2};
+use egui::{Key, PointerButton, Pos2, Rect, Response, Ui, WidgetInfo, pos2};
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay;
@@ -14,14 +14,14 @@ use escapement_tickwave_view::readouts::format_marks_said;
 use escapement_tickwave_view::scale::{ScaleLimits, ValueRange, fit_range};
 
 use super::super::{
-    AXIS_SELECTS, Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, PAN_STEP, PLOT_KEYS,
-    SCALE_KEYS, SCALE_STEP, SCALE_ZOOM, STEP_ZOOM, View, inside, selected_by_drag,
-    selected_by_drag_id, take_keys,
+    AXIS_SELECTS, Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, PLOT_KEYS, SCALE_KEYS,
+    SCALE_STEP, SCALE_ZOOM, STEP_ZOOM, View, inside, panned, selected_by_drag, selected_by_drag_id,
+    stepped, take_keys,
 };
 use super::{INSET, KEY_SWATCH, Laid, Table, shown_marks, shown_ranges};
 use crate::draw::{self, Pen};
 use crate::keyboard;
-use crate::probe::{self, Probed, Reading};
+use crate::probe;
 use crate::viewer::Folding;
 
 /// The view's state under its graph's id.
@@ -172,17 +172,8 @@ impl Graph<'_> {
             pos2(rect.left(), row.top),
             pos2(plot.left(), row.top + row.height),
         );
-        let sense = match self.values {
-            true => Sense::click_and_drag(),
-            false => Sense::hover(),
-        };
-        let response = ui.interact(at, id.with((PERSIST, "scale")), sense);
-        let response = match (self.values, response.dragged()) {
-            (true, true) => response.on_hover_and_drag_cursor(egui::CursorIcon::Grabbing),
-            (true, false) => response.on_hover_and_drag_cursor(egui::CursorIcon::Grab),
-            (false, _) => response,
-        };
-        Some((r, at, response))
+        let scale = self.scale_widget(ui, at, id.with((PERSIST, "scale")));
+        Some((r, at, scale))
     }
 
     /// The view's gestures and keys, on its own window, ranges and marks, never the host's: the
@@ -207,50 +198,20 @@ impl Graph<'_> {
     ) {
         let home = t.table.around();
         let least = ((f64::from(a.plot.width()) / MAX_POINTS_PER_TICK).ceil() as i64).max(1);
-        let pointer = ui.input(|i| i.pointer.hover_pos());
-        let over = pointer.is_some() && ui.rect_contains_pointer(a.rect);
-        if !over {
-            s.armed = false;
-        } else if ui.input(|i| i.pointer.any_pressed()) {
-            s.armed = true;
-        }
         if response.clicked() || response.drag_started() {
             response.request_focus();
         }
         let on_scale = scale.is_some_and(|(_, r, _)| self.values && ui.rect_contains_pointer(*r));
         let view = |s: &Persist| View::new(s.window(&home), a.plot);
-        let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
 
-        // Time: a pinch, or Ctrl or Cmd with the wheel, anywhere off the scale; the wheel right of
-        // the names column.
-        if over
-            && !on_scale
-            && let Some(p) = pointer
-        {
-            let factor = ui.input(|i| i.zoom_delta_2d().x);
-            if factor != 1.0 {
-                let v = view(s);
-                let to = zoomed(&v.window, &home, v.tick(p.x), f64::from(factor), least);
-                s.moved(to, time, SETTLE);
-            }
+        let (zooms, sideways) = self.wheel(ui, a.rect, a.plot.left(), on_scale, &mut s.armed);
+        for (x, factor) in zooms.into_iter().flatten() {
+            let v = view(s);
+            let to = zoomed(&v.window, &home, v.tick(x), f64::from(factor), least);
+            s.moved(to, time, SETTLE);
         }
-        if over && let Some(p) = pointer.filter(|p| p.x >= a.plot.left()) {
-            let scroll = ui.input(|i| i.smooth_scroll_delta);
-            if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() {
-                if !self.wheel_after_press || s.armed {
-                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                    let v = view(s);
-                    let factor = f64::from((scroll.y * speed).exp());
-                    s.moved(
-                        zoomed(&v.window, &home, v.tick(p.x), factor, least),
-                        time,
-                        SETTLE,
-                    );
-                }
-            } else if scroll.x != 0.0 {
-                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                pan(s, &view(s), scroll.x, &home, time);
-            }
+        if sideways != 0.0 {
+            pan(s, &view(s), sideways, &home, time);
         }
 
         // A drag on the plot or the axis: pans, or with cursors given selects.
@@ -315,16 +276,11 @@ impl Graph<'_> {
             s.hint = None;
         }
         for (key, shift) in keys {
-            let v = view(s);
-            let (w, span) = (v.window.clone(), v.window.end - v.window.start);
+            let w = s.window(&home);
             let middle = (w.start as f64 + w.end as f64) / 2.0;
             match key {
                 Key::ArrowLeft | Key::ArrowRight => {
-                    let by = PAN_STEP[usize::from(shift)];
-                    let by = if key == Key::ArrowLeft { -by } else { by };
-                    let start = w.start.saturating_add((span as f64 * by).round() as i64);
-                    let to = inside(start..start.saturating_add(span), Some(&home));
-                    s.moved(to, time, SETTLE);
+                    s.moved(stepped(&w, key, shift, Some(&home)), time, SETTLE);
                 }
                 Key::ArrowUp | Key::Plus | Key::Equals => {
                     let factor = f64::from(STEP_ZOOM);
@@ -406,16 +362,7 @@ impl Graph<'_> {
         if let Some(p) = ui.input(|i| i.pointer.hover_pos())
             && ui.rect_contains_pointer(scale.rect)
         {
-            let (pinch, scroll) = ui.input(|i| (i.zoom_delta_2d().y, i.smooth_scroll_delta));
-            let mut factor = pinch;
-            if scroll.y != 0.0
-                && scroll.y.abs() >= scroll.x.abs()
-                && (!self.wheel_after_press || s.armed)
-            {
-                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
-                factor *= (scroll.y * speed).exp();
-            }
+            let factor = self.scale_zoom(ui, s.armed);
             if factor != 1.0 {
                 let to = overlay::zoom_each(&now, &limits, place_at(p.y), 1.0 / f64::from(factor));
                 s.set_row(ks, &to, n, time, SETTLE);
@@ -523,25 +470,22 @@ impl Graph<'_> {
                 overlay::swatch_length(&dash, f64::from(pal.line_weight), f64::from(KEY_SWATCH));
             swatches.push((draw::pen(pal, colour, dash, ppp), length as f32));
         }
-        self.paint_reading(ui, id, &lines, swatches, &t.label, p, a);
+        self.paint_reading(ui, id, (&t.label, &lines, &swatches), p, a);
         Some(lines)
     }
 
-    /// The reading's `lines` beside the pointer `p`, right of it or left where the right has no
-    /// room, and down from it inside the graph.
-    #[allow(clippy::too_many_arguments)]
+    /// The reading `said`, the view's label, its lines and their swatches, beside the pointer `p`,
+    /// right of it or left where the right has no room, and down from it inside the graph.
     fn paint_reading(
         &self,
         ui: &Ui,
         id: egui::Id,
-        lines: &[String],
-        swatches: Vec<(Pen, f32)>,
-        label: &str,
+        said: (&str, &[String], &[(Pen, f32)]),
         p: Pos2,
         a: &Areas,
     ) {
-        let galleys = probe::lay_out(ui, lines, self.palette, false, true);
-        let size = probe::size_of(&galleys, &swatches, false);
+        let galleys = probe::lay_out(ui, said.1, self.palette, false, true);
+        let size = probe::size_of(&galleys, said.2, false);
         let right = p.x + READING_GAP;
         let x = match right + size.x > a.plot.right() {
             true => p.x - READING_GAP - size.x,
@@ -551,29 +495,11 @@ impl Graph<'_> {
             .min(a.rect.bottom() - size.y)
             .max(a.rect.top());
         let at = Rect::from_min_size(pos2(x.max(a.rect.left()), y), size);
-        let probed = Probed {
-            row: probe::Row::Trace(0),
-            rect: a.plot,
-            name: label.into(),
-            reading: Reading {
-                channel: 0,
-                traces: Vec::new(),
-                tick: 0,
-                lines: lines.to_vec(),
-                measuring: false,
-            },
-            mark: None,
-            spots: Vec::new(),
-            swatches,
-            under: p.x,
-            wants: None,
-            stale: None,
-        };
         let clip = a.rect.intersect(ui.clip_rect());
         probe::paint(
             ui,
             id.with(PERSIST),
-            &probed,
+            said,
             galleys,
             false,
             at,
@@ -677,20 +603,7 @@ impl Graph<'_> {
 
 /// Pans the view `by` points along time, held inside `home`, folding again once it settles.
 fn pan(s: &mut Persist, view: &View, by: f32, home: &Range<i64>, time: f64) {
-    let ticks = s.pan - f64::from(by) * view.per;
-    let whole = ticks.round();
-    s.pan = ticks - whole;
-    if whole == 0.0 {
-        return;
-    }
-    let w = &view.window;
-    let by = whole as i64;
-    let to = inside(
-        w.start.saturating_add(by)..w.end.saturating_add(by),
-        Some(home),
-    );
-    match to == *w {
-        true => s.pan = 0.0,
-        false => s.moved(to, time, SETTLE),
+    if let Some(to) = panned(view, by, &mut s.pan, Some(home)) {
+        s.moved(to, time, SETTLE);
     }
 }

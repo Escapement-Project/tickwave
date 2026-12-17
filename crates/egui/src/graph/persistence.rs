@@ -196,9 +196,10 @@ impl<'a> Graph<'a> {
 
         let shown_view = View::new(window.clone(), plot);
         let mut reading = None;
+        // The image is of what the view shows.
+        let exact = settled && fold_is(&folding, &ask);
         if let Some(t) = &table {
             let shows = refused.is_none().then_some(&folding);
-            let exact = settled && fold_is(&folding, &ask);
             self.draw_rows(
                 &painter,
                 t,
@@ -281,7 +282,7 @@ impl<'a> Graph<'a> {
                     key: l.words.clone(),
                 })
                 .collect(),
-            complete: folding.state.complete && !refusing && settled && fold_is(&folding, &ask),
+            complete: folding.state.complete && !refusing && exact,
             window: window.clone(),
             cursors: view.cursors,
             selection: view.selection.clone(),
