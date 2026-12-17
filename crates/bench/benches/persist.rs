@@ -11,7 +11,9 @@
 //! 8,192 occurrences, the upload before at 4,096. And a slice of the egui viewer's fold job, one
 //! `Fold::step` of a set number of occurrences, warm, after the first 4,096 (`slice`): of D0 and A
 //! over that grid, and over one of 2,000 columns by 800 rows, D0's row 32 high and A's 768; of
-//! the clock alone as `row` folds it; and of A alone in columns of their least and greatest.
+//! the clock alone as `row` folds it; of A alone in columns of their least and greatest; and of
+//! A alone through a line. Then each of those under the budget the egui viewer's slices take,
+//! 4,096 occurrences and `STEP_PIXELS` pixels (`*_budget`).
 use std::hint::black_box;
 use std::io;
 use std::sync::Arc;
@@ -24,7 +26,7 @@ use escapement_tickwave_decode_wasm::persist::Persist;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::decode::Footer;
 use escapement_tickwave_view::persistence::{
-    Budget, Fold, Grid, Persistence, Progress, RowGrid, shades,
+    Budget, Fold, Grid, Persistence, Progress, RowGrid, STEP_PIXELS, shades,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, Recording};
@@ -297,8 +299,11 @@ enum Sliced {
     Alone(Rows),
 }
 
-/// `what`'s fold, warm, its first 4,096 occurrences in; and how many the slice folds.
-fn sliced((what, n): (Sliced, u64)) -> (Recording, Fold, u64) {
+/// A slice's budget, and how many occurrences it folds where that is set: all it may.
+type Slicing = (Budget, Option<u64>);
+
+/// `what`'s fold, warm, its first 4,096 occurrences in; and the slice's budget.
+fn sliced((what, slicing): (Sliced, Slicing)) -> (Recording, Fold, Slicing) {
     let (body, grid) = match what {
         Sliced::Both(grid) => (BOTH, grid),
         Sliced::Alone(rows) => (rows.body(), rows.grid()),
@@ -311,7 +316,7 @@ fn sliced((what, n): (Sliced, u64)) -> (Recording, Fold, u64) {
         fold.step(&rec, Budget::occurrences(4096 - fold.folded(0)), &cancel)
             .unwrap();
     }
-    (rec, fold, n)
+    (rec, fold, slicing)
 }
 
 /// D0 and A over the decode worker's grid.
@@ -324,24 +329,45 @@ fn large() -> Sliced {
     Sliced::Both(screen(2000, 32, 768))
 }
 
+/// At most `n` occurrences, which the slice folds.
+fn n(n: u64) -> Slicing {
+    (Budget::occurrences(n), Some(n))
+}
+
+/// The egui viewer's slice, folding as many as its pixels hold.
+fn slice_budget() -> Slicing {
+    (Budget::occurrences(4096).pixels(STEP_PIXELS), None)
+}
+
 #[library_benchmark]
-#[bench::small_16(args = ((small(), 16),), setup = sliced)]
-#[bench::small_64(args = ((small(), 64),), setup = sliced)]
-#[bench::small_256(args = ((small(), 256),), setup = sliced)]
-#[bench::small_4096(args = ((small(), 4096),), setup = sliced)]
-#[bench::large_16(args = ((large(), 16),), setup = sliced)]
-#[bench::large_256(args = ((large(), 256),), setup = sliced)]
-#[bench::large_4096(args = ((large(), 4096),), setup = sliced)]
-#[bench::digital_64(args = ((Sliced::Alone(Rows::Digital), 64),), setup = sliced)]
-#[bench::digital_4096(args = ((Sliced::Alone(Rows::Digital), 4096),), setup = sliced)]
-#[bench::columns_16(args = ((Sliced::Alone(Rows::Columns), 16),), setup = sliced)]
-#[bench::columns_256(args = ((Sliced::Alone(Rows::Columns), 256),), setup = sliced)]
-fn slice((rec, mut fold, n): (Recording, Fold, u64)) -> Fold {
+#[bench::small_16(args = ((small(), n(16)),), setup = sliced)]
+#[bench::small_64(args = ((small(), n(64)),), setup = sliced)]
+#[bench::small_256(args = ((small(), n(256)),), setup = sliced)]
+#[bench::small_4096(args = ((small(), n(4096)),), setup = sliced)]
+#[bench::large_16(args = ((large(), n(16)),), setup = sliced)]
+#[bench::large_256(args = ((large(), n(256)),), setup = sliced)]
+#[bench::large_4096(args = ((large(), n(4096)),), setup = sliced)]
+#[bench::digital_64(args = ((Sliced::Alone(Rows::Digital), n(64)),), setup = sliced)]
+#[bench::digital_4096(args = ((Sliced::Alone(Rows::Digital), n(4096)),), setup = sliced)]
+#[bench::columns_16(args = ((Sliced::Alone(Rows::Columns), n(16)),), setup = sliced)]
+#[bench::columns_256(args = ((Sliced::Alone(Rows::Columns), n(256)),), setup = sliced)]
+#[bench::line_16(args = ((Sliced::Alone(Rows::Line), n(16)),), setup = sliced)]
+#[bench::line_256(args = ((Sliced::Alone(Rows::Line), n(256)),), setup = sliced)]
+#[bench::small_budget(args = ((small(), slice_budget()),), setup = sliced)]
+#[bench::large_budget(args = ((large(), slice_budget()),), setup = sliced)]
+#[bench::digital_budget(args = ((Sliced::Alone(Rows::Digital), slice_budget()),), setup = sliced)]
+#[bench::columns_budget(args = ((Sliced::Alone(Rows::Columns), slice_budget()),), setup = sliced)]
+#[bench::line_budget(args = ((Sliced::Alone(Rows::Line), slice_budget()),), setup = sliced)]
+fn slice((rec, mut fold, (budget, folds)): (Recording, Fold, Slicing)) -> Fold {
     let cancel = AtomicBool::new(false);
-    let stepped = fold
-        .step(&rec, Budget::occurrences(black_box(n)), &cancel)
-        .unwrap();
-    assert_eq!(stepped, Progress::Folded(n));
+    let stepped = fold.step(&rec, black_box(budget), &cancel).unwrap();
+    match folds {
+        Some(n) => assert_eq!(stepped, Progress::Folded(n)),
+        None => assert!(
+            matches!(stepped, Progress::Folded(n) if n > 0),
+            "{stepped:?}"
+        ),
+    }
     fold
 }
 
