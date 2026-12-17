@@ -592,3 +592,93 @@ fn overlay_face(night: bool) -> Face {
         palette: Palette::from(face),
     }
 }
+
+/// The persistence view of a table of each kind of the overlaid fixture's, in the day and night
+/// face, at two device pixels a point: EN's edges, a digital row; the rails on one scale; and the
+/// load's current and power each on its own:
+///
+///     TICKWAVE_SHOTS=DIR cargo test -p escapement-tickwave-egui --features face --test shots \
+///         -- --ignored persistence
+#[test]
+#[ignore = "renders the persistence view with wgpu into TICKWAVE_SHOTS"]
+fn persistence() {
+    struct Shown {
+        viewer: Viewer,
+        state: ViewState,
+        face: Face,
+        table: &'static str,
+        complete: bool,
+    }
+    let dir = PathBuf::from(std::env::var("TICKWAVE_SHOTS").expect("TICKWAVE_SHOTS"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures/overlaid.tickwave");
+    let bytes: std::sync::Arc<[u8]> = std::fs::read(&path).unwrap().into();
+    let id = escapement_tickwave_format::decode::Footer::parse_file(&bytes)
+        .unwrap()
+        .header
+        .content_id;
+    let sidecar = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+         [[persistence]]\nid = \"digital\"\nanchor = \"EN:edge\"\naround = \"-2ms..4ms\"\n\
+         traces = [{{ channel = \"EN\" }}]\n\n\
+         [[persistence]]\nid = \"shared\"\nlabel = \"Rails\"\nanchor = \"EN:edge\"\n\
+         around = \"-2ms..4ms\"\nscale = \"shared\"\n\
+         traces = [{{ channel = \"V5\" }}, {{ channel = \"V3\" }}, {{ channel = \"V1\" }}]\n\n\
+         [[persistence]]\nid = \"own\"\nlabel = \"Load\"\nanchor = \"EN:rise\"\n\
+         around = \"-1ms..3ms\"\nscale = \"own\"\n\
+         traces = [{{ channel = \"I\", series = \"verge\" }}, {{ channel = \"P\" }}]\n"
+    );
+    for table in ["digital", "shared", "own"] {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(SIZE.x, 360.0))
+            .with_pixels_per_point(2.0)
+            .with_context_setup(escapement_tickwave_desktop::install)
+            .with_theme(theme(false))
+            .wgpu()
+            .build_ui_state(
+                |ui, host: &mut Option<Shown>| {
+                    let Some(host) = host else { return };
+                    ui.painter()
+                        .rect_filled(ui.ctx().content_rect(), 0.0, host.face.page);
+                    let graph = Graph::new(&host.viewer, &mut host.state, &host.face.palette, 1)
+                        .motion(false)
+                        .persistence(Some(host.table));
+                    let response = ui.add(graph);
+                    host.complete = Graph::shown(&response)
+                        .and_then(|s| s.persistence)
+                        .is_some_and(|f| f.complete);
+                },
+                None,
+            );
+        let open = {
+            let bytes = std::sync::Arc::clone(&bytes);
+            move || Ok(std::sync::Arc::new(std::sync::Arc::clone(&bytes)) as _)
+        };
+        let options = escapement_tickwave_egui::ViewerOptions::default();
+        let viewer = Viewer::open_bytes(&h.ctx, open, options, Some((&sidecar, &[]))).unwrap();
+        *h.state_mut() = Some(Shown {
+            viewer,
+            state: ViewState::default(),
+            face: series_face(false),
+            table,
+            complete: false,
+        });
+        for night in [false, true] {
+            h.state_mut().as_mut().unwrap().face = series_face(night);
+            h.ctx.set_theme(theme(night));
+            let folded = (0..2000).any(|_| {
+                h.step();
+                std::thread::sleep(Duration::from_millis(5));
+                h.state().as_ref().unwrap().complete
+            });
+            assert!(folded, "{table} never folded");
+            h.step();
+            let face = if night { "night" } else { "day" };
+            h.render()
+                .unwrap()
+                .save(dir.join(format!("persistence-{table}-{face}.png")))
+                .unwrap();
+        }
+    }
+}

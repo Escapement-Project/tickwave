@@ -103,6 +103,13 @@ pub(crate) struct FoldSlot {
     shown: Folding,
     /// The pixel a frame asks the counts at, by its ask's number, and the answer to the last.
     at: Option<(u64, u32, u32)>,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the pointer's reading asks for counts from step 5 on"
+        )
+    )]
     ats: u64,
     answered: Option<(u64, At)>,
     #[cfg(test)]
@@ -235,6 +242,13 @@ impl Viewer {
 
     /// Asks the counts at device pixel (`x`, `y`) of the fold's grid: `folded_at` gives them under
     /// the number this returns, at once where no slice runs, else once it ends.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the pointer's reading asks for counts from step 5 on"
+        )
+    )]
     pub(crate) fn fold_at(&self, x: u32, y: u32) -> u64 {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
@@ -248,6 +262,13 @@ impl Viewer {
     }
 
     /// The counts `fold_at`'s ask `ask` asked, once answered.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the pointer's reading asks for counts from step 5 on"
+        )
+    )]
     pub(crate) fn folded_at(&self, ask: u64) -> Option<At> {
         let slot = self.shared.slot();
         (slot.fold.answered.as_ref()).and_then(|(a, at)| (*a == ask).then(|| at.clone()))

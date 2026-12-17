@@ -21,6 +21,7 @@ mod live;
 #[cfg(feature = "decode")]
 mod measure;
 mod notes;
+mod persistence;
 mod probe;
 #[cfg(feature = "decode")]
 mod record;
@@ -609,6 +610,10 @@ pub struct Host {
     pub names: Vec<(usize, &'static str)>,
     /// What each frame's grips, bars and keys changed of the shape, in order.
     pub shape_changes: Vec<crate::ShapeChange>,
+    /// The persistence view drawn in place of the rows, by its table's id (`Graph::persistence`).
+    pub persistence: Option<&'static str>,
+    /// Where the graph drew in the last frame.
+    pub rect: egui::Rect,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -676,6 +681,8 @@ pub fn harness_sized(
         shape: None,
         names: Vec::new(),
         shape_changes: Vec::new(),
+        persistence: None,
+        rect: egui::Rect::NOTHING,
     };
     let builder = Harness::builder()
         .with_size(size)
@@ -761,8 +768,12 @@ pub fn harness_sized(
             if let Some(item) = host.frame.take() {
                 graph = graph.frame(item);
             }
+            if let Some(table) = host.persistence {
+                graph = graph.persistence(Some(table));
+            }
             host.least = graph.least_height(ui.ctx());
             let response = ui.add(graph);
+            host.rect = response.rect;
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);

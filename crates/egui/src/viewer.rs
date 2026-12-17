@@ -26,8 +26,9 @@ use crate::cursors::{PendingSnap, Snap};
 use crate::graph;
 use crate::state::Window;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no graph asks for a fold yet"))]
 mod fold;
+
+pub(crate) use fold::{FoldAsk, FoldState, Folding};
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
 /// `around` decodes about 80 MB.

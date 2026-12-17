@@ -113,8 +113,22 @@ impl Palette {
         trace: Color32,
     ) -> (Color32, Dash) {
         let t = &o.traces()[place];
-        let series = t.series().and_then(|s| self.series.get(s)).copied();
-        let colour = match overlay::colour(series, t.colour(), place, self.dark) {
+        self.trace_look(t.series(), t.colour(), t.dash(), place, trace)
+    }
+
+    /// How a trace of `series`, with its own `colour` and `dash`, draws in place `place` of its row,
+    /// `trace` the colour a channel's row draws in, as `overlay_look` gives an overlaid trace's: an
+    /// overlaid trace's or a persistence view's.
+    pub(crate) fn trace_look(
+        &self,
+        series: Option<&str>,
+        colour: Option<&Colour>,
+        dash: Option<&[f64]>,
+        place: usize,
+        trace: Color32,
+    ) -> (Color32, Dash) {
+        let series = series.and_then(|s| self.series.get(s)).copied();
+        let colour = match overlay::colour(series, colour, place, self.dark) {
             TraceColour::Series(c) => c,
             TraceColour::Stored([r, g, b]) => Color32::from_rgb(r, g, b),
             TraceColour::Trace => trace,
@@ -122,7 +136,7 @@ impl Palette {
         };
         let token =
             |name: &str| (self.dashes.get(name)).map(|d| d.iter().map(|&x| f64::from(x)).collect());
-        (colour, overlay::dash(t.dash(), place, token))
+        (colour, overlay::dash(dash, place, token))
     }
 
     /// The length of the key's swatch for trace `place` of overlay `o`: a whole period of its dash

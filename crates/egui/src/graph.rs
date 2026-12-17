@@ -30,7 +30,11 @@ use crate::rows::{self, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
 
+mod persistence;
 mod shaping;
+
+#[cfg(test)]
+pub(crate) use persistence::{key_job, line_words};
 
 /// The window's markers a graph with no lane of notes asks for.
 const MARKER_LIMIT: usize = 512;
@@ -181,6 +185,8 @@ pub struct Graph<'a> {
     shape: Option<&'a mut ShapeState>,
     /// The names the rows show channels under, by channel (`names`).
     names: &'a [(usize, &'a str)],
+    /// The persistence view drawn in place of the rows, by its table's id (`persistence`).
+    persistence: Option<&'a str>,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -289,6 +295,7 @@ impl<'a> Graph<'a> {
             overlays: None,
             shape: None,
             names: &[],
+            persistence: None,
         }
     }
 
@@ -614,9 +621,26 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Draws a persistence view in place of the rows (ANNOTATIONS.md, "Persistence"): the table
+    /// of the recording's sidecar with the id `table`, its occurrences folded on the viewer's query
+    /// thread and drawn as they come, each trace's pixels shaded by the share of the occurrences
+    /// that passed through them. None, the default, draws the rows. The graph keeps the height the
+    /// rows would take, and takes more only where the table needs it (`least_height`). An id the
+    /// sidecar has no table of says so in the view's key. While a table shows, the graph changes
+    /// none of the host's state: the window, the cursors, the traces' values and the shape are the
+    /// rows', and come back as they were with None. `Graph::shown` gives what the view showed.
+    ///
+    /// A viewer folds one table at a time: two graphs of one viewer showing two tables replace
+    /// each other's fold every frame. The first frame without a table drops the fold and its image.
+    pub fn persistence(mut self, table: Option<&'a str>) -> Self {
+        self.persistence = table;
+        self
+    }
+
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
     /// fixed height, the head bands of `shaping`'s groups, the time axis, the key of the roles, and
-    /// the lane of notes where it shows.
+    /// the lane of notes where it shows. While a persistence view shows, the larger of that and
+    /// what its table needs, once the viewer has read the table.
     /// For `Notes::Annotated`, before the graph's first frame and after, that is where the
     /// recording has annotations now. It draws this tall where `height`, or the space left, is
     /// less.
@@ -624,8 +648,11 @@ impl<'a> Graph<'a> {
         let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
         let figure_row = ctx.fonts_mut(|f| f.row_height(&self.palette.figures));
         let facts = self.viewer.facts();
-        self.plan((label_row, figure_row), &facts, self.notes_now(&facts))
-            .least
+        let least = (self.plan((label_row, figure_row), &facts, self.notes_now(&facts))).least;
+        match self.persistence {
+            Some(id) => least.max(self.table_least(ctx, id, &facts)),
+            None => least,
+        }
     }
 
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
@@ -887,6 +914,9 @@ pub enum ShapeChange {
 
 /// What a graph drew in its last frame: the window across its plot, and the trace's value range.
 /// A host reads it with `Graph::shown`, to fix Y where it is on screen, say. A host builds none.
+/// While a persistence view shows (`Graph::persistence`), `plot` and `scales` are its own and
+/// `persistence` says what it shows; `window`, `y`, `traces`, `grid` and `cursor_span` stay the
+/// rows' as they last drew, and `reading` is None.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Shown {
@@ -912,6 +942,8 @@ pub struct Shown {
     /// wheel over the names column leaves these out. None with `value_gestures` off, when the
     /// wheel over a scale is the host's.
     pub scales: Vec<Rect>,
+    /// The persistence view drawn in place of the rows, where one was.
+    pub persistence: Option<Folded>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
     /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
@@ -950,6 +982,7 @@ impl Shown {
             clicked_note: None,
             shape_change: None,
             entered: None,
+            persistence: None,
             #[cfg(test)]
             layout: Layout {
                 rect: Rect::NOTHING,
@@ -972,6 +1005,45 @@ impl Shown {
             laid: Vec::new(),
         }
     }
+}
+
+/// A persistence view's frame (`Graph::persistence`): the table shown, where its fold stands an
+/// anchor at a time, the view's own window, cursors and selection, and what it read under the
+/// pointer. The window, the cursors and the selection count the recording's ticks from the anchor:
+/// zero is each occurrence, not a time on the recording's timeline. A host builds none.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Folded {
+    /// The table's id.
+    pub id: String,
+    /// By anchor, in the table's order of anchors.
+    pub anchors: Vec<FoldedAnchor>,
+    /// The fold of the window shown is complete and no refold waits: what a host or a test waits
+    /// for.
+    pub complete: bool,
+    /// The window shown, in ticks from the anchor.
+    pub window: Range<i64>,
+    /// Cursors A and B, in ticks from the anchor.
+    pub cursors: [Option<i64>; 2],
+    /// The selection, in ticks from the anchor.
+    pub selection: Option<Range<i64>>,
+    /// The pointer's reading, a line a trace under it.
+    pub reading: Vec<String>,
+}
+
+/// One anchor of a persistence view's table: its occurrences folded, how many there are in all,
+/// and the key's line for it.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct FoldedAnchor {
+    /// The occurrences folded so far.
+    pub folded: u64,
+    /// None where it isn't known yet, or where the anchor's fold refused or failed: its `key` says
+    /// which.
+    pub total: Option<u64>,
+    /// The key's line, as drawn: the count, or what the fold waits for, or why it refuses, or
+    /// that it failed.
+    pub key: String,
 }
 
 /// The note the reader clicked in the lane of notes in a frame. The graph shows it, as the web
@@ -1099,6 +1171,8 @@ struct Memory {
     holding: bool,
     /// The grip's or the bar's drag under way.
     shape_drag: Option<shaping::ShapeDrag>,
+    /// The last frame showed a persistence table: a frame without one drops its fold.
+    folding: bool,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -2656,9 +2730,16 @@ impl Widget for Graph<'_> {
         let started = Instant::now();
         let _span = tracing::debug_span!("graph").entered();
         let id = ui.make_persistent_id(self.id_salt);
+        if let Some(table) = self.persistence {
+            return self.persistence_ui(ui, id, table);
+        }
         let facts = self.viewer.facts();
         let (held, asking) = self.viewer.held_asking();
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        if memory.folding {
+            self.viewer.fold(None);
+            memory.folding = false;
+        }
         let notes = self.notes_laid_out(&facts, &mut memory);
         let layout = self.layout(ui, &facts, notes);
         // The bars where the last frame drew them, where a press lands.
@@ -3032,6 +3113,7 @@ impl Widget for Graph<'_> {
             clicked_note,
             shape_change,
             entered,
+            persistence: None,
             y: traces.first().map_or_else(
                 || {
                     let y = match self.state.y {
