@@ -200,18 +200,26 @@ struct Job {
     step: Option<Ratio>,
     fold: Option<Fold>,
     cancel: Arc<AtomicBool>,
-    /// Complete, refused, failed, or waiting on what nothing gives: no slice runs.
-    ended: bool,
+    run: Run,
     /// A decode feeds it: waiting, it waits for the feed rather than ending.
     feeds: Option<FeedWant>,
-    /// Waiting on the feed: no slice runs until it posts.
-    idle: bool,
     /// The decode's own words, as its feed last said them.
     said: Option<String>,
     state: FoldState,
     textures: Vec<Option<TextureHandle>>,
     uploaded: Vec<Vec<u8>>,
     last: Option<Instant>,
+}
+
+/// Whether a job's slices run.
+#[derive(Clone, Copy, PartialEq)]
+enum Run {
+    /// A slice runs each time the query thread has no other job.
+    Slicing,
+    /// Waiting on the feed: no slice runs until it posts.
+    Fed,
+    /// Complete, refused, failed, or waiting on what nothing gives: no slice runs.
+    Ended,
 }
 
 impl FoldSlot {
@@ -231,7 +239,11 @@ impl FoldSlot {
             None => self.running.is_none(),
             Some(job) => {
                 job.generation != *generation
-                    || (!job.ended && (!job.idle || !self.inbox.is_empty()))
+                    || match job.run {
+                        Run::Slicing => true,
+                        Run::Fed => !self.inbox.is_empty(),
+                        Run::Ended => false,
+                    }
             }
         }
     }
@@ -378,9 +390,8 @@ impl Job {
             step: None,
             fold: None,
             cancel,
-            ended: true,
+            run: Run::Ended,
             feeds: None,
-            idle: false,
             said: None,
             state: FoldState::default(),
             textures: Vec::new(),
@@ -519,10 +530,11 @@ fn publish(ctx: &egui::Context, f: &mut FoldSlot, job: &mut Job) {
         None => true,
         Some(image) => image.generation == job.generation || folded >= image.folded,
     };
-    if !(catches || job.ended) {
+    let ended = job.run == Run::Ended;
+    if !(catches || ended) {
         return;
     }
-    let due = job.ended || job.last.is_none_or(|t| t.elapsed() >= UPLOAD_EVERY);
+    let due = ended || job.last.is_none_or(|t| t.elapsed() >= UPLOAD_EVERY);
     if !due {
         return;
     }
@@ -596,7 +608,7 @@ fn upload(ctx: &egui::Context, job: &mut Job) -> Option<Image> {
 /// of at most `SLICE` occurrences. Whether its cancel cut it short.
 fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bool {
     let Some(fold) = job.fold.as_mut() else {
-        job.ended = true;
+        job.run = Run::Ended;
         return false;
     };
     for (given, fed) in gives {
@@ -605,28 +617,28 @@ fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bo
         }
         if let Some(why) = fed.refused {
             // As a refusal at the start: no fold's counts draw under its words.
-            (job.state.refused, job.fold, job.ended) = (Some(why), None, true);
+            (job.state.refused, job.fold, job.run) = (Some(why), None, Run::Ended);
             return false;
         }
         (job.state.failed, job.said) = (fed.failed, fed.said);
     }
-    job.idle = false;
+    job.run = Run::Slicing;
     job.state.waiting = None;
     match fold.step(rec, SLICE, &job.cancel) {
-        Ok(Progress::Complete) => job.ended = true,
+        Ok(Progress::Complete) => job.run = Run::Ended,
         Ok(Progress::Waiting) => {
             job.state.waiting = waiting_words(&fold.needs(), job.said.as_deref());
             // A fed fold waits for its feed; nothing else gives one anything, so it stops.
-            match job.feeds.is_some() {
-                true => job.idle = true,
-                false => job.ended = true,
-            }
+            job.run = match job.feeds.is_some() {
+                true => Run::Fed,
+                false => Run::Ended,
+            };
         }
         Ok(_) => {}
         Err(Error::Cancelled) => return true,
         Err(e) => {
             job.state.error = Some(e.to_string());
-            job.ended = true;
+            job.run = Run::Ended;
         }
     }
     job.stand();
@@ -732,7 +744,7 @@ fn start(
         job.feeds = Some(FeedWant { generation, span });
     }
     job.fold = Some(fold);
-    job.ended = false;
+    job.run = Run::Slicing;
     job.stand();
     (job, read)
 }
@@ -1144,7 +1156,7 @@ mod tests {
     /// image's fold stood, as the web's does.
     #[test]
     fn a_new_fold_takes_the_image_shown_only_once_it_catches_it_up() {
-        use super::{FoldSlot, FoldState, Image, Job, publish};
+        use super::{FoldSlot, FoldState, Image, Job, Run, publish};
         let ctx = egui::Context::default();
         let grid = Grid::new(-2..6, 8, vec![RowGrid::new(0, 3, vec![])]);
         let mut f = FoldSlot::default();
@@ -1158,7 +1170,7 @@ mod tests {
         f.shown.state.folded = vec![100];
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut job = Job::new(2, ask(8), false, cancel);
-        job.ended = false;
+        job.run = Run::Slicing;
         // The job's state says it is the job's.
         let at = |n: u64| FoldState {
             folded: vec![n],
@@ -1173,7 +1185,7 @@ mod tests {
         assert_eq!(f.shown.state, at(100));
         f.shown.state = FoldState::default();
         job.state = at(3);
-        job.ended = true;
+        job.run = Run::Ended;
         publish(&ctx, &mut f, &mut job);
         assert_eq!(
             f.shown.state,
