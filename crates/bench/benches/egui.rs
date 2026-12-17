@@ -42,9 +42,16 @@
 //! them in one row, each on its own scale, the pointer resting on the row's scale (`overlaid`) or
 //! in the middle of the row, reading each trace (`overlaid_read`); and both with the overlay off,
 //! a row a trace, the pointer on I's scale or in I's row (`overlaid_off`, `overlaid_off_read`).
+//!
+//! And `table_frame`, a frame of the graph showing a persistence view (`Graph::persistence`) in
+//! the same 2,000 points by 900, of the `Persist` capture's table around D0's 10,000 rises, D0
+//! and the analog A over −10 ns to 40 ns, as persist.rs folds it: the fold complete, its image
+//! drawn (`persistence`); and the fold standing in its second slice, the image of the first
+//! slice's 4,096 drawn, its reads held until the bench ends (`folding`).
 use std::hint::black_box;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use egui::{Pos2, RawInput, Rect, vec2};
@@ -52,11 +59,13 @@ use escapement_tickwave_bench::{CLOCK_HZ, Capture, SWD_BEFORE, SWD_PERIOD};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::track::ROW;
+use escapement_tickwave_egui::view::format::decode::Footer;
 use escapement_tickwave_egui::{
     Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Progress, ShapeState, TraceState,
     ViewState, Viewer, Window,
 };
-use escapement_tickwave_view::{Cache, Recording};
+use escapement_tickwave_egui::{Folded, ViewerOptions};
+use escapement_tickwave_view::{Bytes, Cache, Recording};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
 
@@ -608,9 +617,168 @@ fn rows_frame(mut host: Host) -> Host {
     host
 }
 
+/// A graph's host showing the persistence view of `Persist`'s table, and what the view last drew.
+struct Tabled {
+    ctx: egui::Context,
+    viewer: Viewer,
+    state: ViewState,
+    palette: Palette,
+    folded: Option<Folded>,
+    held: Arc<Held>,
+}
+
+/// The reads a viewer's bytes serve before they wait for the bench to end, and the reads served.
+#[derive(Default)]
+struct Held {
+    serve: Mutex<Option<u64>>,
+    turn: Condvar,
+    reads: AtomicU64,
+}
+
+/// The `Persist` capture, its reads held once `Held::serve` runs out.
+struct HeldBytes {
+    bytes: Arc<[u8]>,
+    held: Arc<Held>,
+}
+
+impl Bytes for HeldBytes {
+    fn size(&self) -> std::io::Result<u64> {
+        self.bytes.size()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        let mut serve = self.held.serve.lock().unwrap();
+        while *serve == Some(0) {
+            serve = self.held.turn.wait(serve).unwrap();
+        }
+        if let Some(n) = serve.as_mut() {
+            *n -= 1;
+        }
+        drop(serve);
+        self.held.reads.fetch_add(1, Ordering::Relaxed);
+        self.bytes.read_at(offset, buf)
+    }
+}
+
+const TABLE: &str = "[[persistence]]\nid = \"eye\"\nanchor = \"D0:rise\"\n\
+                     around = \"-10ns..40ns\"\ntraces = [{ channel = \"D0\" }, { channel = \"A\" }]\n";
+
+fn table_frame_of(host: &mut Tabled) -> egui::FullOutput {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
+        ..RawInput::default()
+    };
+    let Tabled {
+        ctx,
+        viewer,
+        state,
+        palette,
+        folded,
+        ..
+    } = host;
+    ctx.run_ui(input, |ui| {
+        let graph = Graph::new(viewer, state, palette, 1)
+            .lanes(&[0])
+            .motion(false)
+            .persistence(Some("eye"));
+        let response = ui.add(graph);
+        *folded = Graph::shown(&response).and_then(|s| s.persistence);
+    })
+}
+
+/// A host of `Persist` with `TABLE`, its reads held after `serve`, no data kept between them.
+fn tabled(serve: Option<u64>) -> Tabled {
+    let bytes: Arc<[u8]> = std::fs::read(Capture::Persist.path(DIR)).unwrap().into();
+    let id = Footer::parse_file(&bytes).unwrap().header.content_id;
+    let sidecar =
+        format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n{TABLE}");
+    let held = Arc::new(Held {
+        serve: Mutex::new(serve),
+        ..Held::default()
+    });
+    let open = {
+        let held = Arc::clone(&held);
+        move || {
+            Ok(Arc::new(HeldBytes {
+                bytes: Arc::clone(&bytes),
+                held: Arc::clone(&held),
+            }) as Arc<dyn Bytes>)
+        }
+    };
+    let ctx = egui::Context::default();
+    let mut options = ViewerOptions::default();
+    options.cache_bytes = 0;
+    let viewer = Viewer::open_bytes(&ctx, open, options, Some((&sidecar, &[]))).unwrap();
+    Tabled {
+        palette: Palette::from_visuals(&egui::Visuals::default()),
+        ctx,
+        viewer,
+        state: ViewState::default(),
+        folded: None,
+        held,
+    }
+}
+
+/// Frames until `done` holds of what the view drew and the viewer is idle, five frames over.
+fn table_settle(host: &mut Tabled, done: impl Fn(&Folded) -> bool) {
+    let mut quiet = 0;
+    for _ in 0..200_000 {
+        let mut out = table_frame_of(host);
+        out.textures_delta.clear();
+        if host.folded.as_ref().is_some_and(&done) {
+            quiet += 1;
+            if quiet == 5 {
+                return;
+            }
+        } else {
+            quiet = 0;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    panic!("the view never settled: {:?}", host.folded);
+}
+
+/// The fold complete.
+fn persisted(_: ()) -> Tabled {
+    let mut host = tabled(None);
+    table_settle(&mut host, |f| f.complete);
+    host
+}
+
+/// The fold standing in its second slice: the reads a complete fold makes counted first, then
+/// held at 60 % of them, which falls between the 4,096th rise and the 8,192nd.
+fn folding(_: ()) -> Tabled {
+    let all = persisted(()).held.reads.load(Ordering::Relaxed);
+    let mut host = tabled(Some(all * 6 / 10));
+    table_settle(&mut host, |f| {
+        f.anchors.first().is_some_and(|a| a.folded == 4096)
+    });
+    assert!(!host.folded.as_ref().unwrap().complete);
+    host
+}
+
+fn let_go(host: Tabled) {
+    *host.held.serve.lock().unwrap() = None;
+    host.held.turn.notify_all();
+}
+
+#[library_benchmark]
+#[bench::persistence(args = ((),), setup = persisted, teardown = let_go)]
+#[bench::folding(args = ((),), setup = folding, teardown = let_go)]
+fn table_frame(mut host: Tabled) -> Tabled {
+    black_box(table_frame_of(&mut host));
+    host
+}
+
 library_benchmark_group!(
     name = egui_graph,
-    benchmarks = [graph_frame, decoded_frame, decoded_roles, rows_frame]
+    benchmarks = [
+        graph_frame,
+        decoded_frame,
+        decoded_roles,
+        rows_frame,
+        table_frame
+    ]
 );
 
 main!(
