@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_format::annotations::overlays::{
     LABEL_BYTES, OVERLAYS_AT_MOST, UNDASHED_AT_MOST,
 };
+use escapement_tickwave_format::annotations::persistence::{Edge, edge_anchor};
 use escapement_tickwave_format::annotations::roles::DASH_AT_MOST;
 use escapement_tickwave_format::annotations::{self, ExactTicks, Time};
 use escapement_tickwave_format::decode::BlockRef;
@@ -310,26 +311,18 @@ pub enum Anchor {
 
 impl Anchor {
     /// An edge as `--anchor` gives one: `<channel>:rise` or `<channel>:fall`, then `@<time>` where
-    /// it has one. It splits at the last colon, so a channel's name may hold one.
+    /// it has one, split as a persistence anchor's edge is (`edge_anchor`).
     pub fn edge(text: &str) -> Result<Self, String> {
-        let wrong = || {
-            format!(
-                "{text:?}: an edge is <channel>:rise or <channel>:fall, then @<time> where it has one"
-            )
+        let (channel, rise, from) = match edge_anchor(text) {
+            Ok((channel, Edge::Rise, from)) => (channel, true, from),
+            Ok((channel, Edge::Fall, from)) => (channel, false, from),
+            _ => {
+                return Err(format!(
+                    "{text:?}: an edge is <channel>:rise or <channel>:fall, then @<time> where it \
+                     has one"
+                ));
+            }
         };
-        let (channel, edge) = text.rsplit_once(':').ok_or_else(wrong)?;
-        let (edge, from) = match edge.split_once('@') {
-            Some((edge, time)) => (edge, Some(time)),
-            None => (edge, None),
-        };
-        let rise = match edge {
-            "rise" => true,
-            "fall" => false,
-            _ => return Err(wrong()),
-        };
-        if channel.is_empty() || from == Some("") {
-            return Err(wrong());
-        }
         from.map(check_time).transpose()?;
         Ok(Self::Edge {
             channel: channel.to_owned(),
