@@ -48,6 +48,32 @@ const EXAMINED_A_STEP: usize = 1 << 16;
 /// Markers `annotation_given` reads a page.
 const MARKERS_A_PAGE: usize = 1 << 12;
 
+/// How much a step of a fold (`Fold::step`) does at most: occurrences, and about how many pixels
+/// they draw. A pixel is a cell a step writes into a trace's counts, a column an analog trace's
+/// occurrence is placed over, or one of a digital level run's two ends, which the step sums into
+/// its rows once. Either bound at 0 still folds one occurrence a step where any can fold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budget {
+    occurrences: u64,
+    pixels: u64,
+}
+
+impl Budget {
+    /// At most `n` occurrences a step, its pixels unbounded.
+    pub fn occurrences(n: u64) -> Self {
+        Self {
+            occurrences: n,
+            pixels: u64::MAX,
+        }
+    }
+
+    /// And at most about `n` pixels drawn a step: the step stops after the batch that reaches
+    /// them, its batches sized from the pixels an occurrence of the same anchor drew before.
+    pub fn pixels(self, n: u64) -> Self {
+        Self { pixels: n, ..self }
+    }
+}
+
 /// A table's occurrences, each drawn over a grid's window into one count a pixel a trace.
 pub struct Fold {
     window: Range<i64>,
@@ -66,6 +92,8 @@ pub struct Fold {
     end: Option<i64>,
     /// Occurrences an anchor folds at most, so a count can't saturate.
     at_most: u64,
+    /// Pixels drawn since the step began (`Budget`).
+    drawn: u64,
     scratch: Scratch,
 }
 
@@ -98,6 +126,8 @@ struct Anchored {
     /// A host-given anchor's latest tick given.
     last: Option<i64>,
     folded: u64,
+    /// The pixels its occurrences drew, all traces of it together.
+    drawn: u64,
     total: Option<u64>,
     /// An edge anchor's total being counted.
     count: Option<Count>,
@@ -264,6 +294,7 @@ impl Fold {
                 read_to: 0,
                 last: None,
                 folded: 0,
+                drawn: 0,
                 total: None,
                 count: None,
                 sweep: Sweep::default(),
@@ -296,6 +327,7 @@ impl Fold {
             done: false,
             end: None,
             at_most: u64::from(u32::MAX),
+            drawn: 0,
             scratch: Scratch {
                 cols: DigitalColumns::empty(count),
                 piece: DigitalColumns::empty(count),
@@ -372,20 +404,22 @@ impl Fold {
         self.done |= given.done;
     }
 
-    /// Folds whole batches until `at_most` occurrences are in, at least one where any can be:
-    /// edge anchors' read from `rec`, the rest from what was given, the anchor furthest behind
-    /// first. Its other work is bounded too: it reads at most `READS_A_STEP` blocks of its edge
-    /// anchors' channels, counting their totals included, and examines at most `EXAMINED_A_STEP`
-    /// occurrences, so where a span or a paint filter leaves most out it can return
-    /// `Progress::Folded(0)`: step again. Err on a read that fails, `Error::Cancelled` once
-    /// `cancel` is raised.
+    /// Folds whole batches until `budget`'s occurrences are in or its pixels drawn, at least one
+    /// occurrence where any can be: edge anchors' read from `rec`, the rest from what was given,
+    /// the anchor furthest behind first. The same occurrences fold into the same counts whatever
+    /// the budget; it sets how many steps they take. Its other work is bounded too: it reads at
+    /// most `READS_A_STEP` blocks of its edge anchors' channels, counting their totals included,
+    /// and examines at most `EXAMINED_A_STEP` occurrences, so where a span or a paint filter
+    /// leaves most out it can return `Progress::Folded(0)`: step again. Err on a read that fails,
+    /// `Error::Cancelled` once `cancel` is raised.
     pub fn step(
         &mut self,
         rec: &Recording,
-        at_most: u64,
+        budget: Budget,
         cancel: &AtomicBool,
     ) -> Result<Progress, Error> {
-        let stepped = self.fold_some(rec, at_most, cancel);
+        self.drawn = 0;
+        let stepped = self.fold_some(rec, budget, cancel);
         for t in &mut self.traces {
             if !t.runs.is_empty() {
                 let height = self.rows[t.row].height as usize;
@@ -399,7 +433,7 @@ impl Fold {
     fn fold_some(
         &mut self,
         rec: &Recording,
-        at_most: u64,
+        budget: Budget,
         cancel: &AtomicBool,
     ) -> Result<Progress, Error> {
         check(cancel)?;
@@ -430,15 +464,17 @@ impl Fold {
                 end
             }
         };
-        let want = at_most.max(1);
+        let want = budget.occurrences.max(1);
         let (mut folded, mut work) = (0, Work::default());
         self.count(rec, end, &mut work, cancel)?;
-        while folded < want && !work.spent() {
+        while folded < want && (folded == 0 || self.drawn < budget.pixels) && !work.spent() {
             check(cancel)?;
             let Some(a) = self.next(end) else {
                 break;
             };
-            folded += self.advance(rec, a, &span, end, want - folded, &mut work, cancel)?;
+            let room = self.room(a, budget.pixels);
+            let n = (want - folded).min(room);
+            folded += self.advance(rec, a, &span, end, n, &mut work, cancel)?;
         }
         self.prune(end);
         Ok(match folded {
@@ -539,6 +575,20 @@ impl Fold {
             .map(|(_, a)| a)
     }
 
+    /// Occurrences of anchor `a` the step has room for under `pixels`, at those its occurrences
+    /// drew before, rounded up; one where none has folded yet. At least one.
+    fn room(&self, a: usize, pixels: u64) -> u64 {
+        if pixels == u64::MAX {
+            return u64::MAX;
+        }
+        let an = &self.anchors[a];
+        if an.folded == 0 {
+            return 1;
+        }
+        let each = an.drawn.div_ceil(an.folded).max(1);
+        (pixels.saturating_sub(self.drawn) / each).max(1)
+    }
+
     /// Anchor `a` a step on: its next batch folded, or, with none ready, its occurrences taken,
     /// or read on where none are known, each counted in `work`. How many it folded.
     #[expect(
@@ -566,11 +616,13 @@ impl Fold {
         }
         let n = self.batch(rec, a, cancel)?;
         let batch: Vec<i64> = self.anchors[a].ready.drain(..n).collect();
+        let before = self.drawn;
         for k in 0..self.traces.len() {
             if self.traces[k].anchor == a && !self.traces[k].counts.is_empty() {
                 self.fold(rec, k, &batch, cancel)?;
             }
         }
+        self.anchors[a].drawn += self.drawn - before;
         self.anchors[a].folded += n as u64;
         Ok(n as u64)
     }
@@ -778,7 +830,8 @@ impl Fold {
                     let (from, to) = ((s.start - t) as f64, (s.end - t) as f64);
                     let traced = &mut self.traces[k];
                     let (counts, runs) = (&mut traced.counts, &mut traced.runs);
-                    columns::digital_runs_into(&g, &e, from, to, height, counts, runs);
+                    self.drawn +=
+                        columns::digital_runs_into(&g, &e, from, to, height, counts, runs);
                 }
                 continue;
             }
@@ -812,6 +865,7 @@ impl Fold {
                 put(reached, piece, cols);
             }
             let counts = &mut self.traces[k].counts;
+            let mut drawn = 0;
             for (x, state) in cols.state.iter().enumerate() {
                 let rows = match state {
                     State::None => continue,
@@ -819,8 +873,9 @@ impl Fold {
                     State::Low => height.saturating_sub(1)..height,
                     State::Rise | State::Fall | State::Busy => 0..height,
                 };
-                mark(counts, g.count, x, rows);
+                drawn += mark(counts, g.count, x, rows);
             }
+            self.drawn += drawn;
         }
         Ok(())
     }
@@ -852,10 +907,16 @@ impl Fold {
             Some(_) => overview_level(rec, c, g.per),
             None => None,
         };
+        let (k0, k1) = (
+            index_in(c, place, union.start)?,
+            index_in(c, place, union.end)?,
+        );
         // One sample either side, which a line from the window's first or last reaches.
-        let i0 = index_in(c, place, union.start)?.saturating_sub(1);
-        let i1 = (index_in(c, place, union.end)?.saturating_add(1)).min(runs.count);
-        let exact = !(batch.len() == 1 && level.is_some() && i1.saturating_sub(i0) > limit);
+        let i0 = k0.saturating_sub(1);
+        let i1 = (k1.saturating_add(1)).min(runs.count);
+        // A batch of one's union is its window, so `k1 - k0` is its `kb - ka` below: it reads the
+        // overview alone where an occurrence in a larger batch would be dense.
+        let exact = !(batch.len() == 1 && level.is_some() && k1.saturating_sub(k0) > limit);
         let values = match exact {
             true => rec.values(r, c, place, i0, i1)?,
             false => Vec::new(),
@@ -918,13 +979,10 @@ impl Fold {
             };
             let traced = &mut self.traces[k];
             traced.seen = widened(traced.seen, seen);
-            let Some(range) = range else {
-                continue;
-            };
-            for x in 0..g.count {
-                if let Some(rows) = value_rows(range, height, cols.min[x], cols.max[x]) {
-                    mark(&mut traced.counts, g.count, x, rows);
-                }
+            // Each column the occurrence is placed over, marked or not.
+            self.drawn += g.count as u64;
+            if let Some(range) = range {
+                self.drawn += mark_columns(&mut traced.counts, cols, range, height);
             }
         }
         Ok(())
@@ -1344,13 +1402,30 @@ fn value_rows(range: ValueRange, height: usize, lo: f64, hi: f64) -> Option<Rang
     Some(first..last + 1)
 }
 
+/// Marks each of `cols`' columns over the rows its least to greatest value takes in a row
+/// `height` pixels high over `range`, in `counts`, a row of `cols`' columns at a time; the pixels
+/// marked. Out of line: inlined into the fold's body, the loop compiles slower.
+#[inline(never)]
+fn mark_columns(counts: &mut [u32], cols: &AnalogColumns, range: ValueRange, height: usize) -> u64 {
+    let columns = cols.min.len();
+    let mut drawn = 0;
+    for x in 0..columns {
+        if let Some(rows) = value_rows(range, height, cols.min[x], cols.max[x]) {
+            drawn += mark(counts, columns, x, rows);
+        }
+    }
+    drawn
+}
+
 /// Adds one to column `x`'s pixel rows `rows` of `counts`, `columns` a row.
-fn mark(counts: &mut [u32], columns: usize, x: usize, rows: Range<usize>) {
+fn mark(counts: &mut [u32], columns: usize, x: usize, rows: Range<usize>) -> u64 {
+    let drawn = rows.end.saturating_sub(rows.start) as u64;
     for y in rows {
         if let Some(n) = counts.get_mut(y * columns + x) {
             *n = n.saturating_add(1);
         }
     }
+    drawn
 }
 
 #[cfg(test)]
@@ -1388,12 +1463,167 @@ mod tests {
         let mut fold = Fold::new(p, grid()).unwrap();
         fold.at_most = 3;
         let cancel = AtomicBool::new(false);
-        assert_eq!(fold.step(&rec, 100, &cancel).unwrap(), Progress::Folded(3));
-        assert_eq!(fold.step(&rec, 100, &cancel).unwrap(), Progress::Complete);
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(100), &cancel).unwrap(),
+            Progress::Folded(3)
+        );
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(100), &cancel).unwrap(),
+            Progress::Complete
+        );
         assert!(!fold.complete());
         assert_eq!((fold.folded(0), fold.total(0)), (3, Some(4)));
         assert_eq!(fold.counts(0), [3, 3]);
         let key = key_words(fold.folded(0), fold.total(0), fold.complete(), false);
         assert_eq!(key, "share of 3 so far, of 4");
+    }
+
+    /// D rises every 10 ticks, 400 times, and A rings around it, a sample a tick, at 1 GHz; a
+    /// table of `traces` around D's rises, its sidecar's.
+    fn rung(traces: &str) -> (Recording, Persistence) {
+        use escapement_tickwave_format::header::{
+            AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+        };
+        use escapement_tickwave_format::model::Ratio;
+        use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+        let timebase = Ratio::integer(1_000_000_000).unwrap();
+        let channels = vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false)),
+            DeclaredChannel::new(
+                "A".into(),
+                DeclaredKind::analog("V".into(), Ratio::ONE, AnalogCoding::F32),
+            ),
+        ];
+        let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+        let d = Declaration::new(timebase, channels, vec![source]).with_overview_shift(6);
+        let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+        w.run(1, 0, 0).unwrap();
+        let length = 4020;
+        for t in 0..length {
+            if t >= 10 && t % 5 == 0 && t < 4010 {
+                w.edge(0, t).unwrap();
+            }
+            let v = ((t as f32) / 3.0).sin() * (1.0 + (t % 13) as f32 / 8.0);
+            w.sample(1, v).unwrap();
+        }
+        let mut file = w.take_output();
+        file.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+        let id = Footer::parse_file(&file).unwrap().header.content_id;
+        let hand = format!(
+            "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+             [[persistence]]\nid = \"t\"\nanchor = \"D:rise\"\naround = \"-8ns..8ns\"\n\
+             traces = [{traces}]\n"
+        );
+        let bytes: Arc<dyn Bytes> = Arc::new(file);
+        let rec = (Recording::open(bytes, Cache::new(1 << 20)).unwrap())
+            .with_sidecar(&hand, &[])
+            .unwrap();
+        let p = rec.persistences().unwrap().remove(0);
+        (rec, p)
+    }
+
+    /// `rung`'s table folded to its end under `budget`: each step's occurrences and pixels.
+    fn steps_under(rec: &Recording, p: &Persistence, budget: Budget) -> Vec<(u64, u64)> {
+        let a = ValueRange { lo: -2.5, hi: 2.5 };
+        let rows = vec![
+            RowGrid::new(0, 3, vec![]),
+            RowGrid::new(3, 16, vec![Some(a)]),
+        ];
+        let mut fold = Fold::new(p, Grid::new(-8..8, 64, rows)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut steps = Vec::new();
+        loop {
+            let before = fold.folded(0);
+            let progress = fold.step(rec, budget, &cancel).unwrap();
+            steps.push((fold.folded(0) - before, fold.drawn));
+            if progress == Progress::Complete {
+                return steps;
+            }
+            assert!(steps.len() < 10_000, "the fold never completed");
+        }
+    }
+
+    /// A step under a pixel budget stops once it has drawn them, past them by no more than the
+    /// most one occurrence draws, and folds several occurrences a step where the budget holds
+    /// several.
+    #[test]
+    fn a_step_stops_at_its_pixels_past_them_by_an_occurrence_at_most() {
+        let (rec, p) = rung("{ channel = \"D\" }, { channel = \"A\" }");
+        let one = steps_under(&rec, &p, Budget::occurrences(1));
+        assert!(one.iter().all(|&(n, _)| n <= 1));
+        let most = one.iter().map(|&(_, px)| px).max().unwrap();
+        let pixels = 1000;
+        let steps = steps_under(&rec, &p, Budget::occurrences(u64::MAX).pixels(pixels));
+        let folded: u64 = steps.iter().map(|&(n, _)| n).sum();
+        assert_eq!(folded, 400);
+        for &(n, px) in &steps {
+            assert!(
+                px <= pixels + most,
+                "{n} occurrences drew {px} pixels, one at most {most}"
+            );
+        }
+        let full = steps.iter().filter(|&&(_, px)| px >= pixels).count();
+        assert!(
+            full * 10 >= steps.len() * 8,
+            "{full} of {} steps reached it",
+            steps.len()
+        );
+        assert!(folded >= 3 * steps.len() as u64, "{} steps", steps.len());
+    }
+
+    /// An analog occurrence draws a pixel for each column it is placed over and each cell it
+    /// marks: one of A alone over 64 columns draws 64 and its counts.
+    #[test]
+    fn an_analog_occurrence_draws_its_columns_and_its_cells() {
+        let (rec, p) = rung("{ channel = \"A\" }");
+        let a = ValueRange { lo: -2.5, hi: 2.5 };
+        let grid = Grid::new(-8..8, 64, vec![RowGrid::new(0, 16, vec![Some(a)])]);
+        let mut fold = Fold::new(&p, grid).unwrap();
+        let cancel = AtomicBool::new(false);
+        let step = fold.step(&rec, Budget::occurrences(1), &cancel).unwrap();
+        assert_eq!(step, Progress::Folded(1));
+        let cells: u64 = fold.counts(0).iter().map(|&n| u64::from(n)).sum();
+        assert!(cells > 64, "{cells}");
+        assert_eq!(fold.drawn, 64 + cells);
+    }
+
+    /// A digital occurrence whose window holds a gap is drawn column by column, not in runs: it
+    /// draws a pixel for each cell it marks, a level's row or each row of a column holding an
+    /// edge.
+    #[test]
+    fn a_digital_occurrence_drawn_without_runs_draws_its_cells() {
+        use escapement_tickwave_format::model::Gap;
+        use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+        let d = digital_declaration(&["G"], 1_000_000_000, "test", 6);
+        let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+        let mut file = w.take_output();
+        for t in [50, 60] {
+            w.edge(0, t).unwrap();
+        }
+        w.gap(0, Gap::from((104, 110, true))).unwrap();
+        for t in [120, 140, 160] {
+            w.edge(0, t).unwrap();
+        }
+        file.extend(w.take_output());
+        file.extend(w.finish(220, &[220], Finish::default()).unwrap().tail);
+        let id = Footer::parse_file(&file).unwrap().header.content_id;
+        let hand = format!(
+            "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+             [[persistence]]\nid = \"g\"\nanchor = \"G:rise\"\naround = \"-8ns..64ns\"\n\
+             traces = [{{ channel = \"G\" }}]\n"
+        );
+        let bytes: Arc<dyn Bytes> = Arc::new(file);
+        let rec = (Recording::open(bytes, Cache::new(1 << 20)).unwrap())
+            .with_sidecar(&hand, &[])
+            .unwrap();
+        let p = &rec.persistences().unwrap()[0];
+        let grid = Grid::new(-8..64, 18, vec![RowGrid::new(0, 3, vec![])]);
+        let mut fold = Fold::new(p, grid).unwrap();
+        let cancel = AtomicBool::new(false);
+        let step = fold.step(&rec, Budget::occurrences(1), &cancel).unwrap();
+        assert_eq!(step, Progress::Folded(1));
+        let cells: u64 = fold.counts(0).iter().map(|&n| u64::from(n)).sum();
+        assert!(cells > 18, "{cells}");
+        assert_eq!(fold.drawn, cells);
     }
 }

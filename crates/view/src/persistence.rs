@@ -25,7 +25,7 @@ use crate::scale::ValueRange;
 
 mod fold;
 
-pub use fold::{Fold, annotation_given, named_span};
+pub use fold::{Budget, Fold, annotation_given, named_span};
 
 /// The opacity of a pixel one occurrence of many passed through, so it still shows.
 const FLOOR: f64 = 0.2;

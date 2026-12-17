@@ -24,7 +24,7 @@ use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::record;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::persistence::{
-    self, Fold, Given, Grid, Needs, PaintFrom, PaintSpan, Persistence, Progress, RowGrid,
+    self, Budget, Fold, Given, Grid, Needs, PaintFrom, PaintSpan, Persistence, Progress, RowGrid,
     annotation_given, key_words, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
@@ -115,7 +115,11 @@ fn table(rec: &Recording, id: &str) -> Persistence {
 fn to_end(fold: &mut Fold, rec: &Recording) {
     let cancel = AtomicBool::new(false);
     for _ in 0..100_000 {
-        if fold.step(rec, 1 << 16, &cancel).unwrap() == Progress::Complete {
+        if fold
+            .step(rec, Budget::occurrences(1 << 16), &cancel)
+            .unwrap()
+            == Progress::Complete
+        {
             return;
         }
     }
@@ -164,7 +168,10 @@ fn a_jittered_clock_counts_each_column_exactly() {
     let grid = Grid::new(-10..50, 60, vec![RowGrid::new(0, 3, vec![])]);
     let mut fold = Fold::new(&table(&rec, "eye"), grid).unwrap();
     let cancel = AtomicBool::new(false);
-    assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+        Progress::Folded(1)
+    );
     assert_eq!(
         fold.total(0),
         Some(N as u64),
@@ -403,7 +410,9 @@ fn an_empty_view_completes_at_once_and_says_so() {
         let p = table(&rec, id);
         let grid = Grid::new(-4..4, 4, vec![RowGrid::new(0, 3, vec![])]);
         let mut fold = Fold::new(&p, grid).unwrap();
-        let step = fold.step(&rec, 1, &AtomicBool::new(false)).unwrap();
+        let step = fold
+            .step(&rec, Budget::occurrences(1), &AtomicBool::new(false))
+            .unwrap();
         assert_eq!(step, Progress::Complete, "{id}");
         let seen = (fold.folded(0), fold.total(0), fold.complete());
         assert_eq!(seen, (0, Some(0), true), "{id}");
@@ -463,7 +472,10 @@ fn a_kinds_anchor_waits_for_the_annotations_its_host_reads() {
         Some("reading the annotations")
     );
     let cancel = AtomicBool::new(false);
-    assert_eq!(fold.step(&rec, 64, &cancel).unwrap(), Progress::Waiting);
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(64), &cancel).unwrap(),
+        Progress::Waiting
+    );
 
     let given = annotation_given(&rec, &p, 200..700).unwrap();
     assert_eq!(given.span, Some(200..700));
@@ -528,7 +540,8 @@ fn a_gap_marks_nothing_and_its_end_sets_the_level() {
     let grid = Grid::new(-8..64, 18, vec![RowGrid::new(0, 3, vec![])]);
     let mut fold = Fold::new(&p, grid).unwrap();
     assert_eq!(
-        fold.step(&rec, 1, &AtomicBool::new(false)).unwrap(),
+        fold.step(&rec, Budget::occurrences(1), &AtomicBool::new(false))
+            .unwrap(),
         Progress::Folded(1)
     );
     assert_eq!(fold.total(0), Some(2));
@@ -785,7 +798,10 @@ fn a_paint_filter_keeps_the_occurrences_painted_its_role() {
         Some("waiting for the decode: pass 1 of 2")
     );
     let cancel = AtomicBool::new(false);
-    assert_eq!(fold.step(&rec, 64, &cancel).unwrap(), Progress::Waiting);
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(64), &cancel).unwrap(),
+        Progress::Waiting
+    );
     assert_eq!(fold.total(0), None);
 
     let mut given = annotation_given(&rec, &p, 0..1100).unwrap();
@@ -804,14 +820,26 @@ fn a_paint_filter_keeps_the_occurrences_painted_its_role() {
     given.through = 300;
     given.done = false;
     fold.give(given);
-    assert_eq!(fold.step(&rec, 64, &cancel).unwrap(), Progress::Folded(3));
-    assert_eq!(fold.step(&rec, 64, &cancel).unwrap(), Progress::Waiting);
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(64), &cancel).unwrap(),
+        Progress::Folded(3)
+    );
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(64), &cancel).unwrap(),
+        Progress::Waiting
+    );
     let mut rest = Given::default();
     rest.through = 1100;
     rest.done = true;
     fold.give(rest);
-    assert_eq!(fold.step(&rec, 64, &cancel).unwrap(), Progress::Folded(4));
-    assert_eq!(fold.step(&rec, 64, &cancel).unwrap(), Progress::Complete);
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(64), &cancel).unwrap(),
+        Progress::Folded(4)
+    );
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(64), &cancel).unwrap(),
+        Progress::Complete
+    );
     assert_eq!((fold.folded(0), fold.total(0)), (7, Some(7)));
 }
 
@@ -854,10 +882,13 @@ fn a_step_reads_a_few_blocks_where_a_paint_filter_leaves_most_out() {
     fold.give(given);
     bytes.take();
     let cancel = AtomicBool::new(false);
-    assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(0));
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+        Progress::Folded(0)
+    );
     let first = bytes.take().len();
     let mut steps = 1;
-    while fold.step(&rec, 1, &cancel).unwrap() != Progress::Complete {
+    while fold.step(&rec, Budget::occurrences(1), &cancel).unwrap() != Progress::Complete {
         steps += 1;
         assert!(steps < 1000);
     }
@@ -884,7 +915,7 @@ fn a_step_examines_a_bounded_number_of_given_occurrences() {
     fold.give(given);
     let cancel = AtomicBool::new(false);
     let steps: Vec<Progress> = (0..5)
-        .map(|_| fold.step(&rec, 1, &cancel).unwrap())
+        .map(|_| fold.step(&rec, Budget::occurrences(1), &cancel).unwrap())
         .collect();
     use Progress::{Complete, Folded};
     assert_eq!(
@@ -947,11 +978,17 @@ fn a_total_over_ten_known_spans_comes_before_the_fold_completes() {
         |reads: Vec<Range<u64>>| (reads.iter()).filter(|r| blocks.contains(&r.start)).count();
     bytes.take();
     let cancel = AtomicBool::new(false);
-    assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+    assert_eq!(
+        fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+        Progress::Folded(1)
+    );
     let first = read(bytes.take());
     let mut steps = 1;
     while fold.total(0).is_none() {
-        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+            Progress::Folded(1)
+        );
         steps += 1;
         assert!(steps <= 10, "no total after {steps} steps");
     }
@@ -977,7 +1014,7 @@ fn total_comes(spans: i64) -> (u32, bool) {
     let cancel = AtomicBool::new(false);
     let mut came = None;
     for step in 1.. {
-        let progress = fold.step(&rec, 1, &cancel).unwrap();
+        let progress = fold.step(&rec, Budget::occurrences(1), &cancel).unwrap();
         if came.is_none() && fold.total(0).is_some() {
             came = Some((step, fold.complete()));
         }
@@ -1013,7 +1050,10 @@ fn a_total_counts_each_known_span_across_a_page_of_gaps() {
     let mut fold = small(&table(&rec, "d"));
     let cancel = AtomicBool::new(false);
     while fold.total(0).is_none() {
-        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+            Progress::Folded(1)
+        );
     }
     assert!(!fold.complete());
     assert_eq!(fold.total(0), Some(398));
@@ -1056,7 +1096,10 @@ fn an_anchor_that_completes_stops_counting_its_total() {
     let mut fold = Fold::new(&p, grid).unwrap();
     let cancel = AtomicBool::new(false);
     for _ in 0..2 {
-        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Folded(1));
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+            Progress::Folded(1)
+        );
     }
     assert_eq!((fold.total(0), fold.total(1)), (Some(0), Some(101)));
     assert!(!fold.complete());
@@ -1193,7 +1236,7 @@ fn a_cancelled_fold_stops() {
     let mut fold = Fold::new(&p, together_grid(&p, 4)).unwrap();
     let cancel = AtomicBool::new(true);
     assert!(matches!(
-        fold.step(&rec, 64, &cancel),
+        fold.step(&rec, Budget::occurrences(64), &cancel),
         Err(Error::Cancelled)
     ));
     assert_eq!(fold.folded(0), 0);
@@ -1344,4 +1387,144 @@ fn a_traces_values_are_the_overlaid_rows_fit_over_the_same_window() {
     let (values, fit) = fitted_both(&rec, &p, -1000..1000, 4, range(0.0, 1.0));
     assert_eq!(values, fit);
     assert_eq!(values, range(-2.0, 5.0));
+}
+
+/// D rises every 10 ticks, 400 times, and A rings around it, a sample a tick, so the windows of
+/// neighbouring rises overlap and a batch holds many. Table "line" folds D and A around D's
+/// rises through a line, 16 samples on 64 columns; "columns" folds A through columns, 32 on 8.
+fn budgeted() -> Recording {
+    let d: Vec<i64> = (0..800).map(|k| 10 + 5 * k).collect();
+    let a = |t: i64| ((t as f32) / 3.0).sin() * (1.0 + (t % 13) as f32 / 8.0);
+    let file = written(&[("D", Data::Edges(&d)), ("A", Data::Volts(1, &a))], 4020);
+    opened(
+        file,
+        "[[persistence]]\nid = \"line\"\nanchor = \"D:rise\"\naround = \"-8ns..8ns\"\n\
+         traces = [{ channel = \"D\" }, { channel = \"A\" }]\n\n\
+         [[persistence]]\nid = \"columns\"\nanchor = \"D:rise\"\naround = \"-16ns..16ns\"\n\
+         traces = [{ channel = \"A\" }]\n",
+    )
+}
+
+/// `id`'s grid: "line" D's row 3 pixels high and A's 16, on 64 columns; "columns" A's row 16
+/// high, on 8.
+fn budgeted_grid(id: &str) -> Grid {
+    match id {
+        "line" => Grid::new(
+            -8..8,
+            64,
+            vec![
+                RowGrid::new(0, 3, vec![]),
+                RowGrid::new(3, 16, vec![range(-2.5, 2.5)]),
+            ],
+        ),
+        _ => Grid::new(
+            -16..16,
+            8,
+            vec![RowGrid::new(0, 16, vec![range(-2.5, 2.5)])],
+        ),
+    }
+}
+
+/// Table `id` folded to its end under `budget`, each step's progress.
+fn folded_under(rec: &Recording, id: &str, budget: Budget) -> (Fold, Vec<Progress>) {
+    let mut fold = Fold::new(&table(rec, id), budgeted_grid(id)).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut steps = Vec::new();
+    while steps.last() != Some(&Progress::Complete) {
+        assert!(steps.len() < 10_000, "the fold never completed");
+        steps.push(fold.step(rec, budget, &cancel).unwrap());
+    }
+    (fold, steps)
+}
+
+/// The same occurrences fold into the same counts and values whatever the budget: a digital row
+/// and an analog line, and analog columns, folded with no bound and with one pixel a step, which
+/// stops each step after its first batch of one occurrence.
+#[test]
+fn a_fold_counts_the_same_whatever_its_budget() {
+    let rec = budgeted();
+    for (id, traces) in [("line", 2), ("columns", 1)] {
+        let (whole, wide) = folded_under(&rec, id, Budget::occurrences(u64::MAX));
+        let narrow = Budget::occurrences(u64::MAX).pixels(1);
+        let (bit, steps) = folded_under(&rec, id, narrow);
+        assert_eq!(whole.folded(0), 400, "{id}");
+        assert_eq!(bit.folded(0), 400, "{id}");
+        assert!(wide.len() < 10, "{id}: {} steps", wide.len());
+        assert!(steps.len() > 400, "{id}: {} steps", steps.len());
+        for k in 0..traces {
+            assert!(whole.counts(k).iter().any(|&n| n > 0), "{id} {k}");
+            assert_eq!(whole.counts(k), bit.counts(k), "{id} trace {k}'s counts");
+            assert_eq!(whole.values(k), bit.values(k), "{id} trace {k}'s values");
+        }
+    }
+}
+
+/// A budget of 0 occurrences, or of 0 pixels, still folds one occurrence a step: every step folds
+/// at least one until the fold completes.
+#[test]
+fn a_zero_budget_still_folds_an_occurrence_a_step() {
+    let rec = budgeted();
+    let cancel = AtomicBool::new(false);
+    for budget in [
+        Budget::occurrences(0),
+        Budget::occurrences(u64::MAX).pixels(0),
+    ] {
+        let mut fold = Fold::new(&table(&rec, "line"), budgeted_grid("line")).unwrap();
+        for _ in 0..400 {
+            let step = fold.step(&rec, budget, &cancel).unwrap();
+            assert!(
+                matches!(step, Progress::Folded(n) if n >= 1),
+                "{budget:?} folded none: {step:?} at {}",
+                fold.folded(0)
+            );
+        }
+        let last = fold.step(&rec, budget, &cancel).unwrap();
+        assert_eq!(
+            (last, fold.folded(0)),
+            (Progress::Complete, 400),
+            "{budget:?}"
+        );
+    }
+}
+
+/// R rises every 100 ticks from 1,000, ten times, and V, a sample a tick, is 1 V but 9 V four
+/// ticks outside each window of −32 to 32. Each window holds 64 samples, `ITEMS_A_COLUMN` on one
+/// column: no more than a column reads exactly, two short of it with a sample either side. Folded
+/// alone or in batches, each occurrence is drawn from its samples, so the counts and values agree;
+/// from the overview, whose buckets reach the 9 V samples, they wouldn't.
+#[test]
+fn an_occurrence_at_the_overviews_threshold_folds_alike_alone_and_in_a_batch() {
+    let r: Vec<i64> = (0..10)
+        .flat_map(|k| [1000 + 100 * k, 1050 + 100 * k])
+        .collect();
+    let v = |t: i64| match (t - 1000).rem_euclid(100) {
+        36 | 64 => 9.0,
+        _ => 1.0,
+    };
+    let file = written(&[("R", Data::Edges(&r)), ("V", Data::Volts(1, &v))], 3000);
+    let rec = opened(
+        file,
+        "[[persistence]]\nid = \"v\"\nanchor = \"R:rise\"\naround = \"-32ns..32ns\"\n\
+         traces = [{ channel = \"V\" }]\n",
+    );
+    let p = table(&rec, "v");
+    let grid = || {
+        Grid::new(
+            -32..32,
+            1,
+            vec![RowGrid::new(0, 16, vec![range(0.0, 10.0)])],
+        )
+    };
+    let cancel = AtomicBool::new(false);
+    let fold_under = |budget: Budget| {
+        let mut fold = Fold::new(&p, grid()).unwrap();
+        while fold.step(&rec, budget, &cancel).unwrap() != Progress::Complete {}
+        assert_eq!(fold.folded(0), 10);
+        fold
+    };
+    let alone = fold_under(Budget::occurrences(1));
+    let batched = fold_under(Budget::occurrences(u64::MAX));
+    assert_eq!(batched.values(0), range(1.0, 1.0), "from the samples");
+    assert_eq!(alone.values(0), batched.values(0));
+    assert_eq!(alone.counts(0), batched.counts(0));
 }

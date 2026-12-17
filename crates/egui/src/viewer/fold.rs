@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::{
-    Anchor, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, SpanOf, annotation_given,
-    named_span, shades, waiting_words,
+    Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, SpanOf,
+    annotation_given, named_span, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
@@ -653,7 +653,7 @@ fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bo
     }
     job.run = Run::Slicing;
     job.state.waiting = None;
-    match fold.step(rec, SLICE, &job.cancel) {
+    match fold.step(rec, Budget::occurrences(SLICE), &job.cancel) {
         Ok(Progress::Complete) => job.run = Run::Ended,
         Ok(Progress::Waiting) => {
             job.state.waiting = waiting_words(&fold.needs(), job.said.as_deref());

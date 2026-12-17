@@ -92,6 +92,8 @@ impl Grid {
     /// let g = Grid { x0: 0.0, per: 7.0 / 3.0, count: 30 };
     /// assert_eq!(g.column(35), 15);
     /// ```
+    // A fold places every sample with it.
+    #[inline]
     pub fn column(&self, t: i64) -> usize {
         let (t, edge) = (t as f64, |k: usize| self.x0 + k as f64 * self.per);
         let mut k = ((t - self.x0) / self.per)
@@ -266,7 +268,7 @@ fn lower_bound(a: &[i64], x: f64, lo: usize) -> usize {
 /// takes one past its last in `runs`, `g.count + 1` long: the top row's from 0 for a high level,
 /// the foot's from `g.count + 1` for a low one, or the top's where the row is one pixel high. The
 /// fold sums `runs` into the two rows once a step, so a level line costs the same however many
-/// columns it crosses.
+/// columns it crosses. The pixels it drew: each row of a column holding an edge, and two a run.
 pub(crate) fn digital_runs_into(
     g: &Grid,
     edges: &Edges,
@@ -275,10 +277,11 @@ pub(crate) fn digital_runs_into(
     height: usize,
     counts: &mut [u32],
     runs: &mut [i64],
-) {
+) -> u64 {
     if height == 0 {
-        return;
+        return 0;
     }
+    let mut drawn = 0;
     let t = edges.ticks;
     let (c0, c1) = column_range(g, from, to);
     let edge = |k: usize| g.x0 + k as f64 * g.per;
@@ -294,6 +297,7 @@ pub(crate) fn digital_runs_into(
             let base = if level { 0 } else { foot };
             runs[base + c] += 1;
             runs[base + next] -= 1;
+            drawn += 2;
             c = next;
             continue;
         }
@@ -302,10 +306,12 @@ pub(crate) fn digital_runs_into(
                 *n = n.saturating_add(1);
             }
         }
+        drawn += height as u64;
         level ^= (j - i) % 2 == 1;
         i = j;
         c += 1;
     }
+    drawn
 }
 
 /// Adds `runs`, as `digital_runs_into` wrote them, into the top and foot rows of `counts`, `height`

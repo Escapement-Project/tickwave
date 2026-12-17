@@ -14,8 +14,8 @@ use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
-    Anchor, Fold, Grid, Persistence, Progress, Row, RowGrid, SpanOf, anchor_rule, annotation_given,
-    key_words, named_span, rows, shades,
+    Anchor, Budget, Fold, Grid, Persistence, Progress, Row, RowGrid, SpanOf, anchor_rule,
+    annotation_given, key_words, named_span, rows, shades,
 };
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::ValueRange;
@@ -513,7 +513,7 @@ fn folded(
     let mut given = annotation_given(rec, p, span.clone())?;
     let step = |fold: &mut Fold| -> Result<Progress, Error> {
         loop {
-            let at = fold.step(rec, STEP, cancel)?;
+            let at = fold.step(rec, Budget::occurrences(STEP), cancel)?;
             for a in 0..p.anchors().len() {
                 let n = fold.folded(a);
                 progress(a, n, fold.total(a).unwrap_or(0));

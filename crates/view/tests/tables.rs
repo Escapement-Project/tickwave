@@ -20,7 +20,7 @@ use escapement_tickwave_view::columns::{
 use escapement_tickwave_view::notes::{self, NoteIn};
 use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
 use escapement_tickwave_view::persistence::{
-    self, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid,
+    self, Budget, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid,
 };
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
@@ -1413,7 +1413,11 @@ fn fold_row(a: &Value) -> Value {
     let mut fold = Fold::new(&p, grid).unwrap();
     let cancel = AtomicBool::new(false);
     for _ in 0..1000 {
-        if fold.step(&rec, 1 << 20, &cancel).unwrap() == Progress::Complete {
+        if fold
+            .step(&rec, Budget::occurrences(1 << 20), &cancel)
+            .unwrap()
+            == Progress::Complete
+        {
             break;
         }
     }

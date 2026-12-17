@@ -10,8 +10,8 @@ use crate::session::Session;
 use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::persistence::{
-    Anchor, Fold, Given, Grid, MOVED, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan, Persistence,
-    Progress, Row, RowGrid, SpanOf, rows, shades, waiting_words,
+    Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan,
+    Persistence, Progress, Row, RowGrid, SpanOf, rows, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Recording};
@@ -264,7 +264,7 @@ impl Persist {
         if self.refusal().is_none() {
             loop {
                 let at = (self.fold)
-                    .step(&self.rec, BATCH, &self.cancel)
+                    .step(&self.rec, Budget::occurrences(BATCH), &self.cancel)
                     .map_err(|e| e.to_string())?;
                 if !matches!(at, Progress::Folded(_)) || !more() {
                     break;

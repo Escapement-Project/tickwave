@@ -23,7 +23,9 @@ use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::persist::Persist;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::decode::Footer;
-use escapement_tickwave_view::persistence::{Fold, Grid, Persistence, Progress, RowGrid, shades};
+use escapement_tickwave_view::persistence::{
+    Budget, Fold, Grid, Persistence, Progress, RowGrid, shades,
+};
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, Recording};
 use gungraun::prelude::*;
@@ -70,7 +72,11 @@ fn grid() -> Grid {
 fn fold_into(rec: &Recording, p: &Persistence, grid: Grid) -> Fold {
     let mut fold = Fold::new(p, grid).unwrap();
     let cancel = AtomicBool::new(false);
-    while fold.step(rec, u64::MAX, &cancel).unwrap() != Progress::Complete {}
+    while fold
+        .step(rec, Budget::occurrences(u64::MAX), &cancel)
+        .unwrap()
+        != Progress::Complete
+    {}
     assert_eq!(fold.folded(0), 10_000);
     fold
 }
@@ -241,7 +247,9 @@ fn fold_on(u: &mut Uploads, n: u64) {
     let cancel = AtomicBool::new(false);
     let to = u.fold.folded(0) + n;
     while u.fold.folded(0) < to {
-        u.fold.step(&u.rec, to - u.fold.folded(0), &cancel).unwrap();
+        u.fold
+            .step(&u.rec, Budget::occurrences(to - u.fold.folded(0)), &cancel)
+            .unwrap();
     }
 }
 
@@ -300,7 +308,8 @@ fn sliced((what, n): (Sliced, u64)) -> (Recording, Fold, u64) {
     let mut fold = Fold::new(&p, grid).unwrap();
     let cancel = AtomicBool::new(false);
     while fold.folded(0) < 4096 {
-        fold.step(&rec, 4096 - fold.folded(0), &cancel).unwrap();
+        fold.step(&rec, Budget::occurrences(4096 - fold.folded(0)), &cancel)
+            .unwrap();
     }
     (rec, fold, n)
 }
@@ -329,7 +338,9 @@ fn large() -> Sliced {
 #[bench::columns_256(args = ((Sliced::Alone(Rows::Columns), 256),), setup = sliced)]
 fn slice((rec, mut fold, n): (Recording, Fold, u64)) -> Fold {
     let cancel = AtomicBool::new(false);
-    let stepped = fold.step(&rec, black_box(n), &cancel).unwrap();
+    let stepped = fold
+        .step(&rec, Budget::occurrences(black_box(n)), &cancel)
+        .unwrap();
     assert_eq!(stepped, Progress::Folded(n));
     fold
 }

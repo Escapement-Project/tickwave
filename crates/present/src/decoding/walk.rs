@@ -397,7 +397,7 @@ pub(super) mod tests {
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
     use escapement_tickwave_view::persistence::{
-        Fold, Given, Grid, PaintFrom, PaintSpan, Progress, RowGrid, annotation_given,
+        Budget, Fold, Given, Grid, PaintFrom, PaintSpan, Progress, RowGrid, annotation_given,
     };
     use escapement_tickwave_view::{Bytes, Cache, Recording};
 
@@ -927,14 +927,20 @@ inputs = { transfers = { analysis = "swd" } }
             }
             (given.through, given.done) = (w.through, w.done);
             fold.give(given);
-            while let Progress::Folded(_) = fold.step(&rec, 1 << 16, &cancel).unwrap() {}
+            while let Progress::Folded(_) = fold
+                .step(&rec, Budget::occurrences(1 << 16), &cancel)
+                .unwrap()
+            {}
         });
         assert_eq!(starts.len(), 40);
         assert!(
             (starts.iter()).all(|t| probe.iter().any(|s| s.contains(t))),
             "the probe drives each transfer's start"
         );
-        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Complete);
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+            Progress::Complete
+        );
         assert_eq!(fold.folded(0), 32);
     }
 }

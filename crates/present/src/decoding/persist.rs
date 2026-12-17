@@ -247,7 +247,9 @@ mod tests {
     use crate::decoding::walk::tests::{bound, opened, swd};
     use escapement_tickwave_decode::Setting;
     use escapement_tickwave_view::Recording;
-    use escapement_tickwave_view::persistence::{Fold, Grid, Progress, RowGrid, annotation_given};
+    use escapement_tickwave_view::persistence::{
+        Budget, Fold, Grid, Progress, RowGrid, annotation_given,
+    };
 
     /// Transfer `j`'s bits start at this tick (`swd`).
     fn at(j: i64) -> i64 {
@@ -282,7 +284,10 @@ mod tests {
             if let Some(g) = given {
                 fold.give(g);
             }
-            while let Progress::Folded(_) = fold.step(rec, 1 << 16, &cancel).unwrap() {}
+            while let Progress::Folded(_) = fold
+                .step(rec, Budget::occurrences(1 << 16), &cancel)
+                .unwrap()
+            {}
             if done || feed.refused().is_some() {
                 return;
             }
@@ -330,7 +335,10 @@ mod tests {
         assert_eq!((feed.refused(), feed.failed()), (None, None));
         assert_eq!(feed.span(), Some(span));
         let cancel = AtomicBool::new(false);
-        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Complete);
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+            Progress::Complete
+        );
         assert_eq!(fold.folded(0), 32);
     }
 
@@ -405,8 +413,14 @@ mod tests {
         let span = feed.span().unwrap();
         assert_eq!(span, at(12)..at(12) + 46 * 4);
         let cancel = AtomicBool::new(false);
-        while let Progress::Folded(_) = fold.step(&rec, 1 << 16, &cancel).unwrap() {}
-        assert_eq!(fold.step(&rec, 1, &cancel).unwrap(), Progress::Complete);
+        while let Progress::Folded(_) = fold
+            .step(&rec, Budget::occurrences(1 << 16), &cancel)
+            .unwrap()
+        {}
+        assert_eq!(
+            fold.step(&rec, Budget::occurrences(1), &cancel).unwrap(),
+            Progress::Complete
+        );
         // SWCLK rises every 4 ticks, two into each bit from tick 8: 46 in the item.
         let rises = (span.start..span.end).filter(|t| (t - 10) % 4 == 0).count() as u64;
         assert_eq!(fold.folded(0), rises);
