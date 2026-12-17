@@ -47,7 +47,9 @@
 //! the same 2,000 points by 900, of the `Persist` capture's table around D0's 10,000 rises, D0
 //! and the analog A over −10 ns to 40 ns, as persist.rs folds it: the fold complete, its image
 //! drawn (`persistence`); and the fold standing in its second slice, the image of the first
-//! slice's 4,096 drawn, its reads held until the bench ends (`folding`).
+//! slice's 4,096 drawn, its reads held until the bench ends (`folding`); and the complete one
+//! with the pointer resting on D0's high rail after the anchor, the reading of its counts drawn
+//! beside it (`persistence_read`).
 use std::hint::black_box;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -625,6 +627,10 @@ struct Tabled {
     palette: Palette,
     folded: Option<Folded>,
     held: Arc<Held>,
+    /// Where the pointer rests, if it does, and where the last frame drew the plot and the graph.
+    pointer: Option<Pos2>,
+    plot: Range<f32>,
+    rect: Rect,
 }
 
 /// The reads a viewer's bytes serve before they wait for the bench to end, and the reads served.
@@ -666,6 +672,9 @@ const TABLE: &str = "[[persistence]]\nid = \"eye\"\nanchor = \"D0:rise\"\n\
 fn table_frame_of(host: &mut Tabled) -> egui::FullOutput {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
+        events: (host.pointer.iter())
+            .map(|&p| egui::Event::PointerMoved(p))
+            .collect(),
         ..RawInput::default()
     };
     let Tabled {
@@ -674,6 +683,8 @@ fn table_frame_of(host: &mut Tabled) -> egui::FullOutput {
         state,
         palette,
         folded,
+        plot,
+        rect,
         ..
     } = host;
     ctx.run_ui(input, |ui| {
@@ -682,7 +693,12 @@ fn table_frame_of(host: &mut Tabled) -> egui::FullOutput {
             .motion(false)
             .persistence(Some("eye"));
         let response = ui.add(graph);
-        *folded = Graph::shown(&response).and_then(|s| s.persistence);
+        let shown = Graph::shown(&response);
+        *rect = response.rect;
+        if let Some(s) = &shown {
+            *plot = s.plot.clone();
+        }
+        *folded = shown.and_then(|s| s.persistence);
     })
 }
 
@@ -716,6 +732,9 @@ fn tabled(serve: Option<u64>) -> Tabled {
         state: ViewState::default(),
         folded: None,
         held,
+        pointer: None,
+        plot: 0.0..0.0,
+        rect: Rect::NOTHING,
     }
 }
 
@@ -757,6 +776,16 @@ fn folding(_: ()) -> Tabled {
     host
 }
 
+/// The fold complete, the pointer resting on D0's high rail, 70 % of the way across the plot,
+/// after the anchor: 10 points down, the rows' 6 and the row's inset 4. Every rise passed there.
+fn reading(_: ()) -> Tabled {
+    let mut host = persisted(());
+    let x = host.plot.start + 0.7 * (host.plot.end - host.plot.start);
+    host.pointer = Some(Pos2::new(x, host.rect.top() + 10.5));
+    table_settle(&mut host, |f| f.complete && !f.reading.is_empty());
+    host
+}
+
 fn let_go(host: Tabled) {
     *host.held.serve.lock().unwrap() = None;
     host.held.turn.notify_all();
@@ -765,6 +794,7 @@ fn let_go(host: Tabled) {
 #[library_benchmark]
 #[bench::persistence(args = ((),), setup = persisted, teardown = let_go)]
 #[bench::folding(args = ((),), setup = folding, teardown = let_go)]
+#[bench::persistence_read(args = ((),), setup = reading, teardown = let_go)]
 fn table_frame(mut host: Tabled) -> Tabled {
     black_box(table_frame_of(&mut host));
     host
