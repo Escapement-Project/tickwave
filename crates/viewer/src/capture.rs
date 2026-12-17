@@ -1939,26 +1939,29 @@ impl Capture {
         self.cursor_readout(ui, palette, readout_height, most);
     }
 
-    /// The persistence view's readout, in `readout_words`' words: its cursor line, and its
-    /// selection's line. None while the rows show.
-    fn view_lines(&self) -> Option<[Option<Line>; 2]> {
+    /// The persistence view's marks as the readout gives them; None while the rows show.
+    fn view_marks(&self) -> Option<ViewMarks> {
         self.persistence.as_ref()?;
         let f = self.folded.as_ref();
         let [a, b] = f.map_or([None, None], |f| f.cursors);
         let selection = f
             .and_then(|f| f.selection.as_ref())
             .map(|s| (s.start, s.end));
-        let lines = readout_words(a, b, selection, self.timebase, self.cursor_step);
-        let line = |l: &Vec<(&str, String)>| {
+        let mut lines = readout_words(a, b, selection, self.timebase, self.cursor_step).into_iter();
+        let line = |l: &[(&str, String)]| {
             Line(
                 l.iter()
                     .flat_map(|(name, value)| [words(*name), figures(value.clone())])
                     .collect(),
             )
         };
-        let cursor = a.and(lines.first()).map(line);
-        let span = selection.and(lines.last()).map(line);
-        Some([cursor, span])
+        let slots = a.and_then(|_| lines.next()).unwrap_or_default();
+        let span = selection.and_then(|_| lines.next()).map(|l| line(&l));
+        Some(ViewMarks {
+            cursor: a.map(|_| line(&slots)),
+            span,
+            slots,
+        })
     }
 
     /// The decode record line, as the web view's: why the decode record doesn't give every
@@ -2052,29 +2055,28 @@ impl Capture {
         let mut measurements = std::mem::take(&mut self.measurements);
         // Under a persistence view, the view's own marks: its cursor line in the slots, the
         // selection's line in the panel, both from the anchor (Q9).
-        let view = self.view_lines();
-        let view_marks = self.folded.as_ref().map_or([None, None], |f| f.cursors);
-        let view_slots = (view.is_some())
-            .then(|| {
-                readout_words(
-                    view_marks[0],
-                    view_marks[1],
-                    None,
-                    self.timebase,
-                    self.cursor_step,
-                )
-            })
-            .and_then(|lines| lines.into_iter().next())
-            .unwrap_or_default();
-        let marked = match &view {
-            Some([cursor, span]) => cursor.is_some() || span.is_some(),
-            None => a.is_some() || self.state.selection.is_some(),
+        let view = self.view_marks();
+        // Whether there is a cursor line, and a selection's.
+        let (cursor, span) = match &view {
+            Some(v) => (v.cursor.is_some(), v.span.is_some()),
+            None => (a.is_some(), self.state.selection.is_some()),
         };
         // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
         // panel's only line is the selection's.
-        let copyable = match &view {
-            Some([cursor, span]) => cursor.is_some() || (open && span.is_some()),
-            None => a.is_some() || (open && self.state.selection.is_some()),
+        let copyable = cursor || (open && span);
+        let slots = match &view {
+            Some(v) => ["A", "B", "B \u{2212} A"].map(|name| {
+                let figure = v.slots.iter().find(|(n, _)| *n == name);
+                (name, figure.map(|(_, value)| value.clone()))
+            }),
+            None => {
+                let at = |t| format_interval(t, self.timebase, self.cursor_step);
+                [
+                    ("A", a.map(at)),
+                    ("B", b.map(at)),
+                    ("Δt", delta.map(|t| self.delta(t))),
+                ]
+            }
         };
         let mut copy = false;
         ui.horizontal(|ui| {
@@ -2087,27 +2089,8 @@ impl Capture {
                 - 5.0 * ui.spacing().item_spacing.x)
                 / 4.0)
                 .clamp(0.0, 164.0);
-            let names = match view {
-                Some(_) => ["A", "B", "B \u{2212} A"],
-                None => ["A", "B", "Δt"],
-            };
-            for (name, ticks, width) in [
-                (names[0], a, width),
-                (names[1], b, width),
-                (names[2], delta, 2.0 * width),
-            ] {
-                let slot = (view_slots.iter()).find(|(n, _)| *n == name);
-                let time = match (&view, slot) {
-                    (Some(_), Some((_, value))) => value.clone(),
-                    (Some(_), None) => NONE.into(),
-                    (None, _) => ticks.map_or_else(
-                        || NONE.into(),
-                        |ticks| match name {
-                            "Δt" => self.delta(ticks),
-                            _ => format_interval(ticks, self.timebase, self.cursor_step),
-                        },
-                    ),
-                };
+            for ((name, time), width) in slots.into_iter().zip([width, width, 2.0 * width]) {
+                let time = time.unwrap_or_else(|| NONE.into());
                 let text =
                     egui::RichText::new(format!("{name}  {time}")).font(palette.figures.clone());
                 let label = ui
@@ -2127,7 +2110,7 @@ impl Capture {
             }
             if ui
                 .add_enabled(
-                    marked,
+                    cursor || span,
                     egui::Button::new("Clear").min_size(egui::vec2(button_width, height)),
                 )
                 .on_hover_text("Clear cursors and selection")
@@ -2166,9 +2149,9 @@ impl Capture {
         }
         if copy {
             let text = match &view {
-                Some([cursor, span]) => {
-                    let span = span.as_ref().filter(|_| measurements.open);
-                    let lines: Vec<String> = cursor.iter().chain(span).map(Line::text).collect();
+                Some(v) => {
+                    let span = v.span.as_ref().filter(|_| measurements.open);
+                    let lines: Vec<String> = v.cursor.iter().chain(span).map(Line::text).collect();
                     lines.join("\n")
                 }
                 None => self.copied(&measurements, &shown),
@@ -2185,8 +2168,8 @@ impl Capture {
             panel.shrink_clip_rect(rect);
             match &view {
                 // A fold's selection, not a recording's: no periods or edge counts.
-                Some([_, span]) => {
-                    if let Some(span) = span {
+                Some(v) => {
+                    if let Some(span) = &v.span {
                         span.show(&mut panel, palette);
                     }
                 }
@@ -2206,6 +2189,14 @@ impl Capture {
         }
         self.measurements = measurements;
     }
+}
+
+/// A persistence view's marks as the readout gives them, from the anchor in `readout_words`'
+/// words: its cursor line's figures, each with its name, and its cursor and selection lines.
+struct ViewMarks {
+    slots: Vec<(&'static str, String)>,
+    cursor: Option<Line>,
+    span: Option<Line>,
 }
 
 /// The record line's words, its share decoded in the figures font, as the web sets it in tabular
