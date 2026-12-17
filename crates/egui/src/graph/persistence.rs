@@ -255,14 +255,18 @@ impl<'a> Graph<'a> {
         let refusing =
             refused.is_some() || folding.state.refused.is_some() || folding.state.error.is_some();
         let counting = table.is_some() && !folding.state.complete && !refusing;
-        if !counting || view.named.is_none() {
+        let named =
+            (view.named.as_ref()).is_some_and(|n| n.iter().eq(lines.iter().map(|l| &l.words)));
+        if !named && (!counting || view.named.is_none()) {
             view.named = Some(lines.iter().map(|l| l.words.clone()).collect());
         }
         // As the web's `tableLabel`: the table's own, else every trace's name.
-        let label = table.as_ref().map_or_else(
-            || table_id.to_owned(),
-            |t| (t.table.label().map(str::to_owned)).unwrap_or_else(|| t.names.join(" / ")),
-        );
+        let label = || {
+            table.as_ref().map_or_else(
+                || table_id.to_owned(),
+                |t| (t.table.label().map(str::to_owned)).unwrap_or_else(|| t.names.join(" / ")),
+            )
+        };
         self.persist_hint_and_name(ui, &mut view, &response, &areas, &label, time);
         if let Some((_, _, scale)) = &scale {
             self.name_persist_scale(scale, table.as_ref(), &view, &label);

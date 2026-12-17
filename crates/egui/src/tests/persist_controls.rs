@@ -404,6 +404,26 @@ fn the_view_is_named_with_its_key_and_keys() {
     );
 }
 
+/// The analog row's scale is named for the row's label and the range it marks: under a shared
+/// scale the row's, under scales of their own each trace's by its name; then its keys.
+#[test]
+fn the_scale_is_named_with_its_range_and_keys() {
+    const KEYS: &str = "Up and down move it, plus and minus zoom it, Enter fits it to what the \
+                        fold shows, Home shows the whole range.";
+    for (table, said) in [
+        ("rails", "Rails, 1\u{a0}V to 6\u{a0}V"),
+        (
+            "load",
+            "I / P, I 0\u{a0}mA to 150\u{a0}mA, P 0\u{a0}mW to 400\u{a0}mW",
+        ),
+    ] {
+        let h = shown(table, false);
+        let node = h.get_by_label_contains("Scale of ");
+        let label = node.accesskit_node().label().unwrap_or_default().to_owned();
+        assert_eq!(label, format!("Scale of {said}. {KEYS}"));
+    }
+}
+
 /// The rows' handles and a shape's grips are the timeline's: none shows over the view.
 #[test]
 fn the_timelines_handles_and_grips_stay_hidden() {

@@ -518,7 +518,7 @@ impl Graph<'_> {
         s: &mut Persist,
         response: &Response,
         a: &Areas,
-        label: &str,
+        label: &dyn Fn() -> String,
         time: f64,
     ) {
         let selects = self.cursors.is_some() && !selected_by_drag(ui.ctx());
@@ -552,9 +552,10 @@ impl Graph<'_> {
         if let Some(hint) = &s.hint {
             self.paint_hint_over(ui, a.plot, a.rect, hint, time);
         }
-        let named = s.named.as_deref().unwrap_or_default().join("; ");
-        let keys = self.keys_said_home(true, HOME);
+        let named = s.named.as_deref().unwrap_or_default();
         response.widget_info(|| {
+            let (label, named) = (label(), named.join("; "));
+            let keys = self.keys_said_home(true, HOME);
             let said = format!("Persistence view of {label}, {named}. {keys}");
             WidgetInfo::labeled(egui::Role::Group, true, said)
         });
@@ -567,25 +568,11 @@ impl Graph<'_> {
         scale: &Response,
         t: Option<&Table<'_>>,
         s: &Persist,
-        label: &str,
+        label: &dyn Fn() -> String,
     ) {
         let Some(t) = t else { return };
         let Some((ks, _)) = t.rows.iter().find(|(_, digital)| !digital) else {
             return;
-        };
-        let marks = shown_marks(t, s.set.as_deref());
-        let said =
-            |k: usize| (marks[k]).and_then(|m| format_marks_said(m.hi, m.lo, m.place, &t.units[k]));
-        let range = match t.table.scale() != Some(OverlayScale::Own) {
-            true => said(ks[0]).unwrap_or_default(),
-            false => (ks.iter())
-                .filter_map(|&k| said(k).map(|r| format!("{} {r}", t.names[k])))
-                .collect::<Vec<_>>()
-                .join(", "),
-        };
-        let range = match range.is_empty() {
-            true => range,
-            false => format!(", {range}"),
         };
         let keys = match self.values {
             true => {
@@ -595,7 +582,22 @@ impl Graph<'_> {
             false => "",
         };
         scale.widget_info(|| {
-            let said = format!("Scale of {label}{range}.{keys}");
+            let marks = shown_marks(t, s.set.as_deref());
+            let said = |k: usize| {
+                (marks[k]).and_then(|m| format_marks_said(m.hi, m.lo, m.place, &t.units[k]))
+            };
+            let range = match t.table.scale() != Some(OverlayScale::Own) {
+                true => said(ks[0]).unwrap_or_default(),
+                false => (ks.iter())
+                    .filter_map(|&k| said(k).map(|r| format!("{} {r}", t.names[k])))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            let range = match range.is_empty() {
+                true => range,
+                false => format!(", {range}"),
+            };
+            let said = format!("Scale of {}{range}.{keys}", label());
             WidgetInfo::labeled(egui::Role::Group, true, said)
         });
     }
