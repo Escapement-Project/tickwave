@@ -13,16 +13,17 @@ use std::time::{Duration, Instant};
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::{
-    Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, SpanOf,
-    annotation_given, named_span, shades, waiting_words,
+    Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, STEP_PIXELS,
+    SpanOf, annotation_given, named_span, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
 
 use super::{Shared, Slot, Viewer};
 
-/// Occurrences a slice folds at most, between the query thread's other jobs. `Fold::step` bounds
-/// the blocks it reads and the occurrences it passes over too.
+/// Occurrences a slice folds at most, between the query thread's other jobs; it draws at most
+/// about `STEP_PIXELS` too. `Fold::step` bounds the blocks it reads and the occurrences it passes
+/// over as well.
 const SLICE: u64 = 4096;
 /// How often the textures take the counts while a fold grows. In this crate's tests, every slice.
 #[cfg(not(test))]
@@ -634,7 +635,7 @@ fn upload(ctx: &egui::Context, job: &mut Job) -> Option<Image> {
 }
 
 /// A slice of `job`'s fold: what its decode fed it since the last, `gives`, given, then one step
-/// of at most `SLICE` occurrences. Whether its cancel cut it short.
+/// of at most `SLICE` occurrences and about `STEP_PIXELS` pixels. Whether its cancel cut it short.
 fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bool {
     let Some(fold) = job.fold.as_mut() else {
         job.run = Run::Ended;
@@ -653,7 +654,8 @@ fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bo
     }
     job.run = Run::Slicing;
     job.state.waiting = None;
-    match fold.step(rec, Budget::occurrences(SLICE), &job.cancel) {
+    let budget = Budget::occurrences(SLICE).pixels(STEP_PIXELS);
+    match fold.step(rec, budget, &job.cancel) {
         Ok(Progress::Complete) => job.run = Run::Ended,
         Ok(Progress::Waiting) => {
             job.state.waiting = waiting_words(&fold.needs(), job.said.as_deref());

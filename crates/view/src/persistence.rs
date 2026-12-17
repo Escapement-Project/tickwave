@@ -461,6 +461,10 @@ pub fn readout_words(
 /// The most pixels a fold counts, over all its traces' rows: 64 MiB of counts.
 pub const PIXELS_AT_MOST: u64 = 1 << 24;
 
+/// The pixels a host's step of a fold draws at most (`Budget::pixels`), so a step stays within a
+/// frame's work wherever the host steps it.
+pub const STEP_PIXELS: u64 = 1 << 15;
+
 /// The pixel ratio a fold's grid takes: `dpr`, the device's, where the grid holds no more than
 /// `most` pixels at it, `pixels` counting them at a ratio; else the largest ratio under that, down
 /// to 1. At 1 a grid past it is `Fold::new`'s to refuse. The web's `foldRatio` takes it the same

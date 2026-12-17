@@ -46,8 +46,9 @@
 //! And `table_frame`, a frame of the graph showing a persistence view (`Graph::persistence`) in
 //! the same 2,000 points by 900, of the `Persist` capture's table around D0's 10,000 rises, D0
 //! and the analog A over −10 ns to 40 ns, as persist.rs folds it: the fold complete, its image
-//! drawn (`persistence`); and the fold standing in its second slice, the image of the first
-//! slice's 4,096 drawn, its reads held until the bench ends (`folding`); and the complete one
+//! drawn (`persistence`); and the fold standing part way, its reads held at 60 % of those a
+//! complete fold makes until the bench ends, the image of what it folded drawn (`folding`); and
+//! the complete one
 //! with the pointer resting on D0's high rail after the anchor, the reading of its counts drawn
 //! beside it (`persistence_read`).
 //!
@@ -772,14 +773,33 @@ fn persisted(_: ()) -> Tabled {
     host
 }
 
-/// The fold standing in its second slice: the reads a complete fold makes counted first, then
-/// held at 60 % of them, which falls between the 4,096th rise and the 8,192nd.
+/// The fold standing part way: the reads a complete fold makes counted first, then held at 60 %
+/// of them. Its slice waits on the read past them, so what it folded before stands still.
 fn folding(_: ()) -> Tabled {
     let all = persisted(()).held.reads.load(Ordering::Relaxed);
     let mut host = tabled(Some(all * 6 / 10));
-    table_settle(&mut host, |f| {
-        f.anchors.first().is_some_and(|a| a.folded == 4096)
-    });
+    let folded = |h: &Tabled| {
+        let f = h.folded.as_ref().and_then(|f| f.anchors.first());
+        f.map_or(0, |a| a.folded)
+    };
+    let (mut last, mut still) = (0, 0);
+    for _ in 0..200_000 {
+        let mut out = table_frame_of(&mut host);
+        out.textures_delta.clear();
+        let held = *host.held.serve.lock().unwrap() == Some(0);
+        let now = folded(&host);
+        still = if held && now > 0 && now == last {
+            still + 1
+        } else {
+            0
+        };
+        last = now;
+        if still == 20 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(still, 20, "the fold never stood still: {:?}", host.folded);
     assert!(!host.folded.as_ref().unwrap().complete);
     host
 }
