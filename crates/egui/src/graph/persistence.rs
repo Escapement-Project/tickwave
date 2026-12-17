@@ -866,7 +866,12 @@ fn grid(
             laid.0 * traces
         }
     };
-    let ratio = fold_ratio(f64::from(ppp), pixels, PIXELS_AT_MOST);
+    // Behind a trait object, as LLVM unrolls the ratio's search with `pixels` inlined in each step.
+    let ratio = fold_ratio(
+        f64::from(ppp),
+        &pixels as &dyn Fn(f64) -> u64,
+        PIXELS_AT_MOST,
+    );
     let laid_at = at(ratio);
     if past(&laid_at) {
         let tallest = laid_at.1.iter().map(|&(_, h)| h).max().unwrap_or(0);
