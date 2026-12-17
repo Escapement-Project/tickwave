@@ -22,6 +22,9 @@ mod live;
 mod measure;
 mod notes;
 mod persist_controls;
+#[cfg(feature = "decode")]
+mod persist_fed;
+mod persist_moved;
 mod persistence;
 mod probe;
 #[cfg(feature = "decode")]

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::{
-    Fold, Grid, MOVED, NO_DECODE, Persistence, Progress, Row, SpanOf, annotation_given, named_span,
-    rows, shades, waiting_words,
+    Anchor, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, Row, SpanOf,
+    annotation_given, named_span, rows, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
@@ -32,12 +32,14 @@ const UPLOAD_EVERY: Duration = Duration::ZERO;
 
 /// What a graph asks of its viewer's fold: the table, by id; the grid to fold it into, or None to
 /// read the table and its analog traces' whole ranges alone, which a grid's value ranges start
-/// from; and each trace's dash in the grid's pixels, empty for a solid one.
+/// from; each trace's dash in the grid's pixels, empty for a solid one; and whether a decode
+/// feeds it (`DecodedGraph`), without which a table that needs the decode refuses.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FoldAsk {
     pub table: String,
     pub grid: Option<Grid>,
     pub dashes: Vec<Vec<f64>>,
+    pub fed: bool,
 }
 
 /// Where a fold stands: each anchor's occurrences folded and its total where known, whether it is
@@ -51,7 +53,54 @@ pub(crate) struct FoldState {
     pub waiting: Option<String>,
     pub refused: Option<String>,
     pub error: Option<String>,
+    /// Why the decode's walk failed, where it did: the fold goes on with what it found before.
+    pub failed: Option<String>,
     pub values: Vec<Option<ValueRange>>,
+}
+
+/// A fold a decode is to feed: its ask's generation, and its span where the sidecar gives it;
+/// None where `@<id>` names an alias of a decoded item, which the feed resolves.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FeedWant {
+    pub generation: u64,
+    pub span: Option<std::ops::Range<i64>>,
+}
+
+/// What a decode's feed says beside what it gives (present's `Feed`): why it refuses, why its walk
+/// failed, and the decode's own words for what the fold waits for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Fed {
+    pub refused: Option<String>,
+    pub failed: Option<String>,
+    pub said: Option<String>,
+}
+
+#[cfg(feature = "decode")]
+/// Where a decode posts what it feeds the fold of one ask, from its worker.
+pub(crate) struct FoldPost {
+    shared: Arc<Shared>,
+    pub generation: u64,
+}
+
+#[cfg(feature = "decode")]
+impl FoldPost {
+    /// Hands the fold `given` and what the feed says, waking the query thread where either is
+    /// new. False once the graph has asked for another fold, which this feed is no longer for.
+    pub fn post(&self, given: Option<Given>, fed: &Fed) -> bool {
+        let mut slot = self.shared.slot();
+        let f = &mut slot.fold;
+        if f.asked.as_ref().map(|(g, _)| *g) != Some(self.generation) {
+            return false;
+        }
+        if given.is_none() && f.fed == *fed {
+            return true;
+        }
+        f.fed = fed.clone();
+        f.inbox.push((given, fed.clone()));
+        drop(slot);
+        self.shared.wake.notify_all();
+        true
+    }
 }
 
 /// The counts on screen: a texture a trace, white at each pixel's shade, of the fold of ask
@@ -79,6 +128,8 @@ pub(crate) struct Folding {
     pub step: Option<Ratio>,
     pub state: FoldState,
     pub image: Option<Image>,
+    /// Where a decode feeds the fold, the fold the ask's table needs fed.
+    pub feeds: Option<FeedWant>,
 }
 
 /// The counts at a pixel: each trace's whose row holds it (`Fold::at`), of the fold of ask
@@ -98,6 +149,9 @@ pub(crate) struct FoldSlot {
     generations: u64,
     /// The fold of an ask the query thread has started, out of the slot while a slice runs.
     job: Option<Job>,
+    /// What a decode fed the newest ask's fold since its last slice, and what its feed said last.
+    inbox: Vec<(Option<Given>, Fed)>,
+    fed: Fed,
     /// A slice is running, and its fold's cancel.
     running: Option<Arc<AtomicBool>>,
     /// The recording's tables, read once a graph asks for one; None again once the recording is
@@ -150,6 +204,12 @@ struct Job {
     cancel: Arc<AtomicBool>,
     /// Complete, refused, failed, or waiting on what nothing gives: no slice runs.
     ended: bool,
+    /// A decode feeds it: waiting, it waits for the feed rather than ending.
+    feeds: Option<FeedWant>,
+    /// Waiting on the feed: no slice runs until it posts.
+    idle: bool,
+    /// The decode's own words, as its feed last said them.
+    said: Option<String>,
     state: FoldState,
     textures: Vec<Option<TextureHandle>>,
     uploaded: Vec<Vec<u8>>,
@@ -171,7 +231,10 @@ impl FoldSlot {
         };
         match &self.job {
             None => self.running.is_none(),
-            Some(job) => job.generation != *generation || !job.ended,
+            Some(job) => {
+                job.generation != *generation
+                    || (!job.ended && (!job.idle || !self.inbox.is_empty()))
+            }
         }
     }
 
@@ -209,6 +272,7 @@ impl Viewer {
         if let Some(cancel) = &f.running {
             cancel.store(true, Ordering::Relaxed);
         }
+        (f.inbox, f.fed) = (Vec::new(), Fed::default());
         let Some(ask) = ask else {
             (f.asked, f.job) = (None, None);
             f.shown = Folding::default();
@@ -231,6 +295,43 @@ impl Viewer {
         drop(slot);
         self.shared.wake.notify_all();
         generation
+    }
+
+    #[cfg(feature = "decode")]
+    /// Asks the fold of ask `generation` again from its start under a new generation, keeping its
+    /// image until the new one catches up: for a decode bound anew, whose walk the old one fed
+    /// from (Q6). Nothing where the graph has asked for another since.
+    pub(crate) fn refold(&self, generation: u64) {
+        let mut slot = self.shared.slot();
+        let f = &mut slot.fold;
+        let Some((g, ask)) = f.asked.clone() else {
+            return;
+        };
+        if g != generation {
+            return;
+        }
+        if let Some(cancel) = &f.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        f.generations += 1;
+        (f.inbox, f.fed) = (Vec::new(), Fed::default());
+        f.shown = Folding {
+            generation: f.generations,
+            feeds: None,
+            ..f.shown.clone()
+        };
+        f.asked = Some((f.generations, ask));
+        drop(slot);
+        self.shared.wake.notify_all();
+    }
+
+    #[cfg(feature = "decode")]
+    /// Where a decode posts what it feeds the fold of ask `generation`.
+    pub(crate) fn fold_post(&self, generation: u64) -> FoldPost {
+        FoldPost {
+            shared: Arc::clone(&self.shared),
+            generation,
+        }
     }
 
     /// What a frame draws of the fold.
@@ -290,6 +391,9 @@ impl Job {
             row_of: Vec::new(),
             cancel,
             ended: true,
+            feeds: None,
+            idle: false,
+            said: None,
             state: FoldState::default(),
             textures: Vec::new(),
             uploaded: Vec::new(),
@@ -337,6 +441,10 @@ pub(super) fn fold_job<'s>(
     }
     let job = job.filter(|j| j.generation == generation);
     let started = job.is_none();
+    let gives = match started {
+        true => Vec::new(),
+        false => std::mem::take(&mut slot.fold.inbox),
+    };
     let moved = !slot.moves.is_empty();
     let tables = slot.fold.tables.clone();
     let cancel = job.as_ref().map_or_else(
@@ -356,7 +464,7 @@ pub(super) fn fold_job<'s>(
         catch_unwind(AssertUnwindSafe(|| match job {
             Some(mut job) => {
                 assert!(!panics, "a test's slice panics");
-                let aborted = slice(&recording, &mut job);
+                let aborted = slice(&recording, &mut job, gives);
                 (job, None, aborted)
             }
             None => {
@@ -399,6 +507,7 @@ pub(super) fn fold_job<'s>(
     let f = &mut slot.fold;
     if started {
         f.shown.table = job.table.clone();
+        f.shown.feeds = job.feeds.clone();
     }
     if let Some(wholes) = job.wholes.take() {
         f.shown.wholes = Some(wholes);
@@ -504,19 +613,35 @@ fn upload(ctx: &egui::Context, job: &mut Job) -> Option<Image> {
     })
 }
 
-/// A slice of `job`'s fold: one step of at most `SLICE` occurrences. Whether its cancel cut it
-/// short.
-fn slice(rec: &Recording, job: &mut Job) -> bool {
+/// A slice of `job`'s fold: what its decode fed it since the last, `gives`, given, then one step
+/// of at most `SLICE` occurrences. Whether its cancel cut it short.
+fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bool {
     let Some(fold) = job.fold.as_mut() else {
         job.ended = true;
         return false;
     };
+    for (given, fed) in gives {
+        if let Some(given) = given {
+            fold.give(given);
+        }
+        if let Some(why) = fed.refused {
+            // As a refusal at the start: no fold's counts draw under its words.
+            (job.state.refused, job.fold, job.ended) = (Some(why), None, true);
+            return false;
+        }
+        (job.state.failed, job.said) = (fed.failed, fed.said);
+    }
+    job.idle = false;
+    job.state.waiting = None;
     match fold.step(rec, SLICE, &job.cancel) {
         Ok(Progress::Complete) => job.ended = true,
         Ok(Progress::Waiting) => {
-            // Nothing gives a waiting fold anything yet: what it waits for is said, and it stops.
-            job.state.waiting = waiting_words(&fold.needs(), None);
-            job.ended = true;
+            job.state.waiting = waiting_words(&fold.needs(), job.said.as_deref());
+            // A fed fold waits for its feed; nothing else gives one anything, so it stops.
+            match job.feeds.is_some() {
+                true => job.idle = true,
+                false => job.ended = true,
+            }
         }
         Ok(_) => {}
         Err(Error::Cancelled) => return true,
@@ -587,16 +712,16 @@ fn start(
         job.state.refused = Some(MOVED.into());
         return (job, read);
     }
-    match table.decodes(rec) {
-        Ok(false) => {}
-        Ok(true) => {
-            job.state.refused = Some(NO_DECODE.into());
-            return (job, read);
-        }
+    let decodes = match table.decodes(rec) {
+        Ok(decodes) => decodes,
         Err(e) => {
             job.state.error = Some(e.to_string());
             return (job, read);
         }
+    };
+    if decodes && !job.ask.fed {
+        job.state.refused = Some(NO_DECODE.into());
+        return (job, read);
     }
     let Some(grid) = job.ask.grid.clone() else {
         return (job, read);
@@ -608,25 +733,38 @@ fn start(
             return (job, read);
         }
     };
+    // None for an id that names no annotation: an alias's, which only the feed resolves.
     let span = match table.span() {
-        Some(SpanOf::Ticks { start, end }) => *start..*end,
+        Some(SpanOf::Ticks { start, end }) => Some(*start..*end),
         Some(SpanOf::Annotation { id }) => match named_span(rec, id) {
-            Ok(Some(span)) => span,
-            // An id that names no annotation is an alias's, which `decodes` refused above.
-            Ok(None) => 0..0,
+            Ok(span) => span,
             Err(e) => {
                 job.state.error = Some(e.to_string());
                 return (job, read);
             }
         },
-        _ => 0..rec.length(),
+        _ => Some(0..rec.length()),
     };
-    match annotation_given(rec, &table, span) {
-        Ok(given) => fold.give(given),
+    match annotation_given(rec, &table, span.clone().unwrap_or(0..rec.length())) {
+        Ok(mut given) => {
+            if span.is_none() {
+                given.span = None;
+            }
+            // Where the feed walks the decode, it gives the rest and says when it's done, as
+            // render's and decode-wasm's do.
+            let decoded = (table.anchors().iter()).any(|a| matches!(a, Anchor::Decoded { .. }));
+            if decodes && (decoded || table.paint().is_some()) {
+                (given.done, given.through) = (false, i64::MIN);
+            }
+            fold.give(given);
+        }
         Err(e) => {
             job.state.error = Some(e.to_string());
             return (job, read);
         }
+    }
+    if decodes {
+        job.feeds = Some(FeedWant { generation, span });
     }
     job.fold = Some(fold);
     job.ended = false;
@@ -742,6 +880,7 @@ mod tests {
             table: "d".into(),
             grid: Some(grid),
             dashes: vec![vec![]],
+            fed: false,
         }
     }
 
@@ -815,6 +954,7 @@ mod tests {
             table: "a".into(),
             grid: None,
             dashes: vec![vec![]],
+            fed: false,
         }));
         settle(&viewer);
         let f = viewer.folding();

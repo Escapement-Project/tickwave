@@ -114,6 +114,8 @@ impl<'a> Graph<'a> {
             false => rows_least,
         }
         .max(rows_least);
+        // A host that shapes the rows while a table shows reads its fold moved, refused.
+        self.give_moves(&facts, &mut memory);
         let folding = self.viewer.folding();
         let table = (folding.table.as_ref())
             .filter(|t| t.id() == table_id)
@@ -149,6 +151,7 @@ impl<'a> Graph<'a> {
             table: table_id.into(),
             grid: None,
             dashes: Vec::new(),
+            fed: self.fed,
         };
         // Why the graph asks no fold itself, where no texture holds the grid.
         let mut refused = None;
@@ -689,8 +692,9 @@ impl<'a> Graph<'a> {
 }
 
 /// What anchor `a`'s key line says: why the fold refuses, `refused`; else that it failed or
-/// stopped on a fault; else that it can't read the anchor's channel, `unreadable`; else what it
-/// waits for; else how many occurrences it has folded (`key_words`).
+/// stopped on a fault; else that the decode's walk failed, in the web's words; else that it can't
+/// read the anchor's channel, `unreadable`; else what it waits for; else how many occurrences it
+/// has folded (`key_words`).
 pub(crate) fn line_words(
     refused: Option<&str>,
     s: &FoldState,
@@ -702,6 +706,7 @@ pub(crate) fn line_words(
     let total = s.total.get(a).copied().flatten();
     (refused.map(str::to_owned))
         .or_else(|| s.error.clone())
+        .or_else(|| (s.failed.as_ref()).map(|why| format!("the decode failed: {why}")))
         .or_else(|| unreadable.map(|n| format!("no occurrence: {n} is {UNAVAILABLE}")))
         .or_else(|| s.waiting.clone())
         .unwrap_or_else(|| key_words(folded, total, s.complete, spanned))

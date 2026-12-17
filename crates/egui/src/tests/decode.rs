@@ -566,7 +566,7 @@ pub(super) fn swd_bits_with(reads: u32, fault: Option<u32>, parity: Option<u32>)
 }
 
 /// Ticks a nanosecond; SWD's clock at 4 MHz.
-const PERIOD: i64 = 250;
+pub(super) const PERIOD: i64 = 250;
 /// How much later the second wire carries the same bits.
 const LATER: i64 = 4_000;
 
@@ -581,7 +581,7 @@ fn two_sources() -> Vec<u8> {
     wires(true)
 }
 
-fn wires(two_sources: bool) -> Vec<u8> {
+pub(super) fn wires(two_sources: bool) -> Vec<u8> {
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Shaping, SourceFormat, SourceHeader,
     };

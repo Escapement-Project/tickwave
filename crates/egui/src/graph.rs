@@ -187,6 +187,8 @@ pub struct Graph<'a> {
     names: &'a [(usize, &'a str)],
     /// The persistence view drawn in place of the rows, by its table's id (`persistence`).
     persistence: Option<&'a str>,
+    /// A decode feeds the view's fold (`DecodedGraph`).
+    fed: bool,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -296,6 +298,7 @@ impl<'a> Graph<'a> {
             shape: None,
             names: &[],
             persistence: None,
+            fed: false,
         }
     }
 
@@ -635,6 +638,20 @@ impl<'a> Graph<'a> {
     pub fn persistence(mut self, table: Option<&'a str>) -> Self {
         self.persistence = table;
         self
+    }
+
+    /// The persistence view's fold is fed by the decode the graph's tracks show: a table that
+    /// needs the decode folds rather than refusing.
+    #[cfg(feature = "decode")]
+    pub(crate) fn fed(mut self) -> Self {
+        self.fed = true;
+        self
+    }
+
+    /// The table the graph shows a persistence view of, where it does.
+    #[cfg(feature = "decode")]
+    pub(crate) fn persisting(&self) -> Option<&'a str> {
+        self.persistence
     }
 
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
@@ -2559,16 +2576,23 @@ impl<'a> Graph<'a> {
     /// them first, and drops the pulse measured and the one waiting on its measurement: both were
     /// read at the moves before.
     fn shape_moves(&self, facts: &Facts, held: Option<&Held>, memory: &mut Memory) -> Shifts {
-        let Some(shape) = self.shape.as_deref() else {
+        let Some(live) = self.give_moves(facts, memory) else {
             return Shifts::default();
         };
+        held.map_or_else(Shifts::default, |h| Shifts::of_moves(&live, &h.moves))
+    }
+
+    /// The shape's moves, given to the viewer where they differ from those it reads with and no
+    /// drag holds them; None without `shaping`.
+    fn give_moves(&self, facts: &Facts, memory: &mut Memory) -> Option<Vec<(usize, i64)>> {
+        let shape = self.shape.as_deref()?;
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
         if !memory.holding && self.viewer.asked().as_deref() != Some(&live[..]) {
             self.viewer.shape(live.clone());
             (memory.rest, memory.measured) = (None, None);
         }
-        held.map_or_else(Shifts::default, |h| Shifts::of_moves(&live, &h.moves))
+        Some(live)
     }
 
     /// Row `r`'s name: its channel's as shown, or its overlaid row's label (`row_label`).

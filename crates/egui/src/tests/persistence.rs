@@ -364,6 +364,13 @@ fn the_key_says_where_each_fold_stands() {
     let mut fault = state(3, None, false);
     fault.error = Some("the fold stopped on a fault".into());
     assert_eq!(words(None, &fault, false), "the fold stopped on a fault");
+    // The decode's walk failed: the fold went on with what it had, and the key says why, as the
+    // web's does.
+    let mut failed = state(3, Some(3), true);
+    failed.failed = Some("a chain it walked was decoded again".into());
+    let said = "the decode failed: a chain it walked was decoded again";
+    assert_eq!(words(None, &failed, false), said);
+    assert_eq!(words(Some(MOVED), &failed, false), MOVED);
     assert_eq!(
         crate::graph::line_words(None, &state(0, None, true), Some("EN"), 0, false),
         "no occurrence: EN is unavailable to this version"

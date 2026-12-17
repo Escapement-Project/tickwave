@@ -28,6 +28,8 @@ use crate::state::Window;
 
 mod fold;
 
+#[cfg(feature = "decode")]
+pub(crate) use fold::{Fed, FoldPost};
 pub(crate) use fold::{FoldAsk, FoldState, Folding};
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
