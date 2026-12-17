@@ -58,11 +58,11 @@ pub(crate) struct FoldState {
     pub values: Vec<Option<ValueRange>>,
 }
 
-/// A fold a decode is to feed: its ask's generation, and its span where the sidecar gives it;
-/// None where `@<id>` names an alias of a decoded item, which the feed resolves.
+/// A fold a decode is to feed: the feed it takes (`FoldSlot::feed`), and its span where the
+/// sidecar gives it; None where `@<id>` names an alias of a decoded item, which the feed resolves.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FeedWant {
-    pub generation: u64,
+    pub feed: u64,
     pub span: Option<std::ops::Range<i64>>,
 }
 
@@ -76,26 +76,27 @@ pub(crate) struct Fed {
 }
 
 #[cfg(feature = "decode")]
-/// Where a decode posts what it feeds the fold of one ask, from its worker.
+/// Where a decode posts what it feeds the folds of one feed, from its worker.
 pub(crate) struct FoldPost {
     shared: Arc<Shared>,
-    pub generation: u64,
+    pub feed: u64,
 }
 
 #[cfg(feature = "decode")]
 impl FoldPost {
     /// Hands the fold `given` and what the feed says, waking the query thread where either is
-    /// new. False once the graph has asked for another fold, which this feed is no longer for.
+    /// new. False once the graph has asked for a fold this feed is no longer for.
     pub fn post(&self, given: Option<Given>, fed: &Fed) -> bool {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
-        if f.asked.as_ref().map(|(g, _)| *g) != Some(self.generation) {
+        if f.asked.is_none() || f.feed != self.feed {
             return false;
         }
         if given.is_none() && f.fed == *fed {
             return true;
         }
         f.fed = fed.clone();
+        f.log.push((given.clone(), fed.clone()));
         f.inbox.push((given, fed.clone()));
         drop(slot);
         self.shared.wake.notify_all();
@@ -149,6 +150,11 @@ pub(crate) struct FoldSlot {
     generations: u64,
     /// The fold of an ask the query thread has started, out of the slot while a slice runs.
     job: Option<Job>,
+    /// The feed the newest ask's fold takes: a new one for a new table, or a decode bound anew,
+    /// and the same while only the grid changes, the walk's `Given`s being the grid's to fold.
+    feed: u64,
+    /// What the feed posted since its walk started, which a new fold of the same feed takes first.
+    log: Vec<(Option<Given>, Fed)>,
     /// What a decode fed the newest ask's fold since its last slice, and what its feed said last.
     inbox: Vec<(Option<Given>, Fed)>,
     fed: Fed,
@@ -253,6 +259,7 @@ impl FoldSlot {
     pub(super) fn replaced(&mut self) {
         self.tables = None;
         self.job = None;
+        self.new_feed();
         self.shown = Arc::new(Folding {
             generation: self.shown.generation,
             ..Folding::default()
@@ -260,19 +267,24 @@ impl FoldSlot {
     }
 
     /// The recording is read with moves now where `moves`: a fold that started otherwise starts
-    /// again, refusing or folding as it then reads.
+    /// again, refusing or folding as it then reads, from a new feed.
     pub(super) fn moved(&mut self, moves: bool) {
         if self.job.as_ref().is_some_and(|j| j.moved != moves) {
             self.job = None;
+            self.new_feed();
         }
     }
 
     /// Asks `ask` under a new generation in place of the ask before, whose slice under way is
-    /// cancelled and whose feed's posts go. What a frame reads of the fold before stays where
-    /// `keep`, until the new fold catches up. The new generation.
-    fn ask(&mut self, ask: FoldAsk, keep: bool) -> u64 {
+    /// cancelled. Where `carry`, the new fold takes the same feed, and all it has posted first;
+    /// else the feed's posts go and a new feed starts. What a frame reads of the fold before stays
+    /// where `keep`, until the new fold catches up. The new generation.
+    fn ask(&mut self, ask: FoldAsk, keep: bool, carry: bool) -> u64 {
         self.cancel();
-        (self.inbox, self.fed) = (Vec::new(), Fed::default());
+        match carry {
+            true => self.inbox = self.log.clone(),
+            false => self.new_feed(),
+        }
         self.generations += 1;
         let generation = self.generations;
         let kept = match keep {
@@ -283,13 +295,20 @@ impl FoldSlot {
         self.asked = Some((generation, ask));
         generation
     }
+
+    /// Starts a new feed: what the one before posted goes, and so do its posts from now on.
+    fn new_feed(&mut self) {
+        self.feed += 1;
+        (self.log, self.inbox, self.fed) = (Vec::new(), Vec::new(), Fed::default());
+    }
 }
 
 impl Viewer {
     /// Asks for `ask`'s fold in place of the one asked before, or with None for none, which drops
     /// the fold and its image. The same ask again changes nothing. A new grid keeps the table,
-    /// the whole ranges and the image until the new fold catches up; a new table drops them. The
-    /// ask's generation, which `Folding::generation` takes at once.
+    /// the whole ranges and the image until the new fold catches up, and the decode's feed with
+    /// what it has fed; a new table drops them. The ask's generation, which
+    /// `Folding::generation` takes at once.
     pub(crate) fn fold(&self, ask: Option<FoldAsk>) -> u64 {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
@@ -298,40 +317,41 @@ impl Viewer {
         }
         let Some(ask) = ask else {
             f.cancel();
-            (f.inbox, f.fed) = (Vec::new(), Fed::default());
+            f.new_feed();
             (f.asked, f.job) = (None, None);
             f.shown = Arc::default();
             return 0;
         };
         let same = (f.asked.as_ref()).is_some_and(|(_, a)| a.table == ask.table);
-        let generation = f.ask(ask, same);
+        let carry = same && f.asked.as_ref().is_some_and(|(_, a)| a.fed == ask.fed);
+        let generation = f.ask(ask, same, carry);
         drop(slot);
         self.shared.wake.notify_all();
         generation
     }
 
     #[cfg(feature = "decode")]
-    /// Asks the fold of ask `generation` again from its start under a new generation, keeping its
-    /// image until the new one catches up: for a decode bound anew, whose walk the old one fed
-    /// from (Q6). Nothing where the graph has asked for another since.
-    pub(crate) fn refold(&self, generation: u64) {
+    /// Asks the fold of feed `feed` again from its start under a new generation and a new feed,
+    /// keeping its image until the new one catches up: for a decode bound anew, whose walk the old
+    /// one fed from (Q6). Nothing where the graph has asked for a fold of another feed since.
+    pub(crate) fn refold(&self, feed: u64) {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
-        let Some((_, ask)) = f.asked.clone().filter(|(g, _)| *g == generation) else {
+        let Some((_, ask)) = f.asked.clone().filter(|_| f.feed == feed) else {
             return;
         };
-        f.ask(ask, true);
+        f.ask(ask, true, false);
         Arc::make_mut(&mut f.shown).feeds = None;
         drop(slot);
         self.shared.wake.notify_all();
     }
 
     #[cfg(feature = "decode")]
-    /// Where a decode posts what it feeds the fold of ask `generation`.
-    pub(crate) fn fold_post(&self, generation: u64) -> FoldPost {
+    /// Where a decode posts what it feeds the folds of feed `feed`.
+    pub(crate) fn fold_post(&self, feed: u64) -> FoldPost {
         FoldPost {
             shared: Arc::clone(&self.shared),
-            generation,
+            feed,
         }
     }
 
@@ -448,7 +468,7 @@ pub(super) fn fold_job<'s>(
         false => std::mem::take(&mut slot.fold.inbox),
     };
     let moved = !slot.moves.is_empty();
-    let tables = slot.fold.tables.clone();
+    let (tables, feed) = (slot.fold.tables.clone(), slot.fold.feed);
     let cancel = job.as_ref().map_or_else(
         || Arc::new(AtomicBool::new(false)),
         |j| Arc::clone(&j.cancel),
@@ -470,7 +490,7 @@ pub(super) fn fold_job<'s>(
                 (job, None, aborted)
             }
             None => {
-                let (job, read) = start(&recording, tables, moved, generation, ask, cancel);
+                let (job, read) = start(&recording, tables, moved, (generation, feed), ask, cancel);
                 (job, read, false)
             }
         }))
@@ -654,14 +674,14 @@ fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bo
     false
 }
 
-/// The job of ask `generation`: its table read, from `tables` where they were read before, else
-/// from `rec`, which it returns; its analog traces' whole ranges measured; and, with a grid, its
-/// fold made and given the sidecar's part, or why it refuses.
+/// The job of ask `generation`, of feed `feed`: its table read, from `tables` where they were read
+/// before, else from `rec`, which it returns; its analog traces' whole ranges measured; and, with
+/// a grid, its fold made and given the sidecar's part, or why it refuses.
 fn start(
     rec: &Recording,
     tables: Option<Arc<[Persistence]>>,
     moved: bool,
-    generation: u64,
+    (generation, feed): (u64, u64),
     ask: FoldAsk,
     cancel: Arc<AtomicBool>,
 ) -> (Job, Option<Arc<[Persistence]>>) {
@@ -750,7 +770,7 @@ fn start(
         }
     }
     if decodes {
-        job.feeds = Some(FeedWant { generation, span });
+        job.feeds = Some(FeedWant { feed, span });
     }
     job.fold = Some(fold);
     job.run = Run::Slicing;

@@ -11,7 +11,7 @@ use egui_kittest::Harness;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_view::persistence::{NO_DECODE, unbound_analysis_words};
+use escapement_tickwave_view::persistence::{MOVED, NO_DECODE, unbound_analysis_words};
 use escapement_tickwave_view::{Cache, Recording};
 
 use super::decode::{PERIOD, swd_bits, wires};
@@ -252,6 +252,88 @@ fn a_decode_bound_anew_folds_again() {
     let f = until(&mut h, "folded again", |f| f.complete);
     assert_eq!(f.anchors[0].folded, 7);
     assert!(h.state().viewer.fold_counts().starts > starts);
+}
+
+/// A zoom folds again over its new grid from what the walk has fed, without walking the decode
+/// again: the fold's feed carries across a new grid of the same table.
+#[test]
+fn a_zoom_folds_again_from_the_walk_already_fed() {
+    let mut h = fed(ANCHORED);
+    h.state_mut().persistence = Some("t");
+    let before = until(&mut h, "folded", |f| f.complete);
+    let (g, feeds) = (
+        h.state().viewer.folding().generation,
+        h.state().decode.feeds_started(),
+    );
+    assert_eq!(feeds, 1);
+    h.event(egui::Event::PointerMoved(egui::pos2(600.0, 40.0)));
+    h.step();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let f = until(&mut h, "folded again", |f| {
+        f.complete && f.window != before.window
+    });
+    assert_ne!(h.state().viewer.folding().generation, g, "a new fold");
+    assert_eq!((f.anchors[0].folded, f.anchors[0].total), (7, Some(7)));
+    assert_eq!(h.state().decode.feeds_started(), feeds, "no walk anew");
+}
+
+/// A fold refused while SWCLK is read moved, and folding again once it isn't, takes a feed that
+/// walks the decode anew: a zoom then folds from that walk's alone, its transfers once each.
+#[test]
+fn a_zoom_after_a_move_undone_folds_each_transfer_once() {
+    let mut h = fed(ANCHORED);
+    h.state_mut().persistence = Some("t");
+    until(&mut h, "folded", |f| f.complete);
+    h.state().viewer.shape(vec![(0, 5)]);
+    until(&mut h, "refused", |f| f.anchors[0].key == MOVED);
+    h.state().viewer.shape(vec![]);
+    let before = until(&mut h, "folded again", |f| f.complete);
+    assert_eq!(h.state().decode.feeds_started(), 2);
+    h.event(egui::Event::PointerMoved(egui::pos2(600.0, 40.0)));
+    h.step();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let f = until(&mut h, "zoomed", |f| {
+        f.complete && f.window != before.window
+    });
+    assert_eq!((f.anchors[0].folded, f.anchors[0].total), (7, Some(7)));
+}
+
+/// The sidecar read again while the fold shows (`Viewer::annotate`), which puts a new recording in
+/// place: the fold starts again from a feed that walks the decode anew, and a zoom then folds the
+/// transfers once each.
+#[test]
+fn a_zoom_after_the_sidecar_is_read_again_folds_each_transfer_once() {
+    let mut h = fed(ANCHORED);
+    h.state_mut().persistence = Some("t");
+    until(&mut h, "folded", |f| f.complete);
+    let again = sidecar(&wires(false), ANCHORED);
+    h.state().viewer.annotate(Some((&again, &[]))).unwrap();
+    let before = until(&mut h, "folded again", |f| f.complete);
+    h.event(egui::Event::PointerMoved(egui::pos2(600.0, 40.0)));
+    h.step();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let f = until(&mut h, "zoomed", |f| {
+        f.complete && f.window != before.window
+    });
+    assert_eq!((f.anchors[0].folded, f.anchors[0].total), (7, Some(7)));
 }
 
 /// Until the decode binds, the key says the fold waits for it (Q11); once bound, it folds.

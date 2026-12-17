@@ -98,6 +98,9 @@ struct Shared {
     /// The persistence view's fold the worker feeds, where the decoded graph shows one that needs
     /// the decode.
     fold: Mutex<Option<Feeding>>,
+    /// The feeds started, each walking the decode from its start, for the tests.
+    #[cfg(test)]
+    feeds: std::sync::atomic::AtomicU64,
 }
 
 /// A fold the worker feeds: present's feed of its table, where it posts, and the run of the decode
@@ -163,6 +166,8 @@ impl Decode {
                 stop: AtomicBool::new(false),
                 asked: Mutex::new(None),
                 fold: Mutex::new(None),
+                #[cfg(test)]
+                feeds: std::sync::atomic::AtomicU64::new(0),
             }),
             open: Arc::new(open),
             registry: Arc::new(registry),
@@ -1036,14 +1041,14 @@ impl Decode {
         let run = self.lock().run;
         let fold = self.shared.fold.lock().unwrap_or_else(|e| e.into_inner());
         let same = (fold.as_ref())
-            .filter(|f| f.post.generation == want.generation)
+            .filter(|f| f.post.feed == want.feed)
             .map(|f| f.run == run);
         drop(fold);
         match same {
             Some(true) => {}
             Some(false) => {
                 *self.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                viewer.refold(want.generation);
+                viewer.refold(want.feed);
             }
             None => {
                 // The last feed's walk goes before the new feed is in place, so it can't take
@@ -1054,14 +1059,22 @@ impl Decode {
                     .collect();
                 *self.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = Some(Feeding {
                     feed: Feed::new(table, want.span.clone(), roles),
-                    post: viewer.fold_post(want.generation),
+                    post: viewer.fold_post(want.feed),
                     run,
                     said: Fed::default(),
                     fresh: true,
                 });
+                #[cfg(test)]
+                self.shared.feeds.fetch_add(1, Ordering::Relaxed);
                 self.wake();
             }
         }
+    }
+
+    /// The feeds started so far.
+    #[cfg(test)]
+    pub(crate) fn feeds_started(&self) -> u64 {
+        self.shared.feeds.load(Ordering::Relaxed)
     }
 
     /// Lets the fold's feed go, and the walk it started with it.
