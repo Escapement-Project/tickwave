@@ -402,10 +402,13 @@ pub fn dash_runs(
 /// column where its middle falls in a dash. A `pattern` that isn't a dash draws every column.
 pub fn dash_columns(columns: usize, pattern: &[f64]) -> Vec<bool> {
     let runs = dash_runs(0.0, columns as f64, pattern, std::iter::empty());
+    // In order and apart, so a run ending by one column's middle ends by every later one's.
+    let mut runs = runs.iter().peekable();
     (0..columns)
         .map(|x| {
             let mid = x as f64 + 0.5;
-            runs.iter().any(|&(a, b)| a <= mid && mid < b)
+            while runs.next_if(|&&(_, b)| b <= mid).is_some() {}
+            runs.peek().is_some_and(|&&(a, b)| a <= mid && mid < b)
         })
         .collect()
 }

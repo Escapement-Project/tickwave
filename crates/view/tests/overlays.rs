@@ -211,3 +211,35 @@ fn a_sidecar_of_minor_version_1_holds_none() {
     let rec = common::open(&written(".1"));
     assert_eq!(rec.overlays().unwrap(), []);
 }
+
+/// A dashed band's columns are those whose middles a dash holds: 2 on and 1 off from 0 keeps two
+/// columns of every three. Over dashes shorter than a column, a zero dash or gap, and patterns
+/// that aren't dashes, each column is as testing its middle against every run says.
+#[test]
+fn a_dashed_bands_columns_are_those_whose_middles_a_dash_holds() {
+    let kept = overlay::dash_columns(7, &[2.0, 1.0]);
+    assert_eq!(kept, [true, true, false, true, true, false, true]);
+    let patterns: [&[f64]; 8] = [
+        &[2.0, 1.0],
+        &[3.5, 1.25, 0.5, 2.0],
+        &[0.4, 0.3],
+        &[0.0, 2.0, 3.0, 1.0],
+        &[1.0, 0.0],
+        &[],
+        &[-1.0, 2.0],
+        &[f64::NAN, 1.0],
+    ];
+    for pattern in patterns {
+        for columns in [0, 1, 7, 64, 1000] {
+            let runs = overlay::dash_runs(0.0, columns as f64, pattern, std::iter::empty());
+            let every: Vec<bool> = (0..columns)
+                .map(|x| {
+                    let mid = x as f64 + 0.5;
+                    runs.iter().any(|&(a, b)| a <= mid && mid < b)
+                })
+                .collect();
+            let kept = overlay::dash_columns(columns, pattern);
+            assert_eq!(kept, every, "{pattern:?} over {columns}");
+        }
+    }
+}
