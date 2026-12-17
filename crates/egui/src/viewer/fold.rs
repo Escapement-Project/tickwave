@@ -11,6 +11,7 @@ use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
+use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::{
     Fold, Grid, MOVED, NO_DECODE, Persistence, Progress, Row, SpanOf, annotation_given, named_span,
     rows, shades, waiting_words,
@@ -67,13 +68,15 @@ pub(crate) struct Image {
 }
 
 /// What a frame reads of the fold: the ask it is of, the table that ask names, its analog traces'
-/// whole ranges once measured, by trace; the image shown and where the fold it is of stands.
+/// whole ranges once measured, by trace, and the finest of the recording's sources' ticks then,
+/// which a reading's time is given to; the image shown and where the fold it is of stands.
 /// The image stays the last fold's until the newest has folded as many occurrences or ends.
 #[derive(Clone, Default)]
 pub(crate) struct Folding {
     pub generation: u64,
     pub table: Option<Persistence>,
     pub wholes: Option<Vec<Option<ValueRange>>>,
+    pub step: Option<Ratio>,
     pub state: FoldState,
     pub image: Option<Image>,
 }
@@ -103,13 +106,6 @@ pub(crate) struct FoldSlot {
     shown: Folding,
     /// The pixel a frame asks the counts at, by its ask's number, and the answer to the last.
     at: Option<(u64, u32, u32)>,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the pointer's reading asks for counts from step 5 on"
-        )
-    )]
     ats: u64,
     answered: Option<(u64, At)>,
     #[cfg(test)]
@@ -144,8 +140,10 @@ struct Job {
     /// Whether the recording was read moved when it started: it refused then.
     moved: bool,
     table: Option<Persistence>,
-    /// Its analog traces' whole ranges, by trace, until the slot takes them.
+    /// Its analog traces' whole ranges, by trace, and the finest source tick, until the slot
+    /// takes them.
     wholes: Option<Vec<Option<ValueRange>>>,
+    step: Option<Ratio>,
     fold: Option<Fold>,
     /// Each trace's row in the grid.
     row_of: Vec<usize>,
@@ -242,13 +240,6 @@ impl Viewer {
 
     /// Asks the counts at device pixel (`x`, `y`) of the fold's grid: `folded_at` gives them under
     /// the number this returns, at once where no slice runs, else once it ends.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the pointer's reading asks for counts from step 5 on"
-        )
-    )]
     pub(crate) fn fold_at(&self, x: u32, y: u32) -> u64 {
         let mut slot = self.shared.slot();
         let f = &mut slot.fold;
@@ -262,13 +253,6 @@ impl Viewer {
     }
 
     /// The counts `fold_at`'s ask `ask` asked, once answered.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the pointer's reading asks for counts from step 5 on"
-        )
-    )]
     pub(crate) fn folded_at(&self, ask: u64) -> Option<At> {
         let slot = self.shared.slot();
         (slot.fold.answered.as_ref()).and_then(|(a, at)| (*a == ask).then(|| at.clone()))
@@ -301,6 +285,7 @@ impl Job {
             moved,
             table: None,
             wholes: None,
+            step: None,
             fold: None,
             row_of: Vec::new(),
             cancel,
@@ -417,6 +402,7 @@ pub(super) fn fold_job<'s>(
     }
     if let Some(wholes) = job.wholes.take() {
         f.shown.wholes = Some(wholes);
+        f.shown.step = job.step;
     }
     publish(&shared.ctx, f, &mut job);
     if let Some((ask, x, y)) = f.at.take() {
@@ -592,6 +578,10 @@ fn start(
             .map(|t| whole(rec, t.channel(), &job.cancel))
             .collect(),
     );
+    // As the web's `readingStep` over no channels: the finest of the sources' ticks.
+    job.step = (0..rec.channels().len())
+        .map(|c| rec.mapping(c).map_or(Ratio::ONE, |m| m.m()))
+        .reduce(|a, b| if b.less_than(a) { b } else { a });
     job.table = Some(table.clone());
     if moved {
         job.state.refused = Some(MOVED.into());

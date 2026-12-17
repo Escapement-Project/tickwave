@@ -657,7 +657,8 @@ impl<'a> Graph<'a> {
 
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
     /// with no modifier: Home, the arrows, + −, Enter. For a menu item that does what its key
-    /// does; any other key does nothing.
+    /// does; any other key does nothing. While a persistence view shows (`persistence`), Escape
+    /// too, which clears the view's own cursors and selection.
     pub fn press(mut self, key: Option<Key>) -> Self {
         self.press = key;
         self
@@ -2738,6 +2739,7 @@ impl Widget for Graph<'_> {
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         if memory.folding {
             self.viewer.fold(None);
+            persistence::forget(ui, id);
             memory.folding = false;
         }
         let notes = self.notes_laid_out(&facts, &mut memory);
@@ -3486,10 +3488,15 @@ impl Graph<'_> {
     /// where the host gave it cursors, or Enter where it selects a decoded item; the arrows drawn
     /// as arrows where `arrows`, else in words.
     fn keys_said(&self, arrows: bool) -> String {
-        let mut said = String::from(match arrows {
-            true => "← → pan, ↑ ↓ zoom, Home fits",
-            false => "left and right arrows pan, up and down zoom, Home fits",
-        });
+        self.keys_said_home(arrows, "fits")
+    }
+
+    /// `keys_said`, with what Home does in `home`'s words.
+    fn keys_said_home(&self, arrows: bool, home: &str) -> String {
+        let mut said = match arrows {
+            true => format!("← → pan, ↑ ↓ zoom, Home {home}"),
+            false => format!("left and right arrows pan, up and down zoom, Home {home}"),
+        };
         if self.cursors.is_some() {
             said.push_str(", Enter places a cursor, Esc clears");
         } else if self.items_on_enter {
@@ -3501,8 +3508,12 @@ impl Graph<'_> {
     /// `hint` over the middle of the rows in ink, the page's ground in its words, as the web
     /// view's: fading in and out over an ease unless `motion` is off.
     fn paint_hint(&self, ui: &Ui, layout: &Layout, hint: &Hint, time: f64) {
+        self.paint_hint_over(ui, layout.plot, layout.rect, hint, time);
+    }
+
+    /// `paint_hint` over `rows`, clipped to `rect`.
+    fn paint_hint_over(&self, ui: &Ui, rows: Rect, rect: Rect, hint: &Hint, time: f64) {
         let p = self.palette;
-        let rows = layout.plot;
         let (alpha, fading) = match self.motion {
             true => {
                 let k = ((time - hint.since).min(hint.until - time) / EASE).clamp(0.0, 1.0);
@@ -3512,9 +3523,7 @@ impl Graph<'_> {
         };
         let pad = vec2(12.0, 6.0);
         let wrap = (rows.width() - 24.0 - 2.0 * pad.x).max(1.0);
-        let painter = ui
-            .painter()
-            .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let galley = painter.layout(hint.text.clone(), p.labels.clone(), p.surface, wrap);
         let rect = Rect::from_center_size(rows.center(), galley.size() + 2.0 * pad);
         painter.rect_filled(rect, 6.0, p.ink.gamma_multiply(alpha));

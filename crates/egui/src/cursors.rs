@@ -117,40 +117,53 @@ impl Cursors {
     }
 
     pub(crate) fn paint(&self, ui: &Ui, view: &View, layout: &Layout, p: &Palette) {
-        let [Some(a), b] = self.ticks() else { return };
         let bounds = Rect::from_min_max(layout.plot.min, layout.axis.max);
-        let painter = ui.painter_at(bounds);
-        let (left, right) = (Align2::RIGHT_TOP, Align2::LEFT_TOP);
-        let tags = match b {
-            Some(b) if a == b => [(Some(a), "A/B", left), (None, "", right)],
-            Some(b) if b < a => [(Some(b), "B", left), (Some(a), "A", right)],
-            _ => [(Some(a), "A", left), (b, "B", right)],
-        };
-        for (tick, word, align) in tags {
-            if let Some(tick) = tick.filter(|t| view.window.start <= *t && *t <= view.window.end) {
-                let x = view.left + ((tick - view.window.start) as f64 / view.per) as f32;
-                let line = [pos2(x, bounds.top()), pos2(x, layout.axis.top())];
-                painter.line_segment(line, Stroke::new(3.0, p.surface));
-                painter.extend(egui::Shape::dashed_line(
-                    &line,
-                    Stroke::new(1.0, p.ink),
-                    5.0,
-                    3.0,
-                ));
-                let galley = painter.layout_no_wrap(word.into(), p.figures.clone(), p.ink);
-                let tag = align
-                    .anchor_size(pos2(x, layout.axis.top()), galley.size() + vec2(6.0, 0.0))
-                    .translate(vec2(0.0, -galley.size().y));
-                let tag = tag.translate(vec2(
-                    tag.left()
-                        .min(bounds.right() - tag.width())
-                        .max(bounds.left())
-                        - tag.left(),
-                    0.0,
-                ));
-                painter.rect_filled(tag, 0.0, p.surface);
-                painter.galley(tag.min + vec2(3.0, 0.0), galley, p.ink);
-            }
+        paint_ticks(ui, self.ticks(), view, bounds, layout.axis.top(), p);
+    }
+}
+
+/// Cursors at `ticks` across `view`, inside `bounds`: each a dashed line from its top to `axis`,
+/// the time axis's top, its tag over that end, A's to the left of its line and B's to the right.
+pub(crate) fn paint_ticks(
+    ui: &Ui,
+    ticks: [Option<i64>; 2],
+    view: &View,
+    bounds: Rect,
+    axis: f32,
+    p: &Palette,
+) {
+    let [Some(a), b] = ticks else { return };
+    let painter = ui.painter_at(bounds);
+    let (left, right) = (Align2::RIGHT_TOP, Align2::LEFT_TOP);
+    let tags = match b {
+        Some(b) if a == b => [(Some(a), "A/B", left), (None, "", right)],
+        Some(b) if b < a => [(Some(b), "B", left), (Some(a), "A", right)],
+        _ => [(Some(a), "A", left), (b, "B", right)],
+    };
+    for (tick, word, align) in tags {
+        if let Some(tick) = tick.filter(|t| view.window.start <= *t && *t <= view.window.end) {
+            let x = view.left + ((tick - view.window.start) as f64 / view.per) as f32;
+            let line = [pos2(x, bounds.top()), pos2(x, axis)];
+            painter.line_segment(line, Stroke::new(3.0, p.surface));
+            painter.extend(egui::Shape::dashed_line(
+                &line,
+                Stroke::new(1.0, p.ink),
+                5.0,
+                3.0,
+            ));
+            let galley = painter.layout_no_wrap(word.into(), p.figures.clone(), p.ink);
+            let tag = align
+                .anchor_size(pos2(x, axis), galley.size() + vec2(6.0, 0.0))
+                .translate(vec2(0.0, -galley.size().y));
+            let tag = tag.translate(vec2(
+                tag.left()
+                    .min(bounds.right() - tag.width())
+                    .max(bounds.left())
+                    - tag.left(),
+                0.0,
+            ));
+            painter.rect_filled(tag, 0.0, p.surface);
+            painter.galley(tag.min + vec2(3.0, 0.0), galley, p.ink);
         }
     }
 }

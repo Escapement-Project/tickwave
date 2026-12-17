@@ -17,12 +17,13 @@ use escapement_tickwave_view::persistence::{
 };
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::Dash;
-use escapement_tickwave_view::scale::{Rounded, ValueRange};
+use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_place};
 
 use super::{
     AXIS_HEIGHT, Folded, FoldedAnchor, Graph, KEY_GAP, KEY_PAD, KEY_SWATCH, MARKS_GAP, Memory,
-    Shown, resolution, shown_name,
+    Shown, View, resolution, shown_name,
 };
+use crate::cursors::paint_ticks;
 use crate::draw::{self, AXIS_GAP, UNAVAILABLE};
 use crate::palette::Palette;
 use crate::viewer::{Facts, FoldAsk, FoldState, Folding};
@@ -40,6 +41,15 @@ const LEAST_ANALOG: f32 = 40.0;
 const SWATCH_HEIGHT: f32 = 8.0;
 const SWATCH_GAP: f32 = 4.0;
 
+mod controls;
+
+use controls::{Areas, PERSIST, Persist};
+
+/// Drops a graph's persistence view's own state: the window, ranges and marks it kept.
+pub(super) fn forget(ui: &Ui, id: egui::Id) {
+    ui.data_mut(|d| d.remove::<Persist>(id.with(PERSIST)));
+}
+
 /// The table as a frame lays it out: its rows, each a digital trace's or the analog traces',
 /// each trace's place in its row, shown name and look, an analog trace's whole range out to
 /// round steps, and the key's lines.
@@ -52,6 +62,9 @@ struct Table<'t> {
     label: String,
     looks: Vec<(Color32, Dash)>,
     wholes: Vec<Option<Rounded>>,
+    /// An analog trace's scale's limits, and the resolution its marks are rounded by.
+    limits: Vec<Option<ScaleLimits>>,
+    marks_by: Vec<Option<f64>>,
     units: Vec<String>,
     /// The traces whose channel this version can't read, a key line each after the anchors'.
     unavailable: Vec<usize>,
@@ -83,7 +96,7 @@ impl<'a> Graph<'a> {
     }
 
     /// The frame of a graph that shows table `id` in place of its rows.
-    pub(super) fn persistence_ui(self, ui: &mut Ui, id: egui::Id, table_id: &str) -> Response {
+    pub(super) fn persistence_ui(mut self, ui: &mut Ui, id: egui::Id, table_id: &str) -> Response {
         let p = self.palette;
         let facts = self.viewer.facts();
         let label_row = (ui.fonts_mut(|f| f.row_height(&p.labels)) + 2.0).ceil();
@@ -115,7 +128,7 @@ impl<'a> Graph<'a> {
             + key;
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, rows_height.max(least)), Sense::hover());
-        let response = ui.interact(rect, id, Sense::click_and_drag());
+        let mut response = ui.interact(rect, id, Sense::click_and_drag());
         let plot = Rect::from_min_max(
             pos2(rect.left() + gutter, rect.top()),
             pos2(rect.right(), rect.bottom() - key - AXIS_HEIGHT),
@@ -127,7 +140,9 @@ impl<'a> Graph<'a> {
         let key_rect = Rect::from_min_max(pos2(plot.left(), axis.bottom()), rect.right_bottom());
         let ppp = ui.pixels_per_point();
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        let window = table.as_ref().map_or(0..1, |t| t.table.around());
+        let time = ui.input(|i| i.time);
+        let mut view = Persist::of(ui, id, table_id);
+        let areas = Areas { rect, plot, axis };
 
         // Until the table is read and its analog traces measured, the ask is for those alone.
         let mut ask = FoldAsk {
@@ -137,26 +152,91 @@ impl<'a> Graph<'a> {
         };
         // Why the graph asks no fold itself, where no texture holds the grid.
         let mut refused = None;
-        let laid = match &table {
-            None => Vec::new(),
-            Some(t) => {
-                let laid = lay(t, plot, label_row, figure_row);
-                if !t.unmeasured {
-                    match grid(t, &laid, plot, window.clone(), ppp, p, ui) {
-                        Ok((g, dashes)) => (ask.grid, ask.dashes) = (Some(g), dashes),
-                        Err(why) => refused = Some(why),
-                    }
-                }
-                laid
+        let mut laid = Vec::new();
+        let mut window = 0..1;
+        let mut ranges = Vec::new();
+        // The fold asked is of what the view shows: it has settled.
+        let mut settled = false;
+        let mut scale = None;
+        if let Some(t) = &table {
+            laid = lay(t, plot, label_row, figure_row);
+            scale = self.persist_scale_of(ui, id, t, &laid, rect, plot);
+            self.persist_input(
+                ui,
+                &mut view,
+                &mut response,
+                scale.as_ref(),
+                t,
+                &laid,
+                &folding,
+                &areas,
+                time,
+            );
+            let home = t.table.around();
+            window = view.window(&home);
+            ranges = shown_ranges(t, view.set.as_deref());
+            let (asked, now) = view.asked(&home, time);
+            settled = now;
+            if let Some(at) = view.settles {
+                ui.ctx()
+                    .request_repaint_after_secs((at - time).max(0.0) as f32);
             }
-        };
+            if !t.unmeasured {
+                let values = shown_ranges(t, asked.1.as_deref());
+                match grid(t, &laid, plot, asked.0, &values, ppp, p, ui) {
+                    Ok((g, dashes)) => (ask.grid, ask.dashes) = (Some(g), dashes),
+                    Err(why) => refused = Some(why),
+                }
+            }
+        }
         self.viewer.fold(Some(ask.clone()));
 
+        let shown_view = View::new(window.clone(), plot);
+        let mut reading = None;
         if let Some(t) = &table {
             let shows = refused.is_none().then_some(&folding);
-            self.draw_rows(&painter, t, &laid, plot, shows, &ask, ppp);
-            self.draw_names(&painter, t, &laid, rect, plot, label_row, figure_row);
+            let exact = settled && fold_is(&folding, &ask);
+            self.draw_rows(
+                &painter,
+                t,
+                &laid,
+                plot,
+                shows,
+                &shown_view,
+                &ranges,
+                exact,
+                ppp,
+            );
+            if let Some(s) = &view.selection {
+                let (a, b) = (shown_view.x(s.start as f64), shown_view.x(s.end as f64));
+                let (a, b) = (a.max(plot.left()), b.min(plot.right()));
+                if a < b {
+                    let wash = Rect::from_min_max(pos2(a, plot.top()), pos2(b, plot.bottom()));
+                    painter.rect_filled(wash, 0.0, p.wash);
+                }
+            }
+            let marks = shown_marks(t, view.set.as_deref());
+            self.draw_names(
+                &painter, t, &laid, &marks, rect, plot, label_row, figure_row,
+            );
             draw_axis(&painter, p, plot, axis, window.clone(), facts.timebase);
+            let bounds = Rect::from_min_max(plot.min, axis.max);
+            paint_ticks(ui, view.cursors, &shown_view, bounds, axis.top(), p);
+            if exact && refused.is_none() {
+                reading = self.reading(
+                    ui,
+                    id,
+                    &mut view,
+                    t,
+                    &folding,
+                    &response,
+                    &areas,
+                    &shown_view,
+                    facts.timebase,
+                );
+            } else {
+                view.reading = None;
+            }
         }
         let lines = self.key_lines(table.as_ref(), &folding, refused.as_deref(), &facts);
         draw_key(
@@ -168,28 +248,41 @@ impl<'a> Graph<'a> {
             table.as_ref(),
             ppp,
         );
+        let refusing =
+            refused.is_some() || folding.state.refused.is_some() || folding.state.error.is_some();
+        let counting = table.is_some() && !folding.state.complete && !refusing;
+        if !counting || view.named.is_none() {
+            view.named = Some(lines.iter().map(|l| l.words.clone()).collect());
+        }
+        // As the web's `tableLabel`: the table's own, else every trace's name.
+        let label = table.as_ref().map_or_else(
+            || table_id.to_owned(),
+            |t| (t.table.label().map(str::to_owned)).unwrap_or_else(|| t.names.join(" / ")),
+        );
+        self.persist_hint_and_name(ui, &mut view, &response, &areas, &label, time);
+        if let Some((_, _, scale)) = &scale {
+            self.name_persist_scale(scale, table.as_ref(), &view, &label);
+        }
 
         let anchors = lines.iter().take(
             table
                 .as_ref()
                 .map_or(lines.len(), |t| t.table.anchors().len()),
         );
-        let refused =
-            refused.is_some() || folding.state.refused.is_some() || folding.state.error.is_some();
         let folded = Folded {
             id: table_id.into(),
             anchors: anchors
                 .map(|l| FoldedAnchor {
                     folded: l.folded,
-                    total: if refused { None } else { l.total },
+                    total: if refusing { None } else { l.total },
                     key: l.words.clone(),
                 })
                 .collect(),
-            complete: folding.state.complete && !refused && fold_is(&folding, &ask),
+            complete: folding.state.complete && !refusing && settled && fold_is(&folding, &ask),
             window: window.clone(),
-            cursors: [None, None],
-            selection: None,
-            reading: Vec::new(),
+            cursors: view.cursors,
+            selection: view.selection.clone(),
+            reading: reading.unwrap_or_default(),
         };
         let mut shown = memory.shown.clone().unwrap_or_else(|| {
             Shown::new(
@@ -198,7 +291,10 @@ impl<'a> Graph<'a> {
             )
         });
         shown.plot = plot.left()..plot.right();
-        shown.scales = Vec::new();
+        shown.scales = (scale.iter())
+            .filter(|_| self.values)
+            .map(|(_, r, _)| *r)
+            .collect();
         shown.reading = None;
         shown.clicked_note = None;
         shown.shape_change = None;
@@ -209,7 +305,12 @@ impl<'a> Graph<'a> {
         shown.persistence = Some(folded);
         memory.shown = Some(shown);
         memory.folding = true;
-        ui.data_mut(|d| d.insert_temp(id, memory));
+        // The plot's focus is one widget's across both: the rows don't take it as gained on return.
+        memory.focused = response.has_focus();
+        ui.data_mut(|d| {
+            d.insert_temp(id, memory);
+            d.insert_temp(id.with(PERSIST), view);
+        });
         response
     }
 
@@ -261,6 +362,8 @@ impl<'a> Graph<'a> {
             .clone()
             .unwrap_or_else(|| vec![None; traces.len()]);
         let mut wholes = vec![None; traces.len()];
+        let mut limits = vec![None; traces.len()];
+        let mut marks_by = vec![None; traces.len()];
         for (ks, d) in &laid_rows {
             if *d {
                 continue;
@@ -272,8 +375,14 @@ impl<'a> Graph<'a> {
                 .iter()
                 .map(|&k| resolution(facts, traces[k].channel()))
                 .collect();
-            for (&k, w) in ks.iter().zip(overlay::wholes(scale, &fits, &own)) {
-                wholes[k] = w;
+            let rounded = overlay::wholes(scale, &fits, &own);
+            let plain: Vec<Option<ValueRange>> = (rounded.iter())
+                .map(|w| w.map(|w| ValueRange { lo: w.lo, hi: w.hi }))
+                .collect();
+            let limited = overlay::limits(scale, &plain, &own);
+            let by = overlay::resolutions(scale, &own);
+            for (i, &k) in ks.iter().enumerate() {
+                (wholes[k], limits[k], marks_by[k]) = (rounded[i], limited[i], by[i]);
             }
         }
         let measurable = |c: usize| {
@@ -302,6 +411,8 @@ impl<'a> Graph<'a> {
             label,
             looks,
             wholes,
+            limits,
+            marks_by,
         }
     }
 
@@ -341,8 +452,11 @@ impl<'a> Graph<'a> {
     }
 
     /// Each trace's counts as `folding`'s image draws them, in its colour, over its row; the
-    /// analog rows' top and bottom rules, and the anchor's rule. A fold that refuses or fails has
-    /// no image (`viewer::fold`'s `publish`); a frame that refuses itself gives no `folding`.
+    /// analog rows' top and bottom rules, and the anchor's rule. Where the image is of what the
+    /// view shows, `exact`, a texel to a device pixel; else from its grid's window and ranges to
+    /// `view`'s and `ranges`, so the last image follows the view until the fold catches up. A
+    /// fold that refuses or fails has no image (`viewer::fold`'s `publish`); a frame that refuses
+    /// itself gives no `folding`.
     #[allow(clippy::too_many_arguments)]
     fn draw_rows(
         &self,
@@ -351,7 +465,9 @@ impl<'a> Graph<'a> {
         laid: &[Laid],
         plot: Rect,
         folding: Option<&Folding>,
-        ask: &FoldAsk,
+        view: &View,
+        ranges: &[Option<ValueRange>],
+        exact: bool,
         ppp: f32,
     ) {
         let p = self.palette;
@@ -366,30 +482,51 @@ impl<'a> Graph<'a> {
             }
         }
         if let Some(image) = folding.and_then(|f| f.image.as_ref()) {
-            let exact = Some(&image.grid) == ask.grid.as_ref();
-            let ratio = image.grid.columns as f32 / plot.width().max(1.0);
+            let g = &image.grid;
+            let ratio = g.columns as f32 / plot.width().max(1.0);
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             for (k, tex) in image.textures.iter().enumerate() {
-                let (Some(tex), Some(row)) = (tex, laid.get(t.row_of[k])) else {
+                let r = t.row_of[k];
+                let (Some(tex), Some(row), Some(grid_row)) = (tex, laid.get(r), g.rows.get(r))
+                else {
                     continue;
                 };
-                let rect = match (exact, image.grid.rows.get(t.row_of[k])) {
-                    (true, Some(g)) => {
-                        let top = plot.top() + g.top as f32 / ratio;
-                        Rect::from_min_size(
-                            pos2(plot.left(), top),
-                            vec2(plot.width(), g.height as f32 / ratio),
-                        )
+                let inset = (row.top + INSET, row.top + row.height - INSET);
+                let (top, bottom) = match exact {
+                    true => {
+                        let top = plot.top() + grid_row.top as f32 / ratio;
+                        (top, top + grid_row.height as f32 / ratio)
                     }
-                    _ => Rect::from_min_max(
-                        pos2(plot.left(), row.top + INSET),
-                        pos2(plot.right(), row.top + row.height - INSET),
-                    ),
+                    false => {
+                        let place = t.rows[r].0.iter().position(|&j| j == k);
+                        let was = place.and_then(|i| grid_row.values.get(i).copied().flatten());
+                        match (was, ranges.get(k).copied().flatten()) {
+                            (Some(was), Some(now)) if now.hi > now.lo => {
+                                let y = |v: f64| {
+                                    let f = ((now.hi - v) / (now.hi - now.lo)) as f32;
+                                    inset.0 + f * (inset.1 - inset.0)
+                                };
+                                (y(was.hi), y(was.lo))
+                            }
+                            _ => inset,
+                        }
+                    }
                 };
-                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                painter.image(tex.id(), rect, uv, t.looks[k].0);
+                let (left, right) = match exact {
+                    true => (plot.left(), plot.right()),
+                    false => (view.x(g.window.start as f64), view.x(g.window.end as f64)),
+                };
+                let clip = Rect::from_min_max(
+                    pos2(plot.left(), row.top),
+                    pos2(plot.right(), row.top + row.height),
+                );
+                let at = Rect::from_min_max(pos2(left, top), pos2(right, bottom));
+                painter
+                    .with_clip_rect(painter.clip_rect().intersect(clip))
+                    .image(tex.id(), at, uv, t.looks[k].0);
             }
         }
-        let window = t.table.around();
+        let window = &view.window;
         let (left, right) = (plot.left() * ppp, plot.right() * ppp);
         if let (Some(x), Some(first)) = (
             anchor_rule(
@@ -409,13 +546,14 @@ impl<'a> Graph<'a> {
     }
 
     /// The names column: a digital row's name, as a lane's; the analog row's label and a line a
-    /// trace, its swatch and its name, and its marks, as an overlaid row's.
+    /// trace, its swatch and its name, and its `marks`, by trace, as an overlaid row's.
     #[allow(clippy::too_many_arguments)]
     fn draw_names(
         &self,
         painter: &egui::Painter,
         t: &Table<'_>,
         laid: &[Laid],
+        marks: &[Option<Rounded>],
         rect: Rect,
         plot: Rect,
         label_row: f32,
@@ -468,7 +606,7 @@ impl<'a> Graph<'a> {
                 false => ks.clone(),
             };
             for (line, &k) in marked.iter().enumerate() {
-                let Some(w) = t.wholes[k] else { continue };
+                let Some(w) = marks[k] else { continue };
                 let Some((hi, lo)) = format_marks(w.hi, w.lo, w.place, &t.units[k]) else {
                     continue;
                 };
@@ -589,6 +727,35 @@ impl KeyLine {
     }
 }
 
+/// Each trace's range as the view shows it: the reader's, `set`, by trace, else its whole range.
+fn shown_ranges(t: &Table<'_>, set: Option<&[Option<ValueRange>]>) -> Vec<Option<ValueRange>> {
+    (t.wholes.iter().enumerate())
+        .map(|(k, w)| {
+            let set = set.and_then(|s| s.get(k).copied().flatten());
+            set.or(w.map(|w| ValueRange { lo: w.lo, hi: w.hi }))
+        })
+        .collect()
+}
+
+/// Each trace's range as the names column marks it: the reader's, `set`, its edges at a place
+/// finer than its marks' would be (`edge_place`), else its whole, as the web's `rangesShown`.
+fn shown_marks(t: &Table<'_>, set: Option<&[Option<ValueRange>]>) -> Vec<Option<Rounded>> {
+    (t.wholes.iter().enumerate())
+        .map(|(k, &w)| {
+            let set = set.and_then(|s| s.get(k).copied().flatten());
+            let place = set.and_then(|r| edge_place(r, t.marks_by[k]));
+            match (set, place) {
+                (Some(r), Some(place)) => Some(Rounded {
+                    lo: r.lo,
+                    hi: r.hi,
+                    place,
+                }),
+                _ => w,
+            }
+        })
+        .collect()
+}
+
 /// Whether `folding` is of `ask`: the fold shown is the one asked for.
 fn fold_is(folding: &Folding, ask: &FoldAsk) -> bool {
     (folding.image.as_ref()).is_some_and(|i| Some(&i.grid) == ask.grid.as_ref())
@@ -646,16 +813,18 @@ fn lay(t: &Table<'_>, plot: Rect, label_row: f32, figure_row: f32) -> Vec<Laid> 
     out
 }
 
-/// The grid the fold counts into: the window in ticks, a column a device pixel across the plot,
-/// each row inside its inset from the plot's top, an analog row's traces over their ranges; at
+/// The grid the fold counts into: `window` in ticks, a column a device pixel across the plot,
+/// each row inside its inset from the plot's top, an analog row's traces over `values`; at
 /// the largest pixel ratio under `PIXELS_AT_MOST` and the most a texture's side holds, down to 1.
 /// And each trace's dash in the grid's pixels. Err, in words, where a texture can't hold the grid
 /// even at 1; a grid past `PIXELS_AT_MOST` at 1 is `Fold::new`'s to refuse.
+#[allow(clippy::too_many_arguments)]
 fn grid(
     t: &Table<'_>,
     laid: &[Laid],
     plot: Rect,
     window: std::ops::Range<i64>,
+    values: &[Option<ValueRange>],
     ppp: f32,
     p: &Palette,
     ui: &Ui,
@@ -702,7 +871,7 @@ fn grid(
             let values = match digital {
                 true => vec![],
                 false => (ks.iter())
-                    .map(|&k| t.wholes[k].map(|w| ValueRange { lo: w.lo, hi: w.hi }))
+                    .map(|&k| values.get(k).copied().flatten())
                     .collect(),
             };
             RowGrid::new(top as u32, height as u32, values)

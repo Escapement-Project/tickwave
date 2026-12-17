@@ -87,7 +87,7 @@ pub fn until(h: &mut Harness<'_, Host>, done: impl Fn(&Folded) -> bool) -> Folde
 }
 
 /// Steps until the viewer has answered what the graph asks and a frame more has drawn it.
-fn settled(h: &mut Harness<'_, Host>) {
+pub fn settled(h: &mut Harness<'_, Host>) {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(10) {
         h.step();
@@ -103,7 +103,7 @@ fn settled(h: &mut Harness<'_, Host>) {
 }
 
 /// The ids of the textures the last frame's shapes draw with, the font's aside.
-fn textures(h: &Harness<'_, Host>) -> Vec<egui::TextureId> {
+pub fn textures(h: &Harness<'_, Host>) -> Vec<egui::TextureId> {
     let mut out = vec![];
     for ClippedShape { shape, .. } in &h.output().shapes {
         if let Shape::Mesh(mesh) = shape
