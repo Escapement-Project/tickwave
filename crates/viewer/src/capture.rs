@@ -6748,23 +6748,19 @@ label = "First read"
         );
         let (nodes, texts) = scene.seen();
         let picker = drawn_text(&texts, PERSISTENCE).expect("the picker");
-        // The last combo box: the stepper's comes before it, where it shows.
-        let combo = |nodes: &[Node]| {
+        // The picker's node, by its name: AccessKit's nodes come in no set order.
+        fn node(nodes: &[Node]) -> Option<&Node> {
             (nodes.iter())
-                .rfind(|n| n.role == egui::accesskit::Role::ComboBox)
-                .map(|n| n.rect)
-        };
+                .find(|n| n.role == egui::accesskit::Role::ComboBox && n.label == PICKER_NAME)
+        }
+        let combo = |nodes: &[Node]| node(nodes).map(|n| n.rect);
         let box_was = combo(&nodes).expect("the picker's node");
         assert!(
             box_was.contains(picker.center()),
             "{box_was:?} holds {picker:?}"
         );
         // A screen reader hears what the control is, then what it shows.
-        let named = |nodes: &[Node]| {
-            (nodes.iter())
-                .find(|n| n.role == egui::accesskit::Role::ComboBox && n.label == PICKER_NAME)
-                .map(|n| n.value.clone())
-        };
+        let named = |nodes: &[Node]| node(nodes).map(|n| n.value.clone());
         assert_eq!(named(&nodes).as_deref(), Some(PERSISTENCE));
         scene.click(picker.center());
         let (_, texts) = scene.seen();
