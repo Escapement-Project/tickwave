@@ -23,7 +23,7 @@ reader's computer.
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
 | `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel, and folding its persistence views |
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, the rows a sidecar overlays, the fold of a persistence view, and the web's readouts, times, value scale, time axis and point probes |
-| `crates/egui` | the native renderer: draws analog traces, in rows of their own or overlaid, and digital lanes through `crates/view`, with an overview strip. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
+| `crates/egui` | the native renderer: draws analog traces, in rows of their own or overlaid, and digital lanes through `crates/view`, with an overview strip, and a sidecar's persistence views in their place. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
 | `crates/render` | `tickwave render`'s drawing: a window of a recording, or one of its persistence views, laid out as the web view lays it out, through `crates/view` and `crates/present`, its text shaped in the site's fonts, written as an SVG or a PNG |
 | `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
 | `crates/desktop` | the Escapement Project's face for its desktop apps, the native viewer and Verge: the design tokens, the fonts, egui's widgets set in them, following the desktop's day or night and reduced motion, and work and file dialogs that leave the window drawing |
@@ -240,10 +240,13 @@ tickwave-viewer https://example.org/capture.tickwave
 tickwave-viewer --annotations notes.toml capture.tickwave
 tickwave-viewer --at first-read capture.tickwave
 tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
+tickwave-viewer --persistence rises capture.tickwave
 ```
 
 `--at` opens at an annotation's ID or a decoded citation, and `--window` at a span, in ticks or
-times with units. Give both to open the target in that window. Given on its own, a capture converts,
+times with units. Give both to open the target in that window. `--persistence` opens on the
+sidecar's persistence view with that ID, in the plot's place (below). Where the sidecar declares no
+view of that ID, the plot shows and the toolbar says so. Given on its own, a capture converts,
 and a folder or a zip opens as its files would, as Open… takes them. Any other file opens as a
 recording, whatever its name. With the CLI installed, `tickwave open --native capture.tickwave`
 starts the viewer and hands it `--annotations`, `--at` and `--window`. Place `tickwave-viewer`
@@ -267,7 +270,7 @@ was converted from and by what, whether its sample rate was inferred or given, t
 states, and its content id. The panel stays shown as you open other recordings. The window takes the
 recording's title, or its file's name where it has none.
 
-The window wears day or night as the desktop is set, or as you choose in the toolbar's last menu,
+The window wears day or night as the desktop is set, or as you choose in the toolbar's Desktop menu,
 which it keeps across launches. It holds still when the desktop asks for reduced motion. Use
 Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
 axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
@@ -406,6 +409,35 @@ double-click it to zoom to it. Choose A to B in List to see decoded items betwee
 tab's ⋯ menu can save what it copies, in a file named after the analysis: the List's rows as TSV,
 such as `swd.tsv`, the Text's lines as `mem.txt`, and the selected item's details and citation as
 `swd-item.txt`.
+
+A sidecar can declare persistence views
+([ANNOTATIONS.md, "Persistence"](ANNOTATIONS.md#persistence)): a window around every occurrence of
+an anchor, laid over the others. Where the sidecar declares any, a Persistence dropdown comes last
+on the toolbar. It lists None, then each view by its label, or by its traces' channel names joined
+by " / " where it has none. Choose one, and it takes the plot's place at the plot's height. A view
+that needs more room takes it, and the plot scrolls. Choose None to go back to the plot as you left
+it, with its window, cursors and selection.
+
+Each digital trace has a row of its own, and the analog and derived traces share one, with a label,
+a key and a scale, as channels the sidecar overlays do. The time axis gives the time from the
+anchor, and a rule across the rows marks 0, where each occurrence lies. The view folds the
+occurrences in from the recording's start and grows denser as it goes, and the key under the time
+axis counts them in. A view whose anchor, `paint` or `span` needs decoded items folds what the
+decoders give as they give it, and its key says what it waits for meanwhile. Point at a trace, and
+the reading beside the pointer gives the time from the anchor and how many of the occurrences
+passed through that pixel, with their share.
+
+A view takes the plot's gestures and keys, inside the window around each occurrence. Turn the wheel
+to zoom, and drag or Shift-scroll to move along it; with the view focused, ← and → move and ↑ and ↓
+zoom. The view stretches what it shows at once, then folds again at the new zoom once you stop.
+Home, or Fit the window around each occurrence in the View menu, shows the whole window again, and
+each analog trace's whole range. A double click or Enter on the analog row's scale fits it to the
+values the fold has met. A click places A, then B, but a cursor doesn't snap to an edge. Drag along
+the time axis, Shift-drag on the rows, or drag anywhere with Select on to select a span. The readout
+gives A and B from the anchor and B − A, and Measurements gives the selection's start and end from
+the anchor and its duration. Clear, or Escape with the view focused, removes them, and Copy copies
+those lines. While a view shows, the stepper, the overview strip and the decoded tracks keep their
+room and draw nothing. A view shows its own traces, whichever channels Channels shows, even none.
 
 On Linux, install the launcher and register `.tickwave` for your account. These commands use
 `desktop-file-utils`, `shared-mime-info` and `xdg-utils`. The file picker uses the desktop portal
