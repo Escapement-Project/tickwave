@@ -45,15 +45,20 @@ read, where they don't.
 each table's channels by index, leaving out any that breaks a rule. A `Persistence` comes only from
 it: a host chooses among a recording's tables, and declares none of its own. `with_persistences`
 gives a recording the tables of a sidecar its host read apart from it, as the browser's decode
-worker does, in place of those declared before. `persistence::Fold` folds a table over a `Grid`,
-the window from the anchor and the pixel rows it counts into, which `PIXELS_AT_MOST` bounds, so its
-memory follows the view's size and not the recording's. `step` folds a bounded batch at a time,
-reading the edge anchors' channels itself. `needs` says what the host still owes it, and `give`
-takes it: the span an `@<id>` names, the occurrences of the other anchors and the paint on a
-paint filter's channel. `annotation_given` gives the parts the recording's own annotations hold.
-`counts` gives a trace's count a pixel, `folded` and `total` each anchor's occurrences, `values` an
-analog trace's least and greatest value over the window, and `at` every trace's count at one
-pixel.
+worker does, in place of those declared before. `persistence::Fold` folds a table over a `Grid`, the
+window from the anchor and the pixel rows it counts into, which `PIXELS_AT_MOST` bounds, so its
+memory follows the view's size and not the recording's. `step` folds a batch at a time within a
+`Budget`, reading the edge anchors' channels itself. `Budget::occurrences(n)` folds at most `n`
+occurrences a step, and `.pixels(n)` stops a step after the batch that has drawn about `n` pixels.
+Either bound at 0 still folds one occurrence a step where any can fold. The same occurrences fold
+into the same counts whatever the budget, which sets only how many steps they take. A host that
+steps a fold between its other work, as egui's viewer and the browser's decode worker do, bounds a
+step's pixels by `STEP_PIXELS`. `needs` says what the host still owes it, and `give` takes it: the
+span an `@<id>` names, the occurrences of the other anchors and the paint on a paint filter's
+channel. `annotation_given` gives the parts the recording's own annotations hold, and `named_span`
+the span of the annotation an `@<id>` names. `counts` gives a trace's count a pixel, `folded` and
+`total` each anchor's occurrences, `values` an analog trace's least and greatest value over the
+window, and `at` every trace's count at one pixel.
 
 A query's `strip` and `fallbacks` ask for channels' columns over the whole extent, which a host
 draws past `around` while a newer answer is on the way. Each comes with the parts outside `around`
@@ -227,7 +232,7 @@ the writer can still add comes before what it has reported.
 | `notes` | `web/src/render/notes.ts`, `web/src/render/fit.ts`'s `elide`, the lane's parts of `web/src/annotations.ts` | the annotation lane: which annotations it takes, in what order and with what text (an annotation's `number` value, then its label), where each note lies across the plot and in which sub-lane, a label cut to its room, the span a view shows an annotation over, and the one an inset shows it over (`inset_window`) |
 | `overlay` | `web/src/render/overlay.ts` | overlaid channels: the rows a view lays out for the channels it shows, an overlay's value ranges and scale limits, shared or each its own, the resolution each trace is rounded and marked by (`resolutions`) and its whole range (`wholes`), a gesture on an overlaid row's scale (`zoom_each`, `move_each`), a trace's colour and dash by its place in the list, the neutral dashes' tokens and fallbacks, the length of a trace's swatch in the key, and where a dash cuts a trace drawn as its columns' bands (`dash_runs`). An `Overlay` comes only from `Recording::overlays`: a host chooses among a recording's overlays, and declares none of its own |
 | `shape` | `web/src/shape-rules.ts` | the shaping editor's rules: the least further move that lands an edge of the rows being moved on another row's edge (`snap`), the part of a channel a trim keeps, inside its data and a tick long at least (`held_keep`), how far a key moves a grip or a trim bar (`key_step`), and where a channel's own move lands, on whole ticks of its source, as Save rounds a move (`on_source_ticks`) |
-| `persistence` | `web/src/persistence.ts` | persistence views: the rows a view lays a table out in (`rows`), a pixel's shade by its share of the occurrences (`shade`), the most pixels a fold counts (`PIXELS_AT_MOST`), and the key's and the pointer's words (`key_words`, `reading_words`). The role painting a channel at a tick (`paint_at`), the key's words while a fold waits (`waiting_words`) and small folds are held to the same cases, with no TypeScript port: the browser folds through this crate |
+| `persistence` | `web/src/persistence.ts` | persistence views: the rows a view lays a table out in (`rows`), a pixel's shade by its share of the occurrences (`shade`), the most pixels a fold counts (`PIXELS_AT_MOST`), the key's and the pointer's words (`key_words`, `reading_words`), the readout's words for a view's cursors and selection (`readout_words`), and the pixel ratio a fold's grid takes under that bound (`fold_ratio`). The role painting a channel at a tick (`paint_at`), the key's words while a fold waits (`waiting_words`) and small folds are held to the same cases, with no TypeScript port: the browser folds through this crate |
 
 Each port takes the same inputs and gives the same outputs as its TypeScript module, and both are
 tested against the cases in `testdata/view/`.

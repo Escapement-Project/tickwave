@@ -74,6 +74,51 @@ their own, a gesture moves each trace by the same share of its own range, within
 A double click or Enter fits each trace to the values in view, and Home shows each one's whole
 range. A range the reader sets holds whichever of the row's traces show.
 
+## Persistence views
+
+A recording's sidecar can declare persistence views ([ANNOTATIONS.md,
+"Persistence"](../../ANNOTATIONS.md#persistence)): a window around every occurrence of an anchor,
+laid over the others, each pixel shaded by the share of the occurrences that pass through it.
+`Graph::persistence(Some(id))` draws the table with that id in place of the graph's rows, and None,
+the default, draws the rows. As with overlays, a host chooses among the tables the recording
+declares (`Recording::persistences`) and declares none of its own.
+
+Each digital trace has a row of its own, and the analog and derived traces share one, with its
+label, a key of its traces and its scale's marks. Under scales of their own, each trace's marks
+follow its swatch, as an overlaid row's do. The time axis counts from the anchor, and a rule in
+`Palette::rule` across the rows marks 0. Under the axis, the key has a line for each anchor: its
+traces' swatches and its words, which say how many occurrences are in (`key_words`), what the fold
+waits for (`waiting_words`), or why it refuses or failed.
+
+The fold runs on the viewer's query thread, after every other job, a slice at a time: at most 4,096
+occurrences and about `STEP_PIXELS` pixels drawn, with the thread's other jobs between slices. A
+frame draws what has come. A viewer folds one table at a time, so two graphs of one viewer showing
+two tables take each other's fold, and the first frame without a table drops the fold and its image.
+
+The graph keeps the height its rows would take, and takes more only where the table needs it:
+`least_height` gives the larger of the two, once the viewer has read the table. While a table shows,
+the graph changes none of the host's state. The window, the cursors, the traces' values and the
+shape are the rows', and come back as they were with None. The view keeps its own window, value
+ranges, cursors and selection, in ticks from the anchor, until another table shows or none does. It
+takes the timeline's gestures and keys inside the table's `around`, and folds again 150 ms after the
+last wheel turn or key, or as a drag lets go. Home shows the whole `around`, a cursor doesn't snap
+to an edge, and `press(Some(Key::Escape))` clears the view's cursors and selection.
+
+`Graph::shown` gives a `Shown` whose `persistence` is a `Folded`: each anchor's count, total and key
+line, whether the fold is complete, and the view's window, cursors and selection in ticks from the
+anchor, where zero is each occurrence. While a table shows, `Shown::plot` and `Shown::scales` are
+the view's own. `window`, `y`, `traces`, `grid` and `cursor_span` stay the rows' as they last drew,
+and `reading` is None. `Folded` and `FoldedAnchor` are `#[non_exhaustive]`, and a host builds
+neither.
+
+A table whose anchor, `paint` or `@<id>` span needs decoded items folds only under a `DecodedGraph`
+([Decoding](#decoding)). The decode's worker feeds the fold what it decodes, and the fold starts
+again when the decode starts again. The decoded tracks keep their room and draw nothing, and the
+panel draws as it is. A plain `Graph` refuses such a table in the view crate's `NO_DECODE` words. A
+graph that `shaping` shows with a channel moved refuses any table in its `MOVED` words, since the
+fold reads the recording as converted. A table whose grid is past the side a texture holds refuses
+too, and says so.
+
 ## Adding it
 
 The crate isn't on crates.io, so depend on it by git, at a release's tag:
@@ -576,6 +621,10 @@ traces in the second to fourth places of an overlay that give no dash; where it 
 core's own values draw ([Overlaid rows](#overlaid-rows)). `from_visuals` leaves both empty, and
 `Palette::from(&Face)` fills them from the desktop face's tokens.
 
+`rule` draws a persistence view's anchor rule ([Persistence views](#persistence-views)): the face's
+rule colour, the design system's `--rule`, or from `from_visuals` the text colour mixed into the
+panel's, further toward the text than `hair`.
+
 ## The stored view
 
 A recording's sidecar may store the channels a view shows and the span it opens at. The graph draws
@@ -589,9 +638,9 @@ none.
 
 A frame's work is in `tracing` spans at debug level: `graph`, and in it `layout`,
 `build query`, `axes`, `trace`, `lane`, `notes` and `tessellate`, and `strip`. The query
-thread's are `sketch job`, `query job`, `shape job` and `snapshot`, around the view core's own:
-`sketch`, `query`, and `extend` where a snapshot's answer extends the one held, followed by
-`query` where it can't.
+thread's are `sketch job`, `query job`, `shape job`, `fold job` and `snapshot`, around the view
+core's own: `sketch`, `query`, and `extend` where a snapshot's answer extends the one held, followed
+by `query` where it can't.
 
 ## Decoding
 
