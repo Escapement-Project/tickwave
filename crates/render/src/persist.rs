@@ -10,14 +10,12 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use escapement_tickwave_decode::KindId;
-use escapement_tickwave_present::decoding::Walked;
+use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
-    Anchor, Fold, Given, Grid, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid, SpanOf,
-    anchor_rule, annotation_given, key_words, rows, shade, unbound_analysis_words,
-    undeclared_kind_words, undeclared_role_words,
+    Anchor, Budget, Fold, Grid, Persistence, Progress, Row, RowGrid, SpanOf, anchor_rule,
+    annotation_given, key_words, named_span, rows, shades,
 };
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::ValueRange;
@@ -36,11 +34,6 @@ const KEY_LINE: f64 = LABEL_PX + 3.0;
 /// A key's swatch's height, and the room after it, in CSS px.
 const SWATCH_HEIGHT: f64 = 8.0;
 const SWATCH_GAP: f64 = 4.0;
-/// Markers a page of the search for an annotation the span names.
-const MARKERS_A_PAGE: usize = 1 << 12;
-
-/// A decoded anchor's place among the table's anchors, and the lane and kind the walk looks for.
-type Looked = (usize, (usize, KindId));
 
 /// The rows of a table as the render lays them out: each digital trace's, and the analog row's
 /// traces each with its range, where the table has any.
@@ -201,10 +194,9 @@ pub(crate) fn scene(
             continue;
         };
         let folded = fold.folded(t.anchor());
-        let mut alpha: Vec<u8> = fold.counts(k).iter().map(|&c| shade(c, folded)).collect();
-        if let Some(d) = &looks[k].dash {
-            cut(&mut alpha, columns as usize, d, s);
-        }
+        let dash = in_pixels(looks[k].dash.as_deref(), s);
+        let mut alpha = Vec::new();
+        shades(fold.counts(k), folded, columns as usize, &dash, &mut alpha);
         if alpha.iter().all(|&a| a == 0) {
             continue;
         }
@@ -347,17 +339,10 @@ fn keys<'a>(
         .collect()
 }
 
-/// Zeroes each column of `alpha`, rows of `columns`, that `dash`, in line widths, leaves out.
-fn cut(alpha: &mut [u8], columns: usize, dash: &[f64], s: f64) {
-    let pattern: Vec<f64> = dash.iter().map(|w| w * LINE_WEIGHT * s).collect();
-    let kept = overlay::dash_columns(columns, &pattern);
-    for row in alpha.chunks_mut(columns.max(1)) {
-        for (a, &keep) in row.iter_mut().zip(&kept) {
-            if !keep {
-                *a = 0;
-            }
-        }
-    }
+/// `dash`, in line widths, in the output's pixels at scale `s`; none for a solid line.
+fn in_pixels(dash: Option<&[f64]>, s: f64) -> Vec<f64> {
+    let d = dash.unwrap_or_default();
+    d.iter().map(|w| w * LINE_WEIGHT * s).collect()
 }
 
 /// What the key says of an anchor: that it has no occurrence where its channel is `unreadable` to
@@ -430,20 +415,19 @@ fn key(
 fn swatch(x: f64, y: f64, folded: u64, trace: usize, dash: Option<&[f64]>, s: f64) -> Item {
     let width = (overlaid::KEY_SWATCH * s).round().max(1.0) as u32;
     let height = (SWATCH_HEIGHT * s).round().max(1.0) as u32;
-    let columns: Vec<u8> = (0..width)
+    let columns: Vec<u32> = (0..width)
         .map(|c| {
             let at = f64::from(c) / f64::from(width.saturating_sub(1).max(1));
             let count = (folded as f64)
                 .powf(at)
                 .round()
                 .clamp(1.0, f64::from(u32::MAX));
-            shade(count as u32, folded)
+            count as u32
         })
         .collect();
-    let mut alpha: Vec<u8> = (0..height).flat_map(|_| columns.iter().copied()).collect();
-    if let Some(d) = dash {
-        cut(&mut alpha, width as usize, d, s);
-    }
+    let counts: Vec<u32> = (0..height).flat_map(|_| columns.iter().copied()).collect();
+    let (dash, mut alpha) = (in_pixels(dash, s), Vec::new());
+    shades(&counts, folded, width as usize, &dash, &mut alpha);
     Item::Shade {
         left: (x * s).round(),
         top: (y * s).round(),
@@ -478,16 +462,8 @@ fn span_of(
         Some(SpanOf::Annotation { id }) => id,
         _ => return Ok(0..rec.length()),
     };
-    let mut after = None;
-    loop {
-        let page = rec.try_markers(0..rec.length(), after, MARKERS_A_PAGE)?;
-        if let Some(m) = page.entries.iter().find(|m| m.annotation.id == *id) {
-            return Ok(point(m.annotation.start, m.annotation.end));
-        }
-        match page.next {
-            Some(next) => after = Some(next),
-            None => break,
-        }
+    if let Some(span) = named_span(rec, id)? {
+        return Ok(span);
     }
     // The format check's words where the id is no alias either.
     let none = || Error::Persistence(format!("span names no annotation {id:?}"));
@@ -499,39 +475,6 @@ fn span_of(
         Ok((start, end, _)) => Ok(point(start, end)),
         Err(why) => Err(Error::Persistence(format!("span names {id:?}: {why}"))),
     }
-}
-
-/// The decoded anchors' kinds as the walk looks for them, each with its place among `p.anchors()`;
-/// Err for a kind its decoder doesn't declare, and for a paint role neither the sidecar nor a
-/// decoder declares.
-fn kinds(rec: &Recording, p: &Persistence, d: &Decode) -> Result<Vec<Looked>, Error> {
-    let running = &d.running;
-    let mut out = Vec::new();
-    for (a, anchor) in p.anchors().iter().enumerate() {
-        let Anchor::Decoded { analysis, kind } = anchor else {
-            continue;
-        };
-        let lanes = &running.lanes;
-        let Some(k) = (0..lanes.len()).find(|&k| running.host.name(lanes[k].id) == analysis) else {
-            return Err(Error::Persistence(unbound_analysis_words(analysis, kind)));
-        };
-        let Some(id) = lanes[k].schema.kind_id(kind) else {
-            let decoder = &running.host.definition(lanes[k].id).name;
-            return Err(Error::Persistence(undeclared_kind_words(
-                analysis, kind, decoder,
-            )));
-        };
-        out.push((a, (k, id)));
-    }
-    if let Some((_, role)) = p.paint() {
-        let declared = (rec.roles().unwrap_or_default().iter()).any(|r| r.name == role);
-        let lanes = &running.lanes;
-        let decoded = (lanes.iter()).any(|l| l.schema.roles.iter().any(|n| n == role));
-        if !declared && !decoded {
-            return Err(Error::Persistence(undeclared_role_words(role)));
-        }
-    }
-    Ok(out)
 }
 
 /// `p` folded over `grid` to its end, and why its decode's walk failed where it did.
@@ -548,20 +491,29 @@ fn folded(
         .iter()
         .any(|a| matches!(a, Anchor::Decoded { .. }))
         || paint_decoded(rec, p);
-    let kinds = match (&decode, walks) {
-        (Some(d), true) => kinds(rec, p, d)?,
-        (None, true) => {
-            let why = "it needs the decoders, and the render binds none";
-            return Err(Error::Persistence(why.into()));
-        }
-        (_, false) => vec![],
-    };
+    if walks && decode.is_none() {
+        let why = "it needs the decoders, and the render binds none";
+        return Err(Error::Persistence(why.into()));
+    }
     let span = span_of(rec, p, decode.as_mut(), cancel)?;
+    // The first feed binds the walk, or says why it can't, before the fold reads anything.
+    let mut fed = match decode.as_mut().filter(|_| walks) {
+        Some(d) => {
+            let roles = (rec.roles().unwrap_or_default().into_iter()).map(|r| r.name);
+            let mut feed = Feed::new(p, Some(span.clone()), roles.collect());
+            let first = feed.feed(&mut d.running);
+            if let Some(why) = feed.refused() {
+                return Err(Error::Persistence(why.into()));
+            }
+            Some((feed, first))
+        }
+        None => None,
+    };
     let mut fold = Fold::new(p, grid)?;
     let mut given = annotation_given(rec, p, span.clone())?;
     let step = |fold: &mut Fold| -> Result<Progress, Error> {
         loop {
-            let at = fold.step(rec, STEP, cancel)?;
+            let at = fold.step(rec, Budget::occurrences(STEP), cancel)?;
             for a in 0..p.anchors().len() {
                 let n = fold.folded(a);
                 progress(a, n, fold.total(a).unwrap_or(0));
@@ -572,53 +524,42 @@ fn folded(
         }
     };
     let mut failed = None;
-    match decode.as_mut().filter(|_| walks) {
-        None => fold.give(given),
-        Some(d) => {
+    match (decode.as_mut(), fed.as_mut()) {
+        (Some(d), Some((feed, first))) => {
             // The annotations are given whole; the walk gives the rest, and says when it's done.
             (given.done, given.through) = (false, i64::MIN);
             fold.give(given);
-            let looked: Vec<(usize, KindId)> = kinds.iter().map(|&(_, k)| k).collect();
-            let channel = (p.paint())
-                .and_then(|(c, _)| rec.channels().get(c))
-                .map(|c| c.name.clone());
             let r = &mut d.running;
-            if let Err(why) = r.walk_span(span, &looked, channel.as_deref()) {
-                failed = Some(why);
-                let mut end = Given::default();
-                end.done = true;
-                fold.give(end);
-            } else {
-                let (mut idle, mut last) = (0, i64::MIN);
-                loop {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(Error::View(escapement_tickwave_view::Error::Cancelled));
-                    }
-                    let w = r.walked().ok_or_else(|| {
-                        Error::Decode("its walk was let go: a chain was decoded again".into())
-                    })?;
-                    let (done, through) = (w.done, w.through);
-                    failed = failed.or_else(|| w.failed.clone());
-                    fold.give(given_of(w, &kinds));
-                    step(&mut fold)?;
-                    if done {
-                        break;
-                    }
-                    let did = (r.host.step()).map_err(|e| Error::Decode(e.to_string()))?;
-                    let moved = r.after_step();
-                    idle = if did || moved || through > last {
-                        0
-                    } else {
-                        idle + 1
-                    };
-                    last = last.max(through);
-                    if idle > 2 {
-                        let why = "its walk stopped short of the span's end";
-                        return Err(Error::Decode(why.into()));
-                    }
+            let (mut next, mut idle, mut last) = (first.take(), 0, i64::MIN);
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(Error::View(escapement_tickwave_view::Error::Cancelled));
+                }
+                let Some(g) = next.take().or_else(|| feed.feed(r)) else {
+                    break;
+                };
+                let (done, through) = (g.done, g.through);
+                fold.give(g);
+                step(&mut fold)?;
+                if done {
+                    break;
+                }
+                let did = (r.host.step()).map_err(|e| Error::Decode(e.to_string()))?;
+                let moved = r.after_step();
+                idle = if did || moved || through > last {
+                    0
+                } else {
+                    idle + 1
+                };
+                last = last.max(through);
+                if idle > 2 {
+                    let why = "its walk stopped short of the span's end";
+                    return Err(Error::Decode(why.into()));
                 }
             }
+            failed = feed.failed().map(str::to_owned);
         }
+        _ => fold.give(given),
     }
     match step(&mut fold)? {
         Progress::Complete => Ok((fold, failed)),
@@ -628,27 +569,10 @@ fn folded(
     }
 }
 
-/// What the walk found, as a fold takes it: each kind's starts under its anchor's place, and each
-/// stretch driven on the channel as a decoded item's paint.
-fn given_of(w: Walked, kinds: &[Looked]) -> Given {
-    let mut given = Given::default();
-    given.occurrences = (w.starts.into_iter())
-        .filter_map(|(i, starts)| Some((kinds.get(i)?.0, starts)))
-        .collect();
-    given.paint = (w.paint.into_iter())
-        .map(|(analysis, span, role)| PaintSpan {
-            span,
-            role,
-            from: PaintFrom::Decoded { analysis },
-        })
-        .collect();
-    (given.through, given.done) = (w.through, w.done);
-    given
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use escapement_tickwave_view::persistence::shade;
 
     #[test]
     fn the_key_says_an_unreadable_channel_then_a_failed_decode_then_the_count() {

@@ -1,9 +1,10 @@
 //! Persistence views (ANNOTATIONS.md, "Persistence"): a sidecar's `[[persistence]]` tables with
 //! their channels by index, the rows a view lays a table out in, the fold that counts the
 //! occurrences passing through each pixel, the role painting a paint filter's channel at an
-//! occurrence's tick, a pixel's shade by the share of occurrences that passed through it, and the
-//! key's and the pointer readout's words. `paint_at`, `shade`, the words and small folds are held
-//! to `testdata/view/persistence.json`, whose key and readout words the web's
+//! occurrence's tick, a pixel's shade by the share of occurrences that passed through it, the
+//! pixel ratio a fold's grid takes, and the words of the key, the pointer readout and the readout
+//! under the plot. `paint_at`, `shade`, the pixel ratio, the words and small folds are held to
+//! `testdata/view/persistence.json`, whose words and pixel ratio the web's
 //! `web/src/persistence.ts` reads too.
 //!
 //! A table comes from the recording's sidecar, through `Recording::persistences`, and has no
@@ -19,11 +20,12 @@ use escapement_tickwave_format::model::Ratio;
 use crate::ChannelInfo;
 use crate::probe::percent;
 use crate::readouts::{format_interval, grouped};
+use crate::recording::{Error, Recording};
 use crate::scale::ValueRange;
 
 mod fold;
 
-pub use fold::{Fold, annotation_given};
+pub use fold::{Budget, Fold, annotation_given, named_span};
 
 /// The opacity of a pixel one occurrence of many passed through, so it still shows.
 const FLOOR: f64 = 0.2;
@@ -177,6 +179,19 @@ impl Persistence {
     /// fold's counts and the key count by.
     pub fn anchors(&self) -> &[Anchor] {
         &self.anchors
+    }
+
+    /// Whether a host folds it only with the decoders bound: an anchor of decoded items, a paint
+    /// filter where `rec`'s sidecar has analyses that may drive it, or a span `@<id>` that names an
+    /// alias of a decoded item, as an id no annotation of the sidecar has does (`named_span`).
+    pub fn decodes(&self, rec: &Recording) -> Result<bool, Error> {
+        let decoded = (self.anchors.iter()).any(|a| matches!(a, Anchor::Decoded { .. }));
+        let analyses = rec.analyses().is_ok_and(|(a, _)| !a.is_empty());
+        let alias = match &self.span {
+            Some(SpanOf::Annotation { id }) => named_span(rec, id)?.is_none(),
+            _ => false,
+        };
+        Ok(decoded || (analyses && self.paint.is_some()) || alias)
     }
 
     /// `p` with its channels by index, `digital` saying which are digital; None where `index`
@@ -333,6 +348,26 @@ pub fn shade(count: u32, folded: u64) -> u8 {
         .clamp(0.0, 255.0) as u8
 }
 
+/// A trace's pixels shaded, into `out`: `shade` of each of its `counts` of `folded` occurrences,
+/// rows of `columns`, and 0 in each column its `dash` leaves out (`overlay::dash_columns`, dash
+/// and gap lengths in the grid's pixels; none, or one that isn't a dash, leaves out none). Render,
+/// the decode worker and egui shade a fold's counts with it.
+pub fn shades(counts: &[u32], folded: u64, columns: usize, dash: &[f64], out: &mut Vec<u8>) {
+    out.clear();
+    out.extend(counts.iter().map(|&c| shade(c, folded)));
+    if dash.is_empty() {
+        return;
+    }
+    let kept = crate::overlay::dash_columns(columns, dash);
+    for row in out.chunks_mut(columns.max(1)) {
+        for (a, &keep) in row.iter_mut().zip(&kept) {
+            if !keep {
+                *a = 0;
+            }
+        }
+    }
+}
+
 /// The key's words: `folded` occurrences folded of `total` where it is known, whether the fold is
 /// `complete`, and whether the table gives a span, which the words for none name.
 pub fn key_words(folded: u64, total: Option<u64>, complete: bool, spanned: bool) -> String {
@@ -370,21 +405,88 @@ pub fn reading_words(
     count: u32,
     folded: u64,
 ) -> String {
-    // `format_interval` gives a time before the anchor its minus sign.
-    let sign = if from_anchor > 0 { "+" } else { "" };
-    let at = format_interval(from_anchor, timebase, step);
+    let at = from_the_anchor(from_anchor, timebase, step);
     let of = format!("{} of {}", grouped(count.into()), occurrences(folded));
     match folded {
-        0 => format!("{sign}{at} from the anchor \u{b7} {of}"),
-        n => format!(
-            "{sign}{at} from the anchor \u{b7} {of}, {}",
-            percent(f64::from(count) / n as f64)
-        ),
+        0 => format!("{at} \u{b7} {of}"),
+        n => format!("{at} \u{b7} {of}, {}", percent(f64::from(count) / n as f64)),
     }
+}
+
+/// `ticks` from the anchor at the source's resolution, as `reading_words` takes them: a plus sign
+/// after the anchor, and the minus sign `format_interval` gives a time before it.
+fn from_the_anchor(ticks: i64, timebase: Ratio, step: Ratio) -> String {
+    let sign = if ticks > 0 { "+" } else { "" };
+    format!(
+        "{sign}{} from the anchor",
+        format_interval(ticks, timebase, step)
+    )
+}
+
+/// The readout under a persistence view's plot, a line each: cursors `a` and `b` from the anchor,
+/// and B − A where both are placed; and the selection's start and end from the anchor, either
+/// way round, and its duration. Each line names its figures, each with its words. Ticks, at the
+/// source's resolution as `reading_words` takes them.
+pub fn readout_words(
+    a: Option<i64>,
+    b: Option<i64>,
+    selection: Option<(i64, i64)>,
+    timebase: Ratio,
+    step: Ratio,
+) -> Vec<Vec<(&'static str, String)>> {
+    let mut out = Vec::new();
+    if let Some(a) = a {
+        let mut line = vec![("A", from_the_anchor(a, timebase, step))];
+        if let Some(b) = b {
+            line.push(("B", from_the_anchor(b, timebase, step)));
+            let apart = format_interval(b.saturating_sub(a), timebase, step);
+            line.push(("B \u{2212} A", apart));
+        }
+        out.push(line);
+    }
+    if let Some((x, y)) = selection {
+        let (start, end) = (x.min(y), x.max(y));
+        out.push(vec![
+            ("start", from_the_anchor(start, timebase, step)),
+            ("end", from_the_anchor(end, timebase, step)),
+            (
+                "duration",
+                format_interval(end.saturating_sub(start), timebase, step),
+            ),
+        ]);
+    }
+    out
 }
 
 /// The most pixels a fold counts, over all its traces' rows: 64 MiB of counts.
 pub const PIXELS_AT_MOST: u64 = 1 << 24;
+
+/// The pixels a host's step of a fold draws at most (`Budget::pixels`), so a step stays within a
+/// frame's work wherever the host steps it.
+pub const STEP_PIXELS: u64 = 1 << 15;
+
+/// The pixel ratio a fold's grid takes: `dpr`, the device's, where the grid holds no more than
+/// `most` pixels at it, `pixels` counting them at a ratio; else the largest ratio under that, down
+/// to 1. At 1 a grid past it is `Fold::new`'s to refuse. The web's `foldRatio` takes it the same
+/// way, to the same rows of `testdata/view/persistence.json`.
+pub fn fold_ratio(dpr: f64, pixels: impl Fn(f64) -> u64, most: u64) -> f64 {
+    if dpr <= 1.0 || pixels(dpr) <= most {
+        return dpr;
+    }
+    if pixels(1.0) > most {
+        return 1.0;
+    }
+    let (mut under, mut over) = (1.0, dpr);
+    for _ in 0..32 {
+        let mid = (under + over) / 2.0;
+        if pixels(mid) <= most {
+            under = mid;
+        } else {
+            over = mid;
+        }
+    }
+    under
+}
 
 /// What a fold counts into: the window shown, in ticks from the occurrence, its columns, and
 /// each row's place, `rows`'s rows for the table in their order.
@@ -490,6 +592,15 @@ pub fn waiting_words(needs: &Needs, decode: Option<&str>) -> Option<String> {
     })
 }
 
+/// Why a fold refuses while its view shows a channel moved, as a shaped capture does: it reads the
+/// recording as converted.
+pub const MOVED: &str =
+    "it folds the capture as converted: Save the capture to fold its channels moved";
+
+/// Why a fold refuses a table that needs decoded items or paint where its view's decode didn't
+/// bind, or it has none.
+pub const NO_DECODE: &str = "it needs the decoders, and the view's decode didn't bind";
+
 /// Why decoded anchor `analysis/kind` can't fold: no analysis of that name binds. Each host that
 /// binds the decoders says it in these words.
 pub fn unbound_analysis_words(analysis: &str, kind: &str) -> String {
@@ -550,6 +661,21 @@ mod tests {
             edge: Edge::Rise,
         };
         assert_eq!(lost.text(&channels), "?:rise");
+    }
+
+    /// Two rows of four columns of 4 occurrences: 1 of 4 is the floor, 0.2 × 255 = 51; 2 of 4
+    /// half the log scale, (0.2 + 0.8 / 2) × 255 = 153; all 4, 255. A dash of one pixel and a gap
+    /// of one keeps the columns whose middles, 0.5 and 2.5, fall in a dash.
+    #[test]
+    fn a_traces_shades_are_its_counts_shaded_and_cut_by_its_dash() {
+        let counts = [1, 2, 4, 4, 0, 1, 2, 4];
+        let mut out = vec![9; 3];
+        shades(&counts, 4, 4, &[], &mut out);
+        assert_eq!(out, [51, 153, 255, 255, 0, 51, 153, 255]);
+        shades(&counts, 4, 4, &[1.0, 1.0], &mut out);
+        assert_eq!(out, [51, 0, 255, 0, 0, 0, 153, 0]);
+        shades(&counts, 4, 4, &[0.0, 0.0], &mut out);
+        assert_eq!(out, [51, 153, 255, 255, 0, 51, 153, 255], "not a dash");
     }
 
     #[test]

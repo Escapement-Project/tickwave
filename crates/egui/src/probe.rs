@@ -938,9 +938,10 @@ pub(crate) fn size_of(
     vec2(w + 2.0 * PAD, h + 2.0 * PAD)
 }
 
-/// Paints the reading at `rect`, clipped to `clip`, over everything else, on the palette's
-/// `surface` with a `hair` edge, each line after its trace's swatch where it has one, on one line
-/// where `one`; and gives it to AccessKit as a label: the row's name, then the lines.
+/// Paints a reading at `rect`, clipped to `clip`, over everything else, on the palette's `surface`
+/// with a `hair` edge: `said`'s lines, laid out as `galleys`, each after its swatch where it has
+/// one, on one line where `one`; and gives it to AccessKit as a label: `said`'s name, then its
+/// lines.
 #[expect(
     clippy::too_many_arguments,
     reason = "a reading, its lines laid out, where it goes and the palette"
@@ -948,7 +949,7 @@ pub(crate) fn size_of(
 pub(crate) fn paint(
     ui: &Ui,
     id: egui::Id,
-    probed: &Probed,
+    (name, lines, swatches): (&str, &[String], &[(Pen, f32)]),
     galleys: Vec<std::sync::Arc<egui::Galley>>,
     one: bool,
     rect: Rect,
@@ -967,17 +968,17 @@ pub(crate) fn paint(
     for (i, g) in galleys.into_iter().enumerate() {
         let size = g.size();
         let mut x = at.x;
-        if let Some((pen, length)) = probed.swatches.get(i) {
+        if let Some((pen, length)) = swatches.get(i) {
             swatch(&painter, pos2(x, at.y + size.y / 2.0), *length, pen);
             x += length + KEY_GAP;
         }
         painter.galley(pos2(x, at.y), g, palette.ink);
-        match one && !probed.swatches.is_empty() {
+        match one && !swatches.is_empty() {
             true => at.x = x + size.x,
             false => at.y += size.y,
         }
     }
-    let label = format!("{}: {}", probed.name, probed.reading.lines.join(", "));
+    let label = format!("{name}: {}", lines.join(", "));
     ui.interact(rect.intersect(clip), id.with("reading"), Sense::hover())
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
 }

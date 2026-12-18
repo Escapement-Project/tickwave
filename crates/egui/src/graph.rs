@@ -30,7 +30,11 @@ use crate::rows::{self, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
 
+mod persistence;
 mod shaping;
+
+#[cfg(test)]
+pub(crate) use persistence::{key_job, line_words};
 
 /// The window's markers a graph with no lane of notes asks for.
 const MARKER_LIMIT: usize = 512;
@@ -181,6 +185,10 @@ pub struct Graph<'a> {
     shape: Option<&'a mut ShapeState>,
     /// The names the rows show channels under, by channel (`names`).
     names: &'a [(usize, &'a str)],
+    /// The persistence view drawn in place of the rows, by its table's id (`persistence`).
+    persistence: Option<&'a str>,
+    /// A decode feeds the view's fold (`DecodedGraph`).
+    fed: bool,
 }
 
 /// An analog or derived row's channel index and value scale.
@@ -289,6 +297,8 @@ impl<'a> Graph<'a> {
             overlays: None,
             shape: None,
             names: &[],
+            persistence: None,
+            fed: false,
         }
     }
 
@@ -614,9 +624,40 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Draws a persistence view in place of the rows (ANNOTATIONS.md, "Persistence"): the table
+    /// of the recording's sidecar with the id `table`, its occurrences folded on the viewer's query
+    /// thread and drawn as they come, each trace's pixels shaded by the share of the occurrences
+    /// that passed through them. None, the default, draws the rows. The graph keeps the height the
+    /// rows would take, and takes more only where the table needs it (`least_height`). An id the
+    /// sidecar has no table of says so in the view's key. While a table shows, the graph changes
+    /// none of the host's state: the window, the cursors, the traces' values and the shape are the
+    /// rows', and come back as they were with None. `Graph::shown` gives what the view showed.
+    ///
+    /// A viewer folds one table at a time: two graphs of one viewer showing two tables replace
+    /// each other's fold every frame. The first frame without a table drops the fold and its image.
+    pub fn persistence(mut self, table: Option<&'a str>) -> Self {
+        self.persistence = table;
+        self
+    }
+
+    /// The persistence view's fold is fed by the decode the graph's tracks show: a table that
+    /// needs the decode folds rather than refusing.
+    #[cfg(feature = "decode")]
+    pub(crate) fn fed(mut self) -> Self {
+        self.fed = true;
+        self
+    }
+
+    /// The table the graph shows a persistence view of, where it does.
+    #[cfg(feature = "decode")]
+    pub(crate) fn persisting(&self) -> Option<&'a str> {
+        self.persistence
+    }
+
     /// The least height the graph takes, in points: its rows' least, a lane's 24 in a graph of a
     /// fixed height, the head bands of `shaping`'s groups, the time axis, the key of the roles, and
-    /// the lane of notes where it shows.
+    /// the lane of notes where it shows. While a persistence view shows, the larger of that and
+    /// what its table needs, once the viewer has read the table.
     /// For `Notes::Annotated`, before the graph's first frame and after, that is where the
     /// recording has annotations now. It draws this tall where `height`, or the space left, is
     /// less.
@@ -624,13 +665,17 @@ impl<'a> Graph<'a> {
         let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
         let figure_row = ctx.fonts_mut(|f| f.row_height(&self.palette.figures));
         let facts = self.viewer.facts();
-        self.plan((label_row, figure_row), &facts, self.notes_now(&facts))
-            .least
+        let least = (self.plan((label_row, figure_row), &facts, self.notes_now(&facts))).least;
+        match self.persistence {
+            Some(id) => least.max(self.table_least(ctx, id, &facts)),
+            None => least,
+        }
     }
 
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
     /// with no modifier: Home, the arrows, + −, Enter. For a menu item that does what its key
-    /// does; any other key does nothing.
+    /// does; any other key does nothing. While a persistence view shows (`persistence`), Escape
+    /// too, which clears the view's own cursors and selection.
     pub fn press(mut self, key: Option<Key>) -> Self {
         self.press = key;
         self
@@ -887,6 +932,9 @@ pub enum ShapeChange {
 
 /// What a graph drew in its last frame: the window across its plot, and the trace's value range.
 /// A host reads it with `Graph::shown`, to fix Y where it is on screen, say. A host builds none.
+/// While a persistence view shows (`Graph::persistence`), `plot` and `scales` are its own and
+/// `persistence` says what it shows; `window`, `y`, `traces`, `grid` and `cursor_span` stay the
+/// rows' as they last drew, and `reading` is None.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Shown {
@@ -912,6 +960,8 @@ pub struct Shown {
     /// wheel over the names column leaves these out. None with `value_gestures` off, when the
     /// wheel over a scale is the host's.
     pub scales: Vec<Rect>,
+    /// The persistence view drawn in place of the rows, where one was.
+    pub persistence: Option<Folded>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
     /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
@@ -950,6 +1000,7 @@ impl Shown {
             clicked_note: None,
             shape_change: None,
             entered: None,
+            persistence: None,
             #[cfg(test)]
             layout: Layout {
                 rect: Rect::NOTHING,
@@ -972,6 +1023,45 @@ impl Shown {
             laid: Vec::new(),
         }
     }
+}
+
+/// A persistence view's frame (`Graph::persistence`): the table shown, where its fold stands an
+/// anchor at a time, the view's own window, cursors and selection, and what it read under the
+/// pointer. The window, the cursors and the selection count the recording's ticks from the anchor:
+/// zero is each occurrence, not a time on the recording's timeline. A host builds none.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Folded {
+    /// The table's id.
+    pub id: String,
+    /// By anchor, in the table's order of anchors.
+    pub anchors: Vec<FoldedAnchor>,
+    /// The fold of the window shown is complete and no refold waits: what a host or a test waits
+    /// for.
+    pub complete: bool,
+    /// The window shown, in ticks from the anchor.
+    pub window: Range<i64>,
+    /// Cursors A and B, in ticks from the anchor.
+    pub cursors: [Option<i64>; 2],
+    /// The selection, in ticks from the anchor.
+    pub selection: Option<Range<i64>>,
+    /// The pointer's reading, a line a trace under it.
+    pub reading: Vec<String>,
+}
+
+/// One anchor of a persistence view's table: its occurrences folded, how many there are in all,
+/// and the key's line for it.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct FoldedAnchor {
+    /// The occurrences folded so far.
+    pub folded: u64,
+    /// None where it isn't known yet, or where the anchor's fold refused or failed: its `key` says
+    /// which.
+    pub total: Option<u64>,
+    /// The key's line, as drawn: the count, or what the fold waits for, or why it refuses, or
+    /// that it failed.
+    pub key: String,
 }
 
 /// The note the reader clicked in the lane of notes in a frame. The graph shows it, as the web
@@ -1099,6 +1189,8 @@ struct Memory {
     holding: bool,
     /// The grip's or the bar's drag under way.
     shape_drag: Option<shaping::ShapeDrag>,
+    /// The last frame showed a persistence table: a frame without one drops its fold.
+    folding: bool,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -1200,6 +1292,34 @@ fn inside(w: Range<i64>, extent: Option<&Range<i64>>) -> Range<i64> {
         }
         None => w,
     }
+}
+
+/// `view`'s window moved `by` points along time, held inside `held` where it fits there; None
+/// where it stays. `rest` carries the part of a tick not yet moved from one pan to the next.
+fn panned(view: &View, by: f32, rest: &mut f64, held: Option<&Range<i64>>) -> Option<Range<i64>> {
+    let ticks = *rest - f64::from(by) * view.per;
+    let whole = ticks.round();
+    *rest = ticks - whole;
+    if whole == 0.0 {
+        return None;
+    }
+    let (w, by) = (&view.window, whole as i64);
+    let to = inside(w.start.saturating_add(by)..w.end.saturating_add(by), held);
+    if to == *w {
+        *rest = 0.0;
+        return None;
+    }
+    Some(to)
+}
+
+/// Window `w` moved along time by ← or →, an eighth of its span or half with Shift, held inside
+/// `held` where it fits there.
+fn stepped(w: &Range<i64>, key: Key, shift: bool, held: Option<&Range<i64>>) -> Range<i64> {
+    let by = PAN_STEP[usize::from(shift)];
+    let by = if key == Key::ArrowLeft { -by } else { by };
+    let span = w.end - w.start;
+    let start = w.start.saturating_add((span as f64 * by).round() as i64);
+    inside(start..start.saturating_add(span), held)
 }
 
 /// The keys a row's height handle takes with the focus.
@@ -1776,21 +1896,9 @@ impl<'a> Graph<'a> {
     /// Moves the window `view` shows `by` points along time, held inside the recording so far
     /// where it fits there. A window held where it is stays as it was, followed or not.
     fn pan(&mut self, view: &View, by: f32, extent: Option<&Range<i64>>, memory: &mut Memory) {
-        let ticks = memory.pan - f64::from(by) * view.per;
-        let whole = ticks.round();
-        memory.pan = ticks - whole;
-        if whole != 0.0 {
-            let by = whole as i64;
-            let w = &view.window;
-            let held = self.recorded(extent);
-            let to = inside(
-                w.start.saturating_add(by)..w.end.saturating_add(by),
-                held.as_ref(),
-            );
-            match to == *w {
-                true => memory.pan = 0.0,
-                false => self.moved(to),
-            }
+        let held = self.recorded(extent);
+        if let Some(to) = panned(view, by, &mut memory.pan, held.as_ref()) {
+            self.moved(to);
         }
     }
 
@@ -1890,39 +1998,13 @@ impl<'a> Graph<'a> {
             ..
         } = *frame;
         let (plot, live) = (layout.plot, toggle.is_some());
-        let pointer = ui.input(|i| i.pointer.hover_pos());
         let r = response.rect;
         let area = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + self.tracks));
-        // Read from the pointer: `contains_pointer` still holds in the frame it leaves the window.
-        let over = pointer.is_some() && ui.rect_contains_pointer(area);
-        if !over {
-            memory.armed = false;
-        } else if ui.input(|i| i.pointer.any_pressed()) {
-            memory.armed = true;
+        let (zooms, sideways) = self.wheel(ui, area, plot.left(), on_scale, &mut memory.armed);
+        for (x, factor) in zooms.into_iter().flatten() {
+            self.zoom(target, x, factor, live, extent);
         }
-        if over
-            && !on_scale
-            && let Some(p) = pointer
-        {
-            let factor = ui.input(|i| i.zoom_delta_2d().x);
-            if factor != 1.0 {
-                self.zoom(target, p.x, factor, live, extent);
-            }
-        }
-        let mut sideways = 0.0;
-        if over && let Some(p) = pointer.filter(|p| p.x >= plot.left()) {
-            let scroll = ui.input(|i| i.smooth_scroll_delta);
-            if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() {
-                if !self.wheel_after_press || memory.armed {
-                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
-                    self.zoom(target, p.x, (scroll.y * speed).exp(), live, extent);
-                }
-            } else if scroll.x != 0.0 {
-                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                sideways = scroll.x;
-            }
-        }
+        let pointer = ui.input(|i| i.pointer.hover_pos());
         let clamp = |x: f32| x.clamp(plot.left(), plot.right());
         let tick = |x: f32| view.tick(clamp(x)).round() as i64;
         let time = ui.input(|i| i.time);
@@ -1977,6 +2059,50 @@ impl<'a> Graph<'a> {
         if sideways + by != 0.0 {
             self.pan(target, sideways + by, extent, memory);
         }
+    }
+
+    /// Time's wheel and pinch over `area`, whose plot starts at `left`: a pinch, or Ctrl or Cmd
+    /// with the wheel, anywhere off a value scale (`on_scale`); right of the names column, the
+    /// wheel turned up or down, unless `wheel_after_press` holds it until `armed`, and turned
+    /// sideways, or with Shift, which pans. Each zoom about the pointer's x by its factor, the
+    /// pinch's then the wheel's, and how far the wheel pans, in points. `armed` is set by a press
+    /// in the area and cleared as the pointer leaves it.
+    fn wheel(
+        &self,
+        ui: &Ui,
+        area: Rect,
+        left: f32,
+        on_scale: bool,
+        armed: &mut bool,
+    ) -> ([Option<(f32, f32)>; 2], f32) {
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        // Read from the pointer: `contains_pointer` still holds in the frame it leaves the window.
+        let over = pointer.is_some() && ui.rect_contains_pointer(area);
+        if !over {
+            *armed = false;
+        } else if ui.input(|i| i.pointer.any_pressed()) {
+            *armed = true;
+        }
+        let Some(p) = pointer.filter(|_| over) else {
+            return ([None, None], 0.0);
+        };
+        let pinch = ui.input(|i| i.zoom_delta_2d().x);
+        let mut zooms = [(!on_scale && pinch != 1.0).then_some((p.x, pinch)), None];
+        let mut sideways = 0.0;
+        if p.x >= left {
+            let scroll = ui.input(|i| i.smooth_scroll_delta);
+            if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() {
+                if !self.wheel_after_press || *armed {
+                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
+                    zooms[1] = Some((p.x, (scroll.y * speed).exp()));
+                }
+            } else if scroll.x != 0.0 {
+                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                sideways = scroll.x;
+            }
+        }
+        (zooms, sideways)
     }
 
     /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows or
@@ -2069,6 +2195,35 @@ impl<'a> Graph<'a> {
         o.traces.iter().map(|&(t, _)| (t, shared)).collect()
     }
 
+    /// A value scale over `rect`: a Tab stop that takes its gestures, under a hand that grabs, or
+    /// with `value_gestures` off one that only hovers.
+    fn scale_widget(&self, ui: &Ui, rect: Rect, id: egui::Id) -> Response {
+        if !self.values {
+            return ui.interact(rect, id, Sense::hover());
+        }
+        let scale = ui.interact(rect, id, Sense::click_and_drag());
+        let icon = match scale.dragged() {
+            true => CursorIcon::Grabbing,
+            false => CursorIcon::Grab,
+        };
+        scale.on_hover_and_drag_cursor(icon)
+    }
+
+    /// What a value scale under the pointer zooms its values by this frame: a pinch's factor,
+    /// times the wheel's turned up or down, which it takes, as time's is held by
+    /// `wheel_after_press` until `armed`, a press in the graph since the pointer came onto it.
+    fn scale_zoom(&self, ui: &Ui, armed: bool) -> f32 {
+        let (pinch, scroll) = ui.input(|i| (i.zoom_delta_2d().y, i.smooth_scroll_delta));
+        let mut factor = pinch;
+        if scroll.y != 0.0 && scroll.y.abs() >= scroll.x.abs() && (!self.wheel_after_press || armed)
+        {
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+            let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
+            factor *= (scroll.y * speed).exp();
+        }
+        factor
+    }
+
     /// Fixes each trace of `scales` (`scales_of`) at its range of `to`.
     fn set_scales(&mut self, scales: &[(usize, Scale)], to: &[ValueRange]) {
         for (&(t, _), r) in scales.iter().zip(to) {
@@ -2137,16 +2292,7 @@ impl<'a> Graph<'a> {
             if let Some(p) = ui.input(|i| i.pointer.hover_pos())
                 && ui.rect_contains_pointer(scale.rect)
             {
-                let (pinch, scroll) = ui.input(|i| (i.zoom_delta_2d().y, i.smooth_scroll_delta));
-                let mut factor = pinch;
-                if scroll.y != 0.0
-                    && scroll.y.abs() >= scroll.x.abs()
-                    && (!self.wheel_after_press || memory.armed)
-                {
-                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                    let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
-                    factor *= (scroll.y * speed).exp();
-                }
+                let factor = self.scale_zoom(ui, memory.armed);
                 if factor != 1.0 {
                     let s = scales_of(self, row);
                     let place = s[0].1.place_at(p.y);
@@ -2240,9 +2386,10 @@ impl<'a> Graph<'a> {
             let middle = plot.center().x;
             match key {
                 Key::ArrowLeft | Key::ArrowRight => {
-                    let by = PAN_STEP[usize::from(shift)];
-                    let by = if key == Key::ArrowLeft { -by } else { by };
-                    self.step_along(&target.window, by, extent);
+                    let held = self.recorded(extent);
+                    self.moved(stepped(&target.window, key, shift, held.as_ref()));
+                    // As a window the reader moved: it glides there.
+                    self.glide = true;
                 }
                 Key::ArrowUp | Key::Plus | Key::Equals => {
                     self.zoom(&target, middle, STEP_ZOOM, live, extent);
@@ -2256,16 +2403,6 @@ impl<'a> Graph<'a> {
             }
         }
         enter
-    }
-
-    /// Moves window `w` `by` its span along time, held inside the recording so far where it fits
-    /// there, as a window the reader moved: it glides there.
-    fn step_along(&mut self, w: &Range<i64>, by: f64, extent: Option<&Range<i64>>) {
-        let span = w.end - w.start;
-        let start = w.start.saturating_add((span as f64 * by).round() as i64);
-        let held = self.recorded(extent);
-        self.moved(inside(start..start.saturating_add(span), held.as_ref()));
-        self.glide = true;
     }
 
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
@@ -2484,16 +2621,23 @@ impl<'a> Graph<'a> {
     /// them first, and drops the pulse measured and the one waiting on its measurement: both were
     /// read at the moves before.
     fn shape_moves(&self, facts: &Facts, held: Option<&Held>, memory: &mut Memory) -> Shifts {
-        let Some(shape) = self.shape.as_deref() else {
+        let Some(live) = self.give_moves(facts, memory) else {
             return Shifts::default();
         };
+        held.map_or_else(Shifts::default, |h| Shifts::of_moves(&live, &h.moves))
+    }
+
+    /// The shape's moves, given to the viewer where they differ from those it reads with and no
+    /// drag holds them; None without `shaping`.
+    fn give_moves(&self, facts: &Facts, memory: &mut Memory) -> Option<Vec<(usize, i64)>> {
+        let shape = self.shape.as_deref()?;
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
         if !memory.holding && self.viewer.asked().as_deref() != Some(&live[..]) {
             self.viewer.shape(live.clone());
             (memory.rest, memory.measured) = (None, None);
         }
-        held.map_or_else(Shifts::default, |h| Shifts::of_moves(&live, &h.moves))
+        Some(live)
     }
 
     /// Row `r`'s name: its channel's as shown, or its overlaid row's label (`row_label`).
@@ -2656,9 +2800,17 @@ impl Widget for Graph<'_> {
         let started = Instant::now();
         let _span = tracing::debug_span!("graph").entered();
         let id = ui.make_persistent_id(self.id_salt);
+        if let Some(table) = self.persistence {
+            return self.persistence_ui(ui, id, table);
+        }
         let facts = self.viewer.facts();
         let (held, asking) = self.viewer.held_asking();
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        if memory.folding {
+            self.viewer.fold(None);
+            persistence::forget(ui, id);
+            memory.folding = false;
+        }
         let notes = self.notes_laid_out(&facts, &mut memory);
         let layout = self.layout(ui, &facts, notes);
         // The bars where the last frame drew them, where a press lands.
@@ -3010,7 +3162,12 @@ impl Widget for Graph<'_> {
                 size, one_size, probed, tall, p, &layout, visible, live, band,
             );
             let galleys = if on_one { one } else { many };
-            probe::paint(ui, id, probed, galleys, on_one, rect, visible, self.palette);
+            let said = (
+                probed.name.as_str(),
+                &probed.reading.lines[..],
+                &probed.swatches[..],
+            );
+            probe::paint(ui, id, said, galleys, on_one, rect, visible, self.palette);
             #[cfg(test)]
             {
                 placed = Some(rect);
@@ -3032,6 +3189,7 @@ impl Widget for Graph<'_> {
             clicked_note,
             shape_change,
             entered,
+            persistence: None,
             y: traces.first().map_or_else(
                 || {
                     let y = match self.state.y {
@@ -3117,16 +3275,7 @@ impl Graph<'_> {
                     pos2(layout.gutter.left(), rect.top()),
                     pos2(layout.gutter.right(), rect.bottom()),
                 );
-                let scale_id = scale_id(id, channel);
-                if !self.values {
-                    return (i, ui.interact(gutter, scale_id, Sense::hover()));
-                }
-                let scale = ui.interact(gutter, scale_id, Sense::click_and_drag());
-                let icon = match scale.dragged() {
-                    true => CursorIcon::Grabbing,
-                    false => CursorIcon::Grab,
-                };
-                (i, scale.on_hover_and_drag_cursor(icon))
+                (i, self.scale_widget(ui, gutter, scale_id(id, channel)))
             })
             .collect();
         (response, drag, tracks, scales)
@@ -3404,10 +3553,15 @@ impl Graph<'_> {
     /// where the host gave it cursors, or Enter where it selects a decoded item; the arrows drawn
     /// as arrows where `arrows`, else in words.
     fn keys_said(&self, arrows: bool) -> String {
-        let mut said = String::from(match arrows {
-            true => "← → pan, ↑ ↓ zoom, Home fits",
-            false => "left and right arrows pan, up and down zoom, Home fits",
-        });
+        self.keys_said_home(arrows, "fits")
+    }
+
+    /// `keys_said`, with what Home does in `home`'s words.
+    fn keys_said_home(&self, arrows: bool, home: &str) -> String {
+        let mut said = match arrows {
+            true => format!("← → pan, ↑ ↓ zoom, Home {home}"),
+            false => format!("left and right arrows pan, up and down zoom, Home {home}"),
+        };
         if self.cursors.is_some() {
             said.push_str(", Enter places a cursor, Esc clears");
         } else if self.items_on_enter {
@@ -3419,8 +3573,12 @@ impl Graph<'_> {
     /// `hint` over the middle of the rows in ink, the page's ground in its words, as the web
     /// view's: fading in and out over an ease unless `motion` is off.
     fn paint_hint(&self, ui: &Ui, layout: &Layout, hint: &Hint, time: f64) {
+        self.paint_hint_over(ui, layout.plot, layout.rect, hint, time);
+    }
+
+    /// `paint_hint` over `rows`, clipped to `rect`.
+    fn paint_hint_over(&self, ui: &Ui, rows: Rect, rect: Rect, hint: &Hint, time: f64) {
         let p = self.palette;
-        let rows = layout.plot;
         let (alpha, fading) = match self.motion {
             true => {
                 let k = ((time - hint.since).min(hint.until - time) / EASE).clamp(0.0, 1.0);
@@ -3430,9 +3588,7 @@ impl Graph<'_> {
         };
         let pad = vec2(12.0, 6.0);
         let wrap = (rows.width() - 24.0 - 2.0 * pad.x).max(1.0);
-        let painter = ui
-            .painter()
-            .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let galley = painter.layout(hint.text.clone(), p.labels.clone(), p.surface, wrap);
         let rect = Rect::from_center_size(rows.center(), galley.size() + 2.0 * pad);
         painter.rect_filled(rect, 6.0, p.ink.gamma_multiply(alpha));

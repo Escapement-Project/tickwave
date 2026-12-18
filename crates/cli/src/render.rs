@@ -283,7 +283,7 @@ fn fold(
     colours: Colours,
 ) -> Result<()> {
     let path = &asked.recording;
-    let decode = match crate::persistence::decodes(rec, &table)? {
+    let decode = match table.decodes(rec)? {
         true => Decode::bind(rec, registry, None, None)?,
         false => None,
     };

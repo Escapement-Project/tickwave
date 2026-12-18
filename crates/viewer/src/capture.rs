@@ -9,13 +9,14 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations::{self, Analysis, MeasureKind};
 use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::persistence::readout_words;
 use escapement_tickwave_egui::view::readouts::{
     Measure, Reading, format_interval, format_rate, measure_reading,
 };
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Decode, DecodeOptions, DecodeState, Graph, Notes, Palette, Place, ShapeChange, Shown,
-    Step, Strip, TraceState, UNDER, ViewState, Viewer, ViewerOptions, Window, Y,
+    Cursors, Decode, DecodeOptions, DecodeState, Folded, Graph, Notes, Palette, Place, ShapeChange,
+    Shown, Step, Strip, TraceState, UNDER, ViewState, Viewer, ViewerOptions, Window, Y,
 };
 
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
@@ -41,6 +42,15 @@ const VIEW: [(&str, egui::Key, &str); 3] = [
     ("Zoom in", egui::Key::ArrowUp, "↑"),
     ("Zoom out", egui::Key::ArrowDown, "↓"),
 ];
+/// The Fit item's words while a persistence view shows: the web view's.
+const FIT_AROUND: &str = "Fit the window around each occurrence";
+/// The picker's words while no persistence view shows, and its first item's.
+const PERSISTENCE: &str = "Persistence";
+const NO_TABLE: &str = "None";
+/// What the picker is, as a screen reader names it: the web's label for its select.
+const PICKER_NAME: &str = "Persistence view";
+/// The most the picker takes across, for a table whose label is long.
+const PICKER_MOST: f32 = 240.0;
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -119,6 +129,15 @@ pub struct Capture {
     fitted: bool,
     /// The recording's details, a label and a value a row, worked out as it opened.
     details: Vec<(String, String)>,
+    /// The persistence views the sidecar declares, each its id and label, in file order: read as
+    /// the capture opens and each time the viewer takes another sidecar.
+    tables: Vec<(String, String)>,
+    /// The persistence view shown in the graph's place, by its id.
+    persistence: Option<String>,
+    /// Why the persistence view asked for doesn't show: the sidecar has no such table.
+    persistence_problem: Option<String>,
+    /// What the persistence view drew last: its marks, for the readout.
+    folded: Option<Folded>,
     /// View → Recording details: the details' panel is shown.
     details_open: bool,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
@@ -429,6 +448,10 @@ impl Capture {
             fitted: false,
             details,
             details_open: false,
+            tables: Vec::new(),
+            persistence: None,
+            persistence_problem: None,
+            folded: None,
             #[cfg(feature = "figures")]
             drawn: String::new(),
             #[cfg(feature = "figures")]
@@ -437,6 +460,7 @@ impl Capture {
         if !recipe.analyses.is_empty() {
             capture.start_decode(ctx, recipe);
         }
+        capture.read_tables();
         // The catalog the stepper and the Annotations panel read, on a worker from the first
         // frame.
         capture.navigation.load(ctx, Arc::clone(&capture.viewer));
@@ -461,6 +485,59 @@ impl Capture {
         if let Some(id) = target.id {
             self.target = Some(id);
         }
+        if let Some(id) = target.persistence {
+            self.show_table(Some(id));
+        }
+    }
+
+    /// The persistence views the sidecar the viewer reads declares, read again: where the one
+    /// shown is gone, the rows show again and the toolbar's line says why.
+    fn read_tables(&mut self) {
+        let channels = &self.channels;
+        let label = |t: &escapement_tickwave_egui::view::persistence::Persistence| {
+            // As the web's `tableLabel`: its own, else every trace's channel joined.
+            t.label().map(str::to_owned).unwrap_or_else(|| {
+                (t.traces().iter())
+                    .filter_map(|tr| channels.get(tr.channel()).map(|c| c.name.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            })
+        };
+        let read = self.viewer.recording(|r| r.persistences());
+        self.tables = (read.unwrap_or_default().iter())
+            .map(|t| (t.id().to_owned(), label(t)))
+            .collect();
+        self.show_table(self.persistence.clone());
+    }
+
+    /// Shows the persistence view `id` in the graph's place, or the rows with None; one the
+    /// sidecar doesn't declare shows the rows, and the toolbar's line says so.
+    fn show_table(&mut self, id: Option<String>) {
+        self.persistence_problem = None;
+        self.persistence = match id {
+            Some(id) if !self.tables.iter().any(|(t, _)| *t == id) => {
+                self.persistence_problem = Some(format!(
+                    "Persistence: the sidecar has no [[persistence]] table {id:?}"
+                ));
+                None
+            }
+            id => id,
+        };
+        if self.persistence.is_none() {
+            self.folded = None;
+        }
+    }
+
+    /// The persistence view shown, by its table's id.
+    #[cfg(test)]
+    pub fn persistence(&self) -> Option<&str> {
+        self.persistence.as_deref()
+    }
+
+    /// Shows the persistence view `shown` shows, for Open annotations…: a sidecar opened over the
+    /// capture keeps the table where it still declares it.
+    pub fn carry_table(&mut self, shown: &Capture) {
+        self.show_table(shown.persistence.clone());
     }
 
     fn focus_span(&mut self, span: std::ops::Range<i64>) {
@@ -540,6 +617,7 @@ impl Capture {
         match self.editing.poll(ui.ctx()) {
             Some(Landed::Shown { aliases }) => {
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
+                self.read_tables();
                 *self.viewed() = self.read_sidecar();
                 if aliases {
                     self.restart_decode();
@@ -548,6 +626,7 @@ impl Capture {
             Some(Landed::Discarded { aliases, tables }) => {
                 self.carried_in = None;
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
+                self.read_tables();
                 *self.viewed() = self.read_sidecar();
                 self.take_back_decoders(ui.ctx(), aliases, &tables);
             }
@@ -1102,6 +1181,10 @@ impl Capture {
         ui.menu_button("View", |ui| {
             // Each does what its key does on the focused plot, which the graph takes as it draws.
             for (words, key, shows) in VIEW {
+                let words = match (key, &self.persistence) {
+                    (egui::Key::Home, Some(_)) => FIT_AROUND,
+                    _ => words,
+                };
                 if ui
                     .add(egui::Button::new(words).shortcut_text(shows))
                     .clicked()
@@ -1129,8 +1212,18 @@ impl Capture {
             },
         };
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
+        // Under a persistence view the stepper keeps its room and takes nothing: it steps the
+        // timeline's window.
+        let shown = self.persistence.is_none();
         let go = crate::group(ui, "stepper", |ui| {
-            (self.stepper).ui(ui, palette, &self.navigation, &decoded, &window)
+            let builder = match shown {
+                true => egui::UiBuilder::new(),
+                false => egui::UiBuilder::new().invisible(),
+            };
+            ui.scope_builder(builder, |ui| {
+                (self.stepper).ui(ui, palette, &self.navigation, &decoded, &window)
+            })
+            .inner
         });
         match go {
             Some(Go::Annotation { id, span }) => {
@@ -1142,6 +1235,54 @@ impl Capture {
                 }
             }
             None => {}
+        }
+    }
+
+    /// The persistence view's picker, the toolbar's last control, where the sidecar declares any:
+    /// "Persistence" while the rows show, else the table's label; None and each table's label in
+    /// its list. As wide as the widest of its words, at most `PICKER_MOST`, so it holds its place
+    /// as the choice changes. Named "Persistence view", the web's label, its value the words it
+    /// shows; it draws no label of its own.
+    pub fn picker(&mut self, ui: &mut egui::Ui) {
+        if self.tables.is_empty() {
+            return;
+        }
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let width = |text: &str| {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE);
+            galley.size().x
+        };
+        let widest = (self.tables.iter())
+            .map(|(_, label)| width(label))
+            .fold(width(PERSISTENCE).max(width(NO_TABLE)), f32::max);
+        let shown = (self.persistence.as_ref())
+            .and_then(|id| self.tables.iter().find(|(t, _)| t == id))
+            .map_or(PERSISTENCE, |(_, label)| label.as_str())
+            .to_owned();
+        let mut chosen = self.persistence.clone();
+        let value = shown.clone();
+        // Its button's words, then a gap and the icon, padded either side.
+        let sp = ui.spacing();
+        let icon = sp.item_spacing.x + sp.icon_spacing + sp.icon_width + 2.0 * sp.button_padding.x;
+        let picked = egui::ComboBox::from_id_salt("persistence")
+            .selected_text(shown)
+            .width((widest + icon).min(PICKER_MOST))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, None, NO_TABLE);
+                for (id, label) in &self.tables {
+                    ui.selectable_value(&mut chosen, Some(id.clone()), label);
+                }
+            });
+        let enabled = ui.is_enabled();
+        picked.response.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, PICKER_NAME);
+            info.current_text_value = Some(value.clone());
+            info
+        });
+        if chosen != self.persistence {
+            self.show_table(chosen);
         }
     }
 
@@ -1551,6 +1692,7 @@ impl Capture {
                     .map(|why| format!("Data did not load: {why}"))
             })
             .or_else(|| self.navigation_problem.clone())
+            .or_else(|| self.persistence_problem.clone())
             .or_else(|| {
                 self.decode_problem
                     .as_ref()
@@ -1673,7 +1815,8 @@ impl Capture {
         let readout_space = readout_height + ui.spacing().item_spacing.y + measurements_space;
         // With no channel shown there is no graph to take it.
         let press = self.press.take();
-        if self.traces.is_empty() && self.lanes.is_empty() {
+        // A persistence view shows its table's channels, whichever the reader chose.
+        if self.traces.is_empty() && self.lanes.is_empty() && self.persistence.is_none() {
             self.cursors.poll();
             ui.allocate_ui_with_layout(
                 egui::vec2(
@@ -1731,7 +1874,8 @@ impl Capture {
                         .cursors(&mut self.cursors)
                         .press(press)
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
-                        .value_gestures(!self.fitted);
+                        .value_gestures(!self.fitted)
+                        .persistence(self.persistence.as_deref());
                 if let Some(shaping) = &mut self.shaping {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
@@ -1752,7 +1896,9 @@ impl Capture {
                 } else {
                     ui.add(graph)
                 };
-                if let Some(shown) = Graph::shown(&response) {
+                let shown = Graph::shown(&response);
+                self.folded = shown.as_ref().and_then(|s| s.persistence.clone());
+                if let Some(shown) = shown {
                     scroll_names(ui, &shown);
                     if let Some(change) = shown.shape_change {
                         self.follow_shape(change);
@@ -1780,10 +1926,42 @@ impl Capture {
                     }
                 }
             });
-        if has_trace {
-            ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
+        // Under a persistence view the strip keeps its room: it moves the timeline's window.
+        match (has_trace, self.persistence.is_some()) {
+            (true, false) => {
+                ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
+            }
+            (true, true) => {
+                ui.allocate_space(egui::vec2(ui.available_width(), STRIP_HEIGHT));
+            }
+            (false, _) => {}
         }
         self.cursor_readout(ui, palette, readout_height, most);
+    }
+
+    /// The persistence view's marks as the readout gives them; None while the rows show.
+    fn view_marks(&self) -> Option<ViewMarks> {
+        self.persistence.as_ref()?;
+        let f = self.folded.as_ref();
+        let [a, b] = f.map_or([None, None], |f| f.cursors);
+        let selection = f
+            .and_then(|f| f.selection.as_ref())
+            .map(|s| (s.start, s.end));
+        let mut lines = readout_words(a, b, selection, self.timebase, self.cursor_step).into_iter();
+        let line = |l: &[(&str, String)]| {
+            Line(
+                l.iter()
+                    .flat_map(|(name, value)| [words(*name), figures(value.clone())])
+                    .collect(),
+            )
+        };
+        let slots = a.and_then(|_| lines.next()).unwrap_or_default();
+        let span = selection.and_then(|_| lines.next()).map(|l| line(&l));
+        Some(ViewMarks {
+            cursor: a.map(|_| line(&slots)),
+            span,
+            slots,
+        })
     }
 
     /// The decode record line, as the web view's: why the decode record doesn't give every
@@ -1875,9 +2053,31 @@ impl Capture {
         });
         let answer = self.viewer.answer();
         let mut measurements = std::mem::take(&mut self.measurements);
+        // Under a persistence view, the view's own marks: its cursor line in the slots, the
+        // selection's line in the panel, both from the anchor (Q9).
+        let view = self.view_marks();
+        // Whether there is a cursor line, and a selection's.
+        let (cursor, span) = match &view {
+            Some(v) => (v.cursor.is_some(), v.span.is_some()),
+            None => (a.is_some(), self.state.selection.is_some()),
+        };
         // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
         // panel's only line is the selection's.
-        let copyable = a.is_some() || (open && self.state.selection.is_some());
+        let copyable = cursor || (open && span);
+        let slots = match &view {
+            Some(v) => ["A", "B", "B \u{2212} A"].map(|name| {
+                let figure = v.slots.iter().find(|(n, _)| *n == name);
+                (name, figure.map(|(_, value)| value.clone()))
+            }),
+            None => {
+                let at = |t| format_interval(t, self.timebase, self.cursor_step);
+                [
+                    ("A", a.map(at)),
+                    ("B", b.map(at)),
+                    ("Δt", delta.map(|t| self.delta(t))),
+                ]
+            }
+        };
         let mut copy = false;
         ui.horizontal(|ui| {
             let button_width = 56.0;
@@ -1889,16 +2089,8 @@ impl Capture {
                 - 5.0 * ui.spacing().item_spacing.x)
                 / 4.0)
                 .clamp(0.0, 164.0);
-            for (name, ticks, width) in
-                [("A", a, width), ("B", b, width), ("Δt", delta, 2.0 * width)]
-            {
-                let time = ticks.map_or_else(
-                    || NONE.into(),
-                    |ticks| match name {
-                        "Δt" => self.delta(ticks),
-                        _ => format_interval(ticks, self.timebase, self.cursor_step),
-                    },
-                );
+            for ((name, time), width) in slots.into_iter().zip([width, width, 2.0 * width]) {
+                let time = time.unwrap_or_else(|| NONE.into());
                 let text =
                     egui::RichText::new(format!("{name}  {time}")).font(palette.figures.clone());
                 let label = ui
@@ -1912,20 +2104,26 @@ impl Capture {
                     )
                     .inner;
                 live(ui, label.id);
-                if a.is_none() {
+                if view.is_none() && a.is_none() {
                     label.on_hover_text("Click the plot to place A, then B");
                 }
             }
             if ui
                 .add_enabled(
-                    a.is_some() || self.state.selection.is_some(),
+                    cursor || span,
                     egui::Button::new("Clear").min_size(egui::vec2(button_width, height)),
                 )
                 .on_hover_text("Clear cursors and selection")
                 .clicked()
             {
-                self.cursors.clear();
-                self.state.selection = None;
+                match view {
+                    // The view's own marks, which the graph clears as it takes the key (E4).
+                    Some(_) => self.press = Some(egui::Key::Escape),
+                    None => {
+                        self.cursors.clear();
+                        self.state.selection = None;
+                    }
+                }
                 ui.request_repaint();
             }
             copy = ui
@@ -1946,9 +2144,19 @@ impl Capture {
             }
         });
         let shown = self.readout(answer.as_deref());
-        measurements.update(ui.ctx(), &self.viewer, &shown);
+        if view.is_none() {
+            measurements.update(ui.ctx(), &self.viewer, &shown);
+        }
         if copy {
-            ui.ctx().copy_text(self.copied(&measurements, &shown));
+            let text = match &view {
+                Some(v) => {
+                    let span = v.span.as_ref().filter(|_| measurements.open);
+                    let lines: Vec<String> = v.cursor.iter().chain(span).map(Line::text).collect();
+                    lines.join("\n")
+                }
+                None => self.copied(&measurements, &shown),
+            };
+            ui.ctx().copy_text(text);
         }
         if let Some(rect) = panel.filter(|_| measurements.open) {
             let mut panel = ui.new_child(
@@ -1958,7 +2166,15 @@ impl Capture {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             panel.shrink_clip_rect(rect);
-            measurements.show(&mut panel, palette, &shown, most);
+            match &view {
+                // A fold's selection, not a recording's: no periods or edge counts.
+                Some(v) => {
+                    if let Some(span) = &v.span {
+                        span.show(&mut panel, palette);
+                    }
+                }
+                None => measurements.show(&mut panel, palette, &shown, most),
+            }
         }
         #[cfg(feature = "figures")]
         let read = measurements.open.then(|| {
@@ -1973,6 +2189,14 @@ impl Capture {
         }
         self.measurements = measurements;
     }
+}
+
+/// A persistence view's marks as the readout gives them, from the anchor in `readout_words`'
+/// words: its cursor line's figures, each with its name, and its cursor and selection lines.
+struct ViewMarks {
+    slots: Vec<(&'static str, String)>,
+    cursor: Option<Line>,
+    span: Option<Line>,
 }
 
 /// The record line's words, its share decoded in the figures font, as the web sets it in tabular
@@ -2355,7 +2579,10 @@ channels = ["P", "DIO0", "I", "under_range"]
             let capture = &mut self.capture;
             capture.poll_navigation();
             self.ctx.run_ui(input, |ui| {
-                ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
+                ui.horizontal_wrapped(|ui| {
+                    capture.controls(ui, &palette);
+                    capture.picker(ui);
+                });
                 capture.show(ui, &palette);
                 capture.home(ui.ctx());
             })
@@ -2383,7 +2610,10 @@ channels = ["P", "DIO0", "I", "under_range"]
             annotation_edit::tests::as_frame(|| {
                 capture.poll_navigation();
                 ctx.run_ui(input, |ui| {
-                    ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
+                    ui.horizontal_wrapped(|ui| {
+                        capture.controls(ui, &palette);
+                        capture.picker(ui);
+                    });
                     capture.sidecar_problems(ui);
                     capture.editor_panel(ui, None, &palette);
                     capture.annotation_panel(ui, &palette);
@@ -2433,7 +2663,10 @@ channels = ["P", "DIO0", "I", "under_range"]
             let capture = &mut self.capture;
             capture.poll_navigation();
             let out = self.ctx.run_ui(input, |ui| {
-                ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
+                ui.horizontal_wrapped(|ui| {
+                    capture.controls(ui, &palette);
+                    capture.picker(ui);
+                });
                 capture.show(ui, &palette);
                 capture.home(ui.ctx());
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
@@ -2820,7 +3053,10 @@ channels = ["I", "range", "under_range", "DIO0"]
                     ..Default::default()
                 };
                 ctx.run_ui(input, |ui| {
-                    ui.horizontal_wrapped(|ui| capture.controls(ui, &palette));
+                    ui.horizontal_wrapped(|ui| {
+                        capture.controls(ui, &palette);
+                        capture.picker(ui);
+                    });
                     capture.show(ui, &palette);
                     capture.home(ui.ctx());
                     escapement_tickwave_desktop::focus_ring(ui.ctx());
@@ -3108,6 +3344,7 @@ channels = ["I", "range", "under_range", "DIO0"]
         capture.open_at(OpenAt {
             id: None,
             window: Some(navigation::parse_window("376ms..378ms").unwrap()),
+            persistence: None,
         });
         assert_eq!(capture.state.window, Window::At(376_000_000..378_000_000));
         let nodes = capture.catalogued();
@@ -6425,6 +6662,7 @@ label = "First read"
         capture.open_at(OpenAt {
             id: Some(id.to_owned()),
             window: window.map(|span| navigation::parse_window(span).unwrap()),
+            persistence: None,
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -6435,5 +6673,356 @@ label = "First read"
             assert!(Instant::now() < deadline, "still finding {id}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// The overlaid fixture's sidecar with two persistence views, "en" (EN's edges, no label) and
+    /// "rails" (labelled Rails), and `more` after them, written into `dir`.
+    fn tabled_sidecar(dir: &Path, more: &str) -> PathBuf {
+        let bytes = fs::read(fixture("overlaid.tickwave")).unwrap();
+        let id = escapement_tickwave_egui::view::format::decode::Footer::parse_file(&bytes)
+            .unwrap()
+            .header
+            .content_id;
+        let text = format!(
+            "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\n\
+             [[persistence]]\nid = \"en\"\nanchor = \"EN:edge\"\naround = \"-2ms..4ms\"\n\
+             traces = [{{ channel = \"EN\" }}]\n\n\
+             [[persistence]]\nid = \"rails\"\nlabel = \"Rails\"\nanchor = \"EN:edge\"\n\
+             around = \"-2ms..4ms\"\nscale = \"shared\"\n\
+             traces = [{{ channel = \"V5\" }}, {{ channel = \"V3\" }}]\n{more}"
+        );
+        let path = dir.join("tabled.annotations.toml");
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// The overlaid fixture opened with `tabled_sidecar`, on a screen 1400 by 900.
+    fn tabled(dir: &Path) -> Scene {
+        let sidecar = tabled_sidecar(dir, "");
+        Scene::open(
+            fixture("overlaid.tickwave"),
+            Some(sidecar),
+            egui::vec2(1400.0, 900.0),
+        )
+    }
+
+    /// The drawn text `text`'s rect, the first from the top.
+    fn drawn_text(texts: &[(String, egui::Rect)], text: &str) -> Option<egui::Rect> {
+        texts.iter().find(|(t, _)| t == text).map(|(_, r)| *r)
+    }
+
+    /// Whole frames until the persistence view's fold is complete.
+    fn folded_whole(scene: &mut Scene) -> Folded {
+        scene.until("the fold complete", |s| {
+            s.folded.as_ref().is_some_and(|f| f.complete)
+        });
+        scene.whole(vec![]);
+        scene.folded.clone().unwrap()
+    }
+
+    /// The picker, the toolbar's last control, offers the sidecar's tables where it declares any:
+    /// "Persistence" while the rows show, None and each table's label in its list, the label of
+    /// one without its own its traces' names. Picked, the table shows; None brings the rows back.
+    /// The fixture's own sidecar declares none, and no picker shows.
+    #[test]
+    fn the_picker_shows_the_sidecars_tables_and_none_goes_back() {
+        let mut plain = Scene::open(
+            fixture("overlaid.tickwave"),
+            None,
+            egui::vec2(1400.0, 900.0),
+        );
+        let (_, texts) = plain.seen();
+        assert!(
+            drawn_text(&texts, PERSISTENCE).is_none(),
+            "no picker without tables"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = tabled(dir.path());
+        assert_eq!(
+            scene.tables,
+            [
+                ("en".to_owned(), "EN".to_owned()),
+                ("rails".to_owned(), "Rails".to_owned())
+            ]
+        );
+        let (nodes, texts) = scene.seen();
+        let picker = drawn_text(&texts, PERSISTENCE).expect("the picker");
+        // The picker's node, by its name: AccessKit's nodes come in no set order.
+        fn node(nodes: &[Node]) -> Option<&Node> {
+            (nodes.iter())
+                .find(|n| n.role == egui::accesskit::Role::ComboBox && n.label == PICKER_NAME)
+        }
+        let combo = |nodes: &[Node]| node(nodes).map(|n| n.rect);
+        let box_was = combo(&nodes).expect("the picker's node");
+        assert!(
+            box_was.contains(picker.center()),
+            "{box_was:?} holds {picker:?}"
+        );
+        // A screen reader hears what the control is, then what it shows.
+        let named = |nodes: &[Node]| node(nodes).map(|n| n.value.clone());
+        assert_eq!(named(&nodes).as_deref(), Some(PERSISTENCE));
+        scene.click(picker.center());
+        let (_, texts) = scene.seen();
+        for item in [NO_TABLE, "EN", "Rails"] {
+            assert!(
+                drawn_text(&texts, item).is_some(),
+                "{item} in the list: {texts:?}"
+            );
+        }
+        scene.click(drawn_text(&texts, "Rails").unwrap().center());
+        assert_eq!(scene.persistence.as_deref(), Some("rails"));
+        let f = folded_whole(&mut scene);
+        assert_eq!(f.id, "rails");
+        let (nodes, texts) = scene.seen();
+        let shown = drawn_text(&texts, "Rails").expect("the picker says the table");
+        assert_eq!(
+            combo(&nodes),
+            Some(box_was),
+            "the picker holds its place and width"
+        );
+        assert_eq!(named(&nodes).as_deref(), Some("Rails"));
+        scene.click(shown.center());
+        let (_, texts) = scene.seen();
+        let none = (texts.iter()).rfind(|(t, _)| t == NO_TABLE).unwrap().1;
+        scene.click(none.center());
+        assert_eq!(scene.persistence, None);
+        scene.whole(vec![]);
+        assert!(scene.folded.is_none());
+    }
+
+    /// While a table shows, the stepper and the strip keep their room and draw nothing: the picker
+    /// after the stepper and the readout row under the strip stay where they were. The View menu's
+    /// Fit item says the web's words.
+    #[test]
+    fn the_stepper_and_strip_keep_their_room_under_a_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = tabled(dir.path());
+        scene.catalogued();
+        let combos = |nodes: &[Node]| {
+            (nodes.iter())
+                .filter(|n| n.role == egui::accesskit::Role::ComboBox)
+                .count()
+        };
+        let (nodes, texts) = scene.seen();
+        let picker = drawn_text(&texts, PERSISTENCE).unwrap();
+        let clear = at_node(&nodes, "Clear");
+        assert_eq!(combos(&nodes), 2, "the stepper's kind and the picker");
+        scene.show_table(Some("en".into()));
+        folded_whole(&mut scene);
+        let (nodes, texts) = scene.seen();
+        assert_eq!(combos(&nodes), 1, "the stepper draws nothing");
+        assert_eq!(
+            drawn_text(&texts, "EN").map(|r| r.left()),
+            Some(picker.left())
+        );
+        assert_eq!(at_node(&nodes, "Clear"), clear, "the readout row stays");
+        // Zoom in, then the Fit item in the web's words: the window around each occurrence.
+        scene.view_item("Zoom in");
+        let zoomed = scene.folded.as_ref().unwrap().window.clone();
+        assert!(zoomed.end - zoomed.start < 6000, "{zoomed:?}");
+        scene.view_item(FIT_AROUND);
+        assert_eq!(scene.folded.as_ref().unwrap().window, -2000..4000);
+    }
+
+    /// The node labelled `label`'s rect, the parts of a node's label after a no-break space
+    /// aside.
+    fn at_node(nodes: &[Node], label: &str) -> egui::Rect {
+        (nodes.iter())
+            .find(|n| n.label == label)
+            .map(|n| n.rect)
+            .unwrap_or_else(|| panic!("{label} in the nodes"))
+    }
+
+    /// While a table shows, the readout row holds the view's cursor line in `readout_words`'
+    /// words, A, B and B − A from the anchor; the Measurements panel holds its selection's line;
+    /// Copy copies both; Clear clears the view's marks. The rows' cursors stay unplaced.
+    #[test]
+    fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = tabled(dir.path());
+        scene.show_table(Some("en".into()));
+        let f = folded_whole(&mut scene);
+        assert_eq!(f.cursors, [None, None]);
+        scene.measurements.open = true;
+        let (nodes, _) = scene.seen();
+        let plot = at_node(&nodes, "Clear");
+        // Two clicks on the plot: A, then B, a third and two thirds across.
+        let y = plot.top() - 200.0;
+        for x in [0.3, 0.6] {
+            scene.click(egui::pos2(1400.0 * x, y));
+        }
+        scene.whole(vec![]);
+        let [a, b] = scene.folded.as_ref().unwrap().cursors;
+        let (a, b) = (a.expect("A placed"), b.expect("B placed"));
+        let said = readout_words(Some(a), Some(b), None, scene.timebase, scene.cursor_step);
+        let labels = heard(&scene.whole(vec![]));
+        for (name, value) in &said[0] {
+            let label = format!("{name}  {value}").replace('\u{a0}', " ");
+            assert!(labels.contains(&label), "{label:?} in {labels:?}");
+            assert!(
+                value.contains("from the anchor") || *name == "B \u{2212} A",
+                "{value}"
+            );
+        }
+        assert!(
+            scene.cursors.ticks().iter().all(Option::is_none),
+            "the rows' cursors unplaced"
+        );
+        // A selection by a Shift-drag across the plot: its line in the panel.
+        scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
+        let (from, to) = (egui::pos2(1400.0 * 0.4, y), egui::pos2(1400.0 * 0.5, y));
+        scene.whole(vec![egui::Event::PointerMoved(from)]);
+        scene.whole(vec![egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::SHIFT,
+        }]);
+        for k in 1..=5 {
+            let p = from + (to - from) * (k as f32 / 5.0);
+            scene.whole(vec![egui::Event::PointerMoved(p)]);
+        }
+        scene.whole(vec![egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::SHIFT,
+        }]);
+        scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+        let sel = scene
+            .folded
+            .as_ref()
+            .unwrap()
+            .selection
+            .clone()
+            .expect("selected");
+        let span = readout_words(
+            None,
+            None,
+            Some((sel.start, sel.end)),
+            scene.timebase,
+            scene.cursor_step,
+        );
+        let line = Line(
+            span[0]
+                .iter()
+                .flat_map(|(n, v)| [words(*n), figures(v.clone())])
+                .collect(),
+        );
+        let (_, texts) = scene.seen();
+        assert!(
+            texts
+                .iter()
+                .any(|(t, _)| t.replace('\u{a0}', " ").contains("duration")),
+            "{texts:?}"
+        );
+        // Copy: the cursor line, then the selection's.
+        let copy = at_node(&scene.seen().0, "Copy");
+        let mut copied = Vec::new();
+        for events in click(copy.center()) {
+            let out = scene.whole_output(events);
+            copied.extend(copy_texts(&out));
+            out.drop_without_applying_deltas();
+        }
+        let cursor = Line(
+            said[0]
+                .iter()
+                .flat_map(|(n, v)| [words(*n), figures(v.clone())])
+                .collect(),
+        );
+        assert_eq!(copied, [format!("{}\n{}", cursor.text(), line.text())]);
+        // Clear: the view's marks go, through the key the graph takes.
+        scene.press("Clear");
+        scene.whole(vec![]);
+        let f = scene.folded.clone().unwrap();
+        assert_eq!((f.cursors, f.selection), ([None, None], None));
+    }
+
+    /// A capture asked for a table by `--persistence` shows it; one the sidecar lacks shows the
+    /// rows, and the toolbar's line says why. With no channel chosen, the table shows all the same.
+    #[test]
+    fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = tabled(dir.path());
+        scene.open_at(OpenAt {
+            persistence: Some("rails".into()),
+            ..OpenAt::default()
+        });
+        assert_eq!(scene.persistence.as_deref(), Some("rails"));
+        assert_eq!(scene.failure(), None);
+        (scene.traces, scene.lanes) = (Vec::new(), Vec::new());
+        assert_eq!(folded_whole(&mut scene).id, "rails");
+        let mut scene = tabled(dir.path());
+        scene.open_at(OpenAt {
+            persistence: Some("nothing".into()),
+            ..OpenAt::default()
+        });
+        assert_eq!(scene.persistence, None);
+        assert_eq!(
+            scene.failure().as_deref(),
+            Some("Persistence: the sidecar has no [[persistence]] table \"nothing\"")
+        );
+    }
+
+    /// Open annotations… over a capture showing a table keeps it where the new sidecar declares it,
+    /// and shows the rows where it doesn't, saying why; a capture opened anew starts at the rows.
+    /// The sidecar read again after an edit drops a table it no longer has, alike.
+    #[test]
+    fn a_sidecar_without_the_shown_table_goes_back_to_the_rows_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shown = tabled(dir.path());
+        shown.show_table(Some("rails".into()));
+        let mut kept = tabled(dir.path());
+        assert_eq!(kept.persistence, None, "opened anew at the rows");
+        kept.carry_table(&shown);
+        assert_eq!(kept.persistence.as_deref(), Some("rails"));
+        let other = dir.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let bytes = fs::read(fixture("overlaid.tickwave")).unwrap();
+        let id = escapement_tickwave_egui::view::format::decode::Footer::parse_file(&bytes)
+            .unwrap()
+            .header
+            .content_id;
+        let bare = other.join("bare.annotations.toml");
+        fs::write(
+            &bare,
+            format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n"),
+        )
+        .unwrap();
+        let mut dropped = Scene::open(
+            fixture("overlaid.tickwave"),
+            Some(bare.clone()),
+            egui::vec2(1400.0, 900.0),
+        );
+        dropped.carry_table(&shown);
+        assert_eq!(dropped.persistence, None);
+        let said = "Persistence: the sidecar has no [[persistence]] table \"rails\"";
+        assert_eq!(dropped.failure().as_deref(), Some(said));
+        // The viewer takes another sidecar, as an edit's preview has it take: read again, the
+        // table it no longer declares goes.
+        let text = fs::read_to_string(&bare).unwrap();
+        shown.viewer.annotate(Some((&text, &[]))).unwrap();
+        shown.read_tables();
+        assert_eq!(shown.persistence, None);
+        assert_eq!(shown.failure().as_deref(), Some(said));
+        assert!(shown.tables.is_empty());
+    }
+
+    /// The tables are read again as an edit lands in the viewer: an annotation added in the
+    /// editor, the tables the capture held cleared beforehand, are back once it lands.
+    #[test]
+    fn an_edit_landing_reads_the_tables_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = tabled_sidecar(dir.path(), "");
+        let size = egui::vec2(1400.0, 900.0);
+        let mut scene = Scene::desktop(fixture("overlaid.tickwave"), Some(sidecar), size);
+        scene.edit();
+        scene.tables.clear();
+        scene.state.selection = Some(10_000..12_000);
+        scene.press("New annotation");
+        scene.press("Add");
+        scene.landed();
+        assert_eq!(scene.tables.len(), 2, "read again as the edit landed");
     }
 }

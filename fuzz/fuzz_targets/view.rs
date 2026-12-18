@@ -125,7 +125,9 @@ fn fold(rec: &Recording, p: &Persistence, a: &Asks, span: Range<i64>, cancel: &A
         fold.give(given);
     }
     for _ in 0..8 {
-        match fold.step(rec, u64::from(a.limit) + 1, cancel) {
+        let budget = persistence::Budget::occurrences(u64::from(a.limit) + 1)
+            .pixels(u64::from(a.limit) << 6);
+        match fold.step(rec, budget, cancel) {
             Ok(Progress::Folded(_)) => {}
             _ => break,
         }

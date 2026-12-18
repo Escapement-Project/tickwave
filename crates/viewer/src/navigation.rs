@@ -16,6 +16,8 @@ use crate::steps::Mark;
 pub struct OpenAt {
     pub id: Option<String>,
     pub window: Option<Range<TimeSpec>>,
+    /// The persistence view to show, by its table's id (`--persistence`).
+    pub persistence: Option<String>,
 }
 
 pub fn parse_window(text: &str) -> Result<Range<TimeSpec>, String> {

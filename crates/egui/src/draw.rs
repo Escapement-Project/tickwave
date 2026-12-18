@@ -34,7 +34,7 @@ pub(crate) fn lane_levels(rect: Rect) -> (f32, f32) {
 const DOT_RADIUS: f32 = 2.5;
 /// Single samples get a dot each once they stand this many points apart.
 const DOT_SPACING: f32 = 6.0;
-const AXIS_GAP: f64 = 16.0;
+pub(crate) const AXIS_GAP: f64 = 16.0;
 /// What the row of a channel this version can't read says, as the web view's `UNAVAILABLE`.
 pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 /// A key's entry: its line this long, then this far to its label, and entries this far apart.
@@ -1359,6 +1359,12 @@ fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
 /// solid where the dash's period is under a device pixel, `ppp` of them a point, as a role's.
 pub(crate) fn overlay_pen(p: &Palette, o: &Overlay, place: usize, trace: Color32, ppp: f32) -> Pen {
     let (colour, dash) = p.overlay_look(o, place, trace);
+    pen(p, colour, dash, ppp)
+}
+
+/// The pen a trace of `colour` and `dash`, in line widths, draws in at `p`'s line weight: solid
+/// where the dash's period is under a device pixel, `ppp` of them a point, as a role's.
+pub(crate) fn pen(p: &Palette, colour: Color32, dash: Dash, ppp: f32) -> Pen {
     let width = p.line_weight;
     let dash = match dash {
         Dash::Solid => None,

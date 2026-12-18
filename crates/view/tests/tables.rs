@@ -20,7 +20,7 @@ use escapement_tickwave_view::columns::{
 use escapement_tickwave_view::notes::{self, NoteIn};
 use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
 use escapement_tickwave_view::persistence::{
-    self, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid,
+    self, Budget, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid,
 };
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
@@ -1413,7 +1413,11 @@ fn fold_row(a: &Value) -> Value {
     let mut fold = Fold::new(&p, grid).unwrap();
     let cancel = AtomicBool::new(false);
     for _ in 0..1000 {
-        if fold.step(&rec, 1 << 20, &cancel).unwrap() == Progress::Complete {
+        if fold
+            .step(&rec, Budget::occurrences(1 << 20), &cancel)
+            .unwrap()
+            == Progress::Complete
+        {
             break;
         }
     }
@@ -1487,7 +1491,7 @@ fn needs(v: &Value) -> Needs {
 #[test]
 fn persistence() {
     let groups: &[&str] = &[
-        "rows", "paint_at", "shade", "words", "limits", "rule", "fold", "waiting",
+        "rows", "paint_at", "shade", "words", "readout", "limits", "rule", "fold", "waiting",
     ];
     run_groups("persistence", Some(groups), |name, a, _| match name {
         "rows" => rows_row(a),
@@ -1499,6 +1503,17 @@ fn persistence() {
         }
         "shade" => json!(persistence::shade(count32(&a["count"]), uint(&a["folded"]))),
         "pixels_at_most" => json!(persistence::PIXELS_AT_MOST),
+        "fold_ratio" => {
+            // A grid of `width` by `height` CSS px at a ratio: its columns and its rows.
+            let (width, height) = (f(&a["width"]), f(&a["height"]));
+            let sides = |r: f64| ((width * r).round() as u64, (height * r).round() as u64);
+            let r = persistence::fold_ratio(
+                f(&a["dpr"]),
+                |r| sides(r).0 * sides(r).1,
+                persistence::PIXELS_AT_MOST,
+            );
+            json!([sides(r).0, sides(r).1])
+        }
         "anchor_rule" => {
             let f = |v: &Value| v.as_f64().unwrap();
             json!(persistence::anchor_rule(
@@ -1520,6 +1535,13 @@ fn persistence() {
             step(a),
             count32(&a["count"]),
             uint(&a["folded"]),
+        )),
+        "readout_words" => json!(persistence::readout_words(
+            opt(&a["a"], int),
+            opt(&a["b"], int),
+            opt(&a["selection"], |s| (int(&s[0]), int(&s[1]))),
+            ratio(&a["timebase"]),
+            step(a),
         )),
         "fold" => fold_row(a),
         "waiting_words" => json!(persistence::waiting_words(

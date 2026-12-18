@@ -585,7 +585,9 @@ to fit it and keeps that height. Choose None to go back to the timeline as you l
 
 The page's address, and its link to share, name the view you chose, as `?persistence=rises`, so the
 link opens on it. A page shows one with the view's `persistence` attribute
-([Elements](elements.html)).
+([Elements](elements.html)). The native viewer, `tickwave-viewer`, shows them too, from a
+Persistence dropdown on its toolbar or `--persistence <id>` on its command line
+([Native viewer](building.html#native-viewer)).
 
 ### Reading one
 

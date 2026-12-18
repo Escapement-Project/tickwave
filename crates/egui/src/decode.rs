@@ -18,7 +18,7 @@ use crate::palette::{Palette, mix};
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
-use crate::viewer::Viewer;
+use crate::viewer::{Fed, FoldPost, Viewer};
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
@@ -30,6 +30,7 @@ use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
 use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::Marker;
+use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::model::Ratio;
@@ -94,6 +95,24 @@ struct Shared {
     stop: AtomicBool,
     /// The window the view shows, each frame.
     asked: Mutex<Option<Asked>>,
+    /// The persistence view's fold the worker feeds, where the decoded graph shows one that needs
+    /// the decode.
+    fold: Mutex<Option<Feeding>>,
+    /// The feeds started, each walking the decode from its start, for the tests.
+    #[cfg(test)]
+    feeds: std::sync::atomic::AtomicU64,
+}
+
+/// A fold the worker feeds: present's feed of its table, where it posts, and the run of the decode
+/// whose walk it feeds from (`Inner::run`).
+struct Feeding {
+    feed: Feed,
+    post: FoldPost,
+    run: u64,
+    /// What the feed said when last posted.
+    said: Fed,
+    /// Not fed yet: its first feed starts its walk, which the next steps run.
+    fresh: bool,
 }
 
 pub(crate) struct Inner {
@@ -110,6 +129,8 @@ pub(crate) struct Inner {
     mine: Option<Recipe>,
     /// Why the last change the reader asked for was refused.
     refused: Option<String>,
+    /// Counts the hosts the worker has run: a new one walks nothing a fold was fed from.
+    run: u64,
 }
 
 pub(crate) enum Phase {
@@ -139,10 +160,14 @@ impl Decode {
                     recipe,
                     mine: None,
                     refused: None,
+                    run: 0,
                 }),
                 wants: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
                 asked: Mutex::new(None),
+                fold: Mutex::new(None),
+                #[cfg(test)]
+                feeds: std::sync::atomic::AtomicU64::new(0),
             }),
             open: Arc::new(open),
             registry: Arc::new(registry),
@@ -459,6 +484,7 @@ fn work(
     };
     let mut g = lock(shared);
     g.phase = Phase::Running(Box::new(running));
+    g.run += 1;
     let shown = g.shown.clone();
     drop(g);
     if let Some(s) = shown {
@@ -483,6 +509,7 @@ fn work(
         if let Some(a) = &asked {
             g.shown = Some(a.clone());
         }
+        let run = g.run;
         let Phase::Running(r) = &mut g.phase else {
             return;
         };
@@ -502,6 +529,7 @@ fn work(
             }
         };
         let drawn = r.after_step();
+        let fed = feed(shared, r, run);
         drop(g);
         if drawn {
             ctx.request_repaint();
@@ -510,7 +538,7 @@ fn work(
             repainted = Instant::now();
         }
         // Resolving a citation can enqueue a derive after the last runnable turn.
-        if !ran && !drawn {
+        if !ran && !drawn && !fed {
             if !idle || moved {
                 ctx.request_repaint();
             }
@@ -520,6 +548,34 @@ fn work(
             idle = false;
         }
     }
+}
+
+/// Feeds the fold of the decoded graph's persistence view what the decode `r`, of run `run`, has
+/// given since the last step, where a fold is fed from this run; lets the feed go once the graph
+/// asks for another fold. Whether it fed anything, or fed for the first time: either way the
+/// worker steps again before it parks.
+fn feed(shared: &Shared, r: &mut Running, run: u64) -> bool {
+    let mut fold = shared.fold.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(f) = fold.as_mut().filter(|f| f.run == run) else {
+        return false;
+    };
+    let given = f.feed.feed(r);
+    let gave = given.is_some() || std::mem::take(&mut f.fresh);
+    let said = Fed {
+        refused: f.feed.refused().map(str::to_owned),
+        failed: f.feed.failed().map(str::to_owned),
+        said: f.feed.said().map(str::to_owned),
+    };
+    if given.is_none() && said == f.said {
+        return gave;
+    }
+    if f.post.post(given, &said) {
+        f.said = said;
+    } else {
+        *fold = None;
+        r.drop_walk();
+    }
+    true
 }
 
 fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
@@ -968,6 +1024,69 @@ impl<'a> DecodedGraph<'a> {
 }
 
 impl Decode {
+    /// Feeds `viewer`'s persistence fold where its graph shows one that needs the decode
+    /// (`Folding::feeds`), from the next step on, and stops feeding any other. A fold fed from a
+    /// run of the decode before this one is asked again from its start (Q6): the walk it was fed
+    /// from went with that run.
+    fn feed_fold(&self, viewer: &Viewer, showing: bool) {
+        if !showing {
+            self.stop_feeding();
+            return;
+        }
+        let folding = viewer.fold_shown();
+        let (Some(want), Some(table)) = (folding.feeds.as_ref(), folding.table.as_ref()) else {
+            self.stop_feeding();
+            return;
+        };
+        let run = self.lock().run;
+        let fold = self.shared.fold.lock().unwrap_or_else(|e| e.into_inner());
+        let same = (fold.as_ref())
+            .filter(|f| f.post.feed == want.feed)
+            .map(|f| f.run == run);
+        drop(fold);
+        match same {
+            Some(true) => {}
+            Some(false) => {
+                *self.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                viewer.refold(want.feed);
+            }
+            None => {
+                // The last feed's walk goes before the new feed is in place, so it can't take
+                // the new one's.
+                self.stop_feeding();
+                let roles = (viewer.facts().roles.iter())
+                    .map(|r| r.name.clone())
+                    .collect();
+                *self.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = Some(Feeding {
+                    feed: Feed::new(table, want.span.clone(), roles),
+                    post: viewer.fold_post(want.feed),
+                    run,
+                    said: Fed::default(),
+                    fresh: true,
+                });
+                #[cfg(test)]
+                self.shared.feeds.fetch_add(1, Ordering::Relaxed);
+                self.wake();
+            }
+        }
+    }
+
+    /// The feeds started so far.
+    #[cfg(test)]
+    pub(crate) fn feeds_started(&self) -> u64 {
+        self.shared.feeds.load(Ordering::Relaxed)
+    }
+
+    /// Lets the fold's feed go, and the walk it started with it.
+    fn stop_feeding(&self) {
+        let fed = (self.shared.fold.lock().unwrap_or_else(|e| e.into_inner())).take();
+        if fed.is_some()
+            && let Phase::Running(r) = &mut self.lock().phase
+        {
+            r.drop_walk();
+        }
+    }
+
     /// The decoded tracks' height, item spacing included: for a host that lays out before it draws.
     pub fn tracks_height(&self) -> f32 {
         let gap = self.ctx.global_style().spacing.item_spacing.y;
@@ -996,6 +1115,10 @@ impl Widget for DecodedGraph<'_> {
         }
         if let Some(item) = state.framing.take() {
             graph = graph.frame(item);
+        }
+        let persisting = graph.persisting().is_some();
+        if persisting {
+            graph = graph.fed();
         }
         // What the panel's List can list besides the window, as the graph had them last frame.
         let marks = Marks {
@@ -1047,6 +1170,7 @@ impl Widget for DecodedGraph<'_> {
             Place::Nowhere => tracked(ui, graph, decode, state, painted, named),
         };
         dialog(ui, decode, state, palette, (viewer, names));
+        decode.feed_fold(viewer, persisting);
         response
     }
 }
@@ -1063,6 +1187,18 @@ fn tracked(
     painted: Option<&[String]>,
     named: bool,
 ) -> Response {
+    if graph.persisting().is_some() {
+        // A persistence view in the graph's place: the tracks keep their room and draw nothing,
+        // and lend the view neither paint nor gutter. Their height counts the spacing before
+        // each track, and the space allocated here is spaced once.
+        let response = ui.add(graph);
+        let gap = ui.spacing().item_spacing.y;
+        let room = (decode.tracks_height() - gap).max(0.0);
+        if room > 0.0 {
+            ui.allocate_space(vec2(ui.available_width(), room));
+        }
+        return response;
+    }
     let (viewer, palette) = graph.borrows();
     let (motion, cursors) = (graph.eases(), graph.has_cursors());
     let painting = painting(ui, palette, decode, state.shown.as_ref(), painted);
