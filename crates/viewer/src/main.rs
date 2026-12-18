@@ -98,8 +98,8 @@ struct Args {
     /// Open at START..END in ticks or with time units.
     #[arg(long, requires = "capture", value_parser = parse_window, value_name = "START..END")]
     window: Option<Range<TimeSpec>>,
-    /// Open on the persistence view the sidecar's [[persistence]] table of this ID gives, in place
-    /// of the plot. With an ID the sidecar lacks, the plot shows and the toolbar says so.
+    /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
+    /// place of the plot. With an ID the sidecar lacks, the plot shows and the toolbar says so.
     #[arg(long, requires = "capture", value_name = "ID")]
     persistence: Option<String>,
 }
