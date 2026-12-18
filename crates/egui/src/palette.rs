@@ -35,6 +35,8 @@ pub struct Palette {
     pub surface: Color32,
     /// Rules: the value marks and the time axis's ticks across the plot.
     pub hair: Color32,
+    /// The anchor rule across a persistence view's rows.
+    pub rule: Color32,
     /// Marker lines and labels.
     pub ink: Color32,
     /// Axis labels and lane names.
@@ -63,13 +65,14 @@ pub struct Palette {
 
 impl Palette {
     /// A palette from the host's egui theme, as the web's elements fall back on the system's
-    /// colours on a page without tokens: the trace and marker lines in the text colour, axis
-    /// labels and lane names in the weak text colour, rules mixed from the text colour into the
-    /// panel's, the selection and lost time washed with the text colour, the attention colour from
-    /// the theme's warning colour; figures and labels in the host's monospace font at 11 points;
-    /// the web's opacities and its line weight, 1.5 points, and a decoded part's fill at 0.18,
-    /// which the web does not draw. The trace takes the recording's stored colour where it has
-    /// one, on the theme's face, and the host sets no role's look, series colour or line pattern.
+    /// colours on a page without tokens: the trace and marker lines in the text colour, axis labels
+    /// and lane names in the weak text colour, rules mixed from the text colour into the panel's,
+    /// at 22 % and the anchor rule at 45 %, the selection and lost time washed with the text
+    /// colour, the attention colour from the theme's warning colour; figures and labels in the
+    /// host's monospace font at 11 points; the web's opacities and its line weight, 1.5 points, and
+    /// a decoded part's fill at 0.18, which the web does not draw. The trace takes the recording's
+    /// stored colour where it has one, on the theme's face, and the host sets no role's look,
+    /// series colour or line pattern.
     pub fn from_visuals(v: &Visuals) -> Self {
         let ink = v.text_color();
         Self {
@@ -80,6 +83,7 @@ impl Palette {
             dashes: BTreeMap::new(),
             surface: v.panel_fill,
             hair: mix(ink, v.panel_fill, 0.22),
+            rule: mix(ink, v.panel_fill, 0.45),
             ink,
             ink_2: v.weak_text_color(),
             attention_fill: ink,
@@ -168,6 +172,7 @@ impl From<&escapement_tickwave_desktop::Face> for Palette {
         });
         p.surface = face.surface;
         p.hair = face.hair;
+        p.rule = face.rule;
         p.ink = face.ink;
         p.ink_2 = face.ink_2;
         p.attention_fill = face.attention_fill;
@@ -259,6 +264,28 @@ mod tests {
                 let given: Vec<f64> = p.dashes[n.token].iter().map(|&x| f64::from(x)).collect();
                 assert_eq!(given, n.fallback, "{}", n.token);
             }
+        }
+    }
+
+    /// The anchor rule takes the face's `rule`, the site's `--rule`, read by hand.
+    #[test]
+    fn a_face_gives_its_rule() {
+        let (day, night) = (Palette::from(&DAY), Palette::from(&NIGHT));
+        assert_eq!(day.rule, Color32::from_rgb(0x73, 0x86, 0x91));
+        assert_eq!(night.rule, Color32::from_rgb(0x63, 0x6e, 0x79));
+    }
+
+    /// Without a face, on egui's stock themes, the rule is opaque and stands further from the
+    /// panel than the hair does, toward the text colour.
+    #[test]
+    fn a_stock_theme_gives_an_opaque_rule_stronger_than_the_hair() {
+        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
+            let p = Palette::from_visuals(&v);
+            let apart = |c: Color32| (i16::from(c.r()) - i16::from(v.panel_fill.r())).abs();
+            assert!(p.rule.is_opaque(), "{:?}", p.rule);
+            assert_ne!(p.rule, p.hair);
+            assert!(apart(p.rule) > apart(p.hair), "{:?} {:?}", p.rule, p.hair);
+            assert!(apart(p.rule) < apart(v.text_color()), "{:?}", p.rule);
         }
     }
 }

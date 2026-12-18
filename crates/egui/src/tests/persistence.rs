@@ -572,3 +572,27 @@ fn own_scale_marks_follow_their_traces_swatch() {
         assert!(before(&h, rect).is_empty(), "a swatch before {text}");
     }
 }
+
+/// The anchor's rule runs down the view's rows in the palette's `rule`, at the anchor's tick:
+/// "en" puts it a third of the way across its window of −2 ms to 4 ms.
+#[test]
+fn the_anchor_rule_draws_in_the_rule_colour() {
+    let mut h = tabled(egui::vec2(900.0, 360.0), 1.0);
+    h.state_mut().persistence = Some("en");
+    folded(&mut h);
+    let rule = super::palette().rule;
+    let plot = drawn(&h).plot;
+    let rules: Vec<f32> = (super::shapes(&h).into_iter())
+        .filter_map(|c| match c.shape {
+            Shape::LineSegment { points, stroke }
+                if stroke.color == rule && points[0].x == points[1].x =>
+            {
+                Some(points[0].x)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    let third = plot.start + (plot.end - plot.start) / 3.0;
+    assert!((rules[0] - third).abs() <= 1.0, "{rules:?} against {third}");
+}

@@ -522,6 +522,7 @@ pub fn palette() -> Palette {
         dashes: BTreeMap::new(),
         surface: Color32::from_rgb(250, 250, 250),
         hair: Color32::from_rgb(220, 220, 220),
+        rule: Color32::from_rgb(130, 130, 130),
         ink: Color32::from_rgb(10, 10, 10),
         ink_2: Color32::from_rgb(90, 90, 90),
         attention_fill: Color32::from_rgb(240, 160, 0),

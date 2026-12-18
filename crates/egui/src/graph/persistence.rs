@@ -551,7 +551,7 @@ impl<'a> Graph<'a> {
             let x = x as f32 / ppp;
             painter.line_segment(
                 [pos2(x, first.top), pos2(x, plot.bottom())],
-                Stroke::new(1.0 / ppp, p.ink_2),
+                Stroke::new(1.0 / ppp, p.rule),
             );
         }
     }
