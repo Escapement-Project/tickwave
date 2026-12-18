@@ -501,3 +501,74 @@ fn the_keys_counts_take_the_figures_font() {
     ];
     assert_eq!(runs, expected);
 }
+
+/// Under scales of their own ("load"), each trace's marks follow its swatch, in its colour, as
+/// the timeline's overlaid rows draw theirs: a line ending before each mark, across its text's
+/// middle; under one shared scale ("rails"), the marks stand alone.
+#[test]
+fn own_scale_marks_follow_their_traces_swatch() {
+    let lines = |h: &Harness<'_, Host>| -> Vec<(egui::Pos2, egui::Pos2, egui::Color32)> {
+        (super::shapes(h).into_iter())
+            .filter_map(|c| match c.shape {
+                Shape::Path(p) if p.points.len() == 2 && p.points[0].y == p.points[1].y => {
+                    match p.stroke.color {
+                        egui::epaint::ColorMode::Solid(c) => Some((p.points[0], p.points[1], c)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let before = |h: &Harness<'_, Host>, mark: &egui::Rect| {
+        (lines(h).into_iter())
+            .filter(|(a, b, _)| {
+                (mark.top()..mark.bottom()).contains(&a.y)
+                    && b.x <= mark.left()
+                    && b.x >= mark.left() - 40.0
+                    && a.x > h.state().rect.left() + 7.0
+            })
+            .map(|(_, _, colour)| colour)
+            .collect::<Vec<_>>()
+    };
+    let marks_of = |h: &Harness<'_, Host>, units: &[&str]| {
+        (super::texts(h).into_iter())
+            .filter(|(t, _)| units.iter().any(|u| t.ends_with(u)))
+            .collect::<Vec<_>>()
+    };
+    let mut h = tabled(egui::vec2(900.0, 360.0), 1.0);
+    h.state_mut().persistence = Some("load");
+    folded(&mut h);
+    let marks = marks_of(&h, &["\u{a0}mA", "\u{a0}mW"]);
+    assert_eq!(marks.len(), 4, "{marks:?}");
+    let mut inks = Vec::new();
+    for (text, rect) in &marks {
+        let swatch = before(&h, rect);
+        assert!(!swatch.is_empty(), "no swatch before {text}");
+        assert!(
+            swatch.windows(2).all(|w| w[0] == w[1]),
+            "{text}: {swatch:?}"
+        );
+        inks.push((text.ends_with("mA"), swatch[0]));
+    }
+    let ink = |current: bool| {
+        (inks.iter())
+            .filter(move |(c, _)| *c == current)
+            .map(|(_, i)| *i)
+    };
+    assert!(ink(true).all(|i| Some(i) == ink(true).next()));
+    assert!(ink(false).all(|i| Some(i) == ink(false).next()));
+    assert_ne!(
+        ink(true).next(),
+        ink(false).next(),
+        "each trace's own colour"
+    );
+
+    h.state_mut().persistence = Some("rails");
+    folded(&mut h);
+    let marks = marks_of(&h, &["\u{a0}V"]);
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    for (text, rect) in &marks {
+        assert!(before(&h, rect).is_empty(), "a swatch before {text}");
+    }
+}

@@ -449,10 +449,13 @@ impl<'a> Graph<'a> {
                 .map(|(a, b)| measure(&a, &p.figures).max(measure(&b, &p.figures)))
                 .fold(0.0, f32::max);
             let shared = t.table.scale() != Some(OverlayScale::Own);
+            let swatch = (ks.iter())
+                .map(|&k| self.mark_swatch(t, k))
+                .fold(0.0, f32::max);
             let right = if shared || right == 0.0 {
                 right
             } else {
-                right + KEY_GAP + KEY_SWATCH
+                right + KEY_GAP + swatch
             };
             gutter = gutter.max(left + MARKS_GAP + right);
         }
@@ -609,19 +612,36 @@ impl<'a> Graph<'a> {
                     p.ink_2,
                 );
             }
-            let marked: Vec<usize> = match shared {
-                true => ks.iter().copied().take(1).collect(),
-                false => ks.clone(),
+            let marked: Vec<(usize, (String, String))> = (ks.iter())
+                .take(if shared { 1 } else { ks.len() })
+                .filter_map(|&k| {
+                    let w = marks[k]?;
+                    Some((k, format_marks(w.hi, w.lo, w.place, &t.units[k])?))
+                })
+                .collect();
+            let width = |text: &str| {
+                (painter.layout_no_wrap(text.to_owned(), p.figures.clone(), p.ink_2))
+                    .size()
+                    .x
             };
-            for (line, &k) in marked.iter().enumerate() {
-                let Some(w) = marks[k] else { continue };
-                let Some((hi, lo)) = format_marks(w.hi, w.lo, w.place, &t.units[k]) else {
-                    continue;
-                };
+            let widest = (marked.iter())
+                .flat_map(|(_, (hi, lo))| [width(hi), width(lo)])
+                .fold(0.0, f32::max);
+            for (line, (k, (hi, lo))) in marked.into_iter().enumerate() {
                 let (a, b) = (
                     row.top + INSET + line as f32 * figure_row,
                     row.top + row.height - INSET - line as f32 * figure_row,
                 );
+                // Under scales of their own, each mark after its trace's swatch, as the
+                // timeline's overlaid rows draw theirs.
+                if !shared {
+                    let length = self.mark_swatch(t, k);
+                    let (colour, dash) = t.looks[k].clone();
+                    let pen = draw::pen(p, colour, dash, ppp);
+                    let x = right - widest - KEY_GAP - length;
+                    draw::swatch(painter, pos2(x, a + figure_row / 2.0), length, &pen);
+                    draw::swatch(painter, pos2(x, b - figure_row / 2.0), length, &pen);
+                }
                 painter.text(
                     pos2(right, a),
                     Align2::RIGHT_TOP,
@@ -638,6 +658,13 @@ impl<'a> Graph<'a> {
                 );
             }
         }
+    }
+
+    /// Trace `k`'s swatch's length beside its marks: its dash's period at the line weight, at
+    /// least `KEY_SWATCH` (`overlay::swatch_length`).
+    fn mark_swatch(&self, t: &Table<'_>, k: usize) -> f32 {
+        let weight = f64::from(self.palette.line_weight);
+        overlay::swatch_length(&t.looks[k].1, weight, f64::from(KEY_SWATCH)) as f32
     }
 
     /// The key's lines: an anchor's each, saying where its fold stands, or why it can't fold, or
