@@ -16,6 +16,24 @@ view is missing, left out or has no occurrence. `tickwave-persistences` tells a 
 views, and `tickwave-persistence` when one's fold starts and completes. tickwave 0.2.0's viewer
 shows such a sidecar without its persistence views, and says so under the view.
 
+`tickwave-viewer` shows persistence views too. Where the sidecar declares any, a Persistence
+dropdown at the end of the toolbar lists them, and `--persistence <id>` opens on one. A view takes
+the plot's place and grows denser as the key under its time axis counts the occurrences in. It
+takes the plot's wheel, drags and keys inside the window around each occurrence, and Home, or Fit
+the window around each occurrence in the View menu, shows that whole window again. Cursors A and B
+in the readout, and a selection in Measurements, give their times from the anchor. A view whose
+anchor, paint or span needs decoded items folds what the viewer's decoders give.
+
+For hosts of the native renderer, `Graph::persistence` draws one of a recording's persistence views
+in place of a graph's rows, folding it on the viewer's query thread a slice at a time.
+`Shown::persistence` says what the view showed, as a `Folded`: for each anchor, a `FoldedAnchor`
+with the occurrences folded, their total and the key's line; whether the fold is complete; and the
+view's window, cursors and selection in ticks from the anchor. A `DecodedGraph` feeds the fold from
+its decode, and its tracks keep their room while a view shows. `Palette::rule` colours the view's
+anchor rule. The view crate's `persistence::Fold` steps within a `Budget`: at most
+`Budget::occurrences(n)` occurrences a step, and with `.pixels(n)` about that many pixels drawn,
+which `STEP_PIXELS` sets for a host stepping between frames.
+
 Save on the Open page takes a channel's move and a merge's alignment of any number of ticks, at
 any sample rate.
 
