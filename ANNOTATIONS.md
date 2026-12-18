@@ -329,8 +329,8 @@ An alias of a generated annotation joins nothing: its own fields replace the ann
 A hand-written file of version 1.3 or later may hold `[[persistence]]` tables, at most 64. Each one
 is a persistence view: a window of the recording around each occurrence of an anchor, laid over the
 others, as a scope's persistence display lays its sweeps. Each point is shaded by the share of
-occurrences that pass through it. A page shows a table by its id, in place of the timeline, and
-`tickwave render --persistence` draws one.
+occurrences that pass through it. A page shows a table by its id, in place of the timeline, and so
+does the native viewer, in place of its plot. `tickwave render --persistence` draws one.
 
 ```toml
 [[persistence]]
