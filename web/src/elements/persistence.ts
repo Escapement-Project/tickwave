@@ -103,6 +103,9 @@ interface Fold {
   ended: boolean;
   /** Started while the view showed a channel moved, so refused. */
   moved: boolean;
+  /** The view's decode's analyses as the fold read them, as `[[decode]]` tables; null for a fold
+   * that reads no decoded items. */
+  recipe: string | null;
 }
 
 export class PersistenceView {
@@ -263,6 +266,16 @@ export class PersistenceView {
   movesSettled(): void {
     const f = this.#fold;
     if (this.#id === null || !f || f.moved === this.#host.moved()) return;
+    void this.#start();
+  }
+
+  /** The view's decode bound its analyses again (`DecodingHost.decodersChanged`): a fold that
+   * reads decoded items folds again where they are other analyses or settings than it read, as
+   * the decode's walk now reads them. */
+  decodeChanged(): void {
+    const f = this.#fold;
+    if (this.#id === null || !f || f.recipe === null) return;
+    if ((this.#host.decode()?.analyses?.recipe ?? "") === f.recipe) return;
     void this.#start();
   }
 
@@ -575,7 +588,7 @@ export class PersistenceView {
     this.#stopFold();
     const seq = ++this.#seq;
     const moved = this.#host.moved();
-    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, moved };
+    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, moved, recipe: null };
     this.#fold = fold;
     const stale = () => this.#fold !== fold;
     try {
@@ -605,6 +618,7 @@ export class PersistenceView {
       const bound = vd ? await vd.ready.catch(() => null) : null;
       if (stale()) return;
       const decoding = bound ? vd!.decoding : null;
+      if (decoding) fold.recipe = vd!.analyses?.recipe ?? "";
       const grid = this.#plot.grid();
       fold.grid = JSON.stringify(grid);
       fold.window = { start: grid.window[0], end: grid.window[1] };

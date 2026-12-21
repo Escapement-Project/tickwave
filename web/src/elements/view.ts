@@ -436,6 +436,7 @@ export class TickwaveView extends TickwaveElement {
       settled: () => this.settled(),
       placeCursorAt: (tick) => this.#placeCursorAt(tick),
       forgetReadoutRoom: () => this.#readout.forgetRoom(),
+      decodersChanged: () => this.#persistence.decodeChanged(),
       renderKinds: () => this.#renderKinds(),
       renderSteps: () => this.#renderSteps(),
       picked: () => this.#stepFromItem(),

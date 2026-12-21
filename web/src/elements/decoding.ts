@@ -104,6 +104,8 @@ export interface DecodingHost {
   placeCursorAt(tick: number): void;
   /** The readout measures its room again, after the panel moves. */
   forgetReadoutRoom(): void;
+  /** The analyses were bound again, by a change or by the worker's word that they changed. */
+  decodersChanged(): void;
   /** The stepper's kinds and steps drawn again. */
   renderKinds(): void;
   renderSteps(): void;
@@ -317,6 +319,7 @@ export class Decoding {
         this.#dialog.refresh();
         this.#host.renderKinds();
         this.#host.emit("tickwave-decode", this.decoders);
+        this.#host.decodersChanged();
         for (const w of this.#watchers) w();
       },
       aliased: () => {

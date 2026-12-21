@@ -807,6 +807,26 @@ test.describe("a touch screen", () => {
   });
 });
 
+for (const when of ["folding", "folded"]) {
+  test(`a change of the decode's settings while a table on decoded items is ${when} folds it again from the new decode, saying nothing failed`, async ({ page }) => {
+    // SWD's transfers with a turnaround of 2, which this capture doesn't have: 5,320 of them, where
+    // the capture's own 1 gives 4,003 (`tickwave decode` of swd-long).
+    const view = await open(page);
+    await view.evaluate((v) => v.setAttribute("persistence", "transfers"));
+    const key = () => view.evaluate((v) => v.shadowRoot!.querySelector(".key .counted")?.firstElementChild?.textContent ?? null);
+    if (when === "folded") await expect.poll(key, { timeout: 30_000 }).toBe("share of 4,003 occurrences");
+    // The worker's fold walking the decode: waiting on it, in the decode's own words, or counting
+    // what it walked. "share of 0 so far" comes before the walk starts.
+    else await expect.poll(key, { timeout: 30_000 }).toMatch(/^(waiting for the decode: .+|share of [1-9][\d,]* so far.*)$/);
+    const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
+    expect(recipe).toContain("[decode.settings]\n");
+    const changed = recipe.replace("[decode.settings]\n", "[decode.settings]\nturnaround = 2\n");
+    await view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), changed);
+    await expect.poll(key, { timeout: 30_000 }).toBe("share of 5,320 occurrences");
+    expect((await seen(page)).errors).toEqual([]);
+  });
+}
+
 test("Home on the window a fold is folding leaves it to go on, and settled() waits for it", async ({ page }) => {
   await countOps(page);
   const view = await open(page);

@@ -788,7 +788,9 @@ the anchors', "V unavailable to this version".
 
 The fold reads the recording as converted. So while `shaping` has any channel moved, it refuses, as
 above, in the words "it folds the capture as converted: Save the capture to fold its channels
-moved". Once the moves settle with no channel moved, it folds again.
+moved". Once the moves settle with no channel moved, it folds again. A change of the decode's
+analyses or their settings, by `recipe` or the decoder dialog, folds a table that reads decoded
+items again from the decode as changed.
 
 A mouse or a pen over a trace reads it, a line for each trace there: the time from the anchor, and
 how many of the occurrences passed through that pixel, with their share, as "+553 ns from the
