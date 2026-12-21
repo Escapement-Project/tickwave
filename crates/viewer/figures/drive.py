@@ -41,6 +41,9 @@ WIDTH, HEIGHT = 1440, 900
 ZOOM = ("keydown", "ctrl", "click")
 GAP = 0.3
 INPUTS = 40
+GESTURES = ("wheel", "arrows", "scale", "select", "cursors")
+# How long the viewer's window has to appear.
+WINDOW_S = 30
 
 
 def free_display() -> int:
@@ -129,12 +132,45 @@ def frames(log: pathlib.Path) -> list[dict]:
     return out
 
 
-def quiet(log: pathlib.Path, for_s: float, within_s: float, settle_s: float = 10.0) -> list[dict]:
+def exited(app: subprocess.Popen, stderr: pathlib.Path, waiting: str):
+    """Stops the run where the viewer has exited while it waited for `waiting`."""
+    if app.poll() is not None:
+        sys.exit(f"the viewer exited ({app.returncode}) before {waiting}: see {stderr}")
+
+
+def window_of(env, app: subprocess.Popen, stderr: pathlib.Path) -> str:
+    """The viewer's window, once it shows, within `WINDOW_S`."""
+    deadline = time.monotonic() + WINDOW_S
+    while time.monotonic() < deadline:
+        exited(app, stderr, "its window appeared")
+        # Without --sync, which waits for a window however long it takes.
+        found = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", "tickwave"],
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+        if found:
+            return found[0]
+        time.sleep(0.2)
+    sys.exit(f"no window named tickwave appeared within {WINDOW_S} s: see {stderr}")
+
+
+def quiet(
+    log: pathlib.Path,
+    for_s: float,
+    within_s: float,
+    app: subprocess.Popen,
+    stderr: pathlib.Path,
+    settle_s: float = 10.0,
+) -> list[dict]:
     """The frames once the log has gained no frame for `for_s`, the graph drawn; or, where a
     decode view keeps drawing, once the graph has been drawn for `settle_s`."""
     deadline = time.monotonic() + within_s
     last, since, drawn = -1, time.monotonic(), None
     while time.monotonic() < deadline:
+        exited(app, stderr, "it drew and went quiet")
         f = frames(log) if log.exists() else []
         if f and f[-1]["layout"] and drawn is None:
             drawn = time.monotonic()
@@ -171,14 +207,20 @@ def latencies(f: list[dict], inputs: list[tuple[int, str]], key: str) -> tuple[l
 
 
 def read_done(
-    log: pathlib.Path, sent: int, within_s: float, pending: bool = False
+    log: pathlib.Path,
+    sent: int,
+    within_s: float,
+    alive,
+    pending: bool = False,
 ) -> tuple[list[dict], int | None]:
     """The frames, and the index of the first frame after `sent` whose panel lines no longer wait,
     after one that did; None where none did within `within_s`. With `pending`, lines waiting in
     the last frame before `sent` count as ones that did, and where none waited then or in the
-    second after it, the lines shown having been read before `sent`, the index is -1."""
+    second after it, the lines shown having been read before `sent`, the index is -1. `alive`
+    stops the run where the viewer has exited."""
     deadline = time.monotonic() + within_s
     while time.monotonic() < deadline:
+        alive("the Measurements panel's read")
         f = frames(log)
         before = [fr for fr in f if fr["began"] <= sent]
         waited = pending and bool(before) and before[-1]["waiting"] > 0
@@ -233,15 +275,18 @@ def viewer(args):
         cmd = [args.viewer, args.recording]
         if args.annotations:
             cmd += ["--annotations", args.annotations]
-        app = subprocess.Popen(
-            cmd, env=env, stdout=subprocess.DEVNULL, stderr=open(out / f"{args.name}.stderr", "w")
-        )
+        stderr = out / f"{args.name}.stderr"
+        app = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=open(stderr, "w"))
         try:
-            wid = xdo(env, "search", "--sync", "--onlyvisible", "--name", "tickwave").split()[0]
+            wid = window_of(env, app, stderr)
             xdo(env, "windowmove", wid, 0, 0)
             xdo(env, "windowsize", wid, WIDTH, HEIGHT)
             xdo(env, "windowfocus", "--sync", wid)
-            f = quiet(log, 2.0, 120)
+            f = quiet(log, 2.0, 120, app, stderr)
+
+            def alive(waiting: str):
+                exited(app, stderr, waiting)
+
             layout = f[-1]["layout"]
             x0, x1, top, foot = map(float, layout[:4])
             point = (int(x0 + (x1 - x0) * args.x), int(top + min(60, (foot - top) / 3)))
@@ -262,7 +307,7 @@ def viewer(args):
                     xdo(env, "mousemove", across(share), row_y)
                     xdo(env, "click", 1)
                     time.sleep(GAP)
-                _, done = read_done(log, time.monotonic_ns() - 5_000_000_000, 120)
+                _, done = read_done(log, time.monotonic_ns() - 5_000_000_000, 120, alive)
                 summary["measured_read"] = done is not None
                 time.sleep(1.0)
             for g in gestures:
@@ -276,14 +321,14 @@ def viewer(args):
                         else:
                             xdo(env, "mousemove", across(0.01), row_y)
                             xdo(env, "click", 1)
-                            read_done(log, time.monotonic_ns() - 500_000_000, 120)
+                            read_done(log, time.monotonic_ns() - 500_000_000, 120, alive)
                             time.sleep(1.0)
                             xdo(env, "mousemove", across(0.99), row_y)
                             sent = time.monotonic_ns()
                             xdo(env, "click", 1)
                         # A drag's moves read each span they select, so the last one may be read,
                         # or still waiting, when the button comes up.
-                        f, done = read_done(log, sent, 120, pending=g == "select")
+                        f, done = read_done(log, sent, 120, alive, pending=g == "select")
                         if done is None:
                             unread += 1
                             continue
@@ -351,6 +396,7 @@ def viewer(args):
                     xdo(env, "mouseup", 1)
                     key = "ys"
                 time.sleep(1.0)
+                alive(f"the {g} gesture's figures")
                 f = frames(log)
                 lat, missed = latencies(f, inputs, key)
                 first, last = inputs[0][0], inputs[-1][0] + 1_000_000_000
@@ -437,7 +483,9 @@ def main():
     v.add_argument("recording")
     v.add_argument("out")
     v.add_argument("--annotations")
-    v.add_argument("--gestures", default="wheel,arrows,scale")
+    v.add_argument(
+        "--gestures", default="wheel,arrows,scale", help=f"of {', '.join(GESTURES)}, by commas"
+    )
     v.add_argument("--measured", action="store_true", help="read a selection, A and B first")
     v.add_argument("--repeats", type=int, default=5, help="reads for select and cursors")
     v.add_argument("--name", default="run")
@@ -453,6 +501,10 @@ def main():
     f.add_argument("--name", default="followed")
     f.set_defaults(run=followed)
     args = p.parse_args()
+    if args.run is viewer:
+        unknown = [g for g in args.gestures.split(",") if g not in GESTURES]
+        if unknown:
+            p.error(f"no gesture {', '.join(unknown)}: the gestures are {', '.join(GESTURES)}")
     args.run(args)
 
 
