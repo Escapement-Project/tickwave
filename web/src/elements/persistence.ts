@@ -442,6 +442,7 @@ export class PersistenceView {
         dash: traceDash(t.dash, placeOf(k), (name) => p?.dashToken(name) ?? null),
         unit: c?.kind === "analog" ? c.unit : null,
         range: ranges[k] ?? null,
+        whole: this.#wholes[k] ?? null,
       };
     });
   }

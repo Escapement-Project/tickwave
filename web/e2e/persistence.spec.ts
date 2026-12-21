@@ -752,6 +752,31 @@ test("a persistence view's analog row has a value scale: keys, the wheel, a drag
   expect(await label()).not.toBe(own);
 });
 
+for (const table of ["rails", "load"]) {
+  test(`a persistence view's plot keeps its left edge as its value scale zooms in and out, its marks' labels growing: ${table}`, async ({ page }) => {
+    // "rails", on one scale, marks 1 V and 6 V whole, and labels of three figures zoomed in; "load",
+    // each trace on its own, marks 150 mA and 400 mW whole, and −230 mA and −0.60 W zoomed out.
+    await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave");
+    const view = page.locator("#v");
+    const settled = () => view.evaluate((v) => (v as View).settled());
+    await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(2);
+    await settled();
+    await view.evaluate((v, t) => v.setAttribute("persistence", t), table);
+    await settled();
+    // The scale lies over the names column, as wide as the plot is from the view's left.
+    const scale = view.locator(".persistence .scale");
+    const left = async () => (await scale.boundingBox())!.width;
+    const whole = await left();
+    await scale.focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+    await settled();
+    expect(await left(), "zoomed in").toBe(whole);
+    for (let i = 0; i < 8; i++) await page.keyboard.press("-");
+    await settled();
+    expect(await left(), "zoomed out").toBe(whole);
+  });
+}
+
 test.describe("a touch screen", () => {
   test.use({ hasTouch: true });
 

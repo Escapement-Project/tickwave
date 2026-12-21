@@ -619,3 +619,21 @@ fn until_growing(h: &mut Harness<'_, Host>) {
     }
     panic!("the fold never showed growing: {:?}", drawn(h).persistence);
 }
+
+/// The plot keeps its left edge as the value scale zooms in and out and its marks' labels grow:
+/// the names column keeps room for the whole range's marks, as the web's does.
+#[test]
+fn the_plot_keeps_its_left_edge_as_the_scale_zooms() {
+    for table in ["rails", "load"] {
+        let mut h = shown(table, false);
+        let on = pos2(h.state().rect.left() + 10.0, h.state().rect.top() + 100.0);
+        let whole = drawn(&h).plot.start;
+        for (dy, steps, what) in [(100.0, 4, "in"), (-100.0, 8, "out")] {
+            for _ in 0..steps {
+                wheel(&mut h, on, vec2(0.0, dy), Modifiers::NONE);
+            }
+            folded(&mut h);
+            assert_eq!(drawn(&h).plot.start, whole, "{table}, zoomed {what}");
+        }
+    }
+}
