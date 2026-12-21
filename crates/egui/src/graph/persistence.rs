@@ -13,7 +13,7 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay::{self, dash_columns};
 use escapement_tickwave_view::persistence::{
     Anchor, Grid, PIXELS_AT_MOST, Persistence, Row as TableRow, RowGrid, anchor_rule, fold_ratio,
-    key_words, rows, shade,
+    key_words, rows, shade, unavailable_words, unreadable_words,
 };
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::Dash;
@@ -24,7 +24,7 @@ use super::{
     Shown, View, resolution, shown_name,
 };
 use crate::cursors::paint_ticks;
-use crate::draw::{self, AXIS_GAP, UNAVAILABLE};
+use crate::draw::{self, AXIS_GAP};
 use crate::palette::Palette;
 use crate::viewer::{Facts, FoldAsk, FoldState, Folding};
 
@@ -694,7 +694,7 @@ impl<'a> Graph<'a> {
                     Anchor::Edge { channel, .. } => {
                         let c = facts.channels.get(*channel);
                         c.filter(|c| matches!(c.kind, ChannelKind::Unavailable))
-                            .map(|c| c.name.clone())
+                            .map(|_| shown_name(self.names, facts, *channel).to_owned())
                     }
                     _ => None,
                 };
@@ -718,7 +718,7 @@ impl<'a> Graph<'a> {
         lines.extend(
             t.unavailable
                 .iter()
-                .map(|&k| KeyLine::words(format!("{} {UNAVAILABLE}", t.names[k]))),
+                .map(|&k| KeyLine::words(unavailable_words(&t.names[k]))),
         );
         lines
     }
@@ -740,7 +740,7 @@ pub(crate) fn line_words(
     (refused.map(str::to_owned))
         .or_else(|| s.error.clone())
         .or_else(|| (s.failed.as_ref()).map(|why| format!("the decode failed: {why}")))
-        .or_else(|| unreadable.map(|n| format!("no occurrence: {n} is {UNAVAILABLE}")))
+        .or_else(|| unreadable.map(unreadable_words))
         .or_else(|| s.waiting.clone())
         .unwrap_or_else(|| key_words(folded, total, s.complete, spanned))
 }

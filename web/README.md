@@ -782,7 +782,9 @@ tabular and it's as wide as its widest form, so it keeps its place as it counts.
 image, it says what the fold waits for: "reading the annotations", or "waiting for the decode" where
 an anchor, the `paint` or the `span` needs decoded items. Where the fold can't go on, such as for an
 anchor whose decoder declares no such kind, the key says why, and so do the notice and a
-`tickwave-error`.
+`tickwave-error`. An anchor on a channel this version can't read says "no occurrence: E is
+unavailable to this version", and a trace on one draws nothing and takes a line of its own after
+the anchors', "V unavailable to this version".
 
 The fold reads the recording as converted. So while `shaping` has any channel moved, it refuses, as
 above, in the words "it folds the capture as converted: Save the capture to fold its channels

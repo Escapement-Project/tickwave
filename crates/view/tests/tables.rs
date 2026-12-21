@@ -1554,6 +1554,8 @@ fn persistence() {
             bit(&a["complete"]),
             bit(&a["spanned"]),
         )),
+        "unreadable_words" => json!(persistence::unreadable_words(a["name"].as_str().unwrap())),
+        "unavailable_words" => json!(persistence::unavailable_words(a["name"].as_str().unwrap())),
         "reading_words" => json!(persistence::reading_words(
             int(&a["from_anchor"]),
             ratio(&a["timebase"]),

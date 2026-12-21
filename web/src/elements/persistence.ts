@@ -10,7 +10,7 @@ import { Persisting, type FoldPush } from "../decode/client.ts";
 import type { CountAt, PersistGiven, PersistLook, PersistState } from "../decode/protocol.ts";
 import { decodeTarget, withTail, type ViewDecode } from "../decode/tracks.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { anchorsOf, keyWords, readingWords, readoutWords, rows, shade, tableLabel } from "../persistence.ts";
+import { anchorsOf, keyWords, readingWords, readoutWords, rows, shade, tableLabel, unavailableWords, unreadableWords } from "../persistence.ts";
 import { formatMarksSaid } from "../readouts.ts";
 import {
   dashRuns,
@@ -701,16 +701,26 @@ export class PersistenceView {
     const state = this.#shown?.state ?? null;
     const spanned = table.span !== null;
     const lines: string[] = [];
-    const items = this.#anchors.anchors.map((_, a) => {
+    // A channel this version can't read: an anchor on it has no occurrence, and a trace on it
+    // draws nothing and has a line of its own.
+    const channels = this.#host.loaded()?.info.channels ?? [];
+    const unavailable = (name: string) => channels.some((c) => c.name === name && c.kind === "unavailable");
+    const items = this.#anchors.anchors.map((anchor, a) => {
       const item = document.createElement("span");
       const folded = state?.folded[a] ?? 0;
       this.#anchors.of.forEach((of, k) => {
-        if (of === a) item.append(this.#swatch(k, folded, p));
+        if (of === a && !unavailable(table.traces[k].channel)) item.append(this.#swatch(k, folded, p));
       });
       const total = state?.total[a] ?? null;
       const complete = state?.complete ?? false;
+      const unreadable = anchor.by === "edge" && unavailable(anchor.channel) ? unreadableWords(this.#host.shownName(anchor.channel)) : null;
       const said =
-        state?.refused ?? (state?.failed ? `the decode failed: ${state.failed}` : null) ?? state?.waiting ?? (state ? null : this.#before) ?? keyWords(folded, total, complete, spanned);
+        state?.refused ??
+        (state?.failed ? `the decode failed: ${state.failed}` : null) ??
+        unreadable ??
+        state?.waiting ??
+        (state ? null : this.#before) ??
+        keyWords(folded, total, complete, spanned);
       // Tabular figures: a number of as many digits takes as much room whatever its digits.
       const most = (n: number) => "9".repeat(String(n).length);
       const top = Number(most(Math.max(folded, total ?? 0)));
@@ -719,6 +729,12 @@ export class PersistenceView {
       lines.push(said);
       return item;
     });
+    for (const t of table.traces) {
+      if (!unavailable(t.channel)) continue;
+      const said = unavailableWords(this.#host.shownName(t.channel));
+      items.push(Object.assign(document.createElement("span"), { textContent: said }));
+      lines.push(said);
+    }
     this.#host.key.replaceChildren(...items);
     // The name says where the fold stands as it starts and as it ends, not each count between,
     // which a screen reader would read out at every image.

@@ -15,14 +15,14 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
     Anchor, Budget, Fold, Grid, Persistence, Progress, Row, RowGrid, SpanOf, anchor_rule,
-    annotation_given, key_words, named_span, rows, shades,
+    annotation_given, key_words, named_span, rows, shades, unavailable_words, unreadable_words,
 };
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 
 use crate::decoded::Decode;
-use crate::plot::{self, LABEL_PX, LEVEL_INSET, LINE_WEIGHT, Layout, UNAVAILABLE, View, layout};
+use crate::plot::{self, LABEL_PX, LEVEL_INSET, LINE_WEIGHT, Layout, View, layout};
 use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace};
 use crate::text::{Face, Text, fit_name};
 use crate::{Ask, Error, analog, info, overlaid, resolution, tokens};
@@ -173,7 +173,7 @@ pub(crate) fn scene(
     words.extend(unavailable.iter().map(|name| Line {
         traces: vec![],
         folded: 0,
-        said: format!("{name} {UNAVAILABLE}"),
+        said: unavailable_words(name),
     }));
     key(&text, &l, &words, &looks, s, &mut items);
     for (row, &rect) in laid.iter().zip(&l.rows) {
@@ -349,7 +349,7 @@ fn in_pixels(dash: Option<&[f64]>, s: f64) -> Vec<f64> {
 /// this version, the decode's failure where it waits on the decode, else its count's words.
 fn said(unreadable: Option<&str>, failed: Option<&str>, counted: String) -> String {
     match (unreadable, failed) {
-        (Some(name), _) => format!("no occurrence: {name} is {UNAVAILABLE}"),
+        (Some(name), _) => unreadable_words(name),
         (None, Some(why)) => format!("the decode failed: {why}"),
         (None, None) => counted,
     }

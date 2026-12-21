@@ -386,6 +386,18 @@ pub fn key_words(folded: u64, total: Option<u64>, complete: bool, spanned: bool)
     }
 }
 
+/// The key's words for an anchor on a channel this version can't read, `name` as the view shows
+/// it: it can have no occurrence.
+pub fn unreadable_words(name: &str) -> String {
+    format!("no occurrence: {name} is unavailable to this version")
+}
+
+/// The key's line for a trace on a channel this version can't read, `name` as the view shows it,
+/// which draws nothing.
+pub fn unavailable_words(name: &str) -> String {
+    format!("{name} unavailable to this version")
+}
+
 /// `n` occurrences, grouped in threes, one in the singular.
 fn occurrences(n: u64) -> String {
     match n {

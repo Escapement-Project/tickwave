@@ -24,6 +24,18 @@ export function keyWords(folded: number, total: number | null, complete: boolean
   return `share of ${formatCount(folded)} so far`;
 }
 
+/** The key's words for an anchor on a channel this version can't read, `name` as the view shows
+ * it: it can have no occurrence. */
+export function unreadableWords(name: string): string {
+  return `no occurrence: ${name} is unavailable to this version`;
+}
+
+/** The key's line for a trace on a channel this version can't read, `name` as the view shows it,
+ * which draws nothing. */
+export function unavailableWords(name: string): string {
+  return `${name} unavailable to this version`;
+}
+
 /**
  * The pointer readout's words for one trace: `fromAnchor` ticks from the anchor at the source's
  * resolution, `step` the recording's ticks one of the source's spans (as `formatInterval` takes

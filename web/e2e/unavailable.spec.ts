@@ -46,3 +46,45 @@ test("a channel this version can't read keeps its row in its place and draws not
     `<tickwave-view id="v">: ${LEFT_OUT("verge/b", "E")}`,
   ]);
 });
+
+test("a persistence view's key says an anchor on a channel this version can't read has no occurrence, and gives each trace on one a line of its own, in render's words", async ({ page }) => {
+  // D and I read; E and V don't. "avail" anchors on D with all four; "unread" anchors on E.
+  const sidecar = [
+    'format = "tickwave-annotations/1.3"',
+    'recording_id = "blake3:ea4051b21b9f0b885bfdf6015ebe2c615f344cb333790007b7acd94429428513"',
+    "",
+    "[[persistence]]",
+    'id = "avail"',
+    'anchor = "D:rise"',
+    'around = "-100us..200us"',
+    'scale = "own"',
+    'traces = [{ channel = "D" }, { channel = "E" }, { channel = "I" }, { channel = "V" }]',
+    "",
+    "[[persistence]]",
+    'id = "unread"',
+    'anchor = "E:rise"',
+    'around = "-100us..200us"',
+    'traces = [{ channel = "D" }]',
+  ].join("\n");
+  await page.route("**/fixtures/persist-unavailable.annotations.toml", (r) => r.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  await page.goto(`${VIEW}&annotations=fixtures/persist-unavailable.annotations.toml`);
+  const view = page.locator("#v");
+  const settled = () => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { persistences: unknown[] }).persistences.length), { timeout: 20_000 }).toBe(2);
+  // Each line of the key: its swatches, and its words as shown (a held line's first form).
+  const key = () =>
+    view.evaluate((v) =>
+      [...v.shadowRoot!.querySelectorAll(".key > span")].map((s) => [s.querySelectorAll("canvas").length, (s.querySelector(".counted")?.firstElementChild ?? s).textContent]),
+    );
+  await view.evaluate((v) => v.setAttribute("persistence", "avail"));
+  await settled();
+  // D's and I's swatches lead the anchor's line; E and V draw nothing and say so.
+  expect(await key()).toEqual([
+    [2, "share of 50 occurrences"],
+    [0, "E unavailable to this version"],
+    [0, "V unavailable to this version"],
+  ]);
+  await view.evaluate((v) => v.setAttribute("persistence", "unread"));
+  await settled();
+  expect(await key()).toEqual([[1, "no occurrence: E is unavailable to this version"]]);
+});
