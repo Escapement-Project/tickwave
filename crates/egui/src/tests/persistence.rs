@@ -596,3 +596,28 @@ fn the_anchor_rule_draws_in_the_rule_colour() {
     let third = plot.start + (plot.end - plot.start) / 3.0;
     assert!((rules[0] - third).abs() <= 1.0, "{rules:?} against {third}");
 }
+
+/// The key in the names column draws each trace's swatch at least one whole period of its dash
+/// long, as the web's does (`overlay::swatch_length`), and puts its name after it: V3's dash of 16
+/// and 8 line widths, at a line weight of 1, takes 24 points, past `KEY_SWATCH`'s 18, which V5's
+/// solid line takes.
+#[test]
+fn the_keys_swatch_shows_a_whole_period_of_its_dash() {
+    let table = "[[persistence]]\nid = \"dashed\"\nanchor = \"EN:edge\"\naround = \"-2ms..4ms\"\n\
+                 scale = \"shared\"\n\
+                 traces = [{ channel = \"V5\" }, { channel = \"V3\", dash = [16, 8] }]\n";
+    let mut h = tabled_with(egui::vec2(900.0, 360.0), 1.0, table);
+    h.state_mut().persistence = Some("dashed");
+    folded(&mut h);
+    let left = |name: &str| {
+        (super::texts(&h).into_iter())
+            .find(|(t, _)| t == name)
+            .map(|(_, r)| r.left())
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    // From the names column's left, 14: the swatch, then a gap of 4.
+    assert_eq!(
+        (left("V5"), left("V3")),
+        (14.0 + 18.0 + 4.0, 14.0 + 24.0 + 4.0)
+    );
+}

@@ -441,7 +441,7 @@ impl<'a> Graph<'a> {
                 continue;
             }
             let left = (ks.iter())
-                .map(|&k| KEY_SWATCH + KEY_GAP + measure(&t.names[k], &p.labels))
+                .map(|&k| self.trace_swatch(t, k) + KEY_GAP + measure(&t.names[k], &p.labels))
                 .fold(measure(&t.label, &p.labels), f32::max);
             let right = (ks.iter())
                 .filter_map(|&k| t.wholes[k].map(|w| (k, w)))
@@ -450,7 +450,7 @@ impl<'a> Graph<'a> {
                 .fold(0.0, f32::max);
             let shared = t.table.scale() != Some(OverlayScale::Own);
             let swatch = (ks.iter())
-                .map(|&k| self.mark_swatch(t, k))
+                .map(|&k| self.trace_swatch(t, k))
                 .fold(0.0, f32::max);
             let right = if shared || right == 0.0 {
                 right
@@ -598,14 +598,15 @@ impl<'a> Graph<'a> {
             for (i, &k) in ks.iter().enumerate() {
                 let y = top + (i as f32 + 1.5) * label_row;
                 let (colour, dash) = t.looks[k].clone();
+                let length = self.trace_swatch(t, k);
                 draw::swatch(
                     painter,
                     pos2(x, y),
-                    KEY_SWATCH,
+                    length,
                     &draw::pen(p, colour, dash, ppp),
                 );
                 painter.text(
-                    pos2(x + KEY_SWATCH + KEY_GAP, y),
+                    pos2(x + length + KEY_GAP, y),
                     Align2::LEFT_CENTER,
                     &t.names[k],
                     p.labels.clone(),
@@ -635,7 +636,7 @@ impl<'a> Graph<'a> {
                 // Under scales of their own, each mark after its trace's swatch, as the
                 // timeline's overlaid rows draw theirs.
                 if !shared {
-                    let length = self.mark_swatch(t, k);
+                    let length = self.trace_swatch(t, k);
                     let (colour, dash) = t.looks[k].clone();
                     let pen = draw::pen(p, colour, dash, ppp);
                     let x = right - widest - KEY_GAP - length;
@@ -660,9 +661,9 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Trace `k`'s swatch's length beside its marks: its dash's period at the line weight, at
-    /// least `KEY_SWATCH` (`overlay::swatch_length`).
-    fn mark_swatch(&self, t: &Table<'_>, k: usize) -> f32 {
+    /// Trace `k`'s swatch's length in the names column's key and beside its marks: its dash's
+    /// period at the line weight, at least `KEY_SWATCH` (`overlay::swatch_length`).
+    fn trace_swatch(&self, t: &Table<'_>, k: usize) -> f32 {
         let weight = f64::from(self.palette.line_weight);
         overlay::swatch_length(&t.looks[k].1, weight, f64::from(KEY_SWATCH)) as f32
     }
