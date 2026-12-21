@@ -450,8 +450,9 @@ export class Plot {
   selectedItem: Picked | null = null;
   /** The roles a decode's parts are painted by, beside the sidecar's: each analysis's, by name. */
   decodedRoles: readonly string[] = [];
-  /** The channels a decode paints by who drives them, each with its paint. */
-  decodedPaint: ReadonlyMap<string, DecodedPaint> = new Map();
+  /** The channels a decode paints by who drives them, each with each analysis's paint, in the
+   * decode's order: a later analysis's drawn over an earlier one's where both paint. */
+  decodedPaint: ReadonlyMap<string, readonly DecodedPaint[]> = new Map();
   /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
    * tracks' answer for it is asked for. */
   onTracksNeed: ((window: { start: number; end: number }, width: number, columns: Columns, bit: number) => void) | null = null;
@@ -1738,12 +1739,13 @@ export class Plot {
     const dpr = this.#dpr;
     const spans: PaintSpan[] = [];
     // A decode's paint first, so a sidecar's annotation painting the same stretch wins.
-    const decoded = this.decodedPaint.get(channel);
-    const mark = decoded?.provisional ? PROVISIONAL : "";
-    if (decoded) {
-      for (const [role, start, end] of decoded.spans) {
-        const name = decoded.roles[role];
-        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name + mark });
+    const decoded = this.decodedPaint.get(channel) ?? [];
+    const mark = decoded.some((d) => d.provisional) ? PROVISIONAL : "";
+    for (const d of decoded) {
+      const pale = d.provisional ? PROVISIONAL : "";
+      for (const [role, start, end] of d.spans) {
+        const name = d.roles[role];
+        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name + pale });
       }
     }
     const declared = this.annotations?.declared.roles ?? [];

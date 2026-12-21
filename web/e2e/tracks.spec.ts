@@ -662,6 +662,32 @@ test("the decode paints SWDIO in the look of who drives each part of its transfe
   }
 });
 
+test("of two analyses painting SWDIO, the later's paint shows where it paints, and the earlier's where only it does", async ({ page }) => {
+  // Two SWD analyses on one wire, the later with a turnaround of 2, which this capture doesn't
+  // have: its transfers end at their acks (`tickwave decode` of swd-long), so it paints no
+  // write's data, the probe's from 5,028 to 13,531, and no read's, the target's from 39,994 to
+  // 48,976. From 5,028 to 5,150 the later paints its ack, the target's, over the earlier's data.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG_PLAIN], { encoding: "utf8" }))![0];
+  const table = (name: string, settings: string) => ["", "[[decode]]", `id = "${name}"`, 'decoder = "swd"', "version = 1", 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }', settings];
+  const sidecar = ['format = "tickwave-annotations/1.1"', `recording_id = "${id}"`, ...table("wire", ""), ...table("late", "settings = { turnaround = 2 }")].join("\n");
+  await page.route("**/fixtures/two-swd.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  const style = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickwave-role-target: rgb(230, 0, 0)");
+  const view = await open(page, `src=${LONG_PLAIN}&annotations=fixtures/two-swd.annotations.toml&window=0%2060000&style=${style}`);
+  expect(await view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id))).toEqual(["wire", "late"]);
+  const top = await view.evaluate((v) => v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')[1].offsetTop - 28);
+  const count = (px: number[][], [r, g, b]: number[]) => px.filter((p) => p[3] > 200 && Math.abs(p[0] - r) < 30 && Math.abs(p[1] - g) < 30 && Math.abs(p[2] - b) < 30).length;
+  const between = async (t: number, u: number) => {
+    const [x0, x1] = [await xOf(view, t), await xOf(view, u)];
+    const px = await pixels(view, x0, top, x1 - x0, 28);
+    return { probe: count(px, [0, 0, 230]), target: count(px, [230, 0, 0]) };
+  };
+  // Each analysis's paint is pale until its pass reaches the window, and then in its role's colour.
+  await expect.poll(async () => (await between(6_000, 13_400)).probe, { message: "the earlier's write data", timeout: 20_000 }).toBeGreaterThan(50);
+  await expect.poll(async () => (await between(42_000, 48_900)).target, { message: "the earlier's read data", timeout: 20_000 }).toBeGreaterThan(50);
+  await expect.poll(() => between(5_060, 5_130), { message: "the later's ack over the earlier's data", timeout: 20_000 }).toEqual({ probe: 0, target: expect.any(Number) });
+  expect((await between(5_060, 5_130)).target).toBeGreaterThan(0);
+});
+
 test("the pointer washes the box it is on without a plot draw, and a click selects the item, outlined in ink, with tickwave-item", async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { clears: number };

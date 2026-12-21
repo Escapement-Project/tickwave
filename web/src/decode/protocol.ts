@@ -376,7 +376,7 @@ export interface Ranked {
 export interface Analyses {
   readonly analyses: readonly AnalysisInfo[];
   /** The channels the decode paints by who drives them, each with the analysis, by its place,
-   * whose items paint it. */
+   * whose items paint it, in the analyses' order. */
   readonly painted: readonly (readonly [string, number])[];
   /** The decode record: read, ignored and why, or none. */
   readonly record: "read" | { readonly ignored: string } | null;
