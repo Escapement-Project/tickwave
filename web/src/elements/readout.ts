@@ -115,6 +115,8 @@ export class Readout {
    * has been since, so a cursor moves nothing under the view, and after a selection's first
    * readout, nothing else does. Zero until it is laid out. */
   #room = 0;
+  /** Its room was taken before the recording's footer came, with a stand-in time. */
+  #early = false;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
@@ -133,11 +135,11 @@ export class Readout {
   }
 
   /** Takes its room where it has none yet and is laid out: a cursor's line, measured as stand-ins
-   * in a readout of their own beside it. A selection's further lines then grow it the first time
-   * they come (`#hold`). */
+   * in a readout of their own beside it, and again once the footer gives the line's time where it
+   * was taken before. A selection's further lines then grow it the first time they come (`#hold`). */
   keepRoom(): void {
     const l = this.#host.loaded();
-    if (!l || this.#room > 0 || this.el.getClientRects().length === 0) return;
+    if ((this.#room > 0 && !(l && this.#early)) || this.el.getClientRects().length === 0) return;
     const probe = this.el.cloneNode(false) as HTMLElement;
     probe.removeAttribute("aria-live");
     probe.setAttribute("aria-hidden", "true");
@@ -146,14 +148,15 @@ export class Readout {
     this.el.after(probe);
     const stand = probe.getBoundingClientRect().height;
     probe.remove();
-    this.#room = Math.ceil(stand);
+    this.#room = Math.max(this.#room, Math.ceil(stand));
+    this.#early = !l;
     this.#hold();
   }
 
   /** Cursor A's line as `#cursorLines` lays it out, with the tap hint's words and Clear: its time
-   * as wide as the recording's length reads. */
-  #standIn(l: Loaded): HTMLElement {
-    const time = formatInterval(l.info.length, l.info.timebase, readingStep(l.info));
+   * as wide as the recording's length reads, or before the footer, a time of one figure. */
+  #standIn(l: Loaded | null): HTMLElement {
+    const time = l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : formatInterval(0, { num: 1, den: 1 });
     const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
     const line = lineOf([item("A", time), TAP_AGAIN]);
     line.append(" ", clear);
@@ -163,6 +166,7 @@ export class Readout {
   /** Lets its room go, for another recording, whose readouts take their own. */
   forgetRoom(): void {
     this.#room = 0;
+    this.#early = false;
     this.el.style.minHeight = "";
   }
 

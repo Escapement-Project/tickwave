@@ -824,6 +824,8 @@ export class TickwaveView extends TickwaveElement {
     if (fit !== this.#valuesFit) this.#keepFitted(fit);
     const open = this.open;
     this.#viewer.hidden = !open;
+    // In the update that shows the viewer, before it is painted: its first layout comes later.
+    if (open) this.#readout.keepRoom();
     this.#renderSummary();
     if (open && !this.#wasOpen) this.emit("tickwave-open", { src: this.getAttribute("src") });
     this.#wasOpen = open;

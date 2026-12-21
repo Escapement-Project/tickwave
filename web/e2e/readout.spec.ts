@@ -160,6 +160,34 @@ for (const width of [1280, 390]) {
   });
 }
 
+for (const width of [1280, 390]) {
+  test(`at ${width}, an open view's readout has a cursor's line of room in the update that shows it, before the footer, and keeps that room once the footer is in`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await ready(page);
+    // A second view, made here: the update its attributes queue runs before this task ends, so
+    // nothing has been painted, and nothing fetched, when the readout is measured.
+    const early = await page.evaluate((style) => {
+      const v = document.createElement("tickwave-view");
+      v.id = "w";
+      v.setAttribute("src", "../../fixtures/identify-swd.tickwave");
+      v.setAttribute("open", "");
+      v.setAttribute("style", style);
+      document.body.append(v);
+      return Promise.resolve().then(() => {
+        const r = v.shadowRoot!.querySelector(".readout")!;
+        const pad = parseFloat(getComputedStyle(r).paddingTop);
+        return { height: r.getBoundingClientRect().height, pad };
+      });
+    }, FONTS);
+    expect(early.height, "a line's room before any frame").toBeGreaterThan(early.pad + 10);
+    const view = page.locator("#w");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    const after = await view.evaluate((v) => v.shadowRoot!.querySelector(".readout")!.getBoundingClientRect().height);
+    expect(after, "the room once the footer is in").toBe(early.height);
+  });
+}
+
 test("Clear, at the end of the readout's first line, removes the cursors and the selection as Escape does, and gives the focus to the plot", async ({ page }) => {
   const view = await ready(page);
   const readout = view.locator(".readout");
