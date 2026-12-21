@@ -704,7 +704,7 @@ async function converter(page: Page, face: Face): Promise<void> {
   };
   await clip(page, around, f("shape", "mp4"), async () => {
     await drag(view.locator('.grip[aria-label^="Move SWDIO,"]'), 90);
-    await drag(view.locator('.trim[aria-label="Start of what is kept of digital_3_0"]'), 280);
+    await drag(view.locator('.trim[aria-label="Start of what is kept of SWCLK"]'), 280);
     await page.mouse.move(5, 5, { steps: 8 });
     await page.waitForTimeout(600);
   });
