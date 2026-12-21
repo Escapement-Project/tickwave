@@ -419,9 +419,10 @@ async function viewer(page: Page, face: Face): Promise<void> {
     await page.waitForTimeout(60);
     const read = (await reading(view).isVisible()) ? await reading(view).innerText() : "";
     const [least, most] = read.split(/\sto\s/u).map(volts);
-    if (most - least > 2) { analog = read; break; }
+    // As the figure's text says: from below zero to over 4 V.
+    if (least < 0 && most > 4) { analog = read; break; }
   }
-  if (!analog) fail("no pixel on SWCLK's edges reads as a bar from its least value to its most, in volts");
+  if (!analog) fail("no pixel on SWCLK's edges reads as a bar from below 0 V to over 4 V");
   await page.waitForTimeout(400);
   await still(page, page.locator("#view"), f("analog"), 0, true);
 

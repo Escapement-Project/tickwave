@@ -777,6 +777,56 @@ for (const table of ["rails", "load"]) {
   });
 }
 
+/** Records each text the page's canvases fill from here on, as a box in the canvas's CSS px: its
+ * words, how it's aligned, and its left, right, top and bottom about its baseline. */
+async function recordTexts(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen: { text: string; align: string; left: number; right: number; top: number; bottom: number }[] = [];
+    (window as unknown as { texts: typeof seen }).texts = seen;
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, most?: number) {
+      const m = this.measureText(text);
+      const w = Math.min(m.width, most ?? Infinity);
+      const left = this.textAlign === "right" || this.textAlign === "end" ? x - w : this.textAlign === "center" ? x - w / 2 : x;
+      seen.push({ text, align: this.textAlign, left, right: left + w, top: y - m.actualBoundingBoxAscent, bottom: y + m.actualBoundingBoxDescent });
+      return fill.call(this, text, x, y, most);
+    };
+  });
+}
+
+test("a persistence view's marks keep off its label and key in the names column as its value scale zooms in and out", async ({ page }) => {
+  // Opened on "rails", the view lays it out at its rows' own height, the least the analog row's
+  // names column needs, so the marks share lines with the label and the key. Zoomed in, it marks
+  // 5.06 V and on to 3.558 V, wider than its whole range's 6 V, on the line its label takes;
+  // zoomed out, 11.0 V.
+  await recordTexts(page);
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave&persistence=rails");
+  const view = page.locator("#v");
+  const settled = () => view.evaluate((v) => (v as View).settled());
+  await expect(view.locator(".persistence .scale")).toBeVisible({ timeout: 20_000 });
+  await settled();
+  const scale = view.locator(".persistence .scale");
+  const plotLeft = (await scale.boundingBox())!.width;
+  await scale.focus();
+  for (const [key, n] of [["+", 8], ["Home", 1], ["-", 6], ["ArrowUp", 4]] as const) {
+    await page.evaluate(() => void ((window as unknown as { texts: unknown[] }).texts.length = 0));
+    for (let i = 0; i < n; i++) await page.keyboard.press(key);
+    await settled();
+    type Box = { text: string; align: string; left: number; right: number; top: number; bottom: number };
+    const texts = (await page.evaluate(() => (window as unknown as { texts: Box[] }).texts)).filter((t) => t.right <= plotLeft + 0.5);
+    // The label and the key are set from the left; the marks from the right, against the plot.
+    const left = texts.filter((t) => t.align === "left");
+    const right = texts.filter((t) => t.align === "right");
+    expect(right.length, `${key}: marks drawn`).toBeGreaterThan(0);
+    for (const a of left) {
+      for (const b of right) {
+        const meet = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        expect(meet, `${key}: "${a.text}" ${JSON.stringify(a)} meets "${b.text}" ${JSON.stringify(b)}`).toBe(false);
+      }
+    }
+  }
+});
+
 test.describe("a touch screen", () => {
   test.use({ hasTouch: true });
 

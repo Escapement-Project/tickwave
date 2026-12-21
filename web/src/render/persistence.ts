@@ -7,7 +7,7 @@
 import type { PersistGrid } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
 import { anchorRule, foldRatio, type PersistenceRow } from "../persistence.ts";
-import { formatMarks } from "../readouts.ts";
+import { formatMarks, widestMark } from "../readouts.ts";
 import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
 import { fitName } from "./fit.ts";
@@ -17,16 +17,13 @@ import { KEY_SWATCH } from "./plot.ts";
 import type { Rounded } from "./scale.ts";
 
 /** A trace as the plot draws its key and its scale: its channel's shown name, its colour and dash
- * (in line widths, null for solid), and an analog trace's unit, the values its row spans, and its
- * whole range, whose marks the names column keeps room for whatever the row spans, so the plot's
- * left edge holds still. */
+ * (in line widths, null for solid), and an analog trace's unit and the values its row spans. */
 export interface PersistTrace {
   readonly name: string;
   readonly colour: string;
   readonly dash: readonly number[] | null;
   readonly unit: string | null;
   readonly range: Rounded | null;
-  readonly whole: Rounded | null;
 }
 
 export interface PersistLayoutRow {
@@ -131,25 +128,28 @@ export class PersistencePlot {
     return swatchLength(this.traces[k].dash, this.palette?.lineWeight ?? 1.5, KEY_SWATCH);
   }
 
-  /** An analog row's marks, of the values it spans or with `whole` of its traces' whole ranges:
-   * under a shared scale its first trace's two, else each trace's. */
-  #marks(r: { readonly traces: readonly number[]; readonly digital: boolean }, shared: boolean, whole = false): { k: number; labels: [string, string] }[] {
+  /** An analog row's marks, of the values it spans: under a shared scale its first trace's two,
+   * else each trace's. */
+  #marks(r: { readonly traces: readonly number[]; readonly digital: boolean }, shared: boolean): { k: number; labels: [string, string] }[] {
     if (r.digital) return [];
     const ks = shared ? r.traces.slice(0, 1) : r.traces;
     return ks.flatMap((k) => {
       const t = this.traces[k];
-      const range = whole ? t.whole : t.range;
-      return range && t.unit !== null ? [{ k, labels: formatMarks(range.hi, range.lo, range.place, t.unit) }] : [];
+      return t.range && t.unit !== null ? [{ k, labels: formatMarks(t.range.hi, t.range.lo, t.range.place, t.unit) }] : [];
     });
   }
 
-  /** The width `marks` take at the right of the names column: their widest label, and under
-   * scales of their own the swatch before it. */
-  #marksWidth(marks: readonly { k: number; labels: [string, string] }[], shared: boolean): number {
-    if (marks.length === 0) return 0;
+  /** The room an analog row's marks keep at the right of the names column, whatever its scale
+   * shows: the widest label each trace's unit can take (`widestMark`), under a shared scale its
+   * first trace's, and under scales of their own the swatch before it. So a zoom or a move of the
+   * scale leaves the plot where it is, and the marks off the label and key, as the timeline's. */
+  #marksRoom(r: { readonly traces: readonly number[]; readonly digital: boolean }, shared: boolean): number {
+    if (r.digital) return 0;
     const axisFont = this.#font(AXIS_PX);
-    const widest = Math.max(...marks.flatMap((m) => m.labels.map((t) => this.measure(t, axisFont))));
-    return widest + (shared ? 0 : KEY_GAP + Math.max(...marks.map((m) => this.#swatch(m.k))));
+    const ks = (shared ? r.traces.slice(0, 1) : r.traces).filter((k) => this.traces[k].unit !== null);
+    if (ks.length === 0) return 0;
+    const widest = Math.max(...ks.map((k) => this.measure(widestMark(this.traces[k].unit!), axisFont)));
+    return widest + (shared ? 0 : KEY_GAP + Math.max(...ks.map((k) => this.#swatch(k))));
   }
 
   /** The lines of a row's names column: a digital row's name, or the analog row's label over a key
@@ -171,7 +171,7 @@ export class PersistencePlot {
       if (r.digital) left = Math.max(left, this.measure(this.traces[r.traces[0]].name, nameFont));
       else left = Math.max(left, this.measure(this.label, nameFont));
       for (const k of r.digital ? [] : r.traces) left = Math.max(left, this.#swatch(k) + KEY_GAP + this.measure(this.traces[k].name, keyFont));
-      right = Math.max(right, this.#marksWidth(this.#marks(r, shared, true), shared));
+      right = Math.max(right, this.#marksRoom(r, shared));
     }
     const gutter = left + (right > 0 ? MARKS_GAP + right : 0);
     const plotLeft = Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3)));
@@ -386,8 +386,8 @@ export class PersistencePlot {
           this.#drawSwatch(k, x, bottom - 4, p);
         });
       }
-      // The names take the room the whole range's marks leave them, as the column was laid out.
-      const marksWidth = this.#marksWidth(this.#marks(r, shared, true), shared);
+      // The names take the room the marks leave them, as the column was laid out.
+      const marksWidth = this.#marksRoom(r, shared);
       const room = l.plotLeft - 10 - (marksWidth > 0 ? marksWidth + MARKS_GAP : 0);
       const y0 = r.top + (r.height - this.#lines(r) * lineH) / 2;
       ctx.textAlign = "left";

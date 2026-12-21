@@ -332,7 +332,7 @@ check can tell a match from a view whose footer never came.
 | `open` | open the view |
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
-| `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Each scale's labels take the room of the widest label their unit can take, so the names column holds still. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
+| `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
 | `shaping` | shape the recording, as the Open page's converter does: a grip at each row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its data's ends trim it. A move up or down rewrites `channels`. A group's head has a grip that moves the whole group in time (see `groups`): an edge of it lands on another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held; it says the group's alignment beside the pointer; and held at the plot's edge, or past it, it scrolls the window that way at a plot's width a second. A derived channel has no grip or bars: it moves and trims with its first operand. A channel's own move, by its grip, its keys or `shape`, lands on a whole number of its source's ticks, as Save writes it. In a merge, a slower recording's tick spans several of the axis's; a capture's channels, whose source ticks with the axis, take any tick. A group's alignment takes any tick. An annotation on one channel is drawn moved with it. Decoders read the channels moved, as the plot draws them. Once the moves settle, as a grip is let go or its arrow key released, or as `shape`, `aligns` or `shaping` is set, the decode binds again in place where they changed, never during a drag: the panel, the dialog and the decoders as set stay. An item's citation follows its channels' ticks, so an item selected on a moved channel goes, and the panel says why. A persistence view refuses while any channel is moved (below). Without it, there are no grips or bars, and no room kept for them |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline (below). Set, changed or removed at any time; removed, the timeline is back as it was |
 
@@ -397,11 +397,13 @@ moves them too, as well as along the capture. With `values="fit"`, a scale takes
 
 An analog row's whole range is the least and greatest value in its channel's coarsest overview,
 which are those of all its samples, so the row reads that overview first. The plot draws nothing
-until every analog row's overview has landed, come back empty or failed, so that the names column,
-which the scales' labels widen, is in place from the first frame. When the channels shown change,
+until every analog row's overview has landed, come back empty or failed, so that each scale is in
+place from the first frame. When the channels shown change,
 it keeps its last frame until the new rows' overviews are in. A channel with no overview, as in a
 merge preview whose recording's ticks don't fall on whole merged ticks, shows its name alone, with
-no scale, until the view has read all of it, and its range then widens the names column. A
+no scale, until the view has read all of it, and then its scale too. The names column keeps room for
+the widest label an analog channel's unit can take, such as "−888.888 MV", whatever range its scale
+shows, so a zoom or a move of a scale, a fit or data arriving leaves the plot where it is. A
 channel's name that the names column can't hold squeezes to fit it, to no less than 55 % of its
 width. Past that it's cut with an ellipsis, and left off where fewer than six characters would
 show. A name of six characters or fewer, which no cut can shorten, squeezes to 45 % of its width

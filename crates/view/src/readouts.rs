@@ -921,6 +921,12 @@ pub fn format_marks(top: f64, bottom: f64, place: i32, unit: &str) -> Option<(St
     ))
 }
 
+/// The widest a scale's mark in `unit` reads, which a names column keeps room for whatever range
+/// the scale shows, so a zoom, a move or a fit of it leaves the plot where it is.
+pub fn widest_mark(unit: &str) -> String {
+    format!("{MINUS}888.888{NBSP}M{unit}")
+}
+
 /// What a scale's marks say, as its accessible name reads them: "{bottom} to {top}", each as
 /// `format_marks` reads it, or the one value where the two meet. None where `format_marks` gives
 /// none.

@@ -187,7 +187,6 @@ impl Ask {
     }
 
     /// The values each analog row shows: its whole range, the default, or those the window shows.
-    /// Fitted, the names column holds room for the widest mark, as a view's does.
     #[must_use]
     pub fn values(mut self, values: Values) -> Self {
         self.values = values;
@@ -461,19 +460,15 @@ fn plan(
 }
 
 /// The names column's width: the widest of each row's name and marks, an overlaid row's label,
-/// key and marks, and each track's names. A trace's marks take its range's labels, or with `fit`,
-/// the widest its unit can take, as the range follows the window.
+/// key and marks, and each track's names. A trace's marks take the room of the widest label its
+/// unit can take, whatever its range, as a view's do (plot.ts's `resize`, egui's `layout`).
 fn gutter(
     text: &Text,
     planned: &[Planned],
     specs: &[decoded::Spec],
     infos: &[ChannelInfo],
-    fit: bool,
 ) -> Result<f64, Error> {
-    let marks_width = |r: &analog::Values, unit: &str| match fit {
-        true => analog::widest(text, unit),
-        false => analog::labels_width(text, r, unit),
-    };
+    let marks_width = |_: &analog::Values, unit: &str| analog::widest(text, unit);
     let mut gutter: f64 = 0.0;
     for row in planned {
         let width = match row {
@@ -724,7 +719,7 @@ pub fn render_with(
     }
     let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
     let fit = ask.values == Values::Fit;
-    let gutter = gutter(&text, &planned, specs, infos, fit)?;
+    let gutter = gutter(&text, &planned, specs, infos)?;
     let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
         .map(|(k, row)| {
             let above = if k > 0 { analog::ABOVE } else { 0.0 };

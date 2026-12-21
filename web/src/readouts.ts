@@ -587,6 +587,12 @@ export function formatMarks(top: number, bottom: number, place: number, unit: st
   }, [PAST, PAST]);
 }
 
+/** The widest a scale's mark in `unit` reads, which a names column keeps room for whatever range
+ * the scale shows, so a zoom, a move or a fit of it leaves the plot where it is. */
+export function widestMark(unit: string): string {
+  return `${MINUS}888.888${NBSP}M${unit}`;
+}
+
 /** What a scale's marks say, as its accessible name reads them: "{bottom} to {top}", each as
  * `formatMarks` reads it, or the one value where the two meet. */
 export function formatMarksSaid(top: number, bottom: number, place: number, unit: string): string {

@@ -4,7 +4,7 @@
 
 import { covers, laneAnnotations, noteText, type Annotation, type Resolved } from "../annotations.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { formatMarks, MINUS, NBSP } from "../readouts.ts";
+import { formatMarks, widestMark } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { clampRange, edgePlace, fitRange, markPlaces, rangeMarks, rounded, scaleLimits, type Marks, type ScaleLimits, type ValueRange } from "./scale.ts";
 import { dashRuns, limits as overlayLimits, ranges as overlayRanges, resolutions as overlayResolutions, rows as overlayRows, swatchLength, traceColour, traceDash, wholes as overlayWholes, type Overlay } from "./overlay.ts";
@@ -474,9 +474,6 @@ export class Plot {
   /** The overlays the sidecar declares, their channels by index: those with two or more channels
    * the plot shows and can read draw in one row (`rows`, overlay.ts). */
   overlays: readonly Overlay[] = [];
-  /** Each analog row's labels take, in the names column, the room of the widest label their unit
-   * can take, so the column holds still as the labels change. */
-  widestLabels = false;
   /** The values each analog row drew last, by channel index. */
   readonly #shown = new Map<number, ValueRange>();
   /** The annotation the element is about, drawn emphasised. */
@@ -843,11 +840,7 @@ export class Plot {
   /** The width an overlaid row's names column takes: its label and key at the left, and its marks
    * at the right, apart, so neither runs over the other. Each own scale's mark has its trace's
    * swatch before it. */
-  #overlayGutter(
-    o: NonNullable<Planned["overlay"]>,
-    ranges: readonly (RowRange | undefined)[],
-    markLabels: (t: Track, m: RowRange["marks"] | undefined) => string[],
-  ): number {
+  #overlayGutter(o: NonNullable<Planned["overlay"]>, markLabels: (t: Track) => string[]): number {
     const nameFont = this.#font(this.config.labelPx, 500);
     const keyFont = this.#font(this.config.labelPx);
     const axisFont = this.#font(AXIS_PX);
@@ -858,7 +851,7 @@ export class Plot {
     let right = 0;
     o.traces.forEach((t, k) => {
       if (overlay.scale === "shared" && k > 0) return;
-      const widest = Math.max(0, ...markLabels(t.track, ranges[k]?.marks).map((label) => this.measure(label, axisFont)));
+      const widest = Math.max(0, ...markLabels(t.track).map((label) => this.measure(label, axisFont)));
       right = Math.max(right, widest + (overlay.scale === "shared" ? 0 : swatch(t.place) + KEY_GAP));
     });
     return left + MARKS_GAP + right;
@@ -932,21 +925,18 @@ export class Plot {
       p.overlay ? this.#overlayRanges(p.overlay, this.overlays[p.overlay.index].scale === "shared") : [this.#rowRange(p.track)],
     );
     const ranges = traceRanges.map((r) => r[0]);
-    /** The labels an analog trace's marks take in the names column: the widest its unit can take
-     * where the column holds for every value. */
-    const markLabels = (t: Track, m: RowRange["marks"] | undefined): string[] => {
-      const c = t.channel;
-      if (c.kind !== "analog" || !(m || this.widestLabels)) return [];
-      return this.widestLabels || !m ? [`${MINUS}888.888${NBSP}M${c.unit}`] : formatMarks(m.top, m.bottom, m.place, c.unit);
-    };
-    plans.forEach((plan, i) => {
+    /** The labels an analog trace's marks take room for in the names column: the widest its unit
+     * can take, whatever its range, so a zoom or a move of its scale leaves the plot where it is,
+     * as egui's graph keeps it. */
+    const markLabels = (t: Track): string[] => (t.channel.kind === "analog" ? [widestMark(t.channel.unit)] : []);
+    plans.forEach((plan) => {
       if (plan.overlay) {
-        gutter = Math.max(gutter, this.#overlayGutter(plan.overlay, traceRanges[i], markLabels));
+        gutter = Math.max(gutter, this.#overlayGutter(plan.overlay, markLabels));
         return;
       }
       const t = plan.track;
       gutter = Math.max(gutter, this.measure(this.shownName(t.channel), font));
-      for (const label of markLabels(t, ranges[i]?.marks)) gutter = Math.max(gutter, this.measure(label, axisFont));
+      for (const label of markLabels(t)) gutter = Math.max(gutter, this.measure(label, axisFont));
     });
     for (const t of this.tracksShown) gutter = Math.max(gutter, trackGutter(t, (text) => this.measure(text, font)));
     const plotLeft = Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3))) + this.grip;

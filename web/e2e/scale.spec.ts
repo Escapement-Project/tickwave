@@ -346,7 +346,7 @@ async function watchScale(view: Locator): Promise<() => Promise<{ widths: string
   return () => view.evaluate((v) => (v as unknown as { e2eScale: { widths: string[]; names: string[] } }).e2eScale);
 }
 
-test('under values="fit", each analog row\'s scale fits the values in view and follows a pan, and the names column takes its width as the attribute is set and holds it', async ({ page }) => {
+test('under values="fit", each analog row\'s scale fits the values in view and follows a pan, and the names column keeps its width as the attribute is set and after', async ({ page }) => {
   // V alone, so its scale's labels set the names column's width.
   await page.goto(`${ENERGY}&channels=V&window=${encodeURIComponent("50 us 450 us")}`);
   const view = page.locator("#v");
@@ -370,10 +370,11 @@ test('under values="fit", each analog row\'s scale fits the values in view and f
   await setWindow(view, "550 us", "950 us");
   await expect.poll(() => labels(v)).toEqual(LATER);
   const { widths, names } = await seen();
-  // The whole range's labels, the early fit's and the later one's, under the width taken as the
-  // attribute was set: the first width is the one before it.
+  // The whole range's labels, the early fit's and the later one's, under one width: the column
+  // keeps room for the widest label V's unit can take, with the attribute or without it.
   expect(new Set(names.map((n) => JSON.stringify(labelsOf(n)))).size, JSON.stringify(names)).toBeGreaterThanOrEqual(3);
-  expect(widths, JSON.stringify(widths)).toEqual([before, set]);
+  expect(set).toBe(before);
+  expect(widths, JSON.stringify(widths)).toEqual([before]);
   expect(whole).not.toEqual(EARLY);
 });
 
@@ -456,3 +457,28 @@ test('removing values="fit" keeps each scale where it is, and its gestures and T
   expect(top - bottom).toBeGreaterThan(EARLY[1] - EARLY[0]);
   expect(await win(view)).toEqual(window);
 });
+
+for (const [what, query, nth] of [
+  ["a channel's row", `${ENERGY}&channels=P`, 0],
+  ["an overlaid row's own scales", "/e2e/pages/view.html?open&src=fixtures/overlaid.bundle.tickwave", 1],
+] as const) {
+  test(`zooming and moving ${what} leaves the plot where it is, its marks wider than its whole range's among them`, async ({ page }) => {
+    await page.goto(query);
+    const view = page.locator("#v");
+    await ready(view);
+    // Each scale is as wide as the names column: the plot starts where it ends.
+    const plotLeft = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".scale")!.style.width);
+    const marks = async () => (await view.locator(".scale").nth(nth).getAttribute("aria-label"))!.replace(/\. .*$/, "");
+    const left = await plotLeft();
+    const whole = await marks();
+    let wider = false;
+    await view.locator(".scale").nth(nth).focus();
+    for (const keys of [["+", "+"], ["+", "+"], Array(6).fill("ArrowDown"), ["Home", ...Array(6).fill("-")], Array(6).fill("ArrowUp")]) {
+      for (const k of keys) await page.keyboard.press(k);
+      await settle(view);
+      wider ||= (await marks()).length > whole.length;
+      expect(await plotLeft(), `${await marks()}, from ${whole}`).toBe(left);
+    }
+    expect(wider, "some marks wider than the whole range's").toBe(true);
+  });
+}

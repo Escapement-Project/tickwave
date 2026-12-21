@@ -12,7 +12,7 @@ use egui::{
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::{Annotation, OverlayScale, Role};
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
-use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks_said};
+use escapement_tickwave_view::readouts::{format_marks_said, widest_mark};
 use escapement_tickwave_view::scale::{
     Marks, Rounded, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
@@ -1502,7 +1502,7 @@ impl<'a> Graph<'a> {
         let mut gutter: f32 = 0.0;
         let marks = |c: usize| {
             let unit = facts.channels.get(c).map_or("", |c| c.unit.as_str());
-            measure(format!("{MINUS}888.888{NBSP}M{unit}"), &p.figures)
+            measure(widest_mark(unit), &p.figures)
         };
         let name = |c: usize| shown_name(self.names, facts, c).to_owned();
         for c in self.trace_channels() {

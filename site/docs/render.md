@@ -92,8 +92,8 @@ finer, and 64 unless you give one. `--oversample 1` reads as the viewer reads, t
 
 An analog row shows its channel's whole range, from its least to its greatest value out to round
 steps, with a mark at each end. `--values fit` shows the values the window holds instead, as a
-page's `values="fit"` does, and keeps room in the names column for the widest marks each unit
-takes. A mark never carries a digit finer than the channel's resolution
+page's `values="fit"` does. Either way the names column keeps room for the widest marks each unit
+takes, as a view's does. A mark never carries a digit finer than the channel's resolution
 ([How the scale starts](viewer.md#how-the-scale-starts)).
 
 A sidecar's `[[overlay]]` tables draw several analog channels in one row

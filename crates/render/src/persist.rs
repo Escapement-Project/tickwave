@@ -96,7 +96,7 @@ pub(crate) fn scene(
             }
             Laid::Analog { traces, ranges } => {
                 let keys = keys(p, traces, ranges, &looks, infos)?;
-                let marks = |r: &analog::Values, unit: &str| analog::labels_width(&text, r, unit);
+                let marks = |_: &analog::Values, unit: &str| analog::widest(&text, unit);
                 overlaid::gutter(&text, &label, &keys, shared, &marks)
             }
         });

@@ -262,6 +262,7 @@ fn readouts() {
             int(&a["place"]) as i32,
             a["unit"].as_str().unwrap()
         )),
+        "widest_mark" => json!(readouts::widest_mark(a["unit"].as_str().unwrap())),
         "format_marks" => readouts::format_marks(
             f(&a["top"]),
             f(&a["bottom"]),

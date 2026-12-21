@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::columns::{line_fit, line_runs};
 use escapement_tickwave_view::overlay;
-use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
+use escapement_tickwave_view::readouts::{format_marks, widest_mark};
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::scale::{
     Marks, Rounded, ScaleLimits, ValueRange, edge_place, fit_range, mark_places, range_marks,
@@ -112,11 +112,10 @@ pub(crate) fn fitted(
     }
 }
 
-/// The widest label a mark in `unit` takes, which the names column holds room for while the
-/// values are fitted and their marks follow them (plot.ts's `widestLabels`).
+/// The width of the widest label a mark in `unit` takes (`widest_mark`), which the names column
+/// holds room for whatever range the marks label.
 pub(crate) fn widest(text: &Text, unit: &str) -> f64 {
-    let label = format!("{MINUS}888.888{NBSP}M{unit}");
-    f64::from(text.width(Face::Text400, AXIS_PX as f32, &label))
+    f64::from(text.width(Face::Text400, AXIS_PX as f32, &widest_mark(unit)))
 }
 
 /// Where value `v` sits in a row at `top`, `height` tall, over `r`, in CSS px (`valueY`).

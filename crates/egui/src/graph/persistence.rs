@@ -15,7 +15,7 @@ use escapement_tickwave_view::persistence::{
     Anchor, Grid, PIXELS_AT_MOST, Persistence, Row as TableRow, RowGrid, anchor_rule, fold_ratio,
     key_words, places, rows, shade, unavailable_words, unreadable_words,
 };
-use escapement_tickwave_view::readouts::format_marks;
+use escapement_tickwave_view::readouts::{format_marks, widest_mark};
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_place};
 
@@ -427,7 +427,8 @@ impl<'a> Graph<'a> {
     }
 
     /// The names column's width: each digital row's name, and the analog row's label and a line
-    /// a trace, beside its marks, as an overlaid row's.
+    /// a trace, beside its marks, as an overlaid row's, which take the room of the widest label each
+    /// trace's unit can take, whatever the scale shows, as the timeline's do.
     fn table_gutter(&self, ui: &Ui, t: &Table<'_>) -> f32 {
         let p = self.palette;
         let measure = |text: &str, font: &egui::FontId| {
@@ -446,9 +447,7 @@ impl<'a> Graph<'a> {
                 .map(|&k| self.trace_swatch(t, k) + KEY_GAP + measure(&t.names[k], &p.labels))
                 .fold(measure(&t.label, &p.labels), f32::max);
             let right = (ks.iter())
-                .filter_map(|&k| t.wholes[k].map(|w| (k, w)))
-                .filter_map(|(k, w)| format_marks(w.hi, w.lo, w.place, &t.units[k]))
-                .map(|(a, b)| measure(&a, &p.figures).max(measure(&b, &p.figures)))
+                .map(|&k| measure(&widest_mark(&t.units[k]), &p.figures))
                 .fold(0.0, f32::max);
             let shared = t.table.scale() != Some(OverlayScale::Own);
             let swatch = (ks.iter())

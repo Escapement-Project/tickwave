@@ -1,7 +1,7 @@
 // An analog row's whole range comes from its base, the coarsest tile it reads (track.ts
 // `wholeRange`), not from the recording's head. Until every analog row's base is in, the plot
-// draws nothing and keeps the canvas as it was, so no frame shows a names column that then
-// widens; once they are in, it says so as the next frame begins (`onRange`), once, and the layout
+// draws nothing and keeps the canvas as it was, so no frame shows a row that then takes its
+// scale; once they are in, it says so as the next frame begins (`onRange`), once, and the layout
 // that follows is the first it draws. A row whose base came back null (no overview) shows its name
 // alone until a read of the whole channel gives it a range.
 
@@ -100,9 +100,10 @@ test("until an analog row's base is in, nothing is drawn and the canvas keeps it
   const l = plot.layout!;
   assert.deepEqual(l.rows[0].range, { lo: whole.lo, hi: whole.hi, marks: { top: whole.hi, bottom: whole.lo, place: whole.place } });
   assert.equal(plot.canvas.style.height, `${l.height}px`);
-  // Every frame drawn has the names column the range gives, wider than the name's alone.
+  // Every frame drawn has the names column the layout before the base had: the room of the
+  // widest label V's unit can take, whatever the range.
   assert.ok(drawn.length > 0 && drawn.every((x) => x === l.plotLeft), `${drawn} against ${l.plotLeft}`);
-  assert.ok(l.plotLeft > held.plotLeft, `${l.plotLeft} against ${held.plotLeft}`);
+  assert.equal(l.plotLeft, held.plotLeft);
   assert.deepEqual(texts.slice(-3), ["VDD", ...formatMarks(whole.hi, whole.lo, whole.place, "V")]);
   // Laid out with its range, the row is not news again: a tile that lands says nothing.
   plot.view = { start: 10_000, end: 12_000 };
@@ -114,7 +115,8 @@ test("until an analog row's base is in, nothing is drawn and the canvas keeps it
 
 test("shown another analog channel, the plot keeps the canvas and draws nothing until its base is in, then lays out once", async (t) => {
   const { frame } = browser(t);
-  // B's labels, in the hundreds of thousands of volts, are wider than A's.
+  // B's labels, in the hundreds of thousands of volts, are wider than A's, and take no more room
+  // than A's: the widest label volts can take.
   const source = new MemorySource(
     { title: "a", timebase: { num: 1e6, den: 1 }, length: 400_000, channels: [analog("A", 40_000, (i) => Math.sin(i / 30)), analog("B", 40_000, (i) => 123_456 * Math.sin(i / 70))] },
     { levels: [64, 1024], latency: 5 },
@@ -151,8 +153,8 @@ test("shown another analog channel, the plot keeps the canvas and draws nothing 
   assert.equal(said(), 2);
   const l = plot.layout!;
   assert.ok(l.rows.every((r) => r.range));
-  assert.ok(l.plotLeft > before.left, `${l.plotLeft} against ${before.left}`);
-  // Every frame drawn since has the names column B's range gives.
+  assert.equal(l.plotLeft, before.left);
+  // Every frame drawn since has that names column.
   const since = drawn.slice(drawnBefore);
   assert.ok(since.length > 0 && since.every((x) => x === l.plotLeft), `${since} against ${l.plotLeft}`);
   assert.notEqual(plot.canvas.height, before.height);
@@ -191,7 +193,8 @@ test("a row whose base comes back null, with no overview, shows its name alone, 
   await frames(frame, 2);
   assert.equal(said(), 2);
   assert.ok(plot.layout!.rows[0].range);
-  assert.ok(plot.layout!.plotLeft > named);
+  // Its scale comes into the room the names column held for it.
+  assert.equal(plot.layout!.plotLeft, named);
 });
 
 test("a base that comes back null lets the layout go, though no other read has come", async (t) => {

@@ -296,7 +296,8 @@ enum Command {
         no_overlays: bool,
         /// The values each analog row shows, as a page's `values` attribute: `whole`, the
         /// channel's whole range out to round steps, or `fit`, from the least to the greatest the
-        /// window shows. Fitted, the names column keeps room for the widest marks each unit takes.
+        /// window shows. Either way, the names column keeps room for the widest marks each unit
+        /// takes.
         #[arg(long, value_enum, default_value = "whole")]
         values: render::Values,
         /// Device pixels a CSS px, at least 0.25. A trace is read and drawn a column a device

@@ -1326,20 +1326,15 @@ fn fitted_values_follow_the_window_and_mark_a_set_ranges_round_values() {
 }
 
 #[test]
-fn fitted_the_names_column_holds_room_for_the_widest_mark_whatever_the_window() {
+fn the_names_column_holds_room_for_the_widest_mark_fitted_or_not() {
     let rec = ramps(&two_ramps()[..1], None);
     let left = |ask: Ask| plot_edges(&roxmltree::Document::parse(&svg(&rec, &ask)).unwrap()).0;
     let fit = |w: Range<i64>| Ask::new(w, vec![0]).width(400.0).values(Values::Fit);
-    // Marks of different widths, 1.25 V's and those of the four samples' 3 mV, the plot in one
-    // place.
-    assert_eq!(left(fit(0..250)), left(fit(0..3)));
-    // And further right than the whole range's narrower marks put it.
+    // Marks of different widths, 1.25 V's and those of the four samples' 3 mV, and the whole
+    // range's, the plot in one place: the room of the widest label V's unit can take.
     let whole = left(Ask::new(0..250, vec![0]).width(400.0));
-    assert!(
-        left(fit(0..250)) > whole,
-        "{} against {whole}",
-        left(fit(0..250))
-    );
+    assert_eq!(left(fit(0..250)), left(fit(0..3)));
+    assert_eq!(left(fit(0..250)), whole);
 }
 
 #[test]
