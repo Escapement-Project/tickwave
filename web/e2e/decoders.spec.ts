@@ -683,6 +683,21 @@ test("a wire port's dropdown names each channel as the view's names show it, and
   await expect.poll(() => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "")).toContain('SWCLK = "SWDIO"');
 });
 
+test("with two ports on one channel, the dialog says why nothing decodes by the name the view's names show the channel under, and follows a rename", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const d = await tab(view);
+  const names = (n: Record<string, string>) => view.evaluate((v, n) => ((v as unknown as { names: Record<string, string> }).names = n), n);
+  await names({ SWCLK: "CLOCK", SWDIO: "DATA" });
+  await edit(view, "SWD", {}, { "SWD: SWCLK": "SWDIO" });
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "")).toContain('SWCLK = "SWDIO"');
+  await row(view, "SWD").click();
+  const said = d.locator("[data-pass]");
+  await expect(said).toHaveText("SWCLK and SWDIO are on the same channel, DATA.");
+  // Renamed while the dialog shows: the words follow, as the port's dropdown does.
+  await names({ SWDIO: "WIRE" });
+  await expect(said).toHaveText("SWCLK and SWDIO are on the same channel, WIRE.");
+});
+
 test("a wire port's dropdown in its analysis's dialog puts it on another channel, firing tickwave-recipe once saved, and back; the name stays where it was; on the other port's channel, the dialog says why nothing decodes", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await tab(view);

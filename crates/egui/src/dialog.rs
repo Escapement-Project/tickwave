@@ -60,7 +60,7 @@ pub(crate) struct Configured<'a> {
     /// plain ones.
     pub record: String,
     pub record_said: String,
-    /// Why it may decode nothing, where its inputs and the recording say (`Running::why_none`).
+    /// Why it may decode nothing, where its inputs and the recording say (`why_none_shown`).
     pub why_none: Option<String>,
     /// The settings the recording's tables give it, which the form marks each that differs
     /// against: none for an analysis the reader added.

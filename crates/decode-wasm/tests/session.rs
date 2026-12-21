@@ -360,8 +360,6 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     // SWD's rows are a lane each; ADIv5's one row takes two, where two AP reads overlap.
     assert_eq!(analyses[0]["spans"], json!([]));
     assert_eq!(analyses[1]["spans"], json!([[0, 2]]));
-    // Bound as it should be: nothing to say of why it may decode nothing.
-    assert_eq!(analyses[0]["whyNone"], Value::Null);
     assert_eq!(a["record"], "read");
     assert_eq!(analyses[0]["record"], "decode record: in use");
     assert_eq!(analyses[0]["held"], true);
@@ -415,10 +413,12 @@ fn split_channels(names: &[&str], edges: &[i64], every: i64) -> Vec<u8> {
     file
 }
 
-/// SWD bound with SWDIO on SWCLK's channel says why it may decode nothing; ADIv5, reading it, has
-/// nothing of its own to say. On a recording whose SWDIO never changes, SWD says so.
+/// What the page says why an analysis may decode nothing from (web/src/elements/why-none.ts): each
+/// port's channel by its recorded name, an analysis's input by its id, and each channel's edges.
+/// SWD bound with SWDIO on SWCLK's channel, and ADIv5 reading it; SWD on a recording whose SWDIO
+/// never changes.
 #[test]
-fn an_analysis_says_why_it_may_decode_nothing() {
+fn an_analysis_gives_the_page_its_ports_channels_and_their_edges() {
     const TWICE: &str = r#"
 [[decode]]
 id = "wire"
@@ -437,18 +437,24 @@ inputs = { transfers = { analysis = "wire" } }
     let a = s.analyses();
     let analyses = a["analyses"].as_array().unwrap();
     assert_eq!(
-        analyses[0]["whyNone"],
-        "SWCLK and SWDIO are on the same channel, SWCLK."
+        analyses[0]["inputs"],
+        json!([["SWCLK", "SWCLK"], ["SWDIO", "SWCLK"]])
     );
-    assert_eq!(analyses[1]["whyNone"], Value::Null);
+    assert_eq!(
+        analyses[1]["inputs"],
+        json!([["transfers", {"analysis": "wire"}]])
+    );
     // A clock on SWCLK and nothing on SWDIO.
     let flat = channels(&["SWCLK", "SWDIO"], &[100, 0]);
     let (_, held) = served(flat);
     let s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    let a = s.analyses();
     assert_eq!(
-        s.analyses()["analyses"][0]["whyNone"],
-        "SWDIO's channel, SWDIO, has no edges."
+        a["analyses"][0]["inputs"],
+        json!([["SWCLK", "SWCLK"], ["SWDIO", "SWDIO"]])
     );
+    assert_eq!(a["channels"], json!(["SWCLK", "SWDIO"]));
+    assert_eq!(a["edges"], json!([100, 0]));
 }
 
 /// On channels named for no port, the Add list starts a wire decoder's clock on the channel with

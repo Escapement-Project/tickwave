@@ -333,9 +333,6 @@ export interface AnalysisInfo {
    * not the record. */
   readonly from: "record" | "pass" | "window";
   readonly why: string | null;
-  /** Why it may decode nothing, where its inputs and the recording say: two ports on one
-   * channel, or a port's channel without an edge. */
-  readonly whyNone: string | null;
 }
 
 /** What the decoder dialog can add: a wire decoder or a preset, each its tables on the recording's

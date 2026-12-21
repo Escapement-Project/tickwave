@@ -457,7 +457,6 @@ impl Session {
             "held": r.held(k),
             "from": from,
             "why": why,
-            "whyNone": r.why_none(k),
         })
     }
 

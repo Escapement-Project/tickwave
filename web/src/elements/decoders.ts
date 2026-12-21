@@ -5,13 +5,15 @@
 // where its result comes from, what it has decoded or why nothing, and where each alias of its items
 // stands. The form gives each port a channel dropdown with its edges and each setting one control
 // with its default beside it, then Reset, Cancel and Save, which makes the change at once. Every
-// word of decoding comes from the decode worker's answers, which also say why a change was refused;
-// the dialog sets its own controls' words.
+// word of decoding comes from the decode worker's answers, which also say why a change was refused,
+// except why an analysis may decode nothing: that names channels as the view shows them, so the
+// dialog words it (why-none.ts), as it does its own controls'.
 
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
 import { LEGACY_ENDS } from "./ends.ts";
+import { whyNone } from "./why-none.ts";
 
 /** What the dialog asks of the view it opens over. */
 export interface DecodersHost {
@@ -477,9 +479,10 @@ export class DecoderDialog {
       const record = el("div", "quiet line", info.recordSaid);
       record.title = `${info.recordSaid}\n${info.record}`;
       const progress = this.#host.decoding().progress[form.analysis];
-      const decoded = el("div", "quiet line figures", said(progress, info.whyNone));
+      const why = whyNone(info.inputs, a.channels, a.edges, this.#host.names());
+      const decoded = el("div", "quiet line figures", said(progress, why));
       decoded.dataset.pass = String(form.analysis);
-      if (info.whyNone !== null) decoded.dataset.whyNone = info.whyNone;
+      if (why !== null) decoded.dataset.whyNone = why;
       out.push(what, record, decoded);
       if (info.legacyEnds) out.push(el("div", "quiet line", LEGACY_ENDS));
     }
