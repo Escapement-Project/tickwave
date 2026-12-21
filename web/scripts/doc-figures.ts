@@ -304,9 +304,13 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
     await page.waitForTimeout(1500);
   });
 
-  // The first transfer selected: the panel's Selected tab.
+  // The first transfer selected: the panel's Selected tab. The zoom's tracks drawn first, so the
+  // click lands on the transfer's box.
+  await settled(view);
   const first = await xOf(view, 377_094_557 + 20_000);
   await page.mouse.click(first, await rowY());
+  // The view takes the item once the decode worker has answered for it.
+  await page.waitForFunction((v) => (v as unknown as { selectedItem: unknown }).selectedItem !== null, await view.elementHandle(), { timeout: 10_000 }).catch(() => {});
   const item = await view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; label: string } | null }).selectedItem);
   if (item?.citation !== "swd/transfer/377095057") fail(`the first transfer's citation is ${item?.citation}`);
   if (!item.label.startsWith("Read DP 0x00: OK, 0x6BA02477")) fail(`the first transfer reads "${item.label}"`);
