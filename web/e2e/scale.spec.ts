@@ -120,6 +120,29 @@ test("a double click on a scale fits its values to what the view shows", async (
   await expect(view.locator(".readout")).toHaveText("");
 });
 
+test("a drag after a double click on a scale moves its values for as long as the button is held", async ({ page }) => {
+  await page.goto(VIEW);
+  const view = page.locator("#v");
+  await ready(view);
+  const swclk = view.locator(".scale").first();
+  const p = await middle(swclk);
+  await page.mouse.dblclick(p.x, p.y);
+  const fitted = await labels(swclk);
+  // Down by a quarter of the row's height, then another: a double click that selected something
+  // would have the press carry it off as the browser's own drag, which cancels the gesture after
+  // its first moves, so the second quarter would move nothing.
+  const quarter = ((await swclk.boundingBox())!.height - 12) / 4;
+  await page.mouse.down();
+  await page.mouse.move(p.x, p.y + quarter, { steps: 4 });
+  const first = await labels(swclk);
+  await page.mouse.move(p.x, p.y + 2 * quarter, { steps: 4 });
+  const second = await labels(swclk);
+  await page.mouse.up();
+  expect(first[0], "the first quarter").toBeGreaterThan(fitted[0]);
+  expect(second[0], "the second quarter").toBeGreaterThan(first[0]);
+  expect(second[1], "the second quarter").toBeGreaterThan(first[1]);
+});
+
 test("with a scale focused, up and down move its values, plus and minus zoom them, Enter fits them and Home shows them whole", async ({ page }) => {
   await page.goto(VIEW);
   const view = page.locator("#v");
