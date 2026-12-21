@@ -429,6 +429,49 @@ test("the overview's inset keeps its height while it loads, so nothing below it 
   }
 });
 
+test("the overview's open view keeps its room while it loads, so nothing below it moves, and lets it go once drawn, so a row can be shortened", async ({ page }) => {
+  // As the inset's test above: the elements' script and the view's recording held back, then let
+  // through one at a time.
+  const held = (pattern: string) => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    void page.route(pattern, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    return release;
+  };
+  for (const width of [1280, 390]) {
+    await page.unroute("**/*");
+    await page.setViewportSize({ width, height: 900 });
+    const script = held("**/tickwave.js");
+    const data = held("**/fixtures/session50-cut.tickwave");
+    await page.goto(`${SITE}index.html`, { waitUntil: "commit" });
+    await page.waitForFunction(() => document.readyState !== "loading" && [...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]")].every((l) => l.sheet));
+    await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
+    const view = page.locator("#analog");
+    const below = () => page.locator("#convert").evaluate((s) => s.getBoundingClientRect().top + scrollY);
+    const undefinedYet = await below();
+    script();
+    await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+    const noData = await below();
+    data();
+    await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+    await expect(view).toHaveClass(/\blaid\b/);
+    expect([undefinedYet, noData], `${width} px`).toEqual([await below(), await below()]);
+    // The floor gone, Home on SWCLK's row gives it its least height, and the view is that much
+    // shorter: SWDIO's row keeps its height rather than growing into the room.
+    const rows = () => view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => Number(h.getAttribute("aria-valuenow"))));
+    const [swclk, swdio] = await rows();
+    const tall = await view.evaluate((v) => v.getBoundingClientRect().height);
+    await view.locator('[part="row-handle"]').first().focus();
+    await page.keyboard.press("Home");
+    const least = Number(await view.locator('[part="row-handle"]').first().getAttribute("aria-valuemin"));
+    await expect.poll(rows).toEqual([least, swdio]);
+    expect(await view.evaluate((v) => v.getBoundingClientRect().height), `${width} px`).toBeCloseTo(tall - (swclk - least), 0);
+  }
+});
+
 test("without scripts, the overview's figure says it needs them, offers its files, and keeps no room", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
