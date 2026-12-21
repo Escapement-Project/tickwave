@@ -262,7 +262,7 @@ It takes the sidecar beside the recording by its name, `identify-swd.annotations
 
 It prints the viewer's address and starts your browser on it. `--no-browser` only prints the address, for a browser you start yourself. `--port <n>` serves on that port, where otherwise the system chooses one.
 
-`--at <id>` opens the view at an annotation, by its id, or at a decoded item, by its citation, such as `swd/read/377094557`. `--window <start>..<end>` opens it over a span, in ticks or with time units, such as `377ms..378ms`. The page takes them in its address as `annotation` and `window`.
+`--at <id>` opens the view at an annotation, by its id, or at a decoded item, by its citation, such as `swd/read/377094557`. `--window <start>..<end>` opens it over a span, in ticks or with time units, such as `377ms..378ms`. `--persistence <id>` opens it on the sidecar's persistence view of that id, in place of the plot ([Persistence views](viewer.html#persistence-views)). The page takes them in its address as `annotation`, `window` and `persistence`.
 
 The page can [edit the sidecar's annotations](viewer.html#editing-annotations) and save the file back beside the recording. A recording with no sidecar gets one on the first save: `identify-swd.annotations.toml` for `identify-swd.tickwave`. The page won't save over a sidecar that changed on disk after the page read it, or over one with problems.
 
@@ -279,9 +279,9 @@ tickwave open --native capture.tickwave
 ```
 
 Install the separate `tickwave-viewer` executable beside `tickwave` or on PATH. The
-command returns once it starts the app. `--annotations`, `--at` and `--window` go to the app
-as they go to the page, and the recording and its sidecar can each be a file or an address,
-such as `https://example.org/capture.tickwave`. Without `--annotations`, the app reads the
+command returns once it starts the app. `--annotations`, `--at`, `--window` and `--persistence`
+go to the app as they go to the page, and the recording and its sidecar can each be a file or an
+address, such as `https://example.org/capture.tickwave`. Without `--annotations`, the app reads the
 annotations and decoder settings bundled in the capture or, for a file, in the sidecar beside it.
 It looks for no sidecar beside an address: name one with `--annotations`. `--port` and
 `--no-browser` are the browser's alone.

@@ -24,6 +24,18 @@ export function keyWords(folded: number, total: number | null, complete: boolean
   return `share of ${formatCount(folded)} so far`;
 }
 
+/** The key's words for an anchor on a channel this version can't read, `name` as the view shows
+ * it: it can have no occurrence. */
+export function unreadableWords(name: string): string {
+  return `no occurrence: ${name} is unavailable to this version`;
+}
+
+/** The key's line for a trace on a channel this version can't read, `name` as the view shows it,
+ * which draws nothing. */
+export function unavailableWords(name: string): string {
+  return `${name} unavailable to this version`;
+}
+
 /**
  * The pointer readout's words for one trace: `fromAnchor` ticks from the anchor at the source's
  * resolution, `step` the recording's ticks one of the source's spans (as `formatInterval` takes
@@ -96,18 +108,30 @@ export function foldRatio(dpr: number, pixels: (ratio: number) => number, most =
  * each trace by its place in the table. */
 export type PersistenceRow = { readonly digital: number } | { readonly analog: readonly number[] };
 
-/** The rows a view lays out for a table whose traces are digital where `digital` says: each digital
- * trace a row of its own, in the table's order, and every other trace in one row at the place of
- * the first of them, as an overlay's row takes its place. */
-export function rows(digital: readonly boolean[]): PersistenceRow[] {
+/** The rows a view lays out for a table whose traces are digital where `digital` says, and on
+ * channels this version can't read where `unavailable` says: each digital trace a row of its own,
+ * in the table's order, and every other trace in one row at the place of the first of them, as an
+ * overlay's row takes its place. A trace on a channel this version can't read draws nothing and
+ * takes no row, nor a place in the analog row, which isn't laid out where it would hold none. */
+export function rows(digital: readonly boolean[], unavailable: readonly boolean[] = []): PersistenceRow[] {
   const out: PersistenceRow[] = [];
   let analog: number[] | null = null;
   digital.forEach((d, k) => {
+    if (unavailable[k]) return;
     if (d) out.push({ digital: k });
     else if (analog) analog.push(k);
     else out.push({ analog: (analog = [k]) });
   });
   return out;
+}
+
+/** Each trace's place among the looks of its row, by its place in the table, which its dash and
+ * colour fall back on as an overlaid trace's do: 0 for a digital trace, alone in its row, and for
+ * any other its place among the traces that aren't digital, those on channels this version can't
+ * read included, so a trace keeps its look whether or not one before it can be read. */
+export function places(digital: readonly boolean[]): number[] {
+  let next = 0;
+  return digital.map((d) => (d ? 0 : next++));
 }
 
 /** The share of the shade a pixel one occurrence passed through takes, of all of them's. */

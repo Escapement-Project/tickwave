@@ -32,8 +32,10 @@ export const readingCss = (selector: string) => `${selector} { position: absolut
   font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
 ${selector} .swatch { vertical-align: -1px; margin-right: 6px; }`;
 
-/** An analog row's value scale over its names column, a view's or a persistence view's. */
-export const SCALE_CSS = `.scale { position: absolute; left: 0; cursor: grab; touch-action: none; }
+/** An analog row's value scale over its names column, a view's or a persistence view's. Nothing in
+ * it is selectable: a double click would select what a press and drag then carries off as the
+ * browser's own drag, cancelling the gesture. */
+export const SCALE_CSS = `.scale { position: absolute; left: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .scale.dragging { cursor: grabbing; }
 .scale:focus-visible { outline-offset: -2px; border-radius: 4px; }`;
 

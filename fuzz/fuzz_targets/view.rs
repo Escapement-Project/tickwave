@@ -104,8 +104,14 @@ fn fold(rec: &Recording, p: &Persistence, a: &Asks, span: Range<i64>, cancel: &A
             Some(ChannelKind::Digital)
         )
     };
+    let unavailable = |c: usize| {
+        matches!(
+            rec.channels().get(c).map(|ch| &ch.kind),
+            Some(ChannelKind::Unavailable)
+        )
+    };
     let mut top = 0;
-    let rows = (persistence::rows(p, digital).iter())
+    let rows = (persistence::rows(p, digital, unavailable).iter())
         .map(|row| {
             let values = match row {
                 Row::Analog { traces } => {
@@ -205,7 +211,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = readouts::format_rate(3, to.saturating_sub(from), rec.timebase(), 1, step);
     if let Ok(tables) = rec.persistences() {
         for p in &tables {
-            let _ = persistence::rows(p, |c| c < n);
+            let _ = persistence::rows(p, |c| c < n, |c| c == n / 2);
+            let _ = persistence::places(p, |c| c < n);
             fold(&rec, p, &a, from..to, &cancel);
         }
     }

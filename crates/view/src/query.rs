@@ -188,8 +188,8 @@ pub enum Drawn {
         /// The spans the instrument lost, shaded: before the first sample, at each break and
         /// after the last. A pause is a break with no span.
         lost: Vec<Range<i64>>,
-        /// The smallest and largest value over the window's columns, or its samples where there
-        /// are any.
+        /// The smallest and largest value over the window's columns, or where there are samples,
+        /// what the line through them draws over the window (`columns::line_fit`).
         fit: Option<(f64, f64)>,
     },
     #[non_exhaustive]
@@ -1148,14 +1148,8 @@ impl Recording {
                 };
                 let fit = window.and_then(|w| match &samples {
                     Some(points) => {
-                        let shown = points
-                            .iter()
-                            .filter(|p| p.end > w.start && p.tick < w.end && !p.value.is_nan());
-                        shown.fold(None, |f: Option<(f64, f64)>, p| {
-                            Some(f.map_or((p.value, p.value), |(lo, hi)| {
-                                (lo.min(p.value), hi.max(p.value))
-                            }))
-                        })
+                        let line = points.iter().map(|p| (p.tick as f64, p.value, p.joined));
+                        columns::line_fit(line, w.start as f64, w.end as f64)
                     }
                     None => g
                         .columns_over(w.start, w.end)

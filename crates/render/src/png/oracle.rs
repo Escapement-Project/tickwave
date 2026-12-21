@@ -256,11 +256,11 @@ fn the_png_is_the_svg_as_resvg_draws_it_on_each_face() {
         };
         for colours in [Colours::Day, Colours::Night] {
             // Without text, every pixel within 2 levels of a channel, opacities rounded apart,
-            // but for a few at a stroke's corner: 3 in energy's steps.
+            // but for a few at a stroke's corner: 7 in energy's steps.
             let (ours, oracle) = both(&bare, colours);
             let (worst, far) = apart(&ours, &oracle, 2);
             assert!(
-                far <= 4,
+                far <= 8,
                 "{name}, {colours:?}, without text: {far} px more than 2 apart, the worst {worst}"
             );
             // With it, glyphs' edges a fraction of a pixel apart, where usvg places a glyph a

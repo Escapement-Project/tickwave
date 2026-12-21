@@ -6,9 +6,9 @@ only its rows, shade, words, readout and limits: the WASM module reads a sidecar
 page. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
 modules, egui's decode view reads `seek.json` and its graph the grips' words in `shape.json`, the
 native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json`, `capture.json`,
-`merge-settings.json` and `carry.json`, `present` reads `ends.json`, the decoders read
-`decode-moved.json`, and format, the CLI and the view core read `persistence.json`, each its own
-groups. So each pair of implementations is held to one set of cases.
+`merge-settings.json` and `carry.json`, `present` reads `ends.json` and `why-none.json`, the
+decoders read `decode-moved.json`, and format, the CLI and the view core read `persistence.json`,
+each its own groups. So each pair of implementations is held to one set of cases.
 
 | File | Holds | Web module; test | Rust module; test |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ groups. So each pair of implementations is held to one set of cases.
 | `time.json` | times as attributes and annotations write them, to ticks | `web/src/time.ts`; `time.test.ts` | `time`; `tables.rs` |
 | `scale.json` | an analog row's whole range out to round steps, its value range as the reader zooms and moves it, and the marks its scale labels, never finer than the channel's resolution: where they fall, where each one's label sits, and the digits an overlaid trace's own scale labels its ends with | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
 | `axis.json` | the time axis's labelled ticks | `web/src/render/axis.ts`; `layout.test.ts` | `axis`; `tables.rs` |
-| `columns.json` | what each pixel column of a row shows | `web/src/render/columns.ts`; `columns.test.ts` | `columns`; `tables.rs` |
+| `columns.json` | what each pixel column of a row shows, and the runs a line through samples draws, broken at a NaN sample and a break, with the values it draws over a span and the fit a window takes of them | `web/src/render/columns.ts`; `columns.test.ts` | `columns`; `tables.rs` |
 | `probe.json` | a pulse around a tick and its figures, a crowded pixel's edges and share high, a channel's known span around a tick, and an analog channel at a pixel | `web/src/probe.ts`; `probe.test.ts` | `probe`; `tables.rs` |
 | `shade.json` | how a digital column with edges reads | `web/src/render/shade.ts`; `shade.test.ts` | `shade`; `tables.rs` |
 | `roles.json` | a paint role's look, which role draws each stretch of a row, where a dash's phase starts, and whether numbers make a dash | `web/src/roles.ts`; `roles.test.ts` | `roles`; `tables.rs` |
@@ -35,6 +35,7 @@ groups. So each pair of implementations is held to one set of cases.
 | `carry.json` | the notes and decoders on a capture, carried into the sidecar of the recording Save writes from it: each note moved with its one channel, or keeping its time, at the saved recording's rate, its channels under their new names; the decoders on the channels kept; what was left out, counted; and what Save, or Save with its sidecar, says of it. Its own layout, which its `about` gives, not the rows of a group | `site/carry.ts`; `carry.test.ts` | the native viewer's `carry`, `crates/viewer/src/carry.rs`; its tests |
 | `decode-moved.json` | SWD decoded over a capture, and over a merge, read with channels moved, as a shaped capture's preview decodes it: the items, the first ones' ticks and where the recording Save writes with the same moves starts, each row's preview held to Save's items; or why binding is refused, in full. Its own layout, which its `about` gives | none yet | `Recording::moved` and the wire source; `crates/decoders/tests/moved.rs`, Save's conversion and merge run in the test |
 | `ends.json` | what a viewer says of an item's end the recording doesn't hold: a cut's words by the boundary that made it, and the note on a decoder older than contract 1.2 | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label` and `LEGACY_ENDS`, `crates/present/src/text.rs`; its tests |
+| `why-none.json` | why an analysis may decode nothing, as the decoder dialog says it: two ports on one channel, or a port's channel with no edges, each channel by the name the view shows it under unless two channels would show alike | `web/src/elements/why-none.ts`; `why-none.test.ts` | `present`'s `why_none_shown`, `crates/present/src/decoding.rs`; its tests |
 | `persistence.json` | a persistence table's anchor, the window around each occurrence and the span its occurrences come from, each read or refused in words; `tickwave merge --anchor`'s anchor, whose edge is split as `edge_anchor` splits a persistence anchor's, so rows of each hold the same splits; the rows a view lays a table out in; the role painting a paint filter's channel at an occurrence's tick; a pixel's shade by the share of occurrences that passed through it; a persistence view's key and pointer readout in words, and the key's while it waits on its host; the readout's lines under the plot for its cursors and its selection; the most pixels a fold counts, and the pixel ratio a grid takes under that bound; and small folds of a digital trace, worked by hand: the counts in each pixel | `web/src/persistence.ts`, the rows, the shade, the key's, the pointer readout's and the readout's words, and the pixel bound and ratio; `persistence.test.ts` | format's `annotations::persistence`, `crates/format/src/annotations/persistence.rs`; its tests. The CLI's `anchor`, `crates/cli/src/main.rs`; its tests. The view core's `persistence`, the rows, the paint, the shade, the key's, the pointer readout's and the readout's words, the pixel bound and ratio, and the fold; `tables.rs` |
 
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:

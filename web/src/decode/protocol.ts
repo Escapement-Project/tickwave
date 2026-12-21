@@ -333,9 +333,6 @@ export interface AnalysisInfo {
    * not the record. */
   readonly from: "record" | "pass" | "window";
   readonly why: string | null;
-  /** Why it may decode nothing, where its inputs and the recording say: two ports on one
-   * channel, or a port's channel without an edge. */
-  readonly whyNone: string | null;
 }
 
 /** What the decoder dialog can add: a wire decoder or a preset, each its tables on the recording's
@@ -379,7 +376,7 @@ export interface Ranked {
 export interface Analyses {
   readonly analyses: readonly AnalysisInfo[];
   /** The channels the decode paints by who drives them, each with the analysis, by its place,
-   * whose items paint it. */
+   * whose items paint it, in the analyses' order. */
   readonly painted: readonly (readonly [string, number])[];
   /** The decode record: read, ignored and why, or none. */
   readonly record: "read" | { readonly ignored: string } | null;

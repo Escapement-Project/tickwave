@@ -101,7 +101,8 @@ struct Traced {
     channel: usize,
     anchor: usize,
     digital: bool,
-    row: usize,
+    /// None for a trace on a channel this version can't read, which takes no row.
+    row: Option<usize>,
     /// The value range its row gives it; None for a digital trace.
     given: Option<ValueRange>,
     /// Row-major over its row's pixel rows.
@@ -230,7 +231,11 @@ impl Fold {
                 window.start, window.end
             ));
         }
-        let laid = rows(p, |c| p.traces.iter().any(|t| t.channel == c && t.digital));
+        let laid = rows(
+            p,
+            |c| p.traces.iter().any(|t| t.channel == c && t.digital),
+            |c| p.traces.iter().any(|t| t.channel == c && t.unavailable),
+        );
         if laid.len() != given.len() {
             return refuse(format!(
                 "the table's rows are {}, the grid's {}",
@@ -238,10 +243,10 @@ impl Fold {
                 given.len()
             ));
         }
-        let mut placed = vec![(0, None); p.traces.len()];
+        let mut placed = vec![(None, None); p.traces.len()];
         for (i, (row, g)) in laid.iter().zip(&given).enumerate() {
             match row {
-                Row::Digital { trace } => placed[*trace] = (i, None),
+                Row::Digital { trace } => placed[*trace] = (Some(i), None),
                 Row::Analog { traces } => {
                     if g.values.len() != traces.len() {
                         return refuse(format!(
@@ -251,13 +256,13 @@ impl Fold {
                         ));
                     }
                     for (&k, v) in traces.iter().zip(&g.values) {
-                        placed[k] = (i, *v);
+                        placed[k] = (Some(i), *v);
                     }
                 }
             }
         }
         let pixels: u64 = (placed.iter())
-            .map(|&(i, _)| u64::from(columns) * u64::from(given[i].height))
+            .filter_map(|&(i, _)| Some(u64::from(columns) * u64::from(given[i?].height)))
             .sum();
         if pixels > PIXELS_AT_MOST {
             return refuse(format!(
@@ -274,10 +279,10 @@ impl Fold {
                 digital: t.digital,
                 row,
                 given: range,
-                counts: vec![0; count * given[row].height as usize],
-                runs: match t.digital {
-                    true => vec![0; 2 * (count + 1)],
-                    false => vec![],
+                counts: vec![0; row.map_or(0, |r| count * given[r].height as usize)],
+                runs: match (t.digital, row) {
+                    (true, Some(_)) => vec![0; 2 * (count + 1)],
+                    _ => vec![],
                 },
                 seen: None,
             })
@@ -421,8 +426,8 @@ impl Fold {
         self.drawn = 0;
         let stepped = self.fold_some(rec, budget, cancel);
         for t in &mut self.traces {
-            if !t.runs.is_empty() {
-                let height = self.rows[t.row].height as usize;
+            if let (false, Some(row)) = (t.runs.is_empty(), t.row) {
+                let height = self.rows[row].height as usize;
                 columns::sum_runs(&mut t.counts, self.grid.count, height, &mut t.runs);
             }
         }
@@ -492,8 +497,8 @@ impl Fold {
 
     /// Analog trace `trace`'s least and greatest value over the window, from every occurrence
     /// folded so far, values outside its row's range included, as an overlaid row's fit takes
-    /// them: where a window holds no more samples than the grid has columns, those in it and the
-    /// one before it whose time reaches into it, NaN left out; where it holds more, its columns'
+    /// them: where a window holds no more samples than the grid has columns, what the line
+    /// through them draws over it (`columns::line_fit`); where it holds more, its columns'
     /// extremes, an overview's where the fold read one. None for a digital trace, no such trace,
     /// or before any value.
     pub fn values(&self, trace: usize) -> Option<ValueRange> {
@@ -532,7 +537,7 @@ impl Fold {
         }
         (self.traces.iter().enumerate())
             .filter_map(|(k, t)| {
-                let row = &self.rows[t.row];
+                let row = &self.rows[t.row?];
                 let dy = y.checked_sub(row.top).filter(|&dy| dy < row.height)?;
                 Some((k, *t.counts.get(dy as usize * columns + x as usize)?))
             })
@@ -754,6 +759,9 @@ impl Fold {
         let union = self.union(first, last);
         let r = Reading::new(cancel);
         let c = self.traces[k].channel;
+        if self.traces[k].row.is_none() {
+            return Ok(());
+        }
         let place = rec.place_over(&r, c, union.clone())?;
         match (&*place, self.traces[k].digital) {
             (Place::Digital { .. }, true) => self.digital(rec, &r, k, &place, batch, &union),
@@ -794,7 +802,10 @@ impl Fold {
                 .collect::<Result<_, _>>()?,
             false => Vec::new(),
         };
-        let height = self.rows[self.traces[k].row].height as usize;
+        let Some(row) = self.traces[k].row else {
+            return Ok(());
+        };
+        let height = self.rows[row].height as usize;
         let Scratch {
             cols, piece, ticks, ..
         } = &mut self.scratch;
@@ -892,7 +903,9 @@ impl Fold {
         batch: &[i64],
         union: &Range<i64>,
     ) -> Result<(), Error> {
-        let (c, row) = (self.traces[k].channel, self.traces[k].row);
+        let (c, Some(row)) = (self.traces[k].channel, self.traces[k].row) else {
+            return Ok(());
+        };
         // A range the trace can't be drawn on still has its values taken, so it can be fitted.
         let range =
             (self.traces[k].given).filter(|v| v.lo.is_finite() && v.hi.is_finite() && v.hi > v.lo);
@@ -974,7 +987,7 @@ impl Fold {
                 }
             }
             let seen = match lined {
-                true => sampled(&at, &tile, ka, kb, w.start),
+                true => sampled(&at, &tile, ka, kb, i1, &w),
                 false => extremes(cols.min.iter().zip(&cols.max).map(|(&a, &b)| (a, b))),
             };
             let traced = &mut self.traces[k];
@@ -1314,24 +1327,37 @@ fn line(
     }
 }
 
-/// The least and greatest of `tile`'s samples `ka..kb`, those in an occurrence's window on `at`,
-/// and of the one before them where its time reaches past the window's start `from`: as
-/// `Drawn::Analog`'s fit takes a window's samples. NaN is left out.
-fn sampled(at: &Runs, tile: &Samples<f64>, ka: u64, kb: u64, from: i64) -> Option<ValueRange> {
+/// The least and greatest value a line through `tile`'s samples `ka..kb`, those in an occurrence's
+/// window on `at`, draws over `window`, with the one either side in the same run that `line` draws
+/// it from, `end` past the last the tile can hold: as an overlaid row's fit takes a window's
+/// samples (`columns::line_fit`).
+fn sampled(
+    at: &Runs,
+    tile: &Samples<f64>,
+    ka: u64,
+    kb: u64,
+    end: u64,
+    window: &Range<i64>,
+) -> Option<ValueRange> {
     let value = |i: u64| {
-        tile.values
-            .get(i.checked_sub(tile.first)? as usize)
-            .copied()
+        let k = i.checked_sub(tile.first)? as usize;
+        tile.values.get(k).copied()
     };
-    let before = (ka.checked_sub(1))
-        .filter(|&i| at.support(i, i64::MAX).is_some_and(|s| s.end > from))
-        .and_then(value);
-    extremes(
-        before
-            .into_iter()
-            .chain((ka..kb).filter_map(value))
-            .map(|v| (v, v)),
-    )
+    let starts_run = |i: u64| at.breaks.binary_search_by_key(&i, |b| b.index).is_ok();
+    let lo = match ka > tile.first && !starts_run(ka) {
+        true => ka - 1,
+        false => ka,
+    };
+    let hi = match kb < end && kb > 0 && !starts_run(kb) {
+        true => kb + 1,
+        false => kb,
+    };
+    let points = (lo..hi).map(|i| {
+        let v = value(i).unwrap_or(f64::NAN);
+        (at.tick(i) as f64, v, i > lo && !starts_run(i))
+    });
+    let (lo, hi) = columns::line_fit(points, window.start as f64, window.end as f64)?;
+    Some(ValueRange { lo, hi })
 }
 
 /// The least of `spans`' lows and the greatest of their highs, an empty one (low past high) or a

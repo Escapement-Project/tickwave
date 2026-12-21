@@ -13,9 +13,9 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay::{self, dash_columns};
 use escapement_tickwave_view::persistence::{
     Anchor, Grid, PIXELS_AT_MOST, Persistence, Row as TableRow, RowGrid, anchor_rule, fold_ratio,
-    key_words, rows, shade,
+    key_words, places, rows, shade, unavailable_words, unreadable_words,
 };
-use escapement_tickwave_view::readouts::format_marks;
+use escapement_tickwave_view::readouts::{format_marks, widest_mark};
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_place};
 
@@ -24,7 +24,7 @@ use super::{
     Shown, View, resolution, shown_name,
 };
 use crate::cursors::paint_ticks;
-use crate::draw::{self, AXIS_GAP, UNAVAILABLE};
+use crate::draw::{self, AXIS_GAP};
 use crate::palette::Palette;
 use crate::viewer::{Facts, FoldAsk, FoldState, Folding};
 
@@ -56,7 +56,8 @@ pub(super) fn forget(ui: &Ui, id: egui::Id) {
 struct Table<'t> {
     table: &'t Persistence,
     rows: Vec<(Vec<usize>, bool)>,
-    row_of: Vec<usize>,
+    /// Each trace's row; None for one on a channel this version can't read, which takes none.
+    row_of: Vec<Option<usize>>,
     names: Vec<String>,
     /// The analog row's label: the table's, else its traces' names joined, as an overlay's.
     label: String,
@@ -334,16 +335,17 @@ impl<'a> Graph<'a> {
         let digital = |c: usize| matches!(kind(c), Some(ChannelKind::Digital));
         let mut laid_rows = Vec::new();
         let traces = table.traces();
-        let mut row_of = vec![0; traces.len()];
-        let mut place = vec![0; traces.len()];
-        for (r, row) in rows(table, digital).into_iter().enumerate() {
+        let mut row_of = vec![None; traces.len()];
+        let place = places(table, digital);
+        let unavailable = |c: usize| matches!(kind(c), Some(ChannelKind::Unavailable));
+        for (r, row) in rows(table, digital, unavailable).into_iter().enumerate() {
             let ks = match row {
                 TableRow::Digital { trace } => vec![trace],
                 TableRow::Analog { traces } => traces,
                 _ => continue,
             };
-            for (i, &k) in ks.iter().enumerate() {
-                (row_of[k], place[k]) = (r, i);
+            for &k in &ks {
+                row_of[k] = Some(r);
             }
             let is_digital = ks.len() == 1 && digital(traces[ks[0]].channel());
             laid_rows.push((ks, is_digital));
@@ -425,7 +427,8 @@ impl<'a> Graph<'a> {
     }
 
     /// The names column's width: each digital row's name, and the analog row's label and a line
-    /// a trace, beside its marks, as an overlaid row's.
+    /// a trace, beside its marks, as an overlaid row's, which take the room of the widest label each
+    /// trace's unit can take, whatever the scale shows, as the timeline's do.
     fn table_gutter(&self, ui: &Ui, t: &Table<'_>) -> f32 {
         let p = self.palette;
         let measure = |text: &str, font: &egui::FontId| {
@@ -441,16 +444,14 @@ impl<'a> Graph<'a> {
                 continue;
             }
             let left = (ks.iter())
-                .map(|&k| KEY_SWATCH + KEY_GAP + measure(&t.names[k], &p.labels))
+                .map(|&k| self.trace_swatch(t, k) + KEY_GAP + measure(&t.names[k], &p.labels))
                 .fold(measure(&t.label, &p.labels), f32::max);
             let right = (ks.iter())
-                .filter_map(|&k| t.wholes[k].map(|w| (k, w)))
-                .filter_map(|(k, w)| format_marks(w.hi, w.lo, w.place, &t.units[k]))
-                .map(|(a, b)| measure(&a, &p.figures).max(measure(&b, &p.figures)))
+                .map(|&k| measure(&widest_mark(&t.units[k]), &p.figures))
                 .fold(0.0, f32::max);
             let shared = t.table.scale() != Some(OverlayScale::Own);
             let swatch = (ks.iter())
-                .map(|&k| self.mark_swatch(t, k))
+                .map(|&k| self.trace_swatch(t, k))
                 .fold(0.0, f32::max);
             let right = if shared || right == 0.0 {
                 right
@@ -497,7 +498,9 @@ impl<'a> Graph<'a> {
             let ratio = g.columns as f32 / plot.width().max(1.0);
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             for (k, tex) in image.textures.iter().enumerate() {
-                let r = t.row_of[k];
+                let Some(r) = t.row_of[k] else {
+                    continue;
+                };
                 let (Some(tex), Some(row), Some(grid_row)) = (tex, laid.get(r), g.rows.get(r))
                 else {
                     continue;
@@ -598,14 +601,15 @@ impl<'a> Graph<'a> {
             for (i, &k) in ks.iter().enumerate() {
                 let y = top + (i as f32 + 1.5) * label_row;
                 let (colour, dash) = t.looks[k].clone();
+                let length = self.trace_swatch(t, k);
                 draw::swatch(
                     painter,
                     pos2(x, y),
-                    KEY_SWATCH,
+                    length,
                     &draw::pen(p, colour, dash, ppp),
                 );
                 painter.text(
-                    pos2(x + KEY_SWATCH + KEY_GAP, y),
+                    pos2(x + length + KEY_GAP, y),
                     Align2::LEFT_CENTER,
                     &t.names[k],
                     p.labels.clone(),
@@ -635,7 +639,7 @@ impl<'a> Graph<'a> {
                 // Under scales of their own, each mark after its trace's swatch, as the
                 // timeline's overlaid rows draw theirs.
                 if !shared {
-                    let length = self.mark_swatch(t, k);
+                    let length = self.trace_swatch(t, k);
                     let (colour, dash) = t.looks[k].clone();
                     let pen = draw::pen(p, colour, dash, ppp);
                     let x = right - widest - KEY_GAP - length;
@@ -660,9 +664,9 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Trace `k`'s swatch's length beside its marks: its dash's period at the line weight, at
-    /// least `KEY_SWATCH` (`overlay::swatch_length`).
-    fn mark_swatch(&self, t: &Table<'_>, k: usize) -> f32 {
+    /// Trace `k`'s swatch's length in the names column's key and beside its marks: its dash's
+    /// period at the line weight, at least `KEY_SWATCH` (`overlay::swatch_length`).
+    fn trace_swatch(&self, t: &Table<'_>, k: usize) -> f32 {
         let weight = f64::from(self.palette.line_weight);
         overlay::swatch_length(&t.looks[k].1, weight, f64::from(KEY_SWATCH)) as f32
     }
@@ -693,7 +697,7 @@ impl<'a> Graph<'a> {
                     Anchor::Edge { channel, .. } => {
                         let c = facts.channels.get(*channel);
                         c.filter(|c| matches!(c.kind, ChannelKind::Unavailable))
-                            .map(|c| c.name.clone())
+                            .map(|_| shown_name(self.names, facts, *channel).to_owned())
                     }
                     _ => None,
                 };
@@ -717,7 +721,7 @@ impl<'a> Graph<'a> {
         lines.extend(
             t.unavailable
                 .iter()
-                .map(|&k| KeyLine::words(format!("{} {UNAVAILABLE}", t.names[k]))),
+                .map(|&k| KeyLine::words(unavailable_words(&t.names[k]))),
         );
         lines
     }
@@ -739,7 +743,7 @@ pub(crate) fn line_words(
     (refused.map(str::to_owned))
         .or_else(|| s.error.clone())
         .or_else(|| (s.failed.as_ref()).map(|why| format!("the decode failed: {why}")))
-        .or_else(|| unreadable.map(|n| format!("no occurrence: {n} is {UNAVAILABLE}")))
+        .or_else(|| unreadable.map(unreadable_words))
         .or_else(|| s.waiting.clone())
         .unwrap_or_else(|| key_words(folded, total, s.complete, spanned))
 }
@@ -884,7 +888,7 @@ fn grid(
     };
     let pixels = |r: f64| {
         let laid = at(r);
-        let traces: u64 = (t.row_of.iter())
+        let traces: u64 = (t.row_of.iter().flatten())
             .map(|&k| laid.1.get(k).map_or(0, |&(_, h)| h))
             .sum();
         if past(&laid) {

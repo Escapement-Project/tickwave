@@ -71,12 +71,15 @@ pub fn viewer() -> Result<Box<dyn Site>> {
     )
 }
 
-/// Where the viewer opens a recording: at an annotation or a decoded citation, over a window.
+/// Where the viewer opens a recording: at an annotation or a decoded citation, over a window, on
+/// a persistence view.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct At {
     pub annotation: Option<String>,
     /// The window's start and end, each in ticks or with time units, as given.
     pub window: Option<(String, String)>,
+    /// The id of the sidecar's persistence view to show in place of the plot.
+    pub persistence: Option<String>,
 }
 
 /// tickwave-viewer's arguments for `recording`, a file or an address, with the sidecar
@@ -86,6 +89,9 @@ pub fn native_args(recording: &OsStr, annotations: Option<&OsStr>, at: &At) -> V
     let mut args = Vec::new();
     if let Some(annotations) = annotations {
         args.extend(["--annotations".into(), annotations.to_owned()]);
+    }
+    if let Some(id) = &at.persistence {
+        args.extend(["--persistence".into(), id.into()]);
     }
     if let Some(annotation) = &at.annotation {
         args.extend(["--at".into(), annotation.into()]);
@@ -274,8 +280,8 @@ impl Served {
 }
 
 impl Served {
-    /// The page opens at `at`: its `annotation` and its `window`, the Open page's names for
-    /// them, the window's ends as the page reads them, a space between.
+    /// The page opens at `at`: its `annotation`, its `window` and its `persistence`, the Open
+    /// page's names for them, the window's ends as the page reads them, a space between.
     fn open_at(&mut self, at: &At) {
         let mut query = String::new();
         if let Some(annotation) = &at.annotation {
@@ -284,6 +290,9 @@ impl Served {
         if let Some((start, end)) = &at.window {
             let window = format!("{start} {end}");
             query += &format!("&window={}", utf8_percent_encode(&window, SEGMENT));
+        }
+        if let Some(id) = &at.persistence {
+            query += &format!("&persistence={}", utf8_percent_encode(id, SEGMENT));
         }
         // Before `&local`, which the page reads by its presence.
         let at = self.page.rfind("&local").unwrap_or(self.page.len());
@@ -944,10 +953,11 @@ mod tests {
         });
     }
 
-    /// The page opens at `--at` and over `--window` by the Open page's own names for them,
-    /// `annotation` and `window`, a window's ends a space apart as the page reads them, escaped.
+    /// The page opens at `--at`, over `--window` and on `--persistence` by the Open page's own
+    /// names for them, `annotation`, `window` and `persistence`, a window's ends a space apart as
+    /// the page reads them, escaped.
     #[test]
-    fn the_page_opens_at_the_annotation_and_window_given() {
+    fn the_page_opens_at_the_annotation_window_and_persistence_view_given() {
         let dir = tempfile::tempdir().unwrap();
         let files = || Files {
             recording: write(dir.path(), "rec 1.tickwave", b"rec"),
@@ -965,12 +975,13 @@ mod tests {
         let at = At {
             annotation: Some("swd/read/377094557".into()),
             window: Some(("377.1 ms".into(), "378ms".into())),
+            persistence: Some("rails & rises".into()),
         };
         assert_eq!(
             page(&at),
             format!(
                 "/open.html?src={TOKEN}/rec%25201.tickwave&annotation=swd%2Fread%2F377094557\
-                 &window=377.1%20ms%20378ms&local"
+                 &window=377.1%20ms%20378ms&persistence=rails%20%26%20rises&local"
             )
         );
         let only_window = At {
@@ -995,16 +1006,19 @@ mod tests {
         let at = At {
             annotation: Some("first-wait".into()),
             window: Some(("1ms".into(), "2ms".into())),
+            persistence: Some("rails".into()),
         };
         assert_eq!(
             native_args(
                 OsStr::new("https://e.org/r.tickwave"),
                 Some(OsStr::new("https://e.org/r.annotations.toml")),
-                &at
+                &at,
             ),
             [
                 os("--annotations"),
                 os("https://e.org/r.annotations.toml"),
+                os("--persistence"),
+                os("rails"),
                 os("--at"),
                 os("first-wait"),
                 os("--window"),

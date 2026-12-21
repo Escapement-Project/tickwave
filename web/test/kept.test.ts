@@ -124,7 +124,7 @@ test("the answers drawn for other windows are kept newest first, four at most, e
 test("what an answer kept painted shows outside the windows of those newer than it, under them", async () => {
   const { d } = await bound();
   for (const i of [0, 1, 2]) await answered(d, at(i));
-  assert.deepEqual(d.paint.get("SWDIO")!.spans, [
+  assert.deepEqual(d.paint.get("SWDIO")![0].spans, [
     [0, 0, 10],
     [0, 10, 20],
     [0, 20, 120],

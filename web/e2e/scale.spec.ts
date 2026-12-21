@@ -120,6 +120,29 @@ test("a double click on a scale fits its values to what the view shows", async (
   await expect(view.locator(".readout")).toHaveText("");
 });
 
+test("a drag after a double click on a scale moves its values for as long as the button is held", async ({ page }) => {
+  await page.goto(VIEW);
+  const view = page.locator("#v");
+  await ready(view);
+  const swclk = view.locator(".scale").first();
+  const p = await middle(swclk);
+  await page.mouse.dblclick(p.x, p.y);
+  const fitted = await labels(swclk);
+  // Down by a quarter of the row's height, then another: a double click that selected something
+  // would have the press carry it off as the browser's own drag, which cancels the gesture after
+  // its first moves, so the second quarter would move nothing.
+  const quarter = ((await swclk.boundingBox())!.height - 12) / 4;
+  await page.mouse.down();
+  await page.mouse.move(p.x, p.y + quarter, { steps: 4 });
+  const first = await labels(swclk);
+  await page.mouse.move(p.x, p.y + 2 * quarter, { steps: 4 });
+  const second = await labels(swclk);
+  await page.mouse.up();
+  expect(first[0], "the first quarter").toBeGreaterThan(fitted[0]);
+  expect(second[0], "the second quarter").toBeGreaterThan(first[0]);
+  expect(second[1], "the second quarter").toBeGreaterThan(first[1]);
+});
+
 test("with a scale focused, up and down move its values, plus and minus zoom them, Enter fits them and Home shows them whole", async ({ page }) => {
   await page.goto(VIEW);
   const view = page.locator("#v");
@@ -323,7 +346,7 @@ async function watchScale(view: Locator): Promise<() => Promise<{ widths: string
   return () => view.evaluate((v) => (v as unknown as { e2eScale: { widths: string[]; names: string[] } }).e2eScale);
 }
 
-test('under values="fit", each analog row\'s scale fits the values in view and follows a pan, and the names column takes its width as the attribute is set and holds it', async ({ page }) => {
+test('under values="fit", each analog row\'s scale fits the values in view and follows a pan, and the names column keeps its width as the attribute is set and after', async ({ page }) => {
   // V alone, so its scale's labels set the names column's width.
   await page.goto(`${ENERGY}&channels=V&window=${encodeURIComponent("50 us 450 us")}`);
   const view = page.locator("#v");
@@ -347,10 +370,11 @@ test('under values="fit", each analog row\'s scale fits the values in view and f
   await setWindow(view, "550 us", "950 us");
   await expect.poll(() => labels(v)).toEqual(LATER);
   const { widths, names } = await seen();
-  // The whole range's labels, the early fit's and the later one's, under the width taken as the
-  // attribute was set: the first width is the one before it.
+  // The whole range's labels, the early fit's and the later one's, under one width: the column
+  // keeps room for the widest label V's unit can take, with the attribute or without it.
   expect(new Set(names.map((n) => JSON.stringify(labelsOf(n)))).size, JSON.stringify(names)).toBeGreaterThanOrEqual(3);
-  expect(widths, JSON.stringify(widths)).toEqual([before, set]);
+  expect(set).toBe(before);
+  expect(widths, JSON.stringify(widths)).toEqual([before]);
   expect(whole).not.toEqual(EARLY);
 });
 
@@ -433,3 +457,28 @@ test('removing values="fit" keeps each scale where it is, and its gestures and T
   expect(top - bottom).toBeGreaterThan(EARLY[1] - EARLY[0]);
   expect(await win(view)).toEqual(window);
 });
+
+for (const [what, query, nth] of [
+  ["a channel's row", `${ENERGY}&channels=P`, 0],
+  ["an overlaid row's own scales", "/e2e/pages/view.html?open&src=fixtures/overlaid.bundle.tickwave", 1],
+] as const) {
+  test(`zooming and moving ${what} leaves the plot where it is, its marks wider than its whole range's among them`, async ({ page }) => {
+    await page.goto(query);
+    const view = page.locator("#v");
+    await ready(view);
+    // Each scale is as wide as the names column: the plot starts where it ends.
+    const plotLeft = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".scale")!.style.width);
+    const marks = async () => (await view.locator(".scale").nth(nth).getAttribute("aria-label"))!.replace(/\. .*$/, "");
+    const left = await plotLeft();
+    const whole = await marks();
+    let wider = false;
+    await view.locator(".scale").nth(nth).focus();
+    for (const keys of [["+", "+"], ["+", "+"], Array(6).fill("ArrowDown"), ["Home", ...Array(6).fill("-")], Array(6).fill("ArrowUp")]) {
+      for (const k of keys) await page.keyboard.press(k);
+      await settle(view);
+      wider ||= (await marks()).length > whole.length;
+      expect(await plotLeft(), `${await marks()}, from ${whole}`).toBe(left);
+    }
+    expect(wider, "some marks wider than the whole range's").toBe(true);
+  });
+}

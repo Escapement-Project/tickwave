@@ -955,14 +955,6 @@ impl Running {
         self.recording.edge_total(self.recording.channel(name)?)
     }
 
-    /// Why lane `k` may decode nothing, where its inputs and the recording's header say
-    /// (`why_none`); None for a lane that reads another, and while live, for a channel's edges.
-    pub fn why_none(&self, k: usize) -> Option<String> {
-        let name = self.host.name(self.lanes.get(k)?.id);
-        let inputs = &self.recipe.analyses.iter().find(|t| t.id == name)?.inputs;
-        why_none(inputs, |c| self.edges_of(c))
-    }
-
     /// `recorded` in plain words.
     pub fn recorded_plainly(&self, k: usize) -> String {
         match self.record_use(k) {
@@ -1980,22 +1972,53 @@ pub fn why_none(
     inputs: &[(String, recipe::Input)],
     edges: impl Fn(&str) -> Option<u64>,
 ) -> Option<String> {
+    why_none_named(inputs, edges, |c| c)
+}
+
+/// `why_none`, its channels under the names `shown` gives `channels`, by their recorded names;
+/// where two channels would read alike, each under its own. Held to testdata/view/why-none.json.
+pub fn why_none_shown(
+    inputs: &[(String, recipe::Input)],
+    channels: &[String],
+    shown: &[(&str, &str)],
+    edges: impl Fn(&str) -> Option<u64>,
+) -> Option<String> {
+    let names: Vec<&str> = channels.iter().map(|c| shown_as(shown, c)).collect();
+    let apart = (names.iter().enumerate()).all(|(i, n)| !names[..i].contains(n));
+    let shown = if apart { shown } else { &[] };
+    why_none_named(inputs, edges, |c| shown_as(shown, c))
+}
+
+/// `why_none`, each channel in the words under `named`'s name for it.
+fn why_none_named<'a>(
+    inputs: &'a [(String, recipe::Input)],
+    edges: impl Fn(&str) -> Option<u64>,
+    named: impl Fn(&'a str) -> &'a str,
+) -> Option<String> {
     let wired: Vec<(&str, &str)> = (inputs.iter())
         .filter_map(|(p, i)| match i {
             recipe::Input::Channel(c) => Some((p.as_str(), c.as_str())),
             recipe::Input::Analysis(_) => None,
         })
         .collect();
-    for (k, (p, c)) in wired.iter().enumerate() {
-        if let Some((q, _)) = wired[..k].iter().find(|(_, d)| d == c) {
+    for (k, &(p, c)) in wired.iter().enumerate() {
+        if let Some((q, _)) = wired[..k].iter().find(|(_, d)| *d == c) {
+            let c = named(c);
             return Some(format!("{q} and {p} are on the same channel, {c}."));
         }
     }
     let silent: Vec<String> = (wired.iter())
         .filter(|(_, c)| edges(c) == Some(0))
-        .map(|(p, c)| format!("{p}'s channel, {c}, has no edges."))
+        .map(|&(p, c)| format!("{p}'s channel, {}, has no edges.", named(c)))
         .collect();
     (!silent.is_empty()).then(|| silent.join(" "))
+}
+
+/// The name channel `c` shows under: `shown`'s, by recorded name, else its own.
+pub fn shown_as<'a>(shown: &[(&'a str, &'a str)], c: &'a str) -> &'a str {
+    (shown.iter())
+        .find(|(of, _)| *of == c)
+        .map_or(c, |&(_, n)| n)
 }
 
 /// The port a wire decoder reads its clock on, by its name, as the decoders name theirs: SWD's
@@ -2990,6 +3013,53 @@ inputs = { transfers = { analysis = "wire" } }
             recipe::Input::Analysis("D2".to_owned()),
         )];
         assert_eq!(why_none(&read, edges), None);
+    }
+
+    /// The words under the names a view shows are testdata/view/why-none.json's, which the web's
+    /// decoder dialog is held to too.
+    #[test]
+    fn why_an_analysis_may_decode_nothing_by_its_shown_names_is_the_shared_table() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/view/why-none.json");
+        let table: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let strings = |v: &serde_json::Value| -> Vec<String> {
+            (v.as_array().unwrap().iter())
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let mut checked = 0;
+        for group in table["tests"].as_array().unwrap() {
+            for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
+                assert_eq!(row["fn"], "why_none_shown", "[{i}]");
+                let args = &row["args"];
+                let inputs: Vec<(String, recipe::Input)> = (args["inputs"].as_array().unwrap())
+                    .iter()
+                    .map(|pair| {
+                        let port = pair[0].as_str().unwrap().to_owned();
+                        let input = match pair[1].as_str() {
+                            Some(c) => recipe::Input::Channel(c.to_owned()),
+                            None => recipe::Input::Analysis(
+                                pair[1]["analysis"].as_str().unwrap().to_owned(),
+                            ),
+                        };
+                        (port, input)
+                    })
+                    .collect();
+                let channels = strings(&args["channels"]);
+                let shown: Vec<(&str, &str)> = (args["shown"].as_array().unwrap().iter())
+                    .map(|p| (p[0].as_str().unwrap(), p[1].as_str().unwrap()))
+                    .collect();
+                let edges = |c: &str| {
+                    let k = channels.iter().position(|x| x == c)?;
+                    args["edges"][k].as_u64()
+                };
+                let words = why_none_shown(&inputs, &channels, &shown, edges);
+                assert_eq!(words.as_deref(), row["expect"].as_str(), "[{i}]");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 10);
     }
 
     /// The busiest channel has twice the edges of any other at least: none where two are close, or

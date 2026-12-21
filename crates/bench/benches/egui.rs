@@ -1,26 +1,27 @@
 //! A frame of egui's graph, as instructions and estimated cycles under Callgrind: the trace of I
 //! and DIO0 to DIO3 in lanes, in a window 2,000 points wide, its answer landed and nothing asked,
-//! so the query thread idles and the count is the frame's alone, egui's own work included. Seven
+//! so the query thread idles and the count is the frame's alone, egui's own work included. Eight
 //! frames: the bench crate's layout plain; the same with four painted spans, two of them dashed;
-//! `Markers` over a second, 1,000 of its 36,000 markers in the window, and over all 36 s;
-//! the plain one moved past what its answer covers, the viewer let go of its file so nothing is
-//! asked, its lanes drawn from their columns over the extent; and the plain one with the pointer
-//! resting in the trace's row, and on DIO0, where the probe reads, and moved a point in each. And
-//! the painted one shaped (`Graph::shaping`): I moved 0.25 s later and DIO1 0.1 s earlier, I and
-//! DIO2 each kept to a second of its own and faded past it, its moved answer landed (`shaped`);
-//! and the same moves while the answer held was read unmoved, the viewer let go of its file so
-//! nothing is asked, each moved row drawn from that answer moved, as frames draw while a grip
-//! drags (`shifted`). Both draw each row's grip and its bars. And the plain one shaped with DIO1's
-//! grip held and dragged 10 points right, a point a frame, the counted frame a point further
-//! (`grip_dragged`): the moves wait for the let-go, so nothing is asked, and the frame moves DIO1,
-//! looks for an edge of another lane within 6 points of one of its own, and draws it moved from
-//! the answer held. And the painted one shaped with its channels in two groups, as two inputs of a
-//! merge, I, DIO0 and DIO1 one and DIO2 and DIO3 the other, the second aligned 0.2 s later, its
-//! moved answer landed: a head band and its grip above each group's rows (`grouped`); and the
-//! plain one so grouped with the second group's grip pressed and dragged 10 points right, a point
-//! a frame, the counted frame a point further (`head_dragged`): the frame aligns the group, looks
-//! for an edge of the other group's lanes within 6 points of one of its own, says the alignment
-//! beside the pointer, and draws its lanes moved from the answer held.
+//! `Markers` over a second, 1,000 of its 36,000 markers in the window, and over all 36 s; the plain
+//! one over 10 ms, I's samples drawn as a line through them; the plain one moved past what its
+//! answer covers, the viewer let go of its file so nothing is asked, its lanes drawn from their
+//! columns over the extent; and the plain one with the pointer resting in the trace's row, and on
+//! DIO0, where the probe reads, and moved a point in each. And the painted one shaped
+//! (`Graph::shaping`): I moved 0.25 s later and DIO1 0.1 s earlier, I and DIO2 each kept to a
+//! second of its own and faded past it, its moved answer landed (`shaped`); and the same moves
+//! while the answer held was read unmoved, the viewer let go of its file so nothing is asked, each
+//! moved row drawn from that answer moved, as frames draw while a grip drags (`shifted`). Both draw
+//! each row's grip and its bars. And the plain one shaped with DIO1's grip held and dragged 10
+//! points right, a point a frame, the counted frame a point further (`grip_dragged`): the moves
+//! wait for the let-go, so nothing is asked, and the frame moves DIO1, looks for an edge of another
+//! lane within 6 points of one of its own, and draws it moved from the answer held. And the painted
+//! one shaped with its channels in two groups, as two inputs of a merge, I, DIO0 and DIO1 one and
+//! DIO2 and DIO3 the other, the second aligned 0.2 s later, its moved answer landed: a head band
+//! and its grip above each group's rows (`grouped`); and the plain one so grouped with the second
+//! group's grip pressed and dragged 10 points right, a point a frame, the counted frame a point
+//! further (`head_dragged`): the frame aligns the group, looks for an edge of the other group's
+//! lanes within 6 points of one of its own, says the alignment beside the pointer, and draws its
+//! lanes moved from the answer held.
 //!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
@@ -205,6 +206,15 @@ fn crowded_whole(capture: Capture) -> Host {
     host
 }
 
+/// `capture` over 10 ms from 4 s, its answer landed: I's 1,000 samples there, half as many as the
+/// graph's points across, drawn as a line through them.
+fn sampled(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.state.window = Window::At(4 * SECOND..4 * SECOND + SECOND / 100);
+    settle(&mut host);
+    host
+}
+
 /// `landed`'s, the pointer resting `(across, up)` of the graph's width from its left, and points
 /// up from its foot: in the trace's row, or on a lane, the time axis 24 points and each lane 24.
 fn pointed((capture, across, up): (Capture, f32, f32)) -> Host {
@@ -332,6 +342,7 @@ fn grip_dragged(capture: Capture) -> Host {
 #[bench::markers(args = (Capture::Markers,), setup = crowded)]
 #[bench::markers_whole(args = (Capture::Markers,), setup = crowded_whole)]
 #[bench::past_around(args = (Capture::Verge,), setup = past_around)]
+#[bench::sampled(args = (Capture::Verge,), setup = sampled)]
 #[bench::pointed_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = pointed)]
 #[bench::pointed_lane(args = ((Capture::Verge, 0.5, 108.0),), setup = pointed)]
 #[bench::moved_trace(args = ((Capture::Verge, 0.5, 400.0),), setup = moved)]

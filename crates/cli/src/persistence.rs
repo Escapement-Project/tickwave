@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::Result;
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_render::{Ask, Decode, Error, render_with};
-use escapement_tickwave_view::persistence::{Anchor, key_words};
+use escapement_tickwave_view::persistence::{Anchor, key_words, unreadable_words};
 use escapement_tickwave_view::{ChannelKind, Recording};
 
 /// Each of `ids`, a `[[persistence]]` table of `rec`'s sidecar, folded until each of its anchors
@@ -62,9 +62,7 @@ pub fn check(
                         continue;
                     }
                     let why = match unavailable(rec, anchor) {
-                        Some(name) => {
-                            format!("no occurrence: {name} is unavailable to this version")
-                        }
+                        Some(name) => unreadable_words(&name),
                         None => none.clone(),
                     };
                     problems.push(match table.anchors().len() {

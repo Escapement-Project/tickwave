@@ -15,14 +15,15 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::{
     Anchor, Budget, Fold, Grid, Persistence, Progress, Row, RowGrid, SpanOf, anchor_rule,
-    annotation_given, key_words, named_span, rows, shades,
+    annotation_given, key_words, named_span, places, rows, shades, unavailable_words,
+    unreadable_words,
 };
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 
 use crate::decoded::Decode;
-use crate::plot::{self, LABEL_PX, LEVEL_INSET, LINE_WEIGHT, Layout, UNAVAILABLE, View, layout};
+use crate::plot::{self, LABEL_PX, LEVEL_INSET, LINE_WEIGHT, Layout, View, layout};
 use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace};
 use crate::text::{Face, Text, fit_name};
 use crate::{Ask, Error, analog, info, overlaid, resolution, tokens};
@@ -64,8 +65,10 @@ pub(crate) fn scene(
     let infos = rec.channels();
     let text = Text::default();
     let laid = lay(rec, p, infos, cancel)?;
-    // A trace's dash and colour fall back on its place in its row, as an overlaid trace's do.
-    let place = |k: usize| laid.iter().find_map(|row| row.place(k)).unwrap_or(0);
+    let places = places(p, |c| {
+        matches!(infos.get(c).map(|i| &i.kind), Some(ChannelKind::Digital))
+    });
+    let place = |k: usize| places[k];
     let looks: Vec<analog::Look> = (p.traces().iter().enumerate())
         .map(|(k, t)| analog::Look {
             paint: Paint::Overlaid(k),
@@ -93,7 +96,7 @@ pub(crate) fn scene(
             }
             Laid::Analog { traces, ranges } => {
                 let keys = keys(p, traces, ranges, &looks, infos)?;
-                let marks = |r: &analog::Values, unit: &str| analog::labels_width(&text, r, unit);
+                let marks = |_: &analog::Values, unit: &str| analog::widest(&text, unit);
                 overlaid::gutter(&text, &label, &keys, shared, &marks)
             }
         });
@@ -173,7 +176,7 @@ pub(crate) fn scene(
     words.extend(unavailable.iter().map(|name| Line {
         traces: vec![],
         folded: 0,
-        said: format!("{name} {UNAVAILABLE}"),
+        said: unavailable_words(name),
     }));
     key(&text, &l, &words, &looks, s, &mut items);
     for (row, &rect) in laid.iter().zip(&l.rows) {
@@ -258,7 +261,8 @@ fn is_unavailable(infos: &[ChannelInfo], c: usize) -> bool {
 }
 
 /// `p`'s rows, as `rows` lays them out, the analog row's traces each over its whole range, shared
-/// or its own as the table's `scale` says. A trace on a channel this version can't read takes none.
+/// or its own as the table's `scale` says. A trace on a channel this version can't read takes no
+/// row.
 fn lay(
     rec: &Recording,
     p: &Persistence,
@@ -267,7 +271,8 @@ fn lay(
 ) -> Result<Vec<Laid>, Error> {
     let digital = |c: usize| matches!(infos.get(c).map(|i| &i.kind), Some(ChannelKind::Digital));
     let mut out = Vec::new();
-    for row in rows(p, digital) {
+    let unavailable = |c: usize| is_unavailable(infos, c);
+    for row in rows(p, digital, unavailable) {
         out.push(match row {
             Row::Digital { trace } => Laid::Digital(trace),
             Row::Analog { traces } => {
@@ -349,7 +354,7 @@ fn in_pixels(dash: Option<&[f64]>, s: f64) -> Vec<f64> {
 /// this version, the decode's failure where it waits on the decode, else its count's words.
 fn said(unreadable: Option<&str>, failed: Option<&str>, counted: String) -> String {
     match (unreadable, failed) {
-        (Some(name), _) => format!("no occurrence: {name} is {UNAVAILABLE}"),
+        (Some(name), _) => unreadable_words(name),
         (None, Some(why)) => format!("the decode failed: {why}"),
         (None, None) => counted,
     }

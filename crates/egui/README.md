@@ -259,8 +259,9 @@ and now: the trace and the lanes stop where the data does. A finished recording 
 
 ## What the graph draws
 
-- The trace, a band from each column's least to its greatest value; zoomed in far enough, each
-  sample, held for its time, with a dot once the samples stand apart.
+- The trace, a band from each column's least to its greatest value; zoomed in far enough, a
+  straight line from each sample to the next, with a dot on each once the samples stand apart. A
+  NaN sample and a pause break the line, and a sample joined to neither neighbour is a dot.
 - A column that touches lost time draws pale, and so does a sample where the flag channel (such
   as `under_range`) is high. Lost time is shaded at least a pixel wide, so a loss stays visible
   at every zoom. A pause only breaks the trace.

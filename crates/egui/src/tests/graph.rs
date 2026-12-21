@@ -1842,3 +1842,95 @@ fn a_shared_scale_set_narrow_marks_one_value_and_says_it_once() {
         "{said:?}"
     );
 }
+
+/// A recording of one analog channel, A, in V at 1 MHz: `values` a sample every 10 ticks from
+/// tick 0, stored as f32 so a sample can be NaN; 10 ticks past the last.
+fn analog_f32(values: &[f32]) -> Arc<[u8]> {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let kind = DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), AnalogCoding::F32);
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let d = Declaration::new(
+        timebase,
+        vec![DeclaredChannel::new("A".into(), kind)],
+        vec![source],
+    );
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    w.run(0, 0, 0).unwrap();
+    for &v in values {
+        w.sample(0, v).unwrap();
+    }
+    let length = 10 * values.len() as i64;
+    let mut file = w.take_output();
+    file.extend(w.finish(length, &[], Finish::default()).unwrap().tail);
+    Arc::from(file)
+}
+
+/// The least and greatest y of the trace's triangles that reach across x.
+fn trace_ys_across(h: &Harness<'_, Host>, x: f32) -> Option<(f32, f32)> {
+    let colour = palette().trace.unwrap();
+    let mut out: Option<(f32, f32)> = None;
+    for s in shapes(h) {
+        let Shape::Mesh(mesh) = &s.shape else {
+            continue;
+        };
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let v = t.map(|i| mesh.vertices[i as usize]);
+            let (lo, hi) = (v.iter().map(|v| v.pos.x))
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), x| {
+                    (a.min(x), b.max(x))
+                });
+            if v.iter().all(|v| v.color == colour) && lo <= x && x <= hi {
+                let ys = v.map(|v| v.pos.y);
+                let (a, b) = (
+                    ys.iter().copied().fold(f32::INFINITY, f32::min),
+                    ys.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+                );
+                out = Some(out.map_or((a, b), |(p, q)| (p.min(a), q.max(b))));
+            }
+        }
+    }
+    out
+}
+
+/// An analog trace's line runs straight from one sample to the next, and leaves a gap at a NaN
+/// sample: none of it crosses the time from the sample before a NaN to the one after.
+#[test]
+fn an_analog_line_runs_straight_between_samples_and_breaks_at_nan() {
+    let values = [0.0, 4.0, 0.0, 4.0, f32::NAN, 4.0, 0.0, 4.0, 0.0, 4.0];
+    let h = overlaid_in(analog_f32(&values), None, &[0], &[], 0..100);
+    let colour = palette().trace.unwrap();
+    let all = vertices_of(&h, plot(&h), colour);
+    let span = (all.iter().map(|p| p.y)).fold(f32::NEG_INFINITY, f32::max)
+        - (all.iter().map(|p| p.y)).fold(f32::INFINITY, f32::min);
+    // Halfway from 0 V at tick 0 to 4 V at tick 10 the line is at 2 V: across that x it spans most
+    // of the rise. A held step would be flat there, a line's width tall.
+    let (lo, hi) = trace_ys_across(&h, x_of(&h, 5)).expect("the line at tick 5");
+    assert!(hi - lo > 0.5 * span, "{lo}..{hi} of a {span} rise");
+    // 4 V at tick 30, NaN at 40, 4 V at 50: nothing between, past the dots on the two.
+    let (a, b) = (x_of(&h, 30) + 4.0, x_of(&h, 50) - 4.0);
+    assert!(
+        !crossed(&h, plot(&h), colour, a, b),
+        "the line crosses {a}..{b}"
+    );
+}
+
+/// A trace's fit takes what its line draws over the window: the samples in it, ends included, and
+/// its value where it crosses either end. The view core's fit and the graph's own agree.
+#[test]
+fn a_traces_fit_takes_what_its_line_draws_over_the_window() {
+    // k volts at tick 10 k.
+    let values: Vec<f32> = (0..20).map(|k| k as f32).collect();
+    for (window, want) in [(95..130, (9.5, 13.0)), (95..125, (9.5, 12.5))] {
+        let mut h = overlaid_in(analog_f32(&values), None, &[0], &[], window.clone());
+        let a = answered(&mut h, window.clone());
+        let Drawn::Analog { fit, .. } = &a.channels[0] else {
+            panic!("analog");
+        };
+        assert_eq!(*fit, Some(want), "the answer's over {window:?}");
+        assert_eq!(
+            drawn(&h).traces[0].1,
+            fitted(want, false),
+            "drawn over {window:?}"
+        );
+    }
+}

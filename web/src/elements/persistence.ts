@@ -10,7 +10,7 @@ import { Persisting, type FoldPush } from "../decode/client.ts";
 import type { CountAt, PersistGiven, PersistLook, PersistState } from "../decode/protocol.ts";
 import { decodeTarget, withTail, type ViewDecode } from "../decode/tracks.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { anchorsOf, keyWords, readingWords, readoutWords, rows, shade, tableLabel } from "../persistence.ts";
+import { anchorsOf, keyWords, places, readingWords, readoutWords, rows, shade, tableLabel, unavailableWords, unreadableWords } from "../persistence.ts";
 import { formatMarksSaid } from "../readouts.ts";
 import {
   dashRuns,
@@ -103,6 +103,9 @@ interface Fold {
   ended: boolean;
   /** Started while the view showed a channel moved, so refused. */
   moved: boolean;
+  /** The view's decode's analyses as the fold read them, as `[[decode]]` tables; null for a fold
+   * that reads no decoded items. */
+  recipe: string | null;
 }
 
 export class PersistenceView {
@@ -266,6 +269,16 @@ export class PersistenceView {
     void this.#start();
   }
 
+  /** The view's decode bound its analyses again (`DecodingHost.decodersChanged`): a fold that
+   * reads decoded items folds again where they are other analyses or settings than it read, as
+   * the decode's walk now reads them. */
+  decodeChanged(): void {
+    const f = this.#fold;
+    if (this.#id === null || !f || f.recipe === null) return;
+    if ((this.#host.decode()?.analyses?.recipe ?? "") === f.recipe) return;
+    void this.#start();
+  }
+
   /** The plot's box changed size, or the pixel ratio did: laid out again. */
   sized(): void {
     if (this.#id !== null) this.#relayout();
@@ -369,9 +382,10 @@ export class PersistenceView {
     this.#plot.image = null;
     this.#plot.palette = this.#host.palette();
     const digital = table.traces.map((t) => this.#kindOf(l, t.channel) === "digital");
-    this.#plot.rows = rows(digital);
+    const unavailable = table.traces.map((t) => this.#kindOf(l, t.channel) === "unavailable");
+    this.#plot.rows = rows(digital, unavailable);
     this.#plot.scale = table.scale ?? "shared";
-    const analog = table.traces.filter((_, k) => !digital[k]);
+    const analog = table.traces.filter((_, k) => !digital[k] && !unavailable[k]);
     this.#plot.label = table.label ?? analog.map((t) => this.#host.shownName(t.channel)).join(" / ");
     this.#plot.timebase = l.info.timebase;
     this.#plot.around = { start: table.around[0], end: table.around[1] };
@@ -422,18 +436,13 @@ export class PersistenceView {
     return l.info.channels.find((c) => c.name === name)?.kind ?? null;
   }
 
-  /** Each trace's key and scale: its look by its place in its row, as an overlaid trace's, and an
-   * analog trace's unit and `ranges`. */
+  /** Each trace's key and scale: its look by its place in the table (`places`), as an overlaid
+   * trace's, and an analog trace's unit and `ranges`. */
   #traces(l: Loaded, ranges: readonly (PersistTrace["range"] | null)[]): PersistTrace[] {
     const table = this.#table!;
     const p = this.#host.palette();
-    const placeOf = (k: number) => {
-      for (const r of this.#plot.rows) {
-        if ("digital" in r && r.digital === k) return 0;
-        if ("analog" in r && r.analog.includes(k)) return r.analog.indexOf(k);
-      }
-      return 0;
-    };
+    const placed = places(table.traces.map((t) => this.#kindOf(l, t.channel) === "digital"));
+    const placeOf = (k: number) => placed[k];
     return table.traces.map((t, k) => {
       const c = l.info.channels.find((ch) => ch.name === t.channel);
       return {
@@ -574,7 +583,7 @@ export class PersistenceView {
     this.#stopFold();
     const seq = ++this.#seq;
     const moved = this.#host.moved();
-    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, moved };
+    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, moved, recipe: null };
     this.#fold = fold;
     const stale = () => this.#fold !== fold;
     try {
@@ -604,6 +613,7 @@ export class PersistenceView {
       const bound = vd ? await vd.ready.catch(() => null) : null;
       if (stale()) return;
       const decoding = bound ? vd!.decoding : null;
+      if (decoding) fold.recipe = vd!.analyses?.recipe ?? "";
       const grid = this.#plot.grid();
       fold.grid = JSON.stringify(grid);
       fold.window = { start: grid.window[0], end: grid.window[1] };
@@ -700,16 +710,26 @@ export class PersistenceView {
     const state = this.#shown?.state ?? null;
     const spanned = table.span !== null;
     const lines: string[] = [];
-    const items = this.#anchors.anchors.map((_, a) => {
+    // A channel this version can't read: an anchor on it has no occurrence, and a trace on it
+    // draws nothing and has a line of its own.
+    const channels = this.#host.loaded()?.info.channels ?? [];
+    const unavailable = (name: string) => channels.some((c) => c.name === name && c.kind === "unavailable");
+    const items = this.#anchors.anchors.map((anchor, a) => {
       const item = document.createElement("span");
       const folded = state?.folded[a] ?? 0;
       this.#anchors.of.forEach((of, k) => {
-        if (of === a) item.append(this.#swatch(k, folded, p));
+        if (of === a && !unavailable(table.traces[k].channel)) item.append(this.#swatch(k, folded, p));
       });
       const total = state?.total[a] ?? null;
       const complete = state?.complete ?? false;
+      const unreadable = anchor.by === "edge" && unavailable(anchor.channel) ? unreadableWords(this.#host.shownName(anchor.channel)) : null;
       const said =
-        state?.refused ?? (state?.failed ? `the decode failed: ${state.failed}` : null) ?? state?.waiting ?? (state ? null : this.#before) ?? keyWords(folded, total, complete, spanned);
+        state?.refused ??
+        (state?.failed ? `the decode failed: ${state.failed}` : null) ??
+        unreadable ??
+        state?.waiting ??
+        (state ? null : this.#before) ??
+        keyWords(folded, total, complete, spanned);
       // Tabular figures: a number of as many digits takes as much room whatever its digits.
       const most = (n: number) => "9".repeat(String(n).length);
       const top = Number(most(Math.max(folded, total ?? 0)));
@@ -718,6 +738,12 @@ export class PersistenceView {
       lines.push(said);
       return item;
     });
+    for (const t of table.traces) {
+      if (!unavailable(t.channel)) continue;
+      const said = unavailableWords(this.#host.shownName(t.channel));
+      items.push(Object.assign(document.createElement("span"), { textContent: said }));
+      lines.push(said);
+    }
     this.#host.key.replaceChildren(...items);
     // The name says where the fold stands as it starts and as it ends, not each count between,
     // which a screen reader would read out at every image.

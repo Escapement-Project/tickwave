@@ -752,6 +752,81 @@ test("a persistence view's analog row has a value scale: keys, the wheel, a drag
   expect(await label()).not.toBe(own);
 });
 
+for (const table of ["rails", "load"]) {
+  test(`a persistence view's plot keeps its left edge as its value scale zooms in and out, its marks' labels growing: ${table}`, async ({ page }) => {
+    // "rails", on one scale, marks 1 V and 6 V whole, and labels of three figures zoomed in; "load",
+    // each trace on its own, marks 150 mA and 400 mW whole, and −230 mA and −0.60 W zoomed out.
+    await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave");
+    const view = page.locator("#v");
+    const settled = () => view.evaluate((v) => (v as View).settled());
+    await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(2);
+    await settled();
+    await view.evaluate((v, t) => v.setAttribute("persistence", t), table);
+    await settled();
+    // The scale lies over the names column, as wide as the plot is from the view's left.
+    const scale = view.locator(".persistence .scale");
+    const left = async () => (await scale.boundingBox())!.width;
+    const whole = await left();
+    await scale.focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+    await settled();
+    expect(await left(), "zoomed in").toBe(whole);
+    for (let i = 0; i < 8; i++) await page.keyboard.press("-");
+    await settled();
+    expect(await left(), "zoomed out").toBe(whole);
+  });
+}
+
+/** Records each text the page's canvases fill from here on, as a box in the canvas's CSS px: its
+ * words, how it's aligned, and its left, right, top and bottom about its baseline. */
+async function recordTexts(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen: { text: string; align: string; left: number; right: number; top: number; bottom: number }[] = [];
+    (window as unknown as { texts: typeof seen }).texts = seen;
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, most?: number) {
+      const m = this.measureText(text);
+      const w = Math.min(m.width, most ?? Infinity);
+      const left = this.textAlign === "right" || this.textAlign === "end" ? x - w : this.textAlign === "center" ? x - w / 2 : x;
+      seen.push({ text, align: this.textAlign, left, right: left + w, top: y - m.actualBoundingBoxAscent, bottom: y + m.actualBoundingBoxDescent });
+      return fill.call(this, text, x, y, most);
+    };
+  });
+}
+
+test("a persistence view's marks keep off its label and key in the names column as its value scale zooms in and out", async ({ page }) => {
+  // Opened on "rails", the view lays it out at its rows' own height, the least the analog row's
+  // names column needs, so the marks share lines with the label and the key. Zoomed in, it marks
+  // 5.06 V and on to 3.558 V, wider than its whole range's 6 V, on the line its label takes;
+  // zoomed out, 11.0 V.
+  await recordTexts(page);
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave&persistence=rails");
+  const view = page.locator("#v");
+  const settled = () => view.evaluate((v) => (v as View).settled());
+  await expect(view.locator(".persistence .scale")).toBeVisible({ timeout: 20_000 });
+  await settled();
+  const scale = view.locator(".persistence .scale");
+  const plotLeft = (await scale.boundingBox())!.width;
+  await scale.focus();
+  for (const [key, n] of [["+", 8], ["Home", 1], ["-", 6], ["ArrowUp", 4]] as const) {
+    await page.evaluate(() => void ((window as unknown as { texts: unknown[] }).texts.length = 0));
+    for (let i = 0; i < n; i++) await page.keyboard.press(key);
+    await settled();
+    type Box = { text: string; align: string; left: number; right: number; top: number; bottom: number };
+    const texts = (await page.evaluate(() => (window as unknown as { texts: Box[] }).texts)).filter((t) => t.right <= plotLeft + 0.5);
+    // The label and the key are set from the left; the marks from the right, against the plot.
+    const left = texts.filter((t) => t.align === "left");
+    const right = texts.filter((t) => t.align === "right");
+    expect(right.length, `${key}: marks drawn`).toBeGreaterThan(0);
+    for (const a of left) {
+      for (const b of right) {
+        const meet = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        expect(meet, `${key}: "${a.text}" ${JSON.stringify(a)} meets "${b.text}" ${JSON.stringify(b)}`).toBe(false);
+      }
+    }
+  }
+});
+
 test.describe("a touch screen", () => {
   test.use({ hasTouch: true });
 
@@ -781,6 +856,26 @@ test.describe("a touch screen", () => {
     near((z1 - z0) / (hi - lo), 0.25, 0.01);
   });
 });
+
+for (const when of ["folding", "folded"]) {
+  test(`a change of the decode's settings while a table on decoded items is ${when} folds it again from the new decode, saying nothing failed`, async ({ page }) => {
+    // SWD's transfers with a turnaround of 2, which this capture doesn't have: 5,320 of them, where
+    // the capture's own 1 gives 4,003 (`tickwave decode` of swd-long).
+    const view = await open(page);
+    await view.evaluate((v) => v.setAttribute("persistence", "transfers"));
+    const key = () => view.evaluate((v) => v.shadowRoot!.querySelector(".key .counted")?.firstElementChild?.textContent ?? null);
+    if (when === "folded") await expect.poll(key, { timeout: 30_000 }).toBe("share of 4,003 occurrences");
+    // The worker's fold walking the decode: waiting on it, in the decode's own words, or counting
+    // what it walked. "share of 0 so far" comes before the walk starts.
+    else await expect.poll(key, { timeout: 30_000 }).toMatch(/^(waiting for the decode: .+|share of [1-9][\d,]* so far.*)$/);
+    const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
+    expect(recipe).toContain("[decode.settings]\n");
+    const changed = recipe.replace("[decode.settings]\n", "[decode.settings]\nturnaround = 2\n");
+    await view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), changed);
+    await expect.poll(key, { timeout: 30_000 }).toBe("share of 5,320 occurrences");
+    expect((await seen(page)).errors).toEqual([]);
+  });
+}
 
 test("Home on the window a fold is folding leaves it to go on, and settled() waits for it", async ({ page }) => {
   await countOps(page);

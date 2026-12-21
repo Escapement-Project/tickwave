@@ -221,7 +221,7 @@ fn a_tables_rows_are_its_digital_traces_and_one_row_of_the_rest() {
     let digital = |c: usize| c < 2;
     // V2, C, V1, C, D: the analog row first, at V2's place, V1 joining it past C's row.
     assert_eq!(
-        persistence::rows(&got[0], digital),
+        persistence::rows(&got[0], digital, |_| false),
         [
             Row::Analog { traces: vec![0, 2] },
             Row::Digital { trace: 1 },
@@ -230,7 +230,7 @@ fn a_tables_rows_are_its_digital_traces_and_one_row_of_the_rest() {
         ]
     );
     assert_eq!(
-        persistence::rows(&got[2], digital),
+        persistence::rows(&got[2], digital, |_| false),
         [Row::Digital { trace: 0 }]
     );
     // D, V1, C, I: the analog row at V1's place, I joining it after C's row.
@@ -248,7 +248,7 @@ fn a_tables_rows_are_its_digital_traces_and_one_row_of_the_rest() {
         .unwrap();
     let mixed = rec.persistences().unwrap();
     assert_eq!(
-        persistence::rows(&mixed[0], digital),
+        persistence::rows(&mixed[0], digital, |_| false),
         [
             Row::Digital { trace: 0 },
             Row::Analog { traces: vec![1, 3] },

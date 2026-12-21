@@ -141,6 +141,14 @@
       ]
     },
     {
+      "name": "widestMark: the widest a scale's mark reads, which a names column keeps room for whatever the scale shows",
+      "rows": [
+        {"fn":"widest_mark","args":{"unit":"V"},"expect":"−888.888\u00a0MV","note":"A sign, three figures either side of the point and the widest prefix."},
+        {"fn":"widest_mark","args":{"unit":"°C"},"expect":"−888.888\u00a0M°C","note":"The unit as the channel gives it."},
+        {"fn":"widest_mark","args":{"unit":""},"expect":"−888.888\u00a0M","note":"A channel with no unit."}
+      ]
+    },
+    {
       "name": "formatMarksSaid: a scale's marks as its name says them, bottom to top, or the one value where the two meet",
       "rows": [
         {"fn":"format_marks_said","args":{"top":0.002,"bottom":0,"place":-4,"unit":"A"},"expect":"0.0\u00a0mA to 2.0\u00a0mA","note":"Two marks, the bottom first, each as formatMarks reads it."},

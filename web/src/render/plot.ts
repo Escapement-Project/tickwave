@@ -4,7 +4,7 @@
 
 import { covers, laneAnnotations, noteText, type Annotation, type Resolved } from "../annotations.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { formatMarks, MINUS, NBSP } from "../readouts.ts";
+import { formatMarks, widestMark } from "../readouts.ts";
 import { lengthAt, paintStretches, roleLook, type Look, type PaintSpan, type Role } from "../roles.ts";
 import { clampRange, edgePlace, fitRange, markPlaces, rangeMarks, rounded, scaleLimits, type Marks, type ScaleLimits, type ValueRange } from "./scale.ts";
 import { dashRuns, limits as overlayLimits, ranges as overlayRanges, resolutions as overlayResolutions, rows as overlayRows, swatchLength, traceColour, traceDash, wholes as overlayWholes, type Overlay } from "./overlay.ts";
@@ -31,7 +31,10 @@ import {
   digitalFromEdges,
   digitalFromLevels,
   HIGH,
+  LineFit,
+  lineRuns,
   lineSamples,
+  lineValues,
   LOW,
   NONE,
   type AnalogColumns,
@@ -450,8 +453,9 @@ export class Plot {
   selectedItem: Picked | null = null;
   /** The roles a decode's parts are painted by, beside the sidecar's: each analysis's, by name. */
   decodedRoles: readonly string[] = [];
-  /** The channels a decode paints by who drives them, each with its paint. */
-  decodedPaint: ReadonlyMap<string, DecodedPaint> = new Map();
+  /** The channels a decode paints by who drives them, each with each analysis's paint, in the
+   * decode's order: a later analysis's drawn over an earlier one's where both paint. */
+  decodedPaint: ReadonlyMap<string, readonly DecodedPaint[]> = new Map();
   /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
    * tracks' answer for it is asked for. */
   onTracksNeed: ((window: { start: number; end: number }, width: number, columns: Columns, bit: number) => void) | null = null;
@@ -470,9 +474,6 @@ export class Plot {
   /** The overlays the sidecar declares, their channels by index: those with two or more channels
    * the plot shows and can read draw in one row (`rows`, overlay.ts). */
   overlays: readonly Overlay[] = [];
-  /** Each analog row's labels take, in the names column, the room of the widest label their unit
-   * can take, so the column holds still as the labels change. */
-  widestLabels = false;
   /** The values each analog row drew last, by channel index. */
   readonly #shown = new Map<number, ValueRange>();
   /** The annotation the element is about, drawn emphasised. */
@@ -839,11 +840,7 @@ export class Plot {
   /** The width an overlaid row's names column takes: its label and key at the left, and its marks
    * at the right, apart, so neither runs over the other. Each own scale's mark has its trace's
    * swatch before it. */
-  #overlayGutter(
-    o: NonNullable<Planned["overlay"]>,
-    ranges: readonly (RowRange | undefined)[],
-    markLabels: (t: Track, m: RowRange["marks"] | undefined) => string[],
-  ): number {
+  #overlayGutter(o: NonNullable<Planned["overlay"]>, markLabels: (t: Track) => string[]): number {
     const nameFont = this.#font(this.config.labelPx, 500);
     const keyFont = this.#font(this.config.labelPx);
     const axisFont = this.#font(AXIS_PX);
@@ -854,7 +851,7 @@ export class Plot {
     let right = 0;
     o.traces.forEach((t, k) => {
       if (overlay.scale === "shared" && k > 0) return;
-      const widest = Math.max(0, ...markLabels(t.track, ranges[k]?.marks).map((label) => this.measure(label, axisFont)));
+      const widest = Math.max(0, ...markLabels(t.track).map((label) => this.measure(label, axisFont)));
       right = Math.max(right, widest + (overlay.scale === "shared" ? 0 : swatch(t.place) + KEY_GAP));
     });
     return left + MARKS_GAP + right;
@@ -928,21 +925,18 @@ export class Plot {
       p.overlay ? this.#overlayRanges(p.overlay, this.overlays[p.overlay.index].scale === "shared") : [this.#rowRange(p.track)],
     );
     const ranges = traceRanges.map((r) => r[0]);
-    /** The labels an analog trace's marks take in the names column: the widest its unit can take
-     * where the column holds for every value. */
-    const markLabels = (t: Track, m: RowRange["marks"] | undefined): string[] => {
-      const c = t.channel;
-      if (c.kind !== "analog" || !(m || this.widestLabels)) return [];
-      return this.widestLabels || !m ? [`${MINUS}888.888${NBSP}M${c.unit}`] : formatMarks(m.top, m.bottom, m.place, c.unit);
-    };
-    plans.forEach((plan, i) => {
+    /** The labels an analog trace's marks take room for in the names column: the widest its unit
+     * can take, whatever its range, so a zoom or a move of its scale leaves the plot where it is,
+     * as egui's graph keeps it. */
+    const markLabels = (t: Track): string[] => (t.channel.kind === "analog" ? [widestMark(t.channel.unit)] : []);
+    plans.forEach((plan) => {
       if (plan.overlay) {
-        gutter = Math.max(gutter, this.#overlayGutter(plan.overlay, traceRanges[i], markLabels));
+        gutter = Math.max(gutter, this.#overlayGutter(plan.overlay, markLabels));
         return;
       }
       const t = plan.track;
       gutter = Math.max(gutter, this.measure(this.shownName(t.channel), font));
-      for (const label of markLabels(t, ranges[i]?.marks)) gutter = Math.max(gutter, this.measure(label, axisFont));
+      for (const label of markLabels(t)) gutter = Math.max(gutter, this.measure(label, axisFont));
     });
     for (const t of this.tracksShown) gutter = Math.max(gutter, trackGutter(t, (text) => this.measure(text, font)));
     const plotLeft = Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3))) + this.grip;
@@ -1738,12 +1732,13 @@ export class Plot {
     const dpr = this.#dpr;
     const spans: PaintSpan[] = [];
     // A decode's paint first, so a sidecar's annotation painting the same stretch wins.
-    const decoded = this.decodedPaint.get(channel);
-    const mark = decoded?.provisional ? PROVISIONAL : "";
-    if (decoded) {
-      for (const [role, start, end] of decoded.spans) {
-        const name = decoded.roles[role];
-        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name + mark });
+    const decoded = this.decodedPaint.get(channel) ?? [];
+    const mark = decoded.some((d) => d.provisional) ? PROVISIONAL : "";
+    for (const d of decoded) {
+      const pale = d.provisional ? PROVISIONAL : "";
+      for (const [role, start, end] of d.spans) {
+        const name = d.roles[role];
+        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name + pale });
       }
     }
     const declared = this.annotations?.declared.roles ?? [];
@@ -1908,41 +1903,51 @@ export class Plot {
       let segments = 0;
       let lx = 0;
       let ly = 0;
-      for (let k = k0; k < k1; k++) {
-        if (Number.isNaN(s.values[k])) continue;
-        const t = tickOf(s.first + k);
-        const x = left + (t - grid.x0) / grid.per;
-        if (t >= this.view.start && t <= this.view.end) {
-          shown.lo = Math.min(shown.lo, s.values[k]);
-          shown.hi = Math.max(shown.hi, s.values[k]);
-        }
-        const yy = y(s.values[k]);
-        if (!line) {
-          line = path(x);
-          lines.push(line);
-          line.path.moveTo(x, yy);
-        } else if (segments === LINE_SEGMENTS) {
-          const [mx, my] = [(lx + x) / 2, (ly + yy) / 2];
-          along(line, lx, ly, mx, my);
-          point(line, mx);
-          line = path(mx);
-          lines.push(line);
-          line.path.moveTo(mx, my);
-          point(line, mx);
-          along(line, mx, my, x, yy);
-          segments = 1;
-        } else {
-          along(line, lx, ly, x, yy);
-          segments++;
-        }
-        point(line, x);
-        lx = x;
-        ly = yy;
-        if (dots) {
-          fill.moveTo(x + lw, yy);
-          fill.arc(x, yy, lw, 0, 2 * Math.PI);
+      const dot = (x: number, yy: number) => {
+        fill.moveTo(x + lw, yy);
+        fill.arc(x, yy, lw, 0, 2 * Math.PI);
+      };
+      // A fit takes what the line draws over the window.
+      const fit = new LineFit(this.view.start, this.view.end);
+      // A piece is one run of the channel's data, so only a NaN sample breaks its line.
+      for (const [a, b] of lineRuns(s.values, null, k0, k1)) {
+        line = null;
+        segments = 0;
+        for (let k = a; k < b; k++) {
+          const t = tickOf(s.first + k);
+          const x = left + (t - grid.x0) / grid.per;
+          const yy = y(s.values[k]);
+          fit.add(t, s.values[k], k > a);
+          if (b - a === 1) {
+            // Joined to neither neighbour: it draws alone, as a dot.
+            dot(x, yy);
+            continue;
+          }
+          if (!line) {
+            line = path(x);
+            lines.push(line);
+            line.path.moveTo(x, yy);
+          } else if (segments === LINE_SEGMENTS) {
+            const [mx, my] = [(lx + x) / 2, (ly + yy) / 2];
+            along(line, lx, ly, mx, my);
+            point(line, mx);
+            line = path(mx);
+            lines.push(line);
+            line.path.moveTo(mx, my);
+            point(line, mx);
+            along(line, mx, my, x, yy);
+            segments = 1;
+          } else {
+            along(line, lx, ly, x, yy);
+            segments++;
+          }
+          point(line, x);
+          lx = x;
+          ly = yy;
+          if (dots) dot(x, yy);
         }
       }
+      if (fit.lo <= fit.hi) [shown.lo, shown.hi] = [Math.min(shown.lo, fit.lo), Math.max(shown.hi, fit.hi)];
       return { lines, fill };
     }
     let cols: AnalogColumns;
@@ -2075,24 +2080,16 @@ export class Plot {
   /** `traceSpans` of analog row `r`, or its trace `trace`, over lo..hi, from channel `c`'s `tile`
    * over ticks a..b: a line through its samples, or each column's least to greatest value. */
   #analogSpans(spans: [number, number][], r: Row, trace: number | undefined, c: AnalogChannel, tile: Tile, a: number, b: number, grid: Grid, lo: number, hi: number): void {
-    const meets = (a: number, b: number) => a <= hi && b >= lo;
     const y = (v: number) => this.valueY(r, v, trace);
     if (tile.kind === "samples" && this.perPx / this.#dpr < axisPeriod(c)) {
-      // A line through the samples: each segment's part over lo..hi.
+      // A line through the samples: each segment's part over lo..hi, and each sample there that
+      // draws alone.
       const s = tile.data;
       const tickOf = sampleTicks(c);
       const [k0, k1] = lineSamples(grid, s, c, a, b, 0);
-      let last: [number, number] | null = null;
-      for (let k = k0; k < k1; k++) {
-        if (Number.isNaN(s.values[k])) continue;
-        const p: [number, number] = [this.xAt(tickOf(s.first + k)), y(s.values[k])];
-        if (last && meets(last[0], p[0])) {
-          const at = (x: number) => (p[0] === last![0] ? p[1] : last![1] + ((p[1] - last![1]) * (x - last![0])) / (p[0] - last![0]));
-          const [ya, yb] = [at(Math.max(lo, last[0])), at(Math.min(hi, p[0]))];
-          spans.push([Math.min(ya, yb), Math.max(ya, yb)]);
-        } else if (meets(p[0], p[0])) spans.push([p[1], p[1]]);
-        last = p;
-      }
+      const points: [number, number, boolean][] = [];
+      for (let k = k0; k < k1; k++) points.push([this.xAt(tickOf(s.first + k)), s.values[k], k > k0]);
+      for (const [v0, v1] of lineValues(points, lo, hi)) spans.push([y(v1), y(v0)]);
     } else {
       const cols =
         tile.kind === "samples" ? analogFromSamples(grid, tile.data, c, a, b) : tile.kind === "analog-overview" ? analogFromOverview(grid, tile.data, a, b) : null;

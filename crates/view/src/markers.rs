@@ -617,10 +617,16 @@ impl Recording {
                 Some(ChannelKind::Digital)
             )
         };
+        let unavailable = |c: usize| {
+            matches!(
+                self.channels.get(c).map(|ch| &ch.kind),
+                Some(ChannelKind::Unavailable)
+            )
+        };
         if let Some(tables) = &self.given_persistences {
             return Ok(tables
                 .iter()
-                .filter_map(|p| Persistence::declared(p, index, digital))
+                .filter_map(|p| Persistence::declared(p, index, digital, unavailable))
                 .collect());
         }
         let file = self.file_annotations()?;
@@ -628,7 +634,7 @@ impl Recording {
             (Some(f), Ok((hand, included))) => {
                 let (tables, _) = annotations::persistences(hand, &included, &f.footer().header);
                 (tables.iter())
-                    .filter_map(|p| Persistence::declared(p, index, digital))
+                    .filter_map(|p| Persistence::declared(p, index, digital, unavailable))
                     .collect()
             }
             _ => Vec::new(),

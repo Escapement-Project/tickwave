@@ -1326,20 +1326,15 @@ fn fitted_values_follow_the_window_and_mark_a_set_ranges_round_values() {
 }
 
 #[test]
-fn fitted_the_names_column_holds_room_for_the_widest_mark_whatever_the_window() {
+fn the_names_column_holds_room_for_the_widest_mark_fitted_or_not() {
     let rec = ramps(&two_ramps()[..1], None);
     let left = |ask: Ask| plot_edges(&roxmltree::Document::parse(&svg(&rec, &ask)).unwrap()).0;
     let fit = |w: Range<i64>| Ask::new(w, vec![0]).width(400.0).values(Values::Fit);
-    // Marks of different widths, 1.25 V's and those of the four samples' 3 mV, the plot in one
-    // place.
-    assert_eq!(left(fit(0..250)), left(fit(0..3)));
-    // And further right than the whole range's narrower marks put it.
+    // Marks of different widths, 1.25 V's and those of the four samples' 3 mV, and the whole
+    // range's, the plot in one place: the room of the widest label V's unit can take.
     let whole = left(Ask::new(0..250, vec![0]).width(400.0));
-    assert!(
-        left(fit(0..250)) > whole,
-        "{} against {whole}",
-        left(fit(0..250))
-    );
+    assert_eq!(left(fit(0..250)), left(fit(0..3)));
+    assert_eq!(left(fit(0..250)), whole);
 }
 
 #[test]
@@ -1875,4 +1870,80 @@ fn a_render_refuses_a_decode_bound_over_another_recording() {
         Err(Error::Decode(why)) => assert!(why.contains("another recording"), "{why}"),
         other => panic!("{:?}", other.map(|_| ())),
     }
+}
+
+/// A recording of one analog channel, A, in V at 1 MHz: `values` a sample every `period` ticks
+/// from tick 0, stored as f32 so a sample can be NaN.
+fn analog_f32(values: &[f32], period: u64) -> Arc<Recording> {
+    use escapement_tickwave_view::format::header::{
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_view::format::model::Ratio;
+    use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let kind = DeclaredKind::analog(
+        "V".into(),
+        Ratio::integer(period).unwrap(),
+        AnalogCoding::F32,
+    );
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let channels = vec![DeclaredChannel::new("A".into(), kind)];
+    let mut w = Writer::new(
+        Declaration::new(timebase, channels, vec![source]),
+        WriteOptions::default(),
+    )
+    .unwrap();
+    w.run(0, 0, 0).unwrap();
+    for &v in values {
+        w.sample(0, v).unwrap();
+    }
+    let length = (values.len() as u64 * period) as i64;
+    let mut file = w.take_output();
+    file.extend((w.finish(length, &[], Finish::default()).unwrap()).tail);
+    Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap())
+}
+
+#[test]
+fn an_analog_line_leaves_a_gap_at_a_nan_sample_and_a_sample_between_two_draws_alone() {
+    // 300 samples a tick apart, closer than dots stand: NaN at 100, at 150 to 152, and at 199 and
+    // 201, so 200 stands alone.
+    let values: Vec<f32> = (0..300)
+        .map(|k| match k {
+            100 | 150..=152 | 199 | 201 => f32::NAN,
+            _ => (k % 7) as f32,
+        })
+        .collect();
+    let rec = analog_f32(&values, 1);
+    let out = svg(&rec, &Ask::new(0..300, vec![0]).width(400.0));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let line = (doc.descendants())
+        .find(|n| n.has_tag_name("path") && n.attribute("class") == Some("s-trace"))
+        .expect("the trace");
+    let lines: Vec<usize> = runs(line.attribute("d").unwrap())
+        .iter()
+        .map(Vec::len)
+        .collect();
+    // The samples before 100, from 101 to 149, from 153 to 198, and from 202.
+    assert_eq!(lines, [100, 49, 46, 98]);
+    // 200 a dot, of the trace's fill.
+    let dots = (doc.descendants())
+        .filter(|n| n.has_tag_name("path") && n.attribute("class") == Some("f-trace"))
+        .map(|n| n.attribute("d").unwrap().matches('M').count())
+        .sum::<usize>();
+    assert_eq!(dots, 1);
+}
+
+#[test]
+fn fitted_values_take_what_the_line_draws_over_the_window() {
+    // k volts at tick 10 k. Over 95 µs to 125 µs the line runs from 9.5 V, where it crosses 95,
+    // to 12.5 V, where it crosses 125: the row's values, over 120 device px up from 144. The
+    // samples drawn, 90 to 130, one either side, sit 40 px a volt apart from 9.5 V's 144.
+    let values: Vec<f32> = (0..20).map(|k| k as f32).collect();
+    let rec = analog_f32(&values, 10);
+    let out = svg(
+        &rec,
+        &Ask::new(95..125, vec![0]).width(400.0).values(Values::Fit),
+    );
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    assert_eq!(drawn_ys(&doc, "s-trace"), [164.0, 124.0, 84.0, 44.0, 4.0]);
 }

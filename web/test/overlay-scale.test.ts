@@ -151,6 +151,24 @@ test("a fit is each trace's values drawn, under a shared scale one range over al
   near({ r: plot.fitRanges(1) } as never, { r: { 0: { lo: 0.01, hi: 0.12 }, 1: { lo: 20, hi: 30 } } });
 });
 
+test("a fit over a window takes what the line draws there: the samples in it, ends included, and its value where it crosses either end", async (t) => {
+  // R's sample i is i volts at tick 10 i: shown alone, the third channel, as the first two take
+  // losses before their first samples.
+  const ramp = { ...analog("R", "V", 0, 0), values: Float64Array.from({ length: 40 }, (_, i) => i) };
+  const s = new MemorySource({ title: "ramp", timebase: { num: 1e6, den: 1 }, length: 400, channels: [analog("A", "V", 0, 1), analog("B", "V", 0, 1), ramp] }, { levels: [16, 256] });
+  const { plot, frame } = await drawn(t, [2], undefined, [], s);
+  const fit = async (start: number, end: number) => {
+    plot.view = { start, end };
+    plot.resize(800, null);
+    await frames(frame, 40);
+    return plot.shownRange(2);
+  };
+  // The line crosses 95 at 9.5 V; 13 V, at 130, is drawn at the window's end.
+  assert.deepEqual(await fit(95, 130), { lo: 9.5, hi: 13 });
+  // It crosses 125 at 12.5 V, and 13 V lies past the window.
+  assert.deepEqual(await fit(95, 125), { lo: 9.5, hi: 12.5 });
+});
+
 test("an overlaid row's height is the overlay's, whichever of its channels a view shows, and no less than its names column needs", async (t) => {
   const { plot, frame, s } = await drawn(t, ALL, (p) => p.overlayHeights.set(0, 90));
   assert.equal(plot.layout!.rows[0].height, 90);

@@ -1491,5 +1491,13 @@ function explain(e: unknown, src: string, name: string): string {
   }
 }
 
+/** Lets each view whose room site.css holds take its own height once it has first drawn. */
+function releaseHeld(): void {
+  for (const view of document.querySelectorAll("tickwave-view.held")) {
+    view.addEventListener("tickwave-ready", () => view.classList.add("laid"), { once: true });
+  }
+}
+
 // Last, once every binding above has its value.
 if (document.body.classList.contains("viewer")) openPage();
+releaseHeld();

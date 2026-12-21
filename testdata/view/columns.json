@@ -1,5 +1,5 @@
 {
-  "about": "What each pixel column of a row shows, on real data: identify-swd's SWDIO and SWCLK and the first twelve current samples of verge's energy capture (nA, 100 kHz). Expected values are worked by hand. The digital overview's density and duty are SWCLK's, worked by hand from its edges in columns.test.ts.",
+  "about": "What each pixel column of a row shows, on real data: identify-swd's SWDIO and SWCLK and the first twelve current samples of verge's energy capture (nA, 100 kHz). Expected values are worked by hand. The digital overview's density and duty are SWCLK's, worked by hand from its edges in columns.test.ts. And a line through samples: the runs it draws, by the samples' places, a NaN sample and one that starts a run (`Point::joined` false) breaking it; the values it draws over a span, its segments' parts interpolated; and the least and greatest of them over a window, which a fit takes.",
   "source": "web/src/render/columns.ts",
   "tests": [
     {
@@ -94,6 +94,42 @@
         {"fn":"line_samples","args":{"grid":{"x0":35,"per":1,"count":30},"samples":{"first":0,"values":[1,1,1,"NaN",1,1,1,"NaN",1,1,1,1]},"runs":{"first":0,"period":[10,1],"count":"Infinity"},"from":0,"to":1000,"pad":0},"expect":[2,9],"note":"NaN at 30 and 70: out to 20 and 80, the nearest the line can draw from."},
         {"fn":"line_samples","args":{"grid":{"x0":35,"per":1,"count":30},"samples":{"first":0,"values":[1,1,1,"NaN",1,1,1,"NaN",1,1,1,1]},"runs":{"first":0,"period":[10,1],"count":"Infinity"},"from":30,"to":70,"pad":0},"expect":[3,7],"note":"Nothing outside [from, to), NaN or not."},
         {"fn":"line_samples","args":{"grid":{"x0":35,"per":1,"count":30},"samples":{"first":2,"values":[1,"NaN",1,1,1,"NaN",1,1,1,1]},"runs":{"first":0,"period":[10,1],"count":"Infinity"},"from":0,"to":1000,"pad":0},"expect":[0,7],"note":"The tile's own indices, for a tile that starts at sample 2 (tick 20)."}
+      ]
+    },
+    {
+      "name": "line runs: a segment joins a sample to the one before where it follows it in its run and neither is NaN; a sample joined to neither draws alone",
+      "rows": [
+        {"fn":"line_runs","args":{"values":[1,2,3],"joined":[false,true,true]},"expect":[[0,3]],"note":"One run: each sample follows the one before."},
+        {"fn":"line_runs","args":{"values":[1,"NaN",3,4],"joined":[false,true,true,true]},"expect":[[0,1],[2,4]],"note":"A NaN sample breaks the line: the sample before it draws alone, and the line starts again after it."},
+        {"fn":"line_runs","args":{"values":[1,"NaN","NaN",4,5,"NaN"],"joined":[false,true,true,true,true,true]},"expect":[[0,1],[3,5]],"note":"A run of NaN samples is one gap."},
+        {"fn":"line_runs","args":{"values":["NaN",5,"NaN"],"joined":[false,true,true]},"expect":[[1,2]],"note":"A sample between two NaN samples draws alone."},
+        {"fn":"line_runs","args":{"values":["NaN","NaN"],"joined":[false,true]},"expect":[],"note":"Only NaN: nothing draws."},
+        {"fn":"line_runs","args":{"values":[1,2,3,4],"joined":[false,true,false,true]},"expect":[[0,2],[2,4]],"note":"A sample that starts a run, after a break in the record, starts a new line."},
+        {"fn":"line_runs","args":{"values":[1,2,3],"joined":[false,false,false]},"expect":[[0,1],[1,2],[2,3]],"note":"Every sample starts a run: each draws alone."},
+        {"fn":"line_runs","args":{"values":[1,2],"joined":[true,true]},"expect":[[0,2]],"note":"The first sample has none before it to join, whatever its flag."}
+      ]
+    },
+    {
+      "name": "line values: what a line through samples draws over a span, both ends included: each segment's part inside, interpolated, and each sample that draws alone",
+      "rows": [
+        {"fn":"line_values","args":{"points":[[0,0,false],[10,10,true],[20,0,true]],"from":5,"to":15},"expect":[[5,10],[5,10]],"note":"Each segment's part inside the span, from the line's value where it enters to where it leaves: 5 at 5 to 10 at 10, then 10 at 10 to 5 at 15."},
+        {"fn":"line_values","args":{"points":[[0,0,false],[10,10,true],[20,0,true]],"from":10,"to":10},"expect":[[10,10],[10,10]],"note":"A span at one sample meets both segments there, each at that sample's value."},
+        {"fn":"line_values","args":{"points":[[0,0,false],[10,"NaN",true],[20,4,true],[30,12,true]],"from":0,"to":30},"expect":[[0,0],[4,12]],"note":"Nothing is drawn across a NaN: the sample before it alone, then the segment after it."},
+        {"fn":"line_values","args":{"points":[[0,0,false],[10,"NaN",true],[20,4,true],[30,12,true]],"from":22.5,"to":25},"expect":[[6,8]],"note":"Part of a segment: 6 at 22.5, 8 at 25."},
+        {"fn":"line_values","args":{"points":[[0,0,false],[10,"NaN",true],[20,4,true],[30,12,true]],"from":31,"to":40},"expect":[],"note":"Past the line's end."},
+        {"fn":"line_values","args":{"points":[[0,0,false],[10,10,true],[20,0,false],[30,10,true]],"from":12,"to":18},"expect":[],"note":"Between two runs nothing is drawn: 20 starts a run, so no segment joins it to 10."}
+      ]
+    },
+    {
+      "name": "line fit: what a fit to a window takes of a line through samples: the samples in it, ends included, and the line's value where a segment crosses either end",
+      "rows": [
+        {"fn":"line_fit","args":{"points":[[90,9,false],[100,10,true],[110,11,true],[120,12,true],[130,13,true]],"from":95,"to":130},"expect":{"lo":9.5,"hi":13},"note":"The segment from 9 at 90 to 10 at 100 crosses the window's start at 95, at 9.5; 13, at the window's end, is drawn, so it is taken."},
+        {"fn":"line_fit","args":{"points":[[90,9,false],[100,10,true],[110,11,true],[120,12,true],[130,13,true]],"from":95,"to":125},"expect":{"lo":9.5,"hi":12.5},"note":"The segment from 12 at 120 to 13 at 130 crosses the window's end at 125, at 12.5: 13 lies past it and isn't drawn."},
+        {"fn":"line_fit","args":{"points":[[90,9,false],[100,10,true],[110,11,true],[120,12,true],[130,13,true]],"from":100,"to":120},"expect":{"lo":10,"hi":12},"note":"A window from one sample to another takes those samples and the ones between: the segments either side meet it only at its ends, at those samples' values."},
+        {"fn":"line_fit","args":{"points":[[0,0,false],[10,"NaN",true],[20,4,true],[30,8,true]],"from":5,"to":25},"expect":{"lo":4,"hi":6},"note":"No line crosses the NaN at 10, so nothing is drawn from 5 to 20; then 4 at 20 to 6 at 25."},
+        {"fn":"line_fit","args":{"points":[[0,0,false],[10,10,true],[20,0,false],[30,10,true]],"from":12,"to":18},"expect":null,"note":"Between two runs nothing is drawn: 20 starts a run, so no segment joins it to 10."},
+        {"fn":"line_fit","args":{"points":[[0,"NaN",false],[10,5,true],[20,"NaN",true]],"from":0,"to":20},"expect":{"lo":5,"hi":5},"note":"A sample between two NaN draws alone, as a dot: its value."},
+        {"fn":"line_fit","args":{"points":[[90,9,false],[100,10,true],[110,11,true],[120,12,true],[130,13,true]],"from":140,"to":200},"expect":null,"note":"Past the line's end nothing is drawn."}
       ]
     }
   ]

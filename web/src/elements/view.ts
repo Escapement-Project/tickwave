@@ -436,6 +436,7 @@ export class TickwaveView extends TickwaveElement {
       settled: () => this.settled(),
       placeCursorAt: (tick) => this.#placeCursorAt(tick),
       forgetReadoutRoom: () => this.#readout.forgetRoom(),
+      decodersChanged: () => this.#persistence.decodeChanged(),
       renderKinds: () => this.#renderKinds(),
       renderSteps: () => this.#renderSteps(),
       picked: () => this.#stepFromItem(),
@@ -823,6 +824,8 @@ export class TickwaveView extends TickwaveElement {
     if (fit !== this.#valuesFit) this.#keepFitted(fit);
     const open = this.open;
     this.#viewer.hidden = !open;
+    // In the update that shows the viewer, before it is painted: its first layout comes later.
+    if (open) this.#readout.keepRoom();
     this.#renderSummary();
     if (open && !this.#wasOpen) this.emit("tickwave-open", { src: this.getAttribute("src") });
     this.#wasOpen = open;
@@ -1478,7 +1481,7 @@ export class TickwaveView extends TickwaveElement {
    * (`Plot.setRowRanges`). */
   #setRanges(row: number, ranges: readonly ValueRange[] | null): void {
     this.#plot.setRowRanges(row, ranges);
-    // A new range can widen its labels, and with them the names column.
+    // The rows take their ranges as the plot is laid out.
     this.#layout(true);
   }
 
@@ -1489,7 +1492,6 @@ export class TickwaveView extends TickwaveElement {
    */
   #keepFitted(on: boolean): void {
     this.#valuesFit = on;
-    this.#plot.widestLabels = on;
     const focused = this.root.activeElement;
     if (on && focused instanceof HTMLElement && focused.classList.contains("scale")) this.#plotBox.focus();
     this.#layout(true);

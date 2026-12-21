@@ -14,7 +14,10 @@ import {
   digitalFromLevels,
   FALL,
   HIGH,
+  lineFit,
+  lineRuns,
   lineSamples,
+  lineValues,
   LOW,
   NONE,
   RISE,
@@ -46,6 +49,9 @@ runTable("columns", {
   analog_from_overview: (a) =>
     analog(analogFromOverview(a.grid, { kind: "analog", bucket: a.overview.bucket, start: a.overview.start, min: Float64Array.from(a.overview.min), max: Float64Array.from(a.overview.max) }, a.from, a.to)),
   line_samples: (a, { shared }) => lineSamples(a.grid, tile(a, shared), runs(a.runs), a.from, a.to, a.pad),
+  line_runs: (a) => lineRuns(a.values, a.joined),
+  line_values: (a) => lineValues(a.points, a.from, a.to),
+  line_fit: (a) => lineFit(a.points, a.from, a.to),
 });
 
 const identifyClock = () =>

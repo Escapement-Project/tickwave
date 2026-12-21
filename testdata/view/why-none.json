@@ -1,0 +1,21 @@
+{
+  "about": "Why an analysis may decode nothing, as the decoder dialog says it: two of its ports on one channel first, else each port on a channel without an edge, in the order of its ports; nothing where neither holds, for an analysis's input, or where a channel's edges aren't known. A row gives the analysis's inputs, each a port and its channel's recorded name or {\"analysis\": id}; the recording's channels and each one's edges in all, in one order, null where they aren't known; and `shown`, the names the view shows channels under, by recorded name. The words name each channel as the view shows it, unless two channels would show alike, when every channel goes by its recorded name. Each side is held to its rows.",
+  "source": "web/src/elements/why-none.ts",
+  "tests": [
+    {
+      "name": "why-none: why an analysis may decode nothing, by the names the view shows",
+      "rows": [
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D0"],["SWDIO","D1"]],"channels":["D0","D1"],"edges":[100,40],"shown":[]},"expect":null,"note":"Each port on a channel of its own, each with edges."},
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D1"],["SWDIO","D1"]],"channels":["D0","D1"],"edges":[100,40],"shown":[]},"expect":"SWCLK and SWDIO are on the same channel, D1.","note":"No shown names: the recorded name."},
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D1"],["SWDIO","D1"]],"channels":["D0","D1"],"edges":[100,40],"shown":[["D0","CLOCK"],["D1","DATA"]]},"expect":"SWCLK and SWDIO are on the same channel, DATA.","note":"D1 shows as DATA, the name its port's dropdown gives it."},
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D1"],["SWDIO","D1"]],"channels":["D0","D1"],"edges":[100,0],"shown":[["D1","DATA"]]},"expect":"SWCLK and SWDIO are on the same channel, DATA.","note":"Two ports on one channel is said before that channel's want of edges."},
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D0"],["SWDIO","D1"]],"channels":["D0","D1"],"edges":[100,0],"shown":[["D1","DATA"]]},"expect":"SWDIO's channel, DATA, has no edges.","note":"D1's edges are found by its recorded name; it is named as shown. D0 shows under its own name."},
+        {"fn":"why_none_shown","args":{"inputs":[["TCK","D2"],["TMS","D0"],["TDI","D3"]],"channels":["D0","D1","D2","D3"],"edges":[100,null,0,0],"shown":[["D2","CLK"]]},"expect":"TCK's channel, CLK, has no edges. TDI's channel, D3, has no edges.","note":"Each port on a channel without an edge, in the order of the ports, each channel as shown."},
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D0"],["SWDIO","D1"]],"channels":["D0","D1"],"edges":[100,null],"shown":[["D1","DATA"]]},"expect":null,"note":"D1's edges aren't known (a live recording): nothing to say of them."},
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D1"],["SWDIO","D1"]],"channels":["D0","D1"],"edges":[100,40],"shown":[["D0","WIRE"],["D1","WIRE"]]},"expect":"SWCLK and SWDIO are on the same channel, D1.","note":"D0 and D1 both show as WIRE, which would not tell them apart: their recorded names."},
+        {"fn":"why_none_shown","args":{"inputs":[["SWCLK","D0"],["SWDIO","D0"]],"channels":["D0","D1"],"edges":[100,40],"shown":[["D0","D1"]]},"expect":"SWCLK and SWDIO are on the same channel, D0.","note":"D0 shows as D1, which D1 also shows as: their recorded names, so the words don't name the other channel."},
+        {"fn":"why_none_shown","args":{"inputs":[["transfers",{"analysis":"wire"}]],"channels":["D0","D1"],"edges":[0,0],"shown":[["D0","CLOCK"]]},"expect":null,"note":"An analysis that reads another has no channel of its own to say anything of."}
+      ]
+    }
+  ]
+}

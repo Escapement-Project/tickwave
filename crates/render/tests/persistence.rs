@@ -417,9 +417,12 @@ fn an_unreadable_channel_says_so_in_the_key_and_shades_nothing() {
         "{said:?}"
     );
     assert!(masks(&svg).is_empty());
-    // D's rises, every 1,000 ticks, and V traced beside them.
+    // D's rises, every 1,000 ticks, and V and I traced beside them. V takes no row: the analog
+    // row is I's alone, named for it, where V's would make it "V / I".
     let (scene, folded) = fold(&rec, "d", 480.0, false);
     let said = texts(&scene.unwrap().svg().unwrap());
+    assert!(said.contains(&"I".to_owned()), "{said:?}");
+    assert!(!said.iter().any(|s| s == "V" || s == "V / I"), "{said:?}");
     let want = rises(&rec, "D", 0..rec.length());
     assert_eq!(folded, [want]);
     assert!(

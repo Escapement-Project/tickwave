@@ -3,6 +3,7 @@
 
 import { gallop, lowerBound } from "../search.ts";
 import { countOf } from "./shade.ts";
+import type { ValueRange } from "./scale.ts";
 import {
   channelIndexAtOrAfter,
   fillRuns,
@@ -286,6 +287,102 @@ export function lineSamples(g: Grid, s: Samples, channel: Runs, from: number, to
   let k1 = Math.max(Math.min(hi, at(g.x0 + g.count * g.per + pad) + 1), lo + 1);
   while (k1 < hi && Number.isNaN(v[k1 - 1])) k1++;
   return [k0, k1];
+}
+
+/**
+ * The runs of samples a line through them draws, `[from, to)` by their places among `values`:
+ * a segment joins a sample to the one before where it follows it in its run (`joined`, which
+ * `null` says of every sample) and neither is NaN. A run of one is a sample joined to neither
+ * neighbour, which draws alone, as a dot. A NaN sample is in no run. `k0` to `k1` are the places
+ * read; the first has none before it.
+ */
+export function lineRuns(values: ArrayLike<number>, joined: ArrayLike<boolean> | null, k0 = 0, k1 = values.length): [number, number][] {
+  const out: [number, number][] = [];
+  for (let k = k0; k < k1; k++) {
+    if (Number.isNaN(values[k])) continue;
+    const last = out[out.length - 1];
+    // The last run ends at this sample only where the one before is in it, not NaN.
+    if (last && last[1] === k && (joined === null || joined[k])) last[1] = k + 1;
+    else out.push([k, k + 1]);
+  }
+  return out;
+}
+
+/**
+ * The values a line through `points` draws over `from` to `to`, both included, each as its least
+ * and greatest: for each segment `lineRuns` draws that meets them, its values over the part of it
+ * inside, and for each sample that draws alone there, its value. A point is its place along the
+ * time axis, in any unit that rises with time, its value and whether it follows the one before.
+ */
+export function lineValues(points: readonly (readonly [number, number, boolean])[], from: number, to: number): [number, number][] {
+  const out: [number, number][] = [];
+  const runs = lineRuns(
+    points.map((p) => p[1]),
+    points.map((p) => p[2]),
+  );
+  for (const [a, b] of runs) {
+    if (b - a === 1) {
+      const [x, v] = points[a];
+      if (from <= x && x <= to) out.push([v, v]);
+      continue;
+    }
+    for (let k = a + 1; k < b; k++) {
+      const [x0, v0] = points[k - 1];
+      const [x1, v1] = points[k];
+      if (x0 > to || x1 < from) continue;
+      // Two points at one place: the segment is upright, its values all drawn there.
+      const at = (x: number) => v0 + ((v1 - v0) * (x - x0)) / (x1 - x0);
+      const [p, q] = x1 > x0 ? [at(Math.max(from, x0)), at(Math.min(to, x1))] : [v0, v1];
+      out.push([Math.min(p, q), Math.max(p, q)]);
+    }
+  }
+  return out;
+}
+
+/** The least and greatest value a line through `points`, as `lineValues` takes them, draws over
+ * `from` to `to`, both included: the samples there, and where a segment crosses either end, its
+ * value there. Null where it draws nothing there. What a fit to a window takes of its samples. */
+export function lineFit(points: Iterable<readonly [number, number, boolean]>, from: number, to: number): ValueRange | null {
+  const fit = new LineFit(from, to);
+  for (const [x, v, joined] of points) fit.add(x, v, joined);
+  return fit.range();
+}
+
+/** `lineFit`, its points given one at a time, so a drawing takes it as it goes. */
+export class LineFit {
+  lo = Infinity;
+  hi = -Infinity;
+  readonly from: number;
+  readonly to: number;
+  #x = NaN;
+  #v = NaN;
+  constructor(from: number, to: number) {
+    [this.from, this.to] = [from, to];
+  }
+
+  add(x: number, v: number, joined: boolean): void {
+    if (Number.isNaN(v)) {
+      this.#v = NaN;
+      return;
+    }
+    if (this.from <= x && x <= this.to) this.#widen(v);
+    // The sample before is NaN where there is none to join.
+    if (joined && !Number.isNaN(this.#v)) {
+      const [x0, v0] = [this.#x, this.#v];
+      if (x0 < this.from && this.from < x) this.#widen(v0 + ((v - v0) * (this.from - x0)) / (x - x0));
+      if (x0 < this.to && this.to < x) this.#widen(v0 + ((v - v0) * (this.to - x0)) / (x - x0));
+    }
+    [this.#x, this.#v] = [x, v];
+  }
+
+  range(): ValueRange | null {
+    return this.lo <= this.hi ? { lo: this.lo, hi: this.hi } : null;
+  }
+
+  #widen(v: number): void {
+    if (v < this.lo) this.lo = v;
+    if (v > this.hi) this.hi = v;
+  }
 }
 
 /** Each column's range from the overview buckets that overlap it. */

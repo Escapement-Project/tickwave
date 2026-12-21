@@ -96,6 +96,8 @@ pub struct Trace {
     anchor: usize,
     /// Whether its channel is digital, which places it in a row of its own.
     digital: bool,
+    /// Whether this version can't read its channel, which gives it no row.
+    unavailable: bool,
 }
 
 impl Trace {
@@ -194,12 +196,14 @@ impl Persistence {
         Ok(decoded || (analyses && self.paint.is_some()) || alias)
     }
 
-    /// `p` with its channels by index, `digital` saying which are digital; None where `index`
-    /// knows one of them by no index, which for a table the sidecar's check passed is none.
+    /// `p` with its channels by index, `digital` saying which are digital and `unavailable` which
+    /// this version can't read; None where `index` knows one of them by no index, which for a
+    /// table the sidecar's check passed is none.
     pub(crate) fn declared(
         p: &annotations::Persistence,
         index: impl Fn(&str) -> Option<usize>,
         digital: impl Fn(usize) -> bool,
+        unavailable: impl Fn(usize) -> bool,
     ) -> Option<Self> {
         let mut anchors = vec![Anchor::declared(&p.anchor, &index)?];
         let mut traces = Vec::with_capacity(p.traces.len());
@@ -225,6 +229,7 @@ impl Persistence {
                 dash: t.dash.clone(),
                 anchor,
                 digital: digital(channel),
+                unavailable: unavailable(channel),
             });
         }
         let paint = match &p.paint {
@@ -254,13 +259,22 @@ pub enum Row {
     Analog { traces: Vec<usize> },
 }
 
-/// The rows a view lays out for `p`, `digital` saying which channels are digital: each digital
-/// trace a row of its own, in the table's order, and every other trace in one row at the place of
-/// the first of them, as an overlay's row takes its place.
-pub fn rows(p: &Persistence, digital: impl Fn(usize) -> bool) -> Vec<Row> {
+/// The rows a view lays out for `p`, `digital` saying which channels are digital and
+/// `unavailable` which this version can't read: each digital trace a row of its own, in the
+/// table's order, and every other trace in one row at the place of the first of them, as an
+/// overlay's row takes its place. A trace on a channel this version can't read draws nothing and
+/// takes no row, nor a place in the analog row, which isn't laid out where it would hold none.
+pub fn rows(
+    p: &Persistence,
+    digital: impl Fn(usize) -> bool,
+    unavailable: impl Fn(usize) -> bool,
+) -> Vec<Row> {
     let mut out = Vec::new();
     let mut analog: Option<usize> = None;
     for (k, t) in p.traces.iter().enumerate() {
+        if unavailable(t.channel) {
+            continue;
+        }
         if digital(t.channel) {
             out.push(Row::Digital { trace: k });
             continue;
@@ -278,6 +292,23 @@ pub fn rows(p: &Persistence, digital: impl Fn(usize) -> bool) -> Vec<Row> {
         }
     }
     out
+}
+
+/// Each trace's place among the looks of its row, by its place in `p`'s traces, which its dash and
+/// colour fall back on as an overlaid trace's do: 0 for a digital trace, alone in its row, and for
+/// any other its place among the traces that aren't digital, those on channels this version can't
+/// read included, so a trace keeps its look whether or not one before it can be read.
+pub fn places(p: &Persistence, digital: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut next = 0;
+    (p.traces.iter())
+        .map(|t| match digital(t.channel) {
+            true => 0,
+            false => {
+                next += 1;
+                next - 1
+            }
+        })
+        .collect()
 }
 
 /// A stretch of paint on a paint filter's channel, and whom it comes from.
@@ -384,6 +415,18 @@ pub fn key_words(folded: u64, total: Option<u64>, complete: bool, spanned: bool)
         }
         (false, None) => format!("share of {} so far", grouped(folded)),
     }
+}
+
+/// The key's words for an anchor on a channel this version can't read, `name` as the view shows
+/// it: it can have no occurrence.
+pub fn unreadable_words(name: &str) -> String {
+    format!("no occurrence: {name} is unavailable to this version")
+}
+
+/// The key's line for a trace on a channel this version can't read, `name` as the view shows it,
+/// which draws nothing.
+pub fn unavailable_words(name: &str) -> String {
+    format!("{name} unavailable to this version")
 }
 
 /// `n` occurrences, grouped in threes, one in the singular.

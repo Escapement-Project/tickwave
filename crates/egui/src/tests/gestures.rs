@@ -1167,3 +1167,40 @@ fn the_value_lock_fits_an_overlaid_rows_traces_each_as_its_scale_says() {
     );
     assert!(rails_as_one(&h, false));
 }
+
+/// The plot keeps its left edge as a scale's zoom and moves change its marks' labels, wider and
+/// narrower than its whole range's: the names column holds room for the widest label the unit
+/// can take.
+#[test]
+fn the_plot_keeps_its_left_edge_as_the_scales_marks_change() {
+    let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+    wait(&mut h);
+    let marks = |h: &Harness<'_, Host>| -> Vec<(String, f32)> {
+        let gutter = drawn(h).layout.gutter;
+        (h.output().shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if t.galley.text().ends_with('A') && gutter.contains(t.pos) =>
+                {
+                    Some((t.galley.text().to_owned(), t.galley.size().x))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let left = plot(&h).left();
+    let whole = marks(&h);
+    let mut seen = vec![(whole.clone(), left)];
+    for (low, high) in [(1.34e-3, 1.46e-3), (-0.5e-3, 2.5e-3), (-0.3, 0.3)] {
+        h.state_mut().state.y = Y::Fixed { low, high };
+        h.step();
+        h.step();
+        seen.push((marks(&h), plot(&h).left()));
+    }
+    let widest = |m: &[(String, f32)]| m.iter().map(|(_, w)| *w).fold(0.0, f32::max);
+    assert!(
+        seen.iter().any(|(m, _)| widest(m) > widest(&whole)),
+        "some marks wider than the whole range's: {seen:?}"
+    );
+    assert!(seen.iter().all(|(_, l)| *l == left), "{seen:?}");
+}

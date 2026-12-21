@@ -364,7 +364,7 @@ traces = [
 | `scale` | `"shared"` or `"own"`, as an overlay's. Required where two or more traces are analog or derived, and a problem where fewer could be: a trace of a kind the reader doesn't know may be either. |
 | `traces` | 1 to 16 tables, in the order they draw. |
 | `traces[].channel` | A channel of the recording: digital, analog or derived, or one of a kind the reader doesn't know, which it holds to no kind. |
-| `traces[].series`, `colour`, `dash` | Optional, as an overlay trace's. The analog and derived traces share a row, and each takes the dash of its place among them, as an overlay's traces do. So a fifth one and later needs a dash of its own. |
+| `traces[].series`, `colour`, `dash` | Optional, as an overlay trace's. The analog and derived traces share a row, and each takes the dash of its place among them, as an overlay's traces do. So a fifth one and later needs a dash of its own. A trace on a channel the reader can't read takes no row, and keeps its place among them. |
 | `traces[].anchor` | Optional: the trace's own anchor, in place of the table's, such as each run's clock in a merged recording. A channel may be traced twice only under two different anchors. |
 
 An anchor is one of three:

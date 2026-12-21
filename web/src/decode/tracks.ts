@@ -365,11 +365,12 @@ export class ViewDecode {
     return this.#answers.every((x) => x === null || !x.lane.deriving);
   }
 
-  /** The paint over the window last answered of each channel the decode paints, by channel: from
-   * its own analysis's answer, with that analysis's roles, provisional where its window is. A
-   * channel whose analysis answered no items, as in a crowded window, has none. */
-  get paint(): ReadonlyMap<string, DecodedPaint> {
-    const paint = new Map<string, DecodedPaint>();
+  /** The paint over the window last answered of each channel the decode paints, by channel: each
+   * analysis's that paints it, in the decode's order, from its answer, with its roles, provisional
+   * where its window is. An analysis that answered no items there, as in a crowded window, gives
+   * none. */
+  get paint(): ReadonlyMap<string, readonly DecodedPaint[]> {
+    const paint = new Map<string, DecodedPaint[]>();
     const analyses = this.#analyses;
     const under = this.#answered?.window;
     for (const [channel, k] of analyses?.painted ?? []) {
@@ -385,7 +386,7 @@ export class ViewDecode {
         newer.push(layer.window);
       }
       const spans = [...kept.reverse().flat(), ...(lane?.paint ?? [])];
-      if (spans.length > 0) paint.set(channel, { roles: info.roles, spans, provisional: lane?.provisional ?? false });
+      if (spans.length > 0) paint.set(channel, [...(paint.get(channel) ?? []), { roles: info.roles, spans, provisional: lane?.provisional ?? false }]);
     }
     return paint;
   }

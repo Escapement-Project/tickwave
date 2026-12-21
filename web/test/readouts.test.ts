@@ -13,6 +13,7 @@ import {
   formatCount,
   formatInterval,
   formatMarks,
+  widestMark,
   formatMarksSaid,
   formatRate,
   formatSourceInterval,
@@ -48,6 +49,7 @@ runTable("readouts", {
   count_edges: (a) => countEdges(a.ticks, a.start, a.end),
   format_count: (a) => formatCount(a.n),
   format_marks: (a) => formatMarks(a.top, a.bottom, a.place, a.unit),
+  widest_mark: (a) => widestMark(a.unit),
   format_marks_said: (a) => formatMarksSaid(a.top, a.bottom, a.place, a.unit),
   measure_reading: (a) => measureReading(a.what, a.level, a.ticks, a.gap_ends ?? [], ratio(a.timebase), step(a) ?? ONE),
 });

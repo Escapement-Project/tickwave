@@ -207,15 +207,10 @@ fn single_samples_come_with_their_flag_once_the_view_holds_few_enough() {
     assert!(flagged.contains(&(300_480, true)) && flagged.contains(&(299_520, false)));
     assert!(flagged.contains(&(301_440, false)));
     assert!(points.iter().all(|p| p.end == p.tick + 960));
-    // The fit takes the samples whose time meets the window.
-    let shown: Vec<f64> = points
-        .iter()
-        .filter(|p| p.end > 299_500 && p.tick < 301_500)
-        .map(|p| p.value)
-        .collect();
-    let lo = shown.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = shown.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    assert_eq!(*fit, Some((lo, hi)));
+    // The fit is what the line through the samples draws over the window.
+    let line = points.iter().map(|p| (p.tick as f64, p.value, p.joined));
+    let drawn = escapement_tickwave_view::columns::line_fit(line, 299_500.0, 301_500.0);
+    assert_eq!(*fit, drawn);
     // `around` from -9,600 to 19,200 holds the 20 samples from 0: single samples with 21 columns
     // over it, none with 18.
     for (cols, some) in [(7, true), (6, false)] {

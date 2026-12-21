@@ -122,7 +122,13 @@
         {"fn":"rows","args":{"digital":[false,true,false,false]},"expect":[{"analog":[0,2,3]},{"digital":1}],"note":"The first trace is analog: every analog trace in the first row, and the digital trace between them after it."},
         {"fn":"rows","args":{"digital":[true,true,true]},"expect":[{"digital":0},{"digital":1},{"digital":2}],"note":"Digital traces each a row of their own, in the table's order."},
         {"fn":"rows","args":{"digital":[false,false]},"expect":[{"analog":[0,1]}],"note":"Two analog traces share one row."},
-        {"fn":"rows","args":{"digital":[true,false,false,true,false,true]},"expect":[{"digital":0},{"analog":[1,2,4]},{"digital":3},{"digital":5}],"note":"Analog traces apart in the table still share the one row."}
+        {"fn":"rows","args":{"digital":[true,false,false,true,false,true]},"expect":[{"digital":0},{"analog":[1,2,4]},{"digital":3},{"digital":5}],"note":"Analog traces apart in the table still share the one row."},
+        {"fn":"rows","args":{"digital":[true,false,false,false],"unavailable":[false,true,false,true]},"expect":[{"digital":0},{"analog":[2]}],"note":"A trace on a channel this version can't read takes no row and no place in the analog row; the others keep their places in the table."},
+        {"fn":"rows","args":{"digital":[true,false,false,true],"unavailable":[false,true,false,false]},"expect":[{"digital":0},{"analog":[2]},{"digital":3}],"note":"An unavailable trace first among the analog ones: the analog row takes the place of the first it holds."},
+        {"fn":"rows","args":{"digital":[false,true,false],"unavailable":[true,false,true]},"expect":[{"digital":1}],"note":"An analog row whose traces are all unavailable isn't laid out."},
+        {"fn":"rows","args":{"digital":[true,false],"unavailable":[true,true]},"expect":[],"note":"Every trace unavailable: no row."},
+        {"fn":"places","args":{"digital":[true,false,false,false]},"expect":[0,0,1,2],"note":"Each look's place: a digital trace's 0, alone in its row; the others' their places among the traces that aren't digital."},
+        {"fn":"places","args":{"digital":[false,true,false,true,false]},"expect":[0,0,1,0,2],"note":"The digital traces between them don't count. A trace on a channel this version can't read keeps its place too (rows above), so the one after it keeps its look whether or not that one can be read."}
       ]
     },
     {
@@ -197,7 +203,9 @@
         {"fn":"reading_words","args":{"from_anchor":10,"timebase":[1000000000,1],"count":0,"folded":0},"expect":"+10\u00a0ns from the anchor · 0 of 0 occurrences","note":"Nothing folded: no share to give."},
         {"fn":"reading_words","args":{"from_anchor":1234,"timebase":[1000000000,1],"count":2,"folded":5,"step":[10,1]},"expect":"+1.23\u00a0µs from the anchor · 2 of 5 occurrences, 40.0\u00a0%","note":"A source ticking every 10 of the recording's ticks: its last digit is at 10 ns, so 1234 ns is 1.23 µs."},
         {"fn":"reading_words","args":{"from_anchor":-2200,"timebase":[1000000,1],"count":9,"folded":10},"expect":"\u22122.200\u00a0ms from the anchor · 9 of 10 occurrences, 90.0\u00a0%","note":"1 µs ticks, 2.2 ms before the anchor, to the microsecond."},
-        {"fn":"reading_words","args":{"from_anchor":-123456789,"timebase":[1000000000,1],"count":4294967295,"folded":4294967295},"expect":"\u2212123.456789\u00a0ms from the anchor · 4,294,967,295 of 4,294,967,295 occurrences, 100.0\u00a0%","note":"The widest counts a fold reaches."}
+        {"fn":"reading_words","args":{"from_anchor":-123456789,"timebase":[1000000000,1],"count":4294967295,"folded":4294967295},"expect":"\u2212123.456789\u00a0ms from the anchor · 4,294,967,295 of 4,294,967,295 occurrences, 100.0\u00a0%","note":"The widest counts a fold reaches."},
+        {"fn":"unreadable_words","args":{"name":"E"},"expect":"no occurrence: E is unavailable to this version","note":"An anchor on a channel this version can't read: the key's line for it, in place of its count."},
+        {"fn":"unavailable_words","args":{"name":"V"},"expect":"V unavailable to this version","note":"A trace on a channel this version can't read: a line of the key of its own, after the anchors'."}
       ]
     },
     {

@@ -101,12 +101,13 @@ test("an overlaid row shades where any of its traces lost data once, the losses 
 test("a key's swatch shows a whole period of its trace's dash, however long: the names column widens with it", async (t) => {
   // T dashed 20 20, a period of 40 line widths, 60 px at a 1.5 px line, against 2 1's 4.5, which
   // the swatch's least, 18 px, holds; a character is 7 px. The key: T's line, 60 + 4 + 7, now the
-  // widest, over the label "I / T", 35: 36 more. The marks: T's, 60 + 4 + "30 °C" at 35, over
-  // I's 18 + 4 + "150 mA" at 42: 35 more.
+  // widest, over the label "I / T", 35: 36 more. The marks, each the widest label its unit can
+  // take: T's, 60 + 4 + "−888.888 M°C" at 84, over its own 18 + 4 + 84: 42 more. At 1,200 px, so
+  // the names column's cap, 30 % of the width, holds both.
   const long: Overlay[] = [OVERLAYS[0], { ...OVERLAYS[1], traces: [OVERLAYS[1].traces[0], trace(4, { dash: [20, 20] })] }];
   const { plot: short } = await drawn(t, [0, 1, 2, 3, 4]);
   const { plot: wide } = await drawn(t, [0, 1, 2, 3, 4], undefined, long);
-  assert.equal(wide.layout!.plotLeft - short.layout!.plotLeft, 36 + 35);
+  assert.equal(wide.resize(1200, null).plotLeft - short.resize(1200, null).plotLeft, 36 + 42);
 });
 
 test("a dashed trace drawn as its columns' bands takes its dash along the row: its fill clipped to the dashes", async (t) => {

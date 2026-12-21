@@ -97,6 +97,13 @@ button.primary:hover, .button:hover { background: var(--wash); }
 /* What only a script makes true goes unsaid without one (the head's script sets .js). */
 html:not(.js) .needs-script { display: none; }
 tickwave-view { margin: 12px 0; }
+/* An open view the page holds the room of, so nothing below it moves as it loads: its summary from
+   the slotted title and facts, and under it, 256 px for the toolbar, the rows, the readout's line
+   and the viewer's padding, as SWCLK and SWDIO lay out. Before tickwave.js defines it, a margin
+   holds that room; once it is defined, a floor under its viewer does, until it has first drawn
+   (site.ts adds .laid), as a floor left in place would stretch a row the reader shortens. */
+.js tickwave-view.held:not(:defined) { margin-bottom: calc(12px + 256px); }
+.js tickwave-view.held:not(.laid)::part(viewer) { min-height: 256px; }
 /* The overview cites a capture whose probe it does not name: probe-driven lines in secondary ink,
    the target's in ink, and no series hue. */
 .overview { --tickwave-role-probe: var(--ink-2); }

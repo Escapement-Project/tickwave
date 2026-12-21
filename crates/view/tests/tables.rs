@@ -262,6 +262,7 @@ fn readouts() {
             int(&a["place"]) as i32,
             a["unit"].as_str().unwrap()
         )),
+        "widest_mark" => json!(readouts::widest_mark(a["unit"].as_str().unwrap())),
         "format_marks" => readouts::format_marks(
             f(&a["top"]),
             f(&a["bottom"]),
@@ -668,6 +669,31 @@ fn columns() {
             );
             json!([k0, k1])
         }),
+        "line_runs" => {
+            let flags = a["joined"].as_array().unwrap().iter().map(bit);
+            let runs = columns::line_runs(floats(&a["values"]).into_iter().zip(flags));
+            json!(runs.iter().map(|r| [r.start, r.end]).collect::<Vec<_>>())
+        }
+        "line_values" => {
+            let points: Vec<(f64, f64, bool)> = (a["points"].as_array().unwrap().iter())
+                .map(|p| (f(&p[0]), f(&p[1]), bit(&p[2])))
+                .collect();
+            let got = columns::line_values(&points, f(&a["from"]), f(&a["to"]));
+            json!(
+                got.iter()
+                    .map(|&(lo, hi)| [num(lo), num(hi)])
+                    .collect::<Vec<_>>()
+            )
+        }
+        "line_fit" => {
+            let points: Vec<(f64, f64, bool)> = (a["points"].as_array().unwrap().iter())
+                .map(|p| (f(&p[0]), f(&p[1]), bit(&p[2])))
+                .collect();
+            columns::line_fit(points, f(&a["from"]), f(&a["to"])).map_or(
+                Value::Null,
+                |(lo, hi)| json!({"lo": num(lo), "hi": num(hi)}),
+            )
+        }
         other => panic!("columns has no {other}"),
     });
 }
@@ -1433,11 +1459,9 @@ fn fold_row(a: &Value) -> Value {
     })
 }
 
-/// A row's table laid out: a trace on each of channels C0, C1, ..., the trace's own, digital where
-/// the row says, as `rows` reads them through its `digital`.
-fn rows_row(a: &Value) -> Value {
-    let digital: Vec<bool> = a["digital"].as_array().unwrap().iter().map(bit).collect();
-    let names: Vec<String> = (0..digital.len()).map(|c| format!("C{c}")).collect();
+/// A table of a trace on each of channels C0, C1, ..., `n` of them, the trace's own.
+fn table_of(n: usize) -> persistence::Persistence {
+    let names: Vec<String> = (0..n).map(|c| format!("C{c}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let lines = vec![vec![10, 20]; names.len()];
     let file = digital_file(
@@ -1459,8 +1483,20 @@ fn rows_row(a: &Value) -> Value {
     let rec = (Recording::open(bytes, Cache::new(1 << 20)).unwrap())
         .with_sidecar(&hand, &[])
         .unwrap();
-    let p = rec.persistences().unwrap().remove(0);
-    let laid = persistence::rows(&p, |c| digital[c]);
+    rec.persistences().unwrap().remove(0)
+}
+
+/// A row's table laid out (`table_of`), its traces digital where the row says and unavailable
+/// where its `unavailable` says, none where it has none, as `rows` reads them through its
+/// `digital` and `unavailable`.
+fn rows_row(a: &Value) -> Value {
+    let digital: Vec<bool> = a["digital"].as_array().unwrap().iter().map(bit).collect();
+    let unavailable: Vec<bool> = (a["unavailable"].as_array()).map_or_else(
+        || vec![false; digital.len()],
+        |u| u.iter().map(bit).collect(),
+    );
+    let p = table_of(digital.len());
+    let laid = persistence::rows(&p, |c| digital[c], |c| unavailable[c]);
     json!(
         (laid.into_iter())
             .map(|r| match r {
@@ -1470,6 +1506,12 @@ fn rows_row(a: &Value) -> Value {
             })
             .collect::<Vec<_>>()
     )
+}
+
+/// A row's table's looks' places (`table_of`), its traces digital where the row says.
+fn places_row(a: &Value) -> Value {
+    let digital: Vec<bool> = a["digital"].as_array().unwrap().iter().map(bit).collect();
+    json!(persistence::places(&table_of(digital.len()), |c| digital[c]))
 }
 
 fn needs(v: &Value) -> Needs {
@@ -1495,6 +1537,7 @@ fn persistence() {
     ];
     run_groups("persistence", Some(groups), |name, a, _| match name {
         "rows" => rows_row(a),
+        "places" => places_row(a),
         "paint_at" => {
             let spans: Vec<PaintSpan> = (a["paint"].as_array().unwrap().iter())
                 .map(paint_span)
@@ -1529,6 +1572,8 @@ fn persistence() {
             bit(&a["complete"]),
             bit(&a["spanned"]),
         )),
+        "unreadable_words" => json!(persistence::unreadable_words(a["name"].as_str().unwrap())),
+        "unavailable_words" => json!(persistence::unavailable_words(a["name"].as_str().unwrap())),
         "reading_words" => json!(persistence::reading_words(
             int(&a["from_anchor"]),
             ratio(&a["timebase"]),
