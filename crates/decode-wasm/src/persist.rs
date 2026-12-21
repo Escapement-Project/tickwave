@@ -89,8 +89,8 @@ pub struct Persist {
     table: Persistence,
     fold: Fold,
     grid: Grid,
-    /// Each trace's row in the grid, by its place in the table.
-    row_of: Vec<usize>,
+    /// Each trace's row in the grid, by its place in the table; None for one that takes none.
+    row_of: Vec<Option<usize>>,
     looks: Vec<Look>,
     cancel: AtomicBool,
     /// What the view's decode session feeds the fold, where it has one.
@@ -161,11 +161,17 @@ impl Persist {
                 Some(ChannelKind::Digital)
             )
         };
-        let mut row_of = vec![0; table.traces().len()];
-        for (r, row) in rows(&table, digital).into_iter().enumerate() {
+        let unavailable = |c: usize| {
+            matches!(
+                rec.channels().get(c).map(|i| &i.kind),
+                Some(ChannelKind::Unavailable)
+            )
+        };
+        let mut row_of = vec![None; table.traces().len()];
+        for (r, row) in rows(&table, digital, unavailable).into_iter().enumerate() {
             match row {
-                Row::Digital { trace } => row_of[trace] = r,
-                Row::Analog { traces } => traces.into_iter().for_each(|k| row_of[k] = r),
+                Row::Digital { trace } => row_of[trace] = Some(r),
+                Row::Analog { traces } => traces.into_iter().for_each(|k| row_of[k] = Some(r)),
                 _ => {}
             }
         }
@@ -317,8 +323,8 @@ impl Persist {
         let mut out = vec![0u8; w * h * 4];
         let mut alpha = Vec::new();
         for (k, t) in self.table.traces().iter().enumerate() {
-            let (Some(row), Some(look)) = (self.grid.rows.get(self.row_of[k]), self.looks.get(k))
-            else {
+            let row = self.row_of[k].and_then(|r| self.grid.rows.get(r));
+            let (Some(row), Some(look)) = (row, self.looks.get(k)) else {
                 continue;
             };
             let folded = self.fold.folded(t.anchor());

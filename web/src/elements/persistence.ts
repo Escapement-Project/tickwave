@@ -10,7 +10,7 @@ import { Persisting, type FoldPush } from "../decode/client.ts";
 import type { CountAt, PersistGiven, PersistLook, PersistState } from "../decode/protocol.ts";
 import { decodeTarget, withTail, type ViewDecode } from "../decode/tracks.ts";
 import { rgba, type Palette } from "../palette.ts";
-import { anchorsOf, keyWords, readingWords, readoutWords, rows, shade, tableLabel, unavailableWords, unreadableWords } from "../persistence.ts";
+import { anchorsOf, keyWords, places, readingWords, readoutWords, rows, shade, tableLabel, unavailableWords, unreadableWords } from "../persistence.ts";
 import { formatMarksSaid } from "../readouts.ts";
 import {
   dashRuns,
@@ -382,9 +382,10 @@ export class PersistenceView {
     this.#plot.image = null;
     this.#plot.palette = this.#host.palette();
     const digital = table.traces.map((t) => this.#kindOf(l, t.channel) === "digital");
-    this.#plot.rows = rows(digital);
+    const unavailable = table.traces.map((t) => this.#kindOf(l, t.channel) === "unavailable");
+    this.#plot.rows = rows(digital, unavailable);
     this.#plot.scale = table.scale ?? "shared";
-    const analog = table.traces.filter((_, k) => !digital[k]);
+    const analog = table.traces.filter((_, k) => !digital[k] && !unavailable[k]);
     this.#plot.label = table.label ?? analog.map((t) => this.#host.shownName(t.channel)).join(" / ");
     this.#plot.timebase = l.info.timebase;
     this.#plot.around = { start: table.around[0], end: table.around[1] };
@@ -435,18 +436,13 @@ export class PersistenceView {
     return l.info.channels.find((c) => c.name === name)?.kind ?? null;
   }
 
-  /** Each trace's key and scale: its look by its place in its row, as an overlaid trace's, and an
-   * analog trace's unit and `ranges`. */
+  /** Each trace's key and scale: its look by its place in the table (`places`), as an overlaid
+   * trace's, and an analog trace's unit and `ranges`. */
   #traces(l: Loaded, ranges: readonly (PersistTrace["range"] | null)[]): PersistTrace[] {
     const table = this.#table!;
     const p = this.#host.palette();
-    const placeOf = (k: number) => {
-      for (const r of this.#plot.rows) {
-        if ("digital" in r && r.digital === k) return 0;
-        if ("analog" in r && r.analog.includes(k)) return r.analog.indexOf(k);
-      }
-      return 0;
-    };
+    const placed = places(table.traces.map((t) => this.#kindOf(l, t.channel) === "digital"));
+    const placeOf = (k: number) => placed[k];
     return table.traces.map((t, k) => {
       const c = l.info.channels.find((ch) => ch.name === t.channel);
       return {

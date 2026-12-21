@@ -13,7 +13,7 @@ use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay::{self, dash_columns};
 use escapement_tickwave_view::persistence::{
     Anchor, Grid, PIXELS_AT_MOST, Persistence, Row as TableRow, RowGrid, anchor_rule, fold_ratio,
-    key_words, rows, shade, unavailable_words, unreadable_words,
+    key_words, places, rows, shade, unavailable_words, unreadable_words,
 };
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::Dash;
@@ -56,7 +56,8 @@ pub(super) fn forget(ui: &Ui, id: egui::Id) {
 struct Table<'t> {
     table: &'t Persistence,
     rows: Vec<(Vec<usize>, bool)>,
-    row_of: Vec<usize>,
+    /// Each trace's row; None for one on a channel this version can't read, which takes none.
+    row_of: Vec<Option<usize>>,
     names: Vec<String>,
     /// The analog row's label: the table's, else its traces' names joined, as an overlay's.
     label: String,
@@ -334,16 +335,17 @@ impl<'a> Graph<'a> {
         let digital = |c: usize| matches!(kind(c), Some(ChannelKind::Digital));
         let mut laid_rows = Vec::new();
         let traces = table.traces();
-        let mut row_of = vec![0; traces.len()];
-        let mut place = vec![0; traces.len()];
-        for (r, row) in rows(table, digital).into_iter().enumerate() {
+        let mut row_of = vec![None; traces.len()];
+        let place = places(table, digital);
+        let unavailable = |c: usize| matches!(kind(c), Some(ChannelKind::Unavailable));
+        for (r, row) in rows(table, digital, unavailable).into_iter().enumerate() {
             let ks = match row {
                 TableRow::Digital { trace } => vec![trace],
                 TableRow::Analog { traces } => traces,
                 _ => continue,
             };
-            for (i, &k) in ks.iter().enumerate() {
-                (row_of[k], place[k]) = (r, i);
+            for &k in &ks {
+                row_of[k] = Some(r);
             }
             let is_digital = ks.len() == 1 && digital(traces[ks[0]].channel());
             laid_rows.push((ks, is_digital));
@@ -497,7 +499,9 @@ impl<'a> Graph<'a> {
             let ratio = g.columns as f32 / plot.width().max(1.0);
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             for (k, tex) in image.textures.iter().enumerate() {
-                let r = t.row_of[k];
+                let Some(r) = t.row_of[k] else {
+                    continue;
+                };
                 let (Some(tex), Some(row), Some(grid_row)) = (tex, laid.get(r), g.rows.get(r))
                 else {
                     continue;
@@ -885,7 +889,7 @@ fn grid(
     };
     let pixels = |r: f64| {
         let laid = at(r);
-        let traces: u64 = (t.row_of.iter())
+        let traces: u64 = (t.row_of.iter().flatten())
             .map(|&k| laid.1.get(k).map_or(0, |&(_, h)| h))
             .sum();
         if past(&laid) {

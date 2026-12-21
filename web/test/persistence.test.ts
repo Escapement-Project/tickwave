@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { anchorRule, foldRatio, keyWords, PIXELS_AT_MOST, readingWords, readoutWords, rows, shade, unavailableWords, unreadableWords, windowAtScale } from "../src/persistence.ts";
+import { anchorRule, foldRatio, keyWords, PIXELS_AT_MOST, places, readingWords, readoutWords, rows, shade, unavailableWords, unreadableWords, windowAtScale } from "../src/persistence.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const ONE = { num: 1, den: 1 };
@@ -14,7 +14,8 @@ const ONE = { num: 1, den: 1 };
 runTable(
   "persistence",
   {
-    rows: (a) => rows(a.digital),
+    rows: (a) => rows(a.digital, a.unavailable),
+    places: (a) => places(a.digital),
     shade: (a) => shade(a.count, a.folded),
     key_words: (a) => keyWords(a.folded, a.total, a.complete, a.spanned),
     unreadable_words: (a) => unreadableWords(a.name),

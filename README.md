@@ -419,7 +419,8 @@ that needs more room takes it, and the plot scrolls. Choose None to go back to t
 it, with its window, cursors and selection.
 
 Each digital trace has a row of its own, and the analog and derived traces share one, with a label,
-a key and a scale, as channels the sidecar overlays do. The time axis gives the time from the
+a key and a scale, as channels the sidecar overlays do. A trace on a channel this version can't read
+takes no row, and the key says it's unavailable. The time axis gives the time from the
 anchor, and a rule across the rows marks 0, where each occurrence lies. The view folds the
 occurrences in from the recording's start and grows denser as it goes, and the key under the time
 axis counts them in. A view whose anchor, `paint` or `span` needs decoded items folds what the

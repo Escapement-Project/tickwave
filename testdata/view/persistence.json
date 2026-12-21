@@ -122,7 +122,13 @@
         {"fn":"rows","args":{"digital":[false,true,false,false]},"expect":[{"analog":[0,2,3]},{"digital":1}],"note":"The first trace is analog: every analog trace in the first row, and the digital trace between them after it."},
         {"fn":"rows","args":{"digital":[true,true,true]},"expect":[{"digital":0},{"digital":1},{"digital":2}],"note":"Digital traces each a row of their own, in the table's order."},
         {"fn":"rows","args":{"digital":[false,false]},"expect":[{"analog":[0,1]}],"note":"Two analog traces share one row."},
-        {"fn":"rows","args":{"digital":[true,false,false,true,false,true]},"expect":[{"digital":0},{"analog":[1,2,4]},{"digital":3},{"digital":5}],"note":"Analog traces apart in the table still share the one row."}
+        {"fn":"rows","args":{"digital":[true,false,false,true,false,true]},"expect":[{"digital":0},{"analog":[1,2,4]},{"digital":3},{"digital":5}],"note":"Analog traces apart in the table still share the one row."},
+        {"fn":"rows","args":{"digital":[true,false,false,false],"unavailable":[false,true,false,true]},"expect":[{"digital":0},{"analog":[2]}],"note":"A trace on a channel this version can't read takes no row and no place in the analog row; the others keep their places in the table."},
+        {"fn":"rows","args":{"digital":[true,false,false,true],"unavailable":[false,true,false,false]},"expect":[{"digital":0},{"analog":[2]},{"digital":3}],"note":"An unavailable trace first among the analog ones: the analog row takes the place of the first it holds."},
+        {"fn":"rows","args":{"digital":[false,true,false],"unavailable":[true,false,true]},"expect":[{"digital":1}],"note":"An analog row whose traces are all unavailable isn't laid out."},
+        {"fn":"rows","args":{"digital":[true,false],"unavailable":[true,true]},"expect":[],"note":"Every trace unavailable: no row."},
+        {"fn":"places","args":{"digital":[true,false,false,false]},"expect":[0,0,1,2],"note":"Each look's place: a digital trace's 0, alone in its row; the others' their places among the traces that aren't digital."},
+        {"fn":"places","args":{"digital":[false,true,false,true,false]},"expect":[0,0,1,0,2],"note":"The digital traces between them don't count. A trace on a channel this version can't read keeps its place too (rows above), so the one after it keeps its look whether or not that one can be read."}
       ]
     },
     {

@@ -594,6 +594,7 @@ Persistence dropdown on its toolbar or `--persistence <id>` on its command line
 - **The rows.** The time axis gives the time from the anchor, and a rule across the rows marks 0,
   where each occurrence lies. Each digital trace has a row of its own. The analog and derived
   traces share one row, with a key and a scale, as [channels in one row](#channels-in-one-row) do.
+  A trace on a channel the viewer can't read takes no row, and the key says it's unavailable.
 - **The shade.** A pixel's shade is the share of the occurrences whose trace passes through it. One
   occurrence gives the faintest shade and all of them the trace's full colour, on a log scale in
   between. An occurrence counts once in a pixel, however often it crosses it.

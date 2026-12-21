@@ -245,7 +245,7 @@ fn together_grid(p: &Persistence, columns: u32) -> Grid {
 fn digital_and_analog_traces_fold_together_through_columns() {
     let (rec, p) = together("shared");
     assert_eq!(
-        persistence::rows(&p, |c| c == 0),
+        persistence::rows(&p, |c| c == 0, |_| false),
         [
             persistence::Row::Digital { trace: 0 },
             persistence::Row::Analog { traces: vec![1, 2] }
@@ -642,18 +642,28 @@ fn unavailable() -> Recording {
     rec
 }
 
-/// Traces on unavailable channels fold nothing, and the available ones fold as ever.
+/// Traces on unavailable channels take no row and fold nothing, and the available ones fold as
+/// ever.
 #[test]
 fn a_trace_on_an_unavailable_channel_folds_nothing() {
     let rec = unavailable();
     let p = table(&rec, "traces");
-    let rows = persistence::rows(&p, |c| c == 0);
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    let values = vec![range(0.0, 1.0); 4];
+    let unread = |c: usize| rec.channels()[c].kind == ChannelKind::Unavailable;
+    let rows = persistence::rows(&p, |c| c == 0, unread);
+    assert_eq!(
+        rows,
+        [
+            persistence::Row::Digital { trace: 0 },
+            persistence::Row::Analog { traces: vec![2] }
+        ]
+    );
     let grid = Grid::new(
         -8..8,
         4,
-        vec![RowGrid::new(0, 3, vec![]), RowGrid::new(3, 4, values)],
+        vec![
+            RowGrid::new(0, 3, vec![]),
+            RowGrid::new(3, 4, vec![range(0.0, 1.0)]),
+        ],
     );
     let mut fold = Fold::new(&p, grid).unwrap();
     to_end(&mut fold, &rec);
@@ -720,14 +730,8 @@ fn a_trace_on_a_derived_channel_of_an_unavailable_operand_folds_nothing() {
     );
     assert_eq!(rec.channels()[3].kind, ChannelKind::Unavailable);
     let p = table(&rec, "q");
-    let grid = Grid::new(
-        -8..8,
-        4,
-        vec![
-            RowGrid::new(0, 3, vec![]),
-            RowGrid::new(3, 4, vec![range(0.0, 1.0)]),
-        ],
-    );
+    // Q takes no row.
+    let grid = Grid::new(-8..8, 4, vec![RowGrid::new(0, 3, vec![])]);
     let mut fold = Fold::new(&p, grid).unwrap();
     to_end(&mut fold, &rec);
     assert_eq!((fold.folded(0), fold.complete()), (42, true));

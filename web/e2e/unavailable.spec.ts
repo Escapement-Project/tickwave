@@ -78,6 +78,8 @@ test("a persistence view's key says an anchor on a channel this version can't re
     );
   await view.evaluate((v) => v.setAttribute("persistence", "avail"));
   await settled();
+  // E and V take no row: the analog row is I's alone, and its scale is named for I.
+  await expect(view.locator('[aria-label*="what the fold shows"]')).toHaveAttribute("aria-label", /^Scale of I, I [^,]+\. /);
   // D's and I's swatches lead the anchor's line; E and V draw nothing and say so.
   expect(await key()).toEqual([
     [2, "share of 50 occurrences"],

@@ -723,11 +723,12 @@ mod tests {
         for group in table["tests"].as_array().expect("tests") {
             for row in group["rows"].as_array().expect("rows") {
                 let (f, args) = (row["fn"].as_str().expect("fn"), &row["args"]);
-                // The CLI's `anchor` rows, and the view's rows, rule, paint, shade, words, readout,
-                // limits and folds.
+                // The CLI's `anchor` rows, and the view's rows, places, rule, paint, shade, words,
+                // readout, limits and folds.
                 let theirs = [
                     "anchor",
                     "rows",
+                    "places",
                     "anchor_rule",
                     "pixels_at_most",
                     "fold_ratio",

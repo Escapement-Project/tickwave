@@ -621,3 +621,38 @@ fn the_keys_swatch_shows_a_whole_period_of_its_dash() {
         (14.0 + 18.0 + 4.0, 14.0 + 24.0 + 4.0)
     );
 }
+
+/// A trace on a channel this version can't read takes no row. web/fixtures/unavailable.tickwave's
+/// table "d" traces D, V and I, and V can't be read: D's row and an analog row of I alone, named
+/// "I", where V's would make it "V / I"; the key still says V is unavailable.
+#[test]
+fn a_trace_this_version_cant_read_takes_no_row() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let file = std::fs::read(dir.join("../../web/fixtures/unavailable.tickwave")).unwrap();
+    let sidecar = std::fs::read_to_string(
+        dir.join("../render/tests/sidecars/unavailable-persistence.annotations.toml"),
+    )
+    .unwrap();
+    let mut h = harness_sized(ViewState::default(), egui::vec2(900.0, 360.0), 1.0, false);
+    let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(file);
+    let open = move || Ok(std::sync::Arc::new(std::sync::Arc::clone(&bytes)) as _);
+    let options = ViewerOptions::default();
+    let v = Viewer::open_bytes(&h.ctx, open, options, Some((&sidecar, &[]))).unwrap();
+    let host = h.state_mut();
+    host.viewer = Some(v);
+    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    host.persistence = Some("d");
+    folded(&mut h);
+    let texts: Vec<String> = (h.output().shapes.iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    let has = |t: &str| texts.iter().any(|s| s == t);
+    assert!(has("D") && has("I"), "{texts:?}");
+    assert!(!has("V / I") && !has("V"), "{texts:?}");
+    assert!(has("V unavailable to this version"), "{texts:?}");
+    let image = viewer(&h).folding().image.expect("an image");
+    assert_eq!(image.grid.rows.len(), 2);
+}
