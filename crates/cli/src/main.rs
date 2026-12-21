@@ -399,6 +399,10 @@ enum Command {
         /// Open over START..END, in ticks or with time units, such as 377ms..378ms.
         #[arg(long, value_name = "START..END", value_parser = parse_window)]
         window: Option<(String, String)>,
+        /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
+        /// place of the plot.
+        #[arg(long, value_name = "ID")]
+        persistence: Option<String>,
         #[command(flatten)]
         serve: Serve,
     },
@@ -1003,11 +1007,13 @@ fn execute(command: Command, max: usize) -> Result<()> {
             annotations,
             at,
             window,
+            persistence,
             serve,
         } => {
             let at = open::At {
                 annotation: at,
                 window,
+                persistence,
             };
             if native {
                 let annotations = annotations.as_deref().map(Path::as_os_str);

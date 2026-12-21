@@ -5,8 +5,8 @@ use std::process::Command;
 
 mod common;
 
-/// `--native` hands tickwave-viewer `--annotations`, `--at` and `--window`, then `--` and the
-/// recording, an address as it is.
+/// `--native` hands tickwave-viewer `--annotations`, `--persistence`, `--at` and `--window`, then
+/// `--` and the recording, an address as it is.
 #[cfg(unix)]
 #[test]
 fn native_passes_the_sidecar_place_and_window_on() {
@@ -55,6 +55,10 @@ fn native_passes_the_sidecar_place_and_window_on() {
                 "--",
                 "https://e.org/r.tickwave",
             ],
+        ),
+        (
+            vec!["capture.tickwave", "--persistence", "rails"],
+            vec!["--persistence", "rails", "--", "capture.tickwave"],
         ),
     ] {
         let _ = fs::remove_file(dir.path().join("done"));

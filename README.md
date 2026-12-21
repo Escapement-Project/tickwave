@@ -249,9 +249,9 @@ sidecar's persistence view with that ID, in the plot's place (below). Where the 
 view of that ID, the plot shows and the toolbar says so. Given on its own, a capture converts,
 and a folder or a zip opens as its files would, as Open… takes them. Any other file opens as a
 recording, whatever its name. With the CLI installed, `tickwave open --native capture.tickwave`
-starts the viewer and hands it `--annotations`, `--at` and `--window`. Place `tickwave-viewer`
-beside `tickwave` or on PATH. The launcher works with any CLI build, including builds without
-embedded browser assets.
+starts the viewer and hands it `--annotations`, `--persistence`, `--at` and `--window`. Place
+`tickwave-viewer` beside `tickwave` or on PATH. The launcher works with any CLI build, including
+builds without embedded browser assets.
 
 If a recording won't open, or a capture won't convert, the toolbar says why, in the Open page's
 words where the viewer does what the page does, and so does the empty window under its hint: a file
