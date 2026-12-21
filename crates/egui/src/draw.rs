@@ -5,7 +5,9 @@ use std::ops::Range;
 use egui::epaint::{CircleShape, PathShape, Tessellator};
 use egui::{Align2, Color32, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2};
 use escapement_tickwave_view::axis::time_axis;
-use escapement_tickwave_view::columns::{DigitalColumns, Grid, State, line_runs, line_values};
+use escapement_tickwave_view::columns::{
+    DigitalColumns, Grid, State, line_fit, line_runs, line_values,
+};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::{self, Overlay};
@@ -135,18 +137,18 @@ impl<'a> Trace<'a> {
         out
     }
 
-    /// The least and greatest value the trace shows over the window: the samples whose time
-    /// reaches into it, or the columns any of its ticks fall in.
+    /// The least and greatest value the trace shows over the window: what its line through its
+    /// samples draws there (`columns::line_fit`), or the columns any of its ticks fall in.
     pub fn fit(&self, view: &View) -> Option<(f64, f64)> {
         let w = &view.window;
         let mut fit: Option<(f64, f64)> = None;
         let mut widen = |lo: f64, hi: f64| {
             fit = Some(fit.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
         };
-        for p in self.samples.unwrap_or_default() {
-            if p.end > w.start && p.tick < w.end && !p.value.is_nan() {
-                widen(p.value, p.value);
-            }
+        let points =
+            (self.samples.unwrap_or_default().iter()).map(|p| (p.tick as f64, p.value, p.joined));
+        if let Some((lo, hi)) = line_fit(points, w.start as f64, w.end as f64) {
+            widen(lo, hi);
         }
         for p in self.pieces(w) {
             widen(p.min, p.max);

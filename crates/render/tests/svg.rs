@@ -1877,16 +1877,20 @@ fn a_render_refuses_a_decode_bound_over_another_recording() {
     }
 }
 
-/// A recording of one analog channel, A, in V at 1 MHz: `values` a sample a tick from tick 0,
-/// stored as f32 so a sample can be NaN.
-fn analog_f32(values: &[f32]) -> Arc<Recording> {
+/// A recording of one analog channel, A, in V at 1 MHz: `values` a sample every `period` ticks
+/// from tick 0, stored as f32 so a sample can be NaN.
+fn analog_f32(values: &[f32], period: u64) -> Arc<Recording> {
     use escapement_tickwave_view::format::header::{
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::format::writer::{Finish, WriteOptions, Writer};
     let timebase = Ratio::integer(1_000_000).unwrap();
-    let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), AnalogCoding::F32);
+    let kind = DeclaredKind::analog(
+        "V".into(),
+        Ratio::integer(period).unwrap(),
+        AnalogCoding::F32,
+    );
     let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
     let channels = vec![DeclaredChannel::new("A".into(), kind)];
     let mut w = Writer::new(
@@ -1898,12 +1902,9 @@ fn analog_f32(values: &[f32]) -> Arc<Recording> {
     for &v in values {
         w.sample(0, v).unwrap();
     }
+    let length = (values.len() as u64 * period) as i64;
     let mut file = w.take_output();
-    file.extend(
-        (w.finish(values.len() as i64, &[], Finish::default())
-            .unwrap())
-        .tail,
-    );
+    file.extend((w.finish(length, &[], Finish::default()).unwrap()).tail);
     Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap())
 }
 
@@ -1917,7 +1918,7 @@ fn an_analog_line_leaves_a_gap_at_a_nan_sample_and_a_sample_between_two_draws_al
             _ => (k % 7) as f32,
         })
         .collect();
-    let rec = analog_f32(&values);
+    let rec = analog_f32(&values, 1);
     let out = svg(&rec, &Ask::new(0..300, vec![0]).width(400.0));
     let doc = roxmltree::Document::parse(&out).unwrap();
     let line = (doc.descendants())
@@ -1935,4 +1936,19 @@ fn an_analog_line_leaves_a_gap_at_a_nan_sample_and_a_sample_between_two_draws_al
         .map(|n| n.attribute("d").unwrap().matches('M').count())
         .sum::<usize>();
     assert_eq!(dots, 1);
+}
+
+#[test]
+fn fitted_values_take_what_the_line_draws_over_the_window() {
+    // k volts at tick 10 k. Over 95 µs to 125 µs the line runs from 9.5 V, where it crosses 95,
+    // to 12.5 V, where it crosses 125: the row's values, over 120 device px up from 144. The
+    // samples drawn, 90 to 130, one either side, sit 40 px a volt apart from 9.5 V's 144.
+    let values: Vec<f32> = (0..20).map(|k| k as f32).collect();
+    let rec = analog_f32(&values, 10);
+    let out = svg(
+        &rec,
+        &Ask::new(95..125, vec![0]).width(400.0).values(Values::Fit),
+    );
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    assert_eq!(drawn_ys(&doc, "s-trace"), [164.0, 124.0, 84.0, 44.0, 4.0]);
 }

@@ -1340,13 +1340,15 @@ fn a_trace_on_a_range_it_cant_be_drawn_on_still_gives_its_values() {
 }
 
 /// The fold's values and the overlaid row's fit agree over the same window: through a line,
-/// where V's samples every 2 ticks fall either side of the window's ends, the one before its
-/// start holding into it, and a NaN among them; through columns from samples, more than the
-/// window has columns; and through the overview, a window too dense to read exactly.
+/// where V's samples every 2 ticks fall either side of the window's ends, the line crossing each,
+/// and a NaN among them; through columns from samples, more than the window has columns; and
+/// through the overview, a window too dense to read exactly.
 #[test]
 fn a_traces_values_are_the_overlaid_rows_fit_over_the_same_window() {
-    // The window from −10 to 8 ns about 1,001, 991 to 1,009, holds the samples 992 to 1,008, and
-    // 990's time, to 992, reaches into it. 988's, to 990, doesn't, nor does 1,010's after it.
+    // The window from −10 to 8 ns about 1,001, 991 to 1,009, holds the samples 992 to 1,008: 1.5 V
+    // at 992 up 0.25 V a sample but 9 V at 994, and NaN at 1,000, which breaks the line. It crosses
+    // 991 halfway from −3 V at 990 to 1.5 V, at −0.75 V, and 1,009 halfway from 5.5 V at 1,008 to
+    // 20 V at 1,010, at 12.75 V. 988's −10 V is drawn only before the window.
     let v = |t: i64| match t {
         988 => -10.0,
         990 => -3.0,
@@ -1358,12 +1360,12 @@ fn a_traces_values_are_the_overlaid_rows_fit_over_the_same_window() {
     let (rec, p) = once(2, &v, -10..8);
     let (values, fit) = fitted_both(&rec, &p, -10..8, 64, range(0.0, 2.0));
     assert_eq!(values, fit);
-    assert_eq!(values, range(-3.0, 9.0));
-    // From 992, 990's time ends where the window starts: it's left out.
+    assert_eq!(values, range(-0.75, 12.75));
+    // From 992 to 1,010, the line meets the window's ends at samples: 1.5 V and 20 V.
     let (rec, p) = once(2, &v, -9..9);
     let (values, fit) = fitted_both(&rec, &p, -9..9, 64, range(0.0, 2.0));
     assert_eq!(values, fit);
-    assert_eq!(values, range(1.5, 9.0));
+    assert_eq!(values, range(1.5, 20.0));
 
     // Through columns: 400 samples on 16 columns.
     let wave = |t: i64| ((t as f32) / 17.0).sin() * (1.0 + (t % 7) as f32);

@@ -684,6 +684,15 @@ fn columns() {
                     .collect::<Vec<_>>()
             )
         }
+        "line_fit" => {
+            let points: Vec<(f64, f64, bool)> = (a["points"].as_array().unwrap().iter())
+                .map(|p| (f(&p[0]), f(&p[1]), bit(&p[2])))
+                .collect();
+            columns::line_fit(points, f(&a["from"]), f(&a["to"])).map_or(
+                Value::Null,
+                |(lo, hi)| json!({"lo": num(lo), "hi": num(hi)}),
+            )
+        }
         other => panic!("columns has no {other}"),
     });
 }

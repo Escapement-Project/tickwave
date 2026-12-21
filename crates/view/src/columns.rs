@@ -660,6 +660,39 @@ pub fn line_values(points: &[(f64, f64, bool)], from: f64, to: f64) -> Vec<(f64,
     out
 }
 
+/// The least and greatest value a line through `points`, as `line_values` takes them, draws over
+/// `from` to `to`, both included: the samples there, and where a segment crosses either end, its
+/// value there. None where it draws nothing there. What a fit to a window takes of its samples.
+pub fn line_fit(
+    points: impl IntoIterator<Item = (f64, f64, bool)>,
+    from: f64,
+    to: f64,
+) -> Option<(f64, f64)> {
+    let mut fit: Option<(f64, f64)> = None;
+    let widen = |fit: &mut Option<(f64, f64)>, v: f64| {
+        *fit = Some(fit.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))));
+    };
+    let mut before: Option<(f64, f64)> = None;
+    for (x, v, joined) in points {
+        if v.is_nan() {
+            before = None;
+            continue;
+        }
+        if from <= x && x <= to {
+            widen(&mut fit, v);
+        }
+        if let (true, Some((x0, v0))) = (joined, before) {
+            for end in [from, to] {
+                if x0 < end && end < x {
+                    widen(&mut fit, v0 + (v - v0) * (end - x0) / (x - x0));
+                }
+            }
+        }
+        before = Some((x, v));
+    }
+    fit
+}
+
 /// Each column's range from the overview buckets that overlap it.
 pub fn analog_from_overview<T: Copy + Into<f64>>(
     g: &Grid,

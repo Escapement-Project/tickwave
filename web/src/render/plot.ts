@@ -31,6 +31,7 @@ import {
   digitalFromEdges,
   digitalFromLevels,
   HIGH,
+  LineFit,
   lineRuns,
   lineSamples,
   lineValues,
@@ -1916,6 +1917,8 @@ export class Plot {
         fill.moveTo(x + lw, yy);
         fill.arc(x, yy, lw, 0, 2 * Math.PI);
       };
+      // A fit takes what the line draws over the window.
+      const fit = new LineFit(this.view.start, this.view.end);
       // A piece is one run of the channel's data, so only a NaN sample breaks its line.
       for (const [a, b] of lineRuns(s.values, null, k0, k1)) {
         line = null;
@@ -1923,11 +1926,8 @@ export class Plot {
         for (let k = a; k < b; k++) {
           const t = tickOf(s.first + k);
           const x = left + (t - grid.x0) / grid.per;
-          if (t >= this.view.start && t <= this.view.end) {
-            shown.lo = Math.min(shown.lo, s.values[k]);
-            shown.hi = Math.max(shown.hi, s.values[k]);
-          }
           const yy = y(s.values[k]);
+          fit.add(t, s.values[k], k > a);
           if (b - a === 1) {
             // Joined to neither neighbour: it draws alone, as a dot.
             dot(x, yy);
@@ -1957,6 +1957,7 @@ export class Plot {
           if (dots) dot(x, yy);
         }
       }
+      if (fit.lo <= fit.hi) [shown.lo, shown.hi] = [Math.min(shown.lo, fit.lo), Math.max(shown.hi, fit.hi)];
       return { lines, fill };
     }
     let cols: AnalogColumns;

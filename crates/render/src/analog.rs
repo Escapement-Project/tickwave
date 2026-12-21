@@ -7,7 +7,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_view::columns::line_runs;
+use escapement_tickwave_view::columns::{line_fit, line_runs};
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
 use escapement_tickwave_view::roles::length_at;
@@ -212,30 +212,21 @@ pub(crate) struct Read<'a> {
     pub samples: Option<&'a [Point]>,
 }
 
-/// The least and greatest value `read` draws over `window`: its samples there where it draws a
-/// line, else its columns'. None where it draws none. plot.ts's `shown`, which a fit follows.
+/// The least and greatest value `read` draws over `window`, which a fit follows: where it draws a
+/// line, what the line draws there (`columns::line_fit`), else its columns'. None where it draws
+/// none.
 pub(crate) fn shown(read: &Read, window: &Range<i64>) -> Option<ValueRange> {
+    if let Some(points) = read.samples {
+        let line = points.iter().map(|p| (p.tick as f64, p.value, p.joined));
+        let (lo, hi) = line_fit(line, window.start as f64, window.end as f64)?;
+        return Some(ValueRange { lo, hi });
+    }
+    let c = read.columns;
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    match read.samples {
-        Some(points) => {
-            for p in points
-                .iter()
-                .filter(|p| window.contains(&p.tick) || p.tick == window.end)
-            {
-                if !p.value.is_nan() {
-                    lo = lo.min(p.value);
-                    hi = hi.max(p.value);
-                }
-            }
-        }
-        None => {
-            let c = read.columns;
-            for (&min, &max) in c.min.iter().zip(&c.max) {
-                if min <= max {
-                    lo = lo.min(min);
-                    hi = hi.max(max);
-                }
-            }
+    for (&min, &max) in c.min.iter().zip(&c.max) {
+        if min <= max {
+            lo = lo.min(min);
+            hi = hi.max(max);
         }
     }
     (lo <= hi).then_some(ValueRange { lo, hi })

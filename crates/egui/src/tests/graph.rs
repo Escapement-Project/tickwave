@@ -1913,3 +1913,24 @@ fn an_analog_line_runs_straight_between_samples_and_breaks_at_nan() {
         "the line crosses {a}..{b}"
     );
 }
+
+/// A trace's fit takes what its line draws over the window: the samples in it, ends included, and
+/// its value where it crosses either end. The view core's fit and the graph's own agree.
+#[test]
+fn a_traces_fit_takes_what_its_line_draws_over_the_window() {
+    // k volts at tick 10 k.
+    let values: Vec<f32> = (0..20).map(|k| k as f32).collect();
+    for (window, want) in [(95..130, (9.5, 13.0)), (95..125, (9.5, 12.5))] {
+        let mut h = overlaid_in(analog_f32(&values), None, &[0], &[], window.clone());
+        let a = answered(&mut h, window.clone());
+        let Drawn::Analog { fit, .. } = &a.channels[0] else {
+            panic!("analog");
+        };
+        assert_eq!(*fit, Some(want), "the answer's over {window:?}");
+        assert_eq!(
+            drawn(&h).traces[0].1,
+            fitted(want, false),
+            "drawn over {window:?}"
+        );
+    }
+}

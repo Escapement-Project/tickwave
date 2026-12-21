@@ -492,8 +492,8 @@ impl Fold {
 
     /// Analog trace `trace`'s least and greatest value over the window, from every occurrence
     /// folded so far, values outside its row's range included, as an overlaid row's fit takes
-    /// them: where a window holds no more samples than the grid has columns, those in it and the
-    /// one before it whose time reaches into it, NaN left out; where it holds more, its columns'
+    /// them: where a window holds no more samples than the grid has columns, what the line
+    /// through them draws over it (`columns::line_fit`); where it holds more, its columns'
     /// extremes, an overview's where the fold read one. None for a digital trace, no such trace,
     /// or before any value.
     pub fn values(&self, trace: usize) -> Option<ValueRange> {
@@ -974,7 +974,7 @@ impl Fold {
                 }
             }
             let seen = match lined {
-                true => sampled(&at, &tile, ka, kb, w.start),
+                true => sampled(&at, &tile, ka, kb, i1, &w),
                 false => extremes(cols.min.iter().zip(&cols.max).map(|(&a, &b)| (a, b))),
             };
             let traced = &mut self.traces[k];
@@ -1314,24 +1314,37 @@ fn line(
     }
 }
 
-/// The least and greatest of `tile`'s samples `ka..kb`, those in an occurrence's window on `at`,
-/// and of the one before them where its time reaches past the window's start `from`: as
-/// `Drawn::Analog`'s fit takes a window's samples. NaN is left out.
-fn sampled(at: &Runs, tile: &Samples<f64>, ka: u64, kb: u64, from: i64) -> Option<ValueRange> {
+/// The least and greatest value a line through `tile`'s samples `ka..kb`, those in an occurrence's
+/// window on `at`, draws over `window`, with the one either side in the same run that `line` draws
+/// it from, `end` past the last the tile can hold: as an overlaid row's fit takes a window's
+/// samples (`columns::line_fit`).
+fn sampled(
+    at: &Runs,
+    tile: &Samples<f64>,
+    ka: u64,
+    kb: u64,
+    end: u64,
+    window: &Range<i64>,
+) -> Option<ValueRange> {
     let value = |i: u64| {
-        tile.values
-            .get(i.checked_sub(tile.first)? as usize)
-            .copied()
+        let k = i.checked_sub(tile.first)? as usize;
+        tile.values.get(k).copied()
     };
-    let before = (ka.checked_sub(1))
-        .filter(|&i| at.support(i, i64::MAX).is_some_and(|s| s.end > from))
-        .and_then(value);
-    extremes(
-        before
-            .into_iter()
-            .chain((ka..kb).filter_map(value))
-            .map(|v| (v, v)),
-    )
+    let starts_run = |i: u64| at.breaks.binary_search_by_key(&i, |b| b.index).is_ok();
+    let lo = match ka > tile.first && !starts_run(ka) {
+        true => ka - 1,
+        false => ka,
+    };
+    let hi = match kb < end && kb > 0 && !starts_run(kb) {
+        true => kb + 1,
+        false => kb,
+    };
+    let points = (lo..hi).map(|i| {
+        let v = value(i).unwrap_or(f64::NAN);
+        (at.tick(i) as f64, v, i > lo && !starts_run(i))
+    });
+    let (lo, hi) = columns::line_fit(points, window.start as f64, window.end as f64)?;
+    Some(ValueRange { lo, hi })
 }
 
 /// The least of `spans`' lows and the greatest of their highs, an empty one (low past high) or a

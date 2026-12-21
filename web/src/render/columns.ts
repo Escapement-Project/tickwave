@@ -3,6 +3,7 @@
 
 import { gallop, lowerBound } from "../search.ts";
 import { countOf } from "./shade.ts";
+import type { ValueRange } from "./scale.ts";
 import {
   channelIndexAtOrAfter,
   fillRuns,
@@ -336,6 +337,52 @@ export function lineValues(points: readonly (readonly [number, number, boolean])
     }
   }
   return out;
+}
+
+/** The least and greatest value a line through `points`, as `lineValues` takes them, draws over
+ * `from` to `to`, both included: the samples there, and where a segment crosses either end, its
+ * value there. Null where it draws nothing there. What a fit to a window takes of its samples. */
+export function lineFit(points: Iterable<readonly [number, number, boolean]>, from: number, to: number): ValueRange | null {
+  const fit = new LineFit(from, to);
+  for (const [x, v, joined] of points) fit.add(x, v, joined);
+  return fit.range();
+}
+
+/** `lineFit`, its points given one at a time, so a drawing takes it as it goes. */
+export class LineFit {
+  lo = Infinity;
+  hi = -Infinity;
+  readonly from: number;
+  readonly to: number;
+  #x = NaN;
+  #v = NaN;
+  constructor(from: number, to: number) {
+    [this.from, this.to] = [from, to];
+  }
+
+  add(x: number, v: number, joined: boolean): void {
+    if (Number.isNaN(v)) {
+      this.#v = NaN;
+      return;
+    }
+    if (this.from <= x && x <= this.to) this.#widen(v);
+    // The sample before is NaN where there is none to join.
+    if (joined && !Number.isNaN(this.#v)) {
+      const [x0, v0] = [this.#x, this.#v];
+      if (x0 < this.from && this.from < x) this.#widen(v0 + ((v - v0) * (this.from - x0)) / (x - x0));
+      if (x0 < this.to && this.to < x) this.#widen(v0 + ((v - v0) * (this.to - x0)) / (x - x0));
+    }
+    [this.#x, this.#v] = [x, v];
+  }
+
+  range(): ValueRange | null {
+    return this.lo <= this.hi ? { lo: this.lo, hi: this.hi } : null;
+  }
+
+  #widen(v: number): void {
+    if (v < this.lo) this.lo = v;
+    if (v > this.hi) this.hi = v;
+  }
 }
 
 /** Each column's range from the overview buckets that overlap it. */
