@@ -735,6 +735,8 @@ mod tests {
                     "paint_at",
                     "shade",
                     "key_words",
+                    "unreadable_words",
+                    "unavailable_words",
                     "reading_words",
                     "fold",
                     "waiting_words",
