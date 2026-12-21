@@ -73,13 +73,13 @@ async function drag(page: Page, el: Locator, dx: number, dy = 0): Promise<void> 
 }
 
 test("names shows a channel under the page's name in the names column, the readout and its controls' names, without a new shape; every key, the shape's and the events', stays on the recorded name, and a shape set keeps the names", async ({ page }) => {
-  // The names each frame draws in the names column, at its left past the grip.
+  // The names the frames draw in the names column, at its left past the grip, in the order drawn.
   await page.addInitScript(() => {
-    const w = window as unknown as { drawn: Set<string>; shapes: number; selects: { edges: Record<string, number>; periods: { channel: string } }[] };
-    [w.drawn, w.shapes, w.selects] = [new Set(), 0, []];
+    const w = window as unknown as { drawn: string[]; shapes: number; selects: { edges: Record<string, number>; periods: { channel: string } }[] };
+    [w.drawn, w.shapes, w.selects] = [[], 0, []];
     const fill = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
-      if (this.textAlign === "left") w.drawn.add(text);
+      if (this.textAlign === "left") w.drawn.push(text);
       return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
     };
     document.addEventListener("DOMContentLoaded", () => {
@@ -90,15 +90,17 @@ test("names shows a channel under the page's name in the names column, the reado
   });
   const view = await ready(page);
   await settled(view);
-  const drawn = () => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
+  const drawn = () => page.evaluate(() => (window as unknown as { drawn: string[] }).drawn);
   const names = (n: Record<string, string>) => view.evaluate((v, n) => void ((v as unknown as { names: Record<string, string> }).names = n), n);
   const read = () => view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names);
-  await page.evaluate(() => ((window as unknown as { drawn: Set<string> }).drawn = new Set()));
+  await page.evaluate(() => ((window as unknown as { drawn: string[] }).drawn = []));
   // An empty name, or the recorded one, renames nothing.
   await names({ SWCLK: "the clock", SWDIO: "", nothing: "here" });
   await expect.poll(drawn).toContain("the clock");
   expect(await read()).toEqual({ SWCLK: "the clock", nothing: "here" });
-  expect(await drawn()).not.toContain("SWCLK");
+  // A frame queued before the rename may still draw the recorded name; none after it does.
+  const after = await drawn();
+  expect(after.slice(after.indexOf("the clock"))).not.toContain("SWCLK");
   expect((await view.evaluate((v) => (v as unknown as { summary: { facts: string } }).summary)).facts).toContain("2 channels: the clock, SWDIO");
   // The readout's counts and its menu, and the grip's and the handle's names.
   const box = (await view.locator(".plot").boundingBox())!;
@@ -123,7 +125,7 @@ test("names shows a channel under the page's name in the names column, the reado
   await setShape(view, {});
   await settled(view);
   expect(await read()).toEqual({ SWCLK: "the clock", nothing: "here" });
-  await page.evaluate(() => ((window as unknown as { drawn: Set<string> }).drawn = new Set()));
+  await page.evaluate(() => ((window as unknown as { drawn: string[] }).drawn = []));
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 1_000_000));
   await settled(view);
   expect(await drawn()).toContain("the clock");
