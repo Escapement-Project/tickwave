@@ -288,6 +288,56 @@ export function lineSamples(g: Grid, s: Samples, channel: Runs, from: number, to
   return [k0, k1];
 }
 
+/**
+ * The runs of samples a line through them draws, `[from, to)` by their places among `values`:
+ * a segment joins a sample to the one before where it follows it in its run (`joined`, which
+ * `null` says of every sample) and neither is NaN. A run of one is a sample joined to neither
+ * neighbour, which draws alone, as a dot. A NaN sample is in no run. `k0` to `k1` are the places
+ * read; the first has none before it.
+ */
+export function lineRuns(values: ArrayLike<number>, joined: ArrayLike<boolean> | null, k0 = 0, k1 = values.length): [number, number][] {
+  const out: [number, number][] = [];
+  for (let k = k0; k < k1; k++) {
+    if (Number.isNaN(values[k])) continue;
+    const last = out[out.length - 1];
+    // The last run ends at this sample only where the one before is in it, not NaN.
+    if (last && last[1] === k && (joined === null || joined[k])) last[1] = k + 1;
+    else out.push([k, k + 1]);
+  }
+  return out;
+}
+
+/**
+ * The values a line through `points` draws over `from` to `to`, both included, each as its least
+ * and greatest: for each segment `lineRuns` draws that meets them, its values over the part of it
+ * inside, and for each sample that draws alone there, its value. A point is its place along the
+ * time axis, in any unit that rises with time, its value and whether it follows the one before.
+ */
+export function lineValues(points: readonly (readonly [number, number, boolean])[], from: number, to: number): [number, number][] {
+  const out: [number, number][] = [];
+  const runs = lineRuns(
+    points.map((p) => p[1]),
+    points.map((p) => p[2]),
+  );
+  for (const [a, b] of runs) {
+    if (b - a === 1) {
+      const [x, v] = points[a];
+      if (from <= x && x <= to) out.push([v, v]);
+      continue;
+    }
+    for (let k = a + 1; k < b; k++) {
+      const [x0, v0] = points[k - 1];
+      const [x1, v1] = points[k];
+      if (x0 > to || x1 < from) continue;
+      // Two points at one place: the segment is upright, its values all drawn there.
+      const at = (x: number) => v0 + ((v1 - v0) * (x - x0)) / (x1 - x0);
+      const [p, q] = x1 > x0 ? [at(Math.max(from, x0)), at(Math.min(to, x1))] : [v0, v1];
+      out.push([Math.min(p, q), Math.max(p, q)]);
+    }
+  }
+  return out;
+}
+
 /** Each column's range from the overview buckets that overlap it. */
 export function analogFromOverview(g: Grid, ov: AnalogOverview, from: number, to: number): AnalogColumns {
   const cols = emptyColumns(g.count);

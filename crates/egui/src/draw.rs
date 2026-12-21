@@ -5,7 +5,7 @@ use std::ops::Range;
 use egui::epaint::{CircleShape, PathShape, Tessellator};
 use egui::{Align2, Color32, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2};
 use escapement_tickwave_view::axis::time_axis;
-use escapement_tickwave_view::columns::{DigitalColumns, Grid, State};
+use escapement_tickwave_view::columns::{DigitalColumns, Grid, State, line_runs, line_values};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::{self, Overlay};
@@ -154,23 +154,13 @@ impl<'a> Trace<'a> {
         fit
     }
 
-    /// The value ranges the trace draws over `w`: each sample whose time reaches into it with the
-    /// step from the one before, or each column, with its join to the one before.
+    /// The value ranges the trace draws over `w`: its line's through its samples
+    /// (`columns::line_values`), or each column, with its join to the one before.
     pub fn ranges(&self, w: &Range<i64>) -> Vec<(f64, f64)> {
-        let mut out = Vec::new();
-        let mut last: Option<f64> = None;
-        for p in self.samples.unwrap_or_default() {
-            if p.end <= w.start || p.tick >= w.end || p.value.is_nan() {
-                last = (!p.value.is_nan()).then_some(p.value);
-                continue;
-            }
-            let from = match (p.joined, last) {
-                (true, Some(v)) => v,
-                _ => p.value,
-            };
-            out.push((from.min(p.value), from.max(p.value)));
-            last = Some(p.value);
-        }
+        let points: Vec<(f64, f64, bool)> = (self.samples.unwrap_or_default().iter())
+            .map(|p| (p.tick as f64, p.value, p.joined))
+            .collect();
+        let mut out = line_values(&points, w.start as f64, w.end as f64);
         let mut before: Option<Piece> = None;
         for p in self.pieces(w) {
             let (mut lo, mut hi) = (p.min, p.max);
@@ -1663,55 +1653,40 @@ fn trace(f: &Frame, view: &View, row: &TraceRow<'_>, dashed: bool) -> Ink {
     );
     if let Some(points) = t.samples {
         let mut line = Vec::new();
-        let mut drawing: Option<(Tint, i64, f32)> = None;
         chain += 2;
-        for s in points {
-            if s.value.is_nan() {
-                if let Some((was, _, _)) = drawing.take() {
-                    ink.line(&mut line, was, chain);
-                    chain += 1;
-                }
-                continue;
-            }
-            let c = Tint::trace(p, s.flagged);
-            let (x0, x1, y) = (
-                view.x(s.tick as f64),
-                view.x(s.end as f64),
-                row.y_at(s.value),
-            );
-            let joined = s.joined && drawing.is_some_and(|(_, end, _)| end == s.tick);
-            match drawing {
-                Some((same, _, _)) if joined && same == c => {
-                    step(&mut line, pos2(x0, y));
-                    step(&mut line, pos2(x1, y));
-                }
-                _ => {
-                    if let Some((was, _, before)) = drawing {
-                        ink.line(&mut line, was, chain);
-                        if joined {
-                            line.push(pos2(x0, before));
-                        } else {
-                            chain += 1;
-                        }
-                    }
-                    line.extend([pos2(x0, y), pos2(x1, y)]);
-                }
-            }
-            drawing = Some((c, s.end, y));
-        }
-        if let Some((c, _, _)) = drawing {
-            ink.line(&mut line, c, chain);
-        }
         let shown = points
             .iter()
             .filter(|s| s.tick >= w.start && s.tick < w.end)
             .count();
-        if shown > 0 && view.width / shown as f32 >= DOT_SPACING {
+        let spaced = shown > 0 && view.width / shown as f32 >= DOT_SPACING;
+        let at = |s: &Point| pos2(view.x(s.tick as f64), row.y_at(s.value));
+        for run in line_runs(points.iter().map(|s| (s.value, s.joined))) {
+            let run = &points[run];
+            if let [s] = run {
+                // Joined to neither neighbour: it draws alone, as a dot.
+                if !spaced {
+                    ink.dots.push((at(s), Tint::trace(p, s.flagged)));
+                }
+                continue;
+            }
+            // Each segment in the tint of the sample it leaves, whose time it spans.
+            let mut tint = Tint::trace(p, run[0].flagged);
+            for s in run {
+                let q = at(s);
+                line.push(q);
+                let c = Tint::trace(p, s.flagged);
+                if c != tint {
+                    ink.line(&mut line, tint, chain);
+                    line.push(q);
+                    tint = c;
+                }
+            }
+            ink.line(&mut line, tint, chain);
+            chain += 1;
+        }
+        if spaced {
             for s in points.iter().filter(|s| !s.value.is_nan()) {
-                ink.dots.push((
-                    pos2(view.x(s.tick as f64), row.y_at(s.value)),
-                    Tint::trace(p, s.flagged),
-                ));
+                ink.dots.push((at(s), Tint::trace(p, s.flagged)));
             }
         }
     }

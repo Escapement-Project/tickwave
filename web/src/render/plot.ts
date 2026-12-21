@@ -31,7 +31,9 @@ import {
   digitalFromEdges,
   digitalFromLevels,
   HIGH,
+  lineRuns,
   lineSamples,
+  lineValues,
   LOW,
   NONE,
   type AnalogColumns,
@@ -1910,39 +1912,49 @@ export class Plot {
       let segments = 0;
       let lx = 0;
       let ly = 0;
-      for (let k = k0; k < k1; k++) {
-        if (Number.isNaN(s.values[k])) continue;
-        const t = tickOf(s.first + k);
-        const x = left + (t - grid.x0) / grid.per;
-        if (t >= this.view.start && t <= this.view.end) {
-          shown.lo = Math.min(shown.lo, s.values[k]);
-          shown.hi = Math.max(shown.hi, s.values[k]);
-        }
-        const yy = y(s.values[k]);
-        if (!line) {
-          line = path(x);
-          lines.push(line);
-          line.path.moveTo(x, yy);
-        } else if (segments === LINE_SEGMENTS) {
-          const [mx, my] = [(lx + x) / 2, (ly + yy) / 2];
-          along(line, lx, ly, mx, my);
-          point(line, mx);
-          line = path(mx);
-          lines.push(line);
-          line.path.moveTo(mx, my);
-          point(line, mx);
-          along(line, mx, my, x, yy);
-          segments = 1;
-        } else {
-          along(line, lx, ly, x, yy);
-          segments++;
-        }
-        point(line, x);
-        lx = x;
-        ly = yy;
-        if (dots) {
-          fill.moveTo(x + lw, yy);
-          fill.arc(x, yy, lw, 0, 2 * Math.PI);
+      const dot = (x: number, yy: number) => {
+        fill.moveTo(x + lw, yy);
+        fill.arc(x, yy, lw, 0, 2 * Math.PI);
+      };
+      // A piece is one run of the channel's data, so only a NaN sample breaks its line.
+      for (const [a, b] of lineRuns(s.values, null, k0, k1)) {
+        line = null;
+        segments = 0;
+        for (let k = a; k < b; k++) {
+          const t = tickOf(s.first + k);
+          const x = left + (t - grid.x0) / grid.per;
+          if (t >= this.view.start && t <= this.view.end) {
+            shown.lo = Math.min(shown.lo, s.values[k]);
+            shown.hi = Math.max(shown.hi, s.values[k]);
+          }
+          const yy = y(s.values[k]);
+          if (b - a === 1) {
+            // Joined to neither neighbour: it draws alone, as a dot.
+            dot(x, yy);
+            continue;
+          }
+          if (!line) {
+            line = path(x);
+            lines.push(line);
+            line.path.moveTo(x, yy);
+          } else if (segments === LINE_SEGMENTS) {
+            const [mx, my] = [(lx + x) / 2, (ly + yy) / 2];
+            along(line, lx, ly, mx, my);
+            point(line, mx);
+            line = path(mx);
+            lines.push(line);
+            line.path.moveTo(mx, my);
+            point(line, mx);
+            along(line, mx, my, x, yy);
+            segments = 1;
+          } else {
+            along(line, lx, ly, x, yy);
+            segments++;
+          }
+          point(line, x);
+          lx = x;
+          ly = yy;
+          if (dots) dot(x, yy);
         }
       }
       return { lines, fill };
@@ -2077,24 +2089,16 @@ export class Plot {
   /** `traceSpans` of analog row `r`, or its trace `trace`, over lo..hi, from channel `c`'s `tile`
    * over ticks a..b: a line through its samples, or each column's least to greatest value. */
   #analogSpans(spans: [number, number][], r: Row, trace: number | undefined, c: AnalogChannel, tile: Tile, a: number, b: number, grid: Grid, lo: number, hi: number): void {
-    const meets = (a: number, b: number) => a <= hi && b >= lo;
     const y = (v: number) => this.valueY(r, v, trace);
     if (tile.kind === "samples" && this.perPx / this.#dpr < axisPeriod(c)) {
-      // A line through the samples: each segment's part over lo..hi.
+      // A line through the samples: each segment's part over lo..hi, and each sample there that
+      // draws alone.
       const s = tile.data;
       const tickOf = sampleTicks(c);
       const [k0, k1] = lineSamples(grid, s, c, a, b, 0);
-      let last: [number, number] | null = null;
-      for (let k = k0; k < k1; k++) {
-        if (Number.isNaN(s.values[k])) continue;
-        const p: [number, number] = [this.xAt(tickOf(s.first + k)), y(s.values[k])];
-        if (last && meets(last[0], p[0])) {
-          const at = (x: number) => (p[0] === last![0] ? p[1] : last![1] + ((p[1] - last![1]) * (x - last![0])) / (p[0] - last![0]));
-          const [ya, yb] = [at(Math.max(lo, last[0])), at(Math.min(hi, p[0]))];
-          spans.push([Math.min(ya, yb), Math.max(ya, yb)]);
-        } else if (meets(p[0], p[0])) spans.push([p[1], p[1]]);
-        last = p;
-      }
+      const points: [number, number, boolean][] = [];
+      for (let k = k0; k < k1; k++) points.push([this.xAt(tickOf(s.first + k)), s.values[k], k > k0]);
+      for (const [v0, v1] of lineValues(points, lo, hi)) spans.push([y(v1), y(v0)]);
     } else {
       const cols =
         tile.kind === "samples" ? analogFromSamples(grid, tile.data, c, a, b) : tile.kind === "analog-overview" ? analogFromOverview(grid, tile.data, a, b) : null;

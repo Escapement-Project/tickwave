@@ -668,6 +668,22 @@ fn columns() {
             );
             json!([k0, k1])
         }),
+        "line_runs" => {
+            let flags = a["joined"].as_array().unwrap().iter().map(bit);
+            let runs = columns::line_runs(floats(&a["values"]).into_iter().zip(flags));
+            json!(runs.iter().map(|r| [r.start, r.end]).collect::<Vec<_>>())
+        }
+        "line_values" => {
+            let points: Vec<(f64, f64, bool)> = (a["points"].as_array().unwrap().iter())
+                .map(|p| (f(&p[0]), f(&p[1]), bit(&p[2])))
+                .collect();
+            let got = columns::line_values(&points, f(&a["from"]), f(&a["to"]));
+            json!(
+                got.iter()
+                    .map(|&(lo, hi)| [num(lo), num(hi)])
+                    .collect::<Vec<_>>()
+            )
+        }
         other => panic!("columns has no {other}"),
     });
 }

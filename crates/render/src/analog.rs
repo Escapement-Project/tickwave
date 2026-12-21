@@ -7,6 +7,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_view::columns::line_runs;
 use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_marks};
 use escapement_tickwave_view::roles::length_at;
@@ -310,21 +311,18 @@ pub(crate) fn trace(
                 .min()
                 .unwrap_or(i64::MAX);
             let dots = period as f64 / per >= DOTS_APART * s;
+            // Each line with the tick of its first sample; a sample that draws alone is a dot.
             let mut lines: Vec<(i64, Vec<(f64, f64)>)> = Vec::new();
             let mut at = Vec::new();
-            for p in points {
-                if !p.joined {
-                    lines.push((p.tick, Vec::new()));
+            for run in line_runs(points.iter().map(|p| (p.value, p.joined))) {
+                let line: Vec<(f64, f64)> = (points[run.clone()].iter())
+                    .map(|p| (left + (p.tick - w.start) as f64 / per, y(p.value)))
+                    .collect();
+                if dots || line.len() == 1 {
+                    at.extend_from_slice(&line);
                 }
-                if p.value.is_nan() {
-                    continue;
-                }
-                let q = (left + (p.tick - w.start) as f64 / per, y(p.value));
-                if let Some((_, line)) = lines.last_mut() {
-                    line.push(q);
-                }
-                if dots {
-                    at.push(q);
+                if line.len() > 1 {
+                    lines.push((points[run.start].tick, line));
                 }
             }
             let mut drawn = Vec::new();
@@ -336,23 +334,39 @@ pub(crate) fn trace(
                     dash: None,
                 }),
                 Some(pattern) => {
+                    // Its phase from where its span starts on the plot, measured along all the
+                    // span's lines, a gap at a NaN adding nothing: each span's start, and its
+                    // lines with their points' x and lengths.
+                    let mut spans: Vec<(f64, Vec<Measured>)> = Vec::new();
+                    let mut held: Option<usize> = None;
                     for (tick, line) in lines {
-                        // Its phase from where its span starts on the plot.
-                        let Some(&(_, a, _)) =
-                            (pieces.iter()).find(|(span, ..)| span.contains(&tick))
+                        let Some(k) = (pieces.iter()).position(|(span, ..)| span.contains(&tick))
                         else {
                             continue;
                         };
-                        let origin = length_at(&[along(&line)], a);
-                        drawn.push(Item::Path {
-                            runs: vec![line],
-                            width: lw,
-                            paint: look.paint,
-                            dash: Some(Dash {
-                                pattern: pattern.clone(),
-                                offset: -origin,
-                            }),
-                        });
+                        if held != Some(k) {
+                            spans.push((pieces[k].1, Vec::new()));
+                            held = Some(k);
+                        }
+                        let span = &mut spans.last_mut().expect("pushed").1;
+                        let start = span.last().map_or(0.0, |(_, flat)| flat[flat.len() - 1]);
+                        let flat = along(&line, start);
+                        span.push((line, flat));
+                    }
+                    for (a, span) in spans {
+                        let paths: Vec<&[f64]> = span.iter().map(|(_, flat)| &flat[..]).collect();
+                        let origin = length_at(&paths, a);
+                        for (line, flat) in span {
+                            drawn.push(Item::Path {
+                                runs: vec![line],
+                                width: lw,
+                                paint: look.paint,
+                                dash: Some(Dash {
+                                    pattern: pattern.clone(),
+                                    offset: flat[1] - origin,
+                                }),
+                            });
+                        }
                     }
                 }
             }
@@ -396,10 +410,14 @@ pub(crate) fn trace(
     }
 }
 
-/// A line's points' x and its length along it to each, flat, as `roles::length_at` takes a path.
-fn along(line: &[(f64, f64)]) -> Vec<f64> {
+/// A line's points, and their x and the length along its span to each, flat (`along`).
+type Measured = (Vec<(f64, f64)>, Vec<f64>);
+
+/// A line's points' x and its length along it to each from `start`, flat, as `roles::length_at`
+/// takes a path.
+fn along(line: &[(f64, f64)], start: f64) -> Vec<f64> {
     let mut flat = Vec::with_capacity(2 * line.len());
-    let mut length = 0.0;
+    let mut length = start;
     for (k, &(x, y)) in line.iter().enumerate() {
         if k > 0 {
             let (px, py) = line[k - 1];
@@ -531,10 +549,14 @@ mod tests {
     }
 
     #[test]
-    fn a_line_is_measured_along_it() {
+    fn a_line_is_measured_along_it_from_its_start() {
         assert_eq!(
-            along(&[(0.0, 0.0), (3.0, 4.0), (6.0, 4.0)]),
+            along(&[(0.0, 0.0), (3.0, 4.0), (6.0, 4.0)], 0.0),
             vec![0.0, 0.0, 3.0, 5.0, 6.0, 8.0]
+        );
+        assert_eq!(
+            along(&[(0.0, 0.0), (3.0, 4.0)], 2.5),
+            vec![0.0, 2.5, 3.0, 7.5]
         );
     }
 

@@ -17,7 +17,7 @@ each its own groups. So each pair of implementations is held to one set of cases
 | `time.json` | times as attributes and annotations write them, to ticks | `web/src/time.ts`; `time.test.ts` | `time`; `tables.rs` |
 | `scale.json` | an analog row's whole range out to round steps, its value range as the reader zooms and moves it, and the marks its scale labels, never finer than the channel's resolution: where they fall, where each one's label sits, and the digits an overlaid trace's own scale labels its ends with | `web/src/render/scale.ts`; `scale.test.ts` | `scale`; `tables.rs` |
 | `axis.json` | the time axis's labelled ticks | `web/src/render/axis.ts`; `layout.test.ts` | `axis`; `tables.rs` |
-| `columns.json` | what each pixel column of a row shows | `web/src/render/columns.ts`; `columns.test.ts` | `columns`; `tables.rs` |
+| `columns.json` | what each pixel column of a row shows, and the runs a line through samples draws, broken at a NaN sample and a break, with the values it draws over a span | `web/src/render/columns.ts`; `columns.test.ts` | `columns`; `tables.rs` |
 | `probe.json` | a pulse around a tick and its figures, a crowded pixel's edges and share high, a channel's known span around a tick, and an analog channel at a pixel | `web/src/probe.ts`; `probe.test.ts` | `probe`; `tables.rs` |
 | `shade.json` | how a digital column with edges reads | `web/src/render/shade.ts`; `shade.test.ts` | `shade`; `tables.rs` |
 | `roles.json` | a paint role's look, which role draws each stretch of a row, where a dash's phase starts, and whether numbers make a dash | `web/src/roles.ts`; `roles.test.ts` | `roles`; `tables.rs` |
