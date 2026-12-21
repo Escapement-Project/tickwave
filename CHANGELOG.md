@@ -424,6 +424,31 @@ faster.
 The browser's WASM modules build to the same bytes from the same sources and tools, wherever the
 checkout and Cargo's caches are.
 
+Every viewer draws an analog trace as a straight line from each sample to the next: the web,
+`tickwave render` and `tickwave-viewer`. A NaN sample leaves a gap, and a sample with no
+neighbour to join draws as a dot. A fitted scale takes what the line draws in the window, out to
+where it crosses each end, in a timeline and a persistence view alike.
+
+An analog row's names column keeps room for the widest label its unit can take, on the web, in
+`tickwave render` and in persistence views, so zooming or moving a value scale leaves the plot
+where it is.
+
+A trace on a channel this version can't read takes no row in a persistence view, and the key says
+it's unavailable, on the web as in `tickwave render` and `tickwave-viewer`. The other traces keep
+their colours and dashes.
+
+On the web, a persistence view folds again when the decode's analyses or their settings change.
+Where two analyses paint one channel, each paints where it does, the later over the earlier. The
+decoder dialog names channels as the view shows them when it says why an analysis may decode
+nothing. A value scale takes a drag after a double click. An open view's readout keeps its line
+from the first frame.
+
+In `tickwave-viewer`, a persistence view's key draws each trace's swatch a whole period of its
+dash long.
+
+`tickwave open --persistence <id>` opens on one of the sidecar's persistence views, in the browser
+or with `--native`.
+
 ## v0.2.0
 
 Each release attaches the `tickwave` command-line program, with its viewer, for Linux on x86_64,
