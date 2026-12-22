@@ -12,6 +12,7 @@ mod facts;
 #[cfg(feature = "figures")]
 mod figures;
 mod files;
+mod folders;
 mod http;
 mod lines;
 mod measurements;
@@ -1676,7 +1677,7 @@ fn write_export(path: &Path, text: &str) -> io::Result<()> {
 
 /// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
 fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
+    folders::config().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
 }
 
 /// Why the settings in `path` could not be read or kept: `what` is "read" or "keep".
@@ -2123,6 +2124,10 @@ mod tests {
             .unwrap()
             .1;
         click(app, ctx, plot.center());
+        // A new annotation starts at A once A has snapped, which the viewer's thread looks up.
+        until(app, ctx, "cursor A", |app| {
+            app.capture.as_ref().is_some_and(|c| c.placed_a())
+        });
         let nodes = quiet(app, ctx);
         let button = (nodes.iter())
             .filter(|(l, _)| l == "New annotation")
@@ -2736,8 +2741,8 @@ mod tests {
         assert!(!is_address("http:/"));
     }
 
-    /// Ctrl+L, and ▾ → Open an address…, show the form; an Open with something that isn't an
-    /// address says so and keeps the form; Cancel puts it away.
+    /// Ctrl+L (Cmd+L on macOS), and ▾ → Open an address…, show the form; an Open with something
+    /// that isn't an address says so and keeps the form; Cancel puts it away.
     #[test]
     fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
         let ctx = desktop_context();
@@ -2776,7 +2781,8 @@ mod tests {
         press(&mut app, &ctx, "Cancel");
         assert!(app.address.is_none());
         press(&mut app, &ctx, "▾");
-        press(&mut app, &ctx, "Open an address… Ctrl+L");
+        let item = format!("Open an address… {}", ctx.format_shortcut(&ADDRESS));
+        press(&mut app, &ctx, &item);
         assert!(app.address.is_some());
     }
 

@@ -9,13 +9,15 @@ use std::time::{Duration, SystemTime};
 
 use tempfile::NamedTempFile;
 
+use crate::folders;
+
 /// The start of the names of the viewer's spool files, which the clean-up removes.
 pub const PREFIX: &str = "viewer-spool-";
 
 /// Where spool files go: the user's cache folder's `tickwave`, or the temporary folder's where
 /// there is no cache folder.
 pub fn folder() -> PathBuf {
-    dirs::cache_dir()
+    folders::cache()
         .unwrap_or_else(std::env::temp_dir)
         .join("tickwave")
 }
@@ -67,9 +69,10 @@ mod tests {
     #[test]
     fn the_clean_up_removes_only_the_viewers_spools_older_than_a_day() {
         let dir = tempfile::tempdir().unwrap();
-        let now = SystemTime::now();
         let day = Duration::from_secs(24 * 60 * 60);
         let hour = Duration::from_secs(60 * 60);
+        // Two days on, so that the folder is old too: Windows opens no folder to set its time.
+        let now = SystemTime::now() + 2 * day;
         for (name, age) in [
             ("viewer-spool-old", day + hour),
             ("viewer-spool-new", day - hour),
@@ -79,12 +82,7 @@ mod tests {
             let file = File::create(&path).unwrap();
             file.set_modified(now - age).unwrap();
         }
-        let folder = dir.path().join("viewer-spool-folder");
-        fs::create_dir(&folder).unwrap();
-        File::open(&folder)
-            .unwrap()
-            .set_modified(now - day - hour)
-            .unwrap();
+        fs::create_dir(dir.path().join("viewer-spool-folder")).unwrap();
         assert_eq!(clean(dir.path(), AGE, now).unwrap(), 1);
         assert_eq!(
             names(dir.path()),

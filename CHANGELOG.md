@@ -246,6 +246,9 @@ leave its other keys alone. A crash while `keep` writes leaves the old file whol
 A sidecar's `[view]` may name a derived channel among its `channels`. tickwave 0.2.0 and earlier
 refuse such a sidecar.
 
+Each release attaches `tickwave-viewer` too, for Linux on x86_64, macOS on Apple silicon and Windows
+on x86_64. The macOS and Windows programs aren't signed, and nobody has tried them by hand yet.
+
 `tickwave-viewer` is a desktop app that opens a finished recording. Its analog, derived and digital
 channels share one time axis, each trace on its own scale. A and B cursors snap to a digital lane's
 edges, and Δt gives the rate a period that long makes. Measurements reads every shown channel at the
