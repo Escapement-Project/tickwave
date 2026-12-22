@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::{
-    Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, STEP_PIXELS,
+    Anchor, Budget, Fold, Given, Grid, NO_DECODE, Persistence, Progress, SHAPED, STEP_PIXELS,
     SpanOf, annotation_given, named_span, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
@@ -724,7 +724,7 @@ fn start(
         .reduce(|a, b| if b.less_than(a) { b } else { a });
     job.table = Some(table.clone());
     if moved {
-        job.state.refused = Some(MOVED.into());
+        job.state.refused = Some(SHAPED.into());
         return (job, read);
     }
     let decodes = match table.decodes(rec) {
@@ -819,7 +819,7 @@ mod tests {
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-    use escapement_tickwave_view::persistence::{Grid, MOVED, NO_DECODE, RowGrid};
+    use escapement_tickwave_view::persistence::{Grid, NO_DECODE, RowGrid, SHAPED};
     use escapement_tickwave_view::scale::ValueRange;
     use escapement_tickwave_view::{MarkerQuery, Recording};
 
@@ -1140,7 +1140,7 @@ mod tests {
         until(&viewer, |v| v.folding().state.refused.is_some());
         settle(&viewer);
         let f = viewer.folding();
-        assert_eq!(f.state.refused.as_deref(), Some(MOVED));
+        assert_eq!(f.state.refused.as_deref(), Some(SHAPED));
         assert!(f.image.is_none(), "no fold's counts under the refusal");
         assert_eq!(
             viewer.fold_counts().tables_read,

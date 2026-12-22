@@ -24,6 +24,7 @@ use escapement_tickwave_present::{
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Bytes, Cache, Recording};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -37,6 +38,17 @@ pub const CACHE: usize = 64 << 20;
 /// A sequence's elements are given once every cell is this many points wide, where the page doesn't
 /// say (`Window::bit`).
 const BIT: f64 = 9.0;
+
+/// What a shaped capture's view does to one channel, as the page gives it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Shaped {
+    /// The channel, by its name in the recording.
+    pub channel: String,
+    /// Its move, in whole axis ticks.
+    pub by: i64,
+    /// The span it keeps, from and to, in whole axis ticks before the move; None keeps all of it.
+    pub keep: Option<(i64, i64)>,
+}
 
 /// What a session binds with besides its tables and aliases.
 #[derive(Clone)]
@@ -52,9 +64,9 @@ pub struct BindWith {
     /// The names of the sidecar's generators, beside its aliases: an analysis a reader adds takes
     /// none of them as its id (`tab_added`).
     pub generators: Vec<String>,
-    /// Each channel moved, by its name in the recording, and its move in axis ticks: the recording
-    /// is read moved (`Recording::moved`), as a shaped capture's view draws it.
-    pub moves: Vec<(String, i64)>,
+    /// Each channel moved or trimmed: the recording is read shaped (`Recording::shaped`), as Save
+    /// would write the capture the view shapes.
+    pub shape: Vec<Shaped>,
 }
 
 impl Default for BindWith {
@@ -64,7 +76,7 @@ impl Default for BindWith {
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
             generators: vec![],
-            moves: vec![],
+            shape: vec![],
         }
     }
 }
@@ -560,14 +572,14 @@ impl Session {
         self.ask_again()
     }
 
-    /// Reads the recording with each of `moves`' channels moved, by name, in place of the moves it
-    /// had: the analyses as the reader has them are bound afresh over it. What the tables bound,
+    /// Reads the recording with each of `shape`'s channels moved and trimmed, in place of the shape
+    /// it had: the analyses as the reader has them are bound afresh over it. What the tables bound,
     /// the reader's analyses kept aside and the citations watched stay. Or why not, where a name
-    /// is none of the recording's or the moves don't bind, which leaves the decode as it was.
-    pub fn set_moves(&mut self, moves: Vec<(String, i64)>) -> Result<(), String> {
-        let was = std::mem::replace(&mut self.with.moves, moves);
+    /// is none of the recording's or the shape doesn't bind, which leaves the decode as it was.
+    pub fn set_shape(&mut self, shape: Vec<Shaped>) -> Result<(), String> {
+        let was = std::mem::replace(&mut self.with.shape, shape);
         let recipe = self.recipe.clone();
-        self.afresh(recipe).inspect_err(|_| self.with.moves = was)
+        self.afresh(recipe).inspect_err(|_| self.with.shape = was)
     }
 
     /// With `on`, every analysis takes the recording's settings again, and the analyses the
@@ -1659,20 +1671,25 @@ fn bound(
 ) -> Result<Running, String> {
     let bytes = Arc::clone(held);
     let cache = with.cache.clone();
-    let moves = with.moves.clone();
+    let shape = with.shape.clone();
     let open = move || -> Result<Arc<Recording>, BindFailure> {
         let b: Arc<dyn Bytes> = bytes.clone();
         let recording = Recording::open(b, cache.clone())?;
-        if moves.is_empty() {
+        if shape.is_empty() {
             return Ok(Arc::new(recording));
         }
-        let mut by = Vec::with_capacity(moves.len());
-        for (name, d) in &moves {
-            let c = (recording.channel(name))
-                .ok_or_else(|| format!("the recording has no channel {name} to move"))?;
-            by.push((c, *d));
+        let mut channels = Vec::with_capacity(shape.len());
+        for s in &shape {
+            let name = &s.channel;
+            let channel = (recording.channel(name))
+                .ok_or_else(|| format!("the recording has no channel {name} to shape"))?;
+            channels.push(ChannelShape {
+                channel,
+                by: s.by,
+                keep: s.keep.map(|(from, to)| from..to),
+            });
         }
-        Ok(Arc::new(recording.moved(&by)?))
+        Ok(Arc::new(recording.shaped(&channels)?))
     };
     Running::bind_aliased(
         &open,

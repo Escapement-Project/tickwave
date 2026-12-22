@@ -11,7 +11,7 @@ import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/decoded.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, Moves, RecordLine, Selected } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import type { DecoderDialog } from "./decoders.ts";
@@ -86,8 +86,8 @@ export interface DecodingHost {
   readonly panel: DecodePanel;
   readonly dialog: DecoderDialog;
   loaded(): Loaded | null;
-  /** The channels the view draws moved, by name, which the decode reads moved too. */
-  moves(): Moves;
+  /** The channels the view shows moved or trimmed, which the decode reads so too. */
+  shape(): Shape;
   open(): boolean;
   /** The column a crowded track counts under the pointer, its analysis and ticks, if any. */
   hoverColumn(): { readonly analysis: number; readonly start: number; readonly end: number } | null;
@@ -188,8 +188,8 @@ export class Decoding {
   /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
   readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number }>();
   readonly #recordLine: HTMLElement;
-  /** The moves the decode reads the recording with, as bound or last given, as JSON. */
-  #movesKey = "[]";
+  /** The shape the decode reads the recording with, as bound or last given, as JSON. */
+  #shapeKey = "[]";
 
   constructor(host: DecodingHost) {
     this.#host = host;
@@ -285,8 +285,8 @@ export class Decoding {
     const target = key ? decodeTarget(l.src) : null;
     plot.decodeHeld = target !== null;
     if (!target) return;
-    const moves = this.#host.moves();
-    this.#movesKey = JSON.stringify(moves);
+    const shape = this.#host.shape();
+    this.#shapeKey = JSON.stringify(shape);
     const decode = new ViewDecode(target, d.analyses, d.pending, {
       changed: () => {
         if (this.#decode !== decode) return;
@@ -328,7 +328,7 @@ export class Decoding {
       failed: (e) => {
         if (this.#decode === decode) this.#host.fail(e);
       },
-    }, { generators: d.generators, moves });
+    }, { generators: d.generators, shape });
     this.#decode = decode;
     void decode.ready.then((bound) => {
       if (this.#decode !== decode) return;
@@ -347,32 +347,33 @@ export class Decoding {
         this.#host.emit("tickwave-decode", this.decoders);
         void this.#applyRecipe();
         void this.#applyCite();
-        void this.#applyMoves();
+        void this.#applyShape();
       }
     });
   }
 
-  /** The view's moves have settled (`ShapingHost.movesSettled`): where they differ from those the
-   * decode reads with, it binds again in place over the recording moved as the view draws it. The
-   * panel, the dialog and the record line stay, and the selection is read again
-   * (`decoders` hook, `#reselect`): one on a moved channel goes, as its item's id moves with it. */
-  movesSettled(): void {
-    void this.#applyMoves();
+  /** The view's shape has settled (`ShapingHost.shapeSettled`): where it differs from the one the
+   * decode reads with, it binds again in place over the recording moved and trimmed as the view
+   * shows it. The panel, the dialog and the record line stay, and the selection is read again
+   * (`decoders` hook, `#reselect`): an item on a moved channel goes, as its id moves with it, and
+   * so does one the trims leave out. */
+  shapeSettled(): void {
+    void this.#applyShape();
   }
 
-  async #applyMoves(): Promise<void> {
+  async #applyShape(): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
-    const moves = this.#host.moves();
-    const key = JSON.stringify(moves);
-    const was = this.#movesKey;
+    const shape = this.#host.shape();
+    const key = JSON.stringify(shape);
+    const was = this.#shapeKey;
     if (key === was) return;
-    this.#movesKey = key;
+    this.#shapeKey = key;
     try {
-      await decode.setMoves(moves);
+      await decode.setShape(shape);
     } catch (e) {
       if (this.#decode !== decode || isAbort(e)) return;
-      if (this.#movesKey === key) this.#movesKey = was;
+      if (this.#shapeKey === key) this.#shapeKey = was;
       this.#host.fail(e);
     }
   }

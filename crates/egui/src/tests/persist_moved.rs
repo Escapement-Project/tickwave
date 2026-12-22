@@ -11,14 +11,14 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::persistence::MOVED;
+use escapement_tickwave_view::persistence::SHAPED;
 
 use super::persistence::{folded, tabled, textures, until};
 use super::{EN, Host, harness_sized};
 use crate::{ShapeState, TraceState, ViewState, Viewer, ViewerOptions};
 
 /// T8. With `shaping`, a host that moves EN while "en" shows reads its fold moved: the view
-/// refuses in `MOVED`'s words and draws no image; the move undone, it folds again.
+/// refuses in `SHAPED`'s words and draws no image; the move undone, it folds again.
 #[test]
 fn a_shape_that_moves_a_channel_refuses_and_its_undoing_folds_again() {
     let mut h = tabled(vec2(900.0, 360.0), 1.0);
@@ -27,7 +27,7 @@ fn a_shape_that_moves_a_channel_refuses_and_its_undoing_folds_again() {
     assert!(folded(&mut h).complete);
     h.state_mut().shape.as_mut().unwrap().set_offset(EN, 5);
     let f = until(&mut h, |f| f.anchors[0].total.is_none());
-    assert_eq!(f.anchors[0].key, MOVED);
+    assert_eq!(f.anchors[0].key, SHAPED);
     assert!(textures(&h).is_empty());
     h.state_mut().shape.as_mut().unwrap().set_offset(EN, 0);
     let f = until(&mut h, |f| f.complete);

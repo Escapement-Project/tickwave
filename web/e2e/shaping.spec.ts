@@ -412,9 +412,9 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
 });
 
-// Decoders on a shaped view read the recording moved as the view draws it, as the recording Save
-// writes with the same moves decodes it: testdata/view/decode-moved.json's rows for this capture,
-// SWCLK and SWDIO, give the first transfer's tick.
+// Decoders on a shaped view read the recording moved and trimmed as the view shows it, as the
+// recording Save writes with the same shape decodes it: testdata/view/decode-moved.json's rows for
+// this capture, SWCLK and SWDIO, give the first transfer's tick.
 const SWD = '[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
 const CLOCK = '[[decode]]\nid = "clock"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "SWCLK" }\n';
 const GONE = "The change leaves no such item here.";
@@ -424,19 +424,19 @@ const select = (view: Locator, citation: string) => view.evaluate((v, c) => void
 const setRecipe = (view: Locator, text: string) => view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), text);
 const recipeOf = (view: Locator) => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe);
 const decoderIds = (view: Locator) => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id));
-/** Counts the moves the page hands the decode worker from now: each one binds the decode again in
- * place over the recording moved. Set up before the page loads. */
-const countMoves = (page: Page) =>
+/** Counts the shapes the page hands the decode worker from now: each one binds the decode again in
+ * place over the recording shaped. Set up before the page loads. */
+const countShapes = (page: Page) =>
   page.addInitScript(() => {
-    const w = window as unknown as { moves: number };
-    w.moves = 0;
+    const w = window as unknown as { shapesSent: number };
+    w.shapesSent = 0;
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: never[]) {
-      if ((m as { op?: string } | null)?.op === "moves") w.moves++;
+      if ((m as { op?: string } | null)?.op === "shape") w.shapesSent++;
       return (post as (m: unknown, ...rest: never[]) => void).call(this, m, ...rest);
     } as typeof post;
   });
-const restarts = (page: Page) => page.evaluate(() => (window as unknown as { moves: number }).moves);
+const restarts = (page: Page) => page.evaluate(() => (window as unknown as { shapesSent: number }).shapesSent);
 
 /** The item `citation` names, selected once the decode finds it. */
 async function selectOn(view: Locator, citation: string): Promise<{ citation: string; start: number }> {
@@ -447,7 +447,7 @@ async function selectOn(view: Locator, citation: string): Promise<{ citation: st
 
 /** `view` with `recipe` bound and decoding. */
 async function decoding(page: Page, recipe: string, ids: string[]): Promise<Locator> {
-  await countMoves(page);
+  await countShapes(page);
   const view = await ready(page, `&window=${377_000_000}%20${377_300_000}`);
   await settled(view);
   await setRecipe(view, recipe);
@@ -475,7 +475,7 @@ test("decoders on a shaped view read it moved as it is drawn, as Save's recordin
 });
 
 test("a decoder added to a view already moved binds over the recording moved, and needs no restart", async ({ page }) => {
-  await countMoves(page);
+  await countShapes(page);
   const view = await ready(page, `&window=${377_000_000}%20${377_300_000}`);
   await settled(view);
   await setShape(view, { SWCLK: { offset: 1000, keep: null } });
@@ -520,6 +520,108 @@ test("a grip's drag starts the decode again once, at its let-go, and its arrow k
   expect((await shape(view)).SWDIO.offset).toBe(held);
 });
 
+test("a trim handle's drag starts the decode again once, at its let-go, and its keys held once, at their release: a transfer the trim leaves out goes and the panel says so, and one it keeps stays selected", async ({ page }) => {
+  const view = await decoding(page, SWD, ["swd"]);
+  await setShape(view, { SWCLK: { offset: 0, keep: { from: 377_050_000, to: 1e15 } } });
+  await expect.poll(() => restarts(page)).toBe(1);
+  await selectOn(view, "swd/transfer/377095057");
+  // SWCLK's start bar, dragged past the first transfers.
+  const bar = view.locator(".trim").nth(0);
+  const b = (await bar.boundingBox())!;
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  const to = await xOf(view, 377_145_057);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const seen = new Set<number>();
+  for (let k = 1; k <= 6; k++) {
+    await page.mouse.move(x + ((to - x) * k) / 6, y);
+    seen.add((await shape(view)).SWCLK.keep!.from);
+  }
+  expect(seen.size, "the view follows the drag").toBeGreaterThan(3);
+  await settled(view);
+  expect(await restarts(page), "while the drag holds").toBe(1);
+  expect((await selectedItem(view))?.citation).toBe("swd/transfer/377095057");
+  await page.mouse.up();
+  await expect.poll(() => restarts(page)).toBe(2);
+  await expect.poll(() => selectedItem(view)).toBeNull();
+  const note = view.locator(".panel .note");
+  await expect(note).toHaveText(GONE);
+  await settled(view);
+  expect(await restarts(page), "once").toBe(2);
+  // The arrow key held repeats, each repeat trimming on: the transfers after stay.
+  await selectOn(view, "swd/transfer/377230978");
+  // The select brought the transfer to the middle: back to where the bar shows.
+  await show(view, 377_100_000, 377_300_000);
+  await bar.focus();
+  const before = (await shape(view)).SWCLK.keep!.from;
+  for (let k = 0; k < 4; k++) await page.keyboard.down("ArrowRight");
+  const held = (await shape(view)).SWCLK.keep!.from;
+  expect(held).toBeGreaterThan(before);
+  await settled(view);
+  expect(await restarts(page), "while the key is held").toBe(2);
+  await page.keyboard.up("ArrowRight");
+  await expect.poll(() => restarts(page)).toBe(3);
+  await settled(view);
+  expect(await restarts(page), "once").toBe(3);
+  expect((await shape(view)).SWCLK.keep!.from).toBe(held);
+  expect((await selectedItem(view))?.citation).toBe("swd/transfer/377230978");
+  await expect(note).toHaveCount(0);
+  // Home keeps the start again, which takes the bar out of view, and the focus with it.
+  await page.keyboard.down("Home");
+  await expect(bar).toBeHidden();
+  await settled(view);
+  expect(await restarts(page), "while Home is held").toBe(3);
+  await page.keyboard.up("Home");
+  await expect.poll(() => restarts(page)).toBe(4);
+  await selectOn(view, "swd/transfer/377095057");
+  expect(await restarts(page), "once").toBe(4);
+});
+
+test("on the Open page, a kept span typed, trimming to the selection, and the span's fields emptied each start the decode again once", async ({ page }) => {
+  await countShapes(page);
+  await page.goto("/dist/site/open.html");
+  await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
+  await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
+  const view = page.locator("tickwave-view");
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await settled(view);
+  await setRecipe(view, SWD.replace('SWCLK = "SWCLK", SWDIO = "SWDIO"', 'SWCLK = "digital_3_0", SWDIO = "digital_3_1"'));
+  await expect.poll(() => decoderIds(view)).toEqual(["swd"]);
+  await show(view, 377_000_000, 377_300_000);
+  await selectOn(view, "swd/transfer/377095057");
+  // SWCLK kept from inside the first transfers: decode-moved.json's first trimmed row.
+  const from = page.getByLabel("Keep digital_3_0 from");
+  await openTimes(page, "digital_3_0");
+  await from.fill("377.145057 ms");
+  await settled(view);
+  expect(await restarts(page), "as typed").toBe(0);
+  await from.press("Tab");
+  await expect.poll(() => restarts(page)).toBe(1);
+  await expect.poll(() => selectedItem(view)).toBeNull();
+  await selectOn(view, "swd/transfer/377230978");
+  // Emptied: all of it again.
+  await from.fill("");
+  await from.press("Tab");
+  await expect.poll(() => restarts(page)).toBe(2);
+  await selectOn(view, "swd/transfer/377095057");
+  // Every channel to a selection past the first transfers.
+  await show(view, 377_000_000, 377_300_000);
+  await view.locator(".plot").scrollIntoViewIfNeeded();
+  const box = (await view.locator(".plot").boundingBox())!;
+  const axis = box.y + box.height - 10;
+  await page.mouse.move(await xOf(view, 377_150_000), axis);
+  await page.mouse.down();
+  await page.mouse.move(await xOf(view, 377_290_000), axis, { steps: 6 });
+  await page.mouse.up();
+  expect(await view.evaluate((v) => (v as unknown as { selection: unknown }).selection)).not.toBeNull();
+  await fromPageMenu(page, "stage", "Trim every channel to the selection");
+  await expect.poll(() => restarts(page)).toBe(3);
+  await expect.poll(() => selectedItem(view)).toBeNull();
+  await selectOn(view, "swd/transfer/377230978");
+  await settled(view);
+  expect(await restarts(page), "once each").toBe(3);
+});
+
 test("a move starts the decode again in place: the panel keeps an item no moved channel decodes selected, and the recipe stays as it was", async ({ page }) => {
   const view = await decoding(page, SWD + "\n" + CLOCK, ["swd", "clock"]);
   const recipe = await recipeOf(view);
@@ -543,7 +645,7 @@ test("a move starts the decode again in place: the panel keeps an item no moved 
 });
 
 test("on the Open page, a Time typed starts the decode again with the move once it lands, and a name typed for the channel keeps its move, which goes to the decode by the recorded name", async ({ page }) => {
-  await countMoves(page);
+  await countShapes(page);
   await page.goto("/dist/site/open.html");
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });

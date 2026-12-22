@@ -1038,7 +1038,7 @@ test("a view given another src while a table's first fold is under way shows the
   await expect(view.locator(".key .counted > span").first()).toHaveText(/^share of [\d,]+ occurrences?$/);
 });
 
-test("a shaped view's persistence view refuses while a channel is moved, said in the key and the notice and folding nothing; folds as before once none is; and one folding as a channel moves turns to the refusal", async ({ page }) => {
+test("a shaped view's persistence view refuses while a channel is moved or trimmed, said in the key and the notice and folding nothing; folds as before once none is; and one folding as a channel is shaped turns to the refusal", async ({ page }) => {
   await page.goto(`/e2e/pages/view.html?open&shaping&src=${BUNDLE}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(3);
@@ -1046,11 +1046,11 @@ test("a shaped view's persistence view refuses while a channel is moved, said in
   const errors: string[] = [];
   await page.exposeFunction("said", (m: string) => errors.push(m));
   await view.evaluate((v) => v.addEventListener("tickwave-error", (e) => (window as unknown as { said(m: string): void }).said((e as CustomEvent).detail.message)));
-  type Shape = Record<string, { offset: number; keep: null }>;
+  type Shape = Record<string, { offset: number; keep: { from: number; to: number } | null }>;
   const shape = (s: Shape) => view.evaluate((v, s) => void ((v as unknown as { shape: Shape }).shape = s), s);
   const settled = () => view.evaluate((v) => (v as View).settled());
   const key = view.locator(".key .counted > span").first();
-  const why = "it folds the capture as converted: Save the capture to fold its channels moved";
+  const why = "it folds the capture as converted: Save the capture to fold its channels moved or trimmed";
   // Moved first, then the table shown: refused.
   await shape({ SWDIO: { offset: 1000, keep: null } });
   await view.evaluate((v) => v.setAttribute("persistence", "clock"));
@@ -1066,9 +1066,15 @@ test("a shaped view's persistence view refuses while a channel is moved, said in
   await expect(key).toHaveText(/^share of [\d,]+ occurrences$/);
   const folded = await shaded(view);
   expect(folded).toBeGreaterThan(10 * bare);
-  // Folded, then a channel moved: the refusal takes the fold's place.
-  await shape({ SWCLK: { offset: -40, keep: null } });
-  await settled();
-  await expect(key).toHaveText(why);
-  expect(await shaded(view)).toBe(bare);
+  // Folded, then a channel moved, or trimmed alone: the refusal takes the fold's place.
+  for (const s of [{ offset: -40, keep: null }, { offset: 0, keep: { from: 1000, to: 1e15 } }]) {
+    await shape({ SWCLK: s });
+    await settled();
+    await expect(key).toHaveText(why);
+    expect(await shaded(view)).toBe(bare);
+    await shape({ SWCLK: { offset: 0, keep: null } });
+    await settled();
+    await expect(key).toHaveText(/^share of [\d,]+ occurrences$/);
+    expect(await shaded(view)).toBe(folded);
+  }
 });

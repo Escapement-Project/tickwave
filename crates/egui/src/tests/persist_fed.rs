@@ -11,7 +11,7 @@ use egui_kittest::Harness;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_view::persistence::{MOVED, NO_DECODE, unbound_analysis_words};
+use escapement_tickwave_view::persistence::{NO_DECODE, SHAPED, unbound_analysis_words};
 use escapement_tickwave_view::{Cache, Recording};
 
 use super::decode::{PERIOD, swd_bits, wires};
@@ -291,7 +291,7 @@ fn a_zoom_after_a_move_undone_folds_each_transfer_once() {
     h.state_mut().persistence = Some("t");
     until(&mut h, "folded", |f| f.complete);
     h.state().viewer.shape(vec![(0, 5)]);
-    until(&mut h, "refused", |f| f.anchors[0].key == MOVED);
+    until(&mut h, "refused", |f| f.anchors[0].key == SHAPED);
     h.state().viewer.shape(vec![]);
     let before = until(&mut h, "folded again", |f| f.complete);
     assert_eq!(h.state().decode.feeds_started(), 2);

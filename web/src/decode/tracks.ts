@@ -23,7 +23,7 @@ import {
   type ItemKey,
   type LaneAnswer,
   type ListPage,
-  type Moves,
+  type Shape,
   type Progress,
   type RecordLine,
   type Selected,
@@ -432,11 +432,12 @@ export class ViewDecode {
     await this.#changed(this.#decoding.change(change));
   }
 
-  /** The recording read with `moves`' channels moved, in place of the moves it had, the analyses
-   * bound afresh over it as the reader has them; rejects with why not, the decode as it was. */
-  async setMoves(moves: Moves): Promise<void> {
+  /** The recording read with `shape`'s channels moved and trimmed, in place of the shape it had, the
+   * analyses bound afresh over it as the reader has them; rejects with why not, the decode as it
+   * was. */
+  async setShape(shape: Shape): Promise<void> {
     if (!this.#decoding) return;
-    await this.#changed(this.#decoding.setMoves(moves));
+    await this.#changed(this.#decoding.setShape(shape));
   }
 
   async #changed(reply: Promise<Analyses>): Promise<void> {

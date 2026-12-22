@@ -60,8 +60,9 @@ export interface PersistGiven {
   readonly paint?: readonly { readonly span: readonly [number, number]; readonly role: string; readonly arrival: number }[];
   readonly roles?: readonly string[];
   readonly decode?: boolean;
-  /** The view shows a channel moved: the fold, which reads the recording as converted, refuses. */
-  readonly moved?: boolean;
+  /** The view shows a channel moved or trimmed: the fold, which reads the recording as converted,
+   * refuses. */
+  readonly shaped?: boolean;
 }
 
 /** Where a fold stands, its counts by its table's anchors: the occurrences folded, their totals
@@ -109,8 +110,17 @@ export type Change =
    * decodes again. */
   | { readonly move: { readonly analysis: number; readonly to: number } };
 
-/** Channels moved, each by its name in the recording and its move in whole axis ticks. */
-export type Moves = readonly (readonly [string, number])[];
+/** What a view shaping a capture does to one channel, by its name in the recording: its move in
+ * whole axis ticks, and the span of its own data it keeps, from and to in whole axis ticks before
+ * the move, or null for all of it. */
+export interface ShapedChannel {
+  readonly channel: string;
+  readonly by: number;
+  readonly keep: readonly [number, number] | null;
+}
+
+/** Each channel moved or trimmed. */
+export type Shape = readonly ShapedChannel[];
 
 export type DecodeRequest =
   /** Binds a sidecar's `[[decode]]` tables and its aliases of decoded items, as the viewer's
@@ -122,8 +132,8 @@ export type DecodeRequest =
    * With `ladders` false, the session builds each of the decode record's density overviews as
    * its finest level alone, without the ladder of coarser levels: for a view that shows a few
    * items, as an inset does. `generators`, the sidecar's generators' names, are names an analysis
-   * a reader adds doesn't take. `moves` reads the recording with each channel named moved by its
-   * whole ticks, as `moves` sets them. Answers `Bound`. */
+   * a reader adds doesn't take. `shape` reads the recording with channels moved and trimmed, as
+   * the `shape` request sets them. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -137,7 +147,7 @@ export type DecodeRequest =
       keepBytes?: number;
       ladders?: boolean;
       generators?: readonly string[];
-      moves?: Moves;
+      shape?: Shape;
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */
@@ -196,10 +206,10 @@ export type DecodeRequest =
   | { id: number; op: "useRecordingAll"; key: string; on: boolean }
   /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. */
   | { id: number; op: "change"; key: string; change: Change }
-  /** Reads the recording with each channel named moved by its whole ticks, in place of the moves it
-   * had, and binds the analyses as the reader has them afresh over it: `Analyses`, or an error
-   * saying why not, such as a name the recording hasn't, the decode left as it was. */
-  | { id: number; op: "moves"; key: string; moves: Moves }
+  /** Reads the recording with each channel named moved and trimmed, in place of the shape it had,
+   * and binds the analyses as the reader has them afresh over it: `Analyses`, or an error saying why
+   * not, such as a name the recording hasn't, the decode left as it was. */
+  | { id: number; op: "shape"; key: string; shape: Shape }
   /** The reads the worker has made for the recording: `Fetched`. */
   | { id: number; op: "fetched"; key: string }
   /** Lets the recording go. */

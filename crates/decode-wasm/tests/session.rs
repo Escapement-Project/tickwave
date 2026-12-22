@@ -8,7 +8,7 @@ use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::session::{
-    BindWith, Columns, Key, Session, Window, open_ranges,
+    BindWith, Columns, Key, Session, Shaped, Window, open_ranges,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::header::{
@@ -4531,13 +4531,15 @@ version = 1
 inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
 "#;
 
-/// Moves set by channel name read the recording moved, as testdata/view/decode-moved.json's rows
-/// for the SWD fixture give its items: both channels 1000 later, the first transfer's citation
-/// follows its tick; SWCLK alone, the first item is Save's, at 377,141,060. The analyses stay as
-/// the reader has them, and what "use the recording's settings" kept stays. A name the recording
-/// hasn't is refused in words, the decode as it was, and the next bind afresh reads the moves it had.
+/// A shape set by channel name reads the recording moved and trimmed, as
+/// testdata/view/decode-moved.json's rows for the SWD fixture give its items: both channels 1000
+/// later, the first transfer's citation follows its tick; SWCLK alone, the first item is Save's, at
+/// 377,141,060; both kept from inside the first transfers, those are gone and the first item is at
+/// 377,230,978. The analyses stay as the reader has them, and what "use the recording's settings"
+/// kept stays. A name the recording hasn't is refused in words, the decode as it was, and the next
+/// bind afresh reads the shape it had.
 #[test]
-fn moves_by_name_read_the_recording_moved_as_save_writes_it() {
+fn a_shape_by_name_reads_the_recording_as_save_writes_it() {
     let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
     let clock = "\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\n";
     let both = format!("{SWD_ALONE}{clock}");
@@ -4549,34 +4551,43 @@ fn moves_by_name_read_the_recording_moved_as_save_writes_it() {
         settled_answer(s);
         !s.cite(citation, None)["selected"].is_null()
     };
-    let moves = |m: &[(&str, i64)]| m.iter().map(|(n, d)| (n.to_string(), *d)).collect();
+    let moves = |m: &[(&str, i64)]| -> Vec<Shaped> {
+        m.iter().map(|&(c, by)| shaped(c, by, None)).collect()
+    };
     // The reader's turnaround of 2 decodes the fixture's transfers too.
     assert!(at(&mut s, "swd/transfer/377095057"));
-    s.set_moves(moves(&[("SWCLK", 1000), ("SWDIO", 1000)]))
+    s.set_shape(moves(&[("SWCLK", 1000), ("SWDIO", 1000)]))
         .unwrap();
     assert_eq!(turnaround_of(&s), 2, "the reader's analyses");
     assert!(at(&mut s, "swd/transfer/377096057"));
     assert!(!at(&mut s, "swd/transfer/377095057"));
     s.use_recording_all(true).unwrap();
-    s.set_moves(moves(&[("SWCLK", 1000)])).unwrap();
+    s.set_shape(moves(&[("SWCLK", 1000)])).unwrap();
     assert_eq!(turnaround_of(&s), 1, "the recording's, as taken");
     assert!(at(&mut s, "swd/transfer/377141060"));
-    let refused = s.set_moves(moves(&[("SWCLK", 1000), ("CLK", 5)]));
+    let refused = s.set_shape(moves(&[("SWCLK", 1000), ("CLK", 5)]));
     assert_eq!(
         refused,
-        Err("the recording has no channel CLK to move".into())
+        Err("the recording has no channel CLK to shape".into())
     );
     assert!(at(&mut s, "swd/transfer/377141060"), "as it was");
     s.use_recording_all(false).unwrap();
     assert_eq!(turnaround_of(&s), 2, "the reader's back");
     // The clock left out binds SWD afresh: over SWCLK's move alone still.
     s.set_recipe(SWD_ALONE).unwrap();
-    assert!(
-        at(&mut s, "swd/transfer/377141060"),
-        "the moves as they were"
-    );
-    s.set_moves(vec![]).unwrap();
+    assert!(at(&mut s, "swd/transfer/377141060"), "the shape as it was");
+    s.set_shape(vec![]).unwrap();
     assert!(at(&mut s, "swd/transfer/377095057"));
+    let from = Some((377_145_057, i64::MAX));
+    s.set_shape(vec![shaped("SWCLK", 0, from), shaped("SWDIO", 0, from)])
+        .unwrap();
+    assert!(!at(&mut s, "swd/transfer/377095057"), "trimmed out");
+    assert!(at(&mut s, "swd/transfer/377230978"), "kept");
+}
+
+fn shaped(channel: &str, by: i64, keep: Option<(i64, i64)>) -> Shaped {
+    let channel = channel.to_owned();
+    Shaped { channel, by, keep }
 }
 
 /// SWD's turnaround as bound.

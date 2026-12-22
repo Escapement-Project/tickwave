@@ -10,8 +10,8 @@ use crate::session::Session;
 use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::persistence::{
-    Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan,
-    Persistence, Progress, Row, RowGrid, STEP_PIXELS, SpanOf, rows, shades, waiting_words,
+    Anchor, Budget, Fold, Given, Grid, NO_DECODE, PIXELS_AT_MOST, PaintFrom, PaintSpan,
+    Persistence, Progress, Row, RowGrid, SHAPED, STEP_PIXELS, SpanOf, rows, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Recording};
@@ -58,7 +58,8 @@ pub struct Look {
 /// What the page gives: the span `@<id>` names where it is the page's annotation, each `#<kind>`
 /// anchor's starts by its place in the table's anchors, the annotation paint on the paint
 /// filter's channel, the roles the sidecar declares, whether the view's decode session feeds
-/// the fold, and whether the view shows any channel moved, which the fold doesn't follow.
+/// the fold, and whether the view shows any channel moved or trimmed, which the fold doesn't
+/// follow.
 #[derive(Deserialize)]
 struct GivenIn {
     #[serde(default)]
@@ -72,7 +73,7 @@ struct GivenIn {
     #[serde(default)]
     decode: bool,
     #[serde(default)]
-    moved: bool,
+    shaped: bool,
 }
 
 /// A stretch of annotation paint, `arrival` its annotation's place in sidecar order.
@@ -99,7 +100,7 @@ pub struct Persist {
     /// recording.
     span: Option<Range<i64>>,
     /// Why the fold can't go on, where the page's side of it says: the view's decode didn't bind,
-    /// the span names nothing, or a channel shows moved. The feed says its own (`refused`).
+    /// the span names nothing, or a channel shows moved or trimmed. The feed says its own (`refused`).
     refused: Option<String>,
     /// The tick the plan has fetched through, and the synchronous reads counted when it last
     /// planned: it plans the next stretch once a step had to read past it.
@@ -230,8 +231,8 @@ impl Persist {
         {
             self.refused = Some(format!("span names no annotation {id:?}"));
         }
-        if g.moved {
-            self.refused = Some(MOVED.into());
+        if g.shaped {
+            self.refused = Some(SHAPED.into());
         }
         (given.through, given.done) = match waits && g.decode {
             true => (i64::MIN, false),
