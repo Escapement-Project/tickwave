@@ -41,7 +41,7 @@ import {
   type DigitalColumns,
   type Grid,
 } from "./columns.ts";
-import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, type Box, type DecodedPaint, type DrawnTrack, type KeptAnswers, type Picked, type TrackAnswer, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, NOTHING_DECODED, type Box, type Decoded, type DrawnTrack, type Picked, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { reducedMotion } from "../face.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
@@ -416,15 +416,8 @@ export class Plot {
   /** The point marks, elements beside the canvas, so a pointer's move redraws nothing: one a mark,
    * and one kept hidden where there is none. */
   #pointEls: HTMLElement[] = [];
-  /** A decode's tracks, one an analysis, as it bound them: their rows are laid out under the
-   * channel rows. */
-  tracksShown: readonly TrackSpec[] = [];
-  /** The places in `tracksShown` in the order the tracks lay out, top down: each place once.
-   * Null lays them out in their places' order. */
-  trackOrder: readonly number[] | null = null;
-  /** While the reader moves a track by its grip: the order the tracks lay out in meanwhile, in
-   * place of `trackOrder`, and the ids of those drawn faded, at the place they would land. */
-  trackPreview: { readonly order: readonly number[]; readonly faded: ReadonlySet<string> } | null = null;
+  /** What the decode draws. */
+  decoded: Decoded = NOTHING_DECODED;
   /** The tracks' ids in the order the last layout gave them. */
   #trackSequence: string | null = null;
   /** Each track's top as the last frame drew it, by its id. */
@@ -436,14 +429,10 @@ export class Plot {
   readonly #trackFade = new Map<string, { readonly from: number; readonly to: number; readonly t0: number }>();
   /** Whether the last frame drew a track on its way to its row or its opacity. */
   #tracksMoving = false;
-  /** What each track draws, as the decode last answered for it. */
-  trackAnswers: readonly (TrackAnswer | null)[] = [];
-  /** What the tracks drew before the last answer, drawn under it outside its window while the
-   * view eases out of what it drew, so it draws no less there than it did. */
-  trackKept: KeptAnswers | null = null;
   /** Called as a frame draws with answers kept, with the window it draws: those still to keep,
-   * which leaves out each whose window a newer answer's holds the window drawn in. */
-  pruneKept: ((drawn: { start: number; end: number }) => KeptAnswers | null) | null = null;
+   * which leaves out each whose window a newer answer's holds the window drawn in, and the paint
+   * where that changes it. */
+  pruneKept: ((drawn: { start: number; end: number }) => Partial<Decoded>) | null = null;
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
    * every track's rows. */
   decodeHeld = false;
@@ -451,11 +440,6 @@ export class Plot {
    * outlined. */
   hoverItem: Picked | null = null;
   selectedItem: Picked | null = null;
-  /** The roles a decode's parts are painted by, beside the sidecar's: each analysis's, by name. */
-  decodedRoles: readonly string[] = [];
-  /** The channels a decode paints by who drives them, each with each analysis's paint, in the
-   * decode's order: a later analysis's drawn over an earlier one's where both paint. */
-  decodedPaint: ReadonlyMap<string, readonly DecodedPaint[]> = new Map();
   /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
    * tracks' answer for it is asked for. */
   onTracksNeed: ((window: { start: number; end: number }, width: number, columns: Columns, bit: number) => void) | null = null;
@@ -911,8 +895,8 @@ export class Plot {
 
   /** The height a decode's tracks take under the rows, with the gap above them. */
   #tracksHeight(): number {
-    if (this.tracksShown.length === 0) return 0;
-    return TRACKS_GAP + this.tracksShown.reduce((sum, t) => sum + trackHeight(t), 0);
+    if (this.decoded.specs.length === 0) return 0;
+    return TRACKS_GAP + this.decoded.specs.reduce((sum, t) => sum + trackHeight(t), 0);
   }
 
   /** Lays the plot out at `width` CSS pixels; `height` above the natural one goes to the rows. */
@@ -938,7 +922,7 @@ export class Plot {
       gutter = Math.max(gutter, this.measure(this.shownName(t.channel), font));
       for (const label of markLabels(t)) gutter = Math.max(gutter, this.measure(label, axisFont));
     });
-    for (const t of this.tracksShown) gutter = Math.max(gutter, trackGutter(t, (text) => this.measure(text, font)));
+    for (const t of this.decoded.specs) gutter = Math.max(gutter, trackGutter(t, (text) => this.measure(text, font)));
     const plotLeft = Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3))) + this.grip;
     const laneTop = 2;
     const { laneHeight, top: rowsTop, natural, fixed } = this.#stack(plans);
@@ -971,10 +955,10 @@ export class Plot {
     // A layout made outside a frame, as an annotation file landing makes, holds on: the frame
     // sizes the canvas and draws it, once, rather than a task before it.
     this.#held = !this.#ready() || (this.#held && !this.#inFrame);
-    if (this.tracksShown.length > 0) top += TRACKS_GAP;
-    const order = this.trackPreview?.order ?? this.trackOrder ?? this.tracksShown.map((_, k) => k);
+    if (this.decoded.specs.length > 0) top += TRACKS_GAP;
+    const order = this.decoded.preview?.order ?? this.decoded.order ?? this.decoded.specs.map((_, k) => k);
     const decoded = order.flatMap((analysis) => {
-      const spec = this.tracksShown[analysis];
+      const spec = this.decoded.specs[analysis];
       if (!spec) return [];
       const row: TrackRow = { analysis, spec, top, height: trackHeight(spec) };
       top += row.height;
@@ -1141,7 +1125,7 @@ export class Plot {
     const eased = (t0: number) => 1 - (1 - Math.min(1, (now - t0) / EASE_MS)) ** 3;
     const slide = this.#trackSlide && !done(this.#trackSlide.t0) ? this.#trackSlide : null;
     this.#trackSlide = slide;
-    const faded = this.trackPreview?.faded;
+    const faded = this.decoded.preview?.faded;
     const drawn = new Map<string, number>();
     let moving = slide !== null;
     const out = rows.map((r) => {
@@ -1209,7 +1193,7 @@ export class Plot {
     const ncols = Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
     const to = this.target;
     for (const t of this.tracks) t.need(to.start, to.end, (to.end - to.start) / ncols);
-    if (this.onTracksNeed && this.tracksShown.length > 0) {
+    if (this.onTracksNeed && this.decoded.specs.length > 0) {
       const width = l.plotRight - l.plotLeft;
       this.onTracksNeed(to, width, trackColumns(to, width), this.bitPx());
     }
@@ -1286,7 +1270,7 @@ export class Plot {
     this.#drawRules(lane, revealX);
 
     // Before the rows, whose paint leaves out what it drops.
-    if (this.trackKept && this.pruneKept) this.trackKept = this.pruneKept(this.view);
+    if (this.decoded.kept && this.pruneKept) this.decoded = { ...this.decoded, ...this.pruneKept(this.view) };
     // Rows, each group's under its head.
     this.#drawHeads();
     for (const r of l.rows) this.#drawRow(r, grid, revealX);
@@ -1296,8 +1280,8 @@ export class Plot {
             ctx,
             palette: p,
             rows: this.#tracksNow(l.decoded),
-            answers: this.trackAnswers,
-            kept: this.trackKept,
+            answers: this.decoded.answers,
+            kept: this.decoded.kept,
             plotLeft: l.plotLeft,
             plotRight: l.plotRight,
             view: this.view,
@@ -1624,7 +1608,7 @@ export class Plot {
     // it paints in hundreds of stretches, a role a part, and the row's paths are drawn once a look.
     // Anywhere else, and a dashed one anywhere, a stretch draws alone, clipped to its own rect, its
     // dash's phase from its own start.
-    const decodedRow = this.decodedPaint.has(c.name);
+    const decodedRow = this.decoded.paint.has(c.name);
     const groups = new Map<string, Stretch[]>();
     for (const s of stretches) {
       const key = s.dash || !decodedRow ? `${groups.size}` : `${s.colour}\n${s.weight}\n${s.alpha}`;
@@ -1732,7 +1716,7 @@ export class Plot {
     const dpr = this.#dpr;
     const spans: PaintSpan[] = [];
     // A decode's paint first, so a sidecar's annotation painting the same stretch wins.
-    const decoded = this.decodedPaint.get(channel) ?? [];
+    const decoded = this.decoded.paint.get(channel) ?? [];
     const mark = decoded.some((d) => d.provisional) ? PROVISIONAL : "";
     for (const d of decoded) {
       const pale = d.provisional ? PROVISIONAL : "";
@@ -1770,11 +1754,11 @@ export class Plot {
    * look of its own: a page's tokens or its place give it one. */
   #rolesWithDecoded(): readonly Role[] {
     const declared = this.annotations?.declared.roles ?? [];
-    if (this.decodedRoles.length === 0) return declared;
-    const key = `${declared.map((r) => r.name).join("\n")}\n\n${this.decodedRoles.join("\n")}`;
+    if (this.decoded.roles.length === 0) return declared;
+    const key = `${declared.map((r) => r.name).join("\n")}\n\n${this.decoded.roles.join("\n")}`;
     if (this.#roles?.key === key && this.#roles.declared === declared) return this.#roles.roles;
     const named = new Set(declared.map((r) => r.name));
-    const extra = this.decodedRoles.filter((n, i, all) => !named.has(n) && all.indexOf(n) === i);
+    const extra = this.decoded.roles.filter((n, i, all) => !named.has(n) && all.indexOf(n) === i);
     const roles = [...declared, ...extra.map((name) => ({ name, label: name, colour: null, weight: 0, dash: null }))];
     this.#roles = { key, declared, roles };
     return roles;

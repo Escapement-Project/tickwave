@@ -22,7 +22,7 @@ import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
 import { formatInterval, measureReading, type GapEnd } from "../readouts.ts";
-import { laidOut, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
+import { laidOut, NOTHING_DECODED, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
 import { overlaysIn } from "../render/overlay.ts";
@@ -253,9 +253,8 @@ export class TickwaveInset extends TickwaveElement {
     };
     this.#plot.pruneKept = (drawn) => {
       const d = this.#decode;
-      if (!d) return null;
-      if (d.prune(drawn)) this.#plot.decodedPaint = d.paint;
-      return this.#keptOf(d);
+      if (!d) return { kept: null };
+      return d.prune(drawn) ? { kept: this.#keptOf(d), paint: d.paint } : { kept: this.#keptOf(d) };
     };
     this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !this.#state()?.deriving;
     this.#prober = new Prober(this.#plot, () => this.#loaded, (r) => this.#probed(r));
@@ -720,11 +719,7 @@ export class TickwaveInset extends TickwaveElement {
     this.#laid = null;
     this.#onAnswers.clear();
     const plot = this.#plot;
-    plot.tracksShown = [];
-    plot.trackAnswers = [];
-    plot.trackKept = null;
-    plot.decodedPaint = new Map();
-    plot.decodedRoles = [];
+    plot.decoded = NOTHING_DECODED;
     plot.decodeHeld = alias !== null;
     this.#note.hidden = true;
     this.#layoutKey = "";
@@ -774,8 +769,7 @@ export class TickwaveInset extends TickwaveElement {
         if (this.#decode !== decode || !bound) return;
         this.#cited = decode.aliases?.annotations[0]?.analysis ?? -1;
         const info = bound.analyses.analyses[this.#cited];
-        this.#plot.tracksShown = info ? [specOf(info)] : [];
-        this.#plot.decodedRoles = info?.roles ?? [];
+        this.#plot.decoded = { ...this.#plot.decoded, specs: info ? [specOf(info)] : [], roles: info?.roles ?? [] };
         // A current alias has its item's span, and a missing one its anchor; a pending one's item
         // may be in a window decoded ahead of the pass.
         if (decode.aliases?.annotations[0]?.look === "pending") await this.#find(decode, alias);
@@ -843,7 +837,7 @@ export class TickwaveInset extends TickwaveElement {
     const lane = this.#decode === decode ? decode.answers[this.#cited]?.lane : undefined;
     if (!lane || lane.skipped) return;
     this.#laid = windowLayout(spec, lane);
-    this.#plot.tracksShown = [this.#laid.spec];
+    this.#plot.decoded = { ...this.#plot.decoded, specs: [this.#laid.spec] };
     this.#answers();
   }
 
@@ -896,9 +890,8 @@ export class TickwaveInset extends TickwaveElement {
   #answers(): void {
     const d = this.#decode;
     if (!d) return;
-    this.#plot.trackAnswers = this.#cited >= 0 ? [this.#onLayout(d.answers[this.#cited])] : [];
-    this.#plot.trackKept = this.#keptOf(d);
-    this.#plot.decodedPaint = d.paint;
+    const answers = this.#cited >= 0 ? [this.#onLayout(d.answers[this.#cited])] : [];
+    this.#plot.decoded = { ...this.#plot.decoded, answers, kept: this.#keptOf(d), paint: d.paint };
     this.#plot.invalidate();
     for (const f of [...this.#onAnswers]) f();
   }

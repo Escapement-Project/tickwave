@@ -10,7 +10,7 @@ import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { sameKey, countedAt, LANE_PX, NAME_LEFT, type Box } from "../render/decoded.ts";
+import { sameKey, countedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
@@ -205,9 +205,8 @@ export class Decoding {
     this.#plot.onTracksNeed = (w, width, columns, bit) => this.#decode?.ask(w, width, columns, bit);
     this.#plot.pruneKept = (drawn) => {
       const d = this.#decode;
-      if (!d) return null;
-      if (d.prune(drawn)) this.#plot.decodedPaint = d.paint;
-      return d.kept;
+      if (!d) return { kept: null };
+      return d.prune(drawn) ? { kept: d.kept, paint: d.paint } : { kept: d.kept };
     };
     // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
     this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving);
@@ -266,14 +265,8 @@ export class Decoding {
     this.#decode?.close();
     this.#decode = null;
     const plot = this.#plot;
-    plot.tracksShown = [];
-    plot.trackOrder = null;
-    plot.trackPreview = null;
+    plot.decoded = NOTHING_DECODED;
     this.#trackIds = [];
-    plot.trackAnswers = [];
-    plot.trackKept = null;
-    plot.decodedPaint = new Map();
-    plot.decodedRoles = [];
     plot.hoverItem = null;
     this.placeBoxWash();
     this.selectItem(null);
@@ -291,10 +284,8 @@ export class Decoding {
       changed: () => {
         if (this.#decode !== decode) return;
         const picked = plot.selectedItem;
-        if (picked && decode.answers[picked.analysis] && decode.answers[picked.analysis] !== plot.trackAnswers[picked.analysis]) void this.#refreshEnd(decode);
-        plot.trackAnswers = decode.answers;
-        plot.trackKept = decode.kept;
-        plot.decodedPaint = decode.paint;
+        if (picked && decode.answers[picked.analysis] && decode.answers[picked.analysis] !== plot.decoded.answers[picked.analysis]) void this.#refreshEnd(decode);
+        plot.decoded = { ...plot.decoded, answers: decode.answers, kept: decode.kept, paint: decode.paint };
         plot.invalidate();
         this.#panel.refresh();
       },
@@ -307,11 +298,9 @@ export class Decoding {
       },
       decoders: () => {
         if (this.#decode !== decode) return;
-        // What was drawn before a change of the analyses stands for none of them now.
-        plot.trackKept = decode.kept;
-        plot.decodedPaint = decode.paint;
-        // A track being moved was placed among analyses that may be others now.
-        plot.trackPreview = null;
+        // What was drawn before a change of the analyses stands for none of them now, and a track
+        // being moved was placed among analyses that may be others now.
+        plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, preview: null };
         this.#tracksOf(decode);
         this.placeTrackNames();
         void this.#reselect(decode);
@@ -333,11 +322,9 @@ export class Decoding {
     void decode.ready.then((bound) => {
       if (this.#decode !== decode) return;
       if (bound) {
-        plot.tracksShown = decode.specs;
-        plot.trackOrder = decode.order;
+        const roles = bound.analyses.analyses.flatMap((a) => a.roles);
+        plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers, roles };
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
-        plot.trackAnswers = decode.answers;
-        plot.decodedRoles = bound.analyses.analyses.flatMap((a) => a.roles);
         this.#showRecordLine(decode.line);
       }
       plot.decodeHeld = false;
@@ -384,19 +371,15 @@ export class Decoding {
   #tracksOf(decode: ViewDecode): void {
     const plot = this.#plot;
     const specs = decode.specs;
-    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.tracksShown, plot.trackOrder])) return;
+    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.decoded.specs, plot.decoded.order])) return;
     const ids = (decode.analyses?.analyses ?? []).map((a) => a.id);
     const was = this.#trackIds;
     const place = (k: number): number | null => {
       const at = ids.indexOf(was[k] ?? "");
       return at < 0 ? null : at;
     };
-    plot.tracksShown = specs;
-    plot.trackOrder = decode.order;
-    plot.trackAnswers = decode.answers;
-    plot.trackKept = decode.kept;
-    plot.decodedPaint = decode.paint;
-    plot.decodedRoles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
+    const roles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
+    plot.decoded = { ...plot.decoded, specs, order: decode.order, answers: decode.answers, kept: decode.kept, paint: decode.paint, roles };
     this.#trackIds = ids;
     const s = plot.selectedItem;
     const at = s ? place(s.analysis) : null;
@@ -777,7 +760,7 @@ export class Decoding {
         await this.#host.settled();
         // The reader chose another item meanwhile.
         if (this.#selectedItem?.citation !== sel.citation) return true;
-        step = seek.shown(!!this.#plot.trackAnswers[k]?.lane.density);
+        step = seek.shown(!!this.#plot.decoded.answers[k]?.lane.density);
       } else {
         const first = await decode.list(k, hidden, false, [0, 1], null);
         const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
@@ -1078,7 +1061,7 @@ export class Decoding {
   countedAt(k: number, x: number): { start: number; end: number } | null {
     const l = this.#plot.layout;
     if (!l || x < l.plotLeft || x > l.plotRight) return null;
-    return countedAt(this.#plot.trackAnswers[k] ?? null, x, (t) => this.#plot.xAt(t));
+    return countedAt(this.#plot.decoded.answers[k] ?? null, x, (t) => this.#plot.xAt(t));
   }
 
   /**
@@ -1342,8 +1325,8 @@ export class Decoding {
     const at = this.#siblingsOf(id);
     const plot = this.#plot;
     if (to === null || !a || !at) {
-      if (plot.trackPreview === null) return;
-      plot.trackPreview = null;
+      if (plot.decoded.preview === null) return;
+      plot.decoded = { ...plot.decoded, preview: null };
       this.#host.layout(true);
       return;
     }
@@ -1365,9 +1348,9 @@ export class Decoding {
     }
     const order = [...rest.slice(0, i), ...block, ...rest.slice(i)];
     const faded = new Set(block.map((j) => a.analyses[j].id));
-    const was = plot.trackPreview;
+    const was = plot.decoded.preview;
     if (was && was.order.join() === order.join() && [...was.faded].join() === [...faded].join()) return;
-    plot.trackPreview = { order, faded };
+    plot.decoded = { ...plot.decoded, preview: { order, faded } };
     this.#host.layout(true);
   }
 
@@ -1375,16 +1358,16 @@ export class Decoding {
    * until the move is made, so the tracks don't go back first; refused, they slide back. */
   async #landTrack(id: string, to: number): Promise<void> {
     const plot = this.#plot;
-    const preview = plot.trackPreview;
+    const preview = plot.decoded.preview;
     if (preview) {
-      plot.trackPreview = { order: preview.order, faded: new Set() };
+      plot.decoded = { ...plot.decoded, preview: { order: preview.order, faded: new Set() } };
       plot.invalidate();
     }
-    const landing = plot.trackPreview;
+    const landing = plot.decoded.preview;
     try {
       await this.#moveTrack(id, to);
     } finally {
-      if (plot.trackPreview === landing) this.#previewTrack(id, null);
+      if (plot.decoded.preview === landing) this.#previewTrack(id, null);
     }
   }
 
