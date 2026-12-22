@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import type { Annotation, Resolved } from "../src/annotations.ts";
 import { Plot, type Layout } from "../src/render/plot.ts";
 import type { Track } from "../src/render/track.ts";
+import { host } from "./plot-stub.ts";
 
 /** Annotations whose list counts the walks over it. */
 function counted(list: Partial<Annotation>[]): { annotations: Resolved; walks: () => number } {
@@ -25,7 +26,7 @@ const give = <K extends "tracks" | "layout">(plot: Plot, key: K, value: Plot[K])
 const tracks = (...names: string[]) => names.map((name) => ({ channel: { name } })) as unknown as Track[];
 
 test("the lane says its words only with no annotation on a shown channel, and walks the list only when that may have changed", () => {
-  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never);
+  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never, host());
   give(plot, "layout", { laneHeight: 58 } as Layout);
   const { annotations, walks } = counted([{ id: "on-swdio", channels: ["SWDIO"] }]);
   plot.annotate(annotations);
@@ -62,7 +63,7 @@ test("the lane says its words only with no annotation on a shown channel, and wa
 });
 
 test("a note's text is its number, then its label, an empty label as none", () => {
-  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never);
+  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never, host());
   const note = (id: string, label: string | null, values: Record<string, string> | null) =>
     ({ id, start: 5, end: null, label, values }) as Annotation;
   const notes = plot.noteIns([note("both", "Reset", { number: "3" }), note("empty", "", { number: "4" }), note("label", "Attach", null), note("none", null, null)]);

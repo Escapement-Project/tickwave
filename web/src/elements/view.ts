@@ -410,11 +410,20 @@ export class TickwaveView extends TickwaveElement {
       analogHeight: 72,
       noteRules: false,
       labelPx: 12,
+    }, {
+      onError: (e) => this.fail(e),
+      onRange: () => this.#layout(true),
+      onRecovered: (m) => this.forgetProblem(m),
+      onStall: (ms) => this.waiting(ms),
+      onDraw: () => {
+        this.#followFit();
+        this.#decoding.followTrackNames();
+        this.#drawn();
+        this.#rehover();
+        this.#editor.placeTrims();
+        this.#prober.probeIfMoved();
+      },
     });
-    this.#plot.onError = (e) => this.fail(e);
-    this.#plot.onRange = () => this.#layout(true);
-    this.#plot.onRecovered = (m) => this.forgetProblem(m);
-    this.#plot.onStall = (ms) => this.waiting(ms);
     this.#decoding = new Decoding({
       element: this,
       root: this.root,
@@ -527,14 +536,6 @@ export class TickwaveView extends TickwaveElement {
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
-    this.#plot.onDraw = () => {
-      this.#followFit();
-      this.#decoding.followTrackNames();
-      this.#drawn();
-      this.#rehover();
-      this.#editor.placeTrims();
-      this.#prober.probeIfMoved();
-    };
     this.#resize = new ResizeObserver(() => this.#sized());
     const on = (sel: string, f: () => void) => this.root.querySelector(sel)!.addEventListener("click", f);
     on(".toggle", () => {

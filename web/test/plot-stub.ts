@@ -1,6 +1,8 @@
 // Stand-ins for the browser under a Plot in node: a 2D context that takes every call and records
 // what it draws, and the frames and paths the plot asks for.
 
+import type { PlotHost } from "../src/render/plot.ts";
+
 /** What a context drew: each text, each stroke with the style, dash and width it took, and, where
  * the caller keeps them, each rectangle filled and each clip as the rectangles it took. */
 export interface Drawn {
@@ -56,6 +58,9 @@ export function browser(t: { after: (f: () => void) => void }): { frame: () => b
     },
   };
 }
+
+/** A plot's host that does nothing with what it is told, but for what a test sets on it. */
+export const host = (): { -readonly [K in keyof PlotHost]: PlotHost[K] } => ({ onDraw() {}, onRange() {}, onError() {}, onRecovered() {}, onStall() {} });
 
 /** Runs the frames the plot asks for, while `ms` pass. */
 export async function frames(frame: () => boolean, ms: number): Promise<void> {

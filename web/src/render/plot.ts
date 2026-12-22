@@ -369,10 +369,39 @@ export type Hit =
  * at in every state, and how they look. */
 export type AliasNotes = ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing" }>;
 
+/** What a plot tells the element it draws for. */
+export interface PlotHost {
+  onDraw(): void;
+  /** Called as a frame begins, once, when the element should lay the plot out again (`resize`):
+   * the layout was held for analog rows' bases that are all in now, or rows it gave no whole range
+   * have one now. Their scales' labels may widen the names column. Once a frame, so rows whose
+   * bases land a few at a time aren't laid out again for each. */
+  onRange(): void;
+  onError(e: unknown): void;
+  /** A problem `onError` reported that has gone: every track has read since. */
+  onRecovered(message: string): void;
+  /** Called with STALL_MS once a read has run that long, and with null once no read is running. */
+  onStall(waitedMs: number | null): void;
+}
+
+/** What a plot asks of the decode whose tracks it draws. */
+export interface TrackSource {
+  /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
+   * tracks' answer for it is asked for. */
+  need(window: { start: number; end: number }, width: number, columns: Columns, bit: number): void;
+  /** Called as a frame draws with answers kept, with the window it draws: those still to keep,
+   * which leaves out each whose window a newer answer's holds the window drawn in, and the paint
+   * where that changes it. */
+  prune(drawn: { start: number; end: number }): Partial<Decoded>;
+  /** Whether the tracks have their answer for where the view is: `settled` waits for it. */
+  settled(): boolean;
+}
+
 export class Plot {
   readonly canvas: HTMLCanvasElement;
   readonly #ctx: CanvasRenderingContext2D;
   readonly config: PlotConfig;
+  readonly #host: PlotHost;
   #info: RecordingInfo | null = null;
   #tracks: readonly Track[] = [];
   /** The name a channel shows under, by its recorded name, where the page renamed it. */
@@ -431,20 +460,13 @@ export class Plot {
   readonly #trackFade = new Map<string, { readonly from: number; readonly to: number; readonly t0: number }>();
   /** Whether the last frame drew a track on its way to its row or its opacity. */
   #tracksMoving = false;
-  /** Called as a frame draws with answers kept, with the window it draws: those still to keep,
-   * which leaves out each whose window a newer answer's holds the window drawn in, and the paint
-   * where that changes it. */
-  pruneKept: ((drawn: { start: number; end: number }) => Partial<Decoded>) | null = null;
+  /** Set once, by what decodes for the plot. */
+  trackSource: TrackSource | null = null;
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
    * every track's rows. */
   decodeHeld = false;
   /** The item selected, outlined. */
   selectedItem: Picked | null = null;
-  /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
-   * tracks' answer for it is asked for. */
-  onTracksNeed: ((window: { start: number; end: number }, width: number, columns: Columns, bit: number) => void) | null = null;
-  /** Whether the tracks have their answer for where the view is: `settled` waits for it. */
-  tracksSettled: () => boolean = () => true;
   /** The boxes the tracks drew last. */
   #boxes: Box[] = [];
   /** Row heights the reader set, by channel index; the others take the config's. */
@@ -467,12 +489,6 @@ export class Plot {
   /** Traces and notes are drawn only left of this x (CSS px); null draws everything. */
   reveal: number | null = null;
   #notes: readonly NoteOut[] = [];
-  onDraw: (() => void) | null = null;
-  /** Called as a frame begins, once, when the element should lay the plot out again (`resize`):
-   * the layout was held for analog rows' bases that are all in now, or rows it gave no whole range
-   * have one now. Their scales' labels may widen the names column. Once a frame, so rows whose
-   * bases land a few at a time aren't laid out again for each. */
-  onRange: (() => void) | null = null;
   /** Whether the layout gives some analog row no range. */
   #rangeless = false;
   /** Whether the layout was made while an analog row's base was out: the canvas keeps its size
@@ -481,13 +497,8 @@ export class Plot {
   #held = false;
   /** Whether a frame's `onRange` is running: the layout it makes is drawn by that frame. */
   #inFrame = false;
-  onError: ((e: unknown) => void) | null = null;
-  /** A problem `onError` reported that has gone: every track has read since. */
-  onRecovered: ((message: string) => void) | null = null;
   /** The failed reads reported, until every track reads again. */
   #notLoaded = new Set<string>();
-  /** Called with STALL_MS once a read has run that long, and with null once no read is running. */
-  onStall: ((waitedMs: number | null) => void) | null = null;
   #stallTimer: ReturnType<typeof setTimeout> | undefined;
   #stalled = false;
   #frame = 0;
@@ -497,10 +508,11 @@ export class Plot {
    * a new palette, which a face or a web font arriving brings, empties it. */
   #measureCache = new Map<string, number>();
 
-  constructor(canvas: HTMLCanvasElement, config: PlotConfig) {
+  constructor(canvas: HTMLCanvasElement, config: PlotConfig, host: PlotHost) {
     this.canvas = canvas;
     this.#ctx = canvas.getContext("2d")!;
     this.config = config;
+    this.#host = host;
   }
 
   get info(): RecordingInfo | null {
@@ -540,7 +552,7 @@ export class Plot {
             this.#watchStall();
             const error = notLoaded(e);
             this.#notLoaded.add(error.message);
-            this.onError?.(error);
+            this.#host.onError(error);
             // A failed base is in, for a held layout.
             this.invalidate();
           },
@@ -568,7 +580,7 @@ export class Plot {
   /** Once no track's last read failed, the failures reported are over. */
   #recovered(): void {
     if (this.#notLoaded.size === 0 || this.tracks.some((t) => t.failed)) return;
-    for (const message of this.#notLoaded) this.onRecovered?.(message);
+    for (const message of this.#notLoaded) this.#host.onRecovered(message);
     this.#notLoaded.clear();
   }
 
@@ -1204,7 +1216,7 @@ export class Plot {
       if (this.#held ? this.#ready() : this.#rangeless && this.layout?.rows.some((r) => r.track.channel.kind === "analog" && !r.range && this.wholeRange(r.track))) {
         this.#inFrame = true;
         try {
-          this.onRange?.();
+          this.#host.onRange();
         } finally {
           this.#inFrame = false;
         }
@@ -1222,9 +1234,9 @@ export class Plot {
     const ncols = Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
     const to = this.target;
     for (const t of this.tracks) t.need(to.start, to.end, (to.end - to.start) / ncols);
-    if (this.onTracksNeed && this.decoded.specs.length > 0) {
+    if (this.trackSource && this.decoded.specs.length > 0) {
       const width = l.plotRight - l.plotLeft;
-      this.onTracksNeed(to, width, trackColumns(to, width), this.bitPx());
+      this.trackSource.need(to, width, trackColumns(to, width), this.bitPx());
     }
   }
 
@@ -1232,7 +1244,7 @@ export class Plot {
   get settled(): boolean {
     if (this.#ease || this.#trackSlide || this.#tracksMoving) return false;
     const per = this.#perColumn();
-    return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per)) && this.tracksSettled();
+    return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per)) && (this.trackSource?.settled() ?? true);
   }
 
   /** Resolves after the first frame drawn with every row's data. */
@@ -1299,7 +1311,7 @@ export class Plot {
     this.#drawRules(lane, revealX);
 
     // Before the rows, whose paint leaves out what it drops.
-    if (this.decoded.kept && this.pruneKept) this.decoded = { ...this.decoded, ...this.pruneKept(this.view) };
+    if (this.decoded.kept && this.trackSource) this.decoded = { ...this.decoded, ...this.trackSource.prune(this.view) };
     // Rows, each group's under its head.
     this.#drawHeads();
     for (const r of l.rows) this.#drawRow(r, grid, revealX);
@@ -1332,7 +1344,7 @@ export class Plot {
     this.#drawMarks();
     this.#drawn = [performance.now() - began, this.#drawn[0], this.#drawn[1]];
 
-    this.onDraw?.();
+    this.#host.onDraw();
     this.#watchStall();
     if (this.#settledWaiters.length > 0 && this.settled) {
       const waiters = this.#settledWaiters;
@@ -1347,7 +1359,7 @@ export class Plot {
     if (since === Infinity) {
       if (this.#stalled) {
         this.#stalled = false;
-        this.onStall?.(null);
+        this.#host.onStall(null);
       }
       return;
     }
@@ -1355,7 +1367,7 @@ export class Plot {
     if (due > 0) this.#stallTimer = setTimeout(() => this.#watchStall(), due);
     else if (!this.#stalled) {
       this.#stalled = true;
-      this.onStall?.(STALL_MS);
+      this.#host.onStall(STALL_MS);
     }
   }
 

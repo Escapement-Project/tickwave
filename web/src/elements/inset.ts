@@ -234,29 +234,36 @@ export class TickwaveInset extends TickwaveElement {
       analogHeight: 56,
       noteRules: true,
       labelPx: 11,
+    }, {
+      onError: (e) => this.fail(e),
+      onRange: () => {
+        this.#layoutKey = "";
+        this.#layout();
+      },
+      onRecovered: (m) => this.forgetProblem(m),
+      onStall: (ms) => this.waiting(ms),
+      onDraw: () => {
+        this.#prober.probeIfMoved();
+        this.#mark();
+      },
     });
-    this.#plot.onError = (e) => this.fail(e);
-    this.#plot.onRange = () => {
-      this.#layoutKey = "";
-      this.#layout();
-    };
-    this.#plot.onRecovered = (m) => this.forgetProblem(m);
-    this.#plot.onStall = (ms) => this.waiting(ms);
     this.#hit = this.root.querySelector(".hit")!;
     this.#line = this.root.querySelector(".line")!;
     this.#reading = this.root.querySelector(".reading")!;
     this.#said = this.root.querySelector(".said")!;
     this.#note = this.root.querySelector(".decoded-note")!;
-    // While the alias's item is found, the window asked is the one it may lie in, not the plot's.
-    this.#plot.onTracksNeed = (w, width, columns, bit) => {
-      if (!this.#plot.decodeHeld) this.#decode?.ask(w, width, columns, bit);
+    this.#plot.trackSource = {
+      // While the alias's item is found, the window asked is the one it may lie in, not the plot's.
+      need: (w, width, columns, bit) => {
+        if (!this.#plot.decodeHeld) this.#decode?.ask(w, width, columns, bit);
+      },
+      prune: (drawn) => {
+        const d = this.#decode;
+        if (!d) return { kept: null };
+        return d.prune(drawn) ? { kept: this.#keptOf(d), paint: d.paint } : { kept: this.#keptOf(d) };
+      },
+      settled: () => (this.#decode?.settled(this.#plot.view) ?? true) && !this.#state()?.deriving,
     };
-    this.#plot.pruneKept = (drawn) => {
-      const d = this.#decode;
-      if (!d) return { kept: null };
-      return d.prune(drawn) ? { kept: this.#keptOf(d), paint: d.paint } : { kept: this.#keptOf(d) };
-    };
-    this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !this.#state()?.deriving;
     this.#prober = new Prober(this.#plot, () => this.#loaded, (r) => this.#probed(r));
     this.#opensAt = this.root.querySelector(".opens-at")!;
     this.#open = this.root.querySelector(".open")!;
@@ -270,10 +277,6 @@ export class TickwaveInset extends TickwaveElement {
     this.#open.addEventListener("pointerleave", () => this.#mark());
     this.#open.addEventListener("focus", () => this.#mark());
     this.#open.addEventListener("blur", () => this.#mark());
-    this.#plot.onDraw = () => {
-      this.#prober.probeIfMoved();
-      this.#mark();
-    };
     const hit = this.#hit;
     // A link's own drag would carry its address away instead.
     hit.draggable = false;

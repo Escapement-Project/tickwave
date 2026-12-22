@@ -204,14 +204,16 @@ export class Decoding {
     this.#columnWash = this.#root.querySelector(".column-wash")!;
     this.#boxWash = this.#root.querySelector(".box-wash")!;
     this.#recordLine = this.#root.querySelector(".record-line")!;
-    this.#plot.onTracksNeed = (w, width, columns, bit) => this.#decode?.ask(w, width, columns, bit);
-    this.#plot.pruneKept = (drawn) => {
-      const d = this.#decode;
-      if (!d) return { kept: null };
-      return d.prune(drawn) ? { kept: d.kept, paint: d.paint } : { kept: d.kept };
+    this.#plot.trackSource = {
+      need: (w, width, columns, bit) => this.#decode?.ask(w, width, columns, bit),
+      prune: (drawn) => {
+        const d = this.#decode;
+        if (!d) return { kept: null };
+        return d.prune(drawn) ? { kept: d.kept, paint: d.paint } : { kept: d.kept };
+      },
+      // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
+      settled: () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving),
     };
-    // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
-    this.#plot.tracksSettled = () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving);
   }
 
   /** The decode bound, if any. */
