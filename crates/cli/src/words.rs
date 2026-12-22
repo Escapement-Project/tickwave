@@ -2,6 +2,9 @@
 
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::drift;
+use tracing::{info, warn};
+
+use crate::TARGET;
 
 /// Every channel's blocks.
 pub fn blocks(h: &Header) -> u64 {
@@ -70,4 +73,22 @@ pub fn describe_drift(h: &Header, d: &drift::Drift) -> String {
         d.a.rms * 1e6,
         d.b.rms * 1e6,
     )
+}
+
+/// What repair or a re-cut says of the annotation lines it wrote again: each it left out, as it
+/// would not resolve, and, by generator, what it carried that this version doesn't know.
+pub struct Lines {
+    pub left_out: Vec<String>,
+    pub carried: Vec<String>,
+}
+
+impl Lines {
+    pub fn report(&self) {
+        for why in &self.left_out {
+            warn!(target: TARGET, "left out an annotation that would not resolve: {why}");
+        }
+        for what in &self.carried {
+            info!(target: TARGET, "{what}");
+        }
+    }
 }

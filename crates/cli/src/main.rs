@@ -16,26 +16,23 @@ mod persistence;
 mod progress;
 mod record;
 mod recording;
+mod recut;
 mod render;
+mod repair;
 mod sidecar;
 mod verify;
 mod words;
 
 use std::fs;
 use std::io::IsTerminal;
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use escapement_tickwave_format::header::Header;
-#[cfg(test)]
-use escapement_tickwave_format::repair::RepairError;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::convert::Keep;
 use escapement_tickwave_import::merge::{Anchor, parse_stretch};
-use escapement_tickwave_import::repair;
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::check_time;
 use tracing::{info, warn};
@@ -48,7 +45,7 @@ use crate::recording::read_footer;
 use crate::sidecar::{
     include_names, read_sidecar, resolve_files, resolve_sidecar, sidecar_beside, with_includes,
 };
-use crate::words::{annotations, blocks, seconds};
+use crate::words::annotations;
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -872,13 +869,13 @@ fn execute(command: Command, max: usize) -> Result<()> {
             file,
             output,
             level,
-        } => repair_file(&file, &output, level),
+        } => repair::repair_file(&file, &output, level),
         Command::Recut {
             input,
             output,
             block_kib,
             level,
-        } => recut_file(
+        } => recut::recut_file(
             &input,
             &output,
             WriteOptions::default()
@@ -921,109 +918,6 @@ fn execute(command: Command, max: usize) -> Result<()> {
             }
         }
     }
-}
-
-fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
-    let len = fs::metadata(file)
-        .with_context(|| format!("reading {}", file.display()))?
-        .len();
-    let repaired =
-        match repair::repair_file(file, output, level, &mut |_| ControlFlow::Continue(())) {
-            Ok(repaired) => repaired,
-            Err(e @ (repair::Error::Shaped | repair::Error::Damaged { .. })) => {
-                bail!("{} {e}", file.display())
-            }
-            Err(repair::Error::Repair(e)) => {
-                return Err(e).with_context(|| format!("repairing {}", file.display()));
-            }
-            Err(repair::Error::Recut(e)) => {
-                return Err(e).with_context(|| format!("re-cutting {}", file.display()));
-            }
-            Err(e) => return Err(e.into()),
-        };
-    for g in &repaired.generated {
-        info!(target: TARGET, "{}: {}", g.path.display(), annotations(g.lines));
-    }
-    Lines {
-        left_out: repaired.left_out,
-        carried: repaired.carried,
-    }
-    .report();
-    let h = &repaired.header;
-    match repaired.made {
-        repair::Made::Kept { bytes } => info!(
-            target: TARGET,
-            "{}: {bytes} of {len} bytes kept, {} blocks to {}, {}",
-            output.display(),
-            blocks(h),
-            seconds(h.length, h),
-            h.content_id
-        ),
-        repair::Made::Recut { why } => info!(
-            target: TARGET,
-            "{}: re-cut, as {why}; {} blocks to {}, {}",
-            output.display(),
-            blocks(h),
-            seconds(h.length, h),
-            h.content_id
-        ),
-        _ => {}
-    }
-    Ok(())
-}
-
-/// What repair or a re-cut says of the annotation lines it wrote again: each it left out, as it
-/// would not resolve, and, by generator, what it carried that this version doesn't know.
-struct Lines {
-    left_out: Vec<String>,
-    carried: Vec<String>,
-}
-
-impl Lines {
-    fn report(&self) {
-        for why in &self.left_out {
-            warn!(target: TARGET, "left out an annotation that would not resolve: {why}");
-        }
-        for what in &self.carried {
-            info!(target: TARGET, "{what}");
-        }
-    }
-}
-
-fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> {
-    let len = fs::metadata(input)
-        .with_context(|| format!("reading {}", input.display()))?
-        .len();
-    let started = Instant::now();
-    let recut = match repair::recut_file(input, output, options, &mut |_| ControlFlow::Continue(()))
-    {
-        Ok(recut) => recut,
-        Err(repair::Error::Shaped) => bail!(
-            "{} is cut off, and it states the spans its channels keep, as a moved, trimmed or \
-             merged recording does, so it isn't finished: make it again from its sources",
-            input.display()
-        ),
-        Err(repair::Error::Recut(e)) => {
-            return Err(e).with_context(|| format!("re-cutting {}", input.display()));
-        }
-        Err(e) => return Err(e.into()),
-    };
-    Lines {
-        left_out: recut.left_out,
-        carried: recut.carried,
-    }
-    .report();
-    info!(
-        target: TARGET,
-        "{}: {:.2} MB from {:.2} MB, {} blocks, {} in {:.1} s",
-        output.display(),
-        fs::metadata(output)?.len() as f64 / 1e6,
-        len as f64 / 1e6,
-        blocks(&recut.header),
-        recut.header.content_id,
-        started.elapsed().as_secs_f64()
-    );
-    Ok(())
 }
 
 /// A file's name, as the viewer is given it.
@@ -1183,8 +1077,7 @@ mod tests {
     use crate::verify::verify_file;
 
     use escapement_tickwave_format::header::{ChannelHeader, ChannelKind, SourceHeader};
-    use escapement_tickwave_format::model::{Recording, SourceFormat};
-    use escapement_tickwave_format::recut::Recutter;
+    use escapement_tickwave_format::model::SourceFormat;
 
     /// A recording's header at 1 GS/s, 1 ms long, with digital SWCLK and SWDIO.
     pub(crate) fn header() -> Header {
@@ -1628,243 +1521,6 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_or_trimmed_recording_cut_off_is_refused_and_a_whole_one_repairs() {
-        let dir = tempfile::tempdir().unwrap();
-        let source =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let session = sigrok_at(&source);
-        let converted = |name: &str, flags: &[&str]| {
-            let path = dir.path().join(name);
-            // Small blocks, so a file cut off part way still holds whole ones.
-            let common = common(
-                &[
-                    &["sigrok", "x.sr", "-o", "x.tickwave", "--block-kib", "1"],
-                    flags,
-                ]
-                .concat(),
-            );
-            convert(&session, &[], None, &path, &common).unwrap();
-            fs::read(path).unwrap()
-        };
-        let shaped = converted(
-            "shaped.tickwave",
-            &["--offset", "D0=-5", "--keep", "A0=100.."],
-        );
-        let whole = converted("whole.tickwave", &[]);
-        for percent in [40, 70, 99] {
-            let cut = |file: &[u8], name: &str| {
-                let path = dir.path().join(format!("{name}-{percent}.tickwave"));
-                fs::write(&path, &file[..file.len() * percent / 100]).unwrap();
-                path
-            };
-            let input = cut(&shaped, "shaped");
-            let output = dir
-                .path()
-                .join(format!("shaped-{percent}-repaired.tickwave"));
-            let err = repair_file(&input, &output, 3).expect_err("refused");
-            assert_eq!(
-                err.to_string(),
-                format!(
-                    "{} states the spans its channels keep, as a moved, trimmed or merged \
-                     recording does, so it isn't repaired: make it again from its sources",
-                    input.display()
-                )
-            );
-            let mut partial = output.clone().into_os_string();
-            partial.push(".partial");
-            assert!(!output.exists() && !Path::new(&partial).exists());
-
-            let input = cut(&whole, "whole");
-            let output = dir
-                .path()
-                .join(format!("whole-{percent}-repaired.tickwave"));
-            repair_file(&input, &output, 3).unwrap();
-            let (_, _, head) = read_footer(&output).unwrap();
-            assert!(head.header.channels.iter().all(|c| c.shaping.is_whole()));
-            // The converter closes a sparse channel's one block at the finish. D0 and D7, high
-            // at their start, have none before the 40 % cut: never known there, their declared
-            // level kept.
-            if percent == 40 {
-                for name in ["D0", "D7"] {
-                    let c = head
-                        .header
-                        .channels
-                        .iter()
-                        .find(|c| c.name == name)
-                        .unwrap();
-                    let ChannelKind::Digital { initial, end, .. } = c.data else {
-                        panic!("{name} is digital")
-                    };
-                    assert!(initial, "{name}");
-                    assert_eq!(Some(end), head.header.start(0), "{name}");
-                }
-            }
-        }
-    }
-
-    /// The energy fixture cut halfway: DIO0's loss record lies before the cut, and an annotation
-    /// after it takes the length past the loss's end, so repair can't keep the record. `repair`
-    /// re-cuts the file instead, to the content `recut` gives, and the copy reads in order.
-    #[test]
-    fn repair_re_cuts_a_file_whose_gap_record_before_the_cut_cant_stay() {
-        use escapement_tickwave_format::decode::Footer;
-        use escapement_tickwave_format::reader::{Ending, Reader};
-        let dir = tempfile::tempdir().unwrap();
-        let energy = fs::read(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures/energy.tickwave"),
-        )
-        .unwrap();
-        let at = Footer::parse_file(&energy).unwrap().trailer.footer_offset as usize / 2;
-        assert!(matches!(
-            escapement_tickwave_format::repair::repair(&energy[..at], 3),
-            Err(RepairError::GapRecordKept { .. })
-        ));
-        let input = dir.path().join("cut.tickwave");
-        fs::write(&input, &energy[..at]).unwrap();
-        let output = dir.path().join("rec.tickwave");
-        repair_file(&input, &output, 3).unwrap();
-        let recut = dir.path().join("recut.tickwave");
-        recut_file(&input, &recut, WriteOptions::default()).unwrap();
-        let id = |p: &Path| read_footer(p).unwrap().2.header.content_id;
-        assert_eq!(id(&output), id(&recut));
-        let mut r = Reader::default();
-        r.feed(&fs::read(&output).unwrap());
-        while r.next_event().unwrap().is_some() {}
-        assert_eq!(r.end().unwrap(), Ending::Complete);
-        assert!(dir.path().join("rec.verge.jsonl").is_file());
-    }
-
-    /// A cut-off file whose annotation record names the generator `x/../../escaped`, beside a
-    /// folder `rec.x`: its file, `rec.x/../../escaped.jsonl`, would lie outside the output's
-    /// folder. Repair refuses it and writes nothing; a plain name repairs.
-    #[test]
-    fn a_generator_name_from_the_file_names_nothing_outside_the_output_s_folder() {
-        use escapement_tickwave_format::decode::Footer;
-        use escapement_tickwave_format::record::{self, Kind};
-        let dir = tempfile::tempdir().unwrap();
-        let source =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let session = sigrok_at(&source);
-        let whole = dir.path().join("whole.tickwave");
-        let common = common(&["sigrok", "x.sr", "-o", "x.tickwave"]);
-        convert(&session, &[], None, &whole, &common).unwrap();
-        let mut file = fs::read(&whole).unwrap();
-        let footer = Footer::parse_file(&file).unwrap();
-        file.truncate(footer.trailer.footer_offset as usize);
-        let out = dir.path().join("a").join("b");
-        fs::create_dir_all(out.join("rec.x")).unwrap();
-        let escaped = dir.path().join("a").join("escaped.jsonl");
-        let output = out.join("rec.tickwave");
-        for source in ["x", "x/../../escaped"] {
-            let mut cut = file.clone();
-            let a = record::Annotation {
-                source: source.into(),
-                line: r#"{"id":"m","start":1}"#.into(),
-            };
-            record::write(&mut cut, Kind::Annotation, &[&a.to_payload()]);
-            let input = dir.path().join("cut.tickwave");
-            fs::write(&input, &cut).unwrap();
-            let got = repair_file(&input, &output, 3);
-            assert!(!escaped.exists(), "{source}: wrote {}", escaped.display());
-            if source == "x" {
-                got.unwrap();
-                assert!(out.join("rec.x.jsonl").exists());
-                fs::remove_file(&output).unwrap();
-            } else {
-                let err = format!("{:#}", got.expect_err("refused"));
-                assert!(err.contains("generator name"), "{err}");
-                assert!(!output.exists());
-            }
-        }
-    }
-
-    /// The generator file repair writes beside the copy: the head with the copy's content id,
-    /// then each line in the order it came, one whose span ends past the length ending there.
-    #[test]
-    fn repair_writes_each_generator_s_file_from_the_copy_held_to_its_length() {
-        use escapement_tickwave_format::decode::Footer;
-        use escapement_tickwave_format::record::{self, Kind};
-        let dir = tempfile::tempdir().unwrap();
-        let source =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let session = sigrok_at(&source);
-        let whole = dir.path().join("whole.tickwave");
-        let common = common(&["sigrok", "x.sr", "-o", "x.tickwave"]);
-        convert(&session, &[], None, &whole, &common).unwrap();
-        let mut cut = fs::read(&whole).unwrap();
-        let footer = Footer::parse_file(&cut).unwrap();
-        cut.truncate(footer.trailer.footer_offset as usize);
-        let lines = [
-            r#"{"id":"c","start":3}"#,
-            r#"{"id":"a","start":1,"end":4000000000000}"#,
-            r#"{"id":"b","start":2}"#,
-        ];
-        for line in lines {
-            let a = record::Annotation {
-                source: "x".into(),
-                line: line.into(),
-            };
-            record::write(&mut cut, Kind::Annotation, &[&a.to_payload()]);
-        }
-        let input = dir.path().join("cut.tickwave");
-        fs::write(&input, &cut).unwrap();
-        let output = dir.path().join("rec.tickwave");
-        repair_file(&input, &output, 3).unwrap();
-        let (_, _, head) = read_footer(&output).unwrap();
-        let length = head.header.length;
-        assert!(length < 4_000_000_000_000, "{length}");
-        let want = format!(
-            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"x\",\"recording_id\":\"{}\"}}\n\
-             {}\n{{\"end\":{length},\"id\":\"a\",\"start\":1}}\n{}\n",
-            head.header.content_id, lines[0], lines[2]
-        );
-        assert_eq!(
-            fs::read_to_string(dir.path().join("rec.x.jsonl")).unwrap(),
-            want
-        );
-        let mut partial = dir.path().join("rec.x.jsonl").into_os_string();
-        partial.push(".partial");
-        assert!(!Path::new(&partial).exists());
-    }
-
-    /// Generators x, y and z, and a folder where y's file goes: renaming y's fails. x's file,
-    /// renamed before, stays; no `.partial` file is left, y's or z's.
-    #[test]
-    fn a_failed_rename_of_a_generator_file_leaves_no_partial_file() {
-        use escapement_tickwave_format::decode::Footer;
-        use escapement_tickwave_format::record::{self, Kind};
-        let dir = tempfile::tempdir().unwrap();
-        let source =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-mixed.sr");
-        let session = sigrok_at(&source);
-        let whole = dir.path().join("whole.tickwave");
-        let common = common(&["sigrok", "x.sr", "-o", "x.tickwave"]);
-        convert(&session, &[], None, &whole, &common).unwrap();
-        let mut cut = fs::read(&whole).unwrap();
-        let footer = Footer::parse_file(&cut).unwrap();
-        cut.truncate(footer.trailer.footer_offset as usize);
-        for source in ["x", "y", "z"] {
-            let a = record::Annotation {
-                source: source.into(),
-                line: r#"{"id":"m","start":1}"#.into(),
-            };
-            record::write(&mut cut, Kind::Annotation, &[&a.to_payload()]);
-        }
-        let input = dir.path().join("cut.tickwave");
-        fs::write(&input, &cut).unwrap();
-        fs::create_dir(dir.path().join("rec.y.jsonl")).unwrap();
-        let err = repair_file(&input, &dir.path().join("rec.tickwave"), 3).expect_err("refused");
-        assert!(format!("{err:#}").contains("rec.y.jsonl"), "{err:#}");
-        assert!(dir.path().join("rec.x.jsonl").is_file());
-        let partials: Vec<_> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".partial"))
-            .collect();
-        assert!(partials.is_empty(), "{partials:?}");
-    }
-
-    #[test]
     fn a_sidecar_named_that_is_not_there_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let recording = dir.path().join("rec.tickwave");
@@ -1873,83 +1529,5 @@ mod tests {
             .err()
             .expect("refused");
         assert!(e.to_string().starts_with("reading "), "{e}");
-    }
-
-    /// A recut whose last `consume` leaves bytes in the output: the finish's tail holds them, so
-    /// the copy holds them once and reads back.
-    #[test]
-    fn a_recut_writes_what_its_last_feed_left_waiting_once() {
-        use escapement_tickwave_format::model::{Analog, Channel, ChannelData, Ratio, Samples};
-        let dir = tempfile::tempdir().unwrap();
-        let mut x = 0x2545_f491_4f6c_dd1du64;
-        // Blocks of 1,024 samples in and out: each output block one slice, so the one the last
-        // input block's promise closes is still to compress when the last feed ends.
-        let n = 200 * 1024u64;
-        let samples: Vec<f32> = (0..n)
-            .map(|_| {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                (x % 4096) as f32
-            })
-            .collect();
-        let tb = escapement_tickwave_format::model::Ratio::integer(1_000_000).unwrap();
-        let bytes = escapement_tickwave_format::encode::encode(
-            Recording {
-                timebase: tb,
-                length: n as i64,
-                channels: vec![Channel {
-                    name: "A".into(),
-                    source_name: "a".into(),
-                    source: 0,
-                    data: ChannelData::Analog(Analog {
-                        unit: "V".into(),
-                        first: 0,
-                        period: Ratio::ONE,
-                        count: n,
-                        breaks: Vec::new(),
-                        significant: None,
-                        samples: Samples::F32(Box::new(samples.into_iter())),
-                        lost_before: 0,
-                        lost_after: 0,
-                        phase: None,
-                    }),
-                    shaping: Default::default(),
-                }],
-                derived: Vec::new(),
-                sources: vec![escapement_tickwave_format::model::Source::new(
-                    SourceFormat::Other("probe".into()),
-                    tb,
-                )],
-            },
-            &{
-                let mut o = escapement_tickwave_format::encode::Options::default();
-                o.level = 1;
-                o.block_bytes = 4 << 10;
-                o
-            },
-        )
-        .unwrap();
-        let input = dir.path().join("in.tickwave");
-        fs::write(&input, &bytes).unwrap();
-        let options = WriteOptions::default()
-            .with_level(1)
-            .with_block_bytes(4 << 10);
-        // The case: recut_file's loop, as its reads come, leaves bytes waiting.
-        let mut r = Recutter::new(options.clone());
-        for chunk in bytes.chunks(1 << 20) {
-            r.feed(chunk).unwrap();
-            let n = r.output().len();
-            r.consume(n);
-        }
-        assert!(
-            !r.output().is_empty(),
-            "nothing waits after the last consume"
-        );
-        let output = dir.path().join("out.tickwave");
-        recut_file(&input, &output, options).unwrap();
-        let (_, _, head) = read_footer(&output).unwrap();
-        let (_, _, was) = read_footer(&input).unwrap();
-        assert_eq!(head.header.content_id, was.header.content_id);
     }
 }
