@@ -891,6 +891,12 @@ impl Capture {
         self.viewer.answer().is_some()
     }
 
+    /// Whether cursor A is placed, its search for an edge to snap to done.
+    #[cfg(test)]
+    pub fn placed_a(&self) -> bool {
+        self.cursors.resolved_ticks()[0].is_some()
+    }
+
     /// Whether the plot's data has been on its way for `crate::STALL` seconds of input time at
     /// `now`, by the last frame's account.
     pub fn stalled(&self, now: f64) -> bool {
