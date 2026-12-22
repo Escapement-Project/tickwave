@@ -25,7 +25,7 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never);
   plot.layout = { laneHeight: 58 } as Layout;
   const { annotations, walks } = counted([{ id: "on-swdio", channels: ["SWDIO"] }]);
-  plot.annotations = annotations;
+  plot.annotate(annotations);
   plot.tracks = tracks("SWCLK");
   // While the annotations load: no words, and no walk.
   assert.equal(plot.laneSays(), null);
@@ -44,16 +44,16 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   assert.equal(walks(), 2);
   // Another list, as a reannotate makes: walked again.
   const again = counted([{ id: "on-swdio", channels: ["SWDIO"] }]);
-  plot.annotations = again.annotations;
+  plot.annotate(again.annotations);
   plot.tracks = tracks("SWCLK");
   assert.equal(plot.laneSays(), "No annotations on the channels shown");
   assert.equal(again.walks(), 1);
   // A recording-wide annotation falls on every channel.
   const wide = counted([{ id: "all", channels: null }]);
-  plot.annotations = wide.annotations;
+  plot.annotate(wide.annotations);
   assert.equal(plot.laneSays(), null);
   // No lane laid out: nothing to say.
-  plot.annotations = annotations;
+  plot.annotate(annotations);
   plot.layout = { laneHeight: 0 } as Layout;
   assert.equal(plot.laneSays(), null);
 });

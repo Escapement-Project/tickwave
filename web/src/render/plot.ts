@@ -365,6 +365,10 @@ export type Hit =
   | { readonly area: "axis" }
   | { readonly area: "none" };
 
+/** The aliases of decoded items among the annotations, by id: the anchor their lane and label sit
+ * at in every state, and how they look. */
+export type AliasNotes = ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing" }>;
+
 export class Plot {
   readonly canvas: HTMLCanvasElement;
   readonly #ctx: CanvasRenderingContext2D;
@@ -373,10 +377,8 @@ export class Plot {
   tracks: Track[] = [];
   /** The name a channel shows under, by its recorded name, where the page renamed it. */
   shownNames: ReadonlyMap<string, string> = new Map();
-  annotations: Resolved | null = null;
-  /** The aliases of decoded items among the annotations, by id: the anchor their lane and label sit
-   * at in every state, and how they look. */
-  aliasNotes: ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing" }> = new Map();
+  #annotations: Resolved | null = null;
+  #aliasNotes: AliasNotes = new Map();
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
   /** Where each decoded track's grip and ⋯ end, CSS px from the canvas's left, by its analysis's id,
@@ -610,6 +612,17 @@ export class Plot {
     return w;
   }
 
+  get annotations(): Resolved | null {
+    return this.#annotations;
+  }
+
+  /** Draws `annotations`, with the `aliases` among them, from the next frame on, which it doesn't
+   * ask for. */
+  annotate(annotations: Resolved, aliases: AliasNotes = new Map()): void {
+    this.#annotations = annotations;
+    this.#aliasNotes = aliases;
+  }
+
   /** Annotations the lane draws. */
   laneNotes(): Annotation[] {
     const r = this.annotations;
@@ -620,7 +633,7 @@ export class Plot {
   /** The lane's notes as it lays them out: each annotation's text (`noteText`), an alias of a
    * decoded item at its anchor. */
   noteIns(lane: readonly Annotation[]): NoteIn[] {
-    return lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: noteText(a) || null, at: this.aliasNotes.get(a.id)?.anchor }));
+    return lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: noteText(a) || null, at: this.#aliasNotes.get(a.id)?.anchor }));
   }
 
   /** What the lane says for itself: `emptyLane` where no annotation, drawn in the lane or painting
@@ -2252,7 +2265,7 @@ export class Plot {
         ctx.fillRect(n.left - 3, y, n.right - n.left + 6, LANE_ROW);
       }
       // An alias of a decoded item: pending, pale and dashed; missing, dashed in the attention ink.
-      const look = this.aliasNotes.get(n.id)?.look ?? "current";
+      const look = this.#aliasNotes.get(n.id)?.look ?? "current";
       const ink = look === "missing" ? p.attention : emphasised ? p.ink : p.ink2;
       // Pending, as a provisional window's items; pending or missing, dashed as egui's markers.
       ctx.globalAlpha = look === "pending" ? PALE : 1;

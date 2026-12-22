@@ -1103,8 +1103,7 @@ export class TickwaveView extends TickwaveElement {
     const shown = this.#decoding.annotationsOf(l);
     const annotated = this.#plot.annotations !== shown;
     if (annotated) {
-      this.#plot.annotations = shown;
-      this.#plot.aliasNotes = this.#decoding.aliasNotes();
+      this.#plot.annotate(shown, this.#decoding.aliasNotes());
       this.storedColourChanged();
       this.#renderKey();
       this.#plot.focus = null;

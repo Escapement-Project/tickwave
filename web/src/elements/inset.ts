@@ -688,7 +688,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#overlaysKey = recordingKey;
       this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));
     }
-    this.#plot.annotations = l.annotations;
+    this.#plot.annotate(l.annotations);
     this.storedColourChanged();
     this.#plot.focus = a?.id ?? null;
     this.#readable = getComputedStyle(this).pointerEvents !== "none";

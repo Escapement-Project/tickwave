@@ -273,8 +273,7 @@ export class Decoding {
     this.#panel.reset();
     this.#showRecordLine(null, true);
     this.#merged = null;
-    plot.annotations = l.annotations;
-    plot.aliasNotes = new Map();
+    plot.annotate(l.annotations);
     const target = key ? decodeTarget(l.src) : null;
     plot.decodeHeld = target !== null;
     if (!target) return;
@@ -419,8 +418,7 @@ export class Decoding {
   aliased(): void {
     const l = this.#host.loaded();
     if (l) {
-      this.#plot.annotations = this.annotationsOf(l);
-      this.#plot.aliasNotes = this.aliasNotes();
+      this.#plot.annotate(this.annotationsOf(l), this.aliasNotes());
       this.#plot.invalidate();
       this.#host.renderKinds();
       this.#host.renderSteps();
