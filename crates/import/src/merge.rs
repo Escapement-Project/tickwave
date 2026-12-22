@@ -276,6 +276,12 @@ impl Input {
             check,
         })
     }
+
+    /// Where channel `channel`'s source's ticks lie on the recording's own axis; None for one past
+    /// the last, or a source whose ticks the axis can't place.
+    pub fn mapping(&self, channel: usize) -> Option<Mapping> {
+        input_mapping(&self.recording, self.recording.channels.get(channel)?)
+    }
 }
 
 #[derive(Clone, Debug, Default)]

@@ -2633,6 +2633,9 @@ impl<'a> Graph<'a> {
         let shape = self.shape.as_deref()?;
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
+        if !memory.holding {
+            self.viewer.trims(shape.trims());
+        }
         if !memory.holding && self.viewer.asked().as_deref() != Some(&live[..]) {
             self.viewer.shape(live.clone());
             (memory.rest, memory.measured) = (None, None);

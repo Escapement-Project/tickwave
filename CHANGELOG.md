@@ -37,13 +37,14 @@ which `STEP_PIXELS` sets for a host stepping between frames.
 Save on the Open page takes a channel's move and a merge's alignment of any number of ticks, at
 any sample rate.
 
-On the Open page and in `tickwave-viewer`, decoders on a shaped capture read its channels moved, as
-the view draws them and as the recording Save writes holds them. They start again once a move
-settles, at a grip's let-go, an arrow key's release or a typed Time, and keep the panel, its dialog
-and the decoders as set. A decoded item's citation follows its channels' ticks, so an item selected
-on a moved channel goes. In a merge, a channel's own move lands on a whole number of its own
-instrument's ticks, as Save writes it, and an alignment takes any tick. A persistence view on a shaped capture folds nothing while a
-channel is moved, and says it folds the capture as converted.
+On the Open page and in `tickwave-viewer`, decoders on a shaped capture read its channels moved and
+trimmed, as the recording Save writes holds them. They start again once a move or a trim settles: as
+you let go of a grip, a trim bar or a key, type a Time, or trim to the selection. The panel, its
+dialog and the decoders stay as set. A decoded item's citation follows its channels' ticks, so an
+item selected on a moved channel goes, and so does one a trim leaves out. In a merge, a channel's
+own move lands on a whole number of its own instrument's ticks, as Save writes it, and an alignment
+takes any tick. A persistence view on a shaped capture folds nothing while a channel is moved or
+trimmed, and says it folds the capture as converted.
 
 A merge's progress, on the Open page and in `tickwave merge`, stays within its total. Where a
 conversion trims a channel, its progress counts only the items it keeps.
@@ -72,6 +73,10 @@ lands on whole ticks of its source (`ShapeState::landed`). `Graph::names` shows 
 the host gives. The view crate's `Recording::moved` reads a recording with its channels moved,
 through the same bytes and cache. It puts a move of whole source ticks on the source's timeline, as
 the recording Save writes keeps it, so channels moved apart by whole ticks still decode together.
+`Recording::shaped` takes trims beside the moves, a `shape::ChannelShape` a channel, for a decoder
+to read. `Recording::trim` gives the span a channel is trimmed to. A read that doesn't follow a trim,
+such as a query, refuses with `Error::Trimmed`, and a recording still being written takes no trim
+(`Error::TrimLive`). `ShapeState::shaped` gives the shape in that form.
 The view crate's `shape` module gives the editor's rules: where a drag snaps, what a trim keeps,
 how far a key moves a grip or a bar, and where a channel's own move lands (`on_source_ticks`).
 `Decode::restart` binds a decode again on its worker over what its opener opens now, such as the
@@ -81,7 +86,8 @@ moved puts apart by part of their source's tick (`BindWire::Apart`).
 
 The import crate's `capture` module describes a capture's channels, and converts or reads it, as
 `tickwave convert` does. A `convert::Progress` can give a stop flag, which ends a conversion with
-`convert::Error::Stopped` and a merge with `merge::Error::Stopped`. The format crate's
+`convert::Error::Stopped` and a merge with `merge::Error::Stopped`. `merge::Input::mapping` says where
+a channel's source's ticks lie in the recording it comes from. The format crate's
 `Writer::copy_block` takes a block whole from another recording of the same source, writing its
 frame as it is, and `encode::Options::copied` gives the encoder a channel's blocks to take that way.
 Rust callers matching the import crate's `convert::Error` or `merge::Error`, or the format crate's

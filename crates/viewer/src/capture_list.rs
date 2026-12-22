@@ -15,8 +15,9 @@ use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::view::ChannelKind;
-use escapement_tickwave_egui::view::format::{mapping::axis_ratio, model::Ratio};
-use escapement_tickwave_egui::view::shape::held_keep;
+use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
+use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
 use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState};
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::{Found, Settings};
@@ -33,7 +34,7 @@ use crate::convert::{Converting, Progress};
 use crate::files::Kind;
 use crate::lines::live;
 use crate::merge::Merging;
-use crate::merge_settings::{MergingInput, MergingRow, merge_settings};
+use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
 use crate::source::filename;
 
@@ -123,6 +124,9 @@ pub struct Shaping {
     /// Where each of the recording's channels' data lies, in its own ticks: what a trim keeps
     /// within. None for one this version can't read.
     spans: Vec<Option<Range<i64>>>,
+    /// Where Save lands each merged channel's trim, by channel. None for a capture's, whose ticks
+    /// are its source's.
+    landings: Vec<Option<Landing>>,
     timebase: Ratio,
     /// What shaping last couldn't do, in the Open page's words, until it next does something.
     pub problem: Option<String>,
@@ -298,6 +302,7 @@ impl Shaping {
             stored: stored(codes),
             shape: ShapeState::default(),
             spans,
+            landings: Vec::new(),
             timebase,
             problem: None,
             recording: first.recording.clone(),
@@ -313,16 +318,27 @@ impl Shaping {
     /// The list of what `merging` merged into the recording `recording`, a head row a recording
     /// with its channels' rows under it, every channel taken under its name in the merge with the
     /// converter's defaults. A derived channel has no row: it shows while its operands are
-    /// taken. `channels` are the recording's channels, `spans` where each one's data lies, and
-    /// `timebase` its ticks a second.
+    /// taken. `channels` are the recording's channels, `spans` where each one's data lies,
+    /// `mappings` where each one's source's ticks lie, and `timebase` its ticks a second.
     pub fn merging(
         merging: &Merging,
         recording: String,
         channels: &[ChannelInfo],
         spans: Vec<Option<Range<i64>>>,
+        mappings: &[Option<Mapping>],
         timebase: Ratio,
     ) -> Self {
         let inputs = &merging.inputs;
+        let landing = |(info, merged): (&ChannelInfo, &Option<Mapping>)| {
+            let c = merging.channels.iter().find(|c| c.name == info.name)?;
+            let q = axis_ratio(Ratio::ONE, timebase, inputs.get(c.input)?.timebase)?;
+            Some(Landing {
+                q,
+                own: c.mapping?,
+                merged: (*merged)?,
+            })
+        };
+        let landings = channels.iter().zip(mappings).map(landing).collect();
         let facts: Vec<(&str, Ratio, Ratio)> = (inputs.iter())
             .map(|i| (i.name.as_str(), i.timebase, i.step))
             .collect();
@@ -374,6 +390,7 @@ impl Shaping {
             stored: String::new(),
             shape: ShapeState::default(),
             spans,
+            landings,
             timebase,
             problem: None,
             recording,
@@ -442,6 +459,20 @@ impl Shaping {
             offsets,
             keeps,
         })
+    }
+
+    /// Each channel moved or trimmed, as the recording Save writes has it: the shape, a merge's
+    /// trims landed where Save lands them.
+    pub fn as_saved(&self) -> Vec<ChannelShape> {
+        let mut shape = self.shape.shaped();
+        for s in &mut shape {
+            if let Some(Some(landing)) = self.landings.get(s.channel)
+                && let Some(keep) = &mut s.keep
+            {
+                *keep = landing.at(keep.start)..landing.at(keep.end);
+            }
+        }
+        shape
     }
 
     /// The list or the view differs from what the first conversion took, or can't be saved as it
