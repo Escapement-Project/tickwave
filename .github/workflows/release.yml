@@ -166,6 +166,10 @@ jobs:
 
       - run: cargo build --release --locked -p escapement-tickwave-viewer --target ${{ matrix.target }}
 
+      # ci.yml tests the viewer on Linux alone.
+      - if: runner.os != 'Linux'
+        run: cargo test --locked --no-fail-fast -p escapement-tickwave-viewer -p escapement-tickwave-desktop
+
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about
