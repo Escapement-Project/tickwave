@@ -294,16 +294,17 @@ export class ViewDecode {
   }
 
   /** Resolves at the next window answered over tick `at` with no chain still deriving it and
-   * analysis `analysis`'s items derived there, not counted and not ahead of the pass: where the
-   * decode holds its item at `at` as it now is, or holds none. A window decoded ahead of the pass
-   * starts without what came before it, so its items can start elsewhere than the pass's do and be
-   * keyed otherwise; it is decoded again once the pass is past it. */
+   * analysis `analysis`'s items derived there, not counted and not ahead of the pass, and settled
+   * past `at`: where the decode holds its item at `at` as it now is, or holds none. A window
+   * decoded ahead of the pass starts without what came before it, so its items can start elsewhere
+   * than the pass's do and be keyed otherwise; it is decoded again once the pass is past it. An
+   * analysis of summaries alone derives no window: its pass hands each item over as it closes. */
   decodedAt(analysis: number, at: number): Promise<void> {
     return new Promise((resolve) =>
       this.#decoded.add({
         at: (asked, lanes) => {
           const lane = lanes.find((l) => l.analysis === analysis);
-          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && !lane.provisional && lanes.every((l) => !l.deriving);
+          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && !lane.provisional && (lane.settled === null || lane.settled > at) && lanes.every((l) => !l.deriving);
         },
         resolve,
       }),
