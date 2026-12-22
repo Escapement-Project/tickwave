@@ -6,8 +6,9 @@
 
 use std::ops::Range;
 
+use escapement_tickwave_format::decode::{lost_after_end, lost_before_start};
 use escapement_tickwave_format::mapping::Mapping;
-use escapement_tickwave_format::model::{Break, Grid};
+use escapement_tickwave_format::model::{Break, Grid, Kept};
 
 /// An analog channel's samples' places: its first run's tick, its grid, count and breaks, in its
 /// source's ticks, and where those lie on the axis.
@@ -53,12 +54,13 @@ impl Runs<'_> {
         self.at(self.grid.start(self.breaks[k]))
     }
 
-    /// The ticks sample `i` covers on the axis (`Grid::sample_time`), none past `length`.
-    pub fn support(&self, i: u64, length: i64) -> Option<Range<i64>> {
+    /// The ticks sample `i` covers on the axis (`Grid::sample_time`), none past `end`, the end of
+    /// the channel's data.
+    pub fn support(&self, i: u64, end: i64) -> Option<Range<i64>> {
         let s = self
             .grid
             .sample_time(self.first, self.breaks, self.count, i, None)?;
-        Some(self.at(s.start).min(length)..self.at(s.end).min(length))
+        Some(self.at(s.start).min(end)..self.at(s.end).min(end))
     }
 }
 
@@ -151,10 +153,60 @@ fn first_past(runs: &Runs, tick: f64, strict: bool) -> u64 {
 }
 
 /// The axis tick of the place after sample `i` on its run's grid: where its time ends, unless the
-/// next run or the length comes sooner (FORMAT.md, "Gaps").
+/// next run, the kept `to` or the length comes sooner (FORMAT.md, "Gaps").
 pub fn place_after(runs: &Runs, i: u64) -> i64 {
     let run = runs.grid.run_of(runs.first, runs.breaks, i);
     runs.at(runs.grid.place(run, i.saturating_add(1)))
+}
+
+/// The axis tick where the last sample's time ends, at the channel's kept `to` and the length at
+/// the latest (FORMAT.md, "Gaps"); the first sample's tick with no sample. `kept_to` is a source
+/// tick, None where the channel states no kept span.
+pub fn data_end(runs: &Runs, kept_to: Option<i64>, length: i64) -> i64 {
+    match runs.count {
+        0 => runs.start(),
+        n => {
+            let cut = kept_to.map_or(length, |to| runs.map.axis_saturating(to).min(length));
+            place_after(runs, n - 1).min(cut)
+        }
+    }
+}
+
+/// The time of the `lost` samples before a channel's first, whose run starts at `first`, in the
+/// grid's `1/d` source ticks: from where they start, or the kept `from` if that comes later, to
+/// the first sample. None where nothing is lost there.
+pub(crate) fn lost_before_time(
+    grid: Grid,
+    first: i64,
+    lost: u64,
+    kept: Option<Kept>,
+) -> Option<Range<i128>> {
+    if lost == 0 {
+        return None;
+    }
+    let from = lost_before_start(grid, first, lost)?;
+    let cut = kept.map_or(from, |k| i128::from(k.from) * i128::from(grid.d()));
+    let time = from.max(cut)..grid.start(grid.first_run(first, 0));
+    (!time.is_empty()).then_some(time)
+}
+
+/// The time of the `lost` samples after a channel's last, `count` of them held and the last in
+/// `run`, in the grid's `1/d` source ticks: from the place after the last sample to where they
+/// end, or the kept `to` if that comes sooner. None where nothing is lost there.
+pub(crate) fn lost_after_time(
+    grid: Grid,
+    run: Break,
+    count: u64,
+    lost: u64,
+    kept: Option<Kept>,
+) -> Option<Range<i128>> {
+    if lost == 0 || count == 0 {
+        return None;
+    }
+    let to = lost_after_end(grid, run, count, lost)?;
+    let cut = kept.map_or(to, |k| i128::from(k.to) * i128::from(grid.d()));
+    let time = grid.place(run, count)..to.min(cut);
+    (!time.is_empty()).then_some(time)
 }
 
 /// Where a break's lost samples would have sat, in axis ticks, and how many there were.

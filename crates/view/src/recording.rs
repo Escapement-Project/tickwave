@@ -12,15 +12,13 @@ use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
 use escapement_tickwave_format::annotations::{self, Annotation, Included};
 #[cfg(feature = "live")]
 use escapement_tickwave_format::decode::LevelRef;
-use escapement_tickwave_format::decode::{
-    BlockRef, DecodeError, FIRST_READ, Footer, List, lost_after_end, lost_before_start,
-};
+use escapement_tickwave_format::decode::{BlockRef, DecodeError, FIRST_READ, Footer, List};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind as HeaderKind, Exact, MAGIC, PREAMBLE_LEN, Shaping, SourceHeader,
 };
 use escapement_tickwave_format::index::{Located, TableIndex};
 use escapement_tickwave_format::mapping::Mapping;
-use escapement_tickwave_format::model::{Break, Gap, Grid, Ratio, Sample};
+use escapement_tickwave_format::model::{Break, Gap, Grid, Kept, Ratio, Sample};
 use escapement_tickwave_format::overview::{self as format_overview, Level};
 use escapement_tickwave_format::samples::{self, Product};
 
@@ -28,7 +26,7 @@ use crate::bytes::{Bytes, read};
 use crate::cache::{Cache, Entry, Key, Reading, list_size};
 use crate::cursor::Cut;
 use crate::markers::{Marker, MarkerCursor, by_cursor};
-use crate::runs::{Runs, place_after};
+use crate::runs::{Runs, data_end, lost_after_time, lost_before_time};
 use crate::shape::ChannelShape;
 use crate::spans::ChannelPlace;
 #[cfg(feature = "live")]
@@ -223,6 +221,8 @@ pub(crate) enum Place {
         /// The samples lost before the first and after the last (FORMAT.md, "Gaps").
         lost_before: u64,
         lost_after: u64,
+        /// The channel's kept span, where it states one.
+        kept: Option<Kept>,
         /// Where the last sample's time ends on the axis, or the first sample's tick with none.
         end: i64,
         rule: Rule,
@@ -274,9 +274,9 @@ impl Place {
     }
 
     /// Where an analog channel's samples lost before its first and after its last sit on the
-    /// axis (FORMAT.md, "Gaps"), each where there are any: before, from the place of `-lost` on
-    /// the first run's grid to the first sample; after, from the place after the last sample to
-    /// the place of `count + lost` on the last run's grid.
+    /// axis (FORMAT.md, "Gaps"), each where there are any inside its kept span: before, from the
+    /// place of `-lost` on the first run's grid to the first sample; after, from the place after
+    /// the last sample to the place of `count + lost` on the last run's grid.
     pub fn end_losses(&self) -> [Option<Range<i64>>; 2] {
         let Self::Analog {
             first,
@@ -285,6 +285,7 @@ impl Place {
             breaks,
             lost_before,
             lost_after,
+            kept,
             map,
             ..
         } = self
@@ -293,19 +294,10 @@ impl Place {
         };
         let grid = *grid;
         let at = |u: i128| map.axis_place(u, grid.d()).unwrap_or(i64::MAX);
-        let before = (*lost_before > 0)
-            .then(|| lost_before_start(grid, *first, *lost_before))
-            .flatten()
-            .map(|from| at(from)..at(grid.start(grid.first_run(*first, 0))));
-        let after = (*lost_after > 0 && *count > 0)
-            .then(|| {
-                let run = breaks.last().copied().unwrap_or(grid.first_run(*first, 0));
-                let runs = self.runs()?;
-                let to = lost_after_end(grid, run, *count, *lost_after)?;
-                Some(place_after(&runs, *count - 1)..at(to))
-            })
-            .flatten();
-        [before, after]
+        let last = breaks.last().copied().unwrap_or(grid.first_run(*first, 0));
+        let before = lost_before_time(grid, *first, *lost_before, *kept);
+        let after = lost_after_time(grid, last, *count, *lost_after, *kept);
+        [before, after].map(|lost| lost.map(|t| at(t.start)..at(t.end)))
     }
 }
 
@@ -770,7 +762,7 @@ impl Live {
 }
 
 /// Each channel's end once the recording is `length` long: a digital channel's the length, an
-/// analog one's after its last sample, at most the length.
+/// analog one's after its last sample (`data_end`).
 #[cfg(feature = "live")]
 fn end_places(places: &mut [Place], length: i64) {
     for place in places {
@@ -783,6 +775,7 @@ fn end_places(places: &mut [Place], length: i64) {
                 grid,
                 count,
                 breaks,
+                kept,
                 end,
                 map,
                 ..
@@ -794,10 +787,7 @@ fn end_places(places: &mut [Place], length: i64) {
                     breaks,
                     map: *map,
                 };
-                *end = match *count {
-                    0 => runs.start(),
-                    n => length.min(place_after(&runs, n - 1)),
-                };
+                *end = data_end(&runs, kept.map(|k| k.to), length);
             }
         }
     }
@@ -823,6 +813,7 @@ fn derive_places(
                 breaks,
                 lost,
                 lost_before,
+                kept,
                 map,
                 ..
             },
@@ -848,10 +839,7 @@ fn derive_places(
             breaks,
             map: *map,
         };
-        let end = match n {
-            0 => runs.start(),
-            n => length.min(place_after(&runs, n - 1)),
-        };
+        let end = data_end(&runs, kept.map(|k| k.to), length);
         (*d_first, *d_count, *d_lost, *d_lost_before, *d_end) =
             (*first, n, *lost, *lost_before, end);
         d_breaks.extend_from_slice(&breaks[d_breaks.len()..]);
@@ -1192,6 +1180,7 @@ fn analog_place(
     breaks: Vec<Break>,
     lost_before: u64,
     lost_after: u64,
+    kept: Option<Kept>,
     length: i64,
     rule: Rule,
     map: Mapping,
@@ -1203,10 +1192,7 @@ fn analog_place(
         breaks: &breaks,
         map,
     };
-    let end = match count {
-        0 => runs.start(),
-        n => length.min(place_after(&runs, n - 1)),
-    };
+    let end = data_end(&runs, kept.map(|k| k.to), length);
     let lost = breaks.iter().map(|b| b.lost).sum();
     Place::Analog {
         first,
@@ -1216,6 +1202,7 @@ fn analog_place(
         lost,
         lost_before,
         lost_after,
+        kept,
         end,
         rule,
         map,
@@ -1232,6 +1219,7 @@ fn derived_place(operand: &Place, product: Product) -> Place {
         lost,
         lost_before,
         lost_after,
+        kept,
         end,
         map,
         ..
@@ -1247,6 +1235,7 @@ fn derived_place(operand: &Place, product: Product) -> Place {
         lost: *lost,
         lost_before: *lost_before,
         lost_after: *lost_after,
+        kept: *kept,
         end: *end,
         rule: Rule::Product(product),
         map: *map,
@@ -1320,6 +1309,7 @@ fn stored_place(footer: &Footer, i: usize) -> Place {
             footer.breaks(i).unwrap_or_default().to_vec(),
             *lost_before,
             *lost_after,
+            c.shaping.kept,
             h.length,
             Rule::Coding(*coding),
             map,
@@ -1374,6 +1364,7 @@ fn sliced_place(footer: &Footer, i: usize, slice: Slice) -> Place {
             breaks,
             *lost_before,
             *lost_after,
+            c.shaping.kept,
             h.length,
             Rule::Coding(*coding),
             map,
@@ -1856,6 +1847,7 @@ impl Recording {
                         Vec::new(),
                         0,
                         0,
+                        ch.shaping.kept,
                         0,
                         Rule::Coding(*coding),
                         map,

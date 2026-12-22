@@ -22,6 +22,12 @@
 //! phase, run k after it k % 4 quarters past its tick. Sample n's code is n. Each run's sample 11
 //! starts a block at its own tick, 28 ticks into the run where its phase is 2/4 or 3/4, else 27.
 //!
+//! `kept.tickwave` has channels whose kept spans end inside or before what follows their last
+//! samples, at 1 MHz, 10,000 ticks long, every sample 10 ticks after the one before: V, at 20, 30
+//! and 40, kept 12 to 43; L, 91 runs of 5 samples, run k from tick 100 k, so 90 breaks in a list
+//! page, four samples lost after the last, kept 0 to 9,065; W, as L with none lost, kept 0 to
+//! 9,045.
+//!
 //! Run from the repository:
 //!
 //!     cargo run -p escapement-tickwave-format --example paged -- DIR
@@ -34,7 +40,7 @@ use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, IntCoding, SourceFormat,
     SourceHeader,
 };
-use escapement_tickwave_format::model::{Gap, Ratio};
+use escapement_tickwave_format::model::{Gap, Kept, Ratio, Shaping};
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 
 const RUN: u64 = 20;
@@ -171,6 +177,7 @@ fn main() {
     std::fs::write(dir.join("lists.json"), json).unwrap();
     println!("lists.tickwave");
     blocks(&dir);
+    kept(&dir);
     phased_lists(&dir);
 }
 
@@ -222,6 +229,48 @@ fn phased_lists(dir: &std::path::Path) {
     file.extend(&w.finish(length, &[], Finish::default()).unwrap().tail);
     std::fs::write(dir.join("phased-lists.tickwave"), file).unwrap();
     println!("phased-lists.tickwave");
+}
+
+fn kept(dir: &std::path::Path) {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let analog = |name: &str, from, to| {
+        let int = AnalogCoding::Int(IntCoding::new(16, false));
+        let kind = DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), int);
+        DeclaredChannel::new(name.into(), kind)
+            .with_source_name(name.to_lowercase())
+            .with_shaping(Shaping::default().with_kept(Some(Kept { from, to })))
+    };
+    let declaration = Declaration::new(
+        timebase,
+        vec![
+            analog("V", 12, 43),
+            analog("L", 0, 9_065),
+            analog("W", 0, 9_045),
+        ],
+        vec![SourceHeader::new(
+            SourceFormat::Other("crafted".into()),
+            timebase,
+        )],
+    )
+    .with_overview_shift(4);
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    w.run(0, 20, 0).unwrap();
+    for i in 0..3u64 {
+        w.sample(0, i).unwrap();
+    }
+    for c in [1, 2] {
+        for k in 0..=90 {
+            w.run(c, 100 * k, 0).unwrap();
+            for i in 0..5u64 {
+                w.sample(c, i).unwrap();
+            }
+        }
+    }
+    let mut file = w.take_output();
+    let finish = Finish::default().with_lost_after(BTreeMap::from([(1, 4)]));
+    file.extend(&w.finish(10_000, &[], finish).unwrap().tail);
+    std::fs::write(dir.join("kept.tickwave"), file).unwrap();
+    println!("kept.tickwave");
 }
 
 fn blocks(dir: &std::path::Path) {

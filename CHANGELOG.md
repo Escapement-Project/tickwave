@@ -46,6 +46,9 @@ own move lands on a whole number of its own instrument's ticks, as Save writes i
 takes any tick. A persistence view on a shaped capture folds nothing while a channel is moved or
 trimmed, and says it folds the capture as converted.
 
+A trimmed analog channel's data stops where its trim does. Its readouts and statistics leave out the
+part of the last sample's period past the trim, and samples the instrument lost show only inside it.
+
 A merge's progress, on the Open page and in `tickwave merge`, stays within its total. Where a
 conversion trims a channel, its progress counts only the items it keeps.
 

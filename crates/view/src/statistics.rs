@@ -164,7 +164,8 @@ fn ratio(n: &BigInt, d: &BigInt) -> f64 {
 }
 
 /// Each sample's time on the axis, exactly, in `1 / per` ticks: from its place to the next on its
-/// run's grid, or the next run's start if that comes sooner, and no later than the length.
+/// run's grid, or the next run's start if that comes sooner, and no later than the channel's kept
+/// `to`, where it states one, and the length.
 struct Supports<'a> {
     first: i64,
     grid: Grid,
@@ -173,13 +174,13 @@ struct Supports<'a> {
     /// `d` times `m`'s denominator, the units of a tick: below 2^69, `d` below 2^16 and the
     /// denominator below 2^53.
     per: NonZeroU128,
-    /// The length, in those units.
-    length: i128,
+    /// The kept `to` or the length, the sooner, in those units.
+    end: i128,
     /// The run of the last sample asked for, as the samples it holds and its place among the
     /// breaks. Samples are asked for in order, so the next is most often in it.
     run: Option<(Range<u64>, usize)>,
     /// The sample after the last one asked for, where it is in the same run, and its place on the
-    /// axis, not yet held to the length.
+    /// axis, not yet held to `end`.
     ahead: Option<(u64, i128)>,
     /// Whether `map` is the identity, under which a place's axis time is the place.
     identity: bool,
@@ -189,18 +190,18 @@ struct Supports<'a> {
 }
 
 impl<'a> Supports<'a> {
-    fn new(runs: &Runs<'a>, length: i64) -> Self {
+    fn new(runs: &Runs<'a>, kept_to: Option<i64>, length: i64) -> Self {
         // Both terms are at least 1, and their product fits a u128.
         let per = NonZeroU128::new(u128::from(runs.grid.d()) * u128::from(runs.map.m().den()))
             .unwrap_or(NonZeroU128::MIN);
-        Self {
+        let mut supports = Self {
             first: runs.first,
             grid: runs.grid,
             breaks: runs.breaks,
             map: runs.map,
             per,
             // Below 2^122 for a length below 2^53; saturating past it.
-            length: i128::from(length).saturating_mul(units(per)),
+            end: i128::from(length).saturating_mul(units(per)),
             run: None,
             ahead: None,
             identity: runs.map.is_identity(),
@@ -213,7 +214,12 @@ impl<'a> Supports<'a> {
                             .checked_mul(units(per))
                             .is_some_and(|o| o.unsigned_abs() < 1 << 125)
                 }),
+        };
+        if let Some(to) = kept_to {
+            let to = i128::from(to).saturating_mul(i128::from(runs.grid.d()));
+            supports.end = supports.end.min(supports.at(to));
         }
+        supports
     }
 
     /// A place of `units / d` source ticks on the axis, in `1 / per` ticks, saturating.
@@ -258,7 +264,7 @@ impl<'a> Supports<'a> {
             }
         };
         self.ahead = next.is_none().then_some((i + 1, to));
-        from.min(self.length)..to.min(self.length)
+        from.min(self.end)..to.min(self.end)
     }
 }
 
@@ -390,6 +396,7 @@ impl Recording {
             grid,
             count,
             rule,
+            kept,
             map,
             ..
         } = place
@@ -398,7 +405,7 @@ impl Recording {
         };
         let runs = place.runs().expect("analog");
         let exact = rule.exact();
-        let mut supports = Supports::new(&runs, self.length);
+        let mut supports = Supports::new(&runs, kept.map(|k| k.to), self.length);
         let per = supports.per;
         let mut t = Tally {
             samples: 0,
@@ -475,8 +482,8 @@ impl Recording {
 
     /// Adds to `t` the overview's whole buckets of [a, b) for a whole-tick period of `p` axis
     /// ticks: those whose every sample's time lies inside, a full period each, the coarsest first.
-    /// Leaves out each bucket that holds a run's last sample whose time a run or the length cuts
-    /// short. The tick ranges taken, in order.
+    /// Leaves out each bucket that holds a run's last sample whose time the next run or the end of
+    /// the channel's data cuts short. The tick ranges taken, in order.
     #[expect(
         clippy::too_many_arguments,
         reason = "a channel's place, its period, the interval and the tally"
@@ -491,7 +498,7 @@ impl Recording {
         b: i64,
         t: &mut Tally,
     ) -> Result<Vec<Range<i64>>, Error> {
-        let (Some(runs), Place::Analog { count, .. }) = (place.runs(), place) else {
+        let (Some(runs), Place::Analog { count, end, .. }) = (place.runs(), place) else {
             return Err(Error::NoChannel(c));
         };
         // A sample in a bucket that starts at or after `a` and ends by b − p + 1 covers a full
@@ -500,7 +507,7 @@ impl Recording {
         if self.levels[c].is_empty() || region_end <= a {
             return Ok(Vec::new());
         }
-        // Each run's last sample whose time the next run or the length cuts short of a full
+        // Each run's last sample whose time the next run or the data's end cuts short of a full
         // period, from the run holding `a` on. They come in order of their ticks.
         let from = runs
             .breaks
@@ -511,7 +518,7 @@ impl Recording {
             .map(|x| x.index - 1)
             .chain([count - 1])
         {
-            let s = runs.support(i, self.length).expect("a run's last sample");
+            let s = runs.support(i, *end).expect("a run's last sample");
             if s.start >= region_end {
                 break;
             }
@@ -632,7 +639,7 @@ mod tests {
             breaks: &breaks,
             map: Mapping::IDENTITY,
         };
-        let mut s = Supports::new(&runs, 14);
+        let mut s = Supports::new(&runs, None, 14);
         let got: Vec<Range<i128>> = (0..8).map(|i| s.of(i)).collect();
         assert_eq!(got, [0..2, 2..4, 4..6, 6..8, 8..9, 9..11, 11..13, 13..14]);
     }
@@ -651,18 +658,18 @@ mod tests {
             breaks: &[],
             map: Mapping::IDENTITY,
         };
-        let mut s = Supports::new(&runs, 100);
+        let mut s = Supports::new(&runs, None, 100);
         assert_eq!(s.per.get(), 4);
         let got: Vec<Range<i128>> = (0..4).map(|i| s.of(i)).collect();
         assert_eq!(got, [1..7, 7..13, 13..19, 19..25]);
         let m2 = Mapping::new(0, 0, Ratio::integer(2).unwrap());
         let runs = Runs { map: m2, ..runs };
-        let mut s = Supports::new(&runs, 100);
+        let mut s = Supports::new(&runs, None, 100);
         assert_eq!(s.per.get(), 4);
         let got: Vec<Range<i128>> = (0..2).map(|i| s.of(i)).collect();
         assert_eq!(got, [2..14, 14..26]);
         // A length of 3 axis ticks cuts the second at 12 quarters.
-        let mut s = Supports::new(&runs, 3);
+        let mut s = Supports::new(&runs, None, 3);
         assert_eq!(s.of(1), 12..12);
     }
 
@@ -734,12 +741,12 @@ mod tests {
             };
             let at = format!("{first} every {period:?}, {breaks:?}");
             for from in 0..count {
-                let mut s = Supports::new(&runs, length);
+                let mut s = Supports::new(&runs, None, length);
                 for i in from..count {
                     assert_eq!(s.of(i), want(i), "{at}: sample {i} from {from}");
                 }
             }
-            let mut s = Supports::new(&runs, length);
+            let mut s = Supports::new(&runs, None, length);
             for i in (0..count).step_by(3).chain((0..count).rev()) {
                 assert_eq!(s.of(i), want(i), "{at}: sample {i}, stepping");
             }
@@ -760,7 +767,7 @@ mod tests {
             breaks: &[],
             map,
         };
-        let mut s = Supports::new(&runs, 1000);
+        let mut s = Supports::new(&runs, None, 1000);
         let end = 1000 << 15;
         for i in 0..3 {
             assert_eq!(s.of(i), end..end, "sample {i}");

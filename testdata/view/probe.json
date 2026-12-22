@@ -1,5 +1,5 @@
 {
-  "about": "The view's point measurements: a pulse around a tick, its figures with their digits, a crowded pixel's edges and share high with their figures, a channel's known span around a tick, and an analog channel at a pixel. Expected values are worked by hand. A pulse edge is a tick, null where there is none (the pulse runs from where the level is first known, or to its end), or \"unread\" where the edges in hand don't reach it.",
+  "about": "The view's point measurements: a pulse around a tick, its figures with their digits, a crowded pixel's edges and share high with their figures, a channel's known span around a tick, where an analog channel's data ends, and an analog channel at a pixel. Expected values are worked by hand. A pulse edge is a tick, null where there is none (the pulse runs from where the level is first known, or to its end), or \"unread\" where the edges in hand don't reach it.",
   "source": "web/src/probe.ts",
   "tests": [
     {
@@ -48,6 +48,18 @@
         {"fn":"known_span","args":{"channel":{"start":0,"end":1000,"gaps":[[100,200],[500,600]]},"tick":100},"expect":{"start":0,"end":1000},"note":"At a gap's start, the first span's end: the span ends before it, so none holds it."},
         {"fn":"known_span","args":{"channel":{"start":0,"end":1000,"gaps":[[100,200],[500,600]]},"tick":null},"expect":{"start":0,"end":1000},"note":"No tick: the whole of it."},
         {"fn":"known_span","args":{"channel":{"start":300,"end":1000,"gaps":[]},"tick":400},"expect":{"start":300,"end":1000},"note":"A channel known from 300: its span starts there."}
+      ]
+    },
+    {
+      "name": "where an analog channel's data ends: its last sample's time, at the kept span's end and the length at the latest",
+      "rows": [
+        {"fn":"data_end","args":{"runs":{"first":20,"period":[10,1],"count":3},"kept_to":43,"length":100},"expect":43,"note":"Samples at 20, 30 and 40: the last one's period runs to 50, and the kept span ends inside it."},
+        {"fn":"data_end","args":{"runs":{"first":20,"period":[10,1],"count":3},"kept_to":null,"length":100},"expect":50,"note":"No kept span stated: the last period's end."},
+        {"fn":"data_end","args":{"runs":{"first":20,"period":[10,1],"count":3},"kept_to":60,"length":100},"expect":50,"note":"The last period ends before the kept span does."},
+        {"fn":"data_end","args":{"runs":{"first":20,"period":[10,1],"count":3},"kept_to":43,"length":42},"expect":42,"note":"The length ends it before the kept span does."},
+        {"fn":"data_end","args":{"runs":{"first":0,"period":[10,1],"count":5,"breaks":[{"index":3,"tick":60,"lost":0}]},"kept_to":75,"length":100},"expect":75,"note":"The last run's samples are at 60 and 70, so its last period runs to 80."},
+        {"fn":"data_end","args":{"runs":{"first":100,"phase":[1,3],"period":[7,3],"count":10,"map":{"origin":5,"offset":-2,"m":[3,1]}},"kept_to":123,"length":1000},"expect":368,"note":"Source tick 123 on the axis: 5 + (123 \u2212 2) \u00d7 3 = 368. The last sample is at 100 + 1/3 + 9 \u00d7 7/3 = 121 1/3 and its period runs to 123 2/3, 370 on the axis."},
+        {"fn":"data_end","args":{"runs":{"first":20,"period":[10,1],"count":0},"kept_to":43,"length":100},"expect":20,"note":"No sample: where the first would be."}
       ]
     },
     {

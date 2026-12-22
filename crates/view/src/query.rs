@@ -1408,7 +1408,7 @@ impl Recording {
         flag: Option<usize>,
         r: &Reading,
     ) -> Result<Option<Vec<Point>>, Error> {
-        let (Some(runs), Place::Analog { count, .. }) = (place.runs(), place) else {
+        let (Some(runs), Place::Analog { count, end, .. }) = (place.runs(), place) else {
             return Ok(None);
         };
         let (i0, i1) = (
@@ -1423,10 +1423,7 @@ impl Recording {
         let joined = |i: u64| {
             i > 0 && i < *count && runs.breaks.binary_search_by_key(&i, |b| b.index).is_err()
         };
-        let reaches = |i: u64| {
-            runs.support(i, self.length)
-                .is_some_and(|s| s.end > range.start)
-        };
+        let reaches = |i: u64| runs.support(i, *end).is_some_and(|s| s.end > range.start);
         let lo = if i0 > 0 && (joined(i0) || reaches(i0 - 1)) {
             i0 - 1
         } else {
@@ -1455,7 +1452,7 @@ impl Recording {
                 .enumerate()
                 .map(|(k, i)| Point {
                     tick: ticks[k],
-                    end: runs.support(i, self.length).expect("a sample").end,
+                    end: runs.support(i, *end).expect("a sample").end,
                     value: values.get(k).copied().unwrap_or(f64::NAN),
                     flagged: flagged[k],
                     joined: i > lo && runs.breaks.binary_search_by_key(&i, |b| b.index).is_err(),

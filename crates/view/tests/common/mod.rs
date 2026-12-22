@@ -12,7 +12,7 @@ use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact,
     IntCoding, SourceFormat, SourceHeader,
 };
-use escapement_tickwave_format::model::{Ratio, Sample};
+use escapement_tickwave_format::model::{Kept, Ratio, Sample, Shaping};
 use escapement_tickwave_format::overview::Level;
 use escapement_tickwave_format::samples::value_f64;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
@@ -241,13 +241,15 @@ pub fn oracle(file: &[u8]) -> Vec<Option<Oracle>> {
             let map = h.mapping(stored).unwrap();
             let per = u128::from(grid.d()) * u128::from(map.m().den());
             let cap = i128::from(h.length) * i128::try_from(per).unwrap();
+            let kept = h.channels[stored].shaping.kept;
+            let kept_to = kept.map(|k| i128::from(k.to) * i128::from(grid.d()));
             let at = |u: i128| map.axis_time(u, grid.d()).unwrap().min(cap);
             let samples = values[c]
                 .iter()
                 .enumerate()
                 .map(|(i, &s)| {
                     let i = i as u64;
-                    let time = grid.sample_time(*first, breaks, *count, i, None).unwrap();
+                    let time = (grid.sample_time(*first, breaks, *count, i, kept_to)).unwrap();
                     let (tick, end) = (at(time.start), at(time.end));
                     let value = match product {
                         Some(p) => p.value(s),
@@ -405,6 +407,88 @@ pub fn synth(p: u64, shift: u8, runs: &[Run], cut: i64, block_bytes: usize) -> V
     }
     let mut out = w.take_output();
     out.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+    out
+}
+
+/// Channels whose kept spans end inside their last samples' times, or inside or before those of
+/// the samples lost after them, 40,000 ticks at 1 GHz:
+///
+/// - D, a rise at tick 30,005.
+/// - V and I, u16 codes every 10 ticks from 20, the last at 30,000, kept to 30,003; P, their
+///   product.
+/// - F, u8 codes every 7/3 ticks from 100 and a third, the last at 23,431 and a third, kept to
+///   23,432.
+/// - H, u8 codes every 10 of its source's ticks from 0, each 2 of the axis's, the last at 9,990,
+///   kept to 9,994: 19,980 and 19,988 on the axis.
+/// - L, f32 every 10 ticks from 0, the last at 2,990, four lost after it, kept to 3,015.
+/// - E, as L, one lost, kept to 2,995: before the lost sample's place.
+/// - B, f32, 91 runs of 5 samples 10 ticks apart, run k from tick 100 k, so its breaks are in a
+///   list page, the last at 9,040, kept to 9,045.
+pub fn kept_cases() -> Writer {
+    let ghz = |n, d| Ratio::new(n, d).unwrap();
+    let int = |bits| AnalogCoding::Int(IntCoding::new(bits, false));
+    let kept = |from, to| Shaping::default().with_kept(Some(Kept { from, to }));
+    let analog = |name: &str, period, coding, from, to| {
+        let kind = DeclaredKind::analog("V".into(), period, coding);
+        DeclaredChannel::new(name.into(), kind).with_shaping(kept(from, to))
+    };
+    let ten = ghz(10, 1);
+    let mut f = analog("F", ghz(7, 3), int(8), 100, 23_432);
+    f.data = DeclaredKind::analog("V".into(), ghz(7, 3), int(8)).with_phase(Some(ghz(1, 3)));
+    let mut h = analog("H", ten, int(8), 0, 9_994);
+    h.source = 1;
+    let source = |hz| SourceHeader::new(SourceFormat::Other("synth".into()), ghz(hz, 1));
+    let d = Declaration::new(
+        ghz(1_000_000_000, 1),
+        vec![
+            DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+                .with_shaping(kept(0, 40_000)),
+            analog("V", ten, int(16), 12, 30_003),
+            analog("I", ten, int(16), 12, 30_003),
+            f,
+            h,
+            analog("L", ten, AnalogCoding::F32, 0, 3_015),
+            analog("E", ten, AnalogCoding::F32, 0, 2_995),
+            analog("B", ten, AnalogCoding::F32, 0, 9_045),
+        ],
+        vec![source(1_000_000_000), source(500_000_000)],
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "V", "I")])
+    .with_overview_shift(4);
+    let mut w = Writer::new(d, WriteOptions::default().with_level(1)).unwrap();
+    w.edge(0, 30_005).unwrap();
+    for (c, first) in [(1, 20), (2, 20), (3, 100), (4, 0), (5, 0), (6, 0)] {
+        w.run(c, first, 0).unwrap();
+    }
+    for i in 0..2_999u64 {
+        w.sample(1, 100 + i * 31 % 900).unwrap();
+        w.sample(2, 1 + i * 17 % 400).unwrap();
+    }
+    for i in 0..10_000u64 {
+        w.sample(3, i * 13 % 251).unwrap();
+    }
+    for i in 0..1_000u64 {
+        w.sample(4, i * 7 % 251).unwrap();
+    }
+    for i in 0..300 {
+        w.sample(5, i as f32).unwrap();
+        w.sample(6, i as f32).unwrap();
+    }
+    for k in 0..=90 {
+        w.run(7, 100 * k, 0).unwrap();
+        for i in 0..5 {
+            w.sample(7, i as f32).unwrap();
+        }
+    }
+    w
+}
+
+/// `kept_cases`, finished.
+pub fn kept_file() -> Vec<u8> {
+    let mut w = kept_cases();
+    let mut out = w.take_output();
+    let lost = Finish::default().with_lost_after([(5, 4), (6, 1)].into());
+    out.extend(w.finish(40_000, &[40_000], lost).unwrap().tail);
     out
 }
 
