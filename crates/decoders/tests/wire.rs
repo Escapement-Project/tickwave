@@ -15,6 +15,7 @@ use escapement_tickwave_format::{
     model::{Gap, Ratio},
     writer::{Finish, WriteOptions, Writer},
 };
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Cache, Recording};
 use std::{
     collections::BTreeSet,
@@ -231,6 +232,40 @@ fn a_checkpoint_key_follows_the_moves() {
     assert_ne!(key(&[(0, 5), (1, 5)]), key(&[(0, 5)]), "one moved, or both");
     assert_ne!(key(&[(1, 5)]), key(&[(0, 5)]), "the other moved");
     assert_eq!(key(&[(0, 5)]), key(&[(0, 5)]), "the same moves");
+}
+
+/// And what each port is trimmed to: two trims that end alike, or keep as many ticks, differ.
+#[test]
+fn a_checkpoint_key_follows_the_trims() {
+    let (b, _) = bits(&[dp_read(0x0, 0x0BC1_1477)]);
+    let rec = Recording::open(Arc::new(recording(&wires(&b, P))), Cache::new(8 << 20)).unwrap();
+    let key = |keeps: [Option<std::ops::Range<i64>>; 2]| {
+        let shape: Vec<ChannelShape> = (keeps.into_iter().enumerate())
+            .map(|(channel, keep)| ChannelShape {
+                channel,
+                by: 0,
+                keep,
+            })
+            .collect();
+        let shaped = Arc::new(rec.shaped(&shape).unwrap());
+        WireSource::new(shaped, vec![0, 1]).unwrap().binding()
+    };
+    let keys = [
+        key([None, None]),
+        key([Some(10..90), None]),
+        key([Some(20..90), None]),
+        key([Some(20..100), None]),
+        key([None, Some(10..90)]),
+        key([Some(10..90), Some(10..90)]),
+    ];
+    for (i, a) in keys.iter().enumerate() {
+        for (j, b) in keys.iter().enumerate() {
+            assert_eq!(a == b, i == j, "{i} and {j}");
+        }
+    }
+    let all = Some(0..rec.length());
+    assert_eq!(key([all, None]), keys[0], "trimmed of nothing");
+    assert_eq!(key([Some(10..90), None]), keys[1], "the same trim");
 }
 
 #[test]

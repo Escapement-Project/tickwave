@@ -1,40 +1,31 @@
-//! testdata/view/decode-moved.json: SWD decoded over a capture read with its channels moved
-//! (`Recording::moved`), as a shaped capture's preview decodes it, against the recording Save
-//! writes with the same moves, converted or merged in this process as Save converts or merges it.
+//! testdata/view/decode-moved.json: SWD decoded over a capture read with its channels moved and
+//! trimmed (`Recording::shaped`), as a shaped capture's preview decodes it, against the recording
+//! Save writes with the same moves and trims, converted or merged in this process as Save converts
+//! or merges it.
 
 #![cfg(feature = "recipe")]
+
+#[path = "common/decoded.rs"]
+mod decoded;
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use escapement_tickwave_decode::HostOptions;
-use escapement_tickwave_decode::recipe::{self, Recipe};
-use escapement_tickwave_decoders::recipe::registry;
+use decoded::{Quiet, decode, open};
+use escapement_tickwave_decode::recipe;
 use escapement_tickwave_import::capture::Capture;
-use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
+use escapement_tickwave_import::convert::{Keep, Settings};
 use escapement_tickwave_import::merge::{self, Input, InputSettings};
 use escapement_tickwave_import::saleae;
-use escapement_tickwave_view::{Cache, Recording};
+use escapement_tickwave_view::shape::ChannelShape;
 use serde_json::Value;
 
 const SWD: &str = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                    inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
 
-struct Quiet;
-
-impl Progress for Quiet {
-    fn start(&self, _: Pass<'_>, _: u64) -> Step {
-        Arc::new(|_| {})
-    }
-}
-
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn open(file: Vec<u8>) -> Recording {
-    Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap()
 }
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -52,9 +43,17 @@ fn offsets(v: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `keeps` as Save's settings give them: each a channel's name and its two ends, a time or none.
+fn keeps(v: &Value) -> Vec<Keep> {
+    let end = |t: &Value| t.as_str().map(str::to_owned);
+    (v.as_array().into_iter().flatten())
+        .map(|k| (text(&k[0]), end(&k[1]), end(&k[2])))
+        .collect()
+}
+
 /// The Saleae export `dir` under testdata/saleae converted as Save converts it, its channels
-/// `channels` and moved by `offsets`.
-fn converted(dir: &str, channels: &Value, offsets: Vec<(String, String)>) -> Vec<u8> {
+/// `channels`, moved and trimmed as `save` says.
+fn converted(dir: &str, channels: &Value, save: &Value) -> Vec<u8> {
     let capture =
         Capture::Saleae(saleae::export_files(&repo().join("testdata/saleae").join(dir)).unwrap());
     let channels: Vec<(String, String)> = (channels.as_array().unwrap().iter())
@@ -62,7 +61,8 @@ fn converted(dir: &str, channels: &Value, offsets: Vec<(String, String)>) -> Vec
         .collect();
     let settings = Settings {
         level: 3,
-        offsets,
+        offsets: offsets(&save["offsets"]),
+        keeps: keeps(&save["keeps"]),
         ..Settings::default()
     };
     let mut out = Cursor::new(Vec::new());
@@ -97,34 +97,8 @@ fn merged(inputs: &Value, aligns: &Value, offsets: Vec<(String, String)>) -> Vec
     out.into_inner()
 }
 
-/// SWD's items over `r`, each as its `Debug` and its start on the axis; or why binding was
-/// refused, or the pass stopped.
-fn decode(r: Recording) -> Result<Vec<(String, i64)>, String> {
-    let r = Arc::new(r);
-    let recipe = Recipe::parse(SWD).unwrap();
-    let window = recipe::window(&r);
-    let mut bound = (recipe.bind(&registry(), &r, window, &[], HostOptions::default()))
-        .map_err(|e| e.to_string())?;
-    let lanes: Vec<_> = bound.analyses.iter().map(|b| (b.id, b.map)).collect();
-    for &(id, _) in &lanes {
-        bound.host.hand_over(id);
-    }
-    let mut items = Vec::new();
-    loop {
-        let more = bound.host.step().map_err(|e| format!("stopped: {e}"))?;
-        for &(id, map) in &lanes {
-            for item in bound.host.handed(id) {
-                items.push((format!("{item:?}"), map.axis_saturating(item.start)));
-            }
-        }
-        if !more {
-            return Ok(items);
-        }
-    }
-}
-
 #[test]
-fn a_capture_moved_decodes_as_the_recording_save_writes_with_its_moves() {
+fn a_capture_shaped_decodes_as_the_recording_save_writes_with_its_shape() {
     let table: Value = serde_json::from_slice(
         &std::fs::read(repo().join("testdata/view/decode-moved.json")).unwrap(),
     )
@@ -143,7 +117,7 @@ fn a_capture_moved_decodes_as_the_recording_save_writes_with_its_moves() {
                         converted(
                             capture["saleae"].as_str().unwrap(),
                             &capture["channels"],
-                            offsets(&save["offsets"]),
+                            save,
                         )
                     }),
                 ),
@@ -154,15 +128,24 @@ fn a_capture_moved_decodes_as_the_recording_save_writes_with_its_moves() {
                 ),
             };
             let preview = open(preview);
-            let moves: Vec<(usize, i64)> = (args["moves"].as_object().unwrap().iter())
-                .map(|(n, d)| (preview.channel(n).unwrap(), d.as_i64().unwrap()))
+            let (moves, kept) = (&args["moves"], &args["keeps"]);
+            let shape: Vec<ChannelShape> = (preview.channels().iter().enumerate())
+                .map(|(channel, c)| ChannelShape {
+                    channel,
+                    by: moves[&c.name].as_i64().unwrap_or(0),
+                    keep: kept[&c.name].as_array().map(|k| {
+                        let end = |t: &Value, open| t.as_i64().unwrap_or(open);
+                        end(&k[0], 0)..end(&k[1], preview.length())
+                    }),
+                })
                 .collect();
-            let got = decode(preview.moved(&moves).unwrap());
+            let window = recipe::window(&preview);
+            let got = decode(preview.shaped(&shape).unwrap(), SWD, window);
             if let Some(refused) = expect.get("refused") {
-                assert_eq!(got, Err(text(refused)), "{what}");
+                assert_eq!(got.err(), Some(text(refused)), "{what}");
                 continue;
             }
-            let got = got.unwrap_or_else(|e| panic!("{what}: {e}"));
+            let got = got.unwrap_or_else(|e| panic!("{what}: {e}")).items;
             let base = expect["base"].as_i64().unwrap();
             let first: Vec<i64> = got.iter().take(2).map(|i| i.1).collect();
             assert_eq!(
@@ -175,8 +158,9 @@ fn a_capture_moved_decodes_as_the_recording_save_writes_with_its_moves() {
                 ),
                 "{what}"
             );
-            let want: Vec<(String, i64)> = decode(open(saved.unwrap()))
+            let want: Vec<(String, i64)> = decode(open(saved.unwrap()), SWD, window)
                 .unwrap()
+                .items
                 .into_iter()
                 .map(|(item, at)| (item, at + base))
                 .collect();
