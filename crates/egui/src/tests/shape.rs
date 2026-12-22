@@ -39,6 +39,11 @@ pub(super) fn align(h: &mut Harness<'_, Host>, per: i64) {
     let window = 0..columns * per;
     h.state_mut().state.window = Window::At(window.clone());
     answered(h, window);
+    // Where the host changed its lanes and the window is the same, that can be the answer from before.
+    stepped(h, "an answer with every lane", |h| {
+        let lanes = &h.state().lanes;
+        (viewer(h).held()).is_some_and(|x| lanes.iter().all(|c| x.request.channels.contains(c)))
+    });
     h.run_steps(2);
 }
 
