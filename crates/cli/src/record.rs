@@ -585,7 +585,7 @@ inputs = { transfers = { analysis = "swd" } }
     fn a_record_goes_just_before_the_bundle_and_the_rest_of_the_file_stays_as_it_was() {
         let case = Case::new();
         let bundled = case.at("s.bundle.tickwave");
-        crate::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
+        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
         let before = fs::read(&bundled).unwrap();
         let f0 = Footer::parse(&before, before.len() as u64).unwrap();
         let (bundle_at, bundle_len) = f0.bundle.unwrap();
@@ -678,7 +678,7 @@ inputs = { transfers = { analysis = "swd" } }
         write(&registry(), &case.rec, None, tables, options()).unwrap();
         let (place, _, _) = opened(&case.rec);
         let bundled = case.at("s.bundle.tickwave");
-        crate::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
+        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
         let (decoded, copy) = (fs::read(&case.rec).unwrap(), fs::read(&bundled).unwrap());
         let at = place.offset as usize;
         assert_eq!(copy[..at], decoded[..at]);
