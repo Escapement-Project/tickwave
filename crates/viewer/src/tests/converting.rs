@@ -177,7 +177,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         let nodes = settled(&mut app, &ctx, name);
         assert_eq!(app.error, None, "{name}");
         let converted = app.capture.as_ref().expect(name);
-        assert!(converted.shaping.is_some(), "{name}: the list");
+        assert!(converted.stage.shaping().is_some(), "{name}: the list");
         let stem = match first.kind {
             files::Kind::Saleae => source::filename(&source),
             _ => source::filename(&source)

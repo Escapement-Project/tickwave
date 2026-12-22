@@ -56,13 +56,10 @@ fn note(at: usize, id: &str, (start, end): (i64, i64), channels: &[&str]) -> Op 
 fn saved(app: &mut App, ctx: &Context) {
     run_until(app, ctx, SIZE, "the save", |app| {
         let capture = app.capture.as_ref().unwrap();
-        capture.saved.is_some()
-            || capture
-                .shaping
-                .as_ref()
-                .is_some_and(|s| s.problem.is_some())
+        capture.stage.saved().is_some()
+            || capture.stage.shaping().is_some_and(|s| s.problem.is_some())
     });
-    let problem = (app.capture.as_ref().unwrap().shaping.as_ref()).and_then(|s| s.problem.clone());
+    let problem = (app.capture.as_ref().unwrap().stage.shaping()).and_then(|s| s.problem.clone());
     assert_eq!(problem, None);
     settled(app, ctx, "the saved recording");
 }
@@ -132,7 +129,7 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
     // The editor's list shows the note where the plot draws it: with analog_0 moved, moved.
     let when = |app: &mut App| capture(app).document().unwrap().rows()[0][1].clone();
     let before = when(&mut app);
-    let list = capture(&mut app).shaping.as_mut().unwrap();
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
     let (a0, _) = list.channel_named("analog_0").unwrap();
     list.shape.set_offset(a0, 1000);
     quiet(&mut app, &ctx);
@@ -169,7 +166,7 @@ fn save_carries_the_notes_into_the_recordings_sidecar() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("carried.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-    let list = capture(&mut app).shaping.as_mut().unwrap();
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
     let names = [("analog_0", "VTREF"), ("digital_4_0", "CLK")];
     list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
     let (a0, a0_span) = list.channel_named("VTREF").unwrap();
@@ -237,13 +234,13 @@ fn save_carries_the_notes_into_the_recordings_sidecar() {
     assert!(says(&mut app, &ctx, LOSE_ON_SHAPE_AGAIN));
     press(&mut app, &ctx, "Keep editing");
     assert!(
-        capture(&mut app).saved.is_some(),
+        capture(&mut app).stage.saved().is_some(),
         "the saved recording stays"
     );
     press(&mut app, &ctx, "Shape again");
     press(&mut app, &ctx, "Shape again without saving");
     let back = capture(&mut app);
-    assert!(back.shaping.is_some(), "the capture");
+    assert!(back.stage.shaping().is_some(), "the capture");
     assert_eq!(
         back.document().map(|d| d.notes()),
         Some(3),
@@ -264,7 +261,7 @@ fn save_with_its_sidecar_bundles_the_notes() {
     assert_eq!(save_with_its_sidecar(&mut app, &ctx), Some(true));
     press(&mut app, &ctx, "Save with its sidecar");
     run_until(&mut app, &ctx, SIZE, "the save", |app| {
-        app.capture.as_ref().unwrap().saved.is_some()
+        app.capture.as_ref().unwrap().stage.saved().is_some()
     });
     assert!(
         !capture(&mut app).unsaved(),
@@ -290,7 +287,7 @@ fn save_with_its_sidecar_bundles_the_notes() {
         "a new file's mode"
     );
     press(&mut app, &ctx, "Shape again");
-    assert!(capture(&mut app).shaping.is_some(), "no ask");
+    assert!(capture(&mut app).stage.shaping().is_some(), "no ask");
 }
 
 /// In a window narrow enough that the toolbar takes two rows, the line it says once Save has

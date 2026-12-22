@@ -2,6 +2,7 @@ mod annotating;
 mod decoding;
 mod folding;
 mod navigating;
+mod stage;
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -24,8 +25,9 @@ use self::annotating::{Annotating, PROBLEMS_LEAD, SidecarProblems};
 use self::decoding::Decoding;
 use self::folding::Folding;
 use self::navigating::Navigating;
+pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{First, Pressed, Saved, Shaping, TableFields};
+use crate::capture_list::{First, Pressed, Shaping, TableFields};
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
@@ -52,13 +54,8 @@ const FIT_AROUND: &str = "Fit the window around each occurrence";
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
     pub source: Source,
-    /// A capture converted as it opened, while it is shaped: the list that describes it and what
-    /// its conversion found.
-    pub shaping: Option<Shaping>,
-    /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
-    pub saved: Option<Saved>,
-    /// The recordings this one merged as they were added: a merge being made, not saved yet.
-    pub merging: Option<Merging>,
+    /// Whether it is a recording, a capture being shaped, a merge being made, or what Save wrote.
+    pub stage: Stage,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -297,9 +294,7 @@ impl Capture {
         });
         let mut capture = Self {
             source,
-            shaping: None,
-            saved: None,
-            merging: None,
+            stage: Stage::Recording,
             busy_since: None,
             viewer: Arc::new(viewer),
             state,
@@ -395,7 +390,7 @@ impl Capture {
         palette: &Palette,
     ) {
         self.take_recipe(ui.ctx());
-        if let Some(shaping) = &self.shaping {
+        if let Some(shaping) = self.stage.shaping() {
             let moves = (shaping.shape.moves().into_iter())
                 .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
                 .collect();
@@ -489,7 +484,7 @@ impl Capture {
                 selected_id,
                 annotation_edit::Mode {
                     placed: self.annotating.placed,
-                    held: self.shaping.is_some(),
+                    held: self.stage.shaping().is_some(),
                     carried: self.annotating.carried_in.clone(),
                 },
             );
@@ -773,7 +768,7 @@ impl Capture {
                 .menu(ui, &self.source, &self.annotating.viewed);
         });
         ui.toggle_value(&mut self.navigating.navigation.open, "Annotations");
-        let edit = ui.add_enabled_ui(self.merging.is_none(), |ui| {
+        let edit = ui.add_enabled_ui(self.stage.merging().is_none(), |ui| {
             ui.toggle_value(&mut self.annotating.editor_open, "Edit")
         });
         if edit.inner.on_disabled_hover_text(MERGE_UNEDITED).clicked() {
@@ -850,7 +845,7 @@ impl Capture {
     /// Whether another recording can be added to merge with this one: not one read by its
     /// address, nor while Save writes the capture.
     pub fn takes_another(&self) -> bool {
-        let saving = self.shaping.as_ref().is_some_and(Shaping::saving);
+        let saving = self.stage.shaping().is_some_and(Shaping::saving);
         !matches!(self.source, Source::Url(_)) && !saving
     }
 
@@ -858,24 +853,24 @@ impl Capture {
     /// named by its file or by the capture it was converted from, with the sidecar it shows, and
     /// a capture with its first conversion.
     pub fn merged_so_far(&self) -> Vec<Input> {
-        if let Some(merging) = &self.merging {
+        if let Some(merging) = self.stage.merging() {
             return merging.inputs.clone();
         }
         let file = self.source.name();
-        let name = self.shaping.as_ref().map_or(file.as_str(), Shaping::name);
+        let name = self.stage.shaping().map_or(file.as_str(), Shaping::name);
         let hand = match (&self.annotating.sidecar, self.annotating.placed) {
             (Some(sidecar), true) => Some(Hand::Path(sidecar.path.clone())),
             (Some(sidecar), false) => Some(Hand::Read(Arc::clone(sidecar))),
             (None, _) => None,
         };
         let mut input = Input::named(name, stem_of(&file), self.source.clone(), hand, &[]);
-        input.capture = self.shaping.as_ref().and_then(Shaping::first).cloned();
+        input.capture = self.stage.shaping().and_then(Shaping::first).cloned();
         vec![input]
     }
 
     /// The list's fields, to keep across a merge's previews, where the recording is shaped.
     pub fn table_fields(&self) -> Option<TableFields> {
-        self.shaping.as_ref().map(Shaping::table_fields)
+        self.stage.shaping().map(Shaping::table_fields)
     }
 
     /// Shapes the merge this recording previews, as `merging` merged it: the list a head row a
@@ -916,8 +911,7 @@ impl Capture {
         );
         shaping.shape.set_groups(groups);
         shaping.shape.set_steps(self.steps.clone());
-        self.shaping = Some(shaping);
-        self.merging = Some(merging);
+        self.stage = Stage::Merge { merging, shaping };
         if let Some(fields) = fields {
             self.restore_fields(fields);
         }
@@ -925,7 +919,7 @@ impl Capture {
 
     /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
     pub fn restore_fields(&mut self, fields: TableFields) {
-        let Some(shaping) = &mut self.shaping else {
+        let Some(shaping) = self.stage.shaping_mut() else {
             return;
         };
         for (channel, taken) in shaping.restore_fields(&fields) {
@@ -937,7 +931,7 @@ impl Capture {
     /// Each derived channel shown while both its operands' rows are taken, as the Open page
     /// shows a merge's.
     fn show_derived(&mut self) {
-        let Some(shaping) = &self.shaping else {
+        let Some(shaping) = self.stage.shaping() else {
             return;
         };
         let derived: Vec<(usize, bool)> = (self.channels.iter().enumerate())
@@ -976,7 +970,7 @@ impl Capture {
     pub fn start_shaping(&mut self, first: First) {
         let spans = self.spans();
         let channels: Vec<&str> = self.channels.iter().map(|c| c.name.as_str()).collect();
-        self.shaping = Some(Shaping::new(first, &channels, spans, self.timebase));
+        self.stage = Stage::Shaped(Shaping::new(first, &channels, spans, self.timebase));
     }
 
     /// The bar under the toolbar while the capture is shaped, or once Save has written it: what
@@ -984,22 +978,25 @@ impl Capture {
     pub fn capture_bar(&mut self, ui: &mut egui::Ui) -> Option<Pressed> {
         let selection = self.state.selection.clone();
         let carries = self.carried().is_some();
-        match (&mut self.shaping, &self.saved) {
-            (Some(shaping), _) => shaping.bar(ui, selection, carries),
-            (None, Some(saved)) => saved.bar(ui),
-            (None, None) => None,
+        match &mut self.stage {
+            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => {
+                shaping.bar(ui, selection, carries)
+            }
+            Stage::Saved(saved) => saved.bar(ui),
+            Stage::Recording => None,
         }
     }
 
     /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
     /// toolbar's line says why.
     pub fn save_check(&mut self) -> bool {
-        let Some(shaping) = &mut self.shaping else {
-            return false;
-        };
-        let checked = match &self.merging {
-            Some(merging) => shaping.merge_settings(merging, String::new()).map(drop),
-            None => shaping.chosen().map(drop),
+        let (checked, shaping) = match &mut self.stage {
+            Stage::Merge { merging, shaping } => {
+                let settings = shaping.merge_settings(merging, String::new());
+                (settings.map(drop), shaping)
+            }
+            Stage::Shaped(shaping) => (shaping.chosen().map(drop), shaping),
+            Stage::Recording | Stage::Saved(_) => return false,
         };
         match checked {
             Ok(()) => true,
@@ -1014,7 +1011,7 @@ impl Capture {
     /// `<stem>.tickwave` beside the capture; a merge's, its recordings' stems joined by `+` beside
     /// the first.
     pub fn save_destination(&self) -> PathBuf {
-        (self.shaping.as_ref())
+        (self.stage.shaping())
             .and_then(|s| s.last.clone())
             .unwrap_or_else(|| self.path())
     }
@@ -1031,7 +1028,7 @@ impl Capture {
         bundle: bool,
         progress: Arc<Progress>,
     ) {
-        if let (Some(merging), Some(shaping)) = (&self.merging, &mut self.shaping) {
+        if let Stage::Merge { merging, shaping } = &mut self.stage {
             let stem = stem_of(&crate::source::filename(&destination));
             match shaping.merge_settings(merging, stem) {
                 Ok(settings) => {
@@ -1051,7 +1048,7 @@ impl Capture {
             _ => None,
         };
         let carried = self.carried();
-        let Some(shaping) = &mut self.shaping else {
+        let Stage::Shaped(shaping) = &mut self.stage else {
             return;
         };
         match shaping.chosen() {
@@ -1070,7 +1067,7 @@ impl Capture {
     /// What Save carries into the recording it writes, where there are notes or decoders on the
     /// shaped capture: its sidecar's text, and the header it's held to.
     pub fn carried(&self) -> Option<Carrying> {
-        self.shaping.as_ref()?;
+        self.stage.shaping()?;
         let doc = self.annotating.editing.document()?;
         if doc.notes() == 0 && self.decoding.recipe.analyses.is_empty() {
             return None;
@@ -1095,7 +1092,7 @@ impl Capture {
 
     /// Cancels a Save under way, its partial file gone once this returns, or a few seconds on.
     pub fn stop_save(&mut self) {
-        if let Some(shaping) = &mut self.shaping {
+        if let Some(shaping) = self.stage.shaping_mut() {
             shaping.stop_save();
         }
     }
@@ -1103,7 +1100,7 @@ impl Capture {
     /// The recording a Save under way wrote, opened, once it has; a Save that failed says why on
     /// the toolbar's line.
     pub fn poll_save(&mut self) -> Option<Written> {
-        let shaping = self.shaping.as_mut()?;
+        let shaping = self.stage.shaping_mut()?;
         match shaping.poll_save()? {
             Ok(written) => Some(written),
             Err(why) => {
@@ -1115,13 +1112,13 @@ impl Capture {
 
     /// The capture is shaped, and what Save would write isn't the capture as converted.
     pub fn capture_changed(&self) -> bool {
-        self.shaping.as_ref().is_some_and(Shaping::changed)
+        self.stage.shaping().is_some_and(Shaping::changed)
     }
 
     /// The list under the view while the capture is shaped. A channel taken shows in the view,
     /// one not taken doesn't. The recording of a merge whose Remove was pressed, by its place.
     pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<usize> {
-        let shaping = self.shaping.as_mut()?;
+        let shaping = self.stage.shaping_mut()?;
         let (taken, remove) = shaping.list(ui, palette);
         let changed = !taken.is_empty();
         for (channel, taken) in taken {
@@ -1141,7 +1138,7 @@ impl Capture {
             let at = before.and_then(|b| self.order.iter().position(|&c| c == b));
             self.order.insert(at.unwrap_or(self.order.len()), channel);
         }
-        if let Some(shaping) = &mut self.shaping {
+        if let Some(shaping) = self.stage.shaping_mut() {
             shaping.follow(change, &self.order);
         }
     }
@@ -1254,7 +1251,7 @@ impl Capture {
     }
 
     pub fn failure(&self) -> Option<String> {
-        (self.shaping.as_ref().and_then(|s| s.problem.clone()))
+        (self.stage.shaping().and_then(|s| s.problem.clone()))
             .or_else(|| {
                 self.viewer
                     .failure()
@@ -1317,7 +1314,7 @@ impl Capture {
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
-        if let Some(shaping) = &self.shaping {
+        if let Some(shaping) = self.stage.shaping() {
             self.decoding
                 .take_shape(ui.ctx(), shaping, self.channels.len());
         }
@@ -1383,11 +1380,7 @@ impl Capture {
                     }
                     _ => 0.0,
                 };
-                let typed = self
-                    .shaping
-                    .as_ref()
-                    .map(Shaping::names)
-                    .unwrap_or_default();
+                let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let names: Vec<(usize, &str)> =
                     typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
                 let mut graph =
@@ -1399,7 +1392,7 @@ impl Capture {
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
                         .value_gestures(!self.fitted)
                         .persistence(self.folding.persistence.as_deref());
-                if let Some(shaping) = &mut self.shaping {
+                if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
                 if has_trace {

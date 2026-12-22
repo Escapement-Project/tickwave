@@ -1196,7 +1196,7 @@ impl Saved {
     /// capture's: Shape again in Save's place, the ▾ and Trim to the selection held there
     /// disabled, then what the Save's conversion found. Whether Shape again was pressed.
     pub fn bar(&self, ui: &mut egui::Ui) -> Option<Pressed> {
-        let recording = (self.again.shaping.as_ref()).map_or("", |s| s.recording.as_str());
+        let recording = (self.again.stage.shaping()).map_or("", |s| s.recording.as_str());
         let line = Line::Facts(&self.took, &self.stored, self.carried.as_deref());
         bar(ui, recording, Place::ShapeAgain, Ok(false), false, line)
     }

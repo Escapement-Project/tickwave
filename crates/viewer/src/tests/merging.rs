@@ -54,12 +54,12 @@ fn typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
 /// Whether the list takes the recording's channel named `name`.
 fn taken(app: &App, name: &str) -> Option<bool> {
     let capture = app.capture.as_ref().unwrap();
-    capture.shaping.as_ref()?.taken(channel(app, name))
+    capture.stage.shaping()?.taken(channel(app, name))
 }
 
 fn shape(app: &App) -> &ShapeState {
     let capture = app.capture.as_ref().unwrap();
-    &capture.shaping.as_ref().unwrap().shape
+    &capture.stage.shaping().unwrap().shape
 }
 
 /// The recording shown's channel named `name`.
@@ -188,7 +188,7 @@ fn the_list_heads_each_recordings_rows() {
     let mut app = showing(&ctx, &dir.path().join("energy.tickwave"));
     app.add(&ctx, vec![dir.path().join("copy.tickwave")], None);
     settled(&mut app, &ctx, "the copy");
-    let merging = app.capture.as_ref().unwrap().merging.as_ref().unwrap();
+    let merging = app.capture.as_ref().unwrap().stage.merging().unwrap();
     let copied: Vec<(String, usize, String, bool)> = (merging.channels.iter())
         .filter(|c| c.input == 1)
         .map(|c| (c.name.clone(), c.input, c.own.clone(), c.derived))
@@ -202,7 +202,7 @@ fn the_list_heads_each_recordings_rows() {
     // The merged file lists the energy fixture's P after the copy's stored channels: its
     // recording's rows stay together, under one head band, all the same.
     let capture = app.capture.as_ref().unwrap();
-    for (name, channels) in capture.shaping.as_ref().unwrap().shape.groups() {
+    for (name, channels) in capture.stage.shaping().unwrap().shape.groups() {
         let places: Vec<usize> = (channels.iter())
             .map(|c| capture.order().iter().position(|o| o == c).unwrap())
             .collect();
@@ -352,7 +352,7 @@ fn the_facts_give_a_merged_recordings_finest_tick() {
     assert!(all.iter().any(|n| n.value == facts), "{facts}");
     // The merged file's two sources make one recording's run: its channels are the first
     // recording's, the energy fixture's after them named apart by its stem, by their own names.
-    let merging = app.capture.as_ref().unwrap().merging.as_ref().unwrap();
+    let merging = app.capture.as_ref().unwrap().stage.merging().unwrap();
     let got: Vec<(String, usize, String, bool)> = (merging.channels.iter())
         .map(|c| (c.name.clone(), c.input, c.own.clone(), c.derived))
         .collect();
@@ -462,7 +462,7 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
     keyed(&mut app, &ctx, "Remove energy.tickwave", egui::Key::Space);
     settled(&mut app, &ctx, "one");
     let capture = app.capture.as_ref().unwrap();
-    assert!(capture.merging.is_none() && capture.shaping.is_none());
+    assert!(capture.stage.merging().is_none() && capture.stage.shaping().is_none());
     assert_eq!(capture.source.name(), "identify-swd.tickwave");
     assert_eq!(capture.sidecar_path(), Some(sidecar.as_path()));
 
@@ -485,13 +485,8 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
     );
     settled(&mut app, &ctx, "the capture alone");
     let capture = app.capture.as_ref().unwrap();
-    assert!(capture.merging.is_none());
-    assert!(
-        capture
-            .shaping
-            .as_ref()
-            .is_some_and(|s| s.first().is_some())
-    );
+    assert!(capture.stage.merging().is_none());
+    assert!(capture.stage.shaping().is_some_and(|s| s.first().is_some()));
     let all = nodes(&mut app, &ctx);
     assert_eq!(node(&all, &format!("Name for {first}")).value, "AGAIN");
     assert!(
@@ -577,7 +572,7 @@ fn save_writes_the_merge_the_cli_writes() {
             .collect()
     };
     // Each channel taken by its name in the merge, which the list's rows go by.
-    let merging = app.capture.as_ref().unwrap().merging.as_ref().unwrap();
+    let merging = app.capture.as_ref().unwrap().stage.merging().unwrap();
     let names: Vec<String> = merging.inputs.iter().map(|i| i.name.clone()).collect();
     let taking: Vec<(String, String)> = (inputs.iter().enumerate())
         .flat_map(|(k, i)| pairs(&i["channels"]).into_iter().map(move |p| (k, p)))
@@ -588,7 +583,7 @@ fn save_writes_the_merge_the_cli_writes() {
             (c.name.clone(), to)
         })
         .collect();
-    let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     list.take_as(&taking);
     for (k, input) in inputs.iter().enumerate() {
         if let Some(by) = input["align"].as_str() {
@@ -599,15 +594,15 @@ fn save_writes_the_merge_the_cli_writes() {
     let at = |t: &str, tb| ticks_of(t, tb).unwrap().unwrap();
     for (name, by) in pairs(&case["settings"]["offsets"]) {
         let c = channel(&app, &name);
-        let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+        let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
         list.shape.set_offset(c, at(&by, tb));
     }
 
     // The list gives the case's settings: a move at its source's ticks, an alignment at the
     // merge's.
     let capture = app.capture.as_ref().unwrap();
-    let merging = capture.merging.as_ref().unwrap();
-    let list = capture.shaping.as_ref().unwrap();
+    let merging = capture.stage.merging().unwrap();
+    let list = capture.stage.shaping().unwrap();
     let settings = list.merge_settings(merging, stem.into()).unwrap();
     for (k, input) in inputs.iter().enumerate() {
         let got = &settings.inputs[k];
@@ -675,9 +670,9 @@ fn save_writes_the_merge_the_cli_writes() {
     assert_eq!(bundled, want);
 
     let shown = app.capture.as_ref().unwrap();
-    assert!(shown.merging.is_none() && shown.shaping.is_none());
+    assert!(shown.stage.merging().is_none() && shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
-    let saved = shown.saved.as_ref().unwrap();
+    let saved = shown.stage.saved().unwrap();
     let (took, report) = (saved.took.clone(), saved.stored.clone());
     assert!(took.contains(", merged in "), "{took}");
     assert!(
@@ -693,7 +688,7 @@ fn save_writes_the_merge_the_cli_writes() {
 
     press(&mut app, &ctx, "Shape again");
     let capture = app.capture.as_ref().unwrap();
-    assert!(capture.merging.is_some() && capture.saved.is_none());
+    assert!(capture.stage.merging().is_some() && capture.stage.saved().is_none());
     assert_eq!(taken(&app, "under_range"), Some(false));
     assert_eq!(shape(&app).align(1), at("1ms", tb));
     assert_eq!(shape(&app).offset(channel(&app, "DIO0")), at("-1us", tb));
@@ -751,7 +746,7 @@ fn a_merges_save_cancelled_leaves_the_list_and_no_partial() {
     gate.open();
     let capture = app.capture.as_ref().unwrap();
     assert!(
-        capture.merging.is_some() && capture.saved.is_none(),
+        capture.stage.merging().is_some() && capture.stage.saved().is_none(),
         "the merge stays"
     );
     let t = std::time::Instant::now();
@@ -788,7 +783,7 @@ fn save_says_what_a_merges_list_cant_save() {
         press(app, &ctx, "Save identify-swd+energy.tickwave");
         let capture = app.capture.as_ref().unwrap();
         assert_eq!(capture.failure().as_deref(), Some(said));
-        assert!(!capture.shaping.as_ref().unwrap().saving() && !to.exists());
+        assert!(!capture.stage.shaping().unwrap().saving() && !to.exists());
     };
     for name in ["SWCLK", "SWDIO"] {
         keyed(&mut app, &ctx, &format!("Take {name}"), egui::Key::Space);
@@ -809,7 +804,7 @@ fn save_says_what_a_merges_list_cant_save() {
         "Two channels are named V: each needs its own name.",
     );
     typed(&mut app, &ctx, "Name for I", "I");
-    let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     list.fields_as("", "", "not a line", 19, 1024);
     let said = crate::capture_words::meta_of("not a line").unwrap_err();
     refused(&mut app, &said);
@@ -827,16 +822,20 @@ fn save_takes_each_time_on_its_own_ticks() {
     let (dir, mut app) = merging(&ctx);
     let i = channel(&app, "I");
     let capture = app.capture.as_mut().unwrap();
-    let list = capture.shaping.as_mut().unwrap();
+    let Stage::Merge {
+        merging,
+        shaping: list,
+    } = &mut capture.stage
+    else {
+        panic!("a merge")
+    };
     let (v, span) = list.channel_named("V").unwrap();
     list.shape.set_offset(i, 130);
     assert_eq!(list.shape.offset(i), 125, "landed on the source's tick");
     list.shape
         .set_keep(v, Some(span.start + 130..span.start + 260));
     list.shape.set_align(1, 7);
-    let settings = list
-        .merge_settings(capture.merging.as_ref().unwrap(), "m".into())
-        .unwrap();
+    let settings = list.merge_settings(merging, "m".into()).unwrap();
     let energy = escapement_tickwave_format::model::Ratio::integer(96_000_000).unwrap();
     let merged = escapement_tickwave_format::model::Ratio::integer(12_000_000_000).unwrap();
     let at = |t: &str, tb| ticks_of(t, tb).unwrap().unwrap();
@@ -863,7 +862,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     let align = settings.inputs[1].align.as_deref().unwrap();
     assert_eq!(at(align, merged), 7, "{align}");
     let plan = crate::save::MergePlan {
-        inputs: capture.merging.as_ref().unwrap().inputs.clone(),
+        inputs: merging.inputs.clone(),
         settings,
         destination: dir.path().join("moved.tickwave"),
     };
@@ -881,9 +880,9 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let ctx = desktop_context();
     let (dir, app) = merging(&ctx);
     let capture = app.capture.as_ref().unwrap();
-    let merging = capture.merging.as_ref().unwrap();
+    let merging = capture.stage.merging().unwrap();
     let to = dir.path().join("cancelled.tickwave");
-    let settings = (capture.shaping.as_ref().unwrap())
+    let settings = (capture.stage.shaping().unwrap())
         .merge_settings(merging, "cancelled".into())
         .unwrap();
     let plan = crate::save::MergePlan {
@@ -916,7 +915,7 @@ fn a_merges_decode_reads_a_trim_where_save_cuts_it() {
     let (clk, dio) = (channel(&app, "SWCLK"), channel(&app, "SWDIO"));
     let n = app.capture.as_ref().unwrap().starts();
     for (past, there) in [(5, true), (7, false)] {
-        let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+        let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
         for c in [clk, dio] {
             list.shape
                 .set_keep(c, Some(377_095_056 * 12 + past..500_000_000 * 12));
