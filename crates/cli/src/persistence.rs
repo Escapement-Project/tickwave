@@ -115,7 +115,8 @@ mod tests {
     }
 
     fn opened(rec: &Path, sidecar: &Path) -> Arc<Recording> {
-        crate::with_files(rec, &crate::sidecar::read_sidecar(sidecar).unwrap()).unwrap()
+        crate::annotations::with_files(rec, &crate::sidecar::read_sidecar(sidecar).unwrap())
+            .unwrap()
     }
 
     /// `check` of `ids`: the ids that check, and each problem.
@@ -131,7 +132,16 @@ mod tests {
     fn printed(rec: &Path, sidecar: &Path, ids: &[&str]) -> (Result<()>, serde_json::Value) {
         let ids: Vec<String> = ids.iter().map(|&i| i.to_owned()).collect();
         let mut out = vec![];
-        let ended = crate::check_annotations(rec, sidecar, true, false, false, &[], &ids, &mut out);
+        let ended = crate::annotations::check_annotations(
+            rec,
+            sidecar,
+            true,
+            false,
+            false,
+            &[],
+            &ids,
+            &mut out,
+        );
         let printed = serde_json::from_slice(&out).unwrap_or_default();
         (ended, printed)
     }
@@ -225,7 +235,17 @@ traces = [{ channel = "SWCLK" }{trace}]
         let (_dir, rec, sidecar) = case(&table("clk", "SWCLK:rise", "", ""));
         let mut out = vec![];
         let ids = ["clk".to_owned()];
-        crate::check_annotations(&rec, &sidecar, true, false, false, &[], &ids, &mut out).unwrap();
+        crate::annotations::check_annotations(
+            &rec,
+            &sidecar,
+            true,
+            false,
+            false,
+            &[],
+            &ids,
+            &mut out,
+        )
+        .unwrap();
         let printed: serde_json::Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(
             printed,
