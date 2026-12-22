@@ -229,3 +229,24 @@ test("nested zooms keep the widest answer until a newer one covers the drawn win
   assert.equal(d.kept, null);
   d.close();
 });
+
+test("decodedAt waits for the analysis's pass to settle past the tick, as an analysis of summaries alone answers a window before its pass has handed over the items there", async () => {
+  const { d, key } = await bound();
+  const w = at(0);
+  const { gen } = await answered(d, w);
+  let decoded = false;
+  void d.decodedAt(0, 50).then(() => (decoded = true));
+  /** The window answered again with the pass settled to `settled`, null once it has finished. */
+  const settledTo = (settled: number | null) => push({ push: "window", key, gen, lanes: lanes(w).map((l) => ({ ...l, settled, items: [] })) });
+  await settledTo(0);
+  assert.equal(decoded, false);
+  await settledTo(50);
+  assert.equal(decoded, false, "an item starting there is still open");
+  await settledTo(51);
+  assert.equal(decoded, true);
+  decoded = false;
+  void d.decodedAt(0, 50).then(() => (decoded = true));
+  await settledTo(null);
+  assert.equal(decoded, true, "finished");
+  d.close();
+});

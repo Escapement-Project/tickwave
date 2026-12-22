@@ -788,7 +788,14 @@ test("quick pans ask the decode worker for each pan's window at once: it drops t
   await page.addInitScript(() => {
     type Seen = { at: number; id: number; ask?: [number, number]; reply?: string };
     const seen: Seen[] = [];
-    (window as unknown as { traffic: Seen[] }).traffic = seen;
+    const w = window as unknown as { traffic: Seen[]; hold: boolean; letGo: () => void };
+    w.traffic = seen;
+    // While `hold`, the worker's replies wait for `letGo`, so none comes between two pans.
+    const held: (() => void)[] = [];
+    w.letGo = () => {
+      w.hold = false;
+      for (const give of held.splice(0)) give();
+    };
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
       const all = (m as { op?: string; requests?: unknown[] })?.op === "batch" ? (m as { requests: unknown[] }).requests : [m];
@@ -802,9 +809,13 @@ test("quick pans ask the decode worker for each pan's window at once: it drops t
       ...handler,
       set(this: Worker, f: ((e: MessageEvent) => void) | null) {
         handler.set!.call(this, (e: MessageEvent) => {
-          const d = e.data as { id?: number; ok?: boolean; name?: string; push?: string } | null;
-          if (d && d.id !== undefined && d.push === undefined) seen.push({ at: performance.now(), id: d.id, reply: d.ok ? "answered" : (d.name ?? "failed") });
-          f?.(e);
+          const give = () => {
+            const d = e.data as { id?: number; ok?: boolean; name?: string; push?: string } | null;
+            if (d && d.id !== undefined && d.push === undefined) seen.push({ at: performance.now(), id: d.id, reply: d.ok ? "answered" : (d.name ?? "failed") });
+            f?.(e);
+          };
+          if (w.hold) held.push(give);
+          else give();
         });
       },
     });
@@ -813,7 +824,11 @@ test("quick pans ask the decode worker for each pan's window at once: it drops t
   const view = await open(page, `src=${LONG_PLAIN}&annotations=fixtures/pans.annotations.toml&window=${start}%20${start + span}`);
   type Seen = { at: number; id: number; ask?: [number, number]; reply?: string };
   const traffic = () => page.evaluate(() => (window as unknown as { traffic: Seen[] }).traffic);
-  await page.evaluate(() => ((window as unknown as { traffic: Seen[] }).traffic.length = 0));
+  await page.evaluate(() => {
+    const w = window as unknown as { traffic: Seen[]; hold: boolean };
+    w.traffic.length = 0;
+    w.hold = true;
+  });
   // Four pans of half a window each, a frame apart: the view asks once a frame, for where it is
   // going.
   await view.locator(".plot").focus();
@@ -821,6 +836,7 @@ test("quick pans ask the decode worker for each pan's window at once: it drops t
     await page.keyboard.press("Shift+ArrowRight");
     await page.evaluate(() => new Promise(requestAnimationFrame));
   }
+  await page.evaluate(() => (window as unknown as { letGo(): void }).letGo());
   await settled(view);
   const seen = await traffic();
   const asks = seen.filter((e) => e.ask);

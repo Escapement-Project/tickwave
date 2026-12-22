@@ -9,17 +9,27 @@
   const sync = () => sw.setAttribute("aria-checked", shown() === "night");
   sync();
   const changed = () => document.dispatchEvent(new CustomEvent("facechange"));
+  // Both faces lay the page out alike, yet Firefox can scroll it once on a layout the turn forces, the
+  // first after a reload. keep() notes the reader's place; what it returns goes back there.
+  const keep = () => {
+    const y = scrollY;
+    return () => { if (scrollY !== y) scrollTo(scrollX, y); };
+  };
   const choose = (face) => {
+    const stay = keep();
     root.dataset.face = face;
     try { localStorage.setItem("face", face); } catch { /* the choice lasts this visit only */ }
     sync();
     changed();
+    root.getBoundingClientRect(); // a jump comes with the layout: have it now, not in the next frame
+    stay();
   };
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const ms = (v) => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000) || 0;
   let turning = false;
   sw.addEventListener("click", () => {
     if (turning) return;
+    const stay = keep();
     const from = shown(), face = from === "night" ? "day" : "night";
     if (still.matches || !sw.showPopover) { choose(face); return; }
     turning = true;
@@ -48,6 +58,7 @@
     cover.showPopover();
     // Drawn where it starts, so both thumbs travel from here; the real one under the copy.
     copy.getBoundingClientRect();
+    stay();
     copy.setAttribute("aria-checked", face === "night");
     sw.setAttribute("aria-checked", face === "night");
     const up = wash.animate([{ opacity: 0 }, { opacity: 1 }], { duration: rise, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" });

@@ -1237,7 +1237,10 @@ test("tracks slide to a new order over a few frames, quick at first; at once whe
   await expect.poll(() => trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
   await settled(view);
   // The sampler may read the slide's last frame, a fraction of a pixel short, before the one after.
-  expect((await tops(page)).map(Math.round)).toEqual([Math.round(slid.at(-1)!), slid[0]]);
+  const jumped = await tops(page);
+  expect(jumped, JSON.stringify([slid, jumped])).toHaveLength(2);
+  expect(Math.abs(jumped[0] - slid.at(-1)!)).toBeLessThan(1);
+  expect(jumped[1]).toBe(slid[0]);
 });
 
 /** SWD and its sessions, as Escapement's SWD view shows them. */
@@ -1784,6 +1787,8 @@ test("on the Open page a sidecar whose tables the editor can't write takes no ch
     await expect(state).toHaveText("The decoders' change can't go into the sidecar: `decode` is an inline array, `decode = [...]`; the editor edits `[[decode]]` tables only");
     await expect.poll(handed).toBe(inline);
     await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });
+    // The dialog closes after the settings land: the next change opens it afresh.
+    await expect(dialog(view)).toBeHidden();
   }
   expect(await binds()).toBe(1);
 });
