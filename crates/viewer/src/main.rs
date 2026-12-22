@@ -124,12 +124,37 @@ struct Opening {
     /// Read by its address: it can take a while, and Stop stops it.
     address: bool,
     replace_annotations: bool,
+    /// What wasn't saved as it began, which the reader was asked about then.
+    unsaved: Unsaved,
     /// When it began, in input time.
     began: f64,
     received: Arc<Received>,
     /// A capture converting as it opens: how far it has got, stopped when the open is put away.
     converting: Option<convert::Converting>,
     result: Pending<Result<Capture, Failure>>,
+}
+
+/// What another capture in the shown one's place would lose.
+#[derive(Clone, Copy, Default)]
+struct Unsaved {
+    /// The annotations' changes.
+    annotations: bool,
+    /// Those, or a shaped capture that isn't saved as it stands.
+    any: bool,
+}
+
+impl Unsaved {
+    fn of(shown: Option<&Capture>) -> Self {
+        shown.map_or_else(Self::default, |c| Self {
+            annotations: c.editing_changed(),
+            any: c.unsaved(),
+        })
+    }
+
+    /// Whether it holds something that `before` didn't.
+    fn more_than(self, before: Self) -> bool {
+        (self.annotations && !before.annotations) || (self.any && !before.any)
+    }
 }
 
 /// What has come of a file a server sends whole, and the size it states (`u64::MAX` where it
@@ -208,6 +233,9 @@ enum Leave {
     Close,
     /// Another capture: by Open… or its shortcut, Open annotations…, a drop, or Shape again.
     Open(Next),
+    /// A capture that has opened, in place of one the reader changed while it did: `over` where it
+    /// is the one shown, with another sidecar.
+    Place { opened: Box<Capture>, over: bool },
 }
 
 enum Next {
@@ -482,6 +510,7 @@ impl App {
                     file,
                     address,
                     replace_annotations,
+                    unsaved: Unsaved::of(self.capture.as_ref()),
                     began: ctx.input(|i| i.time),
                     received,
                     converting: None,
@@ -1035,12 +1064,14 @@ impl App {
             // The list's settings, moves and trims go into the merge; the notes don't.
             (Leave::Open(Next::Add { .. }), _) => (LOSE_ON_OPEN, "Add without saving"),
             (Leave::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
-            (Leave::Open(_), true) => (LOSE_CAPTURE_ON_OPEN, "Open without saving"),
+            (Leave::Open(_) | Leave::Place { .. }, true) => {
+                (LOSE_CAPTURE_ON_OPEN, "Open without saving")
+            }
             (Leave::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
             (Leave::Open(Next::ShapeAgain), false) => {
                 (LOSE_ON_SHAPE_AGAIN, "Shape again without saving")
             }
-            (Leave::Open(_), false) => (LOSE_ON_OPEN, "Open without saving"),
+            (Leave::Open(_) | Leave::Place { .. }, false) => (LOSE_ON_OPEN, "Open without saving"),
         };
         let mut answer = None;
         let modal =
@@ -1072,7 +1103,25 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Leave::Open(next) => self.go(ctx, frame, next),
+            Leave::Place { opened, over } => self.place(ctx, *opened, over),
         }
+    }
+
+    /// Shows `opened` in the shown capture's place: `over` where it is the same one, with another
+    /// sidecar.
+    fn place(&mut self, ctx: &Context, mut opened: Capture, over: bool) {
+        let title = opened.title();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
+        opened.keep_fitted(self.settings.keep_values_fitted);
+        if let Some(shown) = &self.capture {
+            opened.carry_view(shown);
+            // Another capture starts at the rows; the same with another sidecar keeps the table
+            // where it still has it.
+            if over {
+                opened.carry_table(shown);
+            }
+        }
+        self.capture = Some(opened);
     }
 
     /// Opens what the reader asked for: a dropped capture, or a file dialog for one or for
@@ -1725,7 +1774,13 @@ impl eframe::App for App {
         self.poll_repair(ctx);
         self.poll_unzip(ctx);
         self.poll_save(ctx);
-        let Some((opening, done)) = landed(&mut self.opening, |o| &o.result) else {
+        // One that opens while an ask waits keeps until it is answered: the ask is about the
+        // capture shown.
+        let landed = match self.leaving {
+            None => landed(&mut self.opening, |o| &o.result),
+            Some(_) => None,
+        };
+        let Some((opening, done)) = landed else {
             // The frame that says it is still loading.
             if let Some(opening) = &self.opening {
                 let waited = ctx.input(|i| i.time) - opening.began;
@@ -1741,26 +1796,18 @@ impl eframe::App for App {
             })
         });
         match result {
-            Ok(mut capture) => {
-                if !takes_place(
-                    self.capture.as_mut(),
-                    &mut capture,
-                    opening.replace_annotations,
-                ) {
+            Ok(mut opened) => {
+                let over = opening.replace_annotations;
+                if !takes_place(self.capture.as_mut(), &mut opened, over) {
                     return;
                 }
-                let title = capture.title();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
-                capture.keep_fitted(self.settings.keep_values_fitted);
-                if let Some(shown) = &self.capture {
-                    capture.carry_view(shown);
-                    // Another capture starts at the rows; the same with another sidecar keeps
-                    // the table where it still has it.
-                    if opening.replace_annotations {
-                        capture.carry_table(shown);
+                match Unsaved::of(self.capture.as_ref()).more_than(opening.unsaved) {
+                    true => {
+                        let opened = Box::new(opened);
+                        self.leaving = Some(Leave::Place { opened, over });
                     }
+                    false => self.place(ctx, opened, over),
                 }
-                self.capture = Some(capture);
             }
             Err(failure) => {
                 if matches!(failure, Failure::Unfinished { .. }) {
@@ -2220,6 +2267,72 @@ mod tests {
             app.opening.as_ref().and_then(|o| o.file.clone()),
             Some(other)
         );
+    }
+
+    /// A note added while another capture opens isn't in what the reader agreed to lose as it
+    /// began, so the ask comes when it has opened: Keep editing keeps the capture and the note, and
+    /// puts away the one opened; Open without saving shows that. Changes the reader agreed to lose
+    /// as the open began aren't asked about again.
+    #[test]
+    fn a_change_made_while_another_opens_asks_before_it_goes() {
+        let other = crate::testing::fixtures().join("energy.tickwave");
+        let (_dir, ctx, mut app) = shown(false);
+        let first = app.capture.as_ref().unwrap().path();
+        let land = |app: &mut App, ctx: &Context| {
+            let t = std::time::Instant::now();
+            while app.opening.is_some() {
+                assert!(t.elapsed() < std::time::Duration::from_secs(20), "opening");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                eframe::App::logic(app, ctx, &mut eframe::Frame::_new_kittest());
+            }
+            // The ask's first frame only sizes it.
+            quiet(app, ctx);
+        };
+        let path = |app: &App| app.capture.as_ref().unwrap().path();
+        let dropped = |app: &mut App, ctx: &Context| {
+            frame(app, ctx, vec![], false, Some(&other)).drop_without_applying_deltas()
+        };
+
+        dropped(&mut app, &ctx);
+        assert!(app.opening.is_some() && app.leaving.is_none());
+        add_a_note(&mut app, &ctx);
+        land(&mut app, &ctx);
+        assert_eq!(path(&app), first, "the capture stays while the ask waits");
+        let said = quiet(&mut app, &ctx);
+        assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
+        press(&mut app, &ctx, "Keep editing");
+        assert!(app.leaving.is_none() && app.opening.is_none());
+        assert_eq!(path(&app), first);
+        assert!(app.capture.as_ref().unwrap().editing_changed(), "the note");
+
+        // With the note there as the open begins, the ask comes then, and only then.
+        dropped(&mut app, &ctx);
+        press(&mut app, &ctx, "Open without saving");
+        land(&mut app, &ctx);
+        assert!(app.leaving.is_none());
+        assert_eq!(path(&app), other);
+
+        let (_dir, ctx, mut app) = shown(false);
+        dropped(&mut app, &ctx);
+        add_a_note(&mut app, &ctx);
+        land(&mut app, &ctx);
+        press(&mut app, &ctx, "Open without saving");
+        assert!(app.leaving.is_none());
+        assert_eq!(path(&app), other);
+
+        // One that opens while an ask shows waits for the answer, and doesn't put its own there.
+        let (_dir, ctx, mut app) = shown(false);
+        dropped(&mut app, &ctx);
+        add_a_note(&mut app, &ctx);
+        press(&mut app, &ctx, "Open annotations…");
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            eframe::App::logic(&mut app, &ctx, &mut eframe::Frame::_new_kittest());
+        }
+        assert!(matches!(app.leaving, Some(Leave::Open(Next::Annotations))));
+        press(&mut app, &ctx, "Keep editing");
+        land(&mut app, &ctx);
+        assert!(matches!(app.leaving, Some(Leave::Place { .. })));
     }
 
     /// A frame of `app` with `paths` dropped on its window together.
