@@ -65,6 +65,10 @@ use crate::words::{annotations, blocks, describe_drift, seconds};
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
 
+/// The target the commands' lines are logged under, which each line prints: `INFO tickwave: …`,
+/// whichever file logs it.
+const TARGET: &str = "tickwave";
+
 #[derive(Parser)]
 #[command(
     name = "tickwave",
@@ -1058,7 +1062,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
 
 fn report_skipped(skipped: &[Skipped]) {
     for s in skipped {
-        warn!("left out {}: {}", s.name, s.reason);
+        warn!(target: TARGET, "left out {}: {}", s.name, s.reason);
     }
 }
 
@@ -1106,18 +1110,20 @@ fn convert(
     })?;
     if converted.header.sources[0].rate == Some(RateOrigin::Inferred) {
         info!(
+            target: TARGET,
             "sample rate {} Hz, inferred from the edges",
             converted.header.timebase.num()
         );
     }
     for (name, bits) in &converted.codes {
         match bits {
-            Some(bits) => info!("{name}: {bits}-bit codes"),
-            None => info!("{name}: no exact codes, stored as f32"),
+            Some(bits) => info!(target: TARGET, "{name}: {bits}-bit codes"),
+            None => info!(target: TARGET, "{name}: no exact codes, stored as f32"),
         }
     }
     let len = fs::metadata(output)?.len();
     info!(
+        target: TARGET,
         "{}: {:.2} MB, {} blocks, {} in {:.1} s",
         output.display(),
         len as f64 / 1e6,
@@ -1612,16 +1618,17 @@ fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
     bars.end(Pass::Verify);
     if against.is_empty() {
         info!(
+            target: TARGET,
             "{}: checks on its own: its records, blocks, overview and content id",
             file.display()
         );
     } else {
         let names: Vec<String> = against.iter().map(|p| p.display().to_string()).collect();
-        info!("{}: matches {}", file.display(), names.join(", "));
+        info!(target: TARGET, "{}: matches {}", file.display(), names.join(", "));
     }
     let (h, drifts) = drift::of_file(map(file)?)?;
     for d in &drifts {
-        info!("{}", describe_drift(&h, d));
+        info!(target: TARGET, "{}", describe_drift(&h, d));
     }
     Ok(())
 }
@@ -1808,13 +1815,14 @@ fn merge_files(
     })?;
     for note in &merged.notes {
         if note.warns() {
-            warn!("{note}");
+            warn!(target: TARGET, "{note}");
         } else {
-            info!("{note}");
+            info!(target: TARGET, "{note}");
         }
     }
     let len = fs::metadata(output)?.len();
     info!(
+        target: TARGET,
         "{}: {:.2} MB, {} blocks, {} in {:.1} s",
         output.display(),
         len as f64 / 1e6,
@@ -1824,7 +1832,7 @@ fn merge_files(
     );
     if let Some(files) = &merged.sidecar {
         let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-        info!("its sidecar, beside it: {}", names.join(", "));
+        info!(target: TARGET, "its sidecar, beside it: {}", names.join(", "));
     }
     Ok(merged)
 }
@@ -1940,13 +1948,14 @@ fn check_annotations(
             n => format!(", and {n} aliases of decoded items, which a decode resolves"),
         };
         info!(
+            target: TARGET,
             "{}: {}, {} hand-written and {generated} generated, all check{waiting}",
             sidecar.display(),
             annotations(all.len() as u64),
             all.len() - generated
         );
         if !checked.is_empty() {
-            info!("{}: {}", sidecar.display(), tables_checked(checked.len()));
+            info!(target: TARGET, "{}: {}", sidecar.display(), tables_checked(checked.len()));
         }
     }
     for problem in &problems {
@@ -2111,10 +2120,10 @@ fn check_decoded(
         };
         let (aliases, cites) = (resolved.pending.len(), cite.len());
         for line in decoded_lines(how, asked.items, aliases, cites, asked.decoded) {
-            info!("{}: {line}", sidecar.display());
+            info!(target: TARGET, "{}: {line}", sidecar.display());
         }
         if !checked.is_empty() {
-            info!("{}: {}", sidecar.display(), tables_checked(checked.len()));
+            info!(target: TARGET, "{}: {}", sidecar.display(), tables_checked(checked.len()));
         }
     }
     for problem in &d.problems {
@@ -2249,6 +2258,7 @@ fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
         bail!("bundling changed the content id");
     }
     info!(
+        target: TARGET,
         "{}: {} with {}",
         output.display(),
         recording.display(),
@@ -2346,6 +2356,7 @@ fn bundle_check(recording: &Path, sidecar: &Path) -> Result<()> {
         ));
     }
     info!(
+        target: TARGET,
         "{}: carries {} as it is, but for its auxiliary records",
         recording.display(),
         sidecar.display()
@@ -2451,7 +2462,7 @@ fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
             Err(e) => return Err(e.into()),
         };
     for g in &repaired.generated {
-        info!("{}: {}", g.path.display(), annotations(g.lines));
+        info!(target: TARGET, "{}: {}", g.path.display(), annotations(g.lines));
     }
     Lines {
         left_out: repaired.left_out,
@@ -2461,6 +2472,7 @@ fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let h = &repaired.header;
     match repaired.made {
         repair::Made::Kept { bytes } => info!(
+            target: TARGET,
             "{}: {bytes} of {len} bytes kept, {} blocks to {}, {}",
             output.display(),
             blocks(h),
@@ -2468,6 +2480,7 @@ fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
             h.content_id
         ),
         repair::Made::Recut { why } => info!(
+            target: TARGET,
             "{}: re-cut, as {why}; {} blocks to {}, {}",
             output.display(),
             blocks(h),
@@ -2489,10 +2502,10 @@ struct Lines {
 impl Lines {
     fn report(&self) {
         for why in &self.left_out {
-            warn!("left out an annotation that would not resolve: {why}");
+            warn!(target: TARGET, "left out an annotation that would not resolve: {why}");
         }
         for what in &self.carried {
-            info!("{what}");
+            info!(target: TARGET, "{what}");
         }
     }
 }
@@ -2521,6 +2534,7 @@ fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> 
     }
     .report();
     info!(
+        target: TARGET,
         "{}: {:.2} MB from {:.2} MB, {} blocks, {} in {:.1} s",
         output.display(),
         fs::metadata(output)?.len() as f64 / 1e6,
@@ -2602,6 +2616,7 @@ fn sidecar_for(
     };
     if !exists {
         info!(
+            target: TARGET,
             "{}: no sidecar, so the page starts {} when it saves annotations",
             recording.display(),
             path.display()
@@ -2618,6 +2633,7 @@ fn sidecar_for(
     let checks = match resolve_sidecar(header, recording, &path, &read) {
         Ok(resolved) => {
             info!(
+                target: TARGET,
                 "{}: with its sidecar {}, {}",
                 recording.display(),
                 path.display(),
@@ -2627,6 +2643,7 @@ fn sidecar_for(
         }
         Err(e) => {
             warn!(
+                target: TARGET,
                 "{}: {e}, so the viewer shows the recording without its annotations and the \
                  page can't save over them",
                 path.display()
