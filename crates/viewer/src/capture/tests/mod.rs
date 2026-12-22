@@ -276,7 +276,7 @@ impl Scene {
     /// Frames until the stepper has read the catalog as it stands; the nodes the last gave.
     fn catalogued(&mut self) -> Vec<(String, egui::Rect)> {
         let t = Instant::now();
-        while !self.stepper.ready(&self.navigation) {
+        while !self.navigating.stepper.ready(&self.navigating.navigation) {
             assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
             self.drawn(vec![]);
             std::thread::sleep(Duration::from_millis(2));
@@ -288,7 +288,7 @@ impl Scene {
     /// Ringed frames until the stepper has read the catalog as it stands.
     fn ringed_catalogued(&mut self) {
         let t = Instant::now();
-        while !self.stepper.ready(&self.navigation) {
+        while !self.navigating.stepper.ready(&self.navigating.navigation) {
             assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
             self.ringed(vec![]);
             std::thread::sleep(Duration::from_millis(2));
@@ -415,7 +415,7 @@ impl Scene {
     /// again after the change, a decoded alias resolved.
     fn catalog_holds(&mut self, id: &str) {
         self.until(&format!("{id} in the catalog"), |s| {
-            s.navigation.marks().is_some_and(|m| {
+            s.navigating.navigation.marks().is_some_and(|m| {
                 m.markers.iter().any(|m| m.id == id)
                     || m.aliases.iter().any(|(_, a)| a.id == id && a.end.is_some())
             })
@@ -673,7 +673,7 @@ fn jump(capture: &mut Capture, id: &str, window: Option<&str>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         capture.poll_navigation();
-        if capture.navigation_status().is_none() {
+        if capture.navigating.status().is_none() {
             return;
         }
         assert!(Instant::now() < deadline, "still finding {id}");

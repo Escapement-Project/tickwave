@@ -413,7 +413,7 @@ label = "First read"
         Window::At(navigation::around(377100000..377100000, capture.length))
     );
     jump(&mut capture, "first-read", None);
-    assert_eq!(capture.navigation_problem, None);
+    assert_eq!(capture.navigating.problem, None);
     let framed = capture.state.window.clone();
     assert_ne!(framed, Window::At(377090000..377250000));
     assert!(
@@ -433,21 +433,22 @@ label = "First read"
         "wire/request/377095057",
         Some("377.09ms..377.25ms"),
     );
-    assert_eq!(capture.navigation_problem, None);
+    assert_eq!(capture.navigating.problem, None);
     assert_eq!(capture.state.window, Window::At(377090000..377250000));
 
     jump(&mut capture, "not-an-annotation", None);
     assert_eq!(capture.state.window, Window::At(377090000..377250000));
     assert!(
         capture
-            .navigation_problem
+            .navigating
+            .problem
             .as_deref()
             .unwrap()
             .contains("No annotation")
     );
-    capture.navigation_problem = None;
+    capture.navigating.problem = None;
     jump(&mut capture, "mem/mem-read/380577389", None);
-    assert_eq!(capture.navigation_problem, None);
+    assert_eq!(capture.navigating.problem, None);
     assert_eq!(
         capture.state.window,
         Window::At(navigation::around(380576889..380670081, capture.length))

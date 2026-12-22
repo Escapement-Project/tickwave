@@ -46,7 +46,7 @@ fn an_alias_added_binds_the_decode_again() {
     // holds the citation's tick (377.230478 ms, as the Selected panel says).
     let t = Instant::now();
     loop {
-        let marks = capture.navigation.marks();
+        let marks = capture.navigating.navigation.marks();
         let alias = (marks.iter().flat_map(|m| &m.aliases))
             .find(|(_, a)| a.id == "annotation")
             .map(|(_, a)| (a.start, a.end));
@@ -80,7 +80,7 @@ fn a_resolved_alias_stays_resolved_through_a_reload() {
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(377_000_000..377_600_000);
     let resolved = |capture: &Capture| {
-        let marks = capture.navigation.marks();
+        let marks = capture.navigating.navigation.marks();
         (marks.iter().flat_map(|m| &m.aliases))
             .any(|(_, a)| a.id == "first-read" && a.end.is_some())
     };
@@ -112,11 +112,15 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     capture.state.window = Window::At(377_000_000..377_600_000);
     let current = Some((Look::Current, 377_094_557));
     capture.until("first-read resolved", |c| {
-        c.navigation.alias("first-read").and_then(|a| a.1) == current
+        c.navigating
+            .navigation
+            .alias("first-read")
+            .and_then(|a| a.1)
+            == current
     });
-    let (old, _) = capture.navigation.alias("first-read").unwrap();
+    let (old, _) = capture.navigating.navigation.alias("first-read").unwrap();
     assert_eq!(old, "wire/transfer/377095057");
-    capture.navigation.select_id("first-read");
+    capture.navigating.navigation.select_id("first-read");
     capture.edit();
     let nodes = capture.whole(vec![]);
     let reference = at(&nodes, "Reference");
@@ -128,13 +132,13 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     capture.press("Apply");
     capture.landed();
     capture.until("the catalog read again", |c| {
-        c.navigation.alias("first-read").map(|a| a.0) == Some("wire/transfer/1")
+        c.navigating.navigation.alias("first-read").map(|a| a.0) == Some("wire/transfer/1")
     });
     // Until the decode bound again says the item isn't there, every frame: unbound, then
     // pending at the citation's tick, then missing there.
     let t = Instant::now();
     loop {
-        let (_, state) = capture.navigation.alias("first-read").unwrap();
+        let (_, state) = capture.navigating.navigation.alias("first-read").unwrap();
         if state == Some((Look::Missing, 1)) {
             break;
         }

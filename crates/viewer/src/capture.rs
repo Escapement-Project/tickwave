@@ -1,5 +1,6 @@
 mod annotating;
 mod decoding;
+mod navigating;
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -21,6 +22,7 @@ use escapement_tickwave_egui::{
 
 use self::annotating::{Annotating, PROBLEMS_LEAD, SidecarProblems};
 use self::decoding::Decoding;
+use self::navigating::Navigating;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::capture_list::{First, Pressed, Saved, Shaping, TableFields};
 use crate::convert::Progress;
@@ -29,11 +31,11 @@ use crate::facts;
 use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
-use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
+use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
 use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
-use crate::stepper::{Go, Stepper};
+use crate::stepper::Go;
 
 const STRIP_HEIGHT: f32 = 64.0;
 const DECODE_PANEL_WIDTH: f32 = 360.0;
@@ -81,16 +83,7 @@ pub struct Capture {
     busy_since: Option<f64>,
     annotating: Annotating,
     decoding: Decoding,
-    navigation: Navigation,
-    /// The toolbar's stepper, through one kind of annotation or the selected decoded item's kind.
-    stepper: Stepper,
-    /// An annotation or a citation asked for by ID (`--at`, the panel's Go), shown once the
-    /// catalog is read.
-    target: Option<String>,
-    citation: Option<String>,
-    /// `--at`'s target opens in the window `--window` gave: the next framing keeps the window.
-    keep_window: bool,
-    navigation_problem: Option<String>,
+    navigating: Navigating,
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
@@ -335,12 +328,7 @@ impl Capture {
             order,
             annotating: Annotating::new(sidecar, placed, sidecar_problems),
             decoding: Decoding::new(decode_problem),
-            navigation: Navigation::default(),
-            stepper: Stepper::default(),
-            target: None,
-            citation: None,
-            keep_window: false,
-            navigation_problem: None,
+            navigating: Navigating::default(),
             length,
             press: None,
             fitted: false,
@@ -363,7 +351,10 @@ impl Capture {
         capture.read_tables();
         // The catalog the stepper and the Annotations panel read, on a worker from the first
         // frame.
-        capture.navigation.load(ctx, Arc::clone(&capture.viewer));
+        capture
+            .navigating
+            .navigation
+            .load(ctx, Arc::clone(&capture.viewer));
         // For the timing harness: the panel open from the first frame.
         #[cfg(feature = "figures")]
         if std::env::var_os("TICKWAVE_FIGURES_MEASUREMENTS").is_some() {
@@ -377,13 +368,13 @@ impl Capture {
             match navigation::window_ticks(window, self.viewer.recording(|r| r.timebase())) {
                 Ok(window) => {
                     self.state.window = Window::At(window);
-                    self.keep_window = target.id.is_some();
+                    self.navigating.keep_window = target.id.is_some();
                 }
-                Err(problem) => self.navigation_problem = Some(problem),
+                Err(problem) => self.navigating.problem = Some(problem),
             }
         }
         if let Some(id) = target.id {
-            self.target = Some(id);
+            self.navigating.target = Some(id);
         }
         if let Some(id) = target.persistence {
             self.show_table(Some(id));
@@ -440,60 +431,9 @@ impl Capture {
         self.show_table(shown.persistence.clone());
     }
 
-    fn focus_span(&mut self, span: std::ops::Range<i64>) {
-        if !self.keep_window {
-            self.state.window = Window::At(navigation::around(span, self.length));
-        }
-        self.keep_window = false;
-    }
-
     pub fn poll_navigation(&mut self) {
-        self.navigation.poll();
-        self.navigation
-            .sync_aliases(self.decoding.decode.as_ref().map(|(decode, _)| decode));
-        if let Some(id) = self.target.take() {
-            match self.navigation.locate(&id) {
-                // An annotation, which locating selects in the panel.
-                Some(Ok(to)) if self.navigation.selected_id().as_deref() == Some(id.as_str()) => {
-                    // Here the line holds only this request's own problem, why `--window`
-                    // couldn't be taken, and it stays; the panel's Go clears the line as it asks.
-                    let problem = self.navigation_problem.take();
-                    self.show_annotation(&id, Some(to));
-                    self.navigation_problem = problem;
-                }
-                // A decoded item's citation that no annotation names.
-                Some(Ok(to)) => {
-                    self.stepper.show(&self.navigation, &id);
-                    if let Destination::Citation(citation) = to {
-                        self.citation = Some(citation);
-                    }
-                }
-                Some(Err(problem)) => {
-                    self.navigation_problem = Some(problem);
-                    self.keep_window = false;
-                }
-                None => self.target = Some(id),
-            }
-        }
-        let Some(citation) = &self.citation else {
-            return;
-        };
-        let result = match &mut self.decoding.decode {
-            Some((decoder, state)) => decoder.select_citation(state, citation),
-            None => Err("The capture has no active decoder for this citation.".into()),
-        };
-        match result {
-            Ok(Some(span)) => {
-                self.citation = None;
-                self.focus_span(span);
-            }
-            Err(error) => {
-                self.navigation_problem = Some(format!("Could not find {citation:?}: {error}"));
-                self.citation = None;
-                self.keep_window = false;
-            }
-            Ok(None) => {}
-        }
+        self.navigating
+            .poll(&mut self.state, &mut self.decoding.decode, self.length);
     }
 
     /// The editor beside the plot, and the document's changes as they land, which the viewer
@@ -516,7 +456,9 @@ impl Capture {
         }
         match self.annotating.editing.poll(ui.ctx()) {
             Some(Landed::Shown { aliases }) => {
-                self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
+                self.navigating
+                    .navigation
+                    .reload(ui.ctx(), Arc::clone(&self.viewer));
                 self.read_tables();
                 *self.annotating.viewed() = self.annotating.read_sidecar();
                 if aliases {
@@ -525,7 +467,9 @@ impl Capture {
             }
             Some(Landed::Discarded { aliases, tables }) => {
                 self.annotating.carried_in = None;
-                self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
+                self.navigating
+                    .navigation
+                    .reload(ui.ctx(), Arc::clone(&self.viewer));
                 self.read_tables();
                 *self.annotating.viewed() = self.annotating.read_sidecar();
                 self.decoding.take_back(
@@ -545,7 +489,8 @@ impl Capture {
             None => {}
         }
         if let Some(show) = self.annotating.editing.take_show() {
-            self.show_annotation(&show.id, Some(show.at));
+            self.navigating
+                .show(&mut self.state, &show.id, Some(show.at), self.length);
         }
         if !self.annotating.editor_open {
             return;
@@ -604,31 +549,10 @@ impl Capture {
         }
     }
 
-    /// Shows annotation `id`, as the web view's `show`, from wherever it was asked: the stepper
-    /// takes its kind and place, the Annotations panel selects it, the plot focuses its note, the
-    /// problem line clears, and the window goes to `to`, or the decode finds the item an alias
-    /// cites there. With no `to` the window stays: a note's click, which the graph has framed.
-    fn show_annotation(&mut self, id: &str, to: Option<Destination>) {
-        self.stepper.show(&self.navigation, id);
-        // Selected already where the panel's pick or locating chose it: selecting again would
-        // scroll the list to it.
-        if self.navigation.selected_id().as_deref() != Some(id) {
-            self.navigation.select_id(id);
-        }
-        self.state.note = Some(id.to_owned());
-        self.navigation_problem = None;
-        self.citation = None;
-        match to {
-            Some(Destination::Marker(span)) => self.focus_span(span),
-            Some(Destination::Citation(citation)) => self.citation = Some(citation),
-            None => {}
-        }
-    }
-
     /// Opens or closes the editor; opening it the first time reads the sidecar on a worker.
     fn toggle_editor(&mut self, ctx: &egui::Context) {
         if self.annotating.editor_open {
-            self.open_document(ctx, self.navigation.selected_id());
+            self.open_document(ctx, self.navigating.navigation.selected_id());
         }
     }
 
@@ -721,7 +645,8 @@ impl Capture {
         let (decode, state) = self.decoding.decode.as_mut().ok_or("no decode")?;
         let span = decode.select_citation(state, citation)?;
         if let Some(span) = &span {
-            self.focus_span(span.clone());
+            self.navigating
+                .focus(&mut self.state, span.clone(), self.length);
         }
         Ok(span)
     }
@@ -793,13 +718,13 @@ impl Capture {
         let unsaved = (self.annotating.editing.document())
             .filter(|d| !self.annotating.editor_open && (d.changed() || d.unwritten().is_some()))
             .map(|d| d.state());
-        (self.navigation_status())
+        (self.navigating.status())
             .or(unsaved)
-            .or_else(|| self.left_out_line())
+            .or_else(|| self.navigating.left_out_line())
     }
 
     pub fn annotation_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        if !self.navigation.open {
+        if !self.navigating.navigation.open {
             return;
         }
         egui::Panel::bottom("annotation navigation")
@@ -807,7 +732,7 @@ impl Capture {
             .resizable(true)
             .size_range(132.0..=(ui.available_height() - 120.0).max(132.0))
             .show(ui, |ui| {
-                self.navigation.left_out_ui(ui);
+                self.navigating.navigation.left_out_ui(ui);
                 // The list beside the annotation it shows, each keeping its width.
                 let spacing = ui.spacing().item_spacing.x;
                 let details = (ui.available_width() * 0.4).clamp(200.0, 520.0);
@@ -816,7 +741,7 @@ impl Capture {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(list);
-                        target = self.navigation.panel(ui);
+                        target = self.navigating.navigation.panel(ui);
                     });
                     ui.separator();
                     ui.vertical(|ui| {
@@ -824,7 +749,7 @@ impl Capture {
                         self.annotating.details(
                             ui,
                             palette,
-                            self.navigation.selected(),
+                            self.navigating.navigation.selected(),
                             &self.channels,
                             &self.viewer,
                         );
@@ -832,14 +757,15 @@ impl Capture {
                 });
                 match target {
                     Some(DestinationRequest::Destination(to)) => {
-                        if let Some(id) = self.navigation.selected_id() {
-                            self.show_annotation(&id, Some(to));
+                        if let Some(id) = self.navigating.navigation.selected_id() {
+                            self.navigating
+                                .show(&mut self.state, &id, Some(to), self.length);
                         }
                     }
                     Some(DestinationRequest::Id(id)) => {
-                        self.citation = None;
-                        self.navigation_problem = None;
-                        self.target = Some(id);
+                        self.navigating.citation = None;
+                        self.navigating.problem = None;
+                        self.navigating.target = Some(id);
                         self.poll_navigation();
                     }
                     None => {}
@@ -899,7 +825,7 @@ impl Capture {
             self.decoding
                 .menu(ui, &self.source, &self.annotating.viewed);
         });
-        ui.toggle_value(&mut self.navigation.open, "Annotations");
+        ui.toggle_value(&mut self.navigating.navigation.open, "Annotations");
         let edit = ui.add_enabled_ui(self.merging.is_none(), |ui| {
             ui.toggle_value(&mut self.annotating.editor_open, "Edit")
         });
@@ -943,14 +869,23 @@ impl Capture {
                 false => egui::UiBuilder::new().invisible(),
             };
             ui.scope_builder(builder, |ui| {
-                (self.stepper).ui(ui, palette, &self.navigation, &decoded, &window)
+                (self.navigating.stepper).ui(
+                    ui,
+                    palette,
+                    &self.navigating.navigation,
+                    &decoded,
+                    &window,
+                )
             })
             .inner
         });
         match go {
-            Some(Go::Annotation { id, span }) => {
-                self.show_annotation(&id, Some(Destination::Marker(span)))
-            }
+            Some(Go::Annotation { id, span }) => self.navigating.show(
+                &mut self.state,
+                &id,
+                Some(Destination::Marker(span)),
+                self.length,
+            ),
             Some(Go::Item(step)) => {
                 if let Some((decode, state)) = &mut self.decoding.decode {
                     decode.step(state, step);
@@ -1421,7 +1356,7 @@ impl Capture {
                     .failure()
                     .map(|why| format!("Data did not load: {why}"))
             })
-            .or_else(|| self.navigation_problem.clone())
+            .or_else(|| self.navigating.problem.clone())
             .or_else(|| self.persistence_problem.clone())
             .or_else(|| {
                 self.decoding
@@ -1448,12 +1383,6 @@ impl Capture {
         ))
     }
 
-    /// "3 left out of the annotations", once the catalog is read and it left any out.
-    fn left_out_line(&self) -> Option<String> {
-        let n = self.navigation.left_out().len();
-        (n > 0).then(|| navigation::left_out_words(n))
-    }
-
     /// `Annotating::refuse`, with `opened`'s sidecar.
     pub fn refuse_sidecar(&mut self, opened: &mut Capture) -> bool {
         self.annotating.refuse(&mut opened.annotating)
@@ -1470,13 +1399,6 @@ impl Capture {
             .sidecar
             .as_ref()
             .map(|sidecar| sidecar.path.as_path())
-    }
-
-    fn navigation_status(&self) -> Option<String> {
-        if let Some(citation) = &self.citation {
-            return Some(format!("Finding {citation}…"));
-        }
-        self.target.as_ref().map(|_| "Reading annotations…".into())
     }
 
     pub fn enable_export(&mut self, enabled: bool) {
@@ -1585,7 +1507,7 @@ impl Capture {
                 // editor that gave it its first note closes.
                 if self.annotating.editor_open {
                     graph = graph.notes(Notes::Always).empty_notes(EMPTY_LANE);
-                } else if self.navigation.annotated() {
+                } else if self.navigating.navigation.annotated() {
                     graph = graph.notes(Notes::Always);
                 }
                 let response = if let Some((decode, state)) = &mut self.decoding.decode {
@@ -1601,7 +1523,8 @@ impl Capture {
                         self.follow_shape(change);
                     }
                     if let Some(note) = &shown.clicked_note {
-                        self.show_annotation(&note.id, None);
+                        self.navigating
+                            .show(&mut self.state, &note.id, None, self.length);
                         // While editing, the form takes it, asking first where it has changes.
                         if self.annotating.editor_open {
                             self.annotating.editing.pick_id(&note.id);

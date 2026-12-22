@@ -12,7 +12,7 @@ fn a_pick_in_the_panel_keeps_its_list_where_it_is() {
     let size = egui::vec2(1600.0, 900.0);
     let mut capture = Scene::desktop(fixture("identify-swd.tickwave"), None, size);
     capture.catalogued();
-    capture.navigation.open = true;
+    capture.navigating.navigation.open = true;
     // The panel's rows in view, top first: the buttons under its search field.
     let rows = |capture: &mut Scene| {
         use egui::accesskit::Role;
@@ -37,7 +37,11 @@ fn a_pick_in_the_panel_keeps_its_list_where_it_is() {
     let before = rows(&mut capture);
     assert!(before.len() >= 3, "{before:?}");
     capture.click(before[2].1.center());
-    let picked = capture.navigation.selected().map(|s| s.title.to_string());
+    let picked = capture
+        .navigating
+        .navigation
+        .selected()
+        .map(|s| s.title.to_string());
     assert_eq!(picked.as_ref(), Some(&before[2].0), "picked");
     let after = rows(&mut capture);
     assert_eq!(after[..3], before[..3], "the list where it was");
@@ -73,10 +77,18 @@ fn what_reading_left_out_is_counted_and_listed() {
             continue;
         }
         let mut capture = Scene::open(fixture(name), None, egui::vec2(1600.0, 900.0));
-        assert_eq!(capture.left_out_line(), None, "{name} before the catalog");
+        assert_eq!(
+            capture.navigating.left_out_line(),
+            None,
+            "{name} before the catalog"
+        );
         capture.catalogued();
-        assert_eq!(capture.left_out_line().as_deref(), Some(line), "{name}");
-        capture.navigation.open = true;
+        assert_eq!(
+            capture.navigating.left_out_line().as_deref(),
+            Some(line),
+            "{name}"
+        );
+        capture.navigating.navigation.open = true;
         capture.whole(vec![]);
         let labels = heard(&capture.whole(vec![]));
         let head = labels.iter().position(|l| *l == format!("{line}:"));
@@ -104,8 +116,8 @@ fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
     let size = egui::vec2(1600.0, 900.0);
     let mut capture = Scene::desktop(recording, None, size);
     capture.catalogued();
-    capture.navigation.open = true;
-    capture.navigation.select_id("first-wait");
+    capture.navigating.navigation.open = true;
+    capture.navigating.navigation.select_id("first-wait");
     // The panel's first row in view: the topmost button under its search field.
     let first = |capture: &mut Scene| {
         use egui::accesskit::Role;
@@ -142,7 +154,7 @@ fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
         capture.whole(vec![]);
     }
     assert_eq!(
-        capture.navigation.selected_id().as_deref(),
+        capture.navigating.navigation.selected_id().as_deref(),
         Some("first-wait")
     );
     // The list as the reader turned it, the new annotation one row in it at most; scrolled
@@ -164,8 +176,8 @@ fn the_annotations_panel_keeps_its_catalog_while_it_is_read_again() {
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(376_990_000..377_110_000);
     capture.catalogued();
-    capture.navigation.open = true;
-    capture.navigation.select_id("attach");
+    capture.navigating.navigation.open = true;
+    capture.navigating.navigation.select_id("attach");
     let title = "Attaching: line reset, select, line reset, then the first read";
     let shown = |capture: &mut Scene| {
         let labels = heard(&capture.whole(vec![]));
@@ -185,11 +197,17 @@ fn the_annotations_panel_keeps_its_catalog_while_it_is_read_again() {
     capture.landed();
     for _ in 0..20 {
         assert_eq!(shown(&mut capture), rows);
-        assert_eq!(capture.navigation.selected_id().as_deref(), Some("attach"));
+        assert_eq!(
+            capture.navigating.navigation.selected_id().as_deref(),
+            Some("attach")
+        );
     }
     drop(held);
     capture.catalog_holds("annotation");
-    assert_eq!(capture.navigation.selected_id().as_deref(), Some("attach"));
+    assert_eq!(
+        capture.navigating.navigation.selected_id().as_deref(),
+        Some("attach")
+    );
     assert_eq!(shown(&mut capture), rows);
 }
 
@@ -204,7 +222,7 @@ fn the_panel_shows_the_picked_annotations_text_and_measure() {
     let size = egui::vec2(1600.0, 900.0);
     let mut capture = Scene::open(fixture("identify-swd.tickwave"), None, size);
     capture.catalogued();
-    capture.navigation.open = true;
+    capture.navigating.navigation.open = true;
     capture.whole(vec![]);
     let dpidr = "A DP read of DPIDR. The probe drives the request; the target drives the \
                  acknowledge and the data, 0x6BA02477.";
@@ -279,8 +297,8 @@ measure = {{ channel = "A", what = "rate" }}
     let mut capture = Scene::new(&ctx, recording, None, egui::vec2(1600.0, 900.0));
     assert_eq!(capture.failure(), None);
     capture.catalogued();
-    capture.navigation.open = true;
-    capture.navigation.select_id("clock");
+    capture.navigating.navigation.open = true;
+    capture.navigating.navigation.select_id("clock");
     let reading = "rate of A: 100.0000 kHz mean of 27 periods";
     capture.hears(reading);
 }
@@ -324,7 +342,7 @@ measure = {{ channel = "SWDIO", what = "rate" }}
     let reading = format!("rate of SWDIO: {}", clock.replace('\u{a0}', " "));
     capture.measurements.open = false;
     capture.catalogued();
-    capture.navigation.open = true;
-    capture.navigation.select_id("dio");
+    capture.navigating.navigation.open = true;
+    capture.navigating.navigation.select_id("dio");
     capture.hears(&reading);
 }

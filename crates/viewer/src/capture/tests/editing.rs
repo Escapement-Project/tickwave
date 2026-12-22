@@ -452,7 +452,7 @@ fn edit_opens_and_closes_the_editor_beside_the_plot() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
-    capture.navigation.open = true;
+    capture.navigating.navigation.open = true;
     let closed = heard(&capture.whole(vec![]));
     assert!(
         !closed.iter().any(|l| l == "Edit annotations"),
@@ -844,12 +844,12 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
     assert_eq!(capture.status_line(), left, "the editor says it");
     capture.press("Edit");
     assert_eq!(capture.status_line().as_deref(), Some("Changes not saved"));
-    capture.target = Some("annotation".into());
+    capture.navigating.target = Some("annotation".into());
     assert_eq!(
         capture.status_line().as_deref(),
         Some("Reading annotations…")
     );
-    capture.target = None;
+    capture.navigating.target = None;
     capture.press("Edit");
     capture.press("Save sidecar");
     capture.landed();

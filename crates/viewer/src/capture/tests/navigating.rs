@@ -17,7 +17,7 @@ fn the_stepper_starts_on_the_first_kind_and_steps_from_no_place() {
     );
     assert_eq!(capture.annotation_failure(), None);
     let nodes = capture.catalogued();
-    assert_eq!(capture.stepper.kind(), (Some("wait"), false));
+    assert_eq!(capture.navigating.stepper.kind(), (Some("wait"), false));
     assert_eq!(count(&nodes), "\u{2013} of 16");
     capture.click_drawn(at(&nodes, "\u{203a}").center());
     let nodes = capture.drawn(vec![]);
@@ -49,7 +49,7 @@ fn a_notes_click_sets_the_steppers_kind_and_place() {
     let note = note.expect("the attach note drawn");
     capture.click_drawn(note);
     let nodes = capture.drawn(vec![]);
-    assert_eq!(capture.stepper.kind(), (Some("attach"), false));
+    assert_eq!(capture.navigating.stepper.kind(), (Some("attach"), false));
     assert_eq!(count(&nodes), "1 of 1");
 }
 
@@ -59,7 +59,7 @@ fn stale_problem(capture: &mut Capture) {
     jump(capture, "nope", None);
     let said = Some("No annotation named \"nope\".");
     assert_eq!(
-        capture.navigation_problem.as_deref(),
+        capture.navigating.problem.as_deref(),
         said,
         "the stale line"
     );
@@ -76,7 +76,7 @@ fn a_pick_in_the_panel_focuses_its_note() {
     let size = egui::vec2(1600.0, 900.0);
     let mut capture = Scene::open(fixture("identify-swd.tickwave"), None, size);
     capture.catalogued();
-    capture.navigation.open = true;
+    capture.navigating.navigation.open = true;
     capture.whole(vec![]);
     let search = |capture: &mut Scene, id: &str| {
         let go = *at(&capture.whole(vec![]), "Go");
@@ -122,7 +122,7 @@ fn at_focuses_its_note_and_opens_in_a_given_window() {
     assert_eq!(capture.state.note.as_deref(), Some("attach"));
     assert_eq!(capture.state.window, framed);
     let said = "The requested window must increase and stay within the tick range.";
-    assert_eq!(capture.navigation_problem.as_deref(), Some(said));
+    assert_eq!(capture.navigating.problem.as_deref(), Some(said));
 }
 
 /// A step by › clears the line saying what the navigation couldn't do before.
@@ -141,8 +141,8 @@ fn a_step_clears_a_stale_problem_line() {
     capture.click_drawn(at(&nodes, "\u{203a}").center());
     let nodes = capture.drawn(vec![]);
     assert_eq!(count(&nodes), "1 of 16", "stepped");
-    assert_eq!(capture.navigation_problem, None);
-    let selected = capture.navigation.selected_id();
+    assert_eq!(capture.navigating.problem, None);
+    let selected = capture.navigating.navigation.selected_id();
     assert_eq!(selected.as_deref(), Some("first-wait"), "in the panel");
 }
 
@@ -180,7 +180,7 @@ fn a_citation_no_annotation_names_focuses_no_note() {
     let open = Capture::open(&context(false), fixture("decoding.bundle.tickwave"), None);
     let mut capture = open.unwrap();
     jump(&mut capture, "wire/transfer/377095057", None);
-    assert_eq!(capture.navigation_problem, None);
+    assert_eq!(capture.navigating.problem, None);
     assert!(
         capture
             .decoding
@@ -203,10 +203,15 @@ fn showing_drops_a_citation_still_looked_for() {
     let open = Capture::open(&context(false), fixture("identify-swd.tickwave"), None);
     let mut capture = open.unwrap();
     let attach = 376_719_436..377_140_560;
-    capture.citation = Some("wire/transfer/1".into());
-    capture.show_annotation("attach", Some(Destination::Marker(attach.clone())));
+    capture.navigating.citation = Some("wire/transfer/1".into());
+    capture.navigating.show(
+        &mut capture.state,
+        "attach",
+        Some(Destination::Marker(attach.clone())),
+        capture.length,
+    );
     capture.poll_navigation();
-    assert_eq!(capture.navigation_problem, None);
+    assert_eq!(capture.navigating.problem, None);
     let framed = Window::At(navigation::around(attach, capture.length));
     assert_eq!(capture.state.window, framed);
 }
@@ -236,9 +241,9 @@ fn a_notes_click_clears_a_stale_problem_line_and_keeps_the_graphs_window() {
     out.drop_without_applying_deltas();
     capture.click_drawn(note.expect("the note drawn"));
     capture.drawn(vec![]);
-    assert_eq!(capture.navigation_problem, None);
+    assert_eq!(capture.navigating.problem, None);
     assert_eq!(capture.state.note.as_deref(), Some("here"));
-    let selected = capture.navigation.selected_id();
+    let selected = capture.navigating.navigation.selected_id();
     assert_eq!(selected.as_deref(), Some("here"), "in the panel");
     let length = capture.length;
     let graphs = escapement_tickwave_egui::view::notes::around(here, Some(here), length, 2);
@@ -293,8 +298,9 @@ fn the_stepper_holds_its_places() {
     seen(&nodes, &mut counts);
     capture
         .capture
+        .navigating
         .stepper
-        .show(&capture.capture.navigation, "attach");
+        .show(&capture.capture.navigating.navigation, "attach");
     let (nodes, _) = capture.ringed(vec![]);
     seen(&nodes, &mut counts);
     assert_eq!(
@@ -342,14 +348,15 @@ label = "Long"
             .collect()
     };
     let (nodes, _) = capture.ringed(vec![]);
-    assert_eq!(capture.stepper.kind(), (Some("a"), false));
+    assert_eq!(capture.navigating.stepper.kind(), (Some("a"), false));
     let short = places(&nodes);
     capture
         .capture
+        .navigating
         .stepper
-        .show(&capture.capture.navigation, "long");
+        .show(&capture.capture.navigating.navigation, "long");
     let (nodes, _) = capture.ringed(vec![]);
-    assert_eq!(capture.stepper.kind(), (Some(long), false));
+    assert_eq!(capture.navigating.stepper.kind(), (Some(long), false));
     assert_eq!(
         places(&nodes),
         short,
@@ -404,12 +411,15 @@ fn a_named_item_moves_the_steppers_place() {
     capture.catalogued();
     let t = Instant::now();
     let kind = loop {
-        let marks = capture.navigation.marks().unwrap();
+        let marks = capture.navigating.navigation.marks().unwrap();
         let resolved = (marks.aliases.iter())
             .find(|(_, a)| a.id == "first-read" && a.end.is_some())
             .and_then(|(_, a)| a.kind.clone());
         if let Some(kind) = resolved
-            && capture.stepper.ready(&capture.navigation)
+            && capture
+                .navigating
+                .stepper
+                .ready(&capture.navigating.navigation)
         {
             break kind;
         }
@@ -422,7 +432,10 @@ fn a_named_item_moves_the_steppers_place() {
     let nodes = capture.drawn(vec![]);
     capture.click_drawn(at(&nodes, &kind).center());
     let nodes = capture.drawn(vec![]);
-    assert_eq!(capture.stepper.kind(), (Some(kind.as_str()), false));
+    assert_eq!(
+        capture.navigating.stepper.kind(),
+        (Some(kind.as_str()), false)
+    );
     assert_eq!(count(&nodes), "\u{2013} of 1");
     loop {
         let (decode, state) = capture.decoding.decode.as_mut().expect("a decode");
@@ -445,7 +458,10 @@ fn a_named_item_moves_the_steppers_place() {
         std::thread::sleep(Duration::from_millis(2));
         nodes = capture.drawn(vec![]);
     }
-    assert_eq!(capture.stepper.kind(), (Some(kind.as_str()), false));
+    assert_eq!(
+        capture.navigating.stepper.kind(),
+        (Some(kind.as_str()), false)
+    );
 }
 
 /// A decoded item selected that no annotation of the stepper's kind names takes the dropdown to
@@ -486,7 +502,7 @@ fn a_decoded_items_kind_steps_through_the_decode() {
         std::thread::sleep(Duration::from_millis(2));
     }
     let nodes = capture.drawn(vec![]);
-    assert!(capture.stepper.kind().1, "on the item's kind");
+    assert!(capture.navigating.stepper.kind().1, "on the item's kind");
     assert_eq!(count(&nodes), "\u{2013}");
     capture.click_drawn(at(&nodes, "\u{203a}").center());
     while selected(&capture).as_deref() == Some("wire/transfer/377095057") {
