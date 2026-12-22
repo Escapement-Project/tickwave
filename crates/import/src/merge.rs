@@ -276,6 +276,12 @@ impl Input {
             check,
         })
     }
+
+    /// Where channel `channel`'s source's ticks lie on the recording's own axis; None for one past
+    /// the last, or a source whose ticks the axis can't place.
+    pub fn mapping(&self, channel: usize) -> Option<Mapping> {
+        input_mapping(&self.recording, self.recording.channels.get(channel)?)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1895,9 +1901,11 @@ fn apply(layout: &Layout, inputs: Vec<Recording>) -> Recording {
                 ChannelData::Analog(a) => {
                     let (skip, keep) = c.samples.expect("an analog channel's cut");
                     let mut a = if c.cut {
-                        shape::analog(a, skip, keep)
+                        shape::analog(a, c.from, c.to, skip, keep)
                     } else {
-                        a
+                        // Its input can state a loss that reaches out of its kept span, and the
+                        // merged recording can start at that span.
+                        shape::hold_losses(a, c.from, c.to)
                     };
                     if let Some(unit) = &c.unit {
                         a.unit = unit.clone();

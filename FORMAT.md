@@ -468,6 +468,9 @@ lost. That phase is the channel's declared one, so it sets the grid, and a later
 be a whole number of the new grid's units. A converter refuses a cut where it isn't, which only a
 run whose phase has a finer denominator than the period's and the cut's first phase can meet.
 
+A cut states the samples lost before the first or after the last (see Gaps) whose whole time lies in
+the span, so a recording can start or end at the cut. It states none where it keeps no sample.
+
 When no channel is moved or cut, and there is one source with no stretch, the recording starts at
 the source's tick `−origin`: where the source does, for a capture converted whole. Otherwise it
 starts at the earliest of the channels' starts on the axis, each after its move and its source's

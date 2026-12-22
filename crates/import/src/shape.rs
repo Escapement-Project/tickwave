@@ -409,7 +409,7 @@ impl ChannelPlan {
                 }
                 ChannelData::Analog(a) => {
                     let (skip, keep) = self.samples.expect("an analog channel's plan");
-                    ChannelData::Analog(analog(a, skip, keep))
+                    ChannelData::Analog(analog(a, from, to, skip, keep))
                 }
             }
         };
@@ -508,11 +508,31 @@ fn cut_start(a: &Analog, skip: u64) -> Option<(i64, Option<Ratio>, Vec<Break>)> 
     Some((first, phase, breaks))
 }
 
-/// An analog channel with its first `skip` samples left out and the next `keep` kept. Every kept
-/// sample keeps its place (FORMAT.md, "Moved and trimmed channels"): a cut inside a run starts
-/// the first run at the first kept sample's place, its whole tick as `first` and the rest as its
-/// phase. `AnalogCut::new` has checked that the cut can be stated.
-pub(crate) fn analog(a: Analog, skip: u64, keep: u64) -> Analog {
+/// An analog channel stating, of the samples lost before its first and after its last, those whose
+/// whole time lies in source ticks `from..to` (FORMAT.md, "Moved and trimmed channels"): the
+/// recording can start at `from` or end at `to`, and a loss lies inside it.
+pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64) -> Analog {
+    let grid = grid_of(&a);
+    let at = |tick: i64| i128::from(tick) * i128::from(grid.d());
+    // Whole periods in `units`; none where the samples reach past the span's end.
+    let periods = |units: i128| u128::try_from(units).unwrap_or(0) / grid.step();
+    let held = |lost: u64, units: i128| {
+        u64::try_from(periods(units)).map_or(lost, |whole| lost.min(whole))
+    };
+    let first = grid.start(grid.first_run(a.first, 0));
+    let after_last = grid.sample_place(a.first, &a.breaks, a.count);
+    a.lost_before = held(a.lost_before, first - at(from));
+    a.lost_after = held(a.lost_after, at(to) - after_last);
+    a
+}
+
+/// An analog channel kept at source ticks `from..to`, where its first `skip` samples are left out
+/// and the next `keep` kept. Every kept sample keeps its place (FORMAT.md, "Moved and trimmed
+/// channels"): a cut inside a run starts the first run at the first kept sample's place, its whole
+/// tick as `first` and the rest as its phase. `AnalogCut::new` has checked that the cut can be
+/// stated.
+pub(crate) fn analog(a: Analog, from: i64, to: i64, skip: u64, keep: u64) -> Analog {
+    let a = hold_losses(a, from, to);
     let end = skip + keep;
     let (first, phase, breaks) = if keep == 0 {
         (0, None, Vec::new())
@@ -548,8 +568,17 @@ pub(crate) fn analog(a: Analog, skip: u64, keep: u64) -> Analog {
         breaks,
         significant: a.significant,
         samples: a.samples.map(Cut(skip, keep)),
-        lost_before: if skip == 0 { a.lost_before } else { 0 },
-        lost_after: if end == a.count { a.lost_after } else { 0 },
+        // With no sample kept there is no run to place a lost one on.
+        lost_before: if skip == 0 && keep > 0 {
+            a.lost_before
+        } else {
+            0
+        },
+        lost_after: if end == a.count && keep > 0 {
+            a.lost_after
+        } else {
+            0
+        },
     }
 }
 

@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 
 use eframe::egui;
 use escapement_tickwave_egui::view::format::header::Header;
+use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
@@ -130,8 +131,9 @@ pub fn stem_of(name: &str) -> String {
 }
 
 /// A channel of a merged recording: its name in the merge, the recording it came from, its name
-/// there, and whether it is derived from others; and its source's ticks a second and the merged
-/// ticks one of them spans, None for a derived one or a merge that states no sources.
+/// there, and whether it is derived from others; its source's ticks a second and the merged ticks
+/// one of them spans, None for a derived one or a merge that states no sources; and where its
+/// source's ticks lie in the recording it came from, None for a derived one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Channel {
     pub name: String,
@@ -139,6 +141,7 @@ pub struct Channel {
     pub own: String,
     pub derived: bool,
     pub source: Option<(Ratio, Ratio)>,
+    pub mapping: Option<Mapping>,
 }
 
 /// The recordings a merge shown merged, in order, and where each of its channels came from.
@@ -165,6 +168,7 @@ fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
     for c in &header.channels {
         let input = input_of(c.source);
         let own = read[input].recording.channels.get(stored[input]);
+        let mapping = read[input].mapping(stored[input]);
         stored[input] += 1;
         let s = c.source as usize;
         out.push(Channel {
@@ -174,6 +178,7 @@ fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
             derived: false,
             source: (header.sources.get(s))
                 .and_then(|source| Some((source.timebase, header.m(s)?))),
+            mapping,
         });
     }
     for d in &header.derived {
@@ -189,6 +194,7 @@ fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
             own: own.map_or_else(|| d.name.clone(), |o| o.name.clone()),
             derived: true,
             source: None,
+            mapping: None,
         });
     }
     out
@@ -309,4 +315,200 @@ pub fn alone(
         capture.restore_fields(fields);
     }
     Ok(capture)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use escapement_tickwave_egui::view::shape::ChannelShape;
+    use escapement_tickwave_egui::view::{Cache, Recording};
+    use escapement_tickwave_format::encode::{Options, encode};
+    use escapement_tickwave_format::model::{
+        self, ChannelData, Digital, Kept, Offset, Shaping as Stated, SourceFormat,
+    };
+
+    use super::*;
+    use crate::capture_list::Shaping;
+
+    /// A recording at `hz` of one wire, `name`, an edge every 7 of its ticks: `length` ticks from
+    /// the source's tick `from`, the wire moved by `offset`, as Save writes one trimmed and moved.
+    fn wire(name: &str, hz: u64, from: i64, offset: i64, length: i64) -> Vec<u8> {
+        let to = from + length;
+        let edges: Vec<i64> = (from + 3..to).step_by(7).collect();
+        let hz = Ratio::integer(hz).unwrap();
+        let mut source = model::Source::new(SourceFormat::Other("test".into()), hz);
+        source.origin = -(from + offset);
+        let delay = (offset != 0).then(|| Offset::new(offset, Offset::DELAY.into()));
+        let kept = (from != 0 || offset != 0).then_some(Kept { from, to });
+        let recording = model::Recording {
+            timebase: hz,
+            length,
+            channels: vec![model::Channel {
+                name: name.into(),
+                source_name: name.into(),
+                source: 0,
+                data: ChannelData::Digital(Digital {
+                    initial: false,
+                    end: to,
+                    count: edges.len() as u64,
+                    edges: Box::new(edges.into_iter()),
+                    gaps: Vec::new(),
+                }),
+                shaping: Stated::default().with_offset(delay).with_kept(kept),
+            }],
+            derived: Vec::new(),
+            sources: vec![source],
+        };
+        encode(recording, &Options::default()).unwrap()
+    }
+
+    fn merged(inputs: &[Input], settings: &merge::Settings) -> Result<Vec<u8>, merge::Error> {
+        let open = || inputs.iter().map(Input::read).collect();
+        let mut out = std::io::Cursor::new(Vec::new());
+        merge::merge(&open, settings, &Quiet, &mut out)?;
+        Ok(out.into_inner())
+    }
+
+    struct Quiet;
+
+    impl escapement_tickwave_import::convert::Progress for Quiet {
+        fn start(
+            &self,
+            _: escapement_tickwave_import::convert::Pass<'_>,
+            _: u64,
+        ) -> escapement_tickwave_import::convert::Step {
+            Arc::new(|_| {})
+        }
+    }
+
+    /// A merge's trims reach the decode where Save cuts, at any merged tick: over rates that share
+    /// a multiple, and rates whose multiple is past 2^53, which merge at the fastest one, a tick of
+    /// the slower spanning part of a tick more than one of the merge's; and of each, recordings
+    /// whole, recordings trimmed and moved before, and a merge merged again. The ticks as the bars
+    /// have them aren't Save's for many, so the landing is what makes them so.
+    #[test]
+    fn a_merges_trims_land_where_save_cuts() {
+        let dir = tempfile::tempdir().unwrap();
+        // Shares no factor with 1 GHz, whose tick is less than two of its.
+        let near = 599_999_983;
+        let whole = |name: &str, hz| wire(name, hz, 0, 0, 30_000);
+        let cut = |name: &str, hz| wire(name, hz, 1_234_567, -89, 30_000);
+        let again = {
+            let path = |n: &str| dir.path().join(n);
+            std::fs::write(path("p.tickwave"), whole("P", 7_000_003)).unwrap();
+            std::fs::write(path("q.tickwave"), cut("Q", 9_999_991)).unwrap();
+            let input = |n: &str| Input::named(n, stem_of(n), Source::File(path(n)), None, &[]);
+            let inputs = [input("p.tickwave"), input("q.tickwave")];
+            merged(&inputs, &merge::Settings::default()).unwrap()
+        };
+        let cases: [(&str, Vec<Vec<u8>>, bool); 6] = [
+            (
+                "a shared multiple",
+                vec![whole("A", 100_000_000), whole("B", 12_000_000)],
+                true,
+            ),
+            (
+                "a shared multiple, trimmed before",
+                vec![cut("A", 100_000_000), cut("B", 12_000_000)],
+                true,
+            ),
+            (
+                "the fastest rate",
+                vec![whole("A", 1_000_000_000), whole("B", near)],
+                false,
+            ),
+            (
+                "the fastest rate, trimmed before",
+                vec![cut("A", 1_000_000_000), cut("B", near)],
+                false,
+            ),
+            (
+                "the fastest rate, far apart",
+                vec![cut("A", 1_000_000_000), cut("B", 299_999_977)],
+                false,
+            ),
+            (
+                "a merge again, at the fastest rate",
+                vec![cut("A", 999_999_999), again],
+                false,
+            ),
+        ];
+        // xorshift64*: the same trims every run.
+        let mut state = 0x5EED_u64;
+        let mut between = |from: i64, to: i64| {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            from + (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 8) as i64 % (to - from)
+        };
+        for (what, files, multiple) in cases {
+            let mut inputs = Vec::new();
+            for (k, file) in files.iter().enumerate() {
+                let name = format!("{what} {k}.tickwave");
+                let path = dir.path().join(&name);
+                std::fs::write(&path, file).unwrap();
+                let input = Input::named(&name, stem_of(&name), Source::File(path), None, &inputs);
+                inputs.push(input);
+            }
+            let read: Vec<merge::Input> = inputs.iter_mut().map(|i| i.check().unwrap()).collect();
+            let file = merged(&inputs, &merge::Settings::default()).unwrap();
+            let open =
+                |file: Vec<u8>| Recording::open(Arc::new(file), Cache::new(1 << 24)).unwrap();
+            let header = |file: &[u8]| {
+                escapement_tickwave_format::decode::Footer::parse_file(file)
+                    .unwrap()
+                    .header
+            };
+            let channels = channels(&read, &header(&file));
+            let preview = open(file);
+            let tb = preview.timebase();
+            let whole_multiple = inputs.iter().all(|i| {
+                let ticks = u128::from(tb.num()) * u128::from(i.timebase.den());
+                ticks % (u128::from(tb.den()) * u128::from(i.timebase.num())) == 0
+            });
+            assert_eq!(whole_multiple, multiple, "{what}: the axis's rate");
+            let merging = Merging { inputs, channels };
+            let n = preview.channels().len();
+            let known: Vec<_> = (0..n)
+                .map(|c| preview.known(c).ok().map(|k| k.start()..k.end()))
+                .collect();
+            let mappings: Vec<_> = (0..n).map(|c| preview.mapping(c).ok()).collect();
+            let list = || {
+                let infos = preview.channels();
+                Shaping::merging(&merging, "m".into(), infos, known.clone(), &mappings, tb)
+            };
+            let (mut held, mut apart) = (0, 0);
+            for _ in 0..60 {
+                let mut list = list();
+                for (c, span) in known.iter().enumerate() {
+                    let span = span.clone().unwrap();
+                    let from = between(span.start, span.end - 100);
+                    let to = between(from + 50, span.end);
+                    list.shape.set_keep(c, Some(from..to));
+                }
+                let settings = merge::Settings {
+                    level: 1,
+                    ..list.merge_settings(&merging, "m".into()).unwrap()
+                };
+                let saved = header(&merged(&merging.inputs, &settings).unwrap());
+                let trims = |shape: &[ChannelShape]| -> Vec<_> {
+                    let shaped = preview.shaped(shape).unwrap();
+                    (0..n).map(|c| shaped.trim(c).unwrap()).collect()
+                };
+                let kept: Vec<Range<i64>> = (saved.channels.iter())
+                    .map(|c| c.shaping.kept.unwrap())
+                    .map(|k| k.from..k.to)
+                    .collect();
+                assert_eq!(trims(&list.as_saved()), kept, "{what}");
+                let as_drawn = trims(&list.shape.shaped());
+                apart += as_drawn.iter().zip(&kept).filter(|(a, b)| a != b).count();
+                held += n;
+            }
+            assert!(
+                apart > held / 20,
+                "{what}: {apart} of {held} land elsewhere"
+            );
+        }
+    }
 }

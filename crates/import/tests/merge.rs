@@ -1725,6 +1725,87 @@ fn a_keep_is_in_its_inputs_time_inside_its_own_span_and_on_its_samples_grid() {
     assert_eq!(kepts(&items(&out).0)[1], (200, 800));
 }
 
+/// An input at the analyser's rate over 100 ticks: V has a sample every 10 ticks from 30, 4 of
+/// them, with 3 lost before the first, at 0, 10 and 20, and 3 after the last, at 70, 80 and 90.
+/// D is digital. Each states `kept` where one is given for V.
+fn lossy(kept: Option<Kept>) -> Vec<u8> {
+    let timebase = Ratio::integer(500_000_000).unwrap();
+    let mut d = digital("D", false, vec![], 100);
+    d.shaping = Shaping::default().with_kept(kept.map(|_| Kept { from: 0, to: 100 }));
+    file(Recording {
+        timebase,
+        length: 100,
+        channels: vec![
+            d,
+            Channel {
+                name: "V".into(),
+                source_name: "v".into(),
+                source: 0,
+                data: ChannelData::Analog(Analog {
+                    unit: "V".into(),
+                    first: 30,
+                    period: Ratio::integer(10).unwrap(),
+                    count: 4,
+                    breaks: Vec::new(),
+                    significant: None,
+                    samples: Samples::F32(Box::new((0..4).map(|i| i as f32))),
+                    lost_before: 3,
+                    lost_after: 3,
+                    phase: None,
+                }),
+                shaping: Shaping::default().with_kept(kept),
+            },
+        ],
+        derived: Vec::new(),
+        sources: vec![source("lossy", timebase)],
+    })
+}
+
+/// A merge that starts at a channel's cut states only the lost samples in its span, whether the
+/// merge cut the channel or its input states a span the losses reach out of.
+#[test]
+fn a_merge_states_the_lost_samples_in_a_channels_span() {
+    let v_only = InputSettings {
+        channels: vec![("V".into(), None)],
+        ..InputSettings::default()
+    };
+    let clk = ("CLK".into(), Some("50".into()), None);
+    for (kept, keeps) in [
+        (
+            None,
+            vec![
+                clk.clone(),
+                ("V".into(), Some("5".into()), Some("85".into())),
+            ],
+        ),
+        (Some(Kept { from: 5, to: 85 }), vec![clk]),
+    ] {
+        let s = Settings {
+            keeps,
+            ..settings(vec![InputSettings::default(), v_only.clone()])
+        };
+        let inputs = [
+            (file(analyser()), "analyser", None),
+            (lossy(kept), "lossy", None),
+        ];
+        let (out, _) = run(&inputs, &s).unwrap_or_else(|e| panic!("{kept:?}: {e}"));
+        let (h, (_, samples)) = items(&out);
+        assert_eq!(kepts(&h), [(50, 1_000), (5, 85)], "{kept:?}");
+        let ChannelKind::Analog {
+            lost_before,
+            lost_after,
+            ..
+        } = &h.channels[1].data
+        else {
+            panic!()
+        };
+        assert_eq!((*lost_before, *lost_after), (2, 1), "{kept:?}");
+        // The merged recording starts at V's tick 5.
+        let at: Vec<i64> = samples[1].iter().map(|s| s.0).collect();
+        assert_eq!(at, [25, 35, 45, 55], "{kept:?}");
+    }
+}
+
 #[test]
 fn an_input_keeps_its_edges_at_its_tick_0_moved_or_not() {
     let pulse = || {

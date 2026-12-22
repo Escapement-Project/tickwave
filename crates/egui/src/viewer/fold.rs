@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::{
-    Anchor, Budget, Fold, Given, Grid, MOVED, NO_DECODE, Persistence, Progress, STEP_PIXELS,
+    Anchor, Budget, Fold, Given, Grid, NO_DECODE, Persistence, Progress, SHAPED, STEP_PIXELS,
     SpanOf, annotation_given, named_span, shades, waiting_words,
 };
 use escapement_tickwave_view::scale::ValueRange;
@@ -161,6 +161,8 @@ pub(crate) struct FoldSlot {
     fed: Fed,
     /// A slice is running, and its fold's cancel.
     running: Option<Arc<AtomicBool>>,
+    /// The graph shows a channel trimmed (`Viewer::trims`).
+    pub(super) trimmed: bool,
     /// The recording's tables, read once a graph asks for one; None again once the recording is
     /// replaced. A shape job keeps them: a recording read moved keeps its sidecar.
     tables: Option<Arc<[Persistence]>>,
@@ -198,8 +200,8 @@ pub(crate) struct Counts {
 struct Job {
     generation: u64,
     ask: FoldAsk,
-    /// Whether the recording was read moved when it started: it refused then.
-    moved: bool,
+    /// Whether a channel was moved or trimmed when it started: it refused then.
+    shaped: bool,
     table: Option<Persistence>,
     /// Its analog traces' whole ranges, by trace, and the finest source tick, until the slot
     /// takes them.
@@ -267,10 +269,13 @@ impl FoldSlot {
         });
     }
 
-    /// The recording is read with moves now where `moves`: a fold that started otherwise starts
-    /// again, refusing or folding as it then reads, from a new feed.
-    pub(super) fn moved(&mut self, moves: bool) {
-        if self.job.as_ref().is_some_and(|j| j.moved != moves) {
+    /// The recording is read with moves now where `moved`, or `trimmed` changed: a fold that started
+    /// otherwise starts again, refusing while either is, from a new feed. One whose slice is running
+    /// is out of the slot, so its slice is cancelled, which lets it go.
+    pub(super) fn shaped(&mut self, moved: bool) {
+        let shaped = moved || self.trimmed;
+        if self.running.is_some() || self.job.as_ref().is_some_and(|j| j.shaped != shaped) {
+            self.cancel();
             self.job = None;
             self.new_feed();
         }
@@ -414,11 +419,11 @@ impl Viewer {
 }
 
 impl Job {
-    fn new(generation: u64, ask: FoldAsk, moved: bool, cancel: Arc<AtomicBool>) -> Self {
+    fn new(generation: u64, ask: FoldAsk, shaped: bool, cancel: Arc<AtomicBool>) -> Self {
         Self {
             generation,
             ask,
-            moved,
+            shaped,
             table: None,
             wholes: None,
             step: None,
@@ -475,7 +480,7 @@ pub(super) fn fold_job<'s>(
         true => Vec::new(),
         false => std::mem::take(&mut slot.fold.inbox),
     };
-    let moved = !slot.moves.is_empty();
+    let shaped = !slot.moves.is_empty() || slot.fold.trimmed;
     let (tables, feed) = (slot.fold.tables.clone(), slot.fold.feed);
     let cancel = job.as_ref().map_or_else(
         || Arc::new(AtomicBool::new(false)),
@@ -486,7 +491,7 @@ pub(super) fn fold_job<'s>(
     let panics = slot.fold.panics;
     #[cfg(not(test))]
     let panics = false;
-    let faulted = Job::new(generation, ask.clone(), moved, Arc::clone(&cancel));
+    let faulted = Job::new(generation, ask.clone(), shaped, Arc::clone(&cancel));
     drop(slot);
     let worked = {
         let _span = tracing::debug_span!("fold job", generation).entered();
@@ -498,7 +503,8 @@ pub(super) fn fold_job<'s>(
                 (job, None, aborted)
             }
             None => {
-                let (job, read) = start(&recording, tables, moved, (generation, feed), ask, cancel);
+                let (job, read) =
+                    start(&recording, tables, shaped, (generation, feed), ask, cancel);
                 (job, read, false)
             }
         }))
@@ -689,12 +695,12 @@ fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bo
 fn start(
     rec: &Recording,
     tables: Option<Arc<[Persistence]>>,
-    moved: bool,
+    shaped: bool,
     (generation, feed): (u64, u64),
     ask: FoldAsk,
     cancel: Arc<AtomicBool>,
 ) -> (Job, Option<Arc<[Persistence]>>) {
-    let mut job = Job::new(generation, ask, moved, cancel);
+    let mut job = Job::new(generation, ask, shaped, cancel);
     let (tables, read) = match tables {
         Some(t) => (t, None),
         None => match rec.persistences() {
@@ -723,8 +729,8 @@ fn start(
         .map(|c| rec.mapping(c).map_or(Ratio::ONE, |m| m.m()))
         .reduce(|a, b| if b.less_than(a) { b } else { a });
     job.table = Some(table.clone());
-    if moved {
-        job.state.refused = Some(MOVED.into());
+    if shaped {
+        job.state.refused = Some(SHAPED.into());
         return (job, read);
     }
     let decodes = match table.decodes(rec) {
@@ -819,7 +825,7 @@ mod tests {
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-    use escapement_tickwave_view::persistence::{Grid, MOVED, NO_DECODE, RowGrid};
+    use escapement_tickwave_view::persistence::{Grid, NO_DECODE, RowGrid, SHAPED};
     use escapement_tickwave_view::scale::ValueRange;
     use escapement_tickwave_view::{MarkerQuery, Recording};
 
@@ -1140,7 +1146,7 @@ mod tests {
         until(&viewer, |v| v.folding().state.refused.is_some());
         settle(&viewer);
         let f = viewer.folding();
-        assert_eq!(f.state.refused.as_deref(), Some(MOVED));
+        assert_eq!(f.state.refused.as_deref(), Some(SHAPED));
         assert!(f.image.is_none(), "no fold's counts under the refusal");
         assert_eq!(
             viewer.fold_counts().tables_read,
@@ -1163,6 +1169,34 @@ mod tests {
         let f = viewer.folding();
         assert_eq!(f.table.map(|t| t.around()), Some(-4..4));
         assert!(f.state.complete);
+    }
+
+    /// A channel trimmed while a fold's slices run lets the fold go and refuses, whenever between
+    /// slices or in one it comes; the trim undone, it folds from its start.
+    #[test]
+    fn a_trim_refuses_a_fold_whose_slices_run() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let file = written(100_000);
+        let viewer = gated(&ctx, file.clone(), &gate, true);
+        viewer
+            .annotate(Some((&sidecar(&file, "-2ns..6ns"), &[])))
+            .unwrap();
+        viewer.fold(Some(ask(8)));
+        for round in 0..20 {
+            until(&viewer, |v| v.folding().state.refused.is_none());
+            std::thread::sleep(std::time::Duration::from_micros(300 * round));
+            viewer.trims(true);
+            settle(&viewer);
+            let f = viewer.folding();
+            assert_eq!(f.state.refused.as_deref(), Some(SHAPED), "round {round}");
+            assert!(f.image.is_none(), "round {round}");
+            viewer.trims(false);
+        }
+        settle(&viewer);
+        let f = viewer.folding();
+        assert_eq!((f.state.refused, f.state.complete), (None, true));
+        assert_eq!(f.state.folded, [100_000]);
     }
 
     /// A slice that panics ends its fold, which says so and takes its image away, and nothing

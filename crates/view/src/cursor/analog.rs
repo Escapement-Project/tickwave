@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use escapement_tickwave_format::decode::{BlockChannel, lost_after_end, lost_before_start};
+use escapement_tickwave_format::decode::BlockChannel;
 use escapement_tickwave_format::mapping::Mapping;
-use escapement_tickwave_format::model::{Break, Grid, Sample};
+use escapement_tickwave_format::model::{Break, Grid, Kept, Sample};
 
 use super::lists::{self, BreaksAt, More};
 use super::{
@@ -14,6 +14,7 @@ use super::{
 };
 use crate::read::check;
 use crate::recording::{Error, Place, Recording, Revision, Store};
+use crate::runs::{lost_after_time, lost_before_time};
 
 /// What the recording states of an analog channel now, apart from its breaks. A live
 /// recording's count grows, and its first run comes with its first samples.
@@ -24,6 +25,8 @@ struct Facts {
     count: u64,
     lost_before: u64,
     lost_after: u64,
+    /// Its kept span, where it states one.
+    kept: Option<Kept>,
     map: Mapping,
     /// Whether the channel has its first run: a live recording's can be still to come.
     started: bool,
@@ -36,6 +39,7 @@ fn facts(rec: &Recording, c: usize) -> Result<Facts, Error> {
         count,
         lost_before,
         lost_after,
+        kept,
         map,
         ..
     } = place_of(rec, c)?
@@ -56,6 +60,7 @@ fn facts(rec: &Recording, c: usize) -> Result<Facts, Error> {
         count: *count,
         lost_before: *lost_before,
         lost_after: *lost_after,
+        kept: *kept,
         map: *map,
         started,
     })
@@ -181,6 +186,7 @@ impl AnalogCursor {
         t: i64,
         cancel: &AtomicBool,
     ) -> Result<Self, Error> {
+        rec.untrimmed(channel)?;
         let d = rec.shift(channel);
         let mut cur = Self::seek_at(rec, channel, t.saturating_sub(d), cancel)
             .map_err(|e| moved_error(e, d))?;
@@ -248,8 +254,9 @@ impl AnalogCursor {
         let axis = |u: i128| axis_of(&f.map, f.grid, u);
         let before_first = match run {
             None => true,
-            Some(_) if next == 0 && whole && f.lost_before > 0 => {
-                lost_before_start(f.grid, f.first, f.lost_before).is_some_and(|u| axis(u) >= t)
+            Some(_) if next == 0 && whole => {
+                lost_before_time(f.grid, f.first, f.lost_before, f.kept)
+                    .is_some_and(|lost| axis(lost.start) >= t)
             }
             Some(_) => false,
         };
@@ -456,10 +463,8 @@ impl AnalogCursor {
                 break limit;
             };
             if p.before_first {
-                if f.lost_before > 0 {
-                    let start = grid.start(run);
-                    let from = lost_before_start(grid, f.first, f.lost_before).unwrap_or(start);
-                    offer!(self.lost(from, start, f.lost_before));
+                if let Some(t) = lost_before_time(grid, f.first, f.lost_before, f.kept) {
+                    offer!(self.lost(t.start, t.end, f.lost_before));
                 }
                 p.before_first = false;
                 continue;
@@ -500,10 +505,10 @@ impl AnalogCursor {
                 continue;
             }
             if p.next >= f.count {
-                if p.after_last && f.lost_after > 0 {
-                    let from = grid.place(run, f.count);
-                    let to = lost_after_end(grid, run, f.count, f.lost_after).unwrap_or(from);
-                    offer!(self.lost(from, to, f.lost_after));
+                if p.after_last
+                    && let Some(t) = lost_after_time(grid, run, f.count, f.lost_after, f.kept)
+                {
+                    offer!(self.lost(t.start, t.end, f.lost_after));
                     p.after_last = false;
                 }
                 break limit;

@@ -25,7 +25,7 @@ use escapement_tickwave_view::persistence::{
 use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
-use escapement_tickwave_view::runs::Runs;
+use escapement_tickwave_view::runs::{self, Runs};
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
 use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{Bytes, Cache, Recording, axis, shade, shape, time};
@@ -884,6 +884,30 @@ fn probe() {
             };
             let k = probe::known_span(&place, opt(&a["tick"], int));
             json!({"start": k.start, "end": k.end})
+        }
+        "data_end" => {
+            let r = &a["runs"];
+            let b = breaks(&r["breaks"]);
+            let grid = escapement_tickwave_format::model::Grid::new(
+                ratio(&r["period"]),
+                opt(&r["phase"], ratio),
+            )
+            .unwrap();
+            let map = opt(&r["map"], |m| {
+                Mapping::new(int(&m["origin"]), int(&m["offset"]), ratio(&m["m"]))
+            });
+            let runs = Runs {
+                first: int(&r["first"]),
+                grid,
+                count: uint(&r["count"]),
+                breaks: &b,
+                map: map.unwrap_or(Mapping::IDENTITY),
+            };
+            json!(runs::data_end(
+                &runs,
+                opt(&a["kept_to"], int),
+                int(&a["length"])
+            ))
         }
         "dense_from_edges" => {
             let t = ticks(&a["edges"]["ticks"]);

@@ -869,6 +869,20 @@ impl Viewer {
         self.shared.wake.notify_all();
     }
 
+    /// Whether a graph shows any channel trimmed, which refuses its persistence view's fold, as a
+    /// move does. The rows draw a trim themselves, so nothing else reads it.
+    pub(crate) fn trims(&self, any: bool) {
+        let mut slot = self.shared.slot();
+        if slot.fold.trimmed == any {
+            return;
+        }
+        slot.fold.trimmed = any;
+        let moved = !slot.moves.is_empty();
+        slot.fold.shaped(moved);
+        drop(slot);
+        self.shared.wake.notify_all();
+    }
+
     /// The moves a graph last asked the recording read with; None until a graph shapes it.
     pub(crate) fn asked(&self) -> Option<Moves> {
         self.shared.slot().asked.clone()
@@ -1284,7 +1298,7 @@ fn shape_job<'s>(
     match moved {
         Ok(facts) => {
             slot.facts = facts;
-            slot.fold.moved(!moves.is_empty());
+            slot.fold.shaped(!moves.is_empty());
             slot.moves = moves;
         }
         Err(e) => slot.update_failure = Some(e.to_string()),

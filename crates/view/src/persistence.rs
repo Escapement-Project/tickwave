@@ -635,10 +635,10 @@ pub fn waiting_words(needs: &Needs, decode: Option<&str>) -> Option<String> {
     })
 }
 
-/// Why a fold refuses while its view shows a channel moved, as a shaped capture does: it reads the
-/// recording as converted.
-pub const MOVED: &str =
-    "it folds the capture as converted: Save the capture to fold its channels moved";
+/// Why a fold refuses while its view shows a channel moved or trimmed, as a shaped capture does: it
+/// reads the recording as converted.
+pub const SHAPED: &str =
+    "it folds the capture as converted: Save the capture to fold its channels moved or trimmed";
 
 /// Why a fold refuses a table that needs decoded items or paint where its view's decode didn't
 /// bind, or it has none.

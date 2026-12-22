@@ -19,6 +19,7 @@ use escapement_tickwave_format::samples::{self, Values};
 
 use crate::bytes::read;
 use crate::cache::{Entry, Key, Reading, block_size, list_size};
+use crate::cursor::DigitalCursor;
 use crate::recording::{BlockAt, BlockFrom, Error, Finished, Part, Place, Recording, Rule, Store};
 use crate::runs::index_at_or_after;
 
@@ -156,7 +157,8 @@ impl Recording {
 
     /// Where channel `c`'s blocks holding any axis tick of [from, to) lie in the file, each its
     /// offset and length: for a reader that fetches them ahead of reading them. Reads the index
-    /// pages that list them, as reading the blocks would.
+    /// pages that list them, as reading the blocks would. A trimmed channel's are those that meet
+    /// its kept span.
     pub fn block_ranges(&self, c: usize, from: i64, to: i64) -> Result<Vec<(u64, u32)>, Error> {
         let mut out = vec![];
         self.visit_frames(c, from..to, |f| {
@@ -184,7 +186,14 @@ impl Recording {
         mut visit: impl FnMut(BlockRef) -> ControlFlow<()>,
     ) -> Result<(), Error> {
         let cancel = AtomicBool::new(false);
-        let (axis, d) = self.back(c, axis);
+        let (mut axis, d) = self.back(c, axis);
+        if let Some(cut) = self.cut(c) {
+            let kept = self.kept_axis(c, cut);
+            axis = axis.start.max(kept.start)..axis.end.min(kept.end);
+            if axis.is_empty() {
+                return Ok(());
+            }
+        }
         self.visit_covering(
             &Reading::new(&cancel),
             c,
@@ -468,6 +477,7 @@ impl Recording {
         from: i64,
         to: i64,
     ) -> Result<u64, Error> {
+        self.untrimmed(channel)?;
         let (from, to) = (from.max(0), to.min(self.length));
         if to <= from {
             return Ok(0);
@@ -480,8 +490,13 @@ impl Recording {
     }
 
     /// How many edges digital channel `channel` has in all, from a finished file's header, with
-    /// nothing read; None while live, and for a channel the header counts none for.
+    /// nothing read; None while live, and for a channel the header counts none for. A trimmed
+    /// channel's are those it keeps, which the blocks its kept span starts and ends in give the
+    /// first time; None where they don't read.
     pub fn edge_total(&self, channel: usize) -> Option<u64> {
+        if let Some(cut) = self.cut(channel) {
+            return DigitalCursor::kept_edges(self, channel, cut).ok();
+        }
         match &self.finished()?.footer().header.channels.get(channel)?.data {
             HeaderKind::Digital { edges, .. } => Some(*edges),
             _ => None,
@@ -827,6 +842,7 @@ impl Recording {
         k0: u64,
         k1: u64,
     ) -> Result<AnalogBuckets, Error> {
+        self.untrimmed(channel)?;
         // The rule alone, which a place holds whether or not its list is read.
         let Some(Place::Analog { rule, .. }) = self.places.get(channel) else {
             return Err(Error::NoChannel(channel));
@@ -867,6 +883,7 @@ impl Recording {
         k0: u64,
         k1: u64,
     ) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        self.untrimmed(channel)?;
         let Some(Place::Digital { .. }) = self.places.get(channel) else {
             return Err(Error::NoChannel(channel));
         };
@@ -897,7 +914,7 @@ impl Recording {
 }
 
 /// A cancel flag nothing raises.
-static NEVER: AtomicBool = AtomicBool::new(false);
+pub(crate) static NEVER: AtomicBool = AtomicBool::new(false);
 
 /// A digital channel's level at `from`, from the first block a read from `from` takes: the block
 /// starts at `start` at level `initial` with `edges`, of which `lo` is the first at or past

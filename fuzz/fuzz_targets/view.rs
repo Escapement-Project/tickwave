@@ -1,8 +1,8 @@
 //! The view's `Recording::open` on any file, and on a file that opens: queries, an extend, the
 //! statistics, the markers by range and whole, edges read and counted, its persistence views,
 //! their rows and a short fold of each, and the readers' helpers, at spans and columns the input
-//! picks; then the file read with channels moved, and two channels merged on their source's
-//! timeline as a wire source reads them.
+//! picks; then the file read with channels moved and trimmed, and two channels merged on their
+//! source's timeline as a wire source reads them.
 #![no_main]
 
 use std::ops::Range;
@@ -13,6 +13,7 @@ use arbitrary::{Arbitrary, Unstructured};
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Until, timeline_map};
 use escapement_tickwave_view::persistence::{Fold, Grid, Persistence, Progress, Row, RowGrid};
 use escapement_tickwave_view::scale::ValueRange;
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{
     Cache, ChannelKind, MarkerCursor, MarkerQuery, Query, Recording, persistence, probe, readouts,
     runs, spans,
@@ -62,18 +63,27 @@ const TURN: Budget = Budget {
     keep: true,
 };
 
-/// `rec` with the channels `a.moves` names moved, and two of its channels merged on their
-/// source's timeline from `a.on`, a few turns as a wire source reads them; each one's end there
-/// and its timeline's mapping.
-fn moved(rec: &Recording, a: &Asks, cancel: &AtomicBool) {
+/// `rec` with the channels `a.moves` names moved, the first of them trimmed to the query's window
+/// where `a.aligned`, and two of its channels merged on their source's timeline from `a.on`, a few
+/// turns as a wire source reads them; each one's end there, its timeline's mapping, its edges
+/// counted and its blocks.
+fn shaped(rec: &Recording, a: &Asks, cancel: &AtomicBool) {
     let n = rec.channels().len().max(1);
-    let moves = a.moves.map(|(c, d)| (usize::from(c) % n, d));
-    let Ok(rec) = rec.moved(&moves) else {
+    let (from, to) = (a.from.tick(rec.length()), a.to.tick(rec.length()));
+    let mut keep = a.aligned.then(|| from.min(to)..from.max(to));
+    let shape = a.moves.map(|(c, by)| ChannelShape {
+        channel: usize::from(c) % n,
+        by,
+        keep: keep.take(),
+    });
+    let Ok(rec) = rec.shaped(&shape) else {
         return;
     };
     let ports = [a.ports.0, a.ports.1].map(|p| usize::from(p) % n);
     for c in ports {
         let _ = (DigitalCursor::bounds(&rec, c), timeline_map(&rec, c));
+        let _ = (rec.edge_total(c), rec.block_ranges(c, from, to));
+        let _ = rec.known(c);
     }
     let from = a.on.tick(rec.length());
     let cursors = ports.map(|c| DigitalCursor::seek_timeline(&rec, c, from, &TURN, cancel));
@@ -248,5 +258,5 @@ fuzz_target!(|data: &[u8]| {
         }
         let _ = (rec.lost(c), rec.gaps(c), rec.mapping(c));
     }
-    moved(&rec, &a, &cancel);
+    shaped(&rec, &a, &cancel);
 });

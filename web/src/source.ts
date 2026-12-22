@@ -439,10 +439,18 @@ export function sampleTicks(c: Runs): (i: number) => number {
 }
 
 /** The axis tick of the place after sample `i` on its run's grid: where its time ends, unless the
- * next run or the length comes sooner (FORMAT.md, "Gaps"). */
+ * next run, the kept `to` or the length comes sooner (FORMAT.md, "Gaps"). */
 export function placeAfter(c: Runs, i: number): number {
   const g = gridOf(c);
   return axisPlace(mapOf(c), placeOf(g, runOf(c, g, i), i + 1), g.d);
+}
+
+/** The axis tick where the last sample's time ends, at the channel's kept `to` and the length at
+ * the latest (FORMAT.md, "Gaps"); the first sample's tick with no sample. `keptTo` is a source
+ * tick, undefined where the channel states no kept span. */
+export function dataEnd(c: Runs, keptTo: number | undefined, length: number): number {
+  if (c.count === 0) return runStartTick(c, -1);
+  return Math.min(length, placeAfter(c, c.count - 1), keptTo === undefined ? Infinity : axisTick(mapOf(c), keptTo));
 }
 
 /** The least of `count` indices from 0 at which `past` holds, `count` where it never does; `past`
@@ -544,7 +552,7 @@ export function indicesAtOrAfter(c: Runs): (tick: number) => number {
  * `index + lost` on the grid of the run before the break, ending at the break's start if that
  * comes sooner. Then those lost before the first sample, on the first run's grid up to it, and
  * after the last, on the last run's grid from the place after it. Whole ticks. */
-export function lostSpans(c: AnalogChannel): { from: number; to: number; lost: number }[] {
+export function lostSpans(c: AnalogChannel & Shaped): { from: number; to: number; lost: number }[] {
   const runs = c.breaks ?? [];
   const g = gridOf(c);
   const map = mapOf(c);
@@ -564,21 +572,26 @@ export function lostSpans(c: AnalogChannel): { from: number; to: number; lost: n
 /** The spans of the samples lost before the first and after the last (FORMAT.md, "Gaps"): before,
  * from the place of `-lostBefore` on the first run's grid, where that is not before tick 0, to the
  * first sample; after, from the place after the last sample to the place of `count + lostAfter`
- * on the last run's grid. A channel whose breaks are in pages knows its last run, and the span
- * after it, only from an answer that reaches its end (`spanned`): without one, the span after is
- * left out. */
-export function endLosses(c: AnalogChannel): { from: number; to: number; lost: number }[] {
+ * on the last run's grid; none of either outside the kept span. A channel whose breaks are in pages
+ * knows its last run, and the span after it, only from an answer that reaches its end (`spanned`):
+ * without one, the span after is left out. */
+export function endLosses(c: AnalogChannel & Shaped): { from: number; to: number; lost: number }[] {
   const out: { from: number; to: number; lost: number }[] = [];
   const g = gridOf(c);
   const map = mapOf(c);
   if (c.lostBefore) {
-    const from = placeOf(g, firstRun(c, g), -c.lostBefore);
-    if (!less(from, 0)) out.push({ from: axisPlace(map, from, g.d), to: runStartTick(c, -1), lost: c.lostBefore });
+    const lost = placeOf(g, firstRun(c, g), -c.lostBefore);
+    const cut = c.kept ? mul(c.kept.from, g.d) : lost;
+    const from = less(lost, cut) ? cut : lost;
+    if (!less(lost, 0) && less(from, startOf(g, firstRun(c, g)))) out.push({ from: axisPlace(map, from, g.d), to: runStartTick(c, -1), lost: c.lostBefore });
   }
   if (c.lostAfter && c.count > 0 && !(c.paged && c.breaks === undefined)) {
     const runs = c.breaks ?? [];
     const run = runs.length === 0 ? firstRun(c, g) : breakRun(runs[runs.length - 1]);
-    out.push({ from: placeAfter(c, c.count - 1), to: axisPlace(map, placeOf(g, run, c.count + c.lostAfter), g.d), lost: c.lostAfter });
+    const lost = placeOf(g, run, c.count + c.lostAfter);
+    const cut = c.kept ? mul(c.kept.to, g.d) : lost;
+    const to = less(cut, lost) ? cut : lost;
+    if (less(placeOf(g, run, c.count), to)) out.push({ from: placeAfter(c, c.count - 1), to: axisPlace(map, to, g.d), lost: c.lostAfter });
   }
   return out;
 }

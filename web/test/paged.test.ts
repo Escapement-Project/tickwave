@@ -21,6 +21,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 let LISTS: Uint8Array;
 let BLOCKS: Uint8Array;
 let PHASED: Uint8Array;
+let KEPT: Uint8Array;
 let written: { length: number; breaks: [number, number, number][]; gaps: [number, number, boolean][]; edges: number[] };
 
 before(() => {
@@ -28,6 +29,7 @@ before(() => {
   LISTS = new Uint8Array(readFileSync(join(dir, "lists.tickwave")));
   BLOCKS = new Uint8Array(readFileSync(join(dir, "blocks.tickwave")));
   PHASED = new Uint8Array(readFileSync(join(dir, "phased-lists.tickwave")));
+  KEPT = new Uint8Array(readFileSync(join(dir, "kept.tickwave")));
   written = JSON.parse(readFileSync(join(dir, "lists.json"), "utf8"));
 });
 
@@ -166,6 +168,19 @@ test("a channel's breaks in pages: a window reads the pages it needs, and its sa
     [1_500_100, 1_500_300],
     [1_500_350, 1_500_550],
   ]);
+});
+
+test("a channel ends at its kept span's end, its breaks in the header or in pages, and so do the samples lost after its last", async () => {
+  const { r } = await open(KEPT, "kept.tickwave");
+  const [v, l, w] = r.info.channels;
+  // V's last sample, at 40, would last to 50.
+  assert.deepEqual([v.end, knownSpans(v, 0, 100)], [43, [[20, 43]]]);
+  // L's last, at 9,040, lasts to 9,050, and the four lost after it to 9,090, kept to 9,065. W's
+  // ends inside its last sample's time.
+  const at = async (c: number) => spanned(r.info.channels[c], (await r.samples(c, 8_990, 9_100)).listed) as AnalogChannel;
+  assert.ok(l.kind === "analog" && l.paged && w.kind === "analog" && w.paged);
+  assert.deepEqual([(await at(1)).end, endLosses(await at(1))], [9_050, [{ from: 9_050, to: 9_065, lost: 4 }]]);
+  assert.deepEqual([(await at(2)).end, knownSpans(await at(2), 9_000, 9_100)], [9_045, [[9_000, 9_045]]]);
 });
 
 test("a channel's gaps in pages: edges read the pages a window needs, and the level after a gap is the gap's", async () => {

@@ -12,13 +12,13 @@ import {
   axisTick,
   channelIndexAtOrAfter,
   channelSampleTick,
+  dataEnd,
   fillRuns,
   firstAt,
   gapEnds,
   IDENTITY,
   isAbort,
   named,
-  placeAfter,
   SAMPLES_PER_RUN,
   type AnalogChannel,
   type AnalogOverview,
@@ -562,7 +562,7 @@ export class Opened {
         source: c.source,
         // Where the last sample's time ends: an analog channel can stop well before the capture
         // does. One whose breaks are in pages runs to the length until an answer reaches its end.
-        end: paged ? h.length : Math.min(h.length, c.count === 0 ? axisTick(map, c.first) : placeAfter(runs, c.count - 1)),
+        end: paged ? h.length : dataEnd(runs, c.kept?.[1], h.length),
         ...(breaks.length > 0 && { breaks }),
         ...(paged && { paged: true }),
         ...(c.lost_before && { lostBefore: c.lost_before }),
@@ -829,7 +829,7 @@ export class Opened {
     const last = s.entries.length >= ENTRY ? [breakAt(s.entries, s.entries.length - ENTRY)] : [];
     const phase = h.phase && { num: h.phase[0], den: h.phase[1] };
     const runs = { first: h.first, period: { num: h.period[0], den: h.period[1] }, phase, count: h.count, breaks: last, map };
-    return { breaks, end: Math.min(this.header.length, h.count === 0 ? axisTick(map, h.first) : placeAfter(runs, h.count - 1)) };
+    return { breaks, end: dataEnd(runs, h.kept?.[1], this.header.length) };
   }
 
   /** Stored channel `c`'s blocks `refs`, decoded, each checked against the entries of `slice` its

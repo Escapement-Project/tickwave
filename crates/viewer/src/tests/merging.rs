@@ -7,11 +7,11 @@
 //! Open page merge has them, through `<destination>.partial` with Cancel in its place, and Shape
 //! again shows the merge's list as it was.
 
-use escapement_tickwave_egui::ShapeState;
+use escapement_tickwave_egui::{Progress, ShapeState};
 
 use super::adding::{merged, named, showing, ticking};
 use super::converting::{data, settled};
-use super::shaping::{focus, key, node, nodes};
+use super::shaping::{decoded, focus, key, node, nodes, started};
 use super::*;
 use crate::capture_words::{setting_time, ticks_of, time_of};
 
@@ -896,4 +896,45 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let saved = crate::save::save_merge(&ctx, plan, &progress, &cancelled);
     assert_eq!(saved.err().as_deref(), Some("the merge was stopped"));
     assert!(!to.exists() && partials(dir.path()).is_empty());
+}
+
+/// A merge's decode reads a trim where Save cuts it. A tick of SWCLK and SWDIO spans twelve merged
+/// ones, and their first transfer needs both from 377,095,056 of their ticks, the one before its
+/// first clock edge, at the latest. Kept from five merged ticks past that one, which Save rounds
+/// back to it, the transfer is decoded; from seven past, which Save rounds on to the edge, it isn't.
+#[test]
+fn a_merges_decode_reads_a_trim_where_save_cuts_it() {
+    let ctx = desktop_context();
+    let (_dir, mut app) = merging(&ctx);
+    let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
+    let capture = app.capture.as_mut().unwrap();
+    capture.decode_with(&ctx, recipe);
+    let first = "swd/transfer/377095057";
+    assert!(decoded(&mut app, &ctx, first).is_ok());
+    let (clk, dio) = (channel(&app, "SWCLK"), channel(&app, "SWDIO"));
+    let n = app.capture.as_ref().unwrap().starts();
+    for (past, there) in [(5, true), (7, false)] {
+        let list = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+        for c in [clk, dio] {
+            list.shape
+                .set_keep(c, Some(377_095_056 * 12 + past..500_000_000 * 12));
+        }
+        let starts = n + 1 + usize::from(!there);
+        started(&mut app, &ctx, starts);
+        until(&mut app, &ctx, "the pass finished", |app| {
+            let decoding = app.capture.as_ref().unwrap().decoding();
+            decoding.is_some_and(|(decode, ..)| match decode.progress() {
+                Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
+                _ => false,
+            })
+        });
+        let found = (0..20).any(|_| {
+            quiet(&mut app, &ctx);
+            let capture = app.capture.as_mut().unwrap();
+            matches!(capture.decoded_span(first), Ok(Some(_)))
+        });
+        assert_eq!(found, there, "kept from {past} merged ticks past");
+    }
 }

@@ -4,11 +4,14 @@
 // one. No element draws them yet: each test asks the protocol directly.
 
 import { test, expect, type Page } from "@playwright/test";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "smol-toml";
 import type { Analysis, Waiting } from "../src/annotations.ts";
 import type { Hold } from "./decode-harness.ts";
-import { withChanged, type Aliases, type AliasState, type Analyses, type Bound, type DecodePush, type DecodeWindow, type Fetched, type ItemKey, type LaneAnswer, type ListPage, type Selected, type TextPage } from "../src/decode/protocol.ts";
+import { withChanged, type Aliases, type AliasState, type Analyses, type Bound, type DecodePush, type DecodeWindow, type Fetched, type ItemKey, type LaneAnswer, type ListPage, type Selected, type Shape, type SpanListed, type TextPage } from "../src/decode/protocol.ts";
 import type { BindOptions } from "../src/decode/client.ts";
 
 const PAGE = "/e2e/pages/decode.html";
@@ -211,6 +214,65 @@ test("the panel's queries: an item selected, its analysis's List, and its Text",
   for (const r of list.rows) expect(r.line).toContain(r.label);
   // No reference decoder declares a text.
   expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [], says: "No text decoded here yet." });
+});
+
+const REPO = new URL("../..", import.meta.url).pathname;
+
+/** testdata's identify-swd as the CLI converts it with `flags`, as Save does. */
+function converted(flags: string[]): Buffer {
+  const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-saved-"));
+  try {
+    const out = join(dir, "saved.tickwave");
+    const channels = ["--channel", "digital_3_0=SWCLK", "--channel", "digital_3_1=SWDIO"];
+    execFileSync(join(REPO, "target/release/tickwave"), ["convert", "saleae", join(REPO, "testdata/saleae/identify-swd"), ...channels, ...flags, "-o", out], { stdio: ["ignore", "ignore", "pipe"] });
+    return readFileSync(out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Every item analysis 0 of recording `name` lists over its first `length` ticks, each `base` ticks
+ * later on the axis. */
+async function everyItem(page: Page, name: string, length: number, base: number) {
+  await expect.poll(async () => (await ask<SpanListed>(page, name, "listSpan", 0, [0, length])).state, { timeout: 30_000 }).toBe("listed");
+  const list = await ask<ListPage>(page, name, "list", 0, [], false, [0, 5000], null, true);
+  expect(list.rows.length).toBe(list.total);
+  return list.rows.map((r) => ({ key: r.key, kind: r.kind, label: r.label, condition: r.condition, start: r.start + base, end: r.end === null ? null : r.end + base }));
+}
+
+test("a shape reads the recording as the file Save writes with it: every item, its key, its label and its ticks but for where that file starts, over trims, moves and both", async ({ page }) => {
+  test.slow();
+  await open(page);
+  await bind(page, "shaped", "/fixtures/identify-swd.tickwave", WIRE);
+  const LENGTH = 523_583_100;
+  // Each kept span and move, as testdata/view/decode-moved.json's rows have them.
+  const cases: { keep: Record<string, [number | null, number | null]>; by: Record<string, number>; base: number }[] = [
+    { keep: { SWCLK: [377_145_057, null] }, by: {}, base: 0 },
+    { keep: { SWCLK: [377_145_057, null], SWDIO: [377_145_057, null] }, by: {}, base: 377_145_057 },
+    { keep: { SWCLK: [377_094_057, 379_095_057], SWDIO: [377_094_057, 379_095_057] }, by: {}, base: 377_094_057 },
+    { keep: { SWDIO: [null, 379_095_057] }, by: { SWCLK: 1000 }, base: 0 },
+    { keep: { SWCLK: [377_094_057, null], SWDIO: [377_094_057, null] }, by: { SWCLK: 1000, SWDIO: 1000 }, base: 377_095_057 },
+  ];
+  const whole = await everyItem(page, "shaped", LENGTH, 0);
+  for (const [k, { keep, by, base }] of cases.entries()) {
+    const shape: Shape = ["SWCLK", "SWDIO"].flatMap((channel) => {
+      const span = keep[channel];
+      return span || by[channel] ? [{ channel, by: by[channel] ?? 0, keep: span ? ([span[0] ?? 0, span[1] ?? LENGTH] as const) : null }] : [];
+    });
+    await ask(page, "shaped", "setShape", shape);
+    const got = await everyItem(page, "shaped", LENGTH + 1000, 0);
+    const flags = [
+      ...Object.entries(by).flatMap(([c, d]) => ["--offset", `${c}=${d}`]),
+      ...Object.entries(keep).flatMap(([c, [a, b]]) => ["--keep", `${c}=${a ?? ""}..${b ?? ""}`]),
+    ];
+    const saved = converted(flags);
+    await page.route(`**/saved-${k}.tickwave`, (r) => r.fulfill({ body: saved }));
+    await bind(page, `saved-${k}`, `/saved-${k}.tickwave`, WIRE, [], {}, true);
+    const want = await everyItem(page, `saved-${k}`, LENGTH + 1000 - base, base);
+    expect(want.length).toBeGreaterThan(50);
+    expect(got, flags.join(" ")).toEqual(want);
+    expect(got, "as the whole recording").not.toEqual(whole);
+  }
 });
 
 test("a reader's changes: a setting changed and set back, a decoder and a preset added, one removed, and one refused", async ({ page }) => {

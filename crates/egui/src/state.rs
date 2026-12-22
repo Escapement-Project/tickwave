@@ -5,7 +5,7 @@ use std::fmt;
 use std::ops::Range;
 
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::shape::on_source_ticks;
+use escapement_tickwave_view::shape::{ChannelShape, on_source_ticks};
 
 /// The time on screen, in ticks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +128,8 @@ impl ViewState {
 /// shape.set_groups(vec![("energy".into(), vec![3, 4])]);
 /// shape.set_align(0, 500);
 /// assert_eq!(shape.moves(), [(3, -1_000), (4, 500)]);
+/// let trimmed = &shape.shaped()[0];
+/// assert_eq!((trimmed.by, trimmed.keep.clone()), (-1_000, Some(2_000..9_000)));
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -272,6 +274,28 @@ impl ShapeState {
             .map(|c| (c, self.moved(c)))
             .filter(|&(_, d)| d != 0)
             .collect()
+    }
+
+    /// Every channel moved or trimmed, by index, as `Recording::shaped` reads it: its whole move
+    /// (`moves`) and the span it keeps.
+    pub fn shaped(&self) -> Vec<ChannelShape> {
+        let moves = self.moves();
+        let mut channels: Vec<usize> = moves.iter().map(|m| m.0).collect();
+        channels.extend(self.keeps.keys());
+        channels.sort_unstable();
+        channels.dedup();
+        (channels.into_iter())
+            .map(|channel| ChannelShape {
+                channel,
+                by: self.moved(channel),
+                keep: self.keep(channel),
+            })
+            .collect()
+    }
+
+    /// Whether any channel is trimmed.
+    pub(crate) fn trims(&self) -> bool {
+        !self.keeps.0.is_empty()
     }
 
     /// Every channel where the recording has it, each kept whole, and every group unaligned. The

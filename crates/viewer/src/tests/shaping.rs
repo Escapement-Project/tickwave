@@ -383,7 +383,7 @@ fn decoding_swd(ctx: &Context) -> App {
 
 /// Where the span starts that the decode gives the item `citation` names, selected, once it
 /// finds it; why not where it refused.
-fn decoded(app: &mut App, ctx: &Context, citation: &str) -> Result<i64, String> {
+pub(super) fn decoded(app: &mut App, ctx: &Context, citation: &str) -> Result<i64, String> {
     let t = std::time::Instant::now();
     loop {
         quiet(app, ctx);
@@ -401,7 +401,7 @@ fn decoded(app: &mut App, ctx: &Context, citation: &str) -> Result<i64, String> 
 }
 
 /// Frames until the decode has started `n` times.
-fn started(app: &mut App, ctx: &Context, n: usize) {
+pub(super) fn started(app: &mut App, ctx: &Context, n: usize) {
     until(app, ctx, "the decode started again", |app| {
         app.capture.as_ref().unwrap().starts() == n
     });
@@ -617,4 +617,157 @@ fn a_held_key_starts_the_decode_again_once_at_its_release() {
     }
     assert_eq!(app.capture.as_ref().unwrap().starts(), n + 1, "once");
     assert_eq!(shape(&app).offset(clk), moves[3]);
+}
+
+/// Frames until the item selected is gone, which the panel says.
+fn gone(app: &mut App, ctx: &Context) {
+    until(app, ctx, "the selection read again", |app| {
+        let decoding = app.capture.as_ref().unwrap().decoding();
+        decoding.is_some_and(|(_, state, _)| state.panel.selected.is_none())
+    });
+    assert!(quiet(app, ctx).iter().any(|(l, _)| l == GONE));
+}
+
+/// Decoders on a shaped capture read each channel over what its trim keeps, as
+/// testdata/view/decode-moved.json holds them to Save's recording: SWCLK kept from inside the first
+/// transfers, typed as its Time, the first item is the one at 377,230,978, and the transfer selected
+/// before it goes; the Time emptied, it is back; and every channel trimmed to a selection from there
+/// on, gone again. Each starts the decode once.
+#[test]
+fn decoders_read_the_capture_trimmed_as_save_writes_it() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    let (first, kept) = ("swd/transfer/377095057", "swd/transfer/377230978");
+    assert!(decoded(&mut app, &ctx, first).is_ok());
+    let clk = channel(&app, "digital_3_0");
+    let n = app.capture.as_ref().unwrap().starts();
+    press(&mut app, &ctx, "Time of digital_3_0");
+    type_into(&mut app, &ctx, "Keep digital_3_0 from", "377.145057 ms");
+    let end = shape(&app).keep(clk).unwrap().end;
+    assert_eq!(shape(&app).keep(clk), Some(377_145_057..end));
+    started(&mut app, &ctx, n + 1);
+    gone(&mut app, &ctx);
+    assert!(decoded(&mut app, &ctx, kept).is_ok());
+    type_into(&mut app, &ctx, "Keep digital_3_0 from", "");
+    assert_eq!(shape(&app).keep(clk), None);
+    started(&mut app, &ctx, n + 2);
+    assert!(decoded(&mut app, &ctx, first).is_ok());
+    let capture = app.capture.as_mut().unwrap();
+    capture.set_selection(Some(377_145_057..400_000_000));
+    press(&mut app, &ctx, "Trim to the selection");
+    started(&mut app, &ctx, n + 3);
+    gone(&mut app, &ctx);
+    assert!(decoded(&mut app, &ctx, kept).is_ok());
+    for _ in 0..8 {
+        quiet(&mut app, &ctx);
+    }
+    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 3, "once each");
+}
+
+/// Frames of `events` on a capture whose decode has started `n` times and starts no more while they
+/// last: digital_3_0's kept span after each.
+fn trimming(
+    app: &mut App,
+    ctx: &Context,
+    n: usize,
+    events: Vec<Vec<egui::Event>>,
+) -> Vec<Option<std::ops::Range<i64>>> {
+    let clk = channel(app, "digital_3_0");
+    let mut kept = Vec::new();
+    for e in events {
+        frame(app, ctx, e, false, None).drop_without_applying_deltas();
+        kept.push(shape(app).keep(clk));
+        assert_eq!(
+            app.capture.as_ref().unwrap().starts(),
+            n,
+            "while it is held"
+        );
+    }
+    kept.dedup();
+    kept
+}
+
+/// A trim bar's drag starts the decode again once, at its let-go, and its keys held once, at their
+/// release: an arrow key, whose repeats trim on, an item the trim keeps staying selected; and Home,
+/// which keeps the start again and so takes the bar out of the window, and the focus with it.
+#[test]
+fn a_trim_bar_starts_the_decode_again_once_let_go() {
+    const BAR: &str = "Start of what is kept of digital_3_0";
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    let kept = "swd/transfer/377230978";
+    let clk = channel(&app, "digital_3_0");
+    let n = app.capture.as_ref().unwrap().starts();
+    let end = 523_583_070;
+    let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    shaping.shape.set_keep(clk, Some(377_050_000..end));
+    started(&mut app, &ctx, n + 1);
+    assert!(decoded(&mut app, &ctx, kept).is_ok());
+    let window = |app: &mut App| {
+        let capture = app.capture.as_mut().unwrap();
+        capture.set_window(377_000_000..377_300_000);
+        quiet(app, &ctx);
+    };
+    window(&mut app);
+    let bar = node(&nodes(&mut app, &ctx), BAR).rect.center();
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let at = |k: f32| bar + egui::vec2(k * 8.0, 0.0);
+    let mut drag = vec![
+        vec![egui::Event::PointerMoved(bar)],
+        vec![button(bar, true)],
+    ];
+    drag.extend((1..=6).map(|k| vec![egui::Event::PointerMoved(at(k as f32))]));
+    let seen = trimming(&mut app, &ctx, n + 1, drag);
+    assert!(seen.len() > 3, "the bar follows the drag: {seen:?}");
+    frame(&mut app, &ctx, vec![button(at(6.0), false)], false, None).drop_without_applying_deltas();
+    started(&mut app, &ctx, n + 2);
+    // The arrow held.
+    assert!(decoded(&mut app, &ctx, kept).is_ok());
+    window(&mut app);
+    focus(&mut app, &ctx, BAR);
+    let held = |key, pressed, repeat| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let right = |repeat| vec![held(egui::Key::ArrowRight, true, repeat)];
+    let repeats = vec![right(false), right(true), right(true), right(true)];
+    let seen = trimming(&mut app, &ctx, n + 2, repeats);
+    assert_eq!(seen.len(), 4, "each repeat trims on: {seen:?}");
+    let up = |key| vec![held(key, false, false)];
+    frame(&mut app, &ctx, up(egui::Key::ArrowRight), false, None).drop_without_applying_deltas();
+    started(&mut app, &ctx, n + 3);
+    assert_eq!(shape(&app).keep(clk), seen[3]);
+    assert!(decoded(&mut app, &ctx, kept).is_ok());
+    let shown = |app: &App| {
+        let (decode, state, _) = app.capture.as_ref().unwrap().decoding().unwrap();
+        decode.selected(state).map(|s| s.citation)
+    };
+    assert_eq!(
+        shown(&app).as_deref(),
+        Some(kept),
+        "kept, so selected still"
+    );
+    // Home held.
+    window(&mut app);
+    focus(&mut app, &ctx, BAR);
+    let home = vec![vec![held(egui::Key::Home, true, false)], vec![], vec![]];
+    assert_eq!(trimming(&mut app, &ctx, n + 3, home), [None]);
+    let bars = nodes(&mut app, &ctx);
+    assert!(!bars.iter().any(|b| b.label == BAR), "out of the window");
+    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 3, "held still");
+    frame(&mut app, &ctx, up(egui::Key::Home), false, None).drop_without_applying_deltas();
+    started(&mut app, &ctx, n + 4);
+    assert!(decoded(&mut app, &ctx, "swd/transfer/377095057").is_ok());
+    for _ in 0..8 {
+        quiet(&mut app, &ctx);
+    }
+    assert_eq!(app.capture.as_ref().unwrap().starts(), n + 4, "once each");
 }

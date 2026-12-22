@@ -20,7 +20,7 @@ import type {
   ItemKey,
   LaneAnswer,
   ListPage,
-  Moves,
+  Shape,
   PersistGiven,
   PersistGrid,
   PersistLook,
@@ -100,8 +100,8 @@ export interface BindOptions {
   /** The names of the sidecar's generators: an analysis a reader adds takes none of them as its
    * id, as the sidecar's tables may not. None unless given. */
   readonly generators?: readonly string[];
-  /** The channels the recording is read moved, by name: none unless given. */
-  readonly moves?: Moves;
+  /** The channels the recording is read moved or trimmed: none unless given. */
+  readonly shape?: Shape;
   readonly signal?: AbortSignal;
 }
 
@@ -226,8 +226,8 @@ export class Decoding {
     return call({ op: "change", key: this.key, change }, signal);
   }
 
-  setMoves(moves: Moves): Promise<Analyses> {
-    return call({ op: "moves", key: this.key, moves });
+  setShape(shape: Shape): Promise<Analyses> {
+    return call({ op: "shape", key: this.key, shape });
   }
 
   fetched(): Promise<Fetched> {

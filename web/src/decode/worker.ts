@@ -413,7 +413,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const { file, bytes } = store;
   let session: DecodeSession | null = null;
   try {
-    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.moves ?? []));
+    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []));
     // The aliases' derives start at the first step: their plan comes first, a round for each
     // level of index pages, then their frames and blocks together.
     for (let round = 0; round < ROUNDS; round++) {
@@ -827,14 +827,14 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "useRecording":
     case "useRecordingAll":
     case "change":
-    case "moves": {
+    case "shape": {
       const o = await opened(m.key);
       let analyses: string;
       try {
         if (m.op === "setRecipe") o.session.setRecipe(m.text);
         else if (m.op === "useRecording") o.session.useRecording(m.alias, m.on);
         else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
-        else if (m.op === "moves") o.session.setMoves(JSON.stringify(m.moves));
+        else if (m.op === "shape") o.session.setShape(JSON.stringify(m.shape));
         else o.session.change(JSON.stringify(m.change));
         analyses = o.pushed.analyses = o.session.analyses();
         // The line on the decode record as the change leaves it, before the answer: the view lays

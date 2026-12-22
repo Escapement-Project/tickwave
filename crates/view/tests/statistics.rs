@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_view::{ChannelStatistics, Recording, Sum, Ticks};
 
 mod common;
-use common::{Oracle, Truth, fixture, open, oracle, synth_cases};
+use common::{Oracle, Truth, fixture, kept_file, open, oracle, synth_cases};
 
 fn same(got: &ChannelStatistics, want: &Truth, at: &str) {
     assert_eq!(
@@ -78,6 +78,34 @@ fn the_synthetic_cases_against_every_sample() {
         }
     }
     check(&rec, &truth, &small);
+}
+
+/// A last sample is measured up to its channel's kept `to`, with every bucket before it read from
+/// the overview; so an interval cut anywhere in it measures what its two parts do.
+#[test]
+fn a_last_sample_is_measured_to_the_kept_spans_end() {
+    let file = kept_file();
+    let rec = open(&file);
+    let ticks = [
+        2_990, 2_995, 3_015, 9_045, 19_980, 19_988, 23_431, 30_000, 30_003,
+    ];
+    check(&rec, &oracle(&file), &around(&ticks, rec.length()));
+
+    let cancel = AtomicBool::new(false);
+    let over = |a, b| {
+        let s = rec.statistics(a..b, &cancel).unwrap().channels;
+        s[1].clone().unwrap()
+    };
+    // V: 2,999 samples from tick 20, the last from 30,000 to 30,003.
+    let whole = over(0, 40_000);
+    assert_eq!(
+        (whole.samples, whole.measured),
+        (2_999, Ticks::whole(29_983))
+    );
+    for cut in 29_998..30_012 {
+        let (a, b) = (over(0, cut).measured, over(cut, 40_000).measured);
+        assert_eq!(a.units + b.units, 29_983, "cut at {cut}");
+    }
 }
 
 #[test]

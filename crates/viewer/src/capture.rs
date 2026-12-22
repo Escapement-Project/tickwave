@@ -8,11 +8,13 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations::{self, Analysis, MeasureKind};
+use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::persistence::readout_words;
 use escapement_tickwave_egui::view::readouts::{
     Measure, Reading, format_interval, format_rate, measure_reading,
 };
+use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Decode, DecodeOptions, DecodeState, Folded, Graph, Notes, Palette, Place, ShapeChange,
@@ -41,6 +43,13 @@ const VIEW: [(&str, egui::Key, &str); 3] = [
     ("Fit the whole capture", egui::Key::Home, "Home"),
     ("Zoom in", egui::Key::ArrowUp, "↑"),
     ("Zoom out", egui::Key::ArrowDown, "↓"),
+];
+/// The keys that move a grip or a trim bar of a shaped capture's rows while held.
+const SHAPING_KEYS: [egui::Key; 4] = [
+    egui::Key::ArrowLeft,
+    egui::Key::ArrowRight,
+    egui::Key::Home,
+    egui::Key::End,
 ];
 /// The Fit item's words while a persistence view shows: the web view's.
 const FIT_AROUND: &str = "Fit the window around each occurrence";
@@ -107,10 +116,10 @@ pub struct Capture {
     /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
     /// recording: a decode bound again in place takes the document's text as it is then.
     viewed: Arc<Mutex<Option<Arc<Sidecar>>>>,
-    /// The moves the decode's opener reads the recording with each time it opens it, by channel
-    /// index: the shaped capture's, once they settle (`follow_moves`). A name typed in the list
-    /// renames nothing in the recording, so a channel keeps its move.
-    decoded_moves: Arc<Mutex<Vec<(usize, i64)>>>,
+    /// The shape the decode's opener reads the recording with each time it opens it, by channel
+    /// index: the shaped capture's, once it settles (`shape_decode`). A name typed in the list
+    /// renames nothing in the recording, so a channel keeps its shape.
+    decoded_shape: Arc<Mutex<Vec<ChannelShape>>>,
     /// How many decodes have started, or started again in place.
     #[cfg(test)]
     starts: usize,
@@ -436,7 +445,7 @@ impl Capture {
             editing: Editing::Idle,
             recipe: Recipe::default(),
             viewed: Arc::new(Mutex::new(sidecar)),
-            decoded_moves: Arc::default(),
+            decoded_shape: Arc::default(),
             #[cfg(test)]
             starts: 0,
             target: None,
@@ -1027,7 +1036,7 @@ impl Capture {
         #[cfg(test)]
         let path = self.path();
         let viewed = Arc::clone(&self.viewed);
-        let moves = Arc::clone(&self.decoded_moves);
+        let shape = Arc::clone(&self.decoded_shape);
         self.recipe = recipe.clone();
         #[cfg(test)]
         {
@@ -1048,10 +1057,10 @@ impl Capture {
                     Some(sidecar) => recording.with_sidecar(&sidecar.hand, &sidecar.included())?,
                     None => recording,
                 };
-                let moves = moves.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                Ok(Arc::new(match moves.is_empty() {
+                let shape = shape.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                Ok(Arc::new(match shape.is_empty() {
                     true => recording,
-                    false => recording.moved(&moves)?,
+                    false => recording.shaped(&shape)?,
                 }))
             },
         );
@@ -1060,7 +1069,7 @@ impl Capture {
     }
 
     /// Binds the decode again in place (`Decode::restart`): its opener reads the sidecar and the
-    /// moves as they are now, and the panel, the dialog and what the decode started with stay. The
+    /// shape as they are now, and the panel, the dialog and what the decode started with stay. The
     /// item selected stays where the recording opened now holds it.
     fn restart_decode(&mut self) {
         if let Some((decode, state)) = &mut self.decode {
@@ -1072,23 +1081,23 @@ impl Capture {
         }
     }
 
-    /// The decode reads the shaped capture moved as the plot reads it: where the shape's moves
-    /// differ from those it read with, it binds again with them, but not while a drag is under
-    /// way or an arrow key is held. A drag or a held key restarts it once, as it ends, and a
-    /// typed Time as it lands.
-    fn follow_moves(&mut self, ctx: &egui::Context) {
+    /// The decode reads the shaped capture as Save's recording holds it: where the shape differs
+    /// from the one it read with, it binds again with it, but not while a drag is under way or a
+    /// key that moves a grip or a trim bar is held. A drag or a held key restarts it once, as it
+    /// ends, wherever the focus is by then, and a typed Time as it lands.
+    fn shape_decode(&mut self, ctx: &egui::Context) {
         let Some(shaping) = &self.shaping else {
             return;
         };
-        let mut moves = shaping.shape.moves();
-        moves.retain(|&(c, _)| c < self.channels.len());
+        let mut shape = shaping.as_saved();
+        shape.retain(|s| s.channel < self.channels.len());
         let held = ctx.dragged_id().is_some()
-            || ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
-        let mut read = self.decoded_moves.lock().unwrap_or_else(|e| e.into_inner());
-        if held || *read == moves {
+            || ctx.input(|i| SHAPING_KEYS.iter().any(|&k| i.key_down(k)));
+        let mut read = self.decoded_shape.lock().unwrap_or_else(|e| e.into_inner());
+        if held || *read == shape {
             return;
         }
-        *read = moves;
+        *read = shape;
         drop(read);
         self.restart_decode();
     }
@@ -1350,6 +1359,7 @@ impl Capture {
             self.source.name(),
             &self.channels,
             self.spans(),
+            &self.mappings(),
             self.timebase,
         );
         shaping.shape.set_groups(groups);
@@ -1400,6 +1410,13 @@ impl Capture {
                 .map(|c| r.known(c).ok().map(|p| p.start()..p.end()))
                 .collect()
         })
+    }
+
+    /// Where each of the recording's channels' source's ticks lie on its axis.
+    fn mappings(&self) -> Vec<Option<Mapping>> {
+        let n = self.channels.len();
+        self.viewer
+            .recording(|r| (0..n).map(|c| r.mapping(c).ok()).collect())
     }
 
     /// Shapes the capture this recording was converted from, as `first` describes it. Reads where
@@ -1801,7 +1818,7 @@ impl Capture {
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
-        self.follow_moves(ui.ctx());
+        self.shape_decode(ui.ctx());
         let readout_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );

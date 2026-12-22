@@ -22,7 +22,7 @@ import {
   type Dense,
   type EdgeAt,
 } from "../src/probe.ts";
-import { inChannel, type AnalogChannel, type DigitalChannel, type Source } from "../src/source.ts";
+import { dataEnd, inChannel, type AnalogChannel, type DigitalChannel, type Source } from "../src/source.ts";
 import { ratio, runTable } from "./tables.ts";
 
 /** An edge as the table writes it: undefined, where the edges in hand don't reach it, is "unread". */
@@ -50,6 +50,11 @@ runTable("probe", {
     const gaps = a.channel.gaps.map(([from, to]: [number, number]) => ({ from, to, level: 0 as const }));
     const c: DigitalChannel = { kind: "digital", name: "D", start: a.channel.start, end: a.channel.end, gaps };
     return knownSpan(c, a.tick ?? undefined);
+  },
+  data_end: (a) => {
+    const { first, phase, period, count, breaks, map } = a.runs;
+    const runs = { first, period: ratio(period), count, ...(phase && { phase: ratio(phase) }), ...(breaks && { breaks }), ...(map && { map: { ...map, m: ratio(map.m) } }) };
+    return dataEnd(runs, a.kept_to ?? undefined, a.length);
   },
   dense_from_edges: (a) => dense(denseFromEdges({ level: a.edges.level, ticks: Float64Array.from(a.edges.ticks) }, a.t0, a.t1, a.known)),
   dense_from_overview: (a) =>

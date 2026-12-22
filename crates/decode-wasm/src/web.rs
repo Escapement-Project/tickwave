@@ -5,7 +5,7 @@
 
 use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
 use crate::persist::Persist;
-use crate::session::{BindWith, Key, Session, Window};
+use crate::session::{BindWith, Key, Session, Shaped, Window};
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
 use js_sys::{Uint8Array, Uint8ClampedArray};
@@ -123,9 +123,9 @@ pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
     Ok(serde_json::json!({"order": order, "matched": matched}).to_string())
 }
 
-/// `moves`, a JSON array of `[name, ticks]`, each a whole number of ticks an `i64` holds.
-fn read_moves(moves: &str) -> Result<Vec<(String, i64)>, JsError> {
-    serde_json::from_str(moves).map_err(|e| err(format!("the moves: {e}")))
+/// `shape`, a JSON array of `{channel, by, keep}` (`Shaped`).
+fn read_shape(shape: &str) -> Result<Vec<Shaped>, JsError> {
+    serde_json::from_str(shape).map_err(|e| err(format!("the shape: {e}")))
 }
 
 /// An alias of a decoded item and its place in sidecar order, as the viewer's sidecar read gives
@@ -147,15 +147,15 @@ impl DecodeSession {
     /// Binds `tables`, the sidecar's `[[decode]]` tables as JSON, with `aliases`, its aliases of
     /// decoded items and their places, over `file`: the record's density overviews as ladders
     /// where `ladders`, else their finest levels alone. `generators`, a JSON array, are the
-    /// sidecar's generators' names, which an analysis a reader adds doesn't take. `moves`, a JSON
-    /// array of `[name, ticks]`, reads the recording with those channels moved (`setMoves`).
+    /// sidecar's generators' names, which an analysis a reader adds doesn't take. `shape` reads the
+    /// recording with channels moved and trimmed, as `setShape` takes it.
     pub fn bind(
         file: &DecodeFile,
         tables: &str,
         aliases: &str,
         ladders: bool,
         generators: &str,
-        moves: &str,
+        shape: &str,
     ) -> Result<DecodeSession, JsError> {
         let tables: Vec<escapement_tickwave_view::format::annotations::Analysis> =
             serde_json::from_str(tables).map_err(|e| err(format!("the tables: {e}")))?;
@@ -169,7 +169,7 @@ impl DecodeSession {
             ladders,
             list_at_most: escapement_tickwave_present::decoding::LIST_ITEMS_AT_MOST,
             generators,
-            moves: read_moves(moves)?,
+            shape: read_shape(shape)?,
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
         Ok(DecodeSession { s })
@@ -179,12 +179,13 @@ impl DecodeSession {
         self.s.analyses().to_string()
     }
 
-    /// Reads the recording with the channels `moves`, a JSON array of `[name, ticks]`, names moved
-    /// by their ticks, in place of the moves it had (`Session::set_moves`). A name the recording
-    /// hasn't is refused, the decode left as it was.
-    #[wasm_bindgen(js_name = setMoves)]
-    pub fn set_moves(&mut self, moves: &str) -> Result<(), JsError> {
-        self.s.set_moves(read_moves(moves)?).map_err(err)
+    /// Reads the recording with the channels `shape` names moved by `by` ticks and trimmed to
+    /// `keep`, `[from, to]` before the move or null for all of one, in place of the shape it had
+    /// (`Session::set_shape`): a JSON array of `{channel, by, keep}`. A name the recording hasn't
+    /// is refused, the decode left as it was.
+    #[wasm_bindgen(js_name = setShape)]
+    pub fn set_shape(&mut self, shape: &str) -> Result<(), JsError> {
+        self.s.set_shape(read_shape(shape)?).map_err(err)
     }
 
     pub fn progress(&self) -> String {

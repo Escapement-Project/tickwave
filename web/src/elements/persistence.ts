@@ -69,8 +69,9 @@ export interface PersistenceHost {
   /** The recording's annotations whole: a bundle's every part read. */
   annotations(): Promise<Resolved>;
   decode(): ViewDecode | null;
-  /** Whether the view shows a channel moved, as it shapes a capture: a fold refuses then. */
-  moved(): boolean;
+  /** Whether the view shows a channel moved or trimmed, as it shapes a capture: a fold refuses
+   * then. */
+  shaped(): boolean;
   shownName(channel: string): string;
   /** The timeline's key, back in its place. */
   timelineKey(): void;
@@ -101,8 +102,8 @@ interface Fold {
   state: PersistState | null;
   /** Complete, refused or stopped: it goes no further. */
   ended: boolean;
-  /** Started while the view showed a channel moved, so refused. */
-  moved: boolean;
+  /** Started while the view showed a channel moved or trimmed, so refused. */
+  shaped: boolean;
   /** The view's decode's analyses as the fold read them, as `[[decode]]` tables; null for a fold
    * that reads no decoded items. */
   recipe: string | null;
@@ -260,12 +261,12 @@ export class PersistenceView {
     this.#renderKey();
   }
 
-  /** The view's moves have settled (`ShapingHost.movesSettled`): where a channel is moved now and
-   * wasn't as the fold started, or the other way round, it folds again, which refuses while any is
-   * moved and folds as before once none is. */
-  movesSettled(): void {
+  /** The view's shape has settled (`ShapingHost.shapeSettled`): where a channel is moved or trimmed
+   * now and none was as the fold started, or the other way round, it folds again, which refuses
+   * while any is and folds as before once none is. */
+  shapeSettled(): void {
     const f = this.#fold;
-    if (this.#id === null || !f || f.moved === this.#host.moved()) return;
+    if (this.#id === null || !f || f.shaped === this.#host.shaped()) return;
     void this.#start();
   }
 
@@ -582,8 +583,8 @@ export class PersistenceView {
     }
     this.#stopFold();
     const seq = ++this.#seq;
-    const moved = this.#host.moved();
-    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, moved, recipe: null };
+    const shaped = this.#host.shaped();
+    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, shaped, recipe: null };
     this.#fold = fold;
     const stale = () => this.#fold !== fold;
     try {
@@ -618,7 +619,7 @@ export class PersistenceView {
       fold.grid = JSON.stringify(grid);
       fold.window = { start: grid.window[0], end: grid.window[1] };
       fold.ratio = this.#plot.ratio;
-      const given = { ...this.#given(table, annotations, decoding !== null), moved };
+      const given = { ...this.#given(table, annotations, decoding !== null), shaped };
       const located = await withTail(target);
       if (stale()) return;
       // Before the worker's first push, which can say it completed.

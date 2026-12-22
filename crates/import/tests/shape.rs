@@ -11,8 +11,8 @@ use std::sync::Arc;
 use escapement_tickwave_format::decode::{BlockChannel, Index};
 use escapement_tickwave_format::header::{ChannelKind, Header};
 use escapement_tickwave_format::model::{
-    Analog, Channel, ChannelData, Digital, Gap, Kept, Offset, Ratio, Recording, Samples, Shaping,
-    Source, SourceFormat,
+    Analog, Break, Channel, ChannelData, Digital, Gap, Kept, Offset, Ratio, Recording, Samples,
+    Shaping, Source, SourceFormat,
 };
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step, select};
@@ -476,7 +476,7 @@ fn with_gaps() -> Recording {
                     first: 0,
                     period: Ratio::new(3, 2).unwrap(),
                     count: 10,
-                    breaks: vec![escapement_tickwave_format::model::Break {
+                    breaks: vec![Break {
                         index: 5,
                         tick: 30,
                         lost: 0,
@@ -596,6 +596,123 @@ fn an_instruments_gaps_and_breaks_are_cut_and_a_cut_in_a_gap_starts_the_channel_
         let got: Vec<(u64, i64)> = got.iter().map(|b| (b.index, b.tick)).collect();
         assert_eq!(got, breaks, "{keeps:?}");
         assert_eq!(out.kepts()[0], kept(0, 100), "{keeps:?}");
+    }
+}
+
+/// 100 ticks at 1 GS/s. Digital D, low. Analog V: a sample every 10 ticks from `30 + phase`, 4 of
+/// them valued 0 to 3, with 3 lost before the first, at 0, 10 and 20, and 3 after the last, at
+/// 70, 80 and 90, each `phase` later.
+fn with_losses(phase: Option<Ratio>) -> Recording {
+    let mut rec = source();
+    rec.channels.truncate(1);
+    rec.channels[0].name = "D".into();
+    rec.channels[0].data = ChannelData::Digital(Digital {
+        initial: false,
+        end: LENGTH,
+        edges: Box::new(std::iter::empty()),
+        count: 0,
+        gaps: Vec::new(),
+    });
+    rec.channels.push(Channel {
+        name: "V".into(),
+        source_name: "v".into(),
+        source: 0,
+        data: ChannelData::Analog(Analog {
+            significant: None,
+            unit: "V".into(),
+            first: 30,
+            period: Ratio::integer(10).unwrap(),
+            count: 4,
+            breaks: Vec::new(),
+            samples: Samples::F32(Box::new((0..4).map(|i| i as f32))),
+            lost_before: 3,
+            lost_after: if phase.is_some() { 2 } else { 3 },
+            phase,
+        }),
+        shaping: Shaping::default(),
+    });
+    rec
+}
+
+/// A cut states a lost sample where its whole time lies in the span. The recording can then start
+/// or end at the cut, with every channel cut there.
+#[test]
+fn a_cut_states_the_lost_samples_whose_time_lies_in_its_span() {
+    let half = Ratio::new(1, 2);
+    for (phase, from, to, count, lost) in [
+        (None, None, None, 4, (3, 3)),
+        // The start: before, at and after a lost sample's place, then past them all.
+        (None, Some("5"), None, 4, (2, 3)),
+        (None, Some("10"), None, 4, (2, 3)),
+        (None, Some("11"), None, 4, (1, 3)),
+        (None, Some("21"), None, 4, (0, 3)),
+        (None, Some("30"), None, 4, (0, 3)),
+        (None, Some("31"), None, 3, (0, 3)),
+        // The end: before, at and after where a lost sample's period ends.
+        (None, None, Some("91"), 4, (3, 2)),
+        (None, None, Some("90"), 4, (3, 2)),
+        (None, None, Some("89"), 4, (3, 1)),
+        (None, None, Some("79"), 4, (3, 0)),
+        // Inside the last sample's period, and at its place.
+        (None, None, Some("65"), 4, (3, 0)),
+        (None, None, Some("60"), 3, (3, 0)),
+        (None, Some("5"), Some("85"), 4, (2, 1)),
+        // A span with no sample states no loss: there is no run to place one on.
+        (None, Some("5"), Some("25"), 0, (0, 0)),
+        (None, Some("65"), Some("95"), 0, (0, 0)),
+        // Places half a tick past each whole one.
+        (half, Some("10"), None, 4, (2, 2)),
+        (half, Some("11"), None, 4, (1, 2)),
+        (half, None, Some("81"), 4, (3, 1)),
+        (half, None, Some("80"), 4, (3, 0)),
+    ] {
+        let keep = ("V", from, to);
+        let alone = [keep, ("D", from, to)];
+        // V cut with D whole, then both cut alike, which starts the recording at the cut.
+        for keeps in [&alone[..1], &alone[..]] {
+            let out = run(&|| Ok(with_losses(phase)), &settings(&[], keeps));
+            let ChannelKind::Analog {
+                count: n,
+                lost_before,
+                lost_after,
+                ..
+            } = &out.header.channels[1].data
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                (*n, (*lost_before, *lost_after)),
+                (count, lost),
+                "{phase:?} {keeps:?}"
+            );
+        }
+    }
+}
+
+/// Samples lost after the last sit on the last run's grid: here at 75 and 85, after a break.
+#[test]
+fn a_cut_places_the_samples_lost_after_the_last_on_the_last_run() {
+    let open = || {
+        let mut rec = with_losses(None);
+        let ChannelData::Analog(v) = &mut rec.channels[1].data else {
+            unreachable!()
+        };
+        v.breaks = vec![Break {
+            index: 2,
+            tick: 55,
+            lost: 0,
+            phase: 0,
+        }];
+        v.lost_after = 2;
+        Ok(rec)
+    };
+    for (to, lost) in [("95", 2), ("94", 1), ("85", 1), ("84", 0)] {
+        let keeps = [("V", None, Some(to)), ("D", None, Some(to))];
+        let out = run(&open, &settings(&[], &keeps));
+        let ChannelKind::Analog { lost_after, .. } = &out.header.channels[1].data else {
+            unreachable!()
+        };
+        assert_eq!(*lost_after, lost, "{to}");
     }
 }
 
@@ -818,7 +935,7 @@ fn a_cut_whose_first_run_cannot_state_a_later_runs_phase_is_refused() {
                 count: 6,
                 breaks: vec![
                     escapement_tickwave_format::model::Break::new(2, 10, 0),
-                    escapement_tickwave_format::model::Break {
+                    Break {
                         phase: 1,
                         ..escapement_tickwave_format::model::Break::new(4, 20, 0)
                     },
@@ -879,7 +996,7 @@ fn the_reference_cuts_keep_what_the_vectors_say() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|b| escapement_tickwave_format::model::Break {
+                .map(|b| Break {
                     phase: int(&b[3]) as u32,
                     ..escapement_tickwave_format::model::Break::new(
                         int(&b[0]) as u64,

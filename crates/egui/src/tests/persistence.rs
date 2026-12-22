@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use egui::epaint::{ClippedShape, Shape};
 use egui_kittest::Harness;
-use escapement_tickwave_view::persistence::{MOVED, NO_DECODE};
+use escapement_tickwave_view::persistence::{NO_DECODE, SHAPED};
 
 use super::{EN, Host, OVERLAID, drawn, harness_sized, viewer};
 use crate::{Folded, TraceState, ViewState, Viewer, ViewerOptions};
@@ -309,7 +309,7 @@ fn no_image_draws_under_a_refusal_or_a_fault() {
     assert_eq!(textures(&h).len(), 1);
     viewer(&h).shape(vec![(EN, 5)]);
     let f = until(&mut h, |f| f.anchors[0].total.is_none());
-    assert_eq!(f.anchors[0].key, MOVED);
+    assert_eq!(f.anchors[0].key, SHAPED);
     assert_eq!(f.anchors[0].total, None);
     assert!(textures(&h).is_empty(), "no texture under the refusal");
     viewer(&h).shape(vec![]);
@@ -360,7 +360,7 @@ fn the_key_says_where_each_fold_stands() {
     let mut waiting = state(0, None, false);
     waiting.waiting = Some("reading the annotations".into());
     assert_eq!(words(None, &waiting, false), "reading the annotations");
-    assert_eq!(words(Some(MOVED), &state(3, Some(3), true), false), MOVED);
+    assert_eq!(words(Some(SHAPED), &state(3, Some(3), true), false), SHAPED);
     let mut fault = state(3, None, false);
     fault.error = Some("the fold stopped on a fault".into());
     assert_eq!(words(None, &fault, false), "the fold stopped on a fault");
@@ -370,7 +370,7 @@ fn the_key_says_where_each_fold_stands() {
     failed.failed = Some("a chain it walked was decoded again".into());
     let said = "the decode failed: a chain it walked was decoded again";
     assert_eq!(words(None, &failed, false), said);
-    assert_eq!(words(Some(MOVED), &failed, false), MOVED);
+    assert_eq!(words(Some(SHAPED), &failed, false), SHAPED);
     assert_eq!(
         crate::graph::line_words(None, &state(0, None, true), Some("EN"), 0, false),
         "no occurrence: EN is unavailable to this version"

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lostIn } from "../src/render/plot.ts";
 import type { Layer, Tile } from "../src/render/track.ts";
-import type { AnalogChannel, DigitalChannel, Listed } from "../src/source.ts";
+import { channelExtent, endLosses, type AnalogChannel, type DigitalChannel, type Listed } from "../src/source.ts";
 
 /** Samples every 10 ticks from tick 100, 3 lost before, 2 after; 1,000 of them. */
 const a: AnalogChannel = { kind: "analog", name: "A", end: 10_100, unit: "V", first: 100, period: { num: 10, den: 1 }, count: 1000, resolution: null, lostBefore: 3, lostAfter: 2 };
@@ -49,6 +49,32 @@ test("a channel whose breaks are in pages pales each tile's, inside the tile, an
   ]);
   // A tile with nothing listed, as the strip a first draw takes, pales only the header's.
   assert.deepEqual(lostIn(paged, [layer(0, 20_000)]), [{ from: 70, to: 100, lost: 3 }]);
+});
+
+test("samples lost after the last pale to the kept span's end, and not at all from past it", () => {
+  // Places 1,000 to 1,002 of `a`: ticks 10,100 to 10,120.
+  const after = (to: number) => endLosses({ ...a, lostBefore: undefined, kept: { from: 0, to } });
+  assert.deepEqual(after(10_200), [{ from: 10_100, to: 10_120, lost: 2 }]);
+  assert.deepEqual(after(10_107), [{ from: 10_100, to: 10_107, lost: 2 }]);
+  assert.deepEqual(after(10_095), []);
+  // On an axis of 2 ticks a source tick, from 50.
+  const moved = { ...a, lostBefore: undefined, map: { origin: 50, offset: 0, m: { num: 2, den: 1 } }, kept: { from: 0, to: 10_107 } };
+  assert.deepEqual(endLosses(moved), [{ from: 20_250, to: 20_264, lost: 2 }]);
+});
+
+test("samples lost before the first pale from the kept span's start, and not at all where it starts at the first", () => {
+  // Places -3 to -1 of `a`: ticks 70 to 100.
+  const before = (from: number, more: Partial<AnalogChannel> = {}) => endLosses({ ...a, lostAfter: undefined, kept: { from, to: 20_000 }, ...more });
+  assert.deepEqual(before(10), [{ from: 70, to: 100, lost: 3 }]);
+  assert.deepEqual(before(85), [{ from: 85, to: 100, lost: 3 }]);
+  assert.deepEqual(before(100), []);
+  // On an axis of 2 ticks a source tick, moved 3 of them later: 2 (85 + 3) to 2 (100 + 3).
+  const map = { origin: 0, offset: 3, m: { num: 2, den: 1 } };
+  assert.deepEqual(before(85, { map }), [{ from: 176, to: 206, lost: 3 }]);
+  // The first sample half a tick past 100: 2 (100 + 3) to 2 (100.5 + 3).
+  assert.deepEqual(before(100, { map, phase: { num: 1, den: 2 } }), [{ from: 206, to: 207, lost: 3 }]);
+  // A view's extent takes the part that is kept.
+  assert.equal(channelExtent({ ...a, kept: { from: 85, to: 20_000 } }).start, 85);
 });
 
 test("a digital channel whose gaps are in pages pales each tile's gaps inside it", () => {

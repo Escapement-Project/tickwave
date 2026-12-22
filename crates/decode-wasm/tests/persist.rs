@@ -409,30 +409,32 @@ fn a_table_that_cant_fold_says_why_in_the_checks_words() {
     );
 }
 
-/// While the view shows a channel moved, a fold refuses in words saying it folds the capture as
-/// converted and folds nothing, whatever else it would refuse for; unmoved, the same table folds.
+/// While the view shows a channel moved or trimmed, a fold refuses in words saying it folds the
+/// capture as converted and folds nothing, whatever else it would refuse for; with none, the same
+/// table folds.
 #[test]
-fn a_fold_refuses_while_a_channel_is_moved() {
+fn a_fold_refuses_while_a_channel_is_shaped() {
     let file = capture();
     let (_, held) = served(file.clone());
     let rises = format!("{RISE}traces = [{{ channel = \"SWCLK\" }}]\n");
-    let words = "it folds the capture as converted: Save the capture to fold its channels moved";
+    let words =
+        "it folds the capture as converted: Save the capture to fold its channels moved or trimmed";
     let mut p = persist(&file, &held, &rises, false, None);
-    p.give(r#"{"moved": true}"#).unwrap();
+    p.give(r#"{"shaped": true}"#).unwrap();
     let state = settle(&mut p);
     assert_eq!(state["refused"], words);
     assert_eq!(state["folded"], json!([0]));
     assert_eq!(state["waiting"], Value::Null);
     let mut p = persist(&file, &held, &rises, false, None);
-    p.give(r#"{"moved": false}"#).unwrap();
+    p.give(r#"{"shaped": false}"#).unwrap();
     let state = settle(&mut p);
     assert_eq!(state["refused"], Value::Null);
     assert!(state["folded"][0].as_u64().unwrap() > 0, "{state}");
-    // A table that would need the decoders says the move first.
+    // A table that would need the decoders says the shape first.
     let kind =
         "anchor = \"swd/transfr\"\naround = \"-1us..1us\"\ntraces = [{ channel = \"SWCLK\" }]\n";
     let mut p = persist(&file, &held, kind, false, None);
-    p.give(r#"{"moved": true}"#).unwrap();
+    p.give(r#"{"shaped": true}"#).unwrap();
     assert_eq!(settle(&mut p)["refused"], words);
 }
 

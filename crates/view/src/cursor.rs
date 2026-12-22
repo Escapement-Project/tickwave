@@ -14,12 +14,14 @@
 //! samples lost before a run once the run starts, so that can lag the channel's promise.
 
 mod analog;
+mod cut;
 mod digital;
 mod exact;
 mod lists;
 mod merge;
 
 pub use analog::AnalogCursor;
+pub(crate) use cut::Cut;
 pub use digital::{DigitalCursor, Stretch, timeline_map, whole_line};
 pub use exact::Exact;
 pub use merge::{Group, Groups, Merge, PortCursor};

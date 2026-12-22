@@ -319,8 +319,9 @@ function openPage(): void {
       view.addEventListener(
         "tickwave-ready",
         () => {
-          if (token !== opened) return;
-          view.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+          // In one step, and not under a press: a button that moves away before the release loses it.
+          if (token !== opened || document.documentElement.matches(":active")) return;
+          view.scrollIntoView({ block: "nearest", behavior: "instant" });
           view.focus({ preventScroll: true });
         },
         { once: true },

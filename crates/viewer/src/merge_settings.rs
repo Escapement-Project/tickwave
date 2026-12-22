@@ -3,6 +3,7 @@
 //! them; or why it can't be saved. The Open page saves a merge by the same rule
 //! (site/merge-settings.ts), both held to testdata/view/merge-settings.json.
 
+use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
@@ -98,6 +99,27 @@ fn round(n: i128, d: u64) -> i64 {
 /// `ticks` of something whose one tick spans `per` merged ticks, from a count of merged ticks.
 fn back(merged: i64, per: Ratio) -> i64 {
     round(i128::from(merged) * i128::from(per.den()), per.num())
+}
+
+/// Where Save lands the ends of a merged channel's kept span: on its source's ticks, by way of its
+/// recording's.
+#[derive(Clone, Copy, Debug)]
+pub struct Landing {
+    /// The merged ticks one tick of its recording spans (`MergingInput::q`).
+    pub q: Ratio,
+    /// Where its source's ticks lie in its recording, and in the merge as the view reads it.
+    pub own: Mapping,
+    pub merged: Mapping,
+}
+
+impl Landing {
+    /// The merged tick of the source tick Save cuts at for an end at merged tick `t`: the setting
+    /// gives the nearest tick of the recording, and the merge takes the first of the source's
+    /// ticks at or past that.
+    pub fn at(&self, t: i64) -> i64 {
+        self.merged
+            .axis_saturating(self.own.first_at(back(t, self.q)))
+    }
 }
 
 /// The settings `rows`, in the list's order, give a merge of `inputs` at `timebase`, merged ticks a

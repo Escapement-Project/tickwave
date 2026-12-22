@@ -171,13 +171,15 @@ impl Source for WireSource {
     }
 
     /// A finished recording's content id, which a recompressed or compacted copy keeps, and the
-    /// channels, each with where it lies on the axis: a copy read moved shares the content id.
-    /// A live recording's identity in this process, since what it holds is still growing.
+    /// channels, each with where it lies on the axis and what it is trimmed to: a copy read shaped
+    /// shares the content id. A live recording's identity in this process, since what it holds is
+    /// still growing.
     fn binding(&self) -> Binding {
         let rec = &*self.recording;
         // A finished recording by its content's 32 bytes, each below 256; one still being written
         // by its reader's identity after `u64::MAX`. The ports follow either, then each port's
-        // mapping's origin and offset, two words for every port, one left out included.
+        // mapping's origin and offset, then its trim's ends, the last below the first where it
+        // has none: four words for every port, one left out included.
         let id: Vec<u64> = match rec.content_id() {
             Some(c) => c.as_bytes().iter().map(|&b| u64::from(b)).collect(),
             None => vec![u64::MAX, rec.identity()],
@@ -187,7 +189,11 @@ impl Source for WireSource {
             let map = c.and_then(|c| rec.mapping(c).ok());
             map.map_or([u64::MAX; 2], |m| [m.origin() as u64, m.offset() as u64])
         });
-        Binding::new(id.into_iter().chain(ports).chain(placed))
+        let trims = self.ports.iter().flat_map(|c| {
+            let kept = c.and_then(|c| rec.trim(c));
+            kept.map_or([1, 0], |k| [k.start as u64, k.end as u64])
+        });
+        Binding::new(id.into_iter().chain(ports).chain(placed).chain(trims))
     }
 
     fn ports(&self) -> Vec<bool> {
