@@ -1,5 +1,6 @@
 mod annotating;
 mod decoding;
+mod folding;
 mod navigating;
 
 use std::ops::Range;
@@ -12,16 +13,16 @@ use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
-use escapement_tickwave_egui::view::persistence::readout_words;
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
 use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{
-    Cursors, Folded, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, UNDER,
-    ViewState, Viewer, ViewerOptions, Window, Y,
+    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, UNDER, ViewState,
+    Viewer, ViewerOptions, Window, Y,
 };
 
 use self::annotating::{Annotating, PROBLEMS_LEAD, SidecarProblems};
 use self::decoding::Decoding;
+use self::folding::Folding;
 use self::navigating::Navigating;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::capture_list::{First, Pressed, Saved, Shaping, TableFields};
@@ -47,13 +48,6 @@ const VIEW: [(&str, egui::Key, &str); 3] = [
 ];
 /// The Fit item's words while a persistence view shows: the web view's.
 const FIT_AROUND: &str = "Fit the window around each occurrence";
-/// The picker's words while no persistence view shows, and its first item's.
-const PERSISTENCE: &str = "Persistence";
-const NO_TABLE: &str = "None";
-/// What the picker is, as a screen reader names it: the web's label for its select.
-const PICKER_NAME: &str = "Persistence view";
-/// The most the picker takes across, for a table whose label is long.
-const PICKER_MOST: f32 = 240.0;
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -84,6 +78,7 @@ pub struct Capture {
     annotating: Annotating,
     decoding: Decoding,
     navigating: Navigating,
+    folding: Folding,
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
@@ -92,15 +87,6 @@ pub struct Capture {
     fitted: bool,
     /// The recording's details, a label and a value a row, worked out as it opened.
     details: Vec<(String, String)>,
-    /// The persistence views the sidecar declares, each its id and label, in file order: read as
-    /// the capture opens and each time the viewer takes another sidecar.
-    tables: Vec<(String, String)>,
-    /// The persistence view shown in the graph's place, by its id.
-    persistence: Option<String>,
-    /// Why the persistence view asked for doesn't show: the sidecar has no such table.
-    persistence_problem: Option<String>,
-    /// What the persistence view drew last: its marks, for the readout.
-    folded: Option<Folded>,
     /// View → Recording details: the details' panel is shown.
     details_open: bool,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
@@ -329,15 +315,12 @@ impl Capture {
             annotating: Annotating::new(sidecar, placed, sidecar_problems),
             decoding: Decoding::new(decode_problem),
             navigating: Navigating::default(),
+            folding: Folding::default(),
             length,
             press: None,
             fitted: false,
             details,
             details_open: false,
-            tables: Vec::new(),
-            persistence: None,
-            persistence_problem: None,
-            folded: None,
             #[cfg(feature = "figures")]
             drawn: String::new(),
             #[cfg(feature = "figures")]
@@ -348,7 +331,9 @@ impl Capture {
                 .decoding
                 .start(ctx, &capture.source, &capture.annotating.viewed, recipe);
         }
-        capture.read_tables();
+        capture
+            .folding
+            .read_tables(&capture.viewer, &capture.channels);
         // The catalog the stepper and the Annotations panel read, on a worker from the first
         // frame.
         capture
@@ -377,58 +362,20 @@ impl Capture {
             self.navigating.target = Some(id);
         }
         if let Some(id) = target.persistence {
-            self.show_table(Some(id));
-        }
-    }
-
-    /// The persistence views the sidecar the viewer reads declares, read again: where the one
-    /// shown is gone, the rows show again and the toolbar's line says why.
-    fn read_tables(&mut self) {
-        let channels = &self.channels;
-        let label = |t: &escapement_tickwave_egui::view::persistence::Persistence| {
-            // As the web's `tableLabel`: its own, else every trace's channel joined.
-            t.label().map(str::to_owned).unwrap_or_else(|| {
-                (t.traces().iter())
-                    .filter_map(|tr| channels.get(tr.channel()).map(|c| c.name.as_str()))
-                    .collect::<Vec<_>>()
-                    .join(" / ")
-            })
-        };
-        let read = self.viewer.recording(|r| r.persistences());
-        self.tables = (read.unwrap_or_default().iter())
-            .map(|t| (t.id().to_owned(), label(t)))
-            .collect();
-        self.show_table(self.persistence.clone());
-    }
-
-    /// Shows the persistence view `id` in the graph's place, or the rows with None; one the
-    /// sidecar doesn't declare shows the rows, and the toolbar's line says so.
-    fn show_table(&mut self, id: Option<String>) {
-        self.persistence_problem = None;
-        self.persistence = match id {
-            Some(id) if !self.tables.iter().any(|(t, _)| *t == id) => {
-                self.persistence_problem = Some(format!(
-                    "Persistence: the sidecar has no [[persistence]] table {id:?}"
-                ));
-                None
-            }
-            id => id,
-        };
-        if self.persistence.is_none() {
-            self.folded = None;
+            self.folding.show_table(Some(id));
         }
     }
 
     /// The persistence view shown, by its table's id.
     #[cfg(test)]
     pub fn persistence(&self) -> Option<&str> {
-        self.persistence.as_deref()
+        self.folding.persistence.as_deref()
     }
 
     /// Shows the persistence view `shown` shows, for Open annotations…: a sidecar opened over the
     /// capture keeps the table where it still declares it.
     pub fn carry_table(&mut self, shown: &Capture) {
-        self.show_table(shown.persistence.clone());
+        self.folding.show_table(shown.folding.persistence.clone());
     }
 
     pub fn poll_navigation(&mut self) {
@@ -459,7 +406,7 @@ impl Capture {
                 self.navigating
                     .navigation
                     .reload(ui.ctx(), Arc::clone(&self.viewer));
-                self.read_tables();
+                self.folding.read_tables(&self.viewer, &self.channels);
                 *self.annotating.viewed() = self.annotating.read_sidecar();
                 if aliases {
                     self.decoding.restart();
@@ -470,7 +417,7 @@ impl Capture {
                 self.navigating
                     .navigation
                     .reload(ui.ctx(), Arc::clone(&self.viewer));
-                self.read_tables();
+                self.folding.read_tables(&self.viewer, &self.channels);
                 *self.annotating.viewed() = self.annotating.read_sidecar();
                 self.decoding.take_back(
                     ui.ctx(),
@@ -840,7 +787,7 @@ impl Capture {
         ui.menu_button("View", |ui| {
             // Each does what its key does on the focused plot, which the graph takes as it draws.
             for (words, key, shows) in VIEW {
-                let words = match (key, &self.persistence) {
+                let words = match (key, &self.folding.persistence) {
                     (egui::Key::Home, Some(_)) => FIT_AROUND,
                     _ => words,
                 };
@@ -862,7 +809,7 @@ impl Capture {
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
         // timeline's window.
-        let shown = self.persistence.is_none();
+        let shown = self.folding.persistence.is_none();
         let go = crate::group(ui, "stepper", |ui| {
             let builder = match shown {
                 true => egui::UiBuilder::new(),
@@ -895,52 +842,9 @@ impl Capture {
         }
     }
 
-    /// The persistence view's picker, the toolbar's last control, where the sidecar declares any:
-    /// "Persistence" while the rows show, else the table's label; None and each table's label in
-    /// its list. As wide as the widest of its words, at most `PICKER_MOST`, so it holds its place
-    /// as the choice changes. Named "Persistence view", the web's label, its value the words it
-    /// shows; it draws no label of its own.
+    /// The persistence view's picker, where the sidecar declares any.
     pub fn picker(&mut self, ui: &mut egui::Ui) {
-        if self.tables.is_empty() {
-            return;
-        }
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let width = |text: &str| {
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE);
-            galley.size().x
-        };
-        let widest = (self.tables.iter())
-            .map(|(_, label)| width(label))
-            .fold(width(PERSISTENCE).max(width(NO_TABLE)), f32::max);
-        let shown = (self.persistence.as_ref())
-            .and_then(|id| self.tables.iter().find(|(t, _)| t == id))
-            .map_or(PERSISTENCE, |(_, label)| label.as_str())
-            .to_owned();
-        let mut chosen = self.persistence.clone();
-        let value = shown.clone();
-        // Its button's words, then a gap and the icon, padded either side.
-        let sp = ui.spacing();
-        let icon = sp.item_spacing.x + sp.icon_spacing + sp.icon_width + 2.0 * sp.button_padding.x;
-        let picked = egui::ComboBox::from_id_salt("persistence")
-            .selected_text(shown)
-            .width((widest + icon).min(PICKER_MOST))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut chosen, None, NO_TABLE);
-                for (id, label) in &self.tables {
-                    ui.selectable_value(&mut chosen, Some(id.clone()), label);
-                }
-            });
-        let enabled = ui.is_enabled();
-        picked.response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, PICKER_NAME);
-            info.current_text_value = Some(value.clone());
-            info
-        });
-        if chosen != self.persistence {
-            self.show_table(chosen);
-        }
+        self.folding.picker(ui);
     }
 
     /// Whether another recording can be added to merge with this one: not one read by its
@@ -1357,7 +1261,7 @@ impl Capture {
                     .map(|why| format!("Data did not load: {why}"))
             })
             .or_else(|| self.navigating.problem.clone())
-            .or_else(|| self.persistence_problem.clone())
+            .or_else(|| self.folding.problem.clone())
             .or_else(|| {
                 self.decoding
                     .problem
@@ -1431,7 +1335,7 @@ impl Capture {
         // With no channel shown there is no graph to take it.
         let press = self.press.take();
         // A persistence view shows its table's channels, whichever the reader chose.
-        if self.traces.is_empty() && self.lanes.is_empty() && self.persistence.is_none() {
+        if self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none() {
             self.cursors.poll();
             ui.allocate_ui_with_layout(
                 egui::vec2(
@@ -1494,7 +1398,7 @@ impl Capture {
                         .press(press)
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
                         .value_gestures(!self.fitted)
-                        .persistence(self.persistence.as_deref());
+                        .persistence(self.folding.persistence.as_deref());
                 if let Some(shaping) = &mut self.shaping {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
@@ -1516,7 +1420,7 @@ impl Capture {
                     ui.add(graph)
                 };
                 let shown = Graph::shown(&response);
-                self.folded = shown.as_ref().and_then(|s| s.persistence.clone());
+                self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
                 if let Some(shown) = shown {
                     scroll_names(ui, &shown);
                     if let Some(change) = shown.shape_change {
@@ -1547,7 +1451,7 @@ impl Capture {
                 }
             });
         // Under a persistence view the strip keeps its room: it moves the timeline's window.
-        match (has_trace, self.persistence.is_some()) {
+        match (has_trace, self.folding.persistence.is_some()) {
             (true, false) => {
                 ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
             }
@@ -1557,31 +1461,6 @@ impl Capture {
             (false, _) => {}
         }
         self.cursor_readout(ui, palette, readout_height, most);
-    }
-
-    /// The persistence view's marks as the readout gives them; None while the rows show.
-    fn view_marks(&self) -> Option<ViewMarks> {
-        self.persistence.as_ref()?;
-        let f = self.folded.as_ref();
-        let [a, b] = f.map_or([None, None], |f| f.cursors);
-        let selection = f
-            .and_then(|f| f.selection.as_ref())
-            .map(|s| (s.start, s.end));
-        let mut lines = readout_words(a, b, selection, self.timebase, self.cursor_step).into_iter();
-        let line = |l: &[(&str, String)]| {
-            Line(
-                l.iter()
-                    .flat_map(|(name, value)| [words(*name), figures(value.clone())])
-                    .collect(),
-            )
-        };
-        let slots = a.and_then(|_| lines.next()).unwrap_or_default();
-        let span = selection.and_then(|_| lines.next()).map(|l| line(&l));
-        Some(ViewMarks {
-            cursor: a.map(|_| line(&slots)),
-            span,
-            slots,
-        })
     }
 
     /// What the measurements panel reads of the capture this frame.
@@ -1654,7 +1533,7 @@ impl Capture {
         let mut measurements = std::mem::take(&mut self.measurements);
         // Under a persistence view, the view's own marks: its cursor line in the slots, the
         // selection's line in the panel, both from the anchor (Q9).
-        let view = self.view_marks();
+        let view = self.folding.view_marks(self.timebase, self.cursor_step);
         // Whether there is a cursor line, and a selection's.
         let (cursor, span) = match &view {
             Some(v) => (v.cursor.is_some(), v.span.is_some()),
@@ -1788,14 +1667,6 @@ impl Capture {
         }
         self.measurements = measurements;
     }
-}
-
-/// A persistence view's marks as the readout gives them, from the anchor in `readout_words`'
-/// words: its cursor line's figures, each with its name, and its cursor and selection lines.
-struct ViewMarks {
-    slots: Vec<(&'static str, String)>,
-    cursor: Option<Line>,
-    span: Option<Line>,
 }
 
 #[cfg(test)]

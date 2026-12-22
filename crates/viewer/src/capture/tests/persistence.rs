@@ -1,6 +1,10 @@
 //! The persistence views a sidecar declares: the picker, and the readout while one shows.
 
+use escapement_tickwave_egui::Folded;
+use escapement_tickwave_egui::view::persistence::readout_words;
+
 use super::*;
+use crate::capture::folding::{NO_TABLE, PERSISTENCE, PICKER_NAME};
 
 /// The overlaid fixture's sidecar with two persistence views, "en" (EN's edges, no label) and
 /// "rails" (labelled Rails), and `more` after them, written into `dir`.
@@ -41,10 +45,10 @@ fn drawn_text(texts: &[(String, egui::Rect)], text: &str) -> Option<egui::Rect> 
 /// Whole frames until the persistence view's fold is complete.
 fn folded_whole(scene: &mut Scene) -> Folded {
     scene.until("the fold complete", |s| {
-        s.folded.as_ref().is_some_and(|f| f.complete)
+        s.folding.folded.as_ref().is_some_and(|f| f.complete)
     });
     scene.whole(vec![]);
-    scene.folded.clone().unwrap()
+    scene.folding.folded.clone().unwrap()
 }
 
 /// The picker, the toolbar's last control, offers the sidecar's tables where it declares any:
@@ -67,7 +71,7 @@ fn the_picker_shows_the_sidecars_tables_and_none_goes_back() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = tabled(dir.path());
     assert_eq!(
-        scene.tables,
+        scene.folding.tables,
         [
             ("en".to_owned(), "EN".to_owned()),
             ("rails".to_owned(), "Rails".to_owned())
@@ -97,7 +101,7 @@ fn the_picker_shows_the_sidecars_tables_and_none_goes_back() {
         );
     }
     scene.click(drawn_text(&texts, "Rails").unwrap().center());
-    assert_eq!(scene.persistence.as_deref(), Some("rails"));
+    assert_eq!(scene.folding.persistence.as_deref(), Some("rails"));
     let f = folded_whole(&mut scene);
     assert_eq!(f.id, "rails");
     let (nodes, texts) = scene.seen();
@@ -112,9 +116,9 @@ fn the_picker_shows_the_sidecars_tables_and_none_goes_back() {
     let (_, texts) = scene.seen();
     let none = (texts.iter()).rfind(|(t, _)| t == NO_TABLE).unwrap().1;
     scene.click(none.center());
-    assert_eq!(scene.persistence, None);
+    assert_eq!(scene.folding.persistence, None);
     scene.whole(vec![]);
-    assert!(scene.folded.is_none());
+    assert!(scene.folding.folded.is_none());
 }
 
 /// While a table shows, the stepper and the strip keep their room and draw nothing: the picker
@@ -134,7 +138,7 @@ fn the_stepper_and_strip_keep_their_room_under_a_table() {
     let picker = drawn_text(&texts, PERSISTENCE).unwrap();
     let clear = at_node(&nodes, "Clear");
     assert_eq!(combos(&nodes), 2, "the stepper's kind and the picker");
-    scene.show_table(Some("en".into()));
+    scene.folding.show_table(Some("en".into()));
     folded_whole(&mut scene);
     let (nodes, texts) = scene.seen();
     assert_eq!(combos(&nodes), 1, "the stepper draws nothing");
@@ -145,10 +149,10 @@ fn the_stepper_and_strip_keep_their_room_under_a_table() {
     assert_eq!(at_node(&nodes, "Clear"), clear, "the readout row stays");
     // Zoom in, then the Fit item in the web's words: the window around each occurrence.
     scene.view_item("Zoom in");
-    let zoomed = scene.folded.as_ref().unwrap().window.clone();
+    let zoomed = scene.folding.folded.as_ref().unwrap().window.clone();
     assert!(zoomed.end - zoomed.start < 6000, "{zoomed:?}");
     scene.view_item(FIT_AROUND);
-    assert_eq!(scene.folded.as_ref().unwrap().window, -2000..4000);
+    assert_eq!(scene.folding.folded.as_ref().unwrap().window, -2000..4000);
 }
 
 /// The node labelled `label`'s rect, the parts of a node's label after a no-break space
@@ -167,7 +171,7 @@ fn at_node(nodes: &[Node], label: &str) -> egui::Rect {
 fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = tabled(dir.path());
-    scene.show_table(Some("en".into()));
+    scene.folding.show_table(Some("en".into()));
     let f = folded_whole(&mut scene);
     assert_eq!(f.cursors, [None, None]);
     scene.measurements.open = true;
@@ -179,7 +183,7 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
         scene.click(egui::pos2(1400.0 * x, y));
     }
     scene.whole(vec![]);
-    let [a, b] = scene.folded.as_ref().unwrap().cursors;
+    let [a, b] = scene.folding.folded.as_ref().unwrap().cursors;
     let (a, b) = (a.expect("A placed"), b.expect("B placed"));
     let said = readout_words(Some(a), Some(b), None, scene.timebase, scene.cursor_step);
     let labels = heard(&scene.whole(vec![]));
@@ -217,6 +221,7 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
     }]);
     scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
     let sel = scene
+        .folding
         .folded
         .as_ref()
         .unwrap()
@@ -261,7 +266,7 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
     // Clear: the view's marks go, through the key the graph takes.
     scene.press("Clear");
     scene.whole(vec![]);
-    let f = scene.folded.clone().unwrap();
+    let f = scene.folding.folded.clone().unwrap();
     assert_eq!((f.cursors, f.selection), ([None, None], None));
 }
 
@@ -275,7 +280,7 @@ fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
         persistence: Some("rails".into()),
         ..OpenAt::default()
     });
-    assert_eq!(scene.persistence.as_deref(), Some("rails"));
+    assert_eq!(scene.folding.persistence.as_deref(), Some("rails"));
     assert_eq!(scene.failure(), None);
     (scene.traces, scene.lanes) = (Vec::new(), Vec::new());
     assert_eq!(folded_whole(&mut scene).id, "rails");
@@ -284,7 +289,7 @@ fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
         persistence: Some("nothing".into()),
         ..OpenAt::default()
     });
-    assert_eq!(scene.persistence, None);
+    assert_eq!(scene.folding.persistence, None);
     assert_eq!(
         scene.failure().as_deref(),
         Some("Persistence: the sidecar has no [[persistence]] table \"nothing\"")
@@ -298,11 +303,11 @@ fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
 fn a_sidecar_without_the_shown_table_goes_back_to_the_rows_and_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let mut shown = tabled(dir.path());
-    shown.show_table(Some("rails".into()));
+    shown.folding.show_table(Some("rails".into()));
     let mut kept = tabled(dir.path());
-    assert_eq!(kept.persistence, None, "opened anew at the rows");
+    assert_eq!(kept.folding.persistence, None, "opened anew at the rows");
     kept.carry_table(&shown);
-    assert_eq!(kept.persistence.as_deref(), Some("rails"));
+    assert_eq!(kept.folding.persistence.as_deref(), Some("rails"));
     let other = dir.path().join("other");
     fs::create_dir(&other).unwrap();
     let bytes = fs::read(fixture("overlaid.tickwave")).unwrap();
@@ -322,17 +327,18 @@ fn a_sidecar_without_the_shown_table_goes_back_to_the_rows_and_says_so() {
         egui::vec2(1400.0, 900.0),
     );
     dropped.carry_table(&shown);
-    assert_eq!(dropped.persistence, None);
+    assert_eq!(dropped.folding.persistence, None);
     let said = "Persistence: the sidecar has no [[persistence]] table \"rails\"";
     assert_eq!(dropped.failure().as_deref(), Some(said));
     // The viewer takes another sidecar, as an edit's preview has it take: read again, the
     // table it no longer declares goes.
     let text = fs::read_to_string(&bare).unwrap();
     shown.viewer.annotate(Some((&text, &[]))).unwrap();
-    shown.read_tables();
-    assert_eq!(shown.persistence, None);
+    let capture = &mut shown.capture;
+    (capture.folding).read_tables(&capture.viewer, &capture.channels);
+    assert_eq!(shown.folding.persistence, None);
     assert_eq!(shown.failure().as_deref(), Some(said));
-    assert!(shown.tables.is_empty());
+    assert!(shown.folding.tables.is_empty());
 }
 
 /// The tables are read again as an edit lands in the viewer: an annotation added in the
@@ -344,10 +350,14 @@ fn an_edit_landing_reads_the_tables_again() {
     let size = egui::vec2(1400.0, 900.0);
     let mut scene = Scene::desktop(fixture("overlaid.tickwave"), Some(sidecar), size);
     scene.edit();
-    scene.tables.clear();
+    scene.folding.tables.clear();
     scene.state.selection = Some(10_000..12_000);
     scene.press("New annotation");
     scene.press("Add");
     scene.landed();
-    assert_eq!(scene.tables.len(), 2, "read again as the edit landed");
+    assert_eq!(
+        scene.folding.tables.len(),
+        2,
+        "read again as the edit landed"
+    );
 }
