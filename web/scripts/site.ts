@@ -177,13 +177,24 @@ function section(file: string, heading: string): string {
 /** Where tickwave's sources are published; a doc's source line links its file there. */
 const REPOSITORY = "https://github.com/Escapement-Project/tickwave";
 
+/** The project's address, where the shared header's places are. */
+const PUBLISHED = "https://escapement-project.github.io";
+/** The site's own address, where a doc's links write its pages and files (`pageLink`). */
+const ADDRESS = `${PUBLISHED}/tickwave/`;
+
+/** The version built, read as release.yml reads it: the release that publishes this site puts its
+ * files in v<version>/. */
+const VERSION = /^version = "(.*)"$/m.exec(readFileSync(join(repo, "crates/cli/Cargo.toml"), "utf8"))![1];
+/** `markdown` with that version in the address of a release's files, which a doc writes with vX.Y.Z. */
+const versioned = (markdown: string) => markdown.replaceAll(`${ADDRESS}vX.Y.Z/`, `${ADDRESS}v${VERSION}/`);
+
 /** tickwave's docs in groups, as Verge's are: on the docs' index, in the rail and on the overview. */
 const GROUPS: { id: string; title: string; about: string }[] = [
-  { id: "using-it", title: "Using it", about: "Reading a recording in the viewer, converting a capture into one in the browser or on the command line, and drawing a window of one as a figure." },
+  { id: "using-it", title: "Using it", about: "Reading a recording in the browser or in the native viewer, converting a capture into one in the browser or on the command line, and drawing a window of one as a figure." },
   { id: "in-your-page", title: "In your page", about: "The elements that put a capture in a page's text, and the charts that draw measurements." },
   { id: "the-files", title: "The files", about: "The recording format, and the sidecar of annotations that sits beside a recording." },
   { id: "for-authors", title: "For program and decoder authors", about: "How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program." },
-  { id: "building-it", title: "Building it yourself", about: "Building tickwave from source, and running its checks." },
+  { id: "building-it", title: "Building it yourself", about: "How tickwave's crates fit together, building tickwave from source, and running its checks." },
 ];
 
 /** tickwave's docs, group by group, each with what it covers and its source. */
@@ -203,6 +214,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     markdown: readFileSync(join(site, "docs/viewer.md"), "utf8"),
     description: "Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, persistence views, the keys, and what to do when a recording won't open.",
     source: "site/docs/viewer.md",
+  },
+  {
+    href: "docs/native-viewer.html",
+    group: "using-it",
+    name: "Native viewer",
+    markdown: readFileSync(join(site, "docs/native-viewer.md"), "utf8"),
+    description: "tickwave-viewer, the desktop app: getting it, opening recordings, captures and addresses, reading and measuring, annotations and decoders, persistence views, shaping, saving and merging captures, and its command line.",
+    source: "site/docs/native-viewer.md",
   },
   {
     href: "docs/converter.html",
@@ -270,6 +289,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     source: "crates/egui/README.md",
   },
   {
+    href: "docs/architecture.html",
+    group: "building-it",
+    name: "Architecture",
+    markdown: readFileSync(join(repo, "ARCHITECTURE.md"), "utf8"),
+    description: "tickwave's crates, what each owns and depends on, and how a recording reaches the screen.",
+    source: "ARCHITECTURE.md",
+  },
+  {
     href: "docs/building.html",
     group: "building-it",
     name: "Building",
@@ -281,27 +308,71 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
 
 /** The page each document published whole is at, by its file in the repository. */
 const PAGE_OF = new Map(DOCS.filter((d) => !d.source.includes("#")).map((d) => [d.source, d.href]));
-/** The page each section published alone is at, by its file and heading: `README.md#building-and-testing`. */
-const SECTION_OF = new Map(DOCS.filter((d) => d.source.includes("#")).map((d) => [d.source, d.href]));
 
-// A link between the repository's documents is written for GitHub, relative to its document's file.
-// On the site it goes to the page the other document is published as, or the page a section of it
-// is published as when it names that section, or else to the file on GitHub; a link to one of the
-// site's own pages stays as it is.
+/** The ids of `markdown`'s headings, in order. */
+const headingIds = (markdown: string, source: string) =>
+  md.parse(markdown, { source }).filter((t) => t.type === "heading_open").map((t) => String(t.attrGet("id")));
+const idsOf = new Map<string, string[]>();
+/** The ids of the headings of the repository's Markdown file `file`. */
+function idsIn(file: string): string[] {
+  const ids = idsOf.get(file) ?? headingIds(readFileSync(join(repo, file), "utf8"), file);
+  idsOf.set(file, ids);
+  return ids;
+}
+
+/**
+ * Where each heading of a section published alone is, by its file and its id there: the section's
+ * own at its page (`README.md#building-and-testing`), one inside it at its place on that page.
+ */
+const SECTION_OF = new Map<string, string>(
+  DOCS.filter((d) => d.source.includes("#")).flatMap((d) => {
+    const [file, own] = d.source.split("#");
+    const whole = idsIn(file);
+    const from = whole.indexOf(own);
+    if (from < 0) throw new Error(`${file} has no heading #${own}`);
+    return headingIds(d.markdown, file).map((id, i) => [`${file}#${whole[from + i]}`, i === 0 ? d.href : `${d.href}#${id}`] as const);
+  }),
+);
+
+/** The site's pages, whether or not they're written yet. */
+const PAGES = new Set([...GROUP, ...DOCS].map((p) => p.href));
+
+/**
+ * A link of the document `source`, as its page in docs/ has it. A doc is written for GitHub, where
+ * each link has to work too:
+ * - another of the repository's documents by its file, relative to `source`: here the page it or its
+ *   section is published as, or else the file on GitHub;
+ * - a page or a file of the site by its published address: here relative, as every URL of the site's
+ *   own is. A release's files, in v<version>/, keep their address, as the site is built without them.
+ * A link to a file or a heading that isn't there stops the build.
+ */
+function pageLink(href: string, source: string): string {
+  const dead = (why: string) => new Error(`${source}: the link ${href} ${why}`);
+  if (href.startsWith(ADDRESS)) {
+    const [, path, rest] = /^([^?#]*)(.*)$/s.exec(href.slice(ADDRESS.length))!;
+    if (/^v\d+\.\d+\.\d+\//.test(path)) return href;
+    const at = path.replace(/(^|\/)$/, "$1index.html");
+    if (!PAGES.has(at) && !existsSync(join(out, at))) throw dead("names nothing the site has");
+    return posix.relative("docs", at) + rest;
+  }
+  if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(href)) return href;
+  const [path, hash] = href.split(/#(.*)/s);
+  const file = posix.normalize(posix.join(posix.dirname(source), path));
+  if (file.startsWith("..") || !existsSync(join(repo, file))) throw dead("names no file in the repository");
+  const fragment = hash === undefined ? "" : `#${hash}`;
+  if (fragment && file.endsWith(".md") && !idsIn(file).includes(hash)) throw dead(`names no heading of ${file}`);
+  const page = PAGE_OF.get(file);
+  if (page) return posix.relative("docs", page) + fragment;
+  const inSection = SECTION_OF.get(file + fragment);
+  if (inSection) return posix.relative("docs", inSection);
+  return `${REPOSITORY}/blob/HEAD/${file}${fragment}`;
+}
+
 const linkOpen = md.renderer.rules.link_open ?? ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
 md.renderer.rules.link_open = (tokens, i, options, env, self) => {
   const href = tokens[i].attrGet("href");
   const source = (env as { source?: string } | undefined)?.source;
-  if (typeof href === "string" && source && !/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(href)) {
-    const [path, hash] = href.split(/#(.*)/s);
-    const file = posix.normalize(posix.join(posix.dirname(source), path));
-    const fragment = hash === undefined ? "" : `#${hash}`;
-    const page = PAGE_OF.get(file);
-    const sectionPage = SECTION_OF.get(`${file}${fragment}`);
-    if (page) tokens[i].attrSet("href", posix.relative("docs", page) + fragment);
-    else if (sectionPage) tokens[i].attrSet("href", posix.relative("docs", sectionPage));
-    else if (!file.startsWith("..") && existsSync(join(repo, file))) tokens[i].attrSet("href", `${REPOSITORY}/blob/HEAD/${file}${fragment}`);
-  }
+  if (typeof href === "string" && source) tokens[i].attrSet("href", pageLink(href, source));
   return linkOpen(tokens, i, options, env, self);
 };
 
@@ -309,9 +380,6 @@ md.renderer.rules.link_open = (tokens, i, options, env, self) => {
 const titled = (name: string | null) => [name, "tickwave", "Escapement Project"].filter(Boolean).join(" \u2013 ");
 
 const layout = readFileSync(join(site, "layout.html"), "utf8");
-
-/** The project's address, where the shared header's places are. */
-const PUBLISHED = "https://escapement-project.github.io";
 
 /** A copy's text, after checking it still has the shape this build fills in. */
 function shaped(name: string, markers: [string, number][]): string {
@@ -358,7 +426,7 @@ const addresses: string[] = [];
 function page(path: string, opts: { title: string; description: string; kind: string; content: string }): void {
   const root = path.includes("/") ? "../" : "";
   // Where the page is published: a directory's index by the directory, as search shows it.
-  const url = `${PUBLISHED}/tickwave/${path.replace(/(^|\/)index\.html$/, "$1")}`;
+  const url = `${ADDRESS}${path.replace(/(^|\/)index\.html$/, "$1")}`;
   addresses.push(url);
   const html = layout.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
     switch (key) {
@@ -371,7 +439,7 @@ function page(path: string, opts: { title: string; description: string; kind: st
         return esc(url);
       // The link preview's card, which the site's design/build.py draws.
       case "card":
-        return esc(`${PUBLISHED}/tickwave/card-tickwave.png`);
+        return esc(`${ADDRESS}card-tickwave.png`);
       case "root":
         return root;
       case "header":
@@ -505,7 +573,7 @@ const FOUND = `<div class="found" id="found" role="listbox" aria-label="Sections
 function doc(d: (typeof DOCS)[number]): { id: string; heading: string | null; text: string }[] {
   const title = /^# (.*)$/m.exec(d.markdown)?.[1].replace(/`/g, "") ?? d.name;
   const env = { source: d.source.split("#")[0] };
-  const tokens = md.parse(d.markdown, env);
+  const tokens = md.parse(versioned(d.markdown), env);
   const body = md.renderer.render(tokens, md.options, env);
   const docs = GROUPS.map((g) => {
     const items = DOCS.filter((o) => o.group === g.id).map(({ href, name }) => {
@@ -538,7 +606,7 @@ writeFileSync(join(out, "docs/search.json"), JSON.stringify({ docs: docsIndex, s
 // one list.
 page("docs/index.html", {
   title: titled("Docs"),
-  description: "tickwave's docs: getting started, its viewer and converter, figures with tickwave render, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.",
+  description: "tickwave's docs: getting started, its viewers and converter, figures with tickwave render, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, its architecture, and building it.",
   kind: "docs-index-page",
   content: `<div class="docs-index">
 <div class="docs-head">

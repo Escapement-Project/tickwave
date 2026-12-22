@@ -24,7 +24,7 @@ test("output and a block with no language stay plain", () => {
 });
 
 test("a block in a language the docs don't list stops the build, naming it", () => {
-  assert.throws(() => highlight("fn main() {}\n", "rust"), /a code block in rust: add it/);
+  assert.throws(() => highlight("print(1)\n", "python"), /a code block in python: add it/);
 });
 
 test("a TOML block: strings, numbers and operators take their roles, comments the secondary ink, keys the text's", () => {
@@ -49,6 +49,7 @@ test("HTML in a block is escaped, and its tag names and attributes take their ro
 test("every code block in the docs keeps its text exactly", () => {
   const sources = [
     "../site/docs/getting-started.md",
+    "../site/docs/native-viewer.md",
     "../site/docs/converter.md",
     "../site/docs/worked-example.md",
     "../ANNOTATIONS.md",
@@ -59,7 +60,7 @@ test("every code block in the docs keeps its text exactly", () => {
   ];
   let blocks = 0;
   for (const f of sources) {
-    for (const m of readFileSync(new URL(`../${f}`, import.meta.url), "utf8").matchAll(/^```(sh|toml|json|html)\n([\s\S]*?)^```/gm)) {
+    for (const m of readFileSync(new URL(`../${f}`, import.meta.url), "utf8").matchAll(/^```(sh|toml|json|html|rust)(?: \w+)?\n([\s\S]*?)^```/gm)) {
       assert.equal(text(highlight(m[2], m[1])), m[2], `a ${m[1]} block in ${f}`);
       blocks++;
     }

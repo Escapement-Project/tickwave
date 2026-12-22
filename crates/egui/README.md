@@ -6,6 +6,57 @@ several analog or derived rows, each with a `TraceState` for its own scale. Digi
 the same time axis, and `Graph::lanes_only` draws them on their own. A `Strip` draws the first
 trace over the whole recording. Both widgets draw what a `Viewer` answers.
 
+## Adding it
+
+The crate isn't on crates.io, so depend on it by git, at a release's tag:
+
+```toml
+[dependencies]
+escapement-tickwave-egui = { git = "https://github.com/Escapement-Project/tickwave", tag = "vX.Y.Z", features = ["decode"] }
+```
+
+It draws with egui 0.37, so you build against that egui too. The `decode` feature adds protocol
+decoders' tracks and the side panel ([Decoding](#decoding)). The `live` feature, on by default,
+follows a recording a writer in the same process is still writing ([A recording being
+written](#a-recording-being-written)). If you only open finished files, leave it out with
+`default-features = false`. The `face` feature adds a palette in the Escapement Project's desktop
+face ([The palette](#the-palette)); without it the crate depends on none of the project's tokens
+or fonts.
+
+This program shows one recording, its analog channels as traces and its digital ones as lanes. It
+needs `eframe` 0.37 beside this crate:
+
+```rust no_run
+use std::path::Path;
+
+use eframe::egui;
+use escapement_tickwave_egui::view::ChannelKind;
+use escapement_tickwave_egui::{Graph, Palette, TraceState, ViewState, Viewer};
+
+fn main() -> eframe::Result {
+    let path = std::env::args_os().nth(1).expect("a recording's path");
+    let mut state = ViewState::default();
+    let mut opened = None;
+    let options = eframe::NativeOptions::default();
+    eframe::run_ui_native("A recording", options, move |ui, _| {
+        let (viewer, traces, lanes) = opened.get_or_insert_with(|| open(ui.ctx(), path.as_ref()));
+        let palette = Palette::from_visuals(ui.visuals());
+        let graph = Graph::traces(viewer, &mut state, &palette, traces).lanes(lanes);
+        egui::CentralPanel::default().show(ui, |ui| ui.add(graph));
+    })
+}
+
+fn open(ctx: &egui::Context, path: &Path) -> (Viewer, Vec<TraceState>, Vec<usize>) {
+    let viewer = Viewer::open(ctx, path).expect("a finished recording");
+    let (traces, lanes): (Vec<_>, Vec<_>) = viewer.recording(|r| {
+        let analog = |c| matches!(c, ChannelKind::Analog | ChannelKind::Derived { .. });
+        (0..r.channels().len()).partition(|&c| analog(r.channels()[c].kind))
+    });
+    let traces = traces.into_iter().map(TraceState::new).collect();
+    (viewer, traces, lanes)
+}
+```
+
 ## Rows
 
 The traces come first, then the lanes, unless `Graph::order` gives the channels' order: then the
@@ -118,23 +169,6 @@ panel draws as it is. A plain `Graph` refuses such a table in the view crate's `
 graph that `shaping` shows with a channel moved refuses any table in its `MOVED` words, since the
 fold reads the recording as converted. A table whose grid is past the side a texture holds refuses
 too, and says so.
-
-## Adding it
-
-The crate isn't on crates.io, so depend on it by git, at a release's tag:
-
-```toml
-[dependencies]
-escapement-tickwave-egui = { git = "https://github.com/Escapement-Project/tickwave", tag = "vX.Y.Z", features = ["decode"] }
-```
-
-It draws with egui 0.37, so you build against that egui too. The `decode` feature adds protocol
-decoders' tracks and the side panel ([Decoding](#decoding)). The `live` feature, on by default,
-follows a recording a writer in the same process is still writing ([A recording being
-written](#a-recording-being-written)). If you only open finished files, leave it out with
-`default-features = false`. The `face` feature adds a palette in the Escapement Project's desktop
-face ([The palette](#the-palette)); without it the crate depends on none of the project's tokens
-or fonts.
 
 ## The viewer
 

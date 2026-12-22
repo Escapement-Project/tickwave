@@ -144,9 +144,13 @@ One whose item the decode doesn't hold draws dashed in the attention ink.
 of its anchor laid over the others, each pixel shaded by the share of the occurrences that pass
 through it ([Persistence views](viewer.md#persistence-views)). Here the sidecar holds the SWD
 example's decoder and one persistence view, of SWCLK and SWDIO at each rise of SWCLK where the
-target drives SWDIO:
+target drives SWDIO. The two lines at its top name the file's format and the recording's content id,
+which every sidecar has to give:
 
 ```toml
+format = "tickwave-annotations/1.3"
+recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+
 [[decode]]
 id = "swd"
 decoder = "swd"

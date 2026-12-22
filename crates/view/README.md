@@ -6,6 +6,34 @@ channel's pixel columns, single samples once there are few enough, the overview 
 over an interval, and the markers. It also has the web viewer's readouts with exact digits, times,
 value scale, time axis and point probes.
 
+```rust
+use std::sync::{Arc, atomic::AtomicBool};
+
+use escapement_tickwave_view::{Cache, Recording};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The bytes of a recording: here, a debug probe starting an SWD session.
+    let bytes = std::fs::read("../../web/fixtures/identify-swd.tickwave")?;
+    // The cache holds about 64 MiB of decoded blocks.
+    let recording = Recording::open(Arc::new(bytes), Cache::new(64 << 20))?;
+
+    for channel in recording.channels() {
+        println!("{}: {:?}", channel.name, channel.kind);
+    }
+
+    // SWCLK's level at 377 ms, and its edges from there to 378 ms. Times are in ticks, which are
+    // nanoseconds in this recording: `timebase` gives how many make a second.
+    let swclk = recording.channel("SWCLK").expect("a channel named SWCLK");
+    let cancel = AtomicBool::new(false);
+    let (level, edges) = recording.edges(swclk, 377_000_000, 378_000_000, &cancel)?;
+    println!("SWCLK starts at {level}, and has {} edges", edges.len());
+    Ok(())
+}
+```
+
+`edges` stops early, with an error, once another thread sets `cancel`. For what a view draws, ask
+`Recording::query` for a window's columns instead (below).
+
 ## A recording and a query
 
 `Recording::open` reads a finished file's trailer and footer, from any `Bytes`: a file, or bytes in

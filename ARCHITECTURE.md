@@ -1,0 +1,123 @@
+# How tickwave is put together
+
+This is a map for finding your way in the code. It says what each part owns, which way the parts
+depend on each other, and how a recording gets from a file to the screen.
+
+tickwave has one file format and three things that draw it: the web elements, the native renderer
+and `tickwave render`. All of them read and write recordings through one Rust crate,
+`crates/format`, natively or compiled to WebAssembly (WASM).
+
+## The crates
+
+An arrow points from a crate to one it depends on. The diagram leaves out `bench`, which holds the
+benchmarks, and any dependency that the arrows already lead to by another way.
+
+```mermaid
+flowchart BT
+    format["format<br/>the file, and its sidecar"]
+    import["import<br/>captures in, merge, shaping"] --> format
+    view["view<br/>what a window shows"] --> format
+    decode["decode<br/>decoder contract and host"] --> view
+    decoders["decoders<br/>SWD, JTAG, cJTAG, ..."] --> decode
+    present["present<br/>what is said of decoded items"] --> decode
+    desktop["desktop<br/>the project's look for its apps"]
+    egui["egui<br/>native renderer"] --> present
+    egui --> desktop
+    render["render<br/>SVG and PNG"] --> present
+    viewer["viewer<br/>desktop app"] --> egui
+    viewer --> import
+    viewer --> decoders
+    cli["cli<br/>the tickwave program"] --> import
+    cli --> render
+    cli --> decoders
+    wasm["wasm"] --> format
+    convertwasm["convert-wasm"] --> import
+    convertwasm --> present
+    decodewasm["decode-wasm"] --> present
+    decodewasm --> decoders
+```
+
+- **`format`** owns the bytes. It has the writer, the readers, verifying, repairing and re-cutting,
+  the decode record, and the sidecar's text. It opens no files: callers hand it bytes and take
+  bytes from it. [`FORMAT.md`](FORMAT.md) and [`ANNOTATIONS.md`](ANNOTATIONS.md) specify what it
+  reads and writes.
+- **`import`** turns other tools' captures into recordings, and merges, moves and trims channels.
+- **`view`** answers what a window of a recording shows: columns, samples, statistics, markers,
+  readouts, the time axis, and persistence views. It draws nothing.
+- **`decode`** is the contract a protocol decoder keeps, and the host that runs decoders. `decoders`
+  has the reference ones. [`DECODING.md`](DECODING.md) explains both.
+- **`present`** decides what a view says of decoded items: labels, the side panel's rows and text,
+  and how crowded a zoomed-out track looks. It draws nothing either.
+- **`egui`**, **`render`** and **`viewer`** draw. `egui` is a library that other programs embed.
+  `viewer` is the app around it, with files, the annotation editor and saving.
+- **`wasm`**, **`convert-wasm`** and **`decode-wasm`** are thin layers that give the browser the
+  crates beneath them.
+
+Lower crates know nothing of the ones above. A rule about what a recording says belongs in `view` or
+`present`, so that every renderer can use it. A rule about pixels belongs in the renderer.
+
+## The web
+
+`web/src` holds the elements, in TypeScript.
+
+- `elements/` has the custom elements and their panels, dialogs and gestures.
+- `render/` draws on a canvas: `plot.ts` a view's rows, `track.ts` the data each channel draws from.
+- `wasm/`, `decode/` and `convert/` each have a worker and the page's side of it. A worker loads one
+  WASM module and does its reading and decoding off the page's main thread.
+- `chart/` is `<tickwave-chart>`, a bundle of its own.
+
+`site/` holds the site's pages and docs. `web/scripts/site.ts` builds them, and the CLI can carry
+the result for `tickwave open`.
+
+### The web's own copy of the view logic
+
+The web's drawing doesn't use `crates/view`. It has its own TypeScript for columns, readouts,
+scales, probes and the rest, because it draws on the main thread and `view` came later. The decode
+worker does use `view`, through `decode-wasm`.
+
+`testdata/view/` holds the two copies together. Each file there is a table of cases, and the
+TypeScript and the Rust tests both run it. If you change one of these rules, change the table first,
+then both sides. [`testdata/view/README.md`](testdata/view/README.md) says which modules share which
+table.
+
+## From a file to the screen
+
+A recording is compressed blocks with an index at the end of the file. Every viewer reads the end
+first, and then only the blocks its window covers.
+
+In the browser:
+
+1. An element gives its recording's URL to the page's reading worker.
+2. The worker reads the file's last 32 KiB by HTTP Range, and `wasm` parses the footer. The footer
+   has a coarse overview of each channel, so the view draws from that at once.
+3. The view asks for each channel's data over its window. The worker picks an overview level, or
+   the exact edges and samples once zoomed in, fetches those blocks and decodes them.
+4. The answer goes to the page as a tile. `render/plot.ts` reduces tiles to pixel columns and draws
+   them. A frame never waits for data: it draws the tiles it has, and draws again when more come.
+5. If the sidecar names decoders, the decoding worker runs them over the same recording and sends
+   each window's items.
+
+In the native viewer:
+
+1. A `Viewer` in `crates/egui` opens the recording on a thread of its own, through any
+   `view::Bytes`: a file, memory, or HTTP ranges.
+2. Each frame, `Graph` works out its window and sends the thread a query. The query asks for
+   finished pixel columns, so the thread does the reducing too.
+3. `Graph` draws the latest answer, moved to where the window is by then, and repaints when a new
+   one comes.
+4. Decoding runs on a thread of its own, through `present::decoding`.
+
+`tickwave render` asks `view` for one window, waits for it, and writes the picture.
+
+## Where to start for a change
+
+| To change | Start in |
+| --- | --- |
+| the file format | `FORMAT.md`, then `crates/format/src/writer.rs`, `reader.rs` and `decode.rs` |
+| the sidecar | `ANNOTATIONS.md`, then `crates/format/src/annotations.rs` |
+| a capture format tickwave reads | `crates/import/src/capture.rs` |
+| a protocol decoder | `DECODING.md`, "Writing a decoder", then `crates/decoders` |
+| what a readout says | `testdata/view/readouts.json`, then `web/src/readouts.ts` and `crates/view/src/readouts.rs` |
+| how a row draws | `web/src/render/plot.ts`, `crates/egui/src/draw.rs` and `crates/render/src/plot.rs` |
+| what the side panel says | `crates/present`, then `web/src/elements/panel.ts` and `crates/egui/src/panel.rs` |
+| a command of the converter | `crates/cli/src/main.rs` |

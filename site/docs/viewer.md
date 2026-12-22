@@ -3,13 +3,14 @@
 The viewer shows a tickwave recording, with a row for each channel and every row on one time axis. A
 digital channel is drawn from its edges and an analog channel from its samples. Decoders show what
 the channels carried, such as SWD transfers, as tracks under them. You get the same view on [the
-Open page](../open.html) and wherever a page cites a recording, as [tickwave's main
-page](../index.html#page) does. [Getting started](getting-started.md) takes you from a recording to
-a decoded item.
+Open page](https://escapement-project.github.io/tickwave/open.html) and wherever a page cites a
+recording, as [tickwave's main page](https://escapement-project.github.io/tickwave/index.html#page)
+does. [Getting started](getting-started.md) takes you from a recording to a decoded item.
 
 ## Opening a recording
 
-[The Open page](../open.html) takes a recording in four ways:
+[The Open page](https://escapement-project.github.io/tickwave/open.html) takes a recording in four
+ways:
 
 ![The Open page's two ways in: on the left, fields for the recording's address and its sidecar's, and the Open button; on the right, the Choose files button with a ▾ menu beside it](img/viewer/open-day.webp)
 
@@ -20,7 +21,7 @@ a decoded item.
   browser and nothing is uploaded, so a link can't share them.
 - **A capture.** A Saleae export's folder, which you choose from the menu beside Choose files, or a
   sigrok `.sr` or a `.vcd` file is converted first, and opens once it's converted. You can move
-  and trim its channels there, as [Converting in a browser](converter.html#converting-in-a-browser)
+  and trim its channels there, as [Converting in a browser](converter.md#converting-in-a-browser)
   shows.
 - **A zip.** A `.zip` of any of these opens just as the files would.
 
@@ -29,7 +30,7 @@ one tick stands for, its size, what it was converted from and its content id.
 
 On the Open page you can also add another capture or recording to the one shown, so that both are
 merged on one time axis. You line the recordings up with each other by hand
-([Converting in a browser](converter.html#converting-in-a-browser)).
+([Converting in a browser](converter.md#converting-in-a-browser)).
 
 If a recording won't open, the page says why, and
 [When a recording won't open or convert](#when-a-recording-wont-open-or-convert) goes through each
@@ -76,8 +77,9 @@ nothing to install.
 1. Zip the recording, with its sidecar's files if it has them. You can put a capture to convert in
    the zip instead: a Saleae export's folder, or a `.sr` or `.vcd` file.
 2. Attach the zip to the issue or discussion.
-3. Give the attachment's address to [the Open page](../open.html) as a recording's address. The
-   page then shows two steps: download the zip, then choose it.
+3. Give the attachment's address to [the Open
+   page](https://escapement-project.github.io/tickwave/open.html) as a recording's address. The page
+   then shows two steps: download the zip, then choose it.
 4. Post the page's address beside the attachment. That's the Open page with `?src=` and the
    attachment's address, such as
    `open.html?src=https://github.com/user-attachments/files/123/capture.zip`.
@@ -350,10 +352,10 @@ A view decodes the protocols on a recording's channels, such as SWD, JTAG and cJ
 they carried as tracks under the channels. Each decoder the view runs is an analysis. One that
 reads the wire, such as SWD, reads channels, and one stacked on another, such as ADIv5 on SWD,
 reads what that one decodes. If the recording's sidecar has `[[decode]]` tables
-([Decoding](annotations.html#decoding) in the sidecar's doc), the view decodes as they say from the
-start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads before
-then. Selected, in the panel, then tells you to add one with Add decoder… in the ⋯ menu beside
-Panel.
+([Decoding](../../ANNOTATIONS.md#decoding) in the sidecar's doc), the view decodes as they say from
+the start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads
+before then. Selected, in the panel, then tells you to add one with Add decoder… in the ⋯ menu
+beside Panel.
 
 ### Adding a decoder
 
@@ -372,10 +374,10 @@ Panel.
 
 The new track goes right under the one it reads. Its analysis takes an id, such as `swd`, which its
 items' citations begin with. If the view already has an analysis with that id, or the sidecar has a
-[generator](annotations.html#a-generators-file) of that name, it takes `swd-2`, or the next number
-that's free. A decoder the view already runs on the same inputs is refused, and the form says so.
-If some of a stack's analyses are in the view already, the rest of the stack reads those. Under the
-list, the dialog names the sidecar's aliases of items that no analysis in the view decodes, and
+[generator](../../ANNOTATIONS.md#a-generators-file) of that name, it takes `swd-2`, or the next
+number that's free. A decoder the view already runs on the same inputs is refused, and the form says
+so. If some of a stack's analyses are in the view already, the rest of the stack reads those. Under
+the list, the dialog names the sidecar's aliases of items that no analysis in the view decodes, and
 where each stands.
 
 If a decoder finds nothing, its dialog says why, where the channels tell: two of its inputs are on
@@ -528,19 +530,19 @@ recording again and the same item gets the same citation. Selected shows an item
 Copy the citation, in its ⋯ menu, copies it.
 
 A page cites the item by its citation, as it cites an annotation by its id: in a view's `window`,
-an inset's `annotation` or a reference's ([Elements](elements.html)). For that, the recording's
-sidecar has to hold the `[[decode]]` tables that decode it. The inset shows the item under its own
-label, decoded with the sidecar's settings, whatever a reader has changed in a view.
+an inset's `annotation` or a reference's ([Elements](../../web/README.md#the-elements)). For that,
+the recording's sidecar has to hold the `[[decode]]` tables that decode it. The inset shows the item
+under its own label, decoded with the sidecar's settings, whatever a reader has changed in a view.
 
 To give an item a label of your own, add an alias to the sidecar's hand-written file: an annotation
-whose `ref` is the citation ([Decoded items](annotations.html#decoded-items)). The alias takes the
-item's span, channels and values. It joins the annotation lane and the stepper, and a page can cite
-it by its id. Its note shows where it stands: solid while it's current, pale and dashed while the
-pass hasn't reached it, and dashed in the attention ink where the decode holds no item at its
+whose `ref` is the citation ([Decoded items](../../ANNOTATIONS.md#decoded-items)). The alias takes
+the item's span, channels and values. It joins the annotation lane and the stepper, and a page can
+cite it by its id. Its note shows where it stands: solid while it's current, pale and dashed while
+the pass hasn't reached it, and dashed in the attention ink where the decode holds no item at its
 anchor.
 
 `tickwave annotations check --cite` checks a page's citations from the command line
-([Checking what a sidecar decodes](converter.html#checking-what-a-sidecar-decodes)).
+([Checking what a sidecar decodes](converter.md#checking-what-a-sidecar-decodes)).
 
 ### How a view decodes
 
@@ -558,8 +560,8 @@ window over the others. So a clock's jitter, a level that sags now and then, or 
 at a glance.
 
 A recording's sidecar declares each persistence view in a `[[persistence]]` table
-([Persistence](annotations.html#persistence) in the sidecar's doc). This one lays both lines of the
-SWD example over each other at every rise of SWCLK:
+([Persistence](../../ANNOTATIONS.md#persistence) in the sidecar's doc). This one lays both lines of
+the SWD example over each other at every rise of SWCLK:
 
 ```toml
 [[persistence]]
@@ -585,9 +587,9 @@ to fit it and keeps that height. Choose None to go back to the timeline as you l
 
 The page's address, and its link to share, name the view you chose, as `?persistence=rises`, so the
 link opens on it. A page shows one with the view's `persistence` attribute
-([Elements](elements.html)). The native viewer, `tickwave-viewer`, shows them too, from a
-Persistence dropdown on its toolbar or `--persistence <id>` on its command line
-([Native viewer](building.html#native-viewer)).
+([Elements](../../web/README.md#the-elements)). The native viewer, `tickwave-viewer`, shows them
+too, from a Persistence dropdown on its toolbar or `--persistence <id>` on its command line ([The
+native viewer](native-viewer.md#persistence-views)).
 
 ### Reading one
 
@@ -633,7 +635,7 @@ window, cursors and selection are as you left them.
 On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
 beside the recording, or the one the recording carries in it. A recording without a sidecar starts
 one. On a capture you've just converted, the notes go into the sidecar of the recording that Save
-writes ([Converting in a browser](converter.html#converting-in-a-browser)).
+writes ([Converting in a browser](converter.md#converting-in-a-browser)).
 
 To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
 press New annotation. It covers the selection, or it's a point at cursor A. Give it a label, and
@@ -649,12 +651,12 @@ the ones the note is on, or none for every channel. Measure has one choice for e
 channel's rate, period and duration.
 
 A program can write annotations of its own into a generator's file beside the sidecar
-([A generator's file](annotations.html#a-generators-file)). It writes the file again each time it
-runs, so you can read its annotations here but not change them. Name it, in the form's ⋯ menu,
+([A generator's file](../../ANNOTATIONS.md#a-generators-file)). It writes the file again each time
+it runs, so you can read its annotations here but not change them. Name it, in the form's ⋯ menu,
 adds a hand-written annotation that refers to a generated one, so a page can cite it by a name of
 your own. It takes the generated annotation's span and channels, and any field you leave empty. A
-decoded item takes a name of your own the same way, in the sidecar's file
-([Citing a decoded item](#citing-a-decoded-item)).
+decoded item takes a name of your own the same way, in the sidecar's file ([Citing a decoded
+item](#citing-a-decoded-item)).
 
 Paint offers the roles the sidecar declares. A paint has to name one of them, so declare a new role
 in the sidecar's file first.
@@ -663,7 +665,7 @@ A change that would break one of the sidecar's checks is refused, and the form s
 editor changes only what you change, so the file keeps its comments, its order and its layout.
 
 On this site, Download the sidecar saves the file to your downloads. When
-[`tickwave open`](converter.html#opening-a-recording) shows the recording, Save the sidecar writes
+[`tickwave open`](converter.md#opening-a-recording) shows the recording, Save the sidecar writes
 it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
 and the file's name, until the next change. For a recording you opened from this computer, the menu
 beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
@@ -714,7 +716,7 @@ Home shows that whole window, with each analog trace's whole range, and Enter on
 - **An analog value** stored as the instrument's integer codes reads to the digit one code step
   carries, and so do a scale's marks ([How the scale starts](#how-the-scale-starts)). One stored as
   a 32-bit float has no step, and reads to four significant figures
-  ([Analog channels](converter.html#analog-channels)).
+  ([Analog channels](converter.md#analog-channels)).
 - **Several edges in one pixel, zoomed far out,** read from the recording's overview, which keeps
   each stretch's edge count to within about 19 %, and its time high to the nearest fourteenth.
   There the label gives the range those allow, such as "1,024 to 1,217 edges" and "high 32.1 to
@@ -728,11 +730,11 @@ Home shows that whole window, with each analog trace's whole range, and Enter on
 - **A merged recording's reading** keeps to the tick of the recording its channel came from, and a
   span between two recordings' channels to the coarser of their ticks. Instruments' clocks drift
   apart, so channels from two instruments only line up as well as the merge's alignment and stretch
-  make them ([Merging recordings](converter.html#merging-recordings)).
+  make them ([Merging recordings](converter.md#merging-recordings)).
 - **A rate the converter inferred** for a Saleae export of version 0 can come out lower than the
   capture's. The recording then claims coarser timing than the capture had, never finer, and it
   says whether its rate was inferred or given
-  ([From a Saleae export](converter.html#from-a-saleae-export)).
+  ([From a Saleae export](converter.md#from-a-saleae-export)).
 - **A decoded item** from a window the decoder's pass hasn't reached is provisional: it says what it
   couldn't know, and draws pale and dashed until the pass makes it exact. A decoded item's or an
   annotation's measure keeps to the digits the recording supports.
@@ -757,17 +759,17 @@ Each case gives what you see, why it happens, and what to do.
 - **"… isn't a tickwave recording."** The file isn't a recording, so convert the capture first.
 - **"… is a tickwave recording cut off before its end, or still being written."** A crash, a power
   cut or a full disk stopped its writer before the index at its end.
-  [`tickwave repair`](converter.html#repairing-a-recording) finishes it, and `tickwave info` names
+  [`tickwave repair`](converter.md#repairing-a-recording) finishes it, and `tickwave info` names
   `repair` for it. A recording still being written opens once its writer has finished it.
 - **"There's nothing here to open or convert."** The files are neither a recording nor a capture
   the page reads. Logic 2's own `.sal` files are one of these, so export the capture from Logic 2
-  as binary raw data first ([Converting a capture](converter.html#converting-a-capture)).
+  as binary raw data first ([Converting a capture](converter.md#converting-a-capture)).
 - **"… couldn't be unzipped"** The zip holds two files with the same name, a file that's encrypted,
   or one compressed some other way than stored or deflated, and the page says which. Zip the files
   again with no password and no two files of one name, as common zip tools write them.
 - **"… holds nothing to open or convert"** The zip holds no recording and no capture.
 - **"The sidecar has problems, so the recording shows without its annotations:"** and a list. Mend
-  each problem the list names. [`tickwave annotations check`](converter.html#checking-a-sidecar)
+  each problem the list names. [`tickwave annotations check`](converter.md#checking-a-sidecar)
   lists the same problems.
 - **A row that says it's unavailable.** The recording holds a channel this viewer can't read, such
   as one a newer tool wrote in a way this version doesn't know. Its row keeps its place, but
@@ -776,7 +778,7 @@ Each case gives what you see, why it happens, and what to do.
 - **A Saleae export with an unexpected sample rate.** Version 0 exports don't record their digital
   channels' rate, so the converter infers it from the edges, and with few edges it can come out
   low. Give the rate the capture ran at, under Sample rate on the Open page, or with `--rate`
-  ([From a Saleae export](converter.html#from-a-saleae-export)).
+  ([From a Saleae export](converter.md#from-a-saleae-export)).
 - **A decoder's track with nothing in it.** Its dialog says why, where the channels tell: two of its
   inputs on one channel, or an input's channel with no edges. Choose the right channels in its
   form.
@@ -784,7 +786,7 @@ Each case gives what you see, why it happens, and what to do.
   annotations. The view decodes as you changed it, but the sidecar's file can't take the tables,
   and the rest of the line says why, such as where the file writes its `decode` tables as an inline
   array, or where a persistence view's anchor needs an analysis the change removes. Edit the file's
-  `[[decode]]` tables by hand ([Decoding](annotations.html#decoding)).
+  `[[decode]]` tables by hand ([Decoding](../../ANNOTATIONS.md#decoding)).
 - **"persistence "…": the sidecar has no [[persistence]] table "…""** The page's address, or the
   link you followed, names a persistence view the sidecar doesn't declare. The view shows the
   timeline instead, and the Persistence view dropdown lists the views the sidecar has
@@ -795,8 +797,10 @@ Each case gives what you see, why it happens, and what to do.
 - [Getting started](getting-started.md): a recording, decoded, read and cited.
 - [A worked example](worked-example.md): a long capture's citations, checked from the command
   line and in the viewer.
-- [The converter](converter.html): converting captures, and every command of `tickwave`.
+- [The native viewer](native-viewer.md): the same view in a desktop app.
+- [The converter](converter.md): converting captures, and every command of `tickwave`.
 - [Rendering a figure](render.md): a window of a recording drawn as an SVG or a PNG, as the viewer
   draws it.
-- [Elements](elements.html): putting a view, an inset or a reference in your own page.
-- [Sidecar](annotations.html): annotations, roles and decoders beside a recording.
+- [Elements](../../web/README.md#the-elements): putting a view, an inset or a reference in your own
+  page.
+- [Sidecar](../../ANNOTATIONS.md): annotations, roles and decoders beside a recording.

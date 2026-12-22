@@ -11,10 +11,13 @@
 - `bundle` writes a copy of a recording with its sidecar inside.
 - `decode` runs protocol decoders over a recording, and writes their decode record into it.
 - `render` draws a window of a recording, or one of its persistence views, as an SVG or a PNG, which [Rendering a figure](render.md) covers.
+- `chart` writes the data that a page's chart draws, from annotations in recordings' sidecars, as [Charts from recordings](../../CHARTS.md#charts-from-recordings) describes.
 - `repair` finishes a recording cut off before its end.
 - `recut` writes a recording that a recorder flushed often again, in blocks of the usual size.
 
-[The Open page](../open.html) converts and merges in a browser too, on the same code. `tickwave help`, or `--help` after any command, lists the options.
+[The Open page](https://escapement-project.github.io/tickwave/open.html) converts and merges in a browser too, on the same code. `tickwave help`, or `--help` after any command, lists the options.
+
+A command's status lines go to standard error with the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and the examples here leave that out.
 
 ## Getting it
 
@@ -120,7 +123,7 @@ Every edge in a recording lies on a whole tick from the capture's start, and one
 
 ## Converting in a browser
 
-[The Open page](../open.html) converts a capture without installing anything. Open the capture there as [Opening a recording](viewer.html#opening-a-recording) says, and the page converts it at once, every channel under the capture's own name, and shows it in a view.
+[The Open page](https://escapement-project.github.io/tickwave/open.html) converts a capture without installing anything. Open the capture there as [Opening a recording](viewer.md#opening-a-recording) says, and the page converts it at once, every channel under the capture's own name, and shows it in a view.
 
 Under the view, the page lists the capture's channels with the options a command line takes: the channels to take and their names, units, a title, metadata, the zstd level, the block size, and for a version 0 Saleae export, `--rate`. Leave the rate empty to infer it, as the command line does without `--rate`. Take none clears every channel, so you can tick the few you want, and Take all ticks them all again. A name you type shows in the view and its decoder dialog's channel choices as you type it, and Save writes it into the recording. If an analog channel has no unit in the capture, the page says so over the list, and you type one under Unit. Beside Save, the page says how each analog channel is stored: exactly, as the capture's whole-number codes, or as 32-bit floating point.
 
@@ -199,7 +202,7 @@ Here `<name>` is the name the channel takes in the merged recording. `-o`, `--ti
 
 A merge copies each channel's blocks as its recording holds them, already compressed, rather than compressing them again. It encodes a channel again where it can't copy it: the channel is cut, stretched or moved by part of one of its recording's ticks, it has a gap or a break, or its recording's ticks aren't a whole number of the merged recording's. `--level` and `--block-kib` apply to those channels alone. Either way the merged recording holds the same edges and samples.
 
-A recording's generated annotations come with it, from its decoders' files, bundled or in a sidecar beside it. Their times move with the recording, and [ANNOTATIONS.md](https://github.com/Escapement-Project/tickwave/blob/main/ANNOTATIONS.md#merging) says how their names follow the merge's. Annotations written by hand don't come, since their times are the recording's own, and `merge` says how many it left out. A derived channel, such as power from a current and a voltage, comes as long as both its channels do, moved and trimmed alike.
+A recording's generated annotations come with it, from its decoders' files, bundled or in a sidecar beside it. Their times move with the recording, and [ANNOTATIONS.md](../../ANNOTATIONS.md#merging) says how their names follow the merge's. Annotations written by hand don't come, since their times are the recording's own, and `merge` says how many it left out. A derived channel, such as power from a current and a voltage, comes as long as both its channels do, moved and trimmed alike.
 
 A channel's move is in its own instrument's ticks, since that's where its edges and samples sit: a whole number of them, or a time with a unit within a hundredth of one.
 
@@ -256,15 +259,15 @@ http://127.0.0.1:41433/open.html?src=432ea68a447c7c80eb7d150b9265200e/identify-s
 serving the viewer until Ctrl-C
 ```
 
-`open` shows the recording in your browser, on [the Open page](../open.html), with its sidecar's annotations. A page can't read a file from your disk, so `tickwave open` serves the recording and the viewer itself. It serves them to your own computer only, at 127.0.0.1, and from your disk it only serves the recording, its sidecar and the files the sidecar includes. The viewer reads the recording as you move through it, so `open` keeps serving until you stop it with Ctrl-C.
+`open` shows the recording in your browser, on [the Open page](https://escapement-project.github.io/tickwave/open.html), with its sidecar's annotations. A page can't read a file from your disk, so `tickwave open` serves the recording and the viewer itself. It serves them to your own computer only, at 127.0.0.1, and from your disk it only serves the recording, its sidecar and the files the sidecar includes. The viewer reads the recording as you move through it, so `open` keeps serving until you stop it with Ctrl-C.
 
 It takes the sidecar beside the recording by its name, `identify-swd.annotations.toml` for `identify-swd.tickwave`, and `--annotations <file>` names another. It checks the sidecar first and lists any problems, and the viewer then shows the recording without its annotations. A recording cut off before its end is refused, and `tickwave repair` finishes it.
 
 It prints the viewer's address and starts your browser on it. `--no-browser` only prints the address, for a browser you start yourself. `--port <n>` serves on that port, where otherwise the system chooses one.
 
-`--at <id>` opens the view at an annotation, by its id, or at a decoded item, by its citation, such as `swd/read/377094557`. `--window <start>..<end>` opens it over a span, in ticks or with time units, such as `377ms..378ms`. `--persistence <id>` opens it on the sidecar's persistence view of that id, in place of the plot ([Persistence views](viewer.html#persistence-views)). The page takes them in its address as `annotation`, `window` and `persistence`.
+`--at <id>` opens the view at an annotation, by its id, or at a decoded item, by its citation, such as `swd/read/377094557`. `--window <start>..<end>` opens it over a span, in ticks or with time units, such as `377ms..378ms`. `--persistence <id>` opens it on the sidecar's persistence view of that id, in place of the plot ([Persistence views](viewer.md#persistence-views)). The page takes them in its address as `annotation`, `window` and `persistence`.
 
-The page can [edit the sidecar's annotations](viewer.html#editing-annotations) and save the file back beside the recording. A recording with no sidecar gets one on the first save: `identify-swd.annotations.toml` for `identify-swd.tickwave`. The page won't save over a sidecar that changed on disk after the page read it, or over one with problems.
+The page can [edit the sidecar's annotations](viewer.md#editing-annotations) and save the file back beside the recording. A recording with no sidecar gets one on the first save: `identify-swd.annotations.toml` for `identify-swd.tickwave`. The page won't save over a sidecar that changed on disk after the page read it, or over one with problems.
 
 A conversion opens its recording the same way with `--open`, once the recording is written, and `--port` and `--no-browser` go with it:
 
@@ -278,13 +281,14 @@ To start the native viewer instead:
 tickwave open --native capture.tickwave
 ```
 
-Install the separate `tickwave-viewer` executable beside `tickwave` or on PATH. The
-command returns once it starts the app. `--annotations`, `--at`, `--window` and `--persistence`
-go to the app as they go to the page, and the recording and its sidecar can each be a file or an
-address, such as `https://example.org/capture.tickwave`. Without `--annotations`, the app reads the
-annotations and decoder settings bundled in the capture or, for a file, in the sidecar beside it.
-It looks for no sidecar beside an address: name one with `--annotations`. `--port` and
-`--no-browser` are the browser's alone.
+It starts the separate program `tickwave-viewer`, so put that beside `tickwave` or on PATH ([Getting
+it](native-viewer.md#getting-it), in the native viewer's guide). The command returns once it starts
+the app. `--annotations`, `--at`, `--window` and `--persistence` go to the app as they go to the
+page, and the recording and its sidecar can each be a file or an address, such as
+`https://example.org/capture.tickwave`. Without `--annotations`, the app reads the annotations and
+decoder settings bundled in the capture or, for a file, in the sidecar beside it. It looks for no
+sidecar beside an address: name one with `--annotations`. `--port` and `--no-browser` are the
+browser's alone.
 
 ## Checking a recording against its capture
 
@@ -327,7 +331,7 @@ It first checks that each one's sources are the ones the merged recording names 
 
 ## Checking a sidecar
 
-A recording's annotations live beside it, in a sidecar: one hand-written TOML file, and the JSON Lines files of any programs that generated annotations. [The sidecar](annotations.html) describes them. `tickwave annotations check` checks a sidecar against its recording: its ids, its refs, its included files, its channels, its times and the recording id it names.
+A recording's annotations live beside it, in a sidecar: one hand-written TOML file, and the JSON Lines files of any programs that generated annotations. [The sidecar](../../ANNOTATIONS.md) describes them. `tickwave annotations check` checks a sidecar against its recording: its ids, its refs, its included files, its channels, its times and the recording id it names.
 
 ```sh
 tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml
@@ -348,9 +352,14 @@ Error: 1 problem
 
 ### Checking what a sidecar decodes
 
-A sidecar can hold `[[decode]]` tables, as a [recipe](#decoding-a-recording) does, and an annotation can alias an item they decode ([Decoded items](annotations.html#decoded-items)). Here the sidecar holds the SWD and ADIv5 tables of the recipe below, and one alias:
+A sidecar can hold `[[decode]]` tables, as a [recipe](#decoding-a-recording) does, and an annotation can alias an item they decode ([Decoded items](../../ANNOTATIONS.md#decoded-items)). Here the sidecar holds the SWD and ADIv5 tables of the recipe below, and one alias. Its first two lines name the file's format and the recording's content id, which every sidecar has to give:
 
 ```toml
+format = "tickwave-annotations/1.1"
+recording_id = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"
+
+# The recipe's two [[decode]] tables go here.
+
 [[annotation]]
 id = "ctrl-stat"
 ref = "adi/dp-read/377536228"
@@ -418,7 +427,7 @@ The decode holds only the items an alias or a citation names, and the items thei
 
 ### Checking a persistence view
 
-A sidecar's `[[persistence]]` tables declare persistence views ([Persistence](annotations.html#persistence)), and a page shows one by its id ([Persistence views](viewer.html#persistence-views)). The check holds every table to the sidecar's rules. A view with no occurrence in its span breaks no rule of the file, but a page shouldn't publish one. `--persistence` checks a view a page shows: the sidecar has the table and keeps it, and each of its anchors has an occurrence in its span. Give it once for each view. Here the sidecar holds the `rises` table from the viewer's doc:
+A sidecar's `[[persistence]]` tables declare persistence views ([Persistence](../../ANNOTATIONS.md#persistence)), and a page shows one by its id ([Persistence views](viewer.md#persistence-views)). The check holds every table to the sidecar's rules. A view with no occurrence in its span breaks no rule of the file, but a page shouldn't publish one. `--persistence` checks a view a page shows: the sidecar has the table and keeps it, and each of its anchors has an occurrence in its span. Give it once for each view. Here the sidecar holds the `rises` table from the viewer's doc:
 
 ```sh
 tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --persistence rises --persistence nope
@@ -456,11 +465,11 @@ tickwave bundle --check identify-swd.bundle.tickwave identify-swd.annotations.to
 identify-swd.bundle.tickwave: carries identify-swd.annotations.toml as it is, but for its auxiliary records
 ```
 
-`--check` writes nothing. It bundles the recording with the sidecar as it would, and compares that copy with the recording, leaving out both files' decode records ([Files alike but for their auxiliary records](format.html#files-alike-but-for-their-auxiliary-records)). It exits with status 0 where they're alike, and 3 where they differ, naming where. Any other problem, such as a sidecar that fails its check, exits with status 1. A build runs it to check that a committed recording carries its sidecar as it is.
+`--check` writes nothing. It bundles the recording with the sidecar as it would, and compares that copy with the recording, leaving out both files' decode records ([Files alike but for their auxiliary records](../../FORMAT.md#files-alike-but-for-their-auxiliary-records)). It exits with status 0 where they're alike, and 3 where they differ, naming where. Any other problem, such as a sidecar that fails its check, exits with status 1. A build runs it to check that a committed recording carries its sidecar as it is.
 
 ## Publishing a recording
 
-Any static host can serve a recording and its sidecar for a page to show ([Elements](elements.html)). Bundle the sidecar, or serve it beside the recording:
+Any static host can serve a recording and its sidecar for a page to show ([Elements](../../web/README.md#the-elements)). Bundle the sidecar, or serve it beside the recording:
 
 - **Bundle it** once its annotations are done, where the recording travels on its own: as a download, a GitHub attachment or a file you send. It then opens anywhere with its notes and decoders, as a page showed it. Bundle before `decode --record`, since bundling drops the decode record.
 - **Serve it beside the recording** while you're still changing it, and name it in the page's `annotations`. A change to its annotations then leaves the recording, and its decode record, as they are.
@@ -473,7 +482,7 @@ Then choose how the page shows it:
 
 ## Decoding a recording
 
-A recipe names the protocol decoders to run over a recording. It's a TOML file of `[[decode]]` tables and nothing else, each naming a decoder, its version and what it reads. Its tables follow a sidecar's rules ([Decoding](annotations.html#decoding)), so you can copy them into a sidecar as they are. Here SWD reads two channels, and ADIv5 reads what SWD decodes:
+A recipe names the protocol decoders to run over a recording. It's a TOML file of `[[decode]]` tables and nothing else, each naming a decoder, its version and what it reads. Its tables follow a sidecar's rules ([Decoding](../../ANNOTATIONS.md#decoding)), so you can copy them into a sidecar as they are. Here SWD reads two channels, and ADIv5 reads what SWD decodes:
 
 ```toml
 [[decode]]
@@ -542,7 +551,7 @@ A session's `request`, `read_data` and `write_data` read as a sidecar's values d
 
 ### Writing the decode into the recording
 
-A recording can carry what its decoders give, as its decode record ([Decode record](format.html#decode-record)). That's the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. With a record, a view and `annotations check` don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
+A recording can carry what its decoders give, as its decode record ([Decode record](../../FORMAT.md#decode-record)). That's the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. With a record, a view and `annotations check` don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
 
 ```sh
 tickwave decode identify-swd.bundle.tickwave --record
@@ -600,7 +609,7 @@ The copy holds the same content, with the same content id, and is checked before
 
 ## When a command fails
 
-A command that fails says why on its last line, after `Error:`, and exits with a status other than 0. The viewer's doc has the page's share of these ([When a recording won't open or convert](viewer.html#when-a-recording-wont-open-or-convert)).
+A command that fails says why on its last line, after `Error:`, and exits with a status other than 0. The viewer's doc has the page's share of these ([When a recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert)).
 
 - **"no trailer at the end: a tickwave recording cut off or still being written, or not one at all"** A recorder stopped before it finished the file, by a crash, a power cut or a full disk, or is still writing it. Once it has stopped, [`tickwave repair`](#repairing-a-recording) finishes the file.
 - **"no digital_3_9.bin in the export"** A `--channel` names a file the export doesn't hold. Name each channel by its file's name without `.bin`, as the export's folder lists them.
@@ -609,7 +618,7 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 - **A Logic 2 `.sal` file.** The converter doesn't read Logic 2's own files, as Saleae doesn't document them. Export the capture from Logic 2 as binary raw data first ([Converting a capture](#converting-a-capture)).
 - **A VCD's signals listed as skipped.** The converter only takes one-bit signals.
 - **`annotations check` lists problems.** Mend each one, in the sidecar's hand-written file or in the program that wrote a generator's file ([Checking a sidecar](#checking-a-sidecar)).
-- **"this tickwave was built without the viewer, so it can't open a recording"** The program was built without the `viewer` feature, which `tickwave open` and `--open` need. A release's program has it, and if you build it yourself, the message says how.
+- **"this tickwave was built without the browser viewer: run …"** The program was built without the `viewer` feature, which `tickwave open` and `--open` need. A release's program has it, and if you build it yourself, the message says how.
 
 `annotations check --decode`, `bundle --check` and `decode --check` say more with their exit status:
 
@@ -624,8 +633,8 @@ A page's build can accept status 3 and still stop on the rest.
 
 ## Where next
 
-- [The viewer](viewer.html): reading a recording, decoding it, and the keys.
+- [The viewer](viewer.md): reading a recording, decoding it, and the keys.
 - [Rendering a figure](render.md): a window of a recording as an SVG or a PNG.
 - [A worked example](worked-example.md): `decode` and `annotations check` on a long cJTAG capture.
-- [Sidecar](annotations.html): what a sidecar holds, its checks, and decoded items.
-- [Format](format.html): the recording format, for a program that reads or writes it.
+- [Sidecar](../../ANNOTATIONS.md): what a sidecar holds, its checks, and decoded items.
+- [Format](../../FORMAT.md): the recording format, for a program that reads or writes it.

@@ -147,3 +147,7 @@ pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
 /// ```
 #[cfg(doctest)]
 pub struct NonExhaustive;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct Readme;

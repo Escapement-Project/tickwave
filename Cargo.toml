@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The benchmark builds its own crates, outside the workspace.
-exclude = ["bench"]
 
 [workspace.package]
 edition = "2024"
