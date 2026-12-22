@@ -49,6 +49,10 @@ trimmed, and says it folds the capture as converted.
 A trimmed analog channel's data stops where its trim does. Its readouts and statistics leave out the
 part of the last sample's period past the trim, and samples the instrument lost show only inside it.
 
+A merge saves when every channel is trimmed into samples its instrument lost before the first or
+after the last. It was refused. A trim keeps the lost samples that lie whole inside it, and the
+merged recording states how many.
+
 A merge's progress, on the Open page and in `tickwave merge`, stays within its total. Where a
 conversion trims a channel, its progress counts only the items it keeps.
 

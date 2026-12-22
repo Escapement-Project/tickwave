@@ -1901,9 +1901,11 @@ fn apply(layout: &Layout, inputs: Vec<Recording>) -> Recording {
                 ChannelData::Analog(a) => {
                     let (skip, keep) = c.samples.expect("an analog channel's cut");
                     let mut a = if c.cut {
-                        shape::analog(a, skip, keep)
+                        shape::analog(a, c.from, c.to, skip, keep)
                     } else {
-                        a
+                        // Its input can state a loss that reaches out of its kept span, and the
+                        // merged recording can start at that span.
+                        shape::hold_losses(a, c.from, c.to)
                     };
                     if let Some(unit) = &c.unit {
                         a.unit = unit.clone();
