@@ -169,7 +169,7 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
     let t = Instant::now();
     let text = loop {
         capture.whole(vec![]);
-        if let Some(doc) = capture.editing.document()
+        if let Some(doc) = capture.annotating.editing.document()
             && doc.text().contains("[[decode]]")
         {
             break doc.text().to_owned();
@@ -213,7 +213,7 @@ fn decoders_that_cant_be_written_say_why() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
-    assert!(matches!(capture.editing, Editing::Idle));
+    assert!(matches!(capture.annotating.editing, Editing::Idle));
     let ctx = capture.ctx.clone();
     capture.write_recipe(&ctx, Err("the recipe: a value TOML can't hold".into()));
     let says = "The decoders' change can't go into the sidecar: the recipe: a value TOML \
@@ -257,7 +257,13 @@ fn discarding_a_decoder_change_puts_the_decoders_back() {
     assert_eq!(decode.recipe(), Recipe::default(), "the sidecar's decoders");
     assert_eq!(capture.decoding.recipe, Recipe::default());
     assert!(!capture.unsaved(), "nothing written back");
-    let text = capture.editing.document().unwrap().text().to_owned();
+    let text = capture
+        .annotating
+        .editing
+        .document()
+        .unwrap()
+        .text()
+        .to_owned();
     assert!(!text.contains("[[decode]]"), "{text}");
 }
 
@@ -277,9 +283,15 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     capture.press("Add");
     capture.add_swd();
     capture.until("the decoders queued", |c| {
-        c.editing.document().unwrap().queued()
+        c.annotating.editing.document().unwrap().queued()
     });
-    let text = capture.editing.document().unwrap().text().to_owned();
+    let text = capture
+        .annotating
+        .editing
+        .document()
+        .unwrap()
+        .text()
+        .to_owned();
     assert!(
         !text.contains("id = \"annotation\""),
         "the Add still under way"
@@ -288,7 +300,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     let t = Instant::now();
     let text = loop {
         capture.whole(vec![]);
-        let doc = capture.editing.document().unwrap();
+        let doc = capture.annotating.editing.document().unwrap();
         if doc.text().contains("[[decode]]") && !doc.queued() {
             break doc.text().to_owned();
         }
@@ -324,7 +336,7 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
             .is_some_and(|(d, _)| matches!(d.progress(), Progress::Running(_)))
     });
     // The decoders as the sidecar gives them aren't written back: nothing has read it.
-    assert!(matches!(capture.editing, Editing::Idle));
+    assert!(matches!(capture.annotating.editing, Editing::Idle));
     capture.press("Decoders");
     capture.press("Add decoder…");
     capture.heard_until("the dialog", |said| {
@@ -374,7 +386,13 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     decode.reopen().unwrap();
     let opened = opened_with(&recording);
     assert_eq!(opened.len(), opens + 1, "opened again, in place");
-    let text = capture.editing.document().unwrap().text().to_owned();
+    let text = capture
+        .annotating
+        .editing
+        .document()
+        .unwrap()
+        .text()
+        .to_owned();
     assert_eq!(opened.last().unwrap().as_deref(), Some(text.as_str()));
     assert!(text.contains("id = \"annotation\""));
 }

@@ -15,7 +15,7 @@ fn the_editors_list_holds_every_annotation_in_sidecar_order() {
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
-    let rows = capture.editing.document().unwrap().rows();
+    let rows = capture.annotating.editing.document().unwrap().rows();
     // 8 hand-written, and the generator file's 688 lines less its first.
     assert_eq!(rows.len(), 8 + 687);
     let ids: Vec<&str> = (rows.iter().take(9))
@@ -100,7 +100,13 @@ fn the_arrows_move_a_hand_written_annotation() {
     capture.press("Move down: first-wait");
     capture.landed();
     let order = |capture: &Capture| {
-        let text = capture.editing.document().unwrap().text().to_owned();
+        let text = capture
+            .annotating
+            .editing
+            .document()
+            .unwrap()
+            .text()
+            .to_owned();
         (
             text.find("id = \"attach\"").unwrap(),
             text.find("id = \"first-wait\"").unwrap(),
@@ -108,7 +114,7 @@ fn the_arrows_move_a_hand_written_annotation() {
     };
     let (attach, first) = order(&capture);
     assert!(attach < first, "moved down");
-    let rows = capture.editing.document().unwrap().rows();
+    let rows = capture.annotating.editing.document().unwrap().rows();
     assert!(rows[0][0].starts_with("attach · "), "{:?}", rows[0]);
     assert!(rows[1][0].starts_with("first-wait · "), "{:?}", rows[1]);
     capture.press("Move up: first-wait");
@@ -119,7 +125,7 @@ fn the_arrows_move_a_hand_written_annotation() {
     capture.press_row("attach");
     capture.press("Move up: attach");
     capture.landed();
-    let rows = capture.editing.document().unwrap().rows();
+    let rows = capture.annotating.editing.document().unwrap().rows();
     assert!(rows[0][0].starts_with("attach · "), "{:?}", rows[0]);
     capture.retype("Label", "Attaching");
     let nodes = capture.whole(vec![]);
@@ -130,7 +136,7 @@ fn the_arrows_move_a_hand_written_annotation() {
         .unwrap();
     capture.click(apply.center());
     capture.landed();
-    let doc = capture.editing.document().unwrap();
+    let doc = capture.annotating.editing.document().unwrap();
     assert_eq!(doc.problem(), None);
     let text = doc.text();
     let table = |id: &str| {
@@ -170,8 +176,14 @@ fn picking_another_annotation_asks_first_where_the_form_has_changes() {
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
-    let before = capture.editing.document().unwrap().text().to_owned();
-    let asked = |capture: &Capture| capture.editing.document().unwrap().asking();
+    let before = capture
+        .annotating
+        .editing
+        .document()
+        .unwrap()
+        .text()
+        .to_owned();
+    let asked = |capture: &Capture| capture.annotating.editing.document().unwrap().asking();
     // Unchanged: nothing asked.
     capture.press_row("attach");
     assert_eq!(capture.title(), "attach");
@@ -193,13 +205,22 @@ fn picking_another_annotation_asks_first_where_the_form_has_changes() {
     capture.press_row("attach");
     capture.answer("Discard");
     assert_eq!(capture.title(), "attach");
-    assert_eq!(capture.editing.document().unwrap().text(), before);
+    assert_eq!(
+        capture.annotating.editing.document().unwrap().text(),
+        before
+    );
     // Apply.
     capture.retype("Label", "Attach");
     capture.press_row("first-wait");
     capture.answer("Apply");
     capture.landed();
-    let text = capture.editing.document().unwrap().text().to_owned();
+    let text = capture
+        .annotating
+        .editing
+        .document()
+        .unwrap()
+        .text()
+        .to_owned();
     assert!(text.contains("label = \"Attach\"\n"), "{text}");
     assert_eq!(capture.title(), "first-wait");
 }
@@ -560,7 +581,7 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let times = |capture: &Capture| {
-        let doc = capture.editing.document().unwrap();
+        let doc = capture.annotating.editing.document().unwrap();
         doc.draft_times().map(|(s, e)| (s.to_owned(), e.to_owned()))
     };
     capture.press("New annotation");
@@ -708,7 +729,7 @@ fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(!capture.editor_open);
+    assert!(!capture.annotating.editor_open);
     assert!(
         capture.first_row().top() > bare.top(),
         "the lane over the rows"
@@ -761,7 +782,7 @@ fn the_editors_body_scrolls_under_its_head() {
     capture.whole(vec![egui::Event::Text("soon".into())]);
     capture.press("Apply");
     capture.landed();
-    let problem = (capture.editing.document().unwrap().problem())
+    let problem = (capture.annotating.editing.document().unwrap().problem())
         .expect("Apply says why")
         .to_owned();
     let nodes = capture.whole(vec![]);

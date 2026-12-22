@@ -11,7 +11,7 @@ use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
 use escapement_tickwave_egui::{Decode, DecodeOptions, DecodeState, Palette, Step};
 
-use super::Viewed;
+use super::annotating::Viewed;
 use crate::capture_list::Shaping;
 use crate::measurements;
 use crate::source::Source;

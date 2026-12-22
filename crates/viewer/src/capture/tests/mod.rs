@@ -329,7 +329,9 @@ impl Scene {
     /// Edit pressed, and frames until the editor has read the sidecar.
     fn edit(&mut self) {
         self.press("Edit");
-        self.until("the sidecar read", |s| s.editing.document().is_some());
+        self.until("the sidecar read", |s| {
+            s.annotating.editing.document().is_some()
+        });
         self.whole(vec![]);
     }
 

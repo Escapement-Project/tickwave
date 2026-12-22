@@ -4,6 +4,7 @@
 use escapement_tickwave_egui::Progress;
 
 use super::*;
+use crate::capture::annotating::REFUSED_LEAD;
 
 /// A sidecar with three problems opens the capture without it, and lists them under the
 /// toolbar from the first frame, under the web's lead, a line each, in place of the toolbar's
@@ -211,11 +212,11 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     scene.open_document(&ctx, None);
     let text = loop {
         scene.whole(vec![]);
-        if let Some(doc) = scene.editing.document() {
+        if let Some(doc) = scene.annotating.editing.document() {
             break doc.text().to_owned();
         }
         assert!(
-            matches!(scene.editing, Editing::Loading { .. }),
+            matches!(scene.annotating.editing, Editing::Loading { .. }),
             "{}",
             scene.annotation_failure().unwrap_or_default()
         );
@@ -292,18 +293,18 @@ fn an_address_fetches_what_the_first_frame_needs() {
 fn save_has_a_place_only_on_disk() {
     let ctx = egui::Context::default();
     let local = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
-    assert!(local.placed, "beside a local file");
+    assert!(local.annotating.placed, "beside a local file");
     let spools = tempfile::tempdir().unwrap();
     let items = crate::source::unzip(&fixture("zip/deflated.zip"), spools.path()).unwrap();
     let source = items[0].source().unwrap();
     let hand = crate::source::hand(&items[1], &[], &source.path());
     let zipped = Capture::open_source(&ctx, source.clone(), hand).unwrap();
-    assert!(!zipped.placed, "the zip's sidecar");
+    assert!(!zipped.annotating.placed, "the zip's sidecar");
     let bare = Capture::open_source(&ctx, source, None).unwrap();
-    assert!(!bare.placed, "beside a zip's file");
+    assert!(!bare.annotating.placed, "beside a zip's file");
     let file = std::fs::read(fixture("identify-swd.tickwave")).unwrap();
     let (_server, scene) = by_address(file, egui::vec2(800.0, 600.0)).unwrap();
-    assert!(!scene.placed, "an address");
+    assert!(!scene.annotating.placed, "an address");
 }
 
 /// The capture's title is the recording's, or its file's name where it states none.

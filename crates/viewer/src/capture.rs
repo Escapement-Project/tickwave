@@ -1,33 +1,32 @@
+mod annotating;
 mod decoding;
 
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::panel::{Export, Panel};
-use escapement_tickwave_egui::view::format::annotations::{self, MeasureKind};
+use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::persistence::readout_words;
-use escapement_tickwave_egui::view::readouts::{
-    Measure, Reading, format_interval, format_rate, measure_reading,
-};
-use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
+use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{
     Cursors, Folded, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, UNDER,
     ViewState, Viewer, ViewerOptions, Window, Y,
 };
 
+use self::annotating::{Annotating, PROBLEMS_LEAD, SidecarProblems};
 use self::decoding::Decoding;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::capture_list::{First, Pressed, Saved, Shaping, TableFields};
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
-use crate::lines::{Line, NONE, WAITING, figures, live, words};
+use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenAt};
@@ -54,9 +53,6 @@ const PICKER_NAME: &str = "Persistence view";
 /// The most the picker takes across, for a table whose label is long.
 const PICKER_MOST: f32 = 240.0;
 
-/// The sidecar the viewer reads now, shared with the decode's opener.
-type Viewed = Arc<Mutex<Option<Arc<Sidecar>>>>;
-
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
     pub source: Source,
@@ -67,9 +63,6 @@ pub struct Capture {
     pub saved: Option<Saved>,
     /// The recordings this one merged as they were added: a merge being made, not saved yet.
     pub merging: Option<Merging>,
-    /// The sidecar Save carried into this recording from the capture it was written from, saved
-    /// nowhere yet: the document opens with it over a new sidecar's text.
-    carried_in: Option<String>,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -84,27 +77,13 @@ pub struct Capture {
     /// Every channel, in the stored view's order and then the recording's: the graph's rows keep
     /// it, analog and digital interleaved, and the Channels menu lists each kind in it.
     order: Vec<usize>,
-    sidecar: Option<Arc<Sidecar>>,
-    /// Save writes the sidecar where it stands: one read from disk, or beside a local recording.
-    /// Otherwise the editor's first Save asks where.
-    placed: bool,
     /// When the viewer last went busy, in input time, while it stays so.
     busy_since: Option<f64>,
-    /// The sidecar that didn't resolve, the capture shown without it.
-    sidecar_problems: Option<SidecarProblems>,
-    /// The measure reading of the annotation the Annotations panel shows.
-    measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
+    annotating: Annotating,
     decoding: Decoding,
     navigation: Navigation,
     /// The toolbar's stepper, through one kind of annotation or the selected decoded item's kind.
     stepper: Stepper,
-    /// The annotation editor is open beside the plot.
-    editor_open: bool,
-    /// The sidecar document the editor edits, kept while it is closed.
-    editing: Editing,
-    /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
-    /// recording: a decode bound again in place takes the document's text as it is then.
-    viewed: Viewed,
     /// An annotation or a citation asked for by ID (`--at`, the panel's Go), shown once the
     /// catalog is read.
     target: Option<String>,
@@ -186,65 +165,6 @@ const EMPTY_LANE: &str = "No annotations on the channels shown";
 /// Why Edit is off on a merge being made, which the page hides its editor's control for.
 pub const MERGE_UNEDITED: &str =
     "A merge being made has no annotations to edit: Save it, then edit the recording Save writes.";
-
-/// The web's lead over a sidecar's problems.
-const PROBLEMS_LEAD: &str =
-    "The sidecar has problems, so the recording shows without its annotations:";
-/// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
-const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
-/// The most the problems' list takes of the window's height; past it, it scrolls.
-const PROBLEMS_HEIGHT: f32 = 96.0;
-
-/// A sidecar that didn't resolve: where it is, a line a problem, the lead over them, and whether
-/// its box is shown.
-struct SidecarProblems {
-    path: PathBuf,
-    lines: Vec<String>,
-    lead: &'static str,
-    shown: bool,
-}
-
-/// A measure to read: a digital channel's edges over a span.
-#[derive(Clone, PartialEq)]
-struct MeasureAsk {
-    channel: usize,
-    span: Range<i64>,
-    what: Measure,
-}
-
-/// A measure's reading, as the web's insets read it: the span's edges and gaps, to the digit of
-/// the channel's source's tick.
-fn read_measure(
-    r: &Recording,
-    ask: &MeasureAsk,
-    cancel: &AtomicBool,
-) -> Result<Option<Reading>, Error> {
-    let MeasureAsk {
-        channel,
-        span,
-        what,
-    } = ask;
-    let (level, ticks) = r.edges(*channel, span.start, span.end, cancel)?;
-    let gaps = r.gap_ends(*channel, span.clone(), cancel)?;
-    let step = r.mapping(*channel).map_or(Ratio::ONE, |m| m.m());
-    Ok(measure_reading(
-        *what,
-        level,
-        &ticks,
-        &gaps,
-        r.timebase(),
-        step,
-    ))
-}
-
-/// A measure's name in the panel's line: "rate of SWCLK".
-fn measure_word(what: Measure) -> &'static str {
-    match what {
-        Measure::Rate => "rate",
-        Measure::Period => "period",
-        Measure::Duration => "duration",
-    }
-}
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
@@ -401,8 +321,6 @@ impl Capture {
             shaping: None,
             saved: None,
             merging: None,
-            carried_in: None,
-            placed,
             busy_since: None,
             viewer: Arc::new(viewer),
             state,
@@ -415,15 +333,10 @@ impl Capture {
             traces,
             lanes,
             order,
-            sidecar: sidecar.clone(),
-            sidecar_problems,
-            measure: Default::default(),
+            annotating: Annotating::new(sidecar, placed, sidecar_problems),
             decoding: Decoding::new(decode_problem),
             navigation: Navigation::default(),
             stepper: Stepper::default(),
-            editor_open: false,
-            editing: Editing::Idle,
-            viewed: Arc::new(Mutex::new(sidecar)),
             target: None,
             citation: None,
             keep_window: false,
@@ -445,7 +358,7 @@ impl Capture {
         if !recipe.analyses.is_empty() {
             capture
                 .decoding
-                .start(ctx, &capture.source, &capture.viewed, recipe);
+                .start(ctx, &capture.source, &capture.annotating.viewed, recipe);
         }
         capture.read_tables();
         // The catalog the stepper and the Annotations panel read, on a worker from the first
@@ -599,37 +512,42 @@ impl Capture {
             let moves = (shaping.shape.moves().into_iter())
                 .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
                 .collect();
-            self.editing.shaped(moves);
+            self.annotating.editing.shaped(moves);
         }
-        match self.editing.poll(ui.ctx()) {
+        match self.annotating.editing.poll(ui.ctx()) {
             Some(Landed::Shown { aliases }) => {
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
                 self.read_tables();
-                *self.viewed() = self.read_sidecar();
+                *self.annotating.viewed() = self.annotating.read_sidecar();
                 if aliases {
                     self.decoding.restart();
                 }
             }
             Some(Landed::Discarded { aliases, tables }) => {
-                self.carried_in = None;
+                self.annotating.carried_in = None;
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
                 self.read_tables();
-                *self.viewed() = self.read_sidecar();
-                self.decoding
-                    .take_back(ui.ctx(), &self.source, &self.viewed, aliases, &tables);
+                *self.annotating.viewed() = self.annotating.read_sidecar();
+                self.decoding.take_back(
+                    ui.ctx(),
+                    &self.source,
+                    &self.annotating.viewed,
+                    aliases,
+                    &tables,
+                );
             }
             Some(Landed::Saved(sidecar)) => {
-                self.carried_in = None;
-                self.sidecar = Some(sidecar);
-                self.placed = true;
-                *self.viewed() = self.read_sidecar();
+                self.annotating.carried_in = None;
+                self.annotating.sidecar = Some(sidecar);
+                self.annotating.placed = true;
+                *self.annotating.viewed() = self.annotating.read_sidecar();
             }
             None => {}
         }
-        if let Some(show) = self.editing.take_show() {
+        if let Some(show) = self.annotating.editing.take_show() {
             self.show_annotation(&show.id, Some(show.at));
         }
-        if !self.editor_open {
+        if !self.annotating.editor_open {
             return;
         }
         let plot = annotation_edit::Plot {
@@ -639,21 +557,9 @@ impl Capture {
         egui::Panel::right("annotation editor")
             .resizable(false)
             .exact_size(EDITOR_WIDTH)
-            .show(ui, |ui| self.editing.show(ui, frame, &plot, palette));
-    }
-
-    /// The sidecar the decode's opener reads.
-    fn viewed(&self) -> std::sync::MutexGuard<'_, Option<Arc<Sidecar>>> {
-        self.viewed.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// The sidecar the viewer reads: the document's text where it has changes, else the
-    /// capture's own sidecar, or None for the recording's bundled one.
-    fn read_sidecar(&self) -> Option<Arc<Sidecar>> {
-        (self.editing.document())
-            .filter(|d| d.changed())
-            .map(|d| d.previewed())
-            .or_else(|| self.sidecar.clone())
+            .show(ui, |ui| {
+                self.annotating.editing.show(ui, frame, &plot, palette)
+            });
     }
 
     /// Where the decoders differ from those last bound or written, their tables go into the
@@ -675,24 +581,24 @@ impl Capture {
     /// state line then says: the sidecar read first where it isn't.
     fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
         self.open_document(ctx, None);
-        self.editing.take_recipe(ctx, text);
+        self.annotating.editing.take_recipe(ctx, text);
     }
 
     /// Reads the sidecar into the editor on a worker, where it isn't read or being read; the
     /// document opens on annotation `selected_id`.
     fn open_document(&mut self, ctx: &egui::Context, selected_id: Option<String>) {
-        if matches!(self.editing, Editing::Idle | Editing::Failed(_)) {
-            self.editing = Editing::open(
+        if matches!(self.annotating.editing, Editing::Idle | Editing::Failed(_)) {
+            self.annotating.editing = Editing::open(
                 ctx,
                 self.source.clone(),
                 Arc::clone(&self.viewer),
-                self.sidecar.clone(),
+                self.annotating.sidecar.clone(),
                 self.channels.clone(),
                 selected_id,
                 annotation_edit::Mode {
-                    placed: self.placed,
+                    placed: self.annotating.placed,
                     held: self.shaping.is_some(),
-                    carried: self.carried_in.clone(),
+                    carried: self.annotating.carried_in.clone(),
                 },
             );
         }
@@ -721,7 +627,7 @@ impl Capture {
 
     /// Opens or closes the editor; opening it the first time reads the sidecar on a worker.
     fn toggle_editor(&mut self, ctx: &egui::Context) {
-        if self.editor_open {
+        if self.annotating.editor_open {
             self.open_document(ctx, self.navigation.selected_id());
         }
     }
@@ -734,10 +640,10 @@ impl Capture {
     /// The annotation document has changes not saved: on a capture shaped, there are notes or
     /// decoders on it; on a recording, a sidecar carried into it isn't saved yet.
     pub fn editing_changed(&self) -> bool {
-        match self.editing.document() {
+        match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
-            None => self.carried_in.is_some(),
+            None => self.annotating.carried_in.is_some(),
         }
     }
 
@@ -745,15 +651,15 @@ impl Capture {
     /// written from: shown from the first frame, beside the recording once saved, and not saved
     /// yet.
     pub fn carry_in(&mut self, text: String) {
-        self.sidecar = None;
-        self.placed = true;
-        self.carried_in = Some(text);
+        self.annotating.sidecar = None;
+        self.annotating.placed = true;
+        self.annotating.carried_in = Some(text);
     }
 
     /// Reads a sidecar carried into the recording into the editor at once, so it counts as not
     /// saved from the first frame on.
     pub fn read_carried(&mut self, ctx: &egui::Context) {
-        if self.carried_in.is_some() {
+        if self.annotating.carried_in.is_some() {
             self.open_document(ctx, None);
         }
     }
@@ -761,7 +667,7 @@ impl Capture {
     /// The document's save state, where it says anything: "Changes not saved" and the like.
     #[cfg(test)]
     pub fn save_state(&self) -> Option<String> {
-        let state = self.editing.document()?.state();
+        let state = self.annotating.editing.document()?.state();
         (!state.is_empty()).then_some(state)
     }
 
@@ -804,7 +710,8 @@ impl Capture {
     /// Decodes `recipe`, as a decoder added in the decoder dialog does.
     #[cfg(test)]
     pub fn decode_with(&mut self, ctx: &egui::Context, recipe: Recipe) {
-        self.decoding.start(ctx, &self.source, &self.viewed, recipe);
+        self.decoding
+            .start(ctx, &self.source, &self.annotating.viewed, recipe);
     }
 
     /// The span on the axis of the decoded item `citation` names, selected and shown, as `--at`
@@ -883,8 +790,8 @@ impl Capture {
     /// changes not saved or why the decoders' change didn't go into the sidecar, else what
     /// reading the annotations left out.
     pub fn status_line(&self) -> Option<String> {
-        let unsaved = (self.editing.document())
-            .filter(|d| !self.editor_open && (d.changed() || d.unwritten().is_some()))
+        let unsaved = (self.annotating.editing.document())
+            .filter(|d| !self.annotating.editor_open && (d.changed() || d.unwritten().is_some()))
             .map(|d| d.state());
         (self.navigation_status())
             .or(unsaved)
@@ -914,7 +821,13 @@ impl Capture {
                     ui.separator();
                     ui.vertical(|ui| {
                         ui.set_width(details);
-                        self.annotation_details(ui, palette);
+                        self.annotating.details(
+                            ui,
+                            palette,
+                            self.navigation.selected(),
+                            &self.channels,
+                            &self.viewer,
+                        );
                     });
                 });
                 match target {
@@ -932,68 +845,6 @@ impl Capture {
                     None => {}
                 }
             });
-    }
-
-    /// The annotation the panel shows: its title, its text, and its measure with the reading,
-    /// read on a worker.
-    fn annotation_details(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        let shown = self.navigation.selected();
-        let mut ask = None;
-        if let Some(shown) = &shown {
-            ui.label(egui::RichText::new(shown.title).strong());
-            if let Some(text) = shown.text {
-                ui.label(text);
-            }
-        }
-        let measured = shown
-            .as_ref()
-            .and_then(|s| Some((s.id, s.measure.clone()?)));
-        if let Some((id, (measure, span))) = measured {
-            let channel = (self.channels.iter())
-                .position(|c| c.name == measure.channel && c.kind == ChannelKind::Digital);
-            match channel {
-                Some(channel) => {
-                    let what = match measure.what {
-                        MeasureKind::Rate => Measure::Rate,
-                        MeasureKind::Period => Measure::Period,
-                        MeasureKind::Duration => Measure::Duration,
-                    };
-                    let name = format!("{} of {}:", measure_word(what), measure.channel);
-                    ask = Some((
-                        MeasureAsk {
-                            channel,
-                            span,
-                            what,
-                        },
-                        name,
-                    ));
-                }
-                // The web view's words.
-                None => {
-                    let problem = format!(
-                        "annotation {id} measures {}, which is not a digital channel",
-                        measure.channel
-                    );
-                    Line(vec![words(problem)]).show(ui, palette);
-                }
-            }
-        }
-        let (ask, name) = ask.unzip();
-        let ctx = ui.ctx().clone();
-        (self.measure).ask(&ctx, &self.viewer, ask, "tickwave measure", read_measure);
-        let Some(name) = name else {
-            return;
-        };
-        let reading = match (&self.measure.answer, &self.measure.problem) {
-            (Some(Ok(Some(r))), _) => vec![figures(r.value.clone()), words(r.note.clone())],
-            (Some(Ok(None)), _) => vec![figures(NONE)],
-            (Some(Err(error)), _) => vec![words(error.to_string())],
-            (None, Some(problem)) => vec![words(problem.clone())],
-            (None, None) => vec![figures(WAITING)],
-        };
-        let mut parts = vec![words(name)];
-        parts.extend(reading);
-        Line(parts).show(ui, palette);
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
@@ -1045,11 +896,12 @@ impl Capture {
                 });
         });
         ui.menu_button("Decoders", |ui| {
-            self.decoding.menu(ui, &self.source, &self.viewed);
+            self.decoding
+                .menu(ui, &self.source, &self.annotating.viewed);
         });
         ui.toggle_value(&mut self.navigation.open, "Annotations");
         let edit = ui.add_enabled_ui(self.merging.is_none(), |ui| {
-            ui.toggle_value(&mut self.editor_open, "Edit")
+            ui.toggle_value(&mut self.annotating.editor_open, "Edit")
         });
         if edit.inner.on_disabled_hover_text(MERGE_UNEDITED).clicked() {
             self.toggle_editor(ui.ctx());
@@ -1172,7 +1024,7 @@ impl Capture {
         }
         let file = self.source.name();
         let name = self.shaping.as_ref().map_or(file.as_str(), Shaping::name);
-        let hand = match (&self.sidecar, self.placed) {
+        let hand = match (&self.annotating.sidecar, self.annotating.placed) {
             (Some(sidecar), true) => Some(Hand::Path(sidecar.path.clone())),
             (Some(sidecar), false) => Some(Hand::Read(Arc::clone(sidecar))),
             (None, _) => None,
@@ -1380,7 +1232,7 @@ impl Capture {
     /// shaped capture: its sidecar's text, and the header it's held to.
     pub fn carried(&self) -> Option<Carrying> {
         self.shaping.as_ref()?;
-        let doc = self.editing.document()?;
+        let doc = self.annotating.editing.document()?;
         if doc.notes() == 0 && self.decoding.recipe.analyses.is_empty() {
             return None;
         }
@@ -1393,13 +1245,13 @@ impl Capture {
     #[cfg(test)]
     pub fn edit(&mut self, ctx: &egui::Context, op: escapement_tickwave_format::edit::Op) -> bool {
         self.open_document(ctx, None);
-        self.editing.apply(ctx, op)
+        self.annotating.editing.apply(ctx, op)
     }
 
     /// The annotation document, once read.
     #[cfg(test)]
     pub fn document(&self) -> Option<&annotation_edit::Document> {
-        self.editing.document()
+        self.annotating.editing.document()
     }
 
     /// Cancels a Save under way, its partial file gone once this returns, or a few seconds on.
@@ -1588,7 +1440,7 @@ impl Capture {
     /// The sidecar's problems on one line.
     #[cfg(test)]
     pub fn annotation_failure(&self) -> Option<String> {
-        let p = self.sidecar_problems.as_ref()?;
+        let p = self.annotating.problems.as_ref()?;
         let path = p.path.display();
         Some(format!(
             "Could not load annotations from {path}: {}",
@@ -1602,63 +1454,22 @@ impl Capture {
         (n > 0).then(|| navigation::left_out_words(n))
     }
 
-    /// A sidecar opened over this capture, `opened` the capture read with it: where it has
-    /// problems, this capture keeps its own annotations and its box lists the other's, and it
-    /// says so. Where the sidecar opened, false, and `opened` takes this capture's place.
+    /// `Annotating::refuse`, with `opened`'s sidecar.
     pub fn refuse_sidecar(&mut self, opened: &mut Capture) -> bool {
-        let Some(problems) = opened.sidecar_problems.take() else {
-            return false;
-        };
-        self.sidecar_problems = Some(SidecarProblems {
-            lead: REFUSED_LEAD,
-            shown: true,
-            ..problems
-        });
-        true
+        self.annotating.refuse(&mut opened.annotating)
     }
 
-    /// The sidecar's problems under the toolbar, from the capture's first frame until closed: the
-    /// lead, then a line a problem, scrolling past a few.
+    /// The box of the sidecar's problems, where it has any, until closed.
     pub fn sidecar_problems(&mut self, ui: &mut egui::Ui) {
-        let Some(problems) = self.sidecar_problems.as_mut().filter(|p| p.shown) else {
-            return;
-        };
-        egui::Panel::top("sidecar problems")
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let lead =
-                        egui::RichText::new(problems.lead).color(ui.visuals().error_fg_color);
-                    ui.label(lead)
-                        .on_hover_text(problems.path.display().to_string());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Close").clicked() {
-                            problems.shown = false;
-                        }
-                    });
-                });
-                // At least its bound where the lines fill it: the panel is as tall as its first
-                // frame's content, which a scroll area otherwise sizes to the room it is offered.
-                egui::ScrollArea::vertical()
-                    .id_salt("sidecar problems")
-                    .max_height(PROBLEMS_HEIGHT)
-                    .min_scrolled_height(PROBLEMS_HEIGHT)
-                    .show(ui, |ui| {
-                        for line in &problems.lines {
-                            ui.label(line);
-                        }
-                    });
-            });
+        self.annotating.show_problems(ui);
     }
 
     #[cfg(test)]
     pub fn sidecar_path(&self) -> Option<&std::path::Path> {
-        self.sidecar.as_ref().map(|sidecar| sidecar.path.as_path())
+        self.annotating
+            .sidecar
+            .as_ref()
+            .map(|sidecar| sidecar.path.as_path())
     }
 
     fn navigation_status(&self) -> Option<String> {
@@ -1772,7 +1583,7 @@ impl Capture {
                 // while the annotations hold any: `Notes::Annotated` alone keeps its first
                 // layout's decision, so a capture opened with none would lose the lane as the
                 // editor that gave it its first note closes.
-                if self.editor_open {
+                if self.annotating.editor_open {
                     graph = graph.notes(Notes::Always).empty_notes(EMPTY_LANE);
                 } else if self.navigation.annotated() {
                     graph = graph.notes(Notes::Always);
@@ -1792,8 +1603,8 @@ impl Capture {
                     if let Some(note) = &shown.clicked_note {
                         self.show_annotation(&note.id, None);
                         // While editing, the form takes it, asking first where it has changes.
-                        if self.editor_open {
-                            self.editing.pick_id(&note.id);
+                        if self.annotating.editor_open {
+                            self.annotating.editing.pick_id(&note.id);
                         }
                     }
                     #[cfg(feature = "figures")]
