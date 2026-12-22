@@ -43,6 +43,50 @@ async function download(page: Page): Promise<{ name: string; text: string }> {
   return { name: d.suggestedFilename(), text: readFileSync((await d.path())!, "utf8") };
 }
 
+/** Opens IDENTIFY with its sidecar held back, and the view not ready until the function given back
+ * is called: it resolves once the view is, with where the page is scrolled then. */
+async function arriving(page: Page): Promise<() => Promise<number>> {
+  let letIn = () => {};
+  const held = new Promise<void>((resolve) => (letIn = resolve));
+  await page.route((url) => url.pathname.endsWith("/identify-swd.annotations.toml"), async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(IDENTIFY);
+  await expect(page.locator("#edit")).toBeVisible();
+  // After the page's own listener, which it adds with the view.
+  await page.locator("tickwave-view").evaluate((v) => {
+    const w = window as unknown as { arrived: Promise<number> };
+    w.arrived = new Promise((resolve) => v.addEventListener("tickwave-ready", () => resolve(scrollY), { once: true }));
+  });
+  return () => {
+    letIn();
+    return page.evaluate(() => (window as unknown as { arrived: Promise<number> }).arrived);
+  };
+}
+
+/** Longer than a smooth scroll into sight takes in either browser. */
+const SCROLLED = 800;
+
+test("a press held on Edit annotations as the recording arrives is taken: the page holds still under it", async ({ page }) => {
+  const arrive = await arriving(page);
+  const edit = page.locator("#edit");
+  await edit.hover();
+  await page.mouse.down();
+  await arrive();
+  await page.waitForTimeout(SCROLLED);
+  await page.mouse.up();
+  await expect(edit).toHaveAccessibleName("Stop editing");
+});
+
+test("a recording comes into sight in one step as it arrives, so a press after it lands where it was aimed", async ({ page }) => {
+  const arrive = await arriving(page);
+  const at = await arrive();
+  expect(at).toBeGreaterThan(0);
+  await page.waitForTimeout(SCROLLED);
+  expect(await page.evaluate(() => scrollY)).toBe(at);
+});
+
 test("a new annotation over the selection goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);

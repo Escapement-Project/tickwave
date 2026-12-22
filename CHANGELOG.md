@@ -56,6 +56,9 @@ merged recording states how many.
 A merge's progress, on the Open page and in `tickwave merge`, stays within its total. Where a
 conversion trims a channel, its progress counts only the items it keeps.
 
+A recording opened on the Open page comes into view in one step, and not while a button is held. A
+press made as the page scrolled to it could be lost.
+
 After a merge, the Open page's report of what the merge carried, left out or renamed reads as
 sentences.
 

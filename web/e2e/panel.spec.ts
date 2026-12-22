@@ -384,8 +384,8 @@ for (const [width, under] of [
   [390, false],
 ] as const) {
   test(`on the Open page at ${width}, the toolbar ${under ? "sticks under the header" : "stays in its place, as the header scrolls away"}`, async ({ page }) => {
-    // The Open page brings the drawn view into sight, and the Panel button the panel, smoothly unless
-    // motion is reduced: a scroll still running would move the page under the test's own.
+    // The Panel button brings the panel into sight, smoothly unless motion is reduced: a scroll still
+    // running would move the page under the test's own.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 700 });
     await page.goto(`/dist/site/open.html?src=fixtures/identify-swd.tickwave`);
