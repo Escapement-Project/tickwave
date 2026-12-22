@@ -9,13 +9,15 @@ use std::time::{Duration, SystemTime};
 
 use tempfile::NamedTempFile;
 
+use crate::folders;
+
 /// The start of the names of the viewer's spool files, which the clean-up removes.
 pub const PREFIX: &str = "viewer-spool-";
 
 /// Where spool files go: the user's cache folder's `tickwave`, or the temporary folder's where
 /// there is no cache folder.
 pub fn folder() -> PathBuf {
-    dirs::cache_dir()
+    folders::cache()
         .unwrap_or_else(std::env::temp_dir)
         .join("tickwave")
 }

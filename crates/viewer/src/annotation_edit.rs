@@ -957,7 +957,7 @@ impl Document {
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        if let Some(downloads) = dirs::download_dir() {
+        if let Some(downloads) = crate::folders::downloads() {
             dialog = dialog.set_directory(downloads);
         }
         match picker::save_file(ctx, dialog) {

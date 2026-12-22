@@ -12,6 +12,7 @@ mod facts;
 #[cfg(feature = "figures")]
 mod figures;
 mod files;
+mod folders;
 mod http;
 mod lines;
 mod measurements;
@@ -1676,7 +1677,7 @@ fn write_export(path: &Path, text: &str) -> io::Result<()> {
 
 /// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
 fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
+    folders::config().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
 }
 
 /// Why the settings in `path` could not be read or kept: `what` is "read" or "keep".
