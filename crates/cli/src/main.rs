@@ -118,72 +118,7 @@ enum Command {
     /// keeps its recording's blocks as they are, unless it is cut, stretched, moved by part of a
     /// tick of its recording, or holds a gap or a break, or its recording's ticks aren't a whole
     /// number of the merge's: such a channel is encoded again.
-    Merge {
-        /// Two or more .tickwave recordings, in order.
-        #[arg(required = true, num_args = 2..)]
-        inputs: Vec<PathBuf>,
-        #[arg(short, long)]
-        output: PathBuf,
-        /// A channel to take, as `<input>:<name>` or `<input>:<name>=<new name>`, inputs counted
-        /// from 1. An input with none named gives every channel under its own name; a name
-        /// another input took is then `<file stem>/<name>`.
-        #[arg(long = "channel", value_name = "N:NAME[=NEW]", value_parser = taken)]
-        channels: Vec<(usize, String, Option<String>)>,
-        /// Move an input's channels together, as `<input>=<time>`, at the merged rate: a whole
-        /// number of merged ticks, or a decimal with a unit, within 0.01 of a merged tick.
-        /// Positive moves it later. Or place it by two marks, `<input>=<x>@<y>,<x>@<y>`: each
-        /// an event's time in the input's own time and the merged time it takes, which give the
-        /// input's move and its stretch.
-        #[arg(long = "align", value_name = "N=TIME", value_parser = align)]
-        aligns: Vec<(usize, String)>,
-        /// Stretch an input's ticks, as `<input>=<a>/<b>` or `<input>=<±N>ppm`: above 1, or a
-        /// positive change, says its clock ran slow, so each of its ticks takes longer.
-        #[arg(long = "stretch", value_name = "N=RATIO", value_parser = stretch)]
-        stretches: Vec<(usize, String)>,
-        /// Move an input so its anchor lands on the tick where input 1's lies: `<anchor>` gives
-        /// every input one, and `<input>=<anchor>` one input its own, in place of that. An anchor
-        /// is `@<id>`, the start of the annotation of that id in the input's sidecar, bundled or
-        /// else beside it, resolved as `annotations check --decode` resolves one. Or it is
-        /// `<channel>:rise` or `<channel>:fall`, that digital channel's first such edge, and with
-        /// `@<time>` after it, its first at or after that time in the input's own time. A channel
-        /// goes by the input's own name for it. Input 1 takes an anchor where any input does, and
-        /// an input takes an anchor or --align, not both.
-        #[arg(long = "anchor", value_name = "[N=]ANCHOR", value_parser = anchor)]
-        anchors: Vec<(Option<usize>, String, Given)>,
-        /// Move an output channel, as `<name>=<time>`, in its source's own ticks: a whole number
-        /// of them, or a decimal with a unit, within 0.01 of one. Positive is later.
-        #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
-        offsets: Vec<(String, String)>,
-        /// Keep only part of an output channel, as `<name>=<from>..<to>`, in its input's own
-        /// time, before any alignment or --offset moves it.
-        #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
-        keeps: Vec<Keep>,
-        /// An analog output channel's unit, as `<name>=<unit>`.
-        #[arg(long = "unit", value_parser = pair)]
-        units: Vec<(String, String)>,
-        /// Overlay the channels the inputs share: for each name two or more inputs give an analog
-        /// or derived channel, an `[[overlay]]` table of each input's, by its name in the merge.
-        /// The merged recording then bundles nothing, and its whole sidecar goes beside it: a
-        /// hand-written file, `<name>.annotations.toml`, with the tables, and the generator files
-        /// it carries. Each is a new file, and none overwrites one. Where no name is shared, the
-        /// merge bundles its sidecar as it does without --overlay.
-        #[arg(long)]
-        overlay: bool,
-        #[arg(long)]
-        title: Option<String>,
-        /// Free metadata, as `<key>=<value>`.
-        #[arg(long = "meta", value_parser = pair)]
-        meta: Vec<(String, String)>,
-        /// The zstd level of the channels the merge encodes again.
-        #[arg(long, default_value_t = 19)]
-        level: i32,
-        /// The decoded size each block of a channel the merge encodes again aims for, in KiB: at
-        /// most 2048, half the most a block holds.
-        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
-        block_kib: u32,
-        #[command(flatten)]
-        and_open: AndOpen,
-    },
+    Merge(MergeArgs),
     /// Write a copy of a recording with its sidecar's files inside, for a single-file share. The
     /// sidecar is checked first. The copy holds no decode record.
     Bundle {
@@ -212,55 +147,7 @@ enum Command {
     /// Run protocol decoders over a recording, from its start, and count the items of each kind
     /// they decode, or with --json write each item out. With --record, write what they decode into
     /// the recording as its decode record; with --check, say whether the one it holds is current.
-    Decode {
-        recording: PathBuf,
-        /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
-        /// the analysis it reads. Without it or --sidecar, the tables of the sidecar bundled in the
-        /// recording.
-        #[arg(long, conflicts_with = "sidecar")]
-        recipe: Option<PathBuf>,
-        /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
-        /// read from beside it, and it is checked against the recording first.
-        #[arg(long)]
-        sidecar: Option<PathBuf>,
-        /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
-        /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
-        #[arg(long, value_delimiter = ',', value_name = "KINDS")]
-        kinds: Vec<String>,
-        /// Only items that end after this time on the recording's axis: a whole number of its
-        /// ticks, or a decimal with a unit, such as 1.5ms.
-        #[arg(long, value_name = "TIME")]
-        from: Option<String>,
-        /// Only items that start before this time. The decoders stop once each of those has
-        /// closed.
-        #[arg(long, value_name = "TIME")]
-        to: Option<String>,
-        /// Write one JSON object a line for each item, in the order the items close: its
-        /// citation, kind, span in axis ticks, label, fields, links, who drives the line, and
-        /// its kind's measure as an inset shows it.
-        #[arg(long)]
-        json: bool,
-        /// Decode the whole recording and write its decode record into it, in place: its
-        /// summaries, how many items start where, and checkpoints, from which a view decodes any
-        /// stretch at once. Where the record it holds gives the same result already, the file is
-        /// left as it is.
-        #[arg(long, conflicts_with_all = ["check", "kinds", "from", "to", "json"])]
-        record: bool,
-        /// With --record: write a copy with the record here instead, leaving the recording as it
-        /// is.
-        #[arg(short, long, requires = "record")]
-        output: Option<PathBuf>,
-        /// Write nothing: exit with status 0 where the recording's decode record is current for
-        /// these tables and this version's decoders; 3 where it is missing or stale, its stamps
-        /// differing from what the tables bind, naming the analysis; and 4 where its stamps match
-        /// and a part of it doesn't read, broken. Any other problem exits with status 1.
-        #[arg(long, conflicts_with_all = ["kinds", "from", "to", "json"])]
-        check: bool,
-        /// With --check: also decode the whole recording again and compare the result with the
-        /// record's, exiting with status 4 where the versions match and the results differ.
-        #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
-        full: bool,
-    },
+    Decode(DecodeArgs),
     /// Draw a window of a recording as an SVG or a PNG, as the web view draws it: its channels in
     /// rows on one time axis, overlaid where its sidecar overlays them, its annotations in a lane
     /// over the rows, and under them the tracks of any decode its sidecar's [[decode]] tables give.
@@ -392,29 +279,151 @@ enum Command {
     },
     /// Open a recording in the browser or the native viewer. In the browser, the viewer and the
     /// files are served on 127.0.0.1 until Ctrl-C. The page can save annotations to the sidecar.
-    Open {
-        /// The recording: a file, or with --native an http:// or https:// address.
-        recording: PathBuf,
-        /// Start the installed tickwave-viewer app.
-        #[arg(long, conflicts_with_all = ["port", "no_browser"])]
-        native: bool,
-        /// The sidecar's hand-written TOML file; with --native, a file or an address. Defaults
-        /// to `<name>.annotations.toml` beside the recording if it exists.
-        #[arg(long)]
-        annotations: Option<PathBuf>,
-        /// Open at an annotation's ID or a decoded citation, such as swd/read/377094557.
-        #[arg(long, value_name = "ID")]
-        at: Option<String>,
-        /// Open over START..END, in ticks or with time units, such as 377ms..378ms.
-        #[arg(long, value_name = "START..END", value_parser = parse_window)]
-        window: Option<(String, String)>,
-        /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
-        /// place of the plot.
-        #[arg(long, value_name = "ID")]
-        persistence: Option<String>,
-        #[command(flatten)]
-        serve: Serve,
-    },
+    Open(OpenArgs),
+}
+
+#[derive(Args)]
+struct MergeArgs {
+    /// Two or more .tickwave recordings, in order.
+    #[arg(required = true, num_args = 2..)]
+    inputs: Vec<PathBuf>,
+    #[arg(short, long)]
+    output: PathBuf,
+    /// A channel to take, as `<input>:<name>` or `<input>:<name>=<new name>`, inputs counted
+    /// from 1. An input with none named gives every channel under its own name; a name
+    /// another input took is then `<file stem>/<name>`.
+    #[arg(long = "channel", value_name = "N:NAME[=NEW]", value_parser = taken)]
+    channels: Vec<(usize, String, Option<String>)>,
+    /// Move an input's channels together, as `<input>=<time>`, at the merged rate: a whole
+    /// number of merged ticks, or a decimal with a unit, within 0.01 of a merged tick.
+    /// Positive moves it later. Or place it by two marks, `<input>=<x>@<y>,<x>@<y>`: each
+    /// an event's time in the input's own time and the merged time it takes, which give the
+    /// input's move and its stretch.
+    #[arg(long = "align", value_name = "N=TIME", value_parser = align)]
+    aligns: Vec<(usize, String)>,
+    /// Stretch an input's ticks, as `<input>=<a>/<b>` or `<input>=<±N>ppm`: above 1, or a
+    /// positive change, says its clock ran slow, so each of its ticks takes longer.
+    #[arg(long = "stretch", value_name = "N=RATIO", value_parser = stretch)]
+    stretches: Vec<(usize, String)>,
+    /// Move an input so its anchor lands on the tick where input 1's lies: `<anchor>` gives
+    /// every input one, and `<input>=<anchor>` one input its own, in place of that. An anchor
+    /// is `@<id>`, the start of the annotation of that id in the input's sidecar, bundled or
+    /// else beside it, resolved as `annotations check --decode` resolves one. Or it is
+    /// `<channel>:rise` or `<channel>:fall`, that digital channel's first such edge, and with
+    /// `@<time>` after it, its first at or after that time in the input's own time. A channel
+    /// goes by the input's own name for it. Input 1 takes an anchor where any input does, and
+    /// an input takes an anchor or --align, not both.
+    #[arg(long = "anchor", value_name = "[N=]ANCHOR", value_parser = anchor)]
+    anchors: Vec<(Option<usize>, String, Given)>,
+    /// Move an output channel, as `<name>=<time>`, in its source's own ticks: a whole number
+    /// of them, or a decimal with a unit, within 0.01 of one. Positive is later.
+    #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
+    offsets: Vec<(String, String)>,
+    /// Keep only part of an output channel, as `<name>=<from>..<to>`, in its input's own
+    /// time, before any alignment or --offset moves it.
+    #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
+    keeps: Vec<Keep>,
+    /// An analog output channel's unit, as `<name>=<unit>`.
+    #[arg(long = "unit", value_parser = pair)]
+    units: Vec<(String, String)>,
+    /// Overlay the channels the inputs share: for each name two or more inputs give an analog
+    /// or derived channel, an `[[overlay]]` table of each input's, by its name in the merge.
+    /// The merged recording then bundles nothing, and its whole sidecar goes beside it: a
+    /// hand-written file, `<name>.annotations.toml`, with the tables, and the generator files
+    /// it carries. Each is a new file, and none overwrites one. Where no name is shared, the
+    /// merge bundles its sidecar as it does without --overlay.
+    #[arg(long)]
+    overlay: bool,
+    #[arg(long)]
+    title: Option<String>,
+    /// Free metadata, as `<key>=<value>`.
+    #[arg(long = "meta", value_parser = pair)]
+    meta: Vec<(String, String)>,
+    /// The zstd level of the channels the merge encodes again.
+    #[arg(long, default_value_t = 19)]
+    level: i32,
+    /// The decoded size each block of a channel the merge encodes again aims for, in KiB: at
+    /// most 2048, half the most a block holds.
+    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
+    block_kib: u32,
+    #[command(flatten)]
+    and_open: AndOpen,
+}
+
+#[derive(Args)]
+struct DecodeArgs {
+    recording: PathBuf,
+    /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
+    /// the analysis it reads. Without it or --sidecar, the tables of the sidecar bundled in the
+    /// recording.
+    #[arg(long, conflicts_with = "sidecar")]
+    recipe: Option<PathBuf>,
+    /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
+    /// read from beside it, and it is checked against the recording first.
+    #[arg(long)]
+    sidecar: Option<PathBuf>,
+    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
+    /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
+    #[arg(long, value_delimiter = ',', value_name = "KINDS")]
+    kinds: Vec<String>,
+    /// Only items that end after this time on the recording's axis: a whole number of its
+    /// ticks, or a decimal with a unit, such as 1.5ms.
+    #[arg(long, value_name = "TIME")]
+    from: Option<String>,
+    /// Only items that start before this time. The decoders stop once each of those has
+    /// closed.
+    #[arg(long, value_name = "TIME")]
+    to: Option<String>,
+    /// Write one JSON object a line for each item, in the order the items close: its
+    /// citation, kind, span in axis ticks, label, fields, links, who drives the line, and
+    /// its kind's measure as an inset shows it.
+    #[arg(long)]
+    json: bool,
+    /// Decode the whole recording and write its decode record into it, in place: its
+    /// summaries, how many items start where, and checkpoints, from which a view decodes any
+    /// stretch at once. Where the record it holds gives the same result already, the file is
+    /// left as it is.
+    #[arg(long, conflicts_with_all = ["check", "kinds", "from", "to", "json"])]
+    record: bool,
+    /// With --record: write a copy with the record here instead, leaving the recording as it
+    /// is.
+    #[arg(short, long, requires = "record")]
+    output: Option<PathBuf>,
+    /// Write nothing: exit with status 0 where the recording's decode record is current for
+    /// these tables and this version's decoders; 3 where it is missing or stale, its stamps
+    /// differing from what the tables bind, naming the analysis; and 4 where its stamps match
+    /// and a part of it doesn't read, broken. Any other problem exits with status 1.
+    #[arg(long, conflicts_with_all = ["kinds", "from", "to", "json"])]
+    check: bool,
+    /// With --check: also decode the whole recording again and compare the result with the
+    /// record's, exiting with status 4 where the versions match and the results differ.
+    #[arg(long, requires = "check", conflicts_with_all = ["kinds", "from", "to", "json"])]
+    full: bool,
+}
+
+#[derive(Args)]
+struct OpenArgs {
+    /// The recording: a file, or with --native an http:// or https:// address.
+    recording: PathBuf,
+    /// Start the installed tickwave-viewer app.
+    #[arg(long, conflicts_with_all = ["port", "no_browser"])]
+    native: bool,
+    /// The sidecar's hand-written TOML file; with --native, a file or an address. Defaults
+    /// to `<name>.annotations.toml` beside the recording if it exists.
+    #[arg(long)]
+    annotations: Option<PathBuf>,
+    /// Open at an annotation's ID or a decoded citation, such as swd/read/377094557.
+    #[arg(long, value_name = "ID")]
+    at: Option<String>,
+    /// Open over START..END, in ticks or with time units, such as 377ms..378ms.
+    #[arg(long, value_name = "START..END", value_parser = parse_window)]
+    window: Option<(String, String)>,
+    /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
+    /// place of the plot.
+    #[arg(long, value_name = "ID")]
+    persistence: Option<String>,
+    #[command(flatten)]
+    serve: Serve,
 }
 
 #[derive(Args)]
@@ -810,7 +819,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             )
         }
         Command::Verify { file, against } => verify_file(&file, &against, max),
-        Command::Merge {
+        Command::Merge(MergeArgs {
             inputs,
             output,
             channels,
@@ -826,7 +835,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             level,
             block_kib,
             and_open,
-        } => {
+        }) => {
             let viewer = and_open.viewer()?;
             let hand = sidecar_beside(&output);
             if overlay && fs::symlink_metadata(&hand).is_ok() {
@@ -904,7 +913,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             &persistence,
             &mut std::io::stdout(),
         ),
-        Command::Decode {
+        Command::Decode(DecodeArgs {
             recording,
             recipe,
             sidecar,
@@ -916,7 +925,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             output,
             check,
             full,
-        } => {
+        }) => {
             let tables = match (&recipe, &sidecar) {
                 (Some(r), _) => record::Tables::Recipe(r),
                 (None, Some(s)) => record::Tables::Sidecar(s),
@@ -1010,7 +1019,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 .with_block_bytes(block_kib as usize * 1024)
                 .with_compression(Compression::Offload),
         ),
-        Command::Open {
+        Command::Open(OpenArgs {
             recording,
             native,
             annotations,
@@ -1018,7 +1027,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             window,
             persistence,
             serve,
-        } => {
+        }) => {
             let at = open::At {
                 annotation: at,
                 window,
