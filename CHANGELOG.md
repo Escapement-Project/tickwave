@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
 scope's persistence display lays its sweeps. Overlays draw several analog channels in one row.

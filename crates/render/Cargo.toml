@@ -1,6 +1,6 @@
 [package]
 name = "escapement-tickwave-render"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 # The fonts it carries (crates/desktop/fonts) are under the SIL Open Font License, each family's
 # text beside its files.
@@ -10,9 +10,9 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.23.1"
-escapement-tickwave-decode = { version = "0.2.0", path = "../decode", default-features = false, features = ["recipe"] }
-escapement-tickwave-present = { version = "0.2.0", path = "../present" }
-escapement-tickwave-view = { version = "0.2.0", path = "../view", default-features = false }
+escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-features = false, features = ["recipe"] }
+escapement-tickwave-present = { version = "0.3.0", path = "../present" }
+escapement-tickwave-view = { version = "0.3.0", path = "../view", default-features = false }
 harfrust = "0.16.2"
 png = { version = "0.18.1", optional = true }
 read-fonts = "0.47.0"
