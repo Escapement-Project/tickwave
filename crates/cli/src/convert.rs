@@ -149,7 +149,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::recording::read_footer;
     use crate::tests::rewritten;
-    use crate::{Cli, Command, verify_file};
+    use crate::verify::verify_file;
+    use crate::{Cli, Command};
 
     /// The sigrok session at `path`, as `tickwave convert sigrok` takes it.
     pub(crate) fn sigrok_at(path: &Path) -> Capture {

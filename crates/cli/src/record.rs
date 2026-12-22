@@ -616,7 +616,7 @@ inputs = { transfers = { analysis = "swd" } }
             !opened.head.frames.is_empty(),
             "a recording with checkpoints"
         );
-        crate::verify_file(&bundled, &[], 64 << 20).unwrap();
+        crate::verify::verify_file(&bundled, &[], 64 << 20).unwrap();
     }
 
     #[test]
