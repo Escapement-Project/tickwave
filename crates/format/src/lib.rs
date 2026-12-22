@@ -36,3 +36,8 @@ pub mod times;
 pub mod verify;
 #[cfg(feature = "encode")]
 pub mod writer;
+
+// Its first example writes a recording.
+#[cfg(all(doctest, feature = "encode"))]
+#[doc = include_str!("../README.md")]
+pub struct Readme;

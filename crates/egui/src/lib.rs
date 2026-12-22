@@ -63,3 +63,7 @@ pub use viewer::{Viewer, ViewerOptions};
 /// ```
 #[cfg(doctest)]
 pub struct NonExhaustive;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct Readme;
