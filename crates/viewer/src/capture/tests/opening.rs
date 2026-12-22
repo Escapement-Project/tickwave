@@ -199,7 +199,7 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     let plain = Capture::open(&ctx, fixture("identify-swd.tickwave"), None).unwrap();
     assert_ne!(markers(&plain), 1, "the file's own sidecar");
     assert_eq!(markers(&scene), 1, "the zip's");
-    scene.start_decode(&ctx, Recipe::default());
+    scene.decode_with(&ctx, Recipe::default());
     let t = Instant::now();
     while opened_with(&path).is_empty() {
         assert!(t.elapsed() < Duration::from_secs(20), "the decode's open");
@@ -389,7 +389,7 @@ label = "First read"
         assert_eq!(page.entries[0].annotation.id, "events/ready");
         assert_eq!(r.decoded_aliases().unwrap().len(), 1);
     });
-    let (decode, _) = capture.decode.as_ref().unwrap();
+    let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     assert_eq!(decode.recipe().analyses[0].id, "wire");
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -415,7 +415,17 @@ label = "First read"
     assert_eq!(capture.navigation_problem, None);
     let framed = capture.state.window.clone();
     assert_ne!(framed, Window::At(377090000..377250000));
-    assert!(capture.decode.as_ref().unwrap().1.panel.selected.is_some());
+    assert!(
+        capture
+            .decoding
+            .decode
+            .as_ref()
+            .unwrap()
+            .1
+            .panel
+            .selected
+            .is_some()
+    );
 
     jump(
         &mut capture,
@@ -451,7 +461,7 @@ label = "First read"
     let capture = Capture::open(&ctx, recording.clone(), Some(explicit)).unwrap();
     assert_eq!(capture.failure(), None);
     assert_eq!(capture.viewer.recording(|r| r.marker_count()), 0);
-    assert!(capture.decode.is_none());
+    assert!(capture.decoding.decode.is_none());
 
     fs::remove_file(events).unwrap();
     let capture = Capture::open(&ctx, recording, None).unwrap();

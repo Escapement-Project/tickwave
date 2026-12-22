@@ -182,7 +182,15 @@ fn a_citation_no_annotation_names_focuses_no_note() {
     jump(&mut capture, "wire/transfer/377095057", None);
     assert_eq!(capture.navigation_problem, None);
     assert!(
-        capture.decode.as_ref().unwrap().1.panel.selected.is_some(),
+        capture
+            .decoding
+            .decode
+            .as_ref()
+            .unwrap()
+            .1
+            .panel
+            .selected
+            .is_some(),
         "found"
     );
     assert_eq!(capture.state.note, None);
@@ -417,7 +425,7 @@ fn a_named_item_moves_the_steppers_place() {
     assert_eq!(capture.stepper.kind(), (Some(kind.as_str()), false));
     assert_eq!(count(&nodes), "\u{2013} of 1");
     loop {
-        let (decode, state) = capture.decode.as_mut().expect("a decode");
+        let (decode, state) = capture.decoding.decode.as_mut().expect("a decode");
         if let Ok(Some(_)) = decode.select_citation(state, "wire/transfer/377095057") {
             break;
         }
@@ -456,12 +464,12 @@ fn a_decoded_items_kind_steps_through_the_decode() {
     capture.state.window = Window::At(377_000_000..377_600_000);
     capture.catalogued();
     let selected = |capture: &Capture| {
-        let (decode, state) = capture.decode.as_ref().unwrap();
+        let (decode, state) = capture.decoding.decode.as_ref().unwrap();
         decode.selected(state).map(|s| s.citation)
     };
     let t = Instant::now();
     loop {
-        let (decode, state) = capture.decode.as_mut().expect("a decode");
+        let (decode, state) = capture.decoding.decode.as_mut().expect("a decode");
         if let Ok(Some(_)) = decode.select_citation(state, "wire/transfer/377095057") {
             break;
         }

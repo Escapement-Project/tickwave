@@ -4,6 +4,7 @@
 use escapement_tickwave_egui::{Look, Progress};
 
 use super::*;
+use crate::capture::decoding::record_job;
 
 /// An alias of a decoded item added in the editor resolves: the decode binds again in place,
 /// as it binds a sidecar's aliases only as it starts, once, the item the panel shows still
@@ -21,15 +22,15 @@ fn an_alias_added_binds_the_decode_again() {
     let t = Instant::now();
     loop {
         capture.whole(vec![]);
-        let (decode, state) = capture.decode.as_mut().unwrap();
+        let (decode, state) = capture.decoding.decode.as_mut().unwrap();
         if let Ok(Some(_)) = decode.select_citation(state, "wire/transfer/377230978") {
             break;
         }
         assert!(t.elapsed() < Duration::from_secs(20), "the item selected");
         std::thread::sleep(Duration::from_millis(2));
     }
-    let selected = capture.decode.as_ref().unwrap().1.panel.selected;
-    let starts = capture.starts;
+    let selected = capture.decoding.decode.as_ref().unwrap().1.panel.selected;
+    let starts = capture.decoding.starts;
     capture.edit();
     capture.state.selection = Some(377_200_000..377_300_000);
     capture.press("New annotation");
@@ -60,8 +61,8 @@ fn an_alias_added_binds_the_decode_again() {
         capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(capture.starts, starts + 1, "bound again once");
-    let now = capture.decode.as_ref().unwrap().1.panel.selected;
+    assert_eq!(capture.decoding.starts, starts + 1, "bound again once");
+    let now = capture.decoding.decode.as_ref().unwrap().1.panel.selected;
     assert_eq!(now, selected, "the item still selected");
 }
 
@@ -157,14 +158,14 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::desktop(recording.clone(), None, egui::vec2(1400.0, 900.0));
-    assert!(capture.decode.is_none());
+    assert!(capture.decoding.decode.is_none());
     capture.press("Decoders");
     capture.press("Add decoder…");
     capture.heard_until("the dialog", |said| said.iter().any(|l| l == "SWD"));
     capture.press("SWD");
     capture.press("Save");
     // The dialog binds the change in place: no decode starts.
-    let starts = capture.starts;
+    let starts = capture.decoding.starts;
     let t = Instant::now();
     let text = loop {
         capture.whole(vec![]);
@@ -194,9 +195,9 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(opened_with(&recording).len(), opens, "nor opened again");
-    assert_eq!(capture.starts, starts, "not started again");
-    let (decode, _) = capture.decode.as_ref().unwrap();
-    assert_eq!(decode.recipe(), capture.recipe);
+    assert_eq!(capture.decoding.starts, starts, "not started again");
+    let (decode, _) = capture.decoding.decode.as_ref().unwrap();
+    assert_eq!(decode.recipe(), capture.decoding.recipe);
     assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
 }
 
@@ -252,9 +253,9 @@ fn discarding_a_decoder_change_puts_the_decoders_back() {
         capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     }
-    let (decode, _) = capture.decode.as_ref().unwrap();
+    let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     assert_eq!(decode.recipe(), Recipe::default(), "the sidecar's decoders");
-    assert_eq!(capture.recipe, Recipe::default());
+    assert_eq!(capture.decoding.recipe, Recipe::default());
     assert!(!capture.unsaved(), "nothing written back");
     let text = capture.editing.document().unwrap().text().to_owned();
     assert!(!text.contains("[[decode]]"), "{text}");
@@ -297,8 +298,8 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     capture.landed();
     assert!(text.contains("id = \"annotation\""), "{text}");
     assert!(text.contains("decoder = \"swd\""), "{text}");
-    let (decode, _) = capture.decode.as_ref().unwrap();
-    assert_eq!(decode.recipe(), capture.recipe);
+    let (decode, _) = capture.decoding.decode.as_ref().unwrap();
+    assert_eq!(decode.recipe(), capture.decoding.recipe);
 }
 
 /// A sidecar whose decoders are an inline array can't take the dialog's change: the state
@@ -317,7 +318,8 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
     .unwrap();
     let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
     capture.until("bound", |c| {
-        c.decode
+        c.decoding
+            .decode
             .as_ref()
             .is_some_and(|(d, _)| matches!(d.progress(), Progress::Running(_)))
     });
@@ -346,7 +348,7 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
     };
     assert!(line.len() > lead.len(), "and why: {line}");
     assert!(!capture.unsaved(), "the file as it was");
-    let (decode, _) = capture.decode.as_ref().unwrap();
+    let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     assert_eq!(decode.recipe().analyses.len(), 2, "the view keeps it");
     drop(dir);
 }
@@ -368,7 +370,7 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     capture.press("Add");
     capture.landed();
     let opens = opened_with(&recording).len();
-    let (decode, _) = capture.decode.as_ref().unwrap();
+    let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     decode.reopen().unwrap();
     let opened = opened_with(&recording);
     assert_eq!(opened.len(), opens + 1, "opened again, in place");
@@ -382,7 +384,7 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
 #[test]
 fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
     let mut capture = Scene::open(fixture("energy.tickwave"), None, egui::vec2(1400.0, 900.0));
-    assert!(capture.decode.is_none());
+    assert!(capture.decoding.decode.is_none());
     let at = |nodes: &[(String, egui::Rect)], label: &str| {
         (nodes.iter())
             .find(|(l, _)| l == label)
@@ -397,7 +399,7 @@ fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
         "{nodes:?}"
     );
     capture.click_drawn(at(&nodes, "Add decoder…"));
-    assert!(capture.decode.is_some(), "a decode of none");
+    assert!(capture.decoding.decode.is_some(), "a decode of none");
     let t = Instant::now();
     loop {
         let nodes = capture.drawn(vec![]);
@@ -473,12 +475,12 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     capture.drawn(vec![egui::Event::PointerMoved(line.center())]);
     let hovered = capture.drawn(vec![]);
     at(&hovered, "decode record: none; decoded");
-    capture.decode.as_ref().unwrap().0.release();
+    capture.decoding.decode.as_ref().unwrap().0.release();
     let released = capture.drawn(vec![]);
     assert!(!released.iter().any(|(l, _)| l == said));
     assert_eq!(foot(&released), recorded);
     // A decode with no analyses has no line, and the last decode's row goes with it.
-    capture.start_decode(&ctx, Recipe::default());
+    capture.decode_with(&ctx, Recipe::default());
     assert_eq!(foot(&capture.drawn(vec![])), unrecorded);
 }
 

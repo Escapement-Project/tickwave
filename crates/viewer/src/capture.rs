@@ -1,3 +1,5 @@
+mod decoding;
+
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -5,22 +7,21 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::{Export, Panel};
-use escapement_tickwave_egui::view::format::annotations::{self, Analysis, MeasureKind};
+use escapement_tickwave_egui::view::format::annotations::{self, MeasureKind};
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::persistence::readout_words;
 use escapement_tickwave_egui::view::readouts::{
     Measure, Reading, format_interval, format_rate, measure_reading,
 };
-use escapement_tickwave_egui::view::shape::ChannelShape;
-use escapement_tickwave_egui::view::{Answer, Cache, ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Decode, DecodeOptions, DecodeState, Folded, Graph, Notes, Palette, Place, ShapeChange,
-    Shown, Step, Strip, TraceState, UNDER, ViewState, Viewer, ViewerOptions, Window, Y,
+    Cursors, Folded, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, UNDER,
+    ViewState, Viewer, ViewerOptions, Window, Y,
 };
 
+use self::decoding::Decoding;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
 use crate::capture_list::{First, Pressed, Saved, Shaping, TableFields};
 use crate::convert::Progress;
@@ -33,23 +34,15 @@ use crate::navigation::{self, Destination, DestinationRequest, Navigation, OpenA
 use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
-use crate::stepper::{self, Go, Stepper};
+use crate::stepper::{Go, Stepper};
 
 const STRIP_HEIGHT: f32 = 64.0;
 const DECODE_PANEL_WIDTH: f32 = 360.0;
-const DECODE_CACHE_BYTES: usize = 64 << 20;
 /// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
 const VIEW: [(&str, egui::Key, &str); 3] = [
     ("Fit the whole capture", egui::Key::Home, "Home"),
     ("Zoom in", egui::Key::ArrowUp, "↑"),
     ("Zoom out", egui::Key::ArrowDown, "↓"),
-];
-/// The keys that move a grip or a trim bar of a shaped capture's rows while held.
-const SHAPING_KEYS: [egui::Key; 4] = [
-    egui::Key::ArrowLeft,
-    egui::Key::ArrowRight,
-    egui::Key::Home,
-    egui::Key::End,
 ];
 /// The Fit item's words while a persistence view shows: the web view's.
 const FIT_AROUND: &str = "Fit the window around each occurrence";
@@ -60,6 +53,9 @@ const NO_TABLE: &str = "None";
 const PICKER_NAME: &str = "Persistence view";
 /// The most the picker takes across, for a table whose label is long.
 const PICKER_MOST: f32 = 240.0;
+
+/// The sidecar the viewer reads now, shared with the decode's opener.
+type Viewed = Arc<Mutex<Option<Arc<Sidecar>>>>;
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -98,11 +94,7 @@ pub struct Capture {
     sidecar_problems: Option<SidecarProblems>,
     /// The measure reading of the annotation the Annotations panel shows.
     measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
-    decode_problem: Option<String>,
-    decode: Option<(Decode, DecodeState)>,
-    /// The decode's record line has been shown: its row stays until another decode starts, so
-    /// nothing moves under the reader as it comes and goes.
-    record_shown: bool,
+    decoding: Decoding,
     navigation: Navigation,
     /// The toolbar's stepper, through one kind of annotation or the selected decoded item's kind.
     stepper: Stepper,
@@ -110,19 +102,9 @@ pub struct Capture {
     editor_open: bool,
     /// The sidecar document the editor edits, kept while it is closed.
     editing: Editing,
-    /// The decoders as last bound or written into the document: a change the reader makes in
-    /// the decoder dialog differs from it, and goes into the document's `[[decode]]` tables.
-    recipe: Recipe,
     /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
     /// recording: a decode bound again in place takes the document's text as it is then.
-    viewed: Arc<Mutex<Option<Arc<Sidecar>>>>,
-    /// The shape the decode's opener reads the recording with each time it opens it, by channel
-    /// index: the shaped capture's, once it settles (`shape_decode`). A name typed in the list
-    /// renames nothing in the recording, so a channel keeps its shape.
-    decoded_shape: Arc<Mutex<Vec<ChannelShape>>>,
-    /// How many decodes have started, or started again in place.
-    #[cfg(test)]
-    starts: usize,
+    viewed: Viewed,
     /// An annotation or a citation asked for by ID (`--at`, the panel's Go), shown once the
     /// catalog is read.
     target: Option<String>,
@@ -436,18 +418,12 @@ impl Capture {
             sidecar: sidecar.clone(),
             sidecar_problems,
             measure: Default::default(),
-            decode_problem,
-            decode: None,
-            record_shown: false,
+            decoding: Decoding::new(decode_problem),
             navigation: Navigation::default(),
             stepper: Stepper::default(),
             editor_open: false,
             editing: Editing::Idle,
-            recipe: Recipe::default(),
             viewed: Arc::new(Mutex::new(sidecar)),
-            decoded_shape: Arc::default(),
-            #[cfg(test)]
-            starts: 0,
             target: None,
             citation: None,
             keep_window: false,
@@ -467,7 +443,9 @@ impl Capture {
             reads: None,
         };
         if !recipe.analyses.is_empty() {
-            capture.start_decode(ctx, recipe);
+            capture
+                .decoding
+                .start(ctx, &capture.source, &capture.viewed, recipe);
         }
         capture.read_tables();
         // The catalog the stepper and the Annotations panel read, on a worker from the first
@@ -559,7 +537,7 @@ impl Capture {
     pub fn poll_navigation(&mut self) {
         self.navigation.poll();
         self.navigation
-            .sync_aliases(self.decode.as_ref().map(|(decode, _)| decode));
+            .sync_aliases(self.decoding.decode.as_ref().map(|(decode, _)| decode));
         if let Some(id) = self.target.take() {
             match self.navigation.locate(&id) {
                 // An annotation, which locating selects in the panel.
@@ -587,7 +565,7 @@ impl Capture {
         let Some(citation) = &self.citation else {
             return;
         };
-        let result = match &mut self.decode {
+        let result = match &mut self.decoding.decode {
             Some((decoder, state)) => decoder.select_citation(state, citation),
             None => Err("The capture has no active decoder for this citation.".into()),
         };
@@ -629,7 +607,7 @@ impl Capture {
                 self.read_tables();
                 *self.viewed() = self.read_sidecar();
                 if aliases {
-                    self.restart_decode();
+                    self.decoding.restart();
                 }
             }
             Some(Landed::Discarded { aliases, tables }) => {
@@ -637,7 +615,8 @@ impl Capture {
                 self.navigation.reload(ui.ctx(), Arc::clone(&self.viewer));
                 self.read_tables();
                 *self.viewed() = self.read_sidecar();
-                self.take_back_decoders(ui.ctx(), aliases, &tables);
+                self.decoding
+                    .take_back(ui.ctx(), &self.source, &self.viewed, aliases, &tables);
             }
             Some(Landed::Saved(sidecar)) => {
                 self.carried_in = None;
@@ -680,15 +659,15 @@ impl Capture {
     /// Where the decoders differ from those last bound or written, their tables go into the
     /// document on its worker, the sidecar read first where it isn't (the web's `takeRecipe`).
     fn take_recipe(&mut self, ctx: &egui::Context) {
-        let Some((decode, _)) = &self.decode else {
+        let Some((decode, _)) = &self.decoding.decode else {
             return;
         };
         let recipe = decode.recipe();
-        if recipe == self.recipe {
+        if recipe == self.decoding.recipe {
             return;
         }
         let text = annotations::recipe_text(&recipe.to_tables());
-        self.recipe = recipe;
+        self.decoding.recipe = recipe;
         self.write_recipe(ctx, text);
     }
 
@@ -716,26 +695,6 @@ impl Capture {
                     carried: self.carried_in.clone(),
                 },
             );
-        }
-    }
-
-    /// After a Discard, the decode takes the decoders the sidecar's `[[decode]]` tables give, none
-    /// where it has none, starting again where the reader had changed them; `Capture::recipe`
-    /// takes them too, so nothing is written back. Where the decoders are the sidecar's, it
-    /// starts again only where the aliases changed, as after any change.
-    fn take_back_decoders(&mut self, ctx: &egui::Context, aliases: bool, tables: &[Analysis]) {
-        let Some((decode, _)) = &self.decode else {
-            return;
-        };
-        let recipe = Recipe::from_tables(tables).unwrap_or_else(|error| {
-            self.decode_problem = Some(error.to_string());
-            Recipe::default()
-        });
-        let bound = decode.recipe();
-        if bound != recipe {
-            self.start_decode(ctx, recipe);
-        } else if aliases {
-            self.start_decode(ctx, bound);
         }
     }
 
@@ -776,7 +735,7 @@ impl Capture {
     /// decoders on it; on a recording, a sidecar carried into it isn't saved yet.
     pub fn editing_changed(&self) -> bool {
         match self.editing.document() {
-            Some(d) if d.held() => d.notes() > 0 || !self.recipe.analyses.is_empty(),
+            Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
             None => self.carried_in.is_some(),
         }
@@ -845,14 +804,14 @@ impl Capture {
     /// Decodes `recipe`, as a decoder added in the decoder dialog does.
     #[cfg(test)]
     pub fn decode_with(&mut self, ctx: &egui::Context, recipe: Recipe) {
-        self.start_decode(ctx, recipe);
+        self.decoding.start(ctx, &self.source, &self.viewed, recipe);
     }
 
     /// The span on the axis of the decoded item `citation` names, selected and shown, as `--at`
     /// shows one, once the decode finds it; why it can't where the decode refused.
     #[cfg(test)]
     pub fn decoded_span(&mut self, citation: &str) -> Result<Option<Range<i64>>, String> {
-        let (decode, state) = self.decode.as_mut().ok_or("no decode")?;
+        let (decode, state) = self.decoding.decode.as_mut().ok_or("no decode")?;
         let span = decode.select_citation(state, citation)?;
         if let Some(span) = &span {
             self.focus_span(span.clone());
@@ -862,15 +821,21 @@ impl Capture {
 
     /// The decode and its view's state, and the decoders as last bound or written.
     #[cfg(test)]
-    pub fn decoding(&self) -> Option<(&Decode, &DecodeState, &Recipe)> {
-        let (decode, state) = self.decode.as_ref()?;
-        Some((decode, state, &self.recipe))
+    pub fn decoding(
+        &self,
+    ) -> Option<(
+        &escapement_tickwave_egui::Decode,
+        &escapement_tickwave_egui::DecodeState,
+        &Recipe,
+    )> {
+        let (decode, state) = self.decoding.decode.as_ref()?;
+        Some((decode, state, &self.decoding.recipe))
     }
 
     /// How many decodes have started, or started again in place.
     #[cfg(test)]
     pub fn starts(&self) -> usize {
-        self.starts
+        self.decoding.starts
     }
 
     /// The viewer the graph reads.
@@ -1031,77 +996,6 @@ impl Capture {
         Line(parts).show(ui, palette);
     }
 
-    fn start_decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
-        let source = self.source.clone();
-        #[cfg(test)]
-        let path = self.path();
-        let viewed = Arc::clone(&self.viewed);
-        let shape = Arc::clone(&self.decoded_shape);
-        self.recipe = recipe.clone();
-        #[cfg(test)]
-        {
-            self.starts += 1;
-        }
-        let decode = Decode::start(
-            ctx,
-            DecodeOptions::default(),
-            registry(),
-            recipe,
-            move || {
-                let recording = Recording::open(source.bytes()?, Cache::new(DECODE_CACHE_BYTES))?;
-                // The sidecar the viewer reads as the decode opens, not as it started.
-                let sidecar = viewed.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                #[cfg(test)]
-                tests::opened(&path, sidecar.as_deref());
-                let recording = match &sidecar {
-                    Some(sidecar) => recording.with_sidecar(&sidecar.hand, &sidecar.included())?,
-                    None => recording,
-                };
-                let shape = shape.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                Ok(Arc::new(match shape.is_empty() {
-                    true => recording,
-                    false => recording.shaped(&shape)?,
-                }))
-            },
-        );
-        self.decode = Some((decode, DecodeState::default()));
-        self.record_shown = false;
-    }
-
-    /// Binds the decode again in place (`Decode::restart`): its opener reads the sidecar and the
-    /// shape as they are now, and the panel, the dialog and what the decode started with stay. The
-    /// item selected stays where the recording opened now holds it.
-    fn restart_decode(&mut self) {
-        if let Some((decode, state)) = &mut self.decode {
-            #[cfg(test)]
-            {
-                self.starts += 1;
-            }
-            decode.restart(state);
-        }
-    }
-
-    /// The decode reads the shaped capture as Save's recording holds it: where the shape differs
-    /// from the one it read with, it binds again with it, but not while a drag is under way or a
-    /// key that moves a grip or a trim bar is held. A drag or a held key restarts it once, as it
-    /// ends, wherever the focus is by then, and a typed Time as it lands.
-    fn shape_decode(&mut self, ctx: &egui::Context) {
-        let Some(shaping) = &self.shaping else {
-            return;
-        };
-        let mut shape = shaping.as_saved();
-        shape.retain(|s| s.channel < self.channels.len());
-        let held = ctx.dragged_id().is_some()
-            || ctx.input(|i| SHAPING_KEYS.iter().any(|&k| i.key_down(k)));
-        let mut read = self.decoded_shape.lock().unwrap_or_else(|e| e.into_inner());
-        if held || *read == shape {
-            return;
-        }
-        *read = shape;
-        drop(read);
-        self.restart_decode();
-    }
-
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         ui.menu_button("Channels", |ui| {
             egui::ScrollArea::vertical()
@@ -1151,29 +1045,7 @@ impl Capture {
                 });
         });
         ui.menu_button("Decoders", |ui| {
-            let start = match &mut self.decode {
-                Some((decode, _)) if decode.failure().is_some() => {
-                    ui.button("Start with no decoders").clicked()
-                }
-                Some((decode, state)) => {
-                    decode.menu(ui, state);
-                    false
-                }
-                // A decode of none, its dialog open on what can be added once it binds.
-                None if ui.button("Add decoder…").clicked() => {
-                    self.decode_problem = None;
-                    self.start_decode(ui.ctx(), Recipe::default());
-                    if let Some((_, state)) = &mut self.decode {
-                        state.add_decoder(ui);
-                    }
-                    false
-                }
-                None => false,
-            };
-            if start {
-                self.decode_problem = None;
-                self.start_decode(ui.ctx(), Recipe::default());
-            }
+            self.decoding.menu(ui, &self.source, &self.viewed);
         });
         ui.toggle_value(&mut self.navigation.open, "Annotations");
         let edit = ui.add_enabled_ui(self.merging.is_none(), |ui| {
@@ -1208,18 +1080,7 @@ impl Capture {
             }
             ui.checkbox(&mut self.details_open, "Recording details");
         });
-        let decoded = match &self.decode {
-            Some((decode, state)) if state.panel.selected.is_some() => stepper::Decoded {
-                selected: decode.selected(state),
-                any: true,
-                can: [Step::Previous, Step::Next].map(|s| decode.can_step(state, s)),
-            },
-            _ => stepper::Decoded {
-                selected: None,
-                any: false,
-                can: [false; 2],
-            },
-        };
+        let decoded = self.decoding.selected();
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
         // timeline's window.
@@ -1239,7 +1100,7 @@ impl Capture {
                 self.show_annotation(&id, Some(Destination::Marker(span)))
             }
             Some(Go::Item(step)) => {
-                if let Some((decode, state)) = &mut self.decode {
+                if let Some((decode, state)) = &mut self.decoding.decode {
                     decode.step(state, step);
                 }
             }
@@ -1520,7 +1381,7 @@ impl Capture {
     pub fn carried(&self) -> Option<Carrying> {
         self.shaping.as_ref()?;
         let doc = self.editing.document()?;
-        if doc.notes() == 0 && self.recipe.analyses.is_empty() {
+        if doc.notes() == 0 && self.decoding.recipe.analyses.is_empty() {
             return None;
         }
         let (hand, header) = doc.carrying();
@@ -1711,12 +1572,13 @@ impl Capture {
             .or_else(|| self.navigation_problem.clone())
             .or_else(|| self.persistence_problem.clone())
             .or_else(|| {
-                self.decode_problem
+                self.decoding
+                    .problem
                     .as_ref()
                     .map(|p| format!("Decoders: {p}"))
             })
             .or_else(|| {
-                let (decode, _) = self.decode.as_ref()?;
+                let (decode, _) = self.decoding.decode.as_ref()?;
                 decode
                     .failure()
                     .map(|problem| format!("Decoders: {problem}"))
@@ -1807,18 +1669,21 @@ impl Capture {
     }
 
     pub fn enable_export(&mut self, enabled: bool) {
-        if let Some((_, state)) = &mut self.decode {
+        if let Some((_, state)) = &mut self.decoding.decode {
             state.panel.enable_export(enabled);
         }
     }
 
     pub fn take_export(&mut self) -> Option<Export> {
-        self.decode.as_mut()?.1.panel.take_export()
+        self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
-        self.shape_decode(ui.ctx());
+        if let Some(shaping) = &self.shaping {
+            self.decoding
+                .take_shape(ui.ctx(), shaping, self.channels.len());
+        }
         let readout_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
@@ -1846,7 +1711,7 @@ impl Capture {
             self.cursor_readout(ui, palette, readout_height, most);
             return;
         }
-        self.record_line(ui, palette);
+        self.decoding.record_line(ui, palette);
         let has_trace = !self.traces.is_empty();
         let strip_space = if has_trace {
             STRIP_HEIGHT + ui.spacing().item_spacing.y
@@ -1862,13 +1727,17 @@ impl Capture {
             .auto_shrink([true, false])
             .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
             .show(ui, |ui| {
-                let tracks = self.decode.as_ref().map_or(0.0, |(d, _)| d.tracks_height());
+                let tracks = self
+                    .decoding
+                    .decode
+                    .as_ref()
+                    .map_or(0.0, |(d, _)| d.tracks_height());
                 let place = if tracks > 0.0 {
                     Place::Beside(DECODE_PANEL_WIDTH)
                 } else {
                     Place::Nowhere
                 };
-                let under = match &self.decode {
+                let under = match &self.decoding.decode {
                     Some((_, state))
                         if tracks > 0.0
                             && !Panel::fits_beside(ui.available_width(), DECODE_PANEL_WIDTH) =>
@@ -1908,7 +1777,7 @@ impl Capture {
                 } else if self.navigation.annotated() {
                     graph = graph.notes(Notes::Always);
                 }
-                let response = if let Some((decode, state)) = &mut self.decode {
+                let response = if let Some((decode, state)) = &mut self.decoding.decode {
                     ui.add(graph.decoded(decode, state).panel(place))
                 } else {
                     ui.add(graph)
@@ -1979,27 +1848,6 @@ impl Capture {
             span,
             slots,
         })
-    }
-
-    /// The decode record line, as the web view's: why the decode record doesn't give every
-    /// analysis and how far the pass has come, in plain words, with the record's own words as its
-    /// hover text.
-    fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        let line = self.decode.as_ref().and_then(|(d, _)| d.record_line());
-        self.record_shown |= line.is_some();
-        if !self.record_shown {
-            return;
-        }
-        let height = measurements::row_height(ui, palette);
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
-            ui.set_min_size(egui::vec2(ui.available_width(), height));
-            if let Some(line) = line {
-                let job = record_job(&line.said, ui, palette);
-                ui.add(egui::Label::new(job).truncate())
-                    .on_hover_text(line.worker);
-            }
-        });
     }
 
     /// What the measurements panel reads of the capture this frame.
@@ -2214,33 +2062,6 @@ struct ViewMarks {
     slots: Vec<(&'static str, String)>,
     cursor: Option<Line>,
     span: Option<Line>,
-}
-
-/// The record line's words, its share decoded in the figures font, as the web sets it in tabular
-/// figures.
-fn record_job(said: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::LayoutJob {
-    let color = ui.visuals().weak_text_color();
-    let body = egui::TextStyle::Body.resolve(ui.style());
-    let format = |font| egui::TextFormat {
-        valign: egui::Align::Center,
-        ..egui::TextFormat::simple(font, color)
-    };
-    let mut job = egui::text::LayoutJob::default();
-    let share = said.find(" %").and_then(|at| {
-        let from = said[..at]
-            .trim_end_matches(|c: char| c.is_ascii_digit())
-            .len();
-        (from < at).then_some((from, at + " %".len()))
-    });
-    match share {
-        Some((from, to)) => {
-            job.append(&said[..from], 0.0, format(body.clone()));
-            job.append(&said[from..to], 0.0, format(palette.figures.clone()));
-            job.append(&said[to..], 0.0, format(body));
-        }
-        None => job.append(said, 0.0, format(body)),
-    }
-    job
 }
 
 #[cfg(test)]
