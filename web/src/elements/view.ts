@@ -1977,8 +1977,7 @@ export class TickwaveView extends TickwaveElement {
       this.#hoverBox = null;
       this.#hoverColumn = null;
       this.#decoding.placeWash();
-      this.#plot.hoverItem = null;
-      this.#decoding.placeBoxWash();
+      this.#decoding.hover(null);
       if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null) {
         this.#plot.hoverRow = null;
         this.#plot.hoverNote = null;
@@ -2089,17 +2088,14 @@ export class TickwaveView extends TickwaveElement {
     const column = counted && hit.area === "track" ? { analysis: hit.analysis, ...counted } : null;
     this.#hoverBox = box;
     this.#plotBox.style.cursor = note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
-    const was = this.#plot.hoverItem;
+    const was = this.#decoding.hoverItem;
     const item = box && { analysis: box.analysis, key: box.key, start: box.start };
     const wasColumn = this.#hoverColumn;
     if (wasColumn !== column && !(wasColumn && column && wasColumn.analysis === column.analysis && wasColumn.start === column.start)) {
       this.#hoverColumn = column;
       this.#decoding.placeWash();
     }
-    if (!sameItem(was, item)) {
-      this.#plot.hoverItem = item;
-      this.#decoding.placeBoxWash();
-    }
+    if (!sameItem(was, item)) this.#decoding.hover(item);
     if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote) {
       this.#plot.hoverRow = row;
       this.#plot.hoverNote = note;

@@ -438,9 +438,7 @@ export class Plot {
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
    * every track's rows. */
   decodeHeld = false;
-  /** The item under the pointer, which the view washes over the plot, and the item selected,
-   * outlined. */
-  hoverItem: Picked | null = null;
+  /** The item selected, outlined. */
   selectedItem: Picked | null = null;
   /** Called as the view is going to `window`, `width` CSS pixels of plot counted in `columns`: the
    * tracks' answer for it is asked for. */

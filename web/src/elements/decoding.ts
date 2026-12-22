@@ -10,7 +10,7 @@ import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { sameKey, countedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box } from "../render/decoded.ts";
+import { sameKey, countedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
@@ -149,6 +149,8 @@ export class Decoding {
   readonly #boxWash: HTMLElement;
   /** Its place and size as last written. */
   #boxWashAt = "";
+  /** The item under the pointer, which it lies over. */
+  #hoverItem: Picked | null = null;
   /** The recording's decode where its sidecar has `[[decode]]` tables, and the recording and tables
    * it binds. */
   #decode: ViewDecode | null = null;
@@ -267,8 +269,7 @@ export class Decoding {
     const plot = this.#plot;
     plot.decoded = NOTHING_DECODED;
     this.#trackIds = [];
-    plot.hoverItem = null;
-    this.placeBoxWash();
+    this.hover(null);
     this.selectItem(null);
     this.#panel.reset();
     this.#showRecordLine(null, true);
@@ -993,10 +994,21 @@ export class Decoding {
     this.#panel.layout(Math.max(BESIDE_LINES * PANEL_ROW, Math.min(column, screen) - chrome));
   }
 
+  /** The item under the pointer, if any. */
+  get hoverItem(): Picked | null {
+    return this.#hoverItem;
+  }
+
+  /** The pointer is on `item`, or on none. */
+  hover(item: Picked | null): void {
+    this.#hoverItem = item;
+    this.placeBoxWash();
+  }
+
   /** The wash over the item under the pointer, where the plot drew its box last. */
   placeBoxWash(): void {
     const el = this.#boxWash;
-    const item = this.#plot.hoverItem;
+    const item = this.#hoverItem;
     const b = item && this.#plot.boxOf(item);
     if (!b) {
       if (!el.hidden) el.hidden = true;
