@@ -16,6 +16,7 @@ use escapement_tickwave_format::auxiliary;
 use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_format::record::PAYLOAD_AT;
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Bytes, Cache, Recording};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -2163,29 +2164,33 @@ fn a_decode_gives_its_record_line_where_the_record_does_not_give_every_analysis(
     assert_eq!(whole.record_line(), None);
 }
 
-/// A recording read moved takes none of its decode record: the record holds the channels where
-/// the file has them. SWCLK 5 earlier keeps the recording's length, which the record is checked
-/// against. Read with no channel moved, it takes the record.
+/// A recording read moved or trimmed takes none of its decode record: the record holds the channels
+/// as the file has them. SWCLK 5 earlier, or without its first 1,000 ticks, keeps the recording's
+/// length, which the record is checked against. Read as it is, it takes the record.
 #[test]
-fn a_moved_recording_takes_no_decode_record() {
+fn a_shaped_recording_takes_no_decode_record() {
     let file = Arc::new(decoded(&fixture("identify-swd.tickwave"), SWD, SPACING));
     let recipe = Recipe::parse(SWD).unwrap();
-    let bind = |moves: Vec<(usize, i64)>| {
+    let bind = |shape: Vec<ChannelShape>| {
         let file = Arc::clone(&file);
         let open: Opening = Box::new(move || {
             let rec = Recording::open(Arc::clone(&file) as Arc<dyn Bytes>, Cache::new(64 << 20))?;
-            Ok(Arc::new(rec.moved(&moves)?))
+            Ok(Arc::new(rec.shaped(&shape)?))
         });
         Running::bind(&*open, &registry(), &recipe, &DecodeOptions::default()).unwrap()
     };
     let read = bind(vec![]);
     assert!(matches!(read.record, Record::Read { .. }) && read.held(0));
-    let moved = bind(vec![(0, -5)]);
-    assert_eq!(moved.recording.length(), read.recording.length());
-    assert!(!moved.held(0) && moved.lanes[0].overview.is_none());
-    assert_eq!(
-        moved.recorded(0),
-        "decode record: ignored, the recording is read with channels moved, and its decode \
-         record holds them where the file has them"
-    );
+    let length = read.recording.length();
+    for (by, keep) in [(-5, None), (0, Some(1_000..length))] {
+        let channel = 0;
+        let shaped = bind(vec![ChannelShape { channel, by, keep }]);
+        assert_eq!(shaped.recording.length(), length);
+        assert!(!shaped.held(0) && shaped.lanes[0].overview.is_none());
+        assert_eq!(
+            shaped.recorded(0),
+            "decode record: ignored, the recording is read with channels moved or trimmed, and its \
+             decode record holds them as the file has them"
+        );
+    }
 }

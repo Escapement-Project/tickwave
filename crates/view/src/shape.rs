@@ -6,6 +6,17 @@ use std::ops::Range;
 
 use escapement_tickwave_format::model::Ratio;
 
+/// What a shaped capture does to one channel, as `Recording::shaped` reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelShape {
+    /// Its index among `Recording::channels`.
+    pub channel: usize,
+    /// Its move along the axis, in ticks, later where positive.
+    pub by: i64,
+    /// The span of its own data it keeps, in axis ticks before the move; None keeps all of it.
+    pub keep: Option<Range<i64>>,
+}
+
 /// The least further move, in ticks, that lands an edge of the rows `moving` on an edge of the
 /// rows `others` within `reach` ticks; None where none is that near. Each row's edges are
 /// ascending, and the rows come in the order they are drawn. An edge of `moving` counts moved `by`

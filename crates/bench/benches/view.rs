@@ -17,6 +17,7 @@ use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Seen, Until};
 use escapement_tickwave_view::readouts::period_stats;
 use escapement_tickwave_view::roles::length_at;
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Answer, Bytes, Cache, MarkerQuery, NoteLane, Query, Recording};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
@@ -476,18 +477,26 @@ fn merge_clocked((rec, mut merge): (Recording, Merge)) -> usize {
 }
 
 /// The clock's DIO0 to DIO3 from their start, DIO0 moved `by` ticks later, a whole number of
-/// their source's: a merge over them as a wire source makes it.
-fn on_timeline(by: i64) -> (Recording, Merge) {
-    let rec = open(Capture::Clock).moved(&[(DIO0, by)]).unwrap();
+/// their source's, and kept but for its first `off` ticks: a merge over them as a wire source
+/// makes it.
+fn on_timeline((by, off): (i64, i64)) -> (Recording, Merge) {
+    let rec = open(Capture::Clock);
+    let shape = ChannelShape {
+        channel: DIO0,
+        by,
+        keep: (off > 0).then(|| off..rec.length()),
+    };
+    let rec = rec.shaped(&[shape]).unwrap();
     let merge = merge_of(&rec, DIO0..DIO0 + 4);
     (rec, merge)
 }
 
 // `merge_clocked` over four ports bounded on their source's timeline, as a wire source bounds
-// them: as recorded, and with DIO0 moved apart from the other three.
+// them: as recorded, with DIO0 moved apart from the other three, and with it trimmed.
 #[library_benchmark]
-#[bench::four_ports(args = (0,), setup = on_timeline)]
-#[bench::one_moved_apart(args = (1_000,), setup = on_timeline)]
+#[bench::four_ports(args = ((0, 0),), setup = on_timeline)]
+#[bench::one_moved_apart(args = ((1_000, 0),), setup = on_timeline)]
+#[bench::one_trimmed(args = ((0, 1_000),), setup = on_timeline)]
 fn merge_on_timeline((rec, mut merge): (Recording, Merge)) -> usize {
     let cancel = AtomicBool::new(false);
     let (mut groups, mut seen, mut from) = (Groups::new(), 0, 0i64);

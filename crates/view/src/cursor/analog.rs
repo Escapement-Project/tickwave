@@ -181,6 +181,7 @@ impl AnalogCursor {
         t: i64,
         cancel: &AtomicBool,
     ) -> Result<Self, Error> {
+        rec.untrimmed(channel)?;
         let d = rec.shift(channel);
         let mut cur = Self::seek_at(rec, channel, t.saturating_sub(d), cancel)
             .map_err(|e| moved_error(e, d))?;

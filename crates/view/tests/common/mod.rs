@@ -18,6 +18,23 @@ use escapement_tickwave_format::samples::value_f64;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Bytes, Cache, Recording, Ticks};
 
+/// Every recording committed under web/fixtures.
+pub const FIXTURES: [&str; 13] = [
+    "burst.tickwave",
+    "energy.tickwave",
+    "identify-jtag.tickwave",
+    "identify-swd.4k.tickwave",
+    "identify-swd.tickwave",
+    "leading-gap.tickwave",
+    "middle-gap.tickwave",
+    "overlaid.tickwave",
+    "paged-gaps.tickwave",
+    "phased.tickwave",
+    "session50-cut.tickwave",
+    "swd50-cut.tickwave",
+    "unavailable.tickwave",
+];
+
 pub fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../web/fixtures")

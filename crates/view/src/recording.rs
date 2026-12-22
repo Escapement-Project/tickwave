@@ -26,8 +26,10 @@ use escapement_tickwave_format::samples::{self, Product};
 
 use crate::bytes::{Bytes, read};
 use crate::cache::{Cache, Entry, Key, Reading, list_size};
+use crate::cursor::Cut;
 use crate::markers::{Marker, MarkerCursor, by_cursor};
 use crate::runs::{Runs, place_after};
+use crate::shape::ChannelShape;
 use crate::spans::ChannelPlace;
 #[cfg(feature = "live")]
 use escapement_tickwave_format::decode::{Block, BlockChannel, OverviewBlock};
@@ -89,6 +91,13 @@ pub enum Error {
     /// A merge bounded on a source's timeline whose ports aren't all on that one source.
     #[error("a bound on a source's timeline needs every port on that source")]
     Timeline,
+    /// A read that doesn't follow a trim (`Recording::shaped`), of a channel read trimmed or of one
+    /// derived from it.
+    #[error("channel {0} is read trimmed, and this read would show what the trim leaves out")]
+    Trimmed(usize),
+    /// A trim of a recording still being written.
+    #[error("a recording still being written can't be read trimmed")]
+    TrimLive,
     /// A grid a persistence view's fold refuses (`persistence::Fold::new`).
     #[error("the persistence view's grid: {0}")]
     Grid(String),
@@ -1056,15 +1065,16 @@ pub struct Recording {
     /// A finished file's columns over the extent that queries asked for last.
     pub(crate) wholes: crate::query::Wholes,
     pub(crate) revision: Revision,
-    /// A moved copy's moves; none where no channel moved. Every field above holds the recording
-    /// unmoved, and each public read moves its channel at its boundary.
-    moved: Option<Box<Moved>>,
-    /// The length with the moves: `length` while none moved.
-    moved_length: i64,
+    /// A shaped copy's moves and trims; none where no channel is moved or trimmed. Every field
+    /// above holds the recording as the file has it, and each public read moves its channel at its
+    /// boundary.
+    shaped: Option<Box<Shaped>>,
+    /// The length with the shape: `length` without one.
+    shaped_length: i64,
 }
 
-/// A moved copy's moves, and what it works out from them the first time it is asked.
-struct Moved {
+/// A shaped copy's moves and trims, and what it works out from them the first time it is asked.
+struct Shaped {
     /// Each channel's move along the axis, in ticks.
     moves: Vec<i64>,
     /// The part of each channel's move its mapping takes by its origin (`parts_by_origin`): the
@@ -1076,6 +1086,10 @@ struct Moved {
     /// Every marker, each on one moved channel moved with it, read the first time it is asked
     /// for.
     markers: OnceLock<Result<Markers, String>>,
+    /// Each trimmed channel's cut, in channel order. A derived channel has none of its own.
+    cuts: Vec<(usize, Cut)>,
+    /// The derived channels with a trimmed operand.
+    over_cut: Vec<usize>,
 }
 
 /// A recording's markers in order, and from the first's start to the latest any reaches: what
@@ -1490,8 +1504,8 @@ pub(crate) fn widen(extent: &mut Option<Range<i64>>, r: Range<i64>) {
     }
 }
 
-/// Why a reader ignores the decode record of a recording read moved.
-const MOVED_RECORD: &str = "the recording is read with channels moved, and its decode record holds them where the file has them";
+/// Why a reader ignores the decode record of a recording read shaped.
+const SHAPED_RECORD: &str = "the recording is read with channels moved or trimmed, and its decode record holds them as the file has them";
 
 /// `m` with its source's ticks placed `d` axis ticks later: `along` of them by its origin, and the
 /// rest, which `Recording::moved` keeps to a whole number of its source's ticks, on its source's
@@ -1711,8 +1725,8 @@ impl Recording {
                 listed,
             })),
             revision: Revision::new(),
-            moved: None,
-            moved_length: length,
+            shaped: None,
+            shaped_length: length,
         })
     }
 
@@ -1748,8 +1762,8 @@ impl Recording {
         markers.left_out = left_out;
         markers.decoded = resolved.pending;
         self.markers = OnceLock::from(Ok(markers));
-        if let Some(moved) = &mut self.moved {
-            moved.markers = OnceLock::new();
+        if let Some(shaped) = &mut self.shaped {
+            shaped.markers = OnceLock::new();
         }
         self.bundled = None;
         Ok(self)
@@ -1894,8 +1908,8 @@ impl Recording {
                 promises: vec![0; n],
             })),
             revision: Revision::new(),
-            moved: None,
-            moved_length: 0,
+            shaped: None,
+            shaped_length: 0,
         };
         let fresh = rec.read_since(snapshot)?;
         rec.apply(fresh);
@@ -2088,11 +2102,11 @@ impl Recording {
         live.markers_since(markers, &written_parts, &unwritten_parts);
         self.extent = OnceLock::new();
         self.sketch_extent = OnceLock::new();
-        if let Some(moved) = &mut self.moved {
-            moved.gaps.iter_mut().for_each(|g| *g = OnceLock::new());
-            moved.markers = OnceLock::new();
+        if let Some(shaped) = &mut self.shaped {
+            shaped.gaps.iter_mut().for_each(|g| *g = OnceLock::new());
+            shaped.markers = OnceLock::new();
         }
-        self.moved_length = self.length_with_moves();
+        self.shaped_length = self.length_shaped();
     }
 
     /// Ticks a second.
@@ -2103,21 +2117,28 @@ impl Recording {
     /// The ticks the recording covers, `0..length`: a finished file's length, or, live, the later
     /// of where what its writer holds ends and the writer's promise. Moved, the later of that and
     /// each moved channel's end as its footer places it: an analog channel whose list is in pages
-    /// ends at the length.
+    /// ends at the length. Trimmed, where the last of the channels' kept spans ends, each moved
+    /// with its channel, an untrimmed channel's the span the file states or the length.
     #[expect(
         clippy::misnamed_getters,
-        reason = "the `length` field is the recording's own, unmoved, which its readers work in"
+        reason = "the `length` field is the recording's own, unshaped, which its readers work in"
     )]
     pub fn length(&self) -> i64 {
-        self.moved_length
+        self.shaped_length
     }
 
     /// `length`, worked out from the places a sketch reads, which read nothing past the footer.
     /// Kept in a field so that `length` stays a bare field read: a caller's loop that reads it each
     /// time keeps its registers.
-    fn length_with_moves(&self) -> i64 {
-        if self.moved.is_none() {
+    fn length_shaped(&self) -> i64 {
+        let Some(shaped) = &self.shaped else {
             return self.length;
+        };
+        if !shaped.cuts.is_empty() {
+            let stored = self.places.len() - self.products.len();
+            return (0..stored)
+                .map(|c| self.kept_end(c).saturating_add(self.shift(c)))
+                .fold(1, i64::max);
         }
         let end = |c: usize| {
             let place = self.sketch_place(c).ok()?;
@@ -2129,15 +2150,64 @@ impl Recording {
             .fold(self.length, i64::max)
     }
 
-    /// Whether any channel moved.
-    pub(crate) fn is_moved(&self) -> bool {
-        self.moved.is_some()
+    /// The span channel `channel` is trimmed to (`shaped`), in its source's ticks; None for one
+    /// read whole.
+    pub fn trim(&self, channel: usize) -> Option<Range<i64>> {
+        self.cut(channel).map(|cut| cut.from..cut.to)
+    }
+
+    /// The axis tick where stored channel `c`'s kept span ends, unmoved: its trim's, else the one
+    /// the file states, else the length.
+    fn kept_end(&self, c: usize) -> i64 {
+        let map = match &self.places[c] {
+            Place::Digital { map, .. } | Place::Analog { map, .. } => map,
+            Place::Unavailable(_) => return self.length,
+        };
+        match (self.cut(c), self.shaping.get(c).and_then(|s| s.kept)) {
+            (Some(cut), _) => map.axis_saturating(cut.to),
+            (None, Some(kept)) => map.axis_saturating(kept.to),
+            (None, None) => self.length,
+        }
+    }
+
+    /// The axis ticks channel `c`'s cut keeps, unmoved, one at least: source ticks can share one.
+    pub(crate) fn kept_axis(&self, c: usize, cut: &Cut) -> Range<i64> {
+        let (Some(Place::Digital { map, .. }) | Some(Place::Analog { map, .. })) =
+            self.places.get(c)
+        else {
+            return 0..0;
+        };
+        let from = map.axis_saturating(cut.from);
+        from..map.axis_saturating(cut.to).max(from.saturating_add(1))
+    }
+
+    /// Whether any channel is moved or trimmed.
+    pub(crate) fn is_shaped(&self) -> bool {
+        self.shaped.is_some()
+    }
+
+    /// Stored channel `c`'s cut, where it is trimmed.
+    #[inline]
+    pub(crate) fn cut(&self, c: usize) -> Option<&Cut> {
+        let cuts = &self.shaped.as_ref()?.cuts;
+        let at = cuts.binary_search_by_key(&c, |x| x.0).ok()?;
+        Some(&cuts[at].1)
+    }
+
+    /// `Error::Trimmed` where channel `c` is trimmed, or derived from one that is: what a read that
+    /// doesn't follow a trim asks first.
+    #[inline]
+    pub(crate) fn untrimmed(&self, c: usize) -> Result<(), Error> {
+        match &self.shaped {
+            Some(s) if self.cut(c).is_some() || s.over_cut.contains(&c) => Err(Error::Trimmed(c)),
+            _ => Ok(()),
+        }
     }
 
     /// Channel `c`'s move along the axis, in ticks: 0 for one not moved.
     #[inline]
     pub(crate) fn shift(&self, c: usize) -> i64 {
-        (self.moved.as_ref())
+        (self.shaped.as_ref())
             .and_then(|m| m.moves.get(c).copied())
             .unwrap_or(0)
     }
@@ -2145,7 +2215,7 @@ impl Recording {
     /// Channel `c`'s stored mapping `m`, moved: a whole number of its source's ticks of its move
     /// on its source's timeline.
     pub(crate) fn moved_mapping(&self, c: usize, m: Mapping) -> Mapping {
-        let along = (self.moved.as_ref()).and_then(|m| m.along.get(c).copied());
+        let along = (self.shaped.as_ref()).and_then(|m| m.along.get(c).copied());
         moved_map(m, self.shift(c), along.unwrap_or(0))
     }
 
@@ -2186,7 +2256,7 @@ impl Recording {
     /// channel's is its operands'. On a recording read moved it holds the channel's move, split
     /// between its origin and its offset as `moved` says.
     pub fn mapping(&self, channel: usize) -> Result<Mapping, Error> {
-        match self.place(channel)? {
+        match self.place_whole(channel)? {
             Place::Digital { map, .. } | Place::Analog { map, .. } => {
                 Ok(self.moved_mapping(channel, *map))
             }
@@ -2199,7 +2269,7 @@ impl Recording {
 
     /// An analog or derived channel's samples the instrument lost between runs, its breaks'
     /// `lost` summed; 0 for a digital channel, one past the last, or one whose breaks don't read
-    /// (its queries say why).
+    /// or that is read trimmed (its queries say why).
     pub fn lost(&self, channel: usize) -> u64 {
         match self.place(channel).ok() {
             Some(Place::Analog { lost, .. }) => *lost,
@@ -2208,8 +2278,11 @@ impl Recording {
     }
 
     /// An analog or derived channel's samples the instrument lost before its first sample
-    /// (FORMAT.md, "Gaps"); 0 for a digital channel or one past the last.
+    /// (FORMAT.md, "Gaps"); 0 for a digital channel, one past the last or one read trimmed.
     pub fn lost_before(&self, channel: usize) -> u64 {
+        if self.untrimmed(channel).is_err() {
+            return 0;
+        }
         match self.places.get(channel) {
             Some(Place::Analog { lost_before, .. }) => *lost_before,
             _ => 0,
@@ -2217,18 +2290,24 @@ impl Recording {
     }
 
     /// An analog or derived channel's samples the instrument lost after its last sample; 0 for a
-    /// digital channel or one past the last. A live recording's is 0: only the writer's finish
-    /// states it.
+    /// digital channel, one past the last or one read trimmed. A live recording's is 0: only the
+    /// writer's finish states it.
     pub fn lost_after(&self, channel: usize) -> u64 {
+        if self.untrimmed(channel).is_err() {
+            return 0;
+        }
         match self.places.get(channel) {
             Some(Place::Analog { lost_after, .. }) => *lost_after,
             _ => 0,
         }
     }
 
-    /// A digital channel's gaps, one from tick 0 included; 0 for an analog channel. A finished
-    /// file's header states the count, so it reads nothing.
+    /// A digital channel's gaps, one from tick 0 included; 0 for an analog channel or one read
+    /// trimmed. A finished file's header states the count, so it reads nothing.
     pub fn gaps(&self, channel: usize) -> usize {
+        if self.untrimmed(channel).is_err() {
+            return 0;
+        }
         match self.places.get(channel) {
             Some(Place::Digital { gap_count, .. }) => *gap_count,
             _ => 0,
@@ -2289,7 +2368,7 @@ impl Recording {
     /// sidecar's or a writer's. Moved, they are read whole the first time, so that one whose
     /// channel moved reads at its moved tick wherever it lies in the file.
     pub(crate) fn markers_held(&self) -> Option<&Result<Markers, String>> {
-        match self.moved {
+        match self.shaped {
             None => self.markers.get(),
             Some(_) => Some(self.markers_read()),
         }
@@ -2300,10 +2379,10 @@ impl Recording {
             self.markers
                 .get_or_init(|| self.bundled_markers().map_err(annotations_cause))
         };
-        let Some(moved) = &self.moved else {
+        let Some(shaped) = &self.shaped else {
             return unmoved();
         };
-        moved.markers.get_or_init(|| {
+        shaped.markers.get_or_init(|| {
             let m = unmoved().as_ref().map_err(Clone::clone)?;
             let index: HashMap<&str, usize> = (self.channels.iter().enumerate())
                 .map(|(c, info)| (info.name.as_str(), c))
@@ -2343,14 +2422,14 @@ impl Recording {
     /// a reader to fetch with `stored`, its head first: None where it places none, or while the
     /// file is being written, and why a reader ignores it where the place lies outside the records
     /// between the preamble and the footer (`auxiliary::decode_place`), or where the recording is
-    /// read moved: the record holds a decode of its channels where the file has them.
+    /// read shaped: the record holds a decode of its channels as the file has them.
     pub fn decode_place(
         &self,
     ) -> Option<Result<escapement_tickwave_format::decode_record::Place, String>> {
         let f = self.finished()?;
         let place = escapement_tickwave_format::auxiliary::decode_place(&f.footer())?;
-        match self.is_moved() {
-            true => Some(Err(MOVED_RECORD.into())),
+        match self.is_shaped() {
+            true => Some(Err(SHAPED_RECORD.into())),
             false => Some(place),
         }
     }
@@ -2400,7 +2479,8 @@ impl Recording {
     /// widened by the samples lost before the first and after the last, and by the markers. A
     /// finished file's markers' span comes from its parts table and its bundle, no part read,
     /// until every marker is read. A recording with no analog sample takes its digital channels'
-    /// known span instead. None before any data and any marker.
+    /// known span instead. A channel read trimmed is left out, and its queries say why. None before
+    /// any data and any marker.
     pub fn extent(&self) -> Option<Range<i64>> {
         let mut extent = self.data_extent();
         if let Some(span) = self.markers_span() {
@@ -2491,7 +2571,7 @@ impl Recording {
     pub fn known(&self, channel: usize) -> Result<ChannelPlace<'_>, Error> {
         let known = self.place(channel)?.known();
         let d = self.shift(channel);
-        let Some(moved) = self.moved.as_ref().filter(|_| d != 0) else {
+        let Some(moved) = self.shaped.as_ref().filter(|_| d != 0) else {
             return Ok(known);
         };
         Ok(match known {
@@ -2542,19 +2622,56 @@ impl Recording {
     /// of its tick share no timeline, and a decoder over them is refused. A recording read moved
     /// places no decode record (`decode_place`).
     pub fn moved(&self, moves: &[(usize, i64)]) -> Result<Recording, Error> {
+        let whole = |&(channel, by)| ChannelShape {
+            channel,
+            by,
+            keep: None,
+        };
+        self.shaped(&moves.iter().map(whole).collect::<Vec<_>>())
+    }
+
+    /// `moved`, with each listed channel trimmed to the span it keeps too: the capture as its view
+    /// shapes it, read as the recording Save writes holds it (FORMAT.md, "Moved and trimmed
+    /// channels"). A kept span's ends are the first of the channel's source's ticks at or past
+    /// them, as a merge's keep has them, held inside the channel's data. One that keeps all of it
+    /// trims nothing, nor does a derived channel's, which has the samples its operands keep.
+    ///
+    /// What a decoder reads follows the trims: a digital channel's cursors and `whole_line`,
+    /// `mapping`, `length`, `edge_total`, and `visit_frames` and `block_ranges`, which give only
+    /// the blocks that meet the kept span. An edge keeps its ordinal in the file. Every other read
+    /// of a trimmed channel, or of one derived from it, is `Error::Trimmed`. A recording still
+    /// being written takes moves alone: `Error::TrimLive`.
+    pub fn shaped(&self, shape: &[ChannelShape]) -> Result<Recording, Error> {
         let mut by = vec![0; self.places.len()];
-        for &(c, d) in moves {
-            *by.get_mut(c).ok_or(Error::NoChannel(c))? = d;
+        let mut keeps = vec![None; self.places.len()];
+        for s in shape {
+            let c = s.channel;
+            *by.get_mut(c).ok_or(Error::NoChannel(c))? = s.by;
+            keeps[c] = s.keep.as_ref();
         }
+        let mut cuts = Vec::new();
+        for (c, keep) in keeps.into_iter().enumerate() {
+            if let Some(keep) = keep
+                && let Some(cut) = self.cut_of(c, keep)?
+            {
+                cuts.push((c, cut));
+            }
+        }
+        let trimmed = |c: usize| cuts.iter().any(|x| x.0 == c);
+        let stored = self.places.len() - self.products.len();
+        let over_cut: Vec<usize> = (self.products.iter().enumerate())
+            .filter(|(_, p)| p.is_some_and(|(a, b, _)| trimmed(a) || trimmed(b)))
+            .map(|(k, _)| stored + k)
+            .collect();
         // A channel this version can't read has nothing to move.
         for (d, place) in by.iter_mut().zip(&self.places) {
             if matches!(place, Place::Unavailable(_)) {
                 *d = 0;
             }
         }
-        let any = by.iter().any(|&d| d != 0);
-        // The extent this recording found holds for a copy only where neither moved.
-        let fresh = |extent: &OnceLock<Option<Range<i64>>>| match any || self.is_moved() {
+        let any = by.iter().any(|&d| d != 0) || !cuts.is_empty();
+        // The extent this recording found holds for a copy only where neither is shaped.
+        let fresh = |extent: &OnceLock<Option<Range<i64>>>| match any || self.is_shaped() {
             true => OnceLock::new(),
             false => extent.clone(),
         };
@@ -2583,18 +2700,41 @@ impl Recording {
             sketch_extent: fresh(&self.sketch_extent),
             wholes: Default::default(),
             revision: self.revision.another(),
-            moved: any.then(|| {
-                Box::new(Moved {
+            shaped: any.then(|| {
+                Box::new(Shaped {
                     gaps: by.iter().map(|_| OnceLock::new()).collect(),
                     along: parts_by_origin(self, &by),
                     moves: by,
                     markers: OnceLock::new(),
+                    cuts,
+                    over_cut,
                 })
             }),
-            moved_length: self.length,
+            shaped_length: self.length,
         };
-        copy.moved_length = copy.length_with_moves();
+        copy.shaped_length = copy.length_shaped();
         Ok(copy)
+    }
+
+    /// Channel `c` cut to `keep`, axis ticks unmoved; None where that keeps all of it, and for a
+    /// channel with no data of its own to cut.
+    fn cut_of(&self, c: usize, keep: &Range<i64>) -> Result<Option<Cut>, Error> {
+        let stored = self.places.len() - self.products.len();
+        let map = match &self.places[c] {
+            Place::Digital { map, .. } | Place::Analog { map, .. } if c < stored => map,
+            _ => return Ok(None),
+        };
+        if self.finished().is_none() {
+            return Err(Error::TrimLive);
+        }
+        // The channel's own span, as a merge takes an input's channel (import's `own_span`).
+        let own = match self.shaping.get(c).and_then(|s| s.kept) {
+            Some(kept) => kept.from..kept.to,
+            None => map.first_at(0)..map.first_at(self.length),
+        };
+        let from = map.first_at(keep.start).max(own.start).min(own.end);
+        let to = map.first_at(keep.end).min(own.end).max(from);
+        Ok(((from, to) != (own.start, own.end)).then(|| Cut::new(from, to)))
     }
 
     /// Derived channel `k`'s operands and rule; `Error::Unavailable` for one this version can't
@@ -2611,8 +2751,15 @@ impl Recording {
     }
 
     /// Channel `channel`'s place. A finished file's channel whose list, or first operand's, is
-    /// in pages reads it the first time.
+    /// in pages reads it the first time. A place says what the file holds, so one read trimmed has
+    /// none to give: `Error::Trimmed`.
     pub(crate) fn place(&self, channel: usize) -> Result<&Place, Error> {
+        self.untrimmed(channel)?;
+        self.place_whole(channel)
+    }
+
+    /// `place` as the file has it, whatever the shape.
+    fn place_whole(&self, channel: usize) -> Result<&Place, Error> {
         let place = self.places.get(channel).ok_or(Error::NoChannel(channel))?;
         let Some(f) = self.finished() else {
             return Ok(place);
@@ -2627,7 +2774,7 @@ impl Recording {
         let listed = match channel.checked_sub(stored) {
             Some(k) => {
                 let (a, _, product) = self.product(k)?;
-                derived_place(self.place(a)?, product)
+                derived_place(self.place_whole(a)?, product)
             }
             None => {
                 let bytes = &self.bytes;
@@ -2669,6 +2816,7 @@ impl Recording {
         if !self.paged(channel) {
             return Ok(Cow::Borrowed(self.place(channel)?));
         }
+        self.untrimmed(channel)?;
         let Some(f) = self.finished() else {
             unreachable!("only a finished file's lists are in pages");
         };
@@ -2692,6 +2840,7 @@ impl Recording {
         if self.paged(channel)
             && let Some(f) = self.finished()
         {
+            self.untrimmed(channel)?;
             let slice = self.list_slice(r, f, channel, span, true)?;
             return Ok(Cow::Owned(sliced_place(&f.footer(), channel, slice)));
         }
@@ -2704,6 +2853,7 @@ impl Recording {
         if !self.paged(channel) {
             return Ok(Cow::Borrowed(self.place(channel)?));
         }
+        self.untrimmed(channel)?;
         let place = self.places.get(channel).ok_or(Error::NoChannel(channel))?;
         Ok(Cow::Owned(header_place(place, self.length)))
     }

@@ -211,6 +211,7 @@ impl Recording {
 
     /// Whether channel `channel` is digital, or why not.
     fn digital(&self, channel: usize) -> Result<(), Error> {
+        self.untrimmed(channel)?;
         match self.places.get(channel) {
             Some(Place::Digital { .. }) => Ok(()),
             Some(Place::Unavailable(why)) => Err(Error::Unavailable {

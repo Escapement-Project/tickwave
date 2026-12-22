@@ -703,7 +703,7 @@ impl Recording {
     /// recording's, which reads them whole. None where there is no marker, or the bundle doesn't
     /// read (`try_markers` says why).
     pub fn markers_span(&self) -> Option<Range<i64>> {
-        if self.bundled.is_none() || self.is_moved() {
+        if self.bundled.is_none() || self.is_shaped() {
             return self.markers_held()?.as_ref().ok()?.span.clone();
         }
         let file = self.file_annotations().ok()?;

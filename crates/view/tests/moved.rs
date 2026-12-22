@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use common::{fixture, open, tabled};
+use common::{FIXTURES, fixture, open, tabled};
 use escapement_tickwave_bench::digital_declaration;
 use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
@@ -37,23 +37,6 @@ use escapement_tickwave_view::{
 };
 
 static NEVER: AtomicBool = AtomicBool::new(false);
-
-/// Every recording committed under web/fixtures.
-const FIXTURES: [&str; 13] = [
-    "burst.tickwave",
-    "energy.tickwave",
-    "identify-jtag.tickwave",
-    "identify-swd.4k.tickwave",
-    "identify-swd.tickwave",
-    "leading-gap.tickwave",
-    "middle-gap.tickwave",
-    "overlaid.tickwave",
-    "paged-gaps.tickwave",
-    "phased.tickwave",
-    "session50-cut.tickwave",
-    "swd50-cut.tickwave",
-    "unavailable.tickwave",
-];
 
 /// Later, earlier and past tick 0, and far later.
 const MOVES: [i64; 3] = [37, -1_000, 123_456_789];

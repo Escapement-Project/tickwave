@@ -8,12 +8,13 @@ use escapement_tickwave_format::header::ChannelKind as HeaderKind;
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::Gap;
 
+use super::cut::{Cut, CutPos, Stage};
 use super::lists::{self, More};
 use super::{
     Batch, Budget, Edge, Exact, Held, Seen, Settled, Until, block_at, corrupt, hold, items_of,
     last_block, moved_batch, moved_error, place_of, promise_of, source_of, walk,
 };
-use crate::read::check;
+use crate::read::{NEVER, check};
 use crate::recording::{Error, Place, Recording, Revision, Store};
 
 #[derive(Clone, Copy, Debug)]
@@ -148,6 +149,8 @@ pub struct DigitalCursor {
     shift: i64,
     /// The channel's mapping, with the move: what the cursor gives times and its timeline by.
     map: Mapping,
+    /// Where it stands in the channel's cut, where that is trimmed.
+    cut: Option<CutPos>,
 }
 
 fn gap_bounds(gaps: &[Gap], map: &Mapping, out: &mut Vec<Boundary>) {
@@ -171,8 +174,49 @@ impl DigitalCursor {
     pub fn bounds(rec: &Recording, channel: usize) -> Result<(u32, Option<i64>), Error> {
         let f = facts(rec, channel)?;
         let offset = rec.moved_mapping(channel, f.map).offset();
-        let end = f.end.map(|e| e.saturating_add(offset));
+        let end = match rec.cut(channel) {
+            Some(cut) => Some(Self::cut_end(rec, channel, cut, &f, &NEVER)?),
+            None => f.end,
+        };
+        let end = end.map(|e| e.saturating_add(offset));
         Ok((source_of(rec, channel), end))
+    }
+
+    /// Where trimmed channel `c`'s level is last known: where its cut or its own data ends, or at
+    /// the start of a gap that reaches that.
+    fn cut_end(
+        rec: &Recording,
+        c: usize,
+        cut: &Cut,
+        f: &Facts,
+        cancel: &AtomicBool,
+    ) -> Result<i64, Error> {
+        if let Some(&end) = cut.end.get() {
+            return Ok(end);
+        }
+        let known = f.end.unwrap_or(cut.to).min(cut.to).max(cut.from);
+        let gaps = lists::gaps_at(rec, c, f.map.axis_saturating(known), &f.map, cancel)?.list;
+        let last = gaps.partition_point(|g| g.from < known).checked_sub(1);
+        let end = match last.map(|k| gaps[k]).filter(|g| g.to >= known) {
+            Some(g) => g.from.max(cut.from),
+            None => known,
+        };
+        Ok(*cut.end.get_or_init(|| end))
+    }
+
+    /// How many edges digital channel `c`'s cut keeps, counted by the ordinals at its ends.
+    pub(crate) fn kept_edges(rec: &Recording, c: usize, cut: &Cut) -> Result<u64, Error> {
+        if let Some(&n) = cut.edges.get() {
+            return Ok(n);
+        }
+        let end = Self::cut_end(rec, c, cut, &facts(rec, c)?, &NEVER)?;
+        let at = |k: i64| -> Result<u64, Error> {
+            Ok(Self::seek_source(rec, c, k, &Budget::LARGE, &NEVER)?
+                .pos
+                .next)
+        };
+        let n = at(end)?.saturating_sub(at(cut.from)?);
+        Ok(*cut.edges.get_or_init(|| n))
     }
 
     /// A cursor at the first observation at or after axis tick `t`, and the level there. On a
@@ -192,6 +236,75 @@ impl DigitalCursor {
     /// `seek` to axis tick `t` of the channel's data unmoved, on a cursor that gives its ticks
     /// unmoved.
     fn seek_at(
+        rec: &Recording,
+        channel: usize,
+        t: i64,
+        budget: &Budget,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
+        match rec.cut(channel) {
+            Some(cut) => Self::seek_cut(rec, channel, cut, t, budget, cancel),
+            None => Self::seek_whole(rec, channel, t, budget, cancel),
+        }
+    }
+
+    /// `seek_at` in the channel's cut.
+    #[cold]
+    #[inline(never)]
+    fn seek_cut(
+        rec: &Recording,
+        channel: usize,
+        cut: &Cut,
+        t: i64,
+        budget: &Budget,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
+        let f = facts(rec, channel)?;
+        let end = Self::cut_end(rec, channel, cut, &f, cancel)?;
+        let axis = |k: i64| f.map.axis_saturating(k);
+        let (mut cur, stage) = if t <= axis(cut.from) {
+            let mut cur = Self::seek_source(rec, channel, cut.from, budget, cancel)?;
+            let level = cur.pos.level.take();
+            (cur, Stage::Before(level))
+        } else if t <= axis(end) {
+            let cur = Self::seek_whole(rec, channel, t, budget, cancel)?;
+            (cur, Stage::Inside)
+        } else {
+            let mut cur = Self::seek_source(rec, channel, end, budget, cancel)?;
+            cur.pos.level = None;
+            (cur, Stage::After)
+        };
+        cur.cut = Some(CutPos {
+            from: cut.from,
+            end,
+            stage,
+        });
+        Ok(cur)
+    }
+
+    /// A cursor on the channel as the file has it, unmoved, at the first observation at or after
+    /// source tick `k`.
+    fn seek_source(
+        rec: &Recording,
+        channel: usize,
+        k: i64,
+        budget: &Budget,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
+        let map = facts(rec, channel)?.map;
+        let mut cur = Self::seek_whole(rec, channel, map.axis_saturating(k), budget, cancel)?;
+        // Source ticks before `k` can share its axis tick.
+        let u = Until::Source(k.saturating_add(map.offset()));
+        loop {
+            let b = cur.run(rec, u, budget, cancel, &mut Vec::new())?;
+            if b.reached >= u.limit() || b.taken == 0 {
+                return Ok(cur);
+            }
+        }
+    }
+
+    /// `seek_at` on the channel as the file has it.
+    fn seek_whole(
         rec: &Recording,
         channel: usize,
         t: i64,
@@ -289,6 +402,7 @@ impl DigitalCursor {
             pos,
             shift: 0,
             map,
+            cut: None,
         })
     }
 
@@ -358,7 +472,11 @@ impl DigitalCursor {
     /// Where a finished file's channel ends, on the source's timeline; None on a live
     /// recording, whose writer states it only when it finishes.
     pub fn end(&self) -> Option<i64> {
-        self.end.map(|b| self.timeline(b.source_tick))
+        let end = match self.cut {
+            Some(cut) => Some(cut.end),
+            None => self.end.map(|b| b.source_tick),
+        };
+        end.map(|k| self.timeline(k))
     }
 
     /// The level after the last observation reported; None where it is not known.
@@ -366,7 +484,7 @@ impl DigitalCursor {
         self.pos.level
     }
 
-    /// The ordinal of the next edge.
+    /// The ordinal of the next edge, among the file's.
     pub fn next_ordinal(&self) -> u64 {
         self.pos.next
     }
@@ -423,8 +541,8 @@ impl DigitalCursor {
         cancel: &AtomicBool,
         out: &mut Vec<Seen>,
     ) -> Result<Batch, Error> {
-        if self.shift != 0 {
-            return self.next_moved(rec, until, budget, cancel, out);
+        if self.shift != 0 || self.cut.is_some() {
+            return self.next_shaped(rec, until, budget, cancel, out);
         }
         let mark = out.len();
         let r = self.run(rec, until, budget, cancel, out);
@@ -434,11 +552,11 @@ impl DigitalCursor {
         r
     }
 
-    /// `next_in` on a moved channel: read unmoved, then moved. Out of line, so the unmoved read
-    /// that `Merge::run` inlines carries none of the move's work.
+    /// `next_in` on a moved or trimmed channel: read unmoved, in its cut where it has one, then
+    /// moved. Out of line, so the read that `Merge::run` inlines carries none of the shape's work.
     #[cold]
     #[inline(never)]
-    fn next_moved(
+    fn next_shaped(
         &mut self,
         rec: &Recording,
         until: Until,
@@ -447,11 +565,114 @@ impl DigitalCursor {
         out: &mut Vec<Seen>,
     ) -> Result<Batch, Error> {
         let mark = out.len();
-        let r = self.run(rec, until.back(self.shift), budget, cancel, out);
+        let back = until.back(self.shift);
+        let r = match self.cut {
+            None => self.run(rec, back, budget, cancel, out),
+            Some(cut) => {
+                let pos = self.pos.clone();
+                let r = self.run_cut(rec, cut, back, budget, cancel, out);
+                if r.is_err() {
+                    (self.pos, self.cut) = (pos, Some(cut));
+                }
+                r
+            }
+        };
         if r.is_err() {
             out.truncate(mark);
         }
         moved_batch(r, until, out, mark, self.shift)
+    }
+
+    /// `run` in the channel's cut: its start with the level there, the file's observations up to
+    /// its end, then its end. On an error the caller puts back `pos` and `cut`.
+    fn run_cut(
+        &mut self,
+        rec: &Recording,
+        mut cut: CutPos,
+        until: Until,
+        budget: &Budget,
+        cancel: &AtomicBool,
+        out: &mut Vec<Seen>,
+    ) -> Result<Batch, Error> {
+        let (map, offset, limit) = (self.unmoved, self.map.offset(), until.limit());
+        let key = |k: i64| until.key(map.axis_saturating(k), k, offset);
+        let mut taken = 0;
+        // The level at source tick `$k`, reported; or the batch ends before it, at the bound or with
+        // its budget spent.
+        macro_rules! offer {
+            ($k:expr, $level:expr) => {{
+                let (source_tick, level): (i64, Option<bool>) = ($k, $level);
+                let axis = map.axis_saturating(source_tick);
+                if key(source_tick) >= limit {
+                    let reached = limit;
+                    return Ok(Batch { taken, reached });
+                }
+                if taken >= budget.items {
+                    let reached = key(source_tick);
+                    return Ok(Batch { taken, reached });
+                }
+                out.push(match level {
+                    Some(level) => Seen::Known {
+                        source_tick,
+                        axis,
+                        level,
+                    },
+                    None => Seen::Unknown { source_tick, axis },
+                });
+                self.pos.level = level;
+                taken += 1;
+            }};
+        }
+        if let Stage::Before(level) = cut.stage {
+            // A gap's own bound at the cut's start says the level there; one known nowhere is
+            // known, low, up to its end, as a channel the instrument never knew is.
+            let at_start = self.bound_at(rec, cut.from, cancel)?;
+            match cut.end == cut.from {
+                true => offer!(cut.from, Some(false)),
+                false if !at_start => offer!(cut.from, level),
+                false => {}
+            }
+            cut.stage = Stage::Inside;
+            self.cut = Some(cut);
+        }
+        if cut.stage == Stage::Inside {
+            // Past the cut's end, the read stops there. By source ticks: some before it can share
+            // its axis tick.
+            let end = Until::Source(cut.end.saturating_add(offset));
+            let past = key(cut.end) < limit;
+            let inner = Budget {
+                items: budget.items.saturating_sub(taken),
+                ..*budget
+            };
+            let until = if past { end } else { until };
+            let b = self.run(rec, until, &inner, cancel, out)?;
+            taken += b.taken;
+            if !past {
+                return Ok(Batch {
+                    taken,
+                    reached: b.reached,
+                });
+            }
+            if b.reached < end.limit() {
+                let reached = key(b.reached.saturating_sub(offset));
+                return Ok(Batch { taken, reached });
+            }
+            offer!(cut.end, None);
+            cut.stage = Stage::After;
+            self.cut = Some(cut);
+        }
+        Ok(Batch {
+            taken,
+            reached: limit,
+        })
+    }
+
+    /// Whether the next of the file's own bounds lies at source tick `k`.
+    fn bound_at(&mut self, rec: &Recording, k: i64, cancel: &AtomicBool) -> Result<bool, Error> {
+        let mut p = self.pos.clone();
+        let next = self.bound(rec, &mut p, &mut false, cancel)?;
+        self.pos = p;
+        Ok(next.is_some_and(|b| b.source_tick == k))
     }
 
     fn run(
@@ -572,7 +793,9 @@ impl DigitalCursor {
         }
     }
 
-    /// The next boundary, reading the next window of gaps once those read are passed.
+    /// The next boundary, reading the next window of gaps once those read are passed. Inlined for
+    /// `run`, which asks it at every edge.
+    #[inline(always)]
     fn bound(
         &self,
         rec: &Recording,
@@ -650,9 +873,7 @@ pub fn whole_line(
         ..Budget::LARGE
     };
     // From the start of the channel's data, wherever its move puts it.
-    let d = rec.shift(c);
-    let cur = DigitalCursor::seek_at(rec, c, 0, &budget, cancel);
-    let mut cur = cur.map_err(|e| moved_error(e, d))?.moved_by(rec);
+    let mut cur = DigitalCursor::seek(rec, c, i64::MIN, &budget, cancel)?;
     let mut out: Vec<Stretch> = Vec::new();
     let mut open: Option<Stretch> = None;
     let mut seen = Vec::new();
