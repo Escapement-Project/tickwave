@@ -551,9 +551,11 @@ tools. Don't use them, changed or not, as another project's mark, or to suggest 
 made or endorses something it didn't. The fonts in `site/fonts/` are under the SIL Open Font
 License, each beside its text. The `tickwave` binary built with the `viewer` feature carries the
 marks and those fonts, so its crate's licence is `(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1`.
-The native viewer carries the tickwave icon and fixed instances of the same fonts, under the same
-licence. The fonts are in `crates/desktop/fonts/` beside their texts, and that crate's licence is
-`(MIT OR Apache-2.0) AND OFL-1.1`. Every `tickwave` binary carries three of them, from Hanken
-Grotesk and Martian Mono, for `tickwave render`, which sets an SVG's text in subsets of them that
-keep each font's copyright and licence notice. So the render crate's licence is
-`(MIT OR Apache-2.0) AND OFL-1.1` too, and each release archive holds the fonts' licence texts.
+The native viewer carries the tickwave icon and fixed instances of the same fonts, and the fonts
+egui falls back to, one of them under the Ubuntu Font Licence. So its crate's licence is `(MIT OR
+Apache-2.0) AND CC-BY-4.0 AND OFL-1.1 AND Ubuntu-font-1.0`. The design's fonts are in
+`crates/desktop/fonts/` beside their texts, and that crate's licence is `(MIT OR Apache-2.0) AND
+OFL-1.1`. Every `tickwave` binary carries three of them, from Hanken Grotesk and Martian Mono, for
+`tickwave render`, which sets an SVG's text in subsets of them that keep each font's copyright and
+licence notice. So the render crate's licence is `(MIT OR Apache-2.0) AND OFL-1.1` too, and each
+release archive holds the fonts' licence texts.

@@ -1,0 +1,23 @@
+# cargo-about's settings for the THIRD-PARTY-LICENSES.md beside a release's `tickwave-viewer`, as
+# the root's about.toml is for `tickwave`. Beyond the licences that takes, the viewer's TLS, its
+# Windows clipboard and the fonts egui falls back to are under the last four, each of which lets a
+# program carry them. Crates under a copyleft licence for code stay out.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "ISC",
+    "BSL-1.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+# The release's targets.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# tickwave's own crates, whose licences ship beside the binary already.
+private = { ignore = true }
