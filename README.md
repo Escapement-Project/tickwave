@@ -42,7 +42,6 @@ reader's computer.
 | `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, `tickwave render`'s drawing, and reading zips and sigrok files |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
-| `bench` | the decode benchmark: the WASM decoder against JavaScript ones, on real recordings |
 | `fuzz` | a fuzz target for each reader, for the writer, for each stack of reference protocol decoders and for their host, for the decode record and for a decoder made from its state, in a workspace of its own |
 
 ## Documents
@@ -76,8 +75,6 @@ reader's computer.
   with `tickwave render`.
 - [`site/docs/worked-example.md`](site/docs/worked-example.md): a published capture's citations,
   checked from the command line and in the viewer.
-- [`bench/README.md`](bench/README.md) and [`bench/RESULTS.md`](bench/RESULTS.md): how the benchmark
-  runs, and what it found.
 
 ## Using a release
 
