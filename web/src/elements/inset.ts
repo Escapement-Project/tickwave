@@ -232,6 +232,8 @@ export class TickwaveInset extends TickwaveElement {
       lanes: 1,
       rowHeight: 26,
       analogHeight: 56,
+      // A reader who only points at a figure would take it as doubt about the item.
+      openMark: false,
       noteRules: true,
       labelPx: 11,
     });

@@ -85,7 +85,11 @@ const STALL: f64 = 5.0;
 const STILL_LOADING: &str = "Still loading after 5 s.";
 
 #[derive(Parser)]
-#[command(version, about = "Open a tickwave capture in the native viewer")]
+#[command(
+    name = "tickwave-viewer",
+    version,
+    about = "Open a tickwave capture in the native viewer"
+)]
 struct Args {
     /// What to open: a finished .tickwave recording, a file or an http:// or https:// address; or
     /// a capture to convert, a folder or a zip, as Open… takes them.

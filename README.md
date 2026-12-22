@@ -81,13 +81,13 @@ reader's computer.
 ### The elements
 
 Each release puts the elements' files on tickwave's site, in a directory named after its version,
-such as `https://escapement-project.github.io/tickwave/v0.2.0/`. A published directory never
+such as `https://escapement-project.github.io/tickwave/v0.3.0/`. A published directory never
 changes, and its `SHA256SUMS` lists each file's SHA-256 digest. A page on any site can load the
 elements from there:
 
 ```html
-<link rel="stylesheet" href="https://escapement-project.github.io/tickwave/v0.2.0/tickwave.css">
-<script type="module" src="https://escapement-project.github.io/tickwave/v0.2.0/tickwave.js"></script>
+<link rel="stylesheet" href="https://escapement-project.github.io/tickwave/v0.3.0/tickwave.css">
+<script type="module" src="https://escapement-project.github.io/tickwave/v0.3.0/tickwave.js"></script>
 ```
 
 To serve them from the page's own host instead, copy the whole directory.
@@ -116,7 +116,7 @@ The crates aren't on crates.io, so depend on them by git, at a release's tag:
 
 ```toml
 [dependencies]
-escapement-tickwave-format = { git = "https://github.com/Escapement-Project/tickwave", tag = "v0.2.0" }
+escapement-tickwave-format = { git = "https://github.com/Escapement-Project/tickwave", tag = "v0.3.0" }
 ```
 
 `escapement-tickwave-view` and `escapement-tickwave-egui` come the same way. Which one you want
@@ -209,26 +209,7 @@ cargo +nightly fuzz run reader corpus/reader seeds/reader -- \
 cargo run --no-default-features --bin show -- <input>   # the file an input builds, as read
 ```
 
-The protocol decoder targets take a structured input too. Their seeds, like the writer's, are a
-few fixed strings of bytes, which they read as inputs. `decode_swd`, `decode_jtag` and
-`decode_cjtag` build the lines a stack of reference decoders reads, and `host` builds the decoders
-it runs:
-
-```sh
-mkdir -p corpus/decode_swd
-cargo +nightly fuzz run decode_swd corpus/decode_swd -- \
-    -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=10
-```
-
-`restore` makes one of those stacks' decoders from arbitrary bytes, as a decode record's
-checkpoint would, then runs the stack. `seeds` writes its seeds from the states the decoders wrote
-on the three decoder targets' seeds, and on a sample of their corpora where those exist:
-
-```sh
-mkdir -p corpus/restore
-cargo +nightly fuzz run restore corpus/restore seeds/restore -- \
-    -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=10
-```
+Each file in `fuzz/fuzz_targets/` says what its target reads and what must hold.
 
 ### Checks for a change
 

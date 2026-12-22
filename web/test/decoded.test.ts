@@ -91,6 +91,7 @@ function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, p
     measure: () => 0,
     font: () => "",
     labelPx: 12,
+    openMark: true,
     roleColour: () => null,
     selected: null,
   };
@@ -191,6 +192,7 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
     measure,
     font: () => "",
     labelPx: 12,
+    openMark: true,
     roleColour: () => null,
     selected: null,
   };
@@ -223,6 +225,7 @@ test("a wire analysis's parts row is named in the names column, in a lane of its
     measure,
     font: () => "",
     labelPx: 12,
+    openMark: true,
     roleColour: () => null,
     selected: null,
   });
@@ -307,13 +310,16 @@ const answer = (items: ItemAnswer[] | null, rows: DensityRow[] | null = null): L
 });
 
 test("an unknown end breaks the visible right border and marks it only where there is room", () => {
-  for (const [open, provisional, start, cut, end] of [
-    [true, false, 0, null, 150],
-    [true, false, 98, null, 150],
-    [false, false, 0, null, 150],
-    [true, true, 0, null, 150],
-    [false, false, 0, "gap", 100],
-    [false, false, 0, "recording-end", 150],
+  for (const [open, provisional, start, cut, end, openMark] of [
+    [true, false, 0, null, 150, true],
+    [true, false, 98, null, 150, true],
+    [false, false, 0, null, 150, true],
+    [true, true, 0, null, 150, true],
+    [false, false, 0, "gap", 100, true],
+    [false, false, 0, "recording-end", 150, true],
+    // An inset's: the break alone, and a slash where the recording doesn't show the end.
+    [true, false, 0, null, 150, false],
+    [false, false, 0, "gap", 100, false],
   ] as const) {
     const { ctx, texts } = recorder();
     const lines: number[][] = [];
@@ -324,11 +330,11 @@ test("an unknown end breaks the visible right border and marks it only where the
       answers: [{ lane, columns: { x0: 0, per: 1, count: 100 } }],
       plotLeft: 0, plotRight: 100, view: { start: 0, end: 100 },
       timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
-      font: () => "", labelPx: 12, roleColour: () => null, selected: null,
+      font: () => "", labelPx: 12, openMark, roleColour: () => null, selected: null,
     });
     assert.equal(boxes.length, 1);
     const mark = texts.find((t) => t.text === "?");
-    assert.equal(!!mark, open && !provisional && start === 0);
+    assert.equal(!!mark, openMark && open && !provisional && start === 0);
     if (mark) assert.ok(mark.x > 85 && mark.x < 100);
     if (!start) assert.equal(texts.find((t) => t.text === "state")?.x, 3);
     const slash = cut !== null && end <= 100;
@@ -373,6 +379,7 @@ test("a row of more than one lane is bracketed beside the plot down its lanes, n
       measure,
       font: () => "",
       labelPx: 12,
+      openMark: true,
       roleColour: () => null,
       selected: null,
     });
@@ -436,6 +443,7 @@ test("a crowded track draws its summary rows' items as boxes beside its other ro
       measure: () => 0,
       font: () => "",
       labelPx: 12,
+      openMark: true,
       roleColour: () => null,
       selected,
     };

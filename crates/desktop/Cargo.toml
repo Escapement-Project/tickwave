@@ -1,6 +1,6 @@
 [package]
 name = "escapement-tickwave-desktop"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 # The fonts in fonts/ are under the SIL Open Font License, each family's text beside its files.
 license = "(MIT OR Apache-2.0) AND OFL-1.1"

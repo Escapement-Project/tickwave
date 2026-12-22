@@ -1,13 +1,13 @@
 [package]
 name = "escapement-tickwave-import"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-escapement-tickwave-format = { version = "0.2.0", path = "../format" }
+escapement-tickwave-format = { version = "0.3.0", path = "../format" }
 memmap2 = "0.9.12"
 rc-zip = { version = "5.4.1", default-features = false, features = ["deflate"] }
 rust-ini = "0.21.3"

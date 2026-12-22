@@ -218,6 +218,7 @@ export interface DrawTracks {
   readonly measure: (text: string, font: string) => number;
   readonly font: (px: number, weight?: number, family?: string) => string;
   readonly labelPx: number;
+  readonly openMark: boolean;
   /** A role's colour, by its name; null for none. */
   readonly roleColour: (name: string) => string | null;
   readonly selected: Picked | null;
@@ -551,9 +552,9 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
       ctx.lineTo(x1 - inset, y1 - inset);
       ctx.lineTo(x1 - inset, mid + PAD);
       ctx.stroke();
-      const symbol = cut ? "/" : "?";
+      const symbol = cut ? "/" : d.openMark ? "?" : "";
       const mark = d.measure(symbol, labelFont);
-      if (mark <= room) {
+      if (symbol && mark <= room) {
         texts.push([labelFont, p.ink, "right", symbol, x1 - PAD, mid + 4]);
         room -= mark + PAD;
       }

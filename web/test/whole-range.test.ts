@@ -20,6 +20,7 @@ async function plotOf(source: MemorySource, shown: number[], texts: string[]): P
     lanes: 0,
     rowHeight: 26,
     analogHeight: 56,
+    openMark: true,
     noteRules: false,
     labelPx: 11,
   });

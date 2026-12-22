@@ -7,7 +7,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { squeezeFor } from "../src/render/fit.ts";
 
 const PAGE = "/e2e/pages/aliases.html";
@@ -1045,4 +1045,34 @@ test("an inset's first frame lays its window's lanes afresh, whatever the window
   expect(first?.stretches.length, "stretches in the window drawn first").toBeGreaterThan(1);
   // Laid afresh, the stretches, each meeting the next, alternate from the row's first lane.
   expect(first!.stretches.map(([, lane], k) => lane - (k % 2))).toEqual(first!.stretches.map(() => 5));
+});
+
+test("an item that runs past an inset's window has a break in its edge and no question mark, which the view gives it", async ({ page }) => {
+  test.skip(!existsSync("fixtures/cjtag.record.tickwave"), "needs target/release/tickwave: scripts/generate.ts writes the fixture with it");
+  await page.addInitScript(() => {
+    const w = window as unknown as { texts: Set<string> };
+    w.texts = new Set();
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
+      w.texts.add(text);
+      return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
+    };
+  });
+  // The scan format in force runs on past the frame the inset shows.
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/cjtag.record.tickwave"], { encoding: "utf8" }))![0];
+  const sidecar = `format = "tickwave-annotations/1.1"\nrecording_id = "${id}"\n\n${readFileSync("fixtures/cjtag.recipe.toml", "utf8")}`;
+  await page.route("**/fixtures/cjtag.annotations.toml", (r) => r.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  const source = "src=fixtures/cjtag.record.tickwave&annotations=fixtures/cjtag.annotations.toml";
+  const texts = () => page.evaluate(() => [...(window as unknown as { texts: Set<string> }).texts]);
+  const format = expect.stringMatching(/^OScan1/);
+
+  await page.goto(`/e2e/pages/inset.html?${source}&annotation=cjtag/frame/12675`);
+  await settled(page.locator("#i"));
+  await expect.poll(texts).toContainEqual(format);
+  expect(await texts()).not.toContain("?");
+
+  await page.goto(`/e2e/pages/view.html?open&${source}&window=12500%2013300`);
+  await settled(page.locator("#v"));
+  await expect.poll(texts).toContainEqual(format);
+  expect(await texts()).toContain("?");
 });

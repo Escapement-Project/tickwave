@@ -243,10 +243,10 @@ them. It reads each analysis once that analysis's own run will start nothing mor
 before the analyses stacked on it get there, so the wire's items draw first. Until then an analysis
 draws what it drew before, so the tracks fill in and nothing goes blank while a window settles.
 
-An item still open when an exact window stops decoding has a break in its box's right edge
-and a question mark where it fits. The forward pass can close a summary in the same window.
-For other items, such as a TAP state or a WAIT run, the end stays unknown until a new
-window reads far enough to find it.
+An item still open when an exact window stops decoding has a break in its box's right edge and,
+outside an inset, a question mark where it fits. The forward pass can close a summary in the same
+window. For other items, such as a TAP state or a WAIT run, the end stays unknown until a new window
+reads far enough to find it.
 
 A slash in place of the question mark means the recording doesn't show the end.
 The tip and Selected say “end not recorded (gap)” or “end not recorded (recording ended)”.

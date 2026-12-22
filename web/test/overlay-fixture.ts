@@ -77,6 +77,7 @@ export async function drawn(
     lanes: 0,
     rowHeight: 26,
     analogHeight: 56,
+    openMark: true,
     noteRules: false,
     labelPx: 11,
   });
