@@ -930,11 +930,11 @@ fn a_merges_decode_reads_a_trim_where_save_cuts_it() {
                 _ => false,
             })
         });
-        let found = (0..20).any(|_| {
-            quiet(&mut app, &ctx);
-            let capture = app.capture.as_mut().unwrap();
-            matches!(capture.decoded_span(first), Ok(Some(_)))
-        });
-        assert_eq!(found, there, "kept from {past} merged ticks past");
+        let found = decoded(&mut app, &ctx, first);
+        assert_eq!(
+            found.is_ok(),
+            there,
+            "kept from {past} merged ticks past: {found:?}"
+        );
     }
 }
