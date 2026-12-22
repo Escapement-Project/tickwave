@@ -3856,17 +3856,33 @@ fn the_list_lists_a_selected_sessions_span_for_the_analysis_it_lists() {
 /// recording's tables back, and "Use my settings" the reader's.
 #[test]
 fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let mut h = configuring(SWD, 0..1_000_000);
+    // Each binding opens the recording: counted, since a worker can bind before a frame sees it.
+    let opened = Arc::new(AtomicUsize::new(0));
+    let (open, by_worker) = (opening(fixture()), Arc::clone(&opened));
+    h.state_mut().decode = Decode::start(
+        &h.ctx.clone(),
+        DecodeOptions::default(),
+        registry(),
+        Recipe::parse(SWD).unwrap(),
+        move || {
+            by_worker.fetch_add(1, Ordering::Relaxed);
+            open()
+        },
+    );
     let running = |d: &Decode| matches!(d.progress(), Progress::Running(_));
     stepped(&mut h, "bound", running);
     h.run_steps(2);
     super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     let mine = h.state().decode.recipe();
     assert_ne!(mine, Recipe::parse(SWD).unwrap());
+    stepped(&mut h, "bound with the reader's", running);
+    let before = opened.load(Ordering::Relaxed);
     let state = h.state_mut();
     state.decode.restart(&mut state.decoded);
-    assert!(!running(&h.state().decode), "binding again");
     stepped(&mut h, "bound again", running);
+    assert_eq!(opened.load(Ordering::Relaxed), before + 1, "opened again");
     h.run_steps(2);
     assert_eq!(h.state().decode.recipe(), mine, "the reader's analyses");
     super::from_host(&mut h, "Use the recording's settings");
