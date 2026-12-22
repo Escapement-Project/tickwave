@@ -230,8 +230,10 @@ test("the paint field offers the roles the sidecar declares, and a paint naming 
   await expect(problem).toContainText("The sidecar wouldn't check with that change:");
   await expect(problem.locator("li")).toHaveText(['annotation 2: paint "nowhere" names no role the sidecar declares']);
   expect(await handed(view)).toBe(SIDECAR);
-  // A declared one goes in.
+  // A declared one goes in. Firefox lists it under the field, and a press that closes the list
+  // reaches nothing else, so the field is left first.
   await page.locator("#note-paint").fill("target");
+  await page.keyboard.press("Tab");
   await page.locator("#note-apply").click();
   await expect(problem).toBeHidden();
   await expect.poll(() => handed(view)).toContain('paint = "target"');
