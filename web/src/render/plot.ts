@@ -372,9 +372,9 @@ export type AliasNotes = ReadonlyMap<string, { readonly anchor: number; readonly
 export class Plot {
   readonly canvas: HTMLCanvasElement;
   readonly #ctx: CanvasRenderingContext2D;
-  config: PlotConfig;
-  info: RecordingInfo | null = null;
-  tracks: Track[] = [];
+  readonly config: PlotConfig;
+  #info: RecordingInfo | null = null;
+  #tracks: readonly Track[] = [];
   /** The name a channel shows under, by its recorded name, where the page renamed it. */
   shownNames: ReadonlyMap<string, string> = new Map();
   #annotations: Resolved | null = null;
@@ -393,22 +393,22 @@ export class Plot {
   grip = 0;
   /** Rows' kept spans, by channel index, in the plot's ticks: the trace outside one fades, as the
    * part a trim leaves out. */
-  kept = new Map<number, { from: number; to: number }>();
+  readonly kept = new Map<number, { readonly from: number; readonly to: number }>();
   /** Each channel's group, by channel index: a row whose group differs from the row above's gets a
    * head band with the group's name. Empty: no heads. */
-  groups = new Map<number, string>();
+  groups: ReadonlyMap<number, string> = new Map();
   #palette: Palette | null = null;
   /** Where a row's fills are put before they are drawn (`#drawFills`): a few strips, each holding
    * one piece's fills in one colour, the one used last first. */
   #strips: { ctx: CanvasRenderingContext2D; holds: Fills | null; colour: string }[] = [];
-  layout: Layout | null = null;
+  #layout: Layout | null = null;
   #view = { start: 0, end: 1 };
   /** A zoom step under way: the window drawn goes from `from` to `to` over `ms` from `t0`. */
   #ease: { from: { start: number; end: number }; to: { start: number; end: number }; t0: number; ms: number } | null = null;
   /** How long the last three draws took, in milliseconds, the last first. */
   #drawn = [0, 0, 0];
-  cursors: { a: number | null; b: number | null } = { a: null, b: null };
-  selection: { start: number; end: number } | null = null;
+  cursors: { readonly a: number | null; readonly b: number | null } = { a: null, b: null };
+  selection: { readonly start: number; readonly end: number } | null = null;
   hoverRow: number | null = null;
   /** A row tall enough for the reading inside it, which the pointer doesn't wash. */
   tallRow: number | null = null;
@@ -448,13 +448,13 @@ export class Plot {
   /** The boxes the tracks drew last. */
   #boxes: Box[] = [];
   /** Row heights the reader set, by channel index; the others take the config's. */
-  heights = new Map<number, number>();
+  readonly heights = new Map<number, number>();
   /** Overlaid rows' heights the reader set, by the overlay's index: whichever of its channels a
    * view shows, the row keeps it. */
-  overlayHeights = new Map<number, number>();
+  readonly overlayHeights = new Map<number, number>();
   /** Value ranges the reader set for analog rows, by channel index; the others show the whole. An
    * overlaid row's traces each have theirs, the same under a shared scale. */
-  ranges = new Map<number, ValueRange>();
+  readonly ranges = new Map<number, ValueRange>();
   /** The overlays the sidecar declares, their channels by index: those with two or more channels
    * the plot shows and can read draw in one row (`rows`, overlay.ts). */
   overlays: readonly Overlay[] = [];
@@ -466,7 +466,7 @@ export class Plot {
   laneFilter: ReadonlySet<string> | null = null;
   /** Traces and notes are drawn only left of this x (CSS px); null draws everything. */
   reveal: number | null = null;
-  notes: NoteOut[] = [];
+  #notes: readonly NoteOut[] = [];
   onDraw: (() => void) | null = null;
   /** Called as a frame begins, once, when the element should lay the plot out again (`resize`):
    * the layout was held for analog rows' bases that are all in now, or rows it gave no whole range
@@ -503,8 +503,26 @@ export class Plot {
     this.config = config;
   }
 
+  get info(): RecordingInfo | null {
+    return this.#info;
+  }
+
+  get tracks(): readonly Track[] {
+    return this.#tracks;
+  }
+
+  /** What the last `resize` laid out; null before one, and from a new recording until the next. */
+  get layout(): Layout | null {
+    return this.#layout;
+  }
+
+  /** The lane's notes as the last frame drew them. */
+  get notes(): readonly NoteOut[] {
+    return this.#notes;
+  }
+
   setRecording(source: Source, info: RecordingInfo, channels: readonly number[]): void {
-    this.info = info;
+    this.#info = info;
     // The rows this replaces may still be reading. What they find, or fail to, is not about these.
     const tracks: Track[] = channels.map(
       (i) =>
@@ -528,8 +546,8 @@ export class Plot {
           },
         ),
     );
-    this.tracks = tracks;
-    this.layout = null;
+    this.#tracks = tracks;
+    this.#layout = null;
   }
 
   /** Whether every analog row's base is in: landed, null or failed. */
@@ -977,7 +995,7 @@ export class Plot {
     });
     this.#slideTracks(decoded);
     const axisTop = top + 2;
-    this.layout = {
+    this.#layout = {
       width,
       height: Math.ceil(this.config.axis ? axisTop + AXIS_HEIGHT : top + 4),
       plotLeft,
@@ -992,22 +1010,22 @@ export class Plot {
     this.#dpr = Math.max(1, globalThis.devicePixelRatio || 1);
     if (this.#held) {
       this.invalidate();
-      return this.layout;
+      return this.#layout;
     }
     // Setting a canvas's size clears it, even to the size it has, and the page can paint before the
     // next frame draws: a row dragged taller would flash blank. So keep a bitmap that still fits,
     // and draw a new one at once.
     const w = Math.round(width * this.#dpr);
-    const h = Math.round(this.layout.height * this.#dpr);
+    const h = Math.round(this.#layout.height * this.#dpr);
     this.canvas.style.width = `${width}px`;
-    this.canvas.style.height = `${this.layout.height}px`;
+    this.canvas.style.height = `${this.#layout.height}px`;
     if (w !== this.canvas.width || h !== this.canvas.height) {
       this.canvas.width = w;
       this.canvas.height = h;
       if (!this.#inFrame) this.drawNow();
     }
     this.invalidate();
-    return this.layout;
+    return this.#layout;
   }
 
   // Coordinates --------------------------------------------------------------------------------
@@ -1257,7 +1275,7 @@ export class Plot {
     const lane = this.laneNotes();
     const noteIns = this.noteIns(lane);
     const noteFont = this.#font(this.config.labelPx);
-    this.notes = this.config.lanes > 0 && l.laneHeight > 0
+    this.#notes = this.config.lanes > 0 && l.laneHeight > 0
       ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, this.config.lanes, (s) => this.measure(s, noteFont))
       : [];
 
@@ -1711,7 +1729,7 @@ export class Plot {
 
   /** Channel `index` moved by `by` ticks, as `info` now has it: its row's tiles move with it. */
   moveChannel(info: RecordingInfo, index: number, by: number): void {
-    this.info = info;
+    this.#info = info;
     for (const t of this.tracks) if (t.index === index) t.moveBy(info.channels[index], by);
     this.invalidate();
   }
