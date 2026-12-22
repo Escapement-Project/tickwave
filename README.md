@@ -209,26 +209,7 @@ cargo +nightly fuzz run reader corpus/reader seeds/reader -- \
 cargo run --no-default-features --bin show -- <input>   # the file an input builds, as read
 ```
 
-The protocol decoder targets take a structured input too. Their seeds, like the writer's, are a
-few fixed strings of bytes, which they read as inputs. `decode_swd`, `decode_jtag` and
-`decode_cjtag` build the lines a stack of reference decoders reads, and `host` builds the decoders
-it runs:
-
-```sh
-mkdir -p corpus/decode_swd
-cargo +nightly fuzz run decode_swd corpus/decode_swd -- \
-    -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=10
-```
-
-`restore` makes one of those stacks' decoders from arbitrary bytes, as a decode record's
-checkpoint would, then runs the stack. `seeds` writes its seeds from the states the decoders wrote
-on the three decoder targets' seeds, and on a sample of their corpora where those exist:
-
-```sh
-mkdir -p corpus/restore
-cargo +nightly fuzz run restore corpus/restore seeds/restore -- \
-    -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=10
-```
+Each file in `fuzz/fuzz_targets/` says what its target reads and what must hold.
 
 ### Checks for a change
 

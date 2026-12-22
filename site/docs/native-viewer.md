@@ -277,31 +277,15 @@ and it takes the plot's place at the plot's height. A view that needs more room 
 plot scrolls. Choose None to go back to the plot as you left it, with its window, cursors and
 selection.
 
-### Reading one
+[Persistence views](viewer.md#persistence-views) in the browser viewer's guide says how to read a
+view, and how to move and measure in it. The native viewer differs in these:
 
-Each digital trace has a row of its own, and the analog and derived traces share one, with a label,
-a key and a scale, as channels the sidecar overlays do. A trace on a channel this version can't read
-takes no row, and the key says it's unavailable. The time axis gives the time from the anchor, and a
-rule across the rows marks 0, where each occurrence lies. The view folds the occurrences in from the
-recording's start and grows denser as it goes, and the key under the time axis counts them in. A
-view whose anchor, `paint` or `span` needs decoded items folds what the decoders give as they give
-it, and its key says what it waits for meanwhile. Point at a trace, and the reading beside the
-pointer gives the time from the anchor and how many of the occurrences passed through that pixel,
-with their share.
-
-### Moving and measuring
-
-A view takes the plot's gestures and keys, inside the window around each occurrence. Turn the wheel
-to zoom, and drag or Shift-scroll to move along it; with the view focused, ← and → move and ↑ and ↓
-zoom. The view stretches what it shows at once, then folds again at the new zoom once you stop.
-Home, or Fit the window around each occurrence in the View menu, shows the whole window again, and
-each analog trace's whole range. A double click or Enter on the analog row's scale fits it to the
-values the fold has met. A click places A, then B, but a cursor doesn't snap to an edge. Drag along
-the time axis, Shift-drag on the rows, or drag anywhere with Select on to select a span. The readout
-gives A and B from the anchor and B − A, and Measurements gives the selection's start and end from
-the anchor and its duration. Clear, or Escape with the view focused, removes them, and Copy copies
-those lines. While a view shows, the stepper, the overview strip and the decoded tracks keep their
-room and draw nothing. A view shows its own traces, whichever channels Channels shows, even none.
+- The key is under the time axis.
+- Fit the window around each occurrence is in the View menu.
+- Measurements gives a selection's start and end from the anchor, and its duration.
+- The stepper, the overview strip and the decoded tracks keep their room and draw nothing while a
+  view shows.
+- A view shows its own traces, whichever channels Channels shows, even none.
 
 ## Shaping and saving a capture
 
@@ -349,11 +333,8 @@ sidecar bundled in it instead, the recording opens with it as its own, and the b
 saved in it holds what it carried. Shape again asks before it drops notes on the saved recording
 that aren't saved.
 
-Decoders on a shaped capture read its channels moved, as the plot draws them and as the recording
-Save writes holds them. They start again once a move settles: when you let go of a grip, release ←
-or →, or finish typing a Time. The panel, its dialog and the decoders as you set them stay. A
-decoded item's citation follows its channels' ticks, so an item selected on a channel you moved is
-no longer there: nothing is selected, and Selected says "The change leaves no such item here."
+Decoders on a shaped capture read its channels moved, as they do [in a
+browser](converter.md#converting-in-a-browser).
 
 ## Merging
 
