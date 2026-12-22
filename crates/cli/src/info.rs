@@ -421,7 +421,7 @@ mod tests {
     use escapement_tickwave_import::merge;
 
     use super::*;
-    use crate::merge_files;
+    use crate::merge::merge_files;
 
     /// A recording's bytes as an input that keeps the spans it reads.
     struct Counted {
