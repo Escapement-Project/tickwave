@@ -31,10 +31,18 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use escapement_tickwave_format::header::Header;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use tower_http::services::ServeFile;
 use tracing::{info, warn};
+
+use crate::recording::read_footer;
+use crate::sidecar::{
+    include_names, read_sidecar, resolve_files, resolve_sidecar, sidecar_beside, with_includes,
+};
+use crate::words::annotations;
+use crate::{OpenArgs, TARGET};
 
 /// The viewer's site: each file's contents and media type, by its path from the site's root.
 pub trait Site: Send + Sync {
@@ -69,6 +77,43 @@ pub fn viewer() -> Result<Box<dyn Site>> {
          crates/wasm/build.sh, crates/convert-wasm/build.sh and crates/decode-wasm/build.sh, then \
          `npm run build` in web/, then build the CLI with `--features viewer`"
     )
+}
+
+/// Opens the recording `args` names, in the browser or the native viewer.
+pub fn run(args: OpenArgs) -> Result<()> {
+    let OpenArgs {
+        recording,
+        native,
+        annotations,
+        at,
+        window,
+        persistence,
+        serve,
+    } = args;
+    let at = At {
+        annotation: at,
+        window,
+        persistence,
+    };
+    if native {
+        let annotations = annotations.as_deref().map(Path::as_os_str);
+        launch_native(&native_args(recording.as_os_str(), annotations, &at))
+    } else if is_address(&recording) {
+        bail!(
+            "tickwave open serves recordings from this computer: open {} on the Open \
+             page, or with --native",
+            recording.display()
+        )
+    } else {
+        open_file(
+            viewer()?,
+            &recording,
+            annotations.as_deref(),
+            &at,
+            serve.port,
+            !serve.no_browser,
+        )
+    }
 }
 
 /// Where the viewer opens a recording: at an annotation or a decoded citation, over a window, on
@@ -659,10 +704,149 @@ pub fn serve(site: Box<dyn Site>, files: Files, at: &At, port: u16, browser: boo
         })
 }
 
+/// A file's name, as the viewer is given it.
+fn file_name(path: &Path) -> Result<String> {
+    Ok(path
+        .file_name()
+        .with_context(|| format!("{} names no file", path.display()))?
+        .to_string_lossy()
+        .into_owned())
+}
+
+/// Serves `recording` and its sidecar with `site` until the process is stopped: the sidecar given,
+/// or the one beside the recording by its name.
+pub fn open_file(
+    site: Box<dyn Site>,
+    recording: &Path,
+    sidecar: Option<&Path>,
+    at: &At,
+    port: u16,
+    browser: bool,
+) -> Result<()> {
+    let (_, _, head) = read_footer(recording)?;
+    let files = Files {
+        recording: Named {
+            name: file_name(recording)?,
+            path: recording.to_owned(),
+        },
+        sidecar: sidecar_for(&head.header, recording, sidecar)?,
+    };
+    serve(site, files, at, port, browser)
+}
+
+/// Whether `path` is an address: http:// or https://, as the viewer takes one.
+fn is_address(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let scheme = text.get(..8).unwrap_or(&text).to_ascii_lowercase();
+    scheme.starts_with("http://") || scheme.starts_with("https://")
+}
+
+/// The sidecar `open` serves with `recording`: the one `given`, or `<stem>.annotations.toml`
+/// beside the recording. The page may save it when it checks, or when there is none beside the
+/// recording, which the page then starts.
+fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Result<Option<Sidecar>> {
+    let (path, exists) = match given {
+        Some(given) => (given.to_owned(), true),
+        None => {
+            let beside = sidecar_beside(recording);
+            match fs::metadata(&beside) {
+                Ok(m) if m.is_file() => (beside, true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (beside, false),
+                _ => return Ok(None),
+            }
+        }
+    };
+    let hand = Named {
+        name: file_name(&path)?,
+        path: path.clone(),
+    };
+    if !exists {
+        info!(
+            target: TARGET,
+            "{}: no sidecar, so the page starts {} when it saves annotations",
+            recording.display(),
+            path.display()
+        );
+        let check = save_check(header.clone(), recording.to_owned(), path, Vec::new());
+        return Ok(Some(Sidecar {
+            hand,
+            included: Vec::new(),
+            exists,
+            check: Some(check),
+        }));
+    }
+    let read = read_sidecar(&path)?;
+    let checks = match resolve_sidecar(header, recording, &path, &read) {
+        Ok(resolved) => {
+            info!(
+                target: TARGET,
+                "{}: with its sidecar {}, {}",
+                recording.display(),
+                path.display(),
+                annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
+            );
+            true
+        }
+        Err(e) => {
+            warn!(
+                target: TARGET,
+                "{}: {e}, so the viewer shows the recording without its annotations and the \
+                 page can't save over them",
+                path.display()
+            );
+            false
+        }
+    };
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let included: Vec<Named> = read[1..]
+        .iter()
+        .map(|(name, _)| Named {
+            name: name.clone(),
+            path: dir.join(name),
+        })
+        .collect();
+    let served = included.iter().map(|n| n.name.clone()).collect();
+    Ok(Some(Sidecar {
+        hand,
+        included,
+        exists,
+        check: checks.then(|| save_check(header.clone(), recording.to_owned(), path, served)),
+    }))
+}
+
+/// Checks a text the page saves as the sidecar at `sidecar` as `annotations check` does, with its
+/// includes read from disk. It must include the files in `served`, which the page reads from this
+/// server, and no others.
+fn save_check(
+    header: Header,
+    recording: PathBuf,
+    sidecar: PathBuf,
+    mut served: Vec<String>,
+) -> Check {
+    served.sort();
+    served.dedup();
+    Box::new(move |text| {
+        if let Some(mut names) = include_names(text) {
+            names.sort();
+            names.dedup();
+            if names != served {
+                return Err(vec![format!(
+                    "the sidecar includes {names:?}, but tickwave open serves {served:?}: \
+                     restart it to serve other files"
+                )]);
+            }
+        }
+        let files = with_includes(&sidecar, text.to_owned());
+        resolve_files(&header, &recording, &files).map(drop)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::body::to_bytes;
+    use escapement_tickwave_format::header::{ChannelHeader, ChannelKind, SourceHeader};
+    use escapement_tickwave_format::model::SourceFormat;
     use tower::ServiceExt;
 
     struct Fake;
@@ -712,7 +896,7 @@ mod tests {
 
     const ID: &str = "blake3:00ff000000000000000000000000000000000000000000000000000000000000";
 
-    /// A sidecar that checks against `crate::tests::header()`.
+    /// A sidecar that checks against `header()`.
     fn hand(include: &str, annotation: &str) -> String {
         format!(
             "format = \"tickwave-annotations/1\"\nrecording = \"rec 1.tickwave\"\nrecording_id = \
@@ -748,8 +932,8 @@ mod tests {
             fs::write(path.join(name), swd()).unwrap();
         }
         let included = if exists { vec![swd_file] } else { Vec::new() };
-        let check = crate::save_check(
-            crate::tests::header(),
+        let check = save_check(
+            header(),
             recording.path.clone(),
             path.join(name),
             included.iter().map(|n| n.name.clone()).collect(),
@@ -1526,5 +1710,101 @@ mod tests {
                 .collect();
             assert_eq!(left, ["real.toml"]);
         });
+    }
+
+    /// A recording's header at 1 GS/s, 1 ms long, with digital SWCLK and SWDIO.
+    fn header() -> Header {
+        let digital = |name: &str| ChannelHeader {
+            name: name.into(),
+            source_name: name.into(),
+            source: 0,
+            data: ChannelKind::Digital {
+                initial: true,
+                end: 1_000_000,
+                edges: 10,
+                gaps: Vec::new(),
+                gap_count: None,
+            },
+            shaping: Default::default(),
+            overview_shift: None,
+            blocks: 1,
+            overview_blocks: Vec::new(),
+            codec: None,
+            requires: Vec::new(),
+        };
+        Header {
+            timebase: escapement_tickwave_format::model::Ratio::integer(1_000_000_000).unwrap(),
+            length: 1_000_000,
+            channels: vec![digital("SWCLK"), digital("SWDIO")],
+            derived: Vec::new(),
+            sources: vec![SourceHeader::new(
+                SourceFormat::Vcd,
+                escapement_tickwave_format::model::Ratio::integer(1_000_000_000).unwrap(),
+            )],
+            title: None,
+            meta: Default::default(),
+            content_id: "blake3:00ff000000000000000000000000000000000000000000000000000000000000"
+                .parse()
+                .unwrap(),
+            overview_shift: 12,
+            annotation_parts: None,
+            auxiliary: None,
+            requires: Vec::new(),
+        }
+    }
+
+    const HAND: &str = "format = \"tickwave-annotations/1\"\nrecording_id = \
+                        \"blake3:00ff000000000000000000000000000000000000000000000000000000000000\"\n";
+
+    #[test]
+    fn the_page_may_save_a_sidecar_that_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("rec.tickwave");
+        fs::write(dir.path().join("rec.annotations.toml"), HAND).unwrap();
+        let sidecar = sidecar_for(&header(), &recording, None).unwrap().unwrap();
+        assert!(sidecar.exists);
+        assert_eq!(sidecar.hand.name, "rec.annotations.toml");
+        let check = sidecar.check.expect("a sidecar that checks may be saved");
+        assert_eq!(check(HAND), Ok(()));
+    }
+
+    #[test]
+    fn the_page_may_not_save_over_a_sidecar_with_problems() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("rec.tickwave");
+        let given = dir.path().join("other.toml");
+        fs::write(&given, HAND.replace("00ff", "11ff")).unwrap();
+        let sidecar = sidecar_for(&header(), &recording, Some(&given))
+            .unwrap()
+            .unwrap();
+        assert!(sidecar.exists);
+        assert_eq!(sidecar.hand.name, "other.toml");
+        assert!(sidecar.check.is_none());
+    }
+
+    #[test]
+    fn the_page_starts_a_sidecar_beside_the_recording_when_there_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("rec.tickwave");
+        let sidecar = sidecar_for(&header(), &recording, None).unwrap().unwrap();
+        assert!(!sidecar.exists);
+        assert_eq!(sidecar.hand.path, dir.path().join("rec.annotations.toml"));
+        assert!(sidecar.included.is_empty());
+        let check = sidecar.check.expect("the page may start one");
+        assert_eq!(check(HAND), Ok(()));
+        // Something else by that name: nothing to show, and nowhere to save.
+        fs::create_dir(dir.path().join("rec.annotations.toml")).unwrap();
+        assert!(sidecar_for(&header(), &recording, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_sidecar_named_that_is_not_there_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("rec.tickwave");
+        let given = dir.path().join("missing.toml");
+        let e = sidecar_for(&header(), &recording, Some(&given))
+            .err()
+            .expect("refused");
+        assert!(e.to_string().starts_with("reading "), "{e}");
     }
 }

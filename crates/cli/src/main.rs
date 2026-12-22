@@ -23,29 +23,20 @@ mod sidecar;
 mod verify;
 mod words;
 
-use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
-use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::convert::Keep;
 use escapement_tickwave_import::merge::{Anchor, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::check_time;
-use tracing::{info, warn};
 use tracing_indicatif::IndicatifLayer;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
-
-use crate::recording::read_footer;
-use crate::sidecar::{
-    include_names, read_sidecar, resolve_files, resolve_sidecar, sidecar_beside, with_includes,
-};
-use crate::words::annotations;
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -449,7 +440,7 @@ impl AndOpen {
     /// Opens `recording` with `viewer`, if there is one.
     fn serve(&self, viewer: Option<Box<dyn open::Site>>, recording: &Path) -> Result<()> {
         match viewer {
-            Some(site) => open_file(
+            Some(site) => open::open_file(
                 site,
                 recording,
                 None,
@@ -777,52 +768,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             &persistence,
             &mut std::io::stdout(),
         ),
-        Command::Decode(DecodeArgs {
-            recording,
-            recipe,
-            sidecar,
-            kinds,
-            from,
-            to,
-            json,
-            record,
-            output,
-            check,
-            full,
-        }) => {
-            let tables = match (&recipe, &sidecar) {
-                (Some(r), _) => record::Tables::Recipe(r),
-                (None, Some(s)) => record::Tables::Sidecar(s),
-                (None, None) => record::Tables::Bundled,
-            };
-            let registry = escapement_tickwave_decoders::recipe::registry();
-            let options = escapement_tickwave_decode::record::Options::default();
-            if record {
-                return record::write(&registry, &recording, output.as_deref(), tables, options);
-            }
-            if check {
-                return record::check(&registry, &recording, tables, full, options);
-            }
-            let (mut file, _, footer) = read_footer(&recording)?;
-            let recipe = record::recipe_of(&recording, &mut file, &footer, tables)?;
-            drop(file);
-            let asked = decode::Asked {
-                kinds,
-                from,
-                to,
-                json,
-            };
-            // Through the bars' writer only on a terminal, where they share the screen.
-            if std::io::stdout().is_terminal()
-                && let Some(w) = tracing_indicatif::writer::get_indicatif_stdout_writer()
-            {
-                let mut out = std::io::BufWriter::with_capacity(1 << 16, w);
-                decode::decode(&registry, &recording, recipe, &asked, &mut out)
-            } else {
-                let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
-                decode::decode(&registry, &recording, recipe, &asked, &mut out)
-            }
-        }
+        Command::Decode(args) => decode::run(args),
         Command::Render {
             recording,
             window,
@@ -883,78 +829,8 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 .with_block_bytes(block_kib as usize * 1024)
                 .with_compression(Compression::Offload),
         ),
-        Command::Open(OpenArgs {
-            recording,
-            native,
-            annotations,
-            at,
-            window,
-            persistence,
-            serve,
-        }) => {
-            let at = open::At {
-                annotation: at,
-                window,
-                persistence,
-            };
-            if native {
-                let annotations = annotations.as_deref().map(Path::as_os_str);
-                open::launch_native(&open::native_args(recording.as_os_str(), annotations, &at))
-            } else if is_address(&recording) {
-                bail!(
-                    "tickwave open serves recordings from this computer: open {} on the Open \
-                     page, or with --native",
-                    recording.display()
-                )
-            } else {
-                open_file(
-                    open::viewer()?,
-                    &recording,
-                    annotations.as_deref(),
-                    &at,
-                    serve.port,
-                    !serve.no_browser,
-                )
-            }
-        }
+        Command::Open(args) => open::run(args),
     }
-}
-
-/// A file's name, as the viewer is given it.
-fn file_name(path: &Path) -> Result<String> {
-    Ok(path
-        .file_name()
-        .with_context(|| format!("{} names no file", path.display()))?
-        .to_string_lossy()
-        .into_owned())
-}
-
-/// Serves `recording` and its sidecar with `site` until the process is stopped: the sidecar given,
-/// or the one beside the recording by its name.
-fn open_file(
-    site: Box<dyn open::Site>,
-    recording: &Path,
-    sidecar: Option<&Path>,
-    at: &open::At,
-    port: u16,
-    browser: bool,
-) -> Result<()> {
-    let (_, _, head) = read_footer(recording)?;
-    let files = open::Files {
-        recording: open::Named {
-            name: file_name(recording)?,
-            path: recording.to_owned(),
-        },
-        sidecar: sidecar_for(&head.header, recording, sidecar)?,
-    };
-    open::serve(site, files, at, port, browser)
-}
-
-/// Whether `path` is an address: http:// or https://, as the viewer takes one.
-fn is_address(path: &Path) -> bool {
-    let text = path.to_string_lossy();
-    let scheme = text.get(..8).unwrap_or(&text).to_ascii_lowercase();
-    scheme.starts_with("http://") || scheme.starts_with("https://")
 }
 
 /// `--window`'s START..END, each end in ticks or with time units as the viewers read them.
@@ -965,204 +841,15 @@ fn parse_window(text: &str) -> std::result::Result<(String, String), String> {
         .ok_or_else(|| "expected START..END in ticks or with time units, such as 0ms..5ms".into())
 }
 
-/// The sidecar `open` serves with `recording`: the one `given`, or `<stem>.annotations.toml`
-/// beside the recording. The page may save it when it checks, or when there is none beside the
-/// recording, which the page then starts.
-fn sidecar_for(
-    header: &Header,
-    recording: &Path,
-    given: Option<&Path>,
-) -> Result<Option<open::Sidecar>> {
-    let (path, exists) = match given {
-        Some(given) => (given.to_owned(), true),
-        None => {
-            let beside = sidecar_beside(recording);
-            match fs::metadata(&beside) {
-                Ok(m) if m.is_file() => (beside, true),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (beside, false),
-                _ => return Ok(None),
-            }
-        }
-    };
-    let hand = open::Named {
-        name: file_name(&path)?,
-        path: path.clone(),
-    };
-    if !exists {
-        info!(
-            target: TARGET,
-            "{}: no sidecar, so the page starts {} when it saves annotations",
-            recording.display(),
-            path.display()
-        );
-        let check = save_check(header.clone(), recording.to_owned(), path, Vec::new());
-        return Ok(Some(open::Sidecar {
-            hand,
-            included: Vec::new(),
-            exists,
-            check: Some(check),
-        }));
-    }
-    let read = read_sidecar(&path)?;
-    let checks = match resolve_sidecar(header, recording, &path, &read) {
-        Ok(resolved) => {
-            info!(
-                target: TARGET,
-                "{}: with its sidecar {}, {}",
-                recording.display(),
-                path.display(),
-                annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
-            );
-            true
-        }
-        Err(e) => {
-            warn!(
-                target: TARGET,
-                "{}: {e}, so the viewer shows the recording without its annotations and the \
-                 page can't save over them",
-                path.display()
-            );
-            false
-        }
-    };
-    let dir = path.parent().unwrap_or(Path::new(""));
-    let included: Vec<open::Named> = read[1..]
-        .iter()
-        .map(|(name, _)| open::Named {
-            name: name.clone(),
-            path: dir.join(name),
-        })
-        .collect();
-    let served = included.iter().map(|n| n.name.clone()).collect();
-    Ok(Some(open::Sidecar {
-        hand,
-        included,
-        exists,
-        check: checks.then(|| save_check(header.clone(), recording.to_owned(), path, served)),
-    }))
-}
-
-/// Checks a text the page saves as the sidecar at `sidecar` as `annotations check` does, with its
-/// includes read from disk. It must include the files in `served`, which the page reads from this
-/// server, and no others.
-fn save_check(
-    header: Header,
-    recording: PathBuf,
-    sidecar: PathBuf,
-    mut served: Vec<String>,
-) -> open::Check {
-    served.sort();
-    served.dedup();
-    Box::new(move |text| {
-        if let Some(mut names) = include_names(text) {
-            names.sort();
-            names.dedup();
-            if names != served {
-                return Err(vec![format!(
-                    "the sidecar includes {names:?}, but tickwave open serves {served:?}: \
-                     restart it to serve other files"
-                )]);
-            }
-        }
-        let files = with_includes(&sidecar, text.to_owned());
-        resolve_files(&header, &recording, &files).map(drop)
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::convert::convert;
     use crate::convert::tests::{common, sigrok_at, vcd_at};
+    use crate::recording::read_footer;
     use crate::verify::verify_file;
-
-    use escapement_tickwave_format::header::{ChannelHeader, ChannelKind, SourceHeader};
-    use escapement_tickwave_format::model::SourceFormat;
-
-    /// A recording's header at 1 GS/s, 1 ms long, with digital SWCLK and SWDIO.
-    pub(crate) fn header() -> Header {
-        let digital = |name: &str| ChannelHeader {
-            name: name.into(),
-            source_name: name.into(),
-            source: 0,
-            data: ChannelKind::Digital {
-                initial: true,
-                end: 1_000_000,
-                edges: 10,
-                gaps: Vec::new(),
-                gap_count: None,
-            },
-            shaping: Default::default(),
-            overview_shift: None,
-            blocks: 1,
-            overview_blocks: Vec::new(),
-            codec: None,
-            requires: Vec::new(),
-        };
-        Header {
-            timebase: escapement_tickwave_format::model::Ratio::integer(1_000_000_000).unwrap(),
-            length: 1_000_000,
-            channels: vec![digital("SWCLK"), digital("SWDIO")],
-            derived: Vec::new(),
-            sources: vec![SourceHeader::new(
-                SourceFormat::Vcd,
-                escapement_tickwave_format::model::Ratio::integer(1_000_000_000).unwrap(),
-            )],
-            title: None,
-            meta: Default::default(),
-            content_id: "blake3:00ff000000000000000000000000000000000000000000000000000000000000"
-                .parse()
-                .unwrap(),
-            overview_shift: 12,
-            annotation_parts: None,
-            auxiliary: None,
-            requires: Vec::new(),
-        }
-    }
-
-    const HAND: &str = "format = \"tickwave-annotations/1\"\nrecording_id = \
-                        \"blake3:00ff000000000000000000000000000000000000000000000000000000000000\"\n";
-
-    #[test]
-    fn the_page_may_save_a_sidecar_that_checks() {
-        let dir = tempfile::tempdir().unwrap();
-        let recording = dir.path().join("rec.tickwave");
-        fs::write(dir.path().join("rec.annotations.toml"), HAND).unwrap();
-        let sidecar = sidecar_for(&header(), &recording, None).unwrap().unwrap();
-        assert!(sidecar.exists);
-        assert_eq!(sidecar.hand.name, "rec.annotations.toml");
-        let check = sidecar.check.expect("a sidecar that checks may be saved");
-        assert_eq!(check(HAND), Ok(()));
-    }
-
-    #[test]
-    fn the_page_may_not_save_over_a_sidecar_with_problems() {
-        let dir = tempfile::tempdir().unwrap();
-        let recording = dir.path().join("rec.tickwave");
-        let given = dir.path().join("other.toml");
-        fs::write(&given, HAND.replace("00ff", "11ff")).unwrap();
-        let sidecar = sidecar_for(&header(), &recording, Some(&given))
-            .unwrap()
-            .unwrap();
-        assert!(sidecar.exists);
-        assert_eq!(sidecar.hand.name, "other.toml");
-        assert!(sidecar.check.is_none());
-    }
-
-    #[test]
-    fn the_page_starts_a_sidecar_beside_the_recording_when_there_is_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let recording = dir.path().join("rec.tickwave");
-        let sidecar = sidecar_for(&header(), &recording, None).unwrap().unwrap();
-        assert!(!sidecar.exists);
-        assert_eq!(sidecar.hand.path, dir.path().join("rec.annotations.toml"));
-        assert!(sidecar.included.is_empty());
-        let check = sidecar.check.expect("the page may start one");
-        assert_eq!(check(HAND), Ok(()));
-        // Something else by that name: nothing to show, and nowhere to save.
-        fs::create_dir(dir.path().join("rec.annotations.toml")).unwrap();
-        assert!(sidecar_for(&header(), &recording, None).unwrap().is_none());
-    }
 
     /// `--anchor`'s values read as testdata/view/persistence.json's `anchor` rows say. Its
     /// `edge_anchor` rows hold format's split of a persistence anchor's edge to the same cases.
@@ -1518,16 +1205,5 @@ mod tests {
         assert_eq!(changed, 2, "the declaration and the footer");
         out.extend_from_slice(&file[pos..]);
         out
-    }
-
-    #[test]
-    fn a_sidecar_named_that_is_not_there_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let recording = dir.path().join("rec.tickwave");
-        let given = dir.path().join("missing.toml");
-        let e = sidecar_for(&header(), &recording, Some(&given))
-            .err()
-            .expect("refused");
-        assert!(e.to_string().starts_with("reading "), "{e}");
     }
 }
