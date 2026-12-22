@@ -179,7 +179,7 @@ Each release archive holds the licence of every library its program is built fro
 
 An item that a gap or the recording's end cuts short is drawn as far as the decoder followed it,
 with a slash at its end, and Selected says why. An item whose end lies past the part decoded has a
-break in its right edge, where it could disappear before.
+break in its right edge, where it could disappear before. A view marks it with a question mark too.
 
 An SWD session or a clock session closes complete at a gap, where the pause before the gap was long
 enough to end it. It closed incomplete.

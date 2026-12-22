@@ -408,6 +408,7 @@ export class TickwaveView extends TickwaveElement {
       lanes: 3,
       rowHeight: 28,
       analogHeight: 72,
+      openMark: true,
       noteRules: false,
       labelPx: 12,
     });

@@ -177,6 +177,9 @@ export interface PlotConfig {
   readonly lanes: number;
   readonly rowHeight: number;
   readonly analogHeight: number;
+  /** Mark a decoded item whose end lies past the part decoded with a question mark, beside the break
+   * in its edge. */
+  readonly openMark: boolean;
   /** Draw the boundaries of every note across the rows, as the inset does. */
   readonly noteRules: boolean;
   /** The size of channel names and notes, in CSS pixels. */
@@ -1306,6 +1309,7 @@ export class Plot {
             measure: (text, font) => this.measure(text, font),
             font: (px, weight, family) => this.#font(px, weight, family),
             labelPx: this.config.labelPx,
+            openMark: this.config.openMark,
             roleColour: (name) => this.#decodedLook(name)?.colour ?? null,
             selected: this.selectedItem,
             controls: this.trackControls,
