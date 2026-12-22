@@ -24,8 +24,8 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::record;
 use crate::sidecar::SidecarFiles;
+use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -49,27 +49,6 @@ pub enum Face {
 pub enum Values {
     Whole,
     Fit,
-}
-
-/// What `tickwave render` was asked.
-pub struct Asked {
-    pub recording: PathBuf,
-    pub window: Option<(String, String)>,
-    pub annotation: Option<String>,
-    pub sidecar: Option<PathBuf>,
-    pub channels: Vec<String>,
-    pub width: f64,
-    /// Whether the overlays the recording declares share rows.
-    pub overlays: bool,
-    pub values: Values,
-    pub scale: f64,
-    pub oversample: Oversample,
-    pub format: Option<Format>,
-    /// The face a PNG's colours are, day where not asked; an SVG carries both.
-    pub face: Option<Face>,
-    pub output: Option<PathBuf>,
-    /// The id of the `[[persistence]]` table to draw in place of a window.
-    pub persistence: Option<String>,
 }
 
 /// `--oversample`'s value: a whole number from 1, or `exact`.
@@ -277,7 +256,7 @@ fn table_of(
 /// table needs decoded items.
 fn fold(
     registry: &Registry,
-    asked: &Asked,
+    asked: &RenderArgs,
     rec: &Arc<Recording>,
     table: Persistence,
     format: Format,
@@ -329,7 +308,7 @@ fn fold(
 }
 
 /// Runs `tickwave render`.
-pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
+pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     let format = format_of(asked.format, asked.output.as_deref())?;
     let colours = match (format, asked.face) {
         (Format::Svg, Some(_)) => {
@@ -457,7 +436,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         .width(asked.width)
         .scale(asked.scale)
         .oversample(asked.oversample)
-        .overlays((!asked.overlays).then(Vec::new))
+        .overlays(asked.no_overlays.then(Vec::new))
         .values(match asked.values {
             Values::Whole => escapement_tickwave_render::Values::Whole,
             Values::Fit => escapement_tickwave_render::Values::Fit,
