@@ -2,7 +2,7 @@
 
 A page that cites decoded items wants to know they're there, and that they stay put. Here you'll
 check the citations a page makes into a published capture, first from the command line and then in
-the viewer. It follows on from [Getting started](getting-started.html), on a much larger capture.
+the viewer. It follows on from [Getting started](getting-started.md), on a much larger capture.
 
 The capture is the Escapement Project's gcc-oscan1-probe-rs: 29.5 seconds of a debug probe working
 a target over cJTAG. It holds cJTAG's two lines, TCKC and TMSC, with 200 million clock edges, and
@@ -11,7 +11,7 @@ SWO. The project's pages cite three of its items. The Verge page cites a cJTAG f
 
 ## What you need
 
-You'll need `tickwave`, which [Getting started](getting-started.html#install-tickwave) says how to
+You'll need `tickwave`, which [Getting started](getting-started.md#install-tickwave) says how to
 install, and the recording:
 
 ```sh
@@ -21,7 +21,7 @@ curl -O https://escapement-project.github.io/mculink-recordings/2026-11-04/gcc-o
 ## Write its sidecar
 
 A recording's sidecar says how to decode it, in `[[decode]]` tables
-([Decoding](annotations.html#decoding)). Save this beside the recording, as
+([Decoding](../../ANNOTATIONS.md#decoding)). Save this beside the recording, as
 `gcc-oscan1-probe-rs.annotations.toml`:
 
 ```toml
@@ -156,7 +156,7 @@ recording only from there, not from its start. `--full` then resolves each item 
 from the recording's start, and compares the two: the items' spans, parents, status, fields, links
 and parts. Status 0 says every item is there, and that the record gives it as a pass from the start
 does. So run the check in a page's build before it publishes, and stop on any other status
-([Checking what a sidecar decodes](converter.html#checking-what-a-sidecar-decodes)).
+([Checking what a sidecar decodes](converter.md#checking-what-a-sidecar-decodes)).
 
 With `--json`, the check prints the alias as it resolves, and each citation's kind and span, in
 ticks:
@@ -289,8 +289,8 @@ back.
 
 ## Where next
 
-- [The viewer: Decoding](viewer.html#decoding): the tracks, the panel and the decoder dialog.
-- [The converter: Decoding a recording](converter.html#decoding-a-recording): `decode` and its
+- [The viewer: Decoding](viewer.md#decoding): the tracks, the panel and the decoder dialog.
+- [The converter: Decoding a recording](converter.md#decoding-a-recording): `decode` and its
   options.
-- [Sidecar: Decoded items](annotations.html#decoded-items): citations and aliases, exactly.
-- [Elements](elements.html): citing an item on a page.
+- [Sidecar: Decoded items](../../ANNOTATIONS.md#decoded-items): citations and aliases, exactly.
+- [Elements](../../web/README.md#the-elements): citing an item on a page.

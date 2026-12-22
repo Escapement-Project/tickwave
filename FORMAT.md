@@ -13,6 +13,9 @@ full disk, still reads up to its last whole record, and so does a file a recorde
 Status: stable. Version 1.0 recordings are published, so a change that would break them comes as a
 new major version, and tickwave keeps reading version 1.
 
+[`testdata/format/README.md`](testdata/format/README.md) describes reference vectors that an
+implementation of this format can check itself against.
+
 ## Times
 
 Every time a channel stores is in ticks of its source. A source's tick is its resolution: 1 ns for

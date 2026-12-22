@@ -49,6 +49,7 @@ test("HTML in a block is escaped, and its tag names and attributes take their ro
 test("every code block in the docs keeps its text exactly", () => {
   const sources = [
     "../site/docs/getting-started.md",
+    "../site/docs/native-viewer.md",
     "../site/docs/converter.md",
     "../site/docs/worked-example.md",
     "../ANNOTATIONS.md",

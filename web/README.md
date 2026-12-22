@@ -60,6 +60,8 @@ marked. The site's pages:
 - `docs/getting-started.html`, rendered from `site/docs/getting-started.md`: from a recording in
   the browser to a decoded item cited, then the command line
 - `docs/viewer.html`, rendered from `site/docs/viewer.md`: reading a recording in a view
+- `docs/native-viewer.html`, rendered from `site/docs/native-viewer.md`: `tickwave-viewer`, the
+  desktop app
 - `docs/elements.html`, rendered from this file's "The elements" section
 - `docs/charts.html`, `docs/format.html` and `docs/annotations.html`, rendered from `CHARTS.md`,
   `FORMAT.md` and `ANNOTATIONS.md`
@@ -67,9 +69,19 @@ marked. The site's pages:
 - `docs/worked-example.html`, rendered from `site/docs/worked-example.md`: a published capture's
   citations, checked from the command line and in the viewer
 - `docs/decoding.html` and `docs/egui.html`, rendered from `DECODING.md` and
-  `crates/egui/README.md`, for program and decoder authors. A Mermaid diagram in them, which GitHub
-  draws, links to its document there
+  `crates/egui/README.md`, for program and decoder authors
+- `docs/architecture.html`, rendered from `ARCHITECTURE.md`: the crates, and how a recording
+  reaches the screen
 - `docs/building.html`, rendered from the repository's README, its "Building and testing" section
+
+A doc's links are written to work on GitHub, and `scripts/site.ts` turns each into the site's own. A
+link to another document names its file, relative to the one it's in, such as
+`../../web/README.md#loading` in `site/docs/`. A link to the overview, the Open page or a file the
+site serves gives its published address, such as
+`https://escapement-project.github.io/tickwave/open.html`, and becomes a relative link. A link to a
+file, a heading or a page that isn't there stops the build. In the address of a release's files,
+`vX.Y.Z` becomes the version built. A Mermaid diagram, which GitHub draws, becomes a link to its
+document there.
 
 The docs follow the project's docs, in the markup the site's `design/README.md` gives ("A product's
 docs"), so they read and work as Verge's do. `scripts/site.ts` writes `docs/search.json`, the
@@ -232,13 +244,53 @@ rings a chart's points. A fourth, `<tickwave-chart>`, in a module of its own, dr
 against a setting. None of them answers a key held with Alt, Ctrl or Cmd, because those are the
 browser's, such as Alt with an arrow to go back or forward.
 
-### Loading
-
-Include one module, and the three elements are defined:
+Here is a page that uses all four, with its recording, the recording's sidecar of annotations and
+the chart's data beside it:
 
 ```html
-<script type="module" src="tickwave.js"></script>
+<!doctype html>
+<title>A debug probe's first read</title>
+<script type="module"
+  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave-load.js"></script>
+
+<tickwave-view id="capture"
+  src="identify-swd.tickwave"
+  annotations="identify-swd.annotations.toml"></tickwave-view>
+
+<tickwave-inset
+  src="identify-swd.tickwave"
+  annotations="identify-swd.annotations.toml"
+  annotation="dpidr-read"></tickwave-inset>
+
+<p>The probe first <tickwave-ref for="capture"
+  annotation="dpidr-read">reads the debug port's ID</tickwave-ref>.</p>
+
+<tickwave-chart src="figure1.chart.json"></tickwave-chart>
 ```
+
+- `<tickwave-view>` shows the recording's title and facts, with an Open button. Open, it's the
+  viewer.
+- `<tickwave-inset>` draws the span of the annotation `dpidr-read`, with its label and a reading.
+- `<tickwave-ref>` cites the same annotation from the text. Point at the phrase, and an inset of it
+  opens beside the text. Click it, and the view `capture` opens there.
+- `<tickwave-chart>` draws the measurements in its data file.
+
+The script loads each element's module as the reader nears one ([Loading](#loading)).
+
+### Loading
+
+Each [release](https://github.com/Escapement-Project/tickwave/releases) puts the elements' files on
+tickwave's site, in a directory named after its version. Link its stylesheet and one module from
+there, and the three elements are defined:
+
+```html
+<link rel="stylesheet" href="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.css">
+<script type="module" src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.js"></script>
+```
+
+A published directory never changes, and its `SHA256SUMS` lists each file's SHA-256 digest. To serve
+the files from your own site instead, copy the whole directory. The snippets below leave the address
+out, as for files beside the page.
 
 `tickwave.js` reads recordings through a decoder in a worker. The first time a page needs a
 recording, it loads `tickwave-worker.js` and `tickwave.wasm` from beside itself, so keep the three
@@ -333,7 +385,7 @@ check can tell a match from a view whose footer never came.
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
 | `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
-| `shaping` | shape the recording, as the Open page's converter does: a grip at each row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its data's ends trim it. A move up or down rewrites `channels`. A group's head has a grip that moves the whole group in time (see `groups`): an edge of it lands on another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held; it says the group's alignment beside the pointer; and held at the plot's edge, or past it, it scrolls the window that way at a plot's width a second. A derived channel has no grip or bars: it moves and trims with its first operand. A channel's own move, by its grip, its keys or `shape`, lands on a whole number of its source's ticks, as Save writes it. In a merge, a slower recording's tick spans several of the axis's; a capture's channels, whose source ticks with the axis, take any tick. A group's alignment takes any tick. An annotation on one channel is drawn moved with it. Decoders read the channels moved, as the plot draws them. Once the moves settle, as a grip is let go or its arrow key released, or as `shape`, `aligns` or `shaping` is set, the decode binds again in place where they changed, never during a drag: the panel, the dialog and the decoders as set stay. An item's citation follows its channels' ticks, so an item selected on a moved channel goes, and the panel says why. A persistence view refuses while any channel is moved (below). Without it, there are no grips or bars, and no room kept for them |
+| `shaping` | the reader can move, trim and reorder the channels, as on the Open page ([Shaping a recording](#shaping-a-recording)). Without it, there are no grips or bars, and no room kept for them |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline (below). Set, changed or removed at any time; removed, the timeline is back as it was |
 
 Times in attributes are a decimal with a unit (`s`, `ms`, `us`, `ns`, `ps`), or a whole number of
@@ -858,6 +910,30 @@ and again as it ends, not each count between, and the keys.
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
 | `tickwave-error` | something failed: `{message, error}`. The view also shows it, and logs it to the console |
+
+#### Shaping a recording
+
+With `shaping`, the view shapes the recording as the Open page's converter does. A grip at each
+row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its
+data's ends trim it. A move up or down rewrites `channels`. A derived channel has no grip or bars:
+it moves and trims with its first operand.
+
+A group's head has a grip that moves the whole group in time (see `groups`). An edge of it lands on
+another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held. It
+says the group's alignment beside the pointer. Held at the plot's edge, or past it, it scrolls the
+window that way at a plot's width a second.
+
+A channel's own move, by its grip, its keys or `shape`, lands on a whole number of its source's
+ticks, as Save writes it. In a merge, a slower recording's tick spans several of the axis's; a
+capture's channels, whose source ticks with the axis, take any tick. A group's alignment takes any
+tick.
+
+An annotation on one channel is drawn moved with it. Decoders read the channels moved, as the plot
+draws them. Once the moves settle, as a grip is let go or its arrow key released, or as `shape`,
+`aligns` or `shaping` is set, the decode binds again in place where they changed, never during a
+drag: the panel, the dialog and the decoders as set stay. An item's citation follows its channels'
+ticks, so an item selected on a moved channel goes, and the panel says why. A persistence view
+refuses while any channel is moved or trimmed (above).
 
 ### `<tickwave-inset>`
 

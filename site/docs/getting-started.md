@@ -14,8 +14,9 @@ on Apple silicon and Windows on x86_64.
 
 ## Open a recording
 
-Open [a debug probe starting an SWD session](../open.html?src=fixtures/identify-swd.tickwave). It
-opens in the viewer on the Open page:
+Open [a debug probe starting an SWD
+session](https://escapement-project.github.io/tickwave/open.html?src=fixtures/identify-swd.tickwave).
+It opens in the viewer on the Open page:
 
 ![The viewer on the Open page, showing identify-swd.tickwave: 524 ms, two channels, SWCLK and SWDIO, idle apart from a short burst just before 400 ms](img/getting-started/open-day.webp)
 
@@ -25,7 +26,7 @@ can see, and the lines sit idle on either side of it.
 
 To zoom, hold Ctrl (Cmd on a Mac) and turn the wheel over the plot, or pinch on a trackpad or a
 touch screen. Drag to move along the recording, and choose Fit the whole capture from the ⋯ menu
-beside Panel to see all of it again. [Moving and zooming](viewer.html#moving-and-zooming) covers the
+beside Panel to see all of it again. [Moving and zooming](viewer.md#moving-and-zooming) covers the
 rest.
 
 ## Add a decoder
@@ -54,7 +55,7 @@ Zoomed out this far, a track shades the columns where its items start, the same 
 shades a stretch of crowded edges. The line above the plot says the view decoded the recording from
 the start. That's because this recording has no decode record, which `tickwave decode --record`
 writes into a recording so that a view draws its tracks at once, decoding nothing first.
-[A worked example](worked-example.html) writes one.
+[A worked example](worked-example.md) writes one.
 
 ## Select an item
 
@@ -100,8 +101,8 @@ above the view, and the editor opens under it on a new sidecar that holds the de
 ![The editor's head: Annotations, the button Download the sidecar with the name it saves as, identify-swd.annotations.toml, and New annotation](img/getting-started/sidecar-day.webp)
 
 Press Download the sidecar to save it as `identify-swd.annotations.toml`, and download
-[the recording](../fixtures/identify-swd.tickwave) too. With both beside a page, a reference to the
-transfer reads:
+[the recording](https://escapement-project.github.io/tickwave/fixtures/identify-swd.tickwave) too.
+With both beside a page, a reference to the transfer reads:
 
 ```html
 <script type="module" src="tickwave.js"></script>
@@ -113,8 +114,8 @@ Point at "first read", and an inset of the transfer opens beside the text:
 
 [![A page's sentence "The probe's first read asks for the debug port's ID." with the pointer on "first read" and an inset under it: the transfer's SWCLK and SWDIO, its SWD rows, and SWCLK's rate](img/getting-started/inset-day.webp)](img/getting-started/inset-day.mp4)
 
-[Elements](elements.html#loading) says where `tickwave.js` comes from and what else a page can
-show, and [Citing a decoded item](viewer.html#citing-a-decoded-item) says how a sidecar names one.
+[Elements](../../web/README.md#loading) says where `tickwave.js` comes from and what else a page can
+show, and [Citing a decoded item](viewer.md#citing-a-decoded-item) says how a sidecar names one.
 
 ## Your own capture
 
@@ -131,7 +132,7 @@ three systems, each build with the viewer that `tickwave open` serves:
 
 Each archive unpacks to a folder of the same name, holding the program and its licences. Put
 `tickwave` (`tickwave.exe` on Windows) in a folder on your `PATH`. The Linux program is linked
-statically, so it doesn't depend on your system's C library. [Getting it](converter.html#getting-it)
+statically, so it doesn't depend on your system's C library. [Getting it](converter.md#getting-it)
 in the converter's doc shows how to check an archive against the release's `SHA256SUMS`, and
 [Building and testing](../../README.md#building-and-testing) how to build `tickwave` yourself.
 
@@ -161,7 +162,7 @@ tickwave convert sigrok capture.sr -o capture.tickwave
 ```
 
 Before it keeps the file, the converter decodes what it wrote and compares it with the capture, edge
-by edge and sample by sample. [The converter](converter.html) has every option.
+by edge and sample by sample. [The converter](converter.md) has every option.
 
 ### Open it
 
@@ -184,10 +185,10 @@ beside the recording. The next `tickwave open` reads it, and the view decodes as
 
 ## Where next
 
-- [The viewer](viewer.html): reading channels, measuring with cursors and spans, decoded items and
+- [The viewer](viewer.md): reading channels, measuring with cursors and spans, decoded items and
   the panel, annotations, and the keys.
-- [A worked example](worked-example.html): checking a long cJTAG capture's citations from the
+- [A worked example](worked-example.md): checking a long cJTAG capture's citations from the
   command line, and writing its decode record.
-- [The converter](converter.html): every command and its options.
-- [Elements](elements.html): putting a recording in your own page.
-- [Sidecar](annotations.html): the annotations and decoders beside a recording.
+- [The converter](converter.md): every command and its options.
+- [Elements](../../web/README.md#the-elements): putting a recording in your own page.
+- [Sidecar](../../ANNOTATIONS.md): the annotations and decoders beside a recording.
