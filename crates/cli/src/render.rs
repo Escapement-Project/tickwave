@@ -24,7 +24,8 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::{SidecarFiles, record};
+use crate::record;
+use crate::sidecar::SidecarFiles;
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -143,10 +144,10 @@ fn annotation_of(
         },
     };
     let checked = match sidecar {
-        Some(_) => crate::resolve_files(&footer.header, path, &files),
-        None => crate::resolve_bundled(&footer.header, &files),
+        Some(_) => crate::sidecar::resolve_files(&footer.header, path, &files),
+        None => crate::sidecar::resolve_bundled(&footer.header, &files),
     };
-    let checked = crate::reported(&name, checked)?;
+    let checked = crate::sidecar::reported(&name, checked)?;
     let span = (checked.annotations.iter().find(|a| a.id == id)).map(|a| Span {
         start: a.start,
         end: a.end,
@@ -260,7 +261,7 @@ fn table_of(
         },
     };
     let named = format!("({id:?}): ");
-    if let Err(problems) = crate::resolve_bundled(&footer.header, &files) {
+    if let Err(problems) = crate::sidecar::resolve_bundled(&footer.header, &files) {
         let own: Vec<&String> = problems.iter().filter(|p| p.contains(&named)).collect();
         for problem in &own {
             eprintln!("{}: {problem}", name.display());
@@ -315,7 +316,7 @@ fn fold(
     };
     match &asked.output {
         Some(o) => {
-            crate::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
+            crate::output::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
             info!(
                 "{}: [[persistence]] {id:?}, {} bytes",
                 o.display(),
@@ -344,11 +345,14 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         bail!("--scale {}: device px a CSS px, at least 0.25", asked.scale);
     }
     let path = &asked.recording;
-    let (mut file, _, footer) = crate::read_footer(path)?;
+    let (mut file, _, footer) = crate::recording::read_footer(path)?;
     let sidecar = match &asked.sidecar {
         Some(s) => {
-            let files = crate::read_sidecar(s)?;
-            crate::reported(s, crate::resolve_files(&footer.header, path, &files))?;
+            let files = crate::sidecar::read_sidecar(s)?;
+            crate::sidecar::reported(
+                s,
+                crate::sidecar::resolve_files(&footer.header, path, &files),
+            )?;
             Some((s.as_path(), files))
         }
         None => None,
@@ -357,7 +361,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         .with_context(|| format!("reading {}", path.display()))?;
     let rec = match &sidecar {
         Some((s, files)) => rec
-            .with_sidecar(&files[0].1, &crate::included(files))
+            .with_sidecar(&files[0].1, &crate::sidecar::included(files))
             .with_context(|| format!("reading {}", s.display()))?,
         None => rec,
     };
@@ -474,7 +478,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     };
     match &asked.output {
         Some(o) => {
-            crate::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
+            crate::output::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
             info!(
                 "{}: {} to {} ticks, {} channels, {} bytes",
                 o.display(),

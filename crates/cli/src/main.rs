@@ -6,11 +6,15 @@ mod chart;
 mod check;
 mod decode;
 mod open;
+mod output;
 mod persistence;
+mod progress;
 mod record;
+mod recording;
 mod render;
+mod sidecar;
+mod words;
 
-use std::cell::RefCell;
 use std::fs;
 use std::io::{BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::ops::ControlFlow;
@@ -20,12 +24,10 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
-use escapement_tickwave_format::annotations::{self, Included};
+use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::bundle::Tail;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer, Index};
-use escapement_tickwave_format::header::{
-    AnalogCoding, ChannelKind, Header, MAGIC, Op, TRAILER_LEN,
-};
+use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Header, Op, TRAILER_LEN};
 use escapement_tickwave_format::model::{RateOrigin, Recording, SourceFormat};
 use escapement_tickwave_format::recut::Recutter;
 #[cfg(test)]
@@ -37,7 +39,7 @@ use escapement_tickwave_format::writer::generator_file;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{
-    self, Keep, Pass, Progress, Settings, Step, counted, set_units,
+    self, Keep, Pass, Progress, Settings, counted, set_units,
 };
 use escapement_tickwave_import::input::{Input, map};
 use escapement_tickwave_import::saleae;
@@ -45,14 +47,20 @@ use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::{Plan, check_time};
 use escapement_tickwave_import::sigrok::Skipped;
 use escapement_tickwave_import::{drift, merge, repair};
-use indicatif::ProgressStyle;
-use tracing::span::EnteredSpan;
-use tracing::{info, info_span, warn};
+use tracing::{info, warn};
 use tracing_indicatif::IndicatifLayer;
-use tracing_indicatif::span_ext::IndicatifSpanExt;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::output::{copy_then, write_atomically};
+use crate::progress::Bars;
+use crate::recording::{is_recording, read_footer};
+use crate::sidecar::{
+    SidecarFiles, include_names, included, load_sidecar, read_sidecar, reported, resolve_bundled,
+    resolve_files, resolve_sidecar, sidecar_beside, with_includes,
+};
+use crate::words::{annotations, blocks, describe_drift, seconds};
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -1039,34 +1047,6 @@ fn execute(command: Command, max: usize) -> Result<()> {
     }
 }
 
-/// Draws each pass as a span with a bar, and logs inside it.
-#[derive(Default)]
-struct Bars {
-    entered: RefCell<Option<EnteredSpan>>,
-}
-
-impl Progress for Bars {
-    fn start(&self, pass: Pass<'_>, total: u64) -> Step {
-        let span = match pass {
-            Pass::Check => info_span!("check"),
-            Pass::Codes(channel) => info_span!("codes", channel = %channel),
-            Pass::Encode => info_span!("encode"),
-            Pass::Verify => info_span!("verify"),
-        };
-        span.pb_set_style(
-            &ProgressStyle::with_template("{span_name} {wide_bar} {pos}/{len} {per_sec} {eta}")
-                .expect("a fixed template"),
-        );
-        span.pb_set_length(total);
-        *self.entered.borrow_mut() = Some(span.clone().entered());
-        Arc::new(move |n| span.pb_inc(n))
-    }
-
-    fn end(&self, _: Pass<'_>) {
-        self.entered.borrow_mut().take();
-    }
-}
-
 fn report_skipped(skipped: &[Skipped]) {
     for s in skipped {
         warn!("left out {}: {}", s.name, s.reason);
@@ -1137,114 +1117,6 @@ fn convert(
         started.elapsed().as_secs_f64()
     );
     Ok(())
-}
-
-/// Writes through `write` beside the destination, then syncs and renames, so a failed run never
-/// leaves half a file.
-fn write_atomically<T>(path: &Path, write: impl FnOnce(&mut fs::File) -> Result<T>) -> Result<T> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".partial");
-    let tmp = PathBuf::from(tmp);
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)
-        .with_context(|| format!("creating {}", tmp.display()))?;
-    let written = write(&mut file).and_then(|t| {
-        file.sync_all()
-            .with_context(|| format!("writing {}", tmp.display()))?;
-        Ok(t)
-    });
-    match written {
-        Ok(t) => {
-            fs::rename(&tmp, path).with_context(|| format!("renaming to {}", path.display()))?;
-            Ok(t)
-        }
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
-}
-
-/// Every channel's blocks.
-fn blocks(h: &Header) -> u64 {
-    h.channels.iter().map(|c| c.blocks).sum()
-}
-
-/// The recording at `path`, open, its length, and its footer, read from its end.
-fn read_footer(path: &Path) -> Result<(fs::File, u64, Footer)> {
-    let mut file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let len = file.metadata()?.len();
-    let mut from = len.saturating_sub(FIRST_READ as u64);
-    loop {
-        file.seek(SeekFrom::Start(from))?;
-        let mut tail = Vec::new();
-        file.read_to_end(&mut tail)?;
-        match Footer::parse(&tail, len) {
-            Ok(footer) => return Ok((file, len, footer)),
-            Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-            Err(DecodeError::Unfinished) => bail!(
-                "{}: {}; `tickwave repair` finishes a recording cut off before its end",
-                path.display(),
-                DecodeError::Unfinished
-            ),
-            Err(e) => return Err(e).with_context(|| format!("parsing {}", path.display())),
-        }
-    }
-}
-
-/// Copies the first `keep` bytes of `from` into `to`, then `tail`.
-fn copy_then(from: &mut fs::File, keep: u64, tail: &[u8], to: &mut fs::File) -> Result<()> {
-    from.seek(SeekFrom::Start(0))?;
-    let copied = std::io::copy(&mut from.take(keep), to)?;
-    if copied != keep {
-        bail!("the file changed while it was read");
-    }
-    to.write_all(tail)?;
-    Ok(())
-}
-
-/// `n` annotations, as a line says them: "1 annotation", "2 annotations".
-fn annotations(n: u64) -> String {
-    match n {
-        1 => "1 annotation".into(),
-        n => format!("{n} annotations"),
-    }
-}
-
-/// A tick as seconds, to the decimal place of one tick and no further: as many digits as the
-/// timebase carries. Ticks where the arithmetic would pass u128.
-fn seconds(ticks: i64, header: &Header) -> String {
-    let (num, den) = (
-        u128::from(header.timebase.num()),
-        u128::from(header.timebase.den()),
-    );
-    let ticks = ticks.max(0) as u128;
-    let mut places = 0;
-    while 10u128.pow(places) * den < num {
-        places += 1;
-    }
-    let unit = 10u128.pow(places);
-    let Some(scaled) = ticks
-        .checked_mul(den)
-        .and_then(|t| t.checked_mul(unit))
-        .and_then(|t| t.checked_mul(2))
-        .map(|t| (t + num) / (2 * num))
-    else {
-        return format!("{ticks} ticks");
-    };
-    match places {
-        0 => format!("{scaled} s"),
-        p => format!(
-            "{}.{:0width$} s",
-            scaled / unit,
-            scaled % unit,
-            width = p as usize
-        ),
-    }
 }
 
 /// Frames below this many bytes are counted by length for `info`'s median; one this long or
@@ -1613,30 +1485,6 @@ fn write_info(
     Ok(())
 }
 
-/// A drift as `info` and `verify` state it.
-fn describe_drift(h: &Header, d: &drift::Drift) -> String {
-    let name = |p: &drift::Periodic| &h.channels[p.channel].name;
-    format!(
-        "drift: {} (source {}) against {} (source {}): {:+.1} ± {:.1} ppm, the stretch source {} \
-         would take to tick as source {} does; periods {:.6} ms and {:.6} ms over {} and {} rises, \
-         {:.1} µs and {:.1} µs rms off a straight line",
-        name(&d.a),
-        d.a.source,
-        name(&d.b),
-        d.b.source,
-        d.ppm,
-        d.ppm_se,
-        d.a.source,
-        d.b.source,
-        d.a.period * 1e3,
-        d.b.period * 1e3,
-        d.a.rises,
-        d.b.rises,
-        d.a.rms * 1e6,
-        d.b.rms * 1e6,
-    )
-}
-
 /// A coding as `info` shows it.
 fn describe_coding(coding: AnalogCoding) -> String {
     match coding {
@@ -1653,14 +1501,6 @@ fn describe_coding(coding: AnalogCoding) -> String {
         }
         other => coding_name(other),
     }
-}
-
-/// Whether `path` is a tickwave recording: a file that starts with the magic.
-fn is_recording(path: &Path) -> bool {
-    let mut magic = [0; 8];
-    fs::File::open(path)
-        .and_then(|mut f| f.read_exact(&mut magic))
-        .is_ok_and(|()| magic == MAGIC)
 }
 
 /// The capture at `against` imported as the source `source` of the recording `h` says it was: its
@@ -1798,13 +1638,6 @@ fn merge_input(path: &Path) -> Result<merge::Input> {
         }
     }
     Ok(input)
-}
-
-/// The sidecar beside the recording at `path` by the usual name, `<stem>.annotations.toml`.
-fn sidecar_beside(path: &Path) -> PathBuf {
-    let mut name = path.file_stem().unwrap_or_default().to_owned();
-    name.push(".annotations.toml");
-    path.with_file_name(name)
 }
 
 /// Each input's anchor from `--anchor`'s values, one for an input in place of one for every
@@ -1985,125 +1818,6 @@ fn merge_files(
         info!("its sidecar, beside it: {}", names.join(", "));
     }
     Ok(merged)
-}
-
-/// A sidecar's files: the hand-written TOML file's name and text, then each file it includes.
-type SidecarFiles = Vec<(String, String)>;
-
-/// The files a sidecar includes, after its hand-written file, as the readers take them.
-fn included(files: &[(String, String)]) -> Vec<Included<'_>> {
-    (files[1..].iter())
-        .map(|(name, text)| Included { name, text })
-        .collect()
-}
-
-/// Reads a sidecar and checks it against the recording whose header is `header`. Prints every
-/// problem and fails if there is any.
-fn load_sidecar(
-    header: &Header,
-    recording: &Path,
-    sidecar: &Path,
-) -> Result<(annotations::Checked, SidecarFiles)> {
-    let files = read_sidecar(sidecar)?;
-    let resolved = resolve_sidecar(header, recording, sidecar, &files)?;
-    Ok((resolved, files))
-}
-
-/// A sidecar's hand-written file and the included files that can be read.
-fn read_sidecar(sidecar: &Path) -> Result<SidecarFiles> {
-    let hand =
-        fs::read_to_string(sidecar).with_context(|| format!("reading {}", sidecar.display()))?;
-    Ok(with_includes(sidecar, hand))
-}
-
-/// The files a hand-written file's text includes, or None when its TOML doesn't parse.
-fn include_names(hand: &str) -> Option<Vec<String>> {
-    #[derive(serde::Deserialize)]
-    struct Includes {
-        #[serde(default)]
-        include: Vec<String>,
-    }
-    toml::from_str::<Includes>(hand).ok().map(|i| i.include)
-}
-
-/// `hand` as the text of the sidecar at `sidecar`, with the included files that can be read from
-/// beside it.
-fn with_includes(sidecar: &Path, hand: String) -> SidecarFiles {
-    // A TOML error here is reported by resolve, with the rest.
-    let names = include_names(&hand).unwrap_or_default();
-    let dir = sidecar.parent().unwrap_or(Path::new("."));
-    let mut files = vec![(
-        sidecar
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        hand,
-    )];
-    // What cannot be read is left out, and resolve reports it with every other problem; a name
-    // with a path is never read, so a bundle carries nothing from outside the sidecar's directory.
-    for name in names {
-        if name.contains(['/', '\\']) || name == ".." || name == "." {
-            continue;
-        }
-        match fs::read_to_string(dir.join(&name)) {
-            Ok(text) => files.push((name, text)),
-            Err(e) => eprintln!("{}: reading the included {name}: {e}", sidecar.display()),
-        }
-    }
-    files
-}
-
-/// Checks a sidecar's `files` against the recording whose header is `header`: the annotations and
-/// the aliases of decoded items, or every problem.
-fn resolve_files(
-    header: &Header,
-    recording: &Path,
-    files: &SidecarFiles,
-) -> Result<annotations::Checked, Vec<String>> {
-    let included = included(files);
-    let file_name = recording
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned());
-    annotations::resolve(&files[0].1, &included, header, file_name.as_deref())
-}
-
-/// Checks a sidecar's `files` against the recording whose header is `header`. Prints every
-/// problem and fails if there is any.
-fn resolve_sidecar(
-    header: &Header,
-    recording: &Path,
-    sidecar: &Path,
-    files: &SidecarFiles,
-) -> Result<annotations::Checked> {
-    reported(sidecar, resolve_files(header, recording, files))
-}
-
-/// `checked`, the check of the sidecar `sidecar`, or a failure with each problem printed.
-fn reported(
-    sidecar: &Path,
-    checked: Result<annotations::Checked, Vec<String>>,
-) -> Result<annotations::Checked> {
-    match checked {
-        Ok(resolved) => Ok(resolved),
-        Err(problems) => {
-            for problem in &problems {
-                eprintln!("{}: {problem}", sidecar.display());
-            }
-            match problems.len() {
-                1 => bail!("1 problem"),
-                n => bail!("{n} problems"),
-            }
-        }
-    }
-}
-
-/// A sidecar's `files` checked against a recording whose header is `header`, as a bundle of it
-/// is: its `recording` names the file it was bundled from, so it isn't held against a name.
-fn resolve_bundled(
-    header: &Header,
-    files: &SidecarFiles,
-) -> Result<annotations::Checked, Vec<String>> {
-    let included = included(files);
-    annotations::resolve(&files[0].1, &included, header, None)
 }
 
 /// The JSON `annotations check --json` prints: the annotations alone, or with `--cite` or
@@ -2958,6 +2672,7 @@ fn save_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use escapement_tickwave_format::annotations::Included;
     use escapement_tickwave_format::header::{ChannelHeader, SourceHeader};
 
     /// The sigrok session at `path`, as `tickwave convert sigrok` takes it.

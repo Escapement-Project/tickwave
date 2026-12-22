@@ -104,7 +104,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rec = dir.path().join("s.tickwave");
         swd(&rec, &[60, 90, 40]);
-        let (_, _, f) = crate::read_footer(&rec).unwrap();
+        let (_, _, f) = crate::recording::read_footer(&rec).unwrap();
         let sidecar = rec.with_extension("annotations.toml");
         let text = format!(
             "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{}\"\n{TABLES}{body}",
@@ -115,7 +115,7 @@ mod tests {
     }
 
     fn opened(rec: &Path, sidecar: &Path) -> Arc<Recording> {
-        crate::with_files(rec, &crate::read_sidecar(sidecar).unwrap()).unwrap()
+        crate::with_files(rec, &crate::sidecar::read_sidecar(sidecar).unwrap()).unwrap()
     }
 
     /// `check` of `ids`: the ids that check, and each problem.
@@ -190,7 +190,7 @@ traces = [{ channel = "SWCLK" }{trace}]
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("long.tickwave");
         swd(&path, &[1_500]);
-        let (_, _, f) = crate::read_footer(&path).unwrap();
+        let (_, _, f) = crate::recording::read_footer(&path).unwrap();
         let sidecar = path.with_extension("annotations.toml");
         let text = format!(
             "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{}\"\n{}",
@@ -289,9 +289,9 @@ traces = [{ channel = "SWCLK" }{trace}]
         .concat();
         let (_dir, path, sidecar) = case(&body);
         let rec = opened(&path, &sidecar);
-        let files = crate::read_sidecar(&sidecar).unwrap();
-        let (_, _, f) = crate::read_footer(&path).unwrap();
-        let included = crate::included(&files);
+        let files = crate::sidecar::read_sidecar(&sidecar).unwrap();
+        let (_, _, f) = crate::recording::read_footer(&path).unwrap();
+        let included = crate::sidecar::included(&files);
         let problems =
             crate::check::persistence_bound(&registry(), &rec, &f.header, &files[0].1, &included);
         let rendered = |id: &str| {
