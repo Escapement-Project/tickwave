@@ -27,6 +27,7 @@ use escapement_tickwave_view::cursor::{
     AnalogCursor, Budget, DigitalCursor, Edge, Exact, Groups, Merge, PortCursor, Sampled, Seen,
     Until, whole_line,
 };
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::spans::known_spans;
 use escapement_tickwave_view::{Bytes, Cache, Error, Query, Recording};
 use num_bigint::BigInt;
@@ -402,6 +403,44 @@ fn seeking_agrees_with_the_view_reader_on_levels_and_gaps() {
         }
     }
     assert!(levels > 400, "{levels} levels");
+}
+
+/// Sought at the recording's length, where no block starts, a cursor on a channel that lasts to there
+/// has the level after its last edge: one edge, or two, past its start or a gap, over one block or
+/// several; as recorded, moved, and trimmed. On a channel that ends sooner it has none.
+#[test]
+fn a_cursor_sought_at_the_length_has_the_level_the_channel_ends_at() {
+    let gap = Gap {
+        from: 10,
+        to: 20,
+        level: true,
+    };
+    let long: Vec<i64> = (1..400).collect();
+    for (edges, gaps, end, level) in [
+        (vec![], vec![], 400, Some(false)),
+        (vec![5], vec![], 400, Some(true)),
+        (vec![5, 30], vec![], 400, Some(false)),
+        (vec![5], vec![gap], 400, Some(true)),
+        (vec![5, 30], vec![gap], 400, Some(false)),
+        (long, vec![], 400, Some(true)),
+        (vec![5], vec![], 399, None),
+    ] {
+        let next = edges.len() as u64;
+        let what = format!("{next} edges, {} gaps, to {end}", gaps.len());
+        let other = named("E", 0, vec![], 400, vec![]);
+        let wire = named("D", 0, edges, end, gaps);
+        let r = view(&encoded(vec![wire, other], vec![source()], 400));
+        for (by, keep) in [(0, None), (7, None), (0, Some(3..400)), (7, Some(3..400))] {
+            let channel = 0;
+            let shape = [ChannelShape { channel, by, keep }];
+            let shaped = r.shaped(&shape).unwrap();
+            let seek = |t| DigitalCursor::seek(&shaped, 0, t, &Budget::LARGE, &NEVER).unwrap();
+            let cur = seek(400 + by);
+            let what = format!("{what}: {shape:?}");
+            assert_eq!((cur.level(), cur.next_ordinal()), (level, next), "{what}");
+            assert_eq!(seek(401 + by).level(), None, "{what}: past the end");
+        }
+    }
 }
 
 #[test]

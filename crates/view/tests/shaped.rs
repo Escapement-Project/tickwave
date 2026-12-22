@@ -393,16 +393,8 @@ fn a_trimmed_channel_reads_as_the_recording_saved_with_its_trim() {
             // The edges the trim leaves out before what it keeps.
             let edges = w.known.iter().flat_map(|s| s.edges.iter());
             let first = edges.filter(|&&e| e < kept[c].start).count() as u64;
-            // At the very end of either recording a cursor's level leaves out the edges since the
-            // channel's last bound, trimmed or not, so none is sought there.
-            let map = file.mapping(c).unwrap();
-            let (n, d) = SOURCES[w.source].1;
-            let at_end = |t| t == file.length() || t + base - offsets[c] * n / d == LENGTH;
             for _ in 0..4 {
-                let (mut t, items) = (r.below(LENGTH + 100), 1 + r.below(6) as usize);
-                while at_end(t) {
-                    t += 1;
-                }
+                let (t, items) = (r.below(LENGTH + 100), 1 + r.below(6) as usize);
                 let until = t + r.below(LENGTH);
                 assert_eq!(
                     batches(
@@ -416,10 +408,7 @@ fn a_trimmed_channel_reads_as_the_recording_saved_with_its_trim() {
                     batches(&file, c, Until::Axis(t), Until::Axis(until), items, (0, 0)),
                     "{what}: from axis tick {t} to {until}, {items} at a time"
                 );
-                let mut u = r.below(3 * LENGTH) - LENGTH / 2;
-                while at_end(map.axis_saturating(u - map.offset())) {
-                    u += 1;
-                }
+                let u = r.below(3 * LENGTH) - LENGTH / 2;
                 let to = u + r.below(LENGTH);
                 let on = |r: &Recording, by| {
                     batches(r, c, Until::Source(u), Until::Source(to), items, by)

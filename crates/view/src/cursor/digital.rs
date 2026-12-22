@@ -359,8 +359,15 @@ impl DigitalCursor {
             from: t,
             revision: rec.revision,
         };
-        // The block holding `t`; on a live recording past its blocks, its last.
-        if let Some(at) = block_at(rec, c, t, cancel)?.or_else(|| last_block(rec, c)) {
+        // The block holding `t`; on a live recording past its blocks, its last, and on a finished
+        // one at its length, where a channel known to there ends, the last too.
+        let at = match block_at(rec, c, t, cancel)? {
+            None if t == rec.length && f.end.is_some() && pos.level.is_some() => {
+                block_at(rec, c, t - 1, cancel)?
+            }
+            at => at.or_else(|| last_block(rec, c)),
+        };
+        if let Some(at) = at {
             let items = items_of(rec, c, &at, true, cancel)?;
             let held = hold(rec, c, &at, items, true, budget, cancel)?;
             let BlockChannel::Digital {
