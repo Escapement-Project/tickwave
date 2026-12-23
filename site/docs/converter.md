@@ -524,7 +524,7 @@ adi/ap-read: 84
 
 `decode` runs the decoders from the recording's start and counts the items of each kind. Without `--recipe`, it takes the `[[decode]]` tables of a sidecar: the hand-written file `--sidecar` names, checked first, or the sidecar bundled in the recording. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
 
-`--json` writes each item as a line of JSON instead, in the order the items close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
+`--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
 ```sh
 tickwave decode identify-swd.tickwave --recipe swd.toml --kinds dp-read --json --from 377.5ms --to 377.6ms

@@ -277,7 +277,7 @@ struct DecodeArgs {
     /// closed.
     #[arg(long, value_name = "TIME")]
     to: Option<String>,
-    /// Write one JSON object a line for each item, in the order the items close: its
+    /// Write one JSON object a line for each item, each analysis's in the order they close: its
     /// citation, kind, span in axis ticks, label, fields, links, who drives the line, and
     /// its kind's measure as an inset shows it.
     #[arg(long)]

@@ -642,10 +642,11 @@ recording's axis, and the pass stops once every item that starts before `--to` h
 stores keep no items. Each item is handed over as it closes, so a pass over a long recording holds
 little.
 
-With `--json` it writes a line for each item, a JSON object, in the order the items close. Where a
-label it writes names a field of an item it links to, as a transfer's label names its group's count,
-the recording is decoded twice. The first pass writes nothing and keeps only the closed items of the
-kinds such labels read. Then the second writes each line, with its label read through them.
+With `--json` it writes a line for each item, a JSON object. Each analysis's items come in the order
+they close, and those of several analyses interleave in no set order. Where a label it writes names
+a field of an item it links to, as a transfer's label names its group's count, the recording is
+decoded twice. The first pass writes nothing and keeps only the closed items of the kinds such
+labels read. Then the second writes each line, with its label read through them.
 
 | Key | What |
 | --- | --- |

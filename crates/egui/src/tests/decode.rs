@@ -5469,7 +5469,9 @@ fn a_decoded_graph_at_rest_asks_for_no_frames() {
         h.step();
         let drawn = {
             let g = h.state().decode.lock();
-            matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
+            // The exact window drawn, and none on its way.
+            matches!(&g.phase, Phase::Running(r) if r.chains[0].pending.is_none()
+                && r.chains[0].drawn.as_ref().is_some_and(|c| !c.provisional))
         };
         if drawn && finished(&h.state().decode) {
             break;

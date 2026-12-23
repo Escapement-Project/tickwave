@@ -476,7 +476,7 @@ impl Running {
         // sharing them with the forward pass of a chain the record doesn't give. Set wherever the
         // head reads, the record current or not: it changes how soon a window draws, nothing
         // that draws.
-        let mut host = HostOptions::default();
+        let mut host = HostOptions::filling();
         if let Ok(Some(_)) = &head {
             host.window_turns = usize::MAX;
         }
