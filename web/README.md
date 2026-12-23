@@ -160,10 +160,13 @@ opened once, in one worker that holds the WASM module.
   read is served from it.
 - A 206 with a `Content-Encoding` is refused, because its ranges count bytes of the compressed
   stream.
-- An answer from another version of the file than the first answer's is refused
-  (`TickwaveChanged`). The worker compares the file's size, its `ETag` and its `Last-Modified`,
-  each where both answers show it. The same strong `ETag` settles it, whatever the dates. The
-  browser's cache is then renewed, so that reloading the page reads the new version alone.
+- An answer from another version of the file than the one read is refused (`TickwaveChanged`). The
+  worker compares the file's size, its `ETag` and its `Last-Modified`, each where both answers show
+  it. The same strong `ETag` settles it, whatever the dates. Where only the `ETag` or the date
+  differs, the worker reads the file's end again and holds it against the end it has. The same bytes
+  are the same file under another date, and the worker reads on. After a refusal it renews the
+  browser's cache, so that reloading the page reads the new version alone.
+- A recording that changes while it opens is opened again, once, past the browser's cache.
 - A local file reads through `File.slice`.
 - The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
   and index pages, in one cache that lets go of the least recently used first, whichever
@@ -370,9 +373,9 @@ When a recording is replaced on its server while a page shows it, the page stops
 element's notice says to reload the page. The page can tell by the file's size, its `ETag` or its
 `Last-Modified` header. For a recording on another site, a browser shows the page only
 `Last-Modified`, unless that site also sends `Access-Control-Expose-Headers: Content-Range, ETag`.
-A server that sends none of these can replace a recording without the page noticing. The notice also
-comes where only a file's `ETag` or date has changed: GitHub Pages gives every file new ones each
-time a site is published.
+A server that sends none of these can replace a recording without the page noticing. A recording
+that's published again as it was stays readable, though GitHub Pages gives every file a new `ETag`
+and date each time a site is published.
 
 A page that shows a closed view can write the view's title and facts into it. The view then lays
 out before `tickwave.js` has loaded, and keeps its height once it has:

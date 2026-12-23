@@ -2,7 +2,7 @@
 // requests; each answer goes back with its arrays transferred, not copied.
 
 import init, { cutOff, footerStart, Recording, setCacheBytes as setModuleBytes } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
-import { FileBytes, HttpBytes, type Bytes } from "./bytes.ts";
+import { FileBytes, HttpBytes, openFresh, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
 import { Opened, setCacheBytes, type WasmApi } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
@@ -41,8 +41,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       if (m.cacheBytes) setCacheBytes(m.cacheBytes);
       let r = opened.get(m.key);
       if (!r) {
-        const bytes: Bytes = m.file ? new FileBytes(m.file, m.file.name) : new HttpBytes(m.url!);
-        r = loadApi().then((a) => Opened.open(a, bytes, m.firstRead ?? FIRST_READ, m.maxDecoded));
+        const open = async (bytes: Bytes) => Opened.open(await loadApi(), bytes, m.firstRead ?? FIRST_READ, m.maxDecoded);
+        r = m.file ? open(new FileBytes(m.file, m.file.name)) : openFresh((f) => open(new HttpBytes(m.url!, f)));
         opened.set(m.key, r);
         r.catch(() => opened.delete(m.key));
       }

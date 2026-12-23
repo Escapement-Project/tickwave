@@ -534,9 +534,9 @@ export class Opened {
    * in place of reading it again; null for a local file. */
   tail(): FileTail | null {
     if (!(this.#bytes instanceof HttpBytes)) return null;
-    const { end, version } = this.#bytes;
+    const { end, versions } = this.#bytes;
     // What it holds of the end runs to the file's last byte.
-    return end && { ...version.known, from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length };
+    return end && { from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length, versions: versions.known };
   }
 
   /** What `ask` gives of the recording once the bytes it needs are here: undefined says it lacks

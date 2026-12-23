@@ -92,11 +92,12 @@ function call<T>(body: Body, signal?: AbortSignal): Promise<T> {
   });
 }
 
-/** A file's last bytes, from `from` to its `size`, and the version of it they came from. */
-export interface FileTail extends Version {
+/** A file's last bytes, from `from` to its `size`, and the versions known to be that file. */
+export interface FileTail {
   readonly from: number;
   readonly bytes: Uint8Array;
   readonly size: number;
+  readonly versions: readonly Version[];
 }
 
 export class WasmSource implements Source {

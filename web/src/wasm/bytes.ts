@@ -1,6 +1,7 @@
 // Byte ranges of a recording: over HTTP with Range requests, or from a local File.
 
 import { aborted, named } from "../source.ts";
+import type { FileTail } from "./client.ts";
 
 export interface Bytes {
   /** Bytes [from, to) of the file; fewer where the file ends first. */
@@ -25,11 +26,24 @@ function join(a: Uint8Array, b: Uint8Array): Uint8Array {
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-/** What an answer shows of the version of the file it came from. */
+/** What an answer shows of the version of the file it came from, besides the file's size. */
 export interface Version {
-  readonly size?: number;
   readonly etag?: string;
   readonly modified?: string;
+}
+
+type Header = (name: string) => string | null;
+
+const versionOf = (header: Header): Version => ({ etag: header("etag") ?? undefined, modified: header("last-modified") ?? undefined });
+
+/** Whether two answers can be from one version, by what both show. */
+function agree(a: Version, b: Version): boolean {
+  // The same strong ETag is the same bytes, whatever the dates.
+  if (a.etag !== undefined && a.etag === b.etag && !a.etag.startsWith("W/")) return true;
+  const differ = (x: string | undefined, y: string | undefined) => x !== undefined && y !== undefined && x !== y;
+  // A server that compresses some answers marks the same tag weak in those.
+  const opaque = (tag: string | undefined) => tag?.replace(/^W\//, "");
+  return !differ(opaque(a.etag), opaque(b.etag)) && !differ(a.modified, b.modified);
 }
 
 /**
@@ -38,58 +52,86 @@ export interface Version {
  * another origin a page can read Last-Modified alone, unless the server exposes `ETag` and
  * `Content-Range`. `If-Range` would have the server compare, but across origins it takes a
  * preflight, which GitHub Pages refuses.
+ *
+ * Another ETag or date can still be the same file: GitHub Pages gives every file new ones each time
+ * a site is published. So one file can have several versions here.
  */
-export class FileVersion {
-  readonly #name: string;
-  #known: Version;
-  #onChanged: (() => void) | null;
+export class FileVersions {
+  /** The file's size, once an answer shows it. */
+  #size: number | undefined;
+  readonly #known: Version[];
+  /** The versions found to be another. */
+  readonly #others: Version[] = [];
 
-  /** `known` is the version another reader of the file has read. `onChanged` is called once, as the
-   * first answer from another version is refused. */
-  constructor(name: string, known: Version, onChanged: () => void) {
-    this.#name = name;
-    this.#known = { size: known.size, etag: known.etag, modified: known.modified };
-    this.#onChanged = onChanged;
+  constructor(size?: number, known: readonly Version[] = []) {
+    this.#size = size;
+    this.#known = [...known];
   }
 
-  get known(): Version {
+  get size(): number | undefined {
+    return this.#size;
+  }
+
+  /** The versions known to be the file read. */
+  get known(): readonly Version[] {
     return this.#known;
   }
 
-  /** Takes in an answer by its status and headers, and throws where the file has changed. `inside`
-   * says the range asked for starts within the file's size, where that is known. */
-  answered(status: number, header: (name: string) => string | null, inside: boolean): void {
+  /** Whether an answer is from the file read, by its status and headers: "unsure" where only its
+   * ETag or date says otherwise. One that brings nothing of the file, as a 503, is "same".
+   * `inside` says the range asked for starts within the file's size, where that is known. */
+  judge(status: number, header: Header, inside: boolean): "same" | "unsure" | "changed" {
     const total = /^bytes (?:\d+-\d+|\*)\/(\d+)$/.exec(header("content-range") ?? "")?.[1];
-    const size = total === undefined ? undefined : Number(total);
-    if (status === 200 || status === 206) this.#hold({ size, etag: header("etag") ?? undefined, modified: header("last-modified") ?? undefined });
-    if (status !== 416) return;
-    // Its validators can be those of an error page.
-    this.#hold({ size });
-    if (inside && size === undefined && this.#known.size) throw this.#changed();
+    if (total !== undefined && !this.sized(Number(total))) return "changed";
+    // A 416's ETag and date can be those of an error page.
+    if (status === 416) return inside && total === undefined && this.#size ? "changed" : "same";
+    if (status !== 200 && status !== 206) return "same";
+    const said = versionOf(header);
+    if (this.#known.length === 0) this.#known.push(said);
+    const i = this.#known.findIndex((v) => agree(v, said));
+    if (i < 0) return this.#others.some((v) => agree(v, said)) ? "changed" : "unsure";
+    const { etag, modified } = this.#known[i];
+    this.#known[i] = { etag: etag ?? said.etag, modified: modified ?? said.modified };
+    return "same";
   }
 
-  /** Takes in the file's size, from other than a `Content-Range`. */
-  sized(size: number): void {
-    this.#hold({ size });
+  /** Takes in the file's size; false where it is another than before. */
+  sized(size: number): boolean {
+    return (this.#size ??= size) === size;
   }
 
-  #hold(said: Version): void {
-    const { size, etag, modified } = this.#known;
-    const differ = <T>(a: T | undefined, b: T | undefined) => a !== undefined && b !== undefined && a !== b;
-    // A server that compresses some answers marks the same tag weak in those.
-    const opaque = (tag: string | undefined) => tag?.replace(/^W\//, "");
-    // The same strong ETag is the same bytes, whatever the dates.
-    const same = etag !== undefined && etag === said.etag && !etag.startsWith("W/");
-    if (differ(size, said.size) || differ(opaque(etag), opaque(said.etag)) || (!same && differ(modified, said.modified))) throw this.#changed();
-    this.#known = { size: size ?? said.size, etag: etag ?? said.etag, modified: modified ?? said.modified };
-  }
-
-  #changed(): Error {
-    this.#onChanged?.();
-    this.#onChanged = null;
-    return named("TickwaveChanged", `${this.#name} changed on the server while it was read: reload the page`);
+  /** Takes in whether an answer is found to be from the file read. */
+  settle(header: Header, same: boolean): void {
+    (same ? this.#known : this.#others).push(versionOf(header));
   }
 }
+
+/** Opens a file over HTTP by `open`, given the fetch to read it by, and once more where the file
+ * changes as it opens: nothing is drawn yet that its new version could mix with. The browser's cache
+ * may hold the old version still, so the second open's first read goes past it. */
+export async function openFresh<T>(open: (fetchFn: Fetch) => Promise<T>, fetchFn: Fetch = (u, i) => fetch(u, i)): Promise<T> {
+  try {
+    return await open(fetchFn);
+  } catch (e) {
+    if ((e as Error).name !== "TickwaveChanged") throw e;
+    let first = true;
+    return open((u, i) => {
+      const init: RequestInit = first ? { ...i, cache: "reload" } : i;
+      first = false;
+      return fetchFn(u, init);
+    });
+  }
+}
+
+/** What is held of a file's end, from `from` to its last byte. */
+interface End {
+  readonly from: number;
+  readonly bytes: Uint8Array;
+}
+
+/** The range of a file's end and one byte more: a longer file sends that one, even where its size
+ * can't be seen. */
+export const pastEnd = ({ from, bytes }: End): [from: number, to: number] => [from, from + bytes.length + 1];
 
 /** Reads from the file's end are kept up to this size: the footer, and what a first read held. */
 const END_CAP = 1 << 20;
@@ -105,7 +147,12 @@ const END_CAP = 1 << 20;
  * browser hides `Content-Range` unless the server exposes it, while `Content-Length` is always
  * readable.
  *
- * An answer from another version of the file than the first is refused (`FileVersion`).
+ * An answer from another version than the one read is refused (`FileVersions`). Where only its ETag
+ * or date says so, the file's end is read again and held against the end held here, which settles
+ * whether it is the same file. The end holds the trailer and the footer's check just before it, so
+ * the same end has the same footer: the content id, the top index and every length. The content id
+ * covers neither a decode record nor a bundled sidecar. One of the same length with other bytes
+ * passes, unless the end held reaches them.
  */
 export class HttpBytes implements Bytes {
   readonly name: string;
@@ -116,28 +163,60 @@ export class HttpBytes implements Bytes {
   #end: Uint8Array = new Uint8Array(0);
   /** Where `#end` starts in the file, once a tail is read. */
   #endFrom = Infinity;
-  /** The version read. An answer without a readable `Content-Range` is also checked by its length
-   * against its size. */
-  readonly version: FileVersion;
+  /** The versions read, and the file's size: an answer without a readable `Content-Range` is also
+   * checked by its length against it. */
+  readonly versions: FileVersions;
+  /** The file's end being read again. */
+  #asking: Promise<void> | null = null;
+  #renewed = false;
 
   /** `origin` is the one reading, `globalThis.origin` by default; without one, the file is
-   * taken as the reader's own. `known` is the version another reader of the file has read. */
-  constructor(url: string, fetchFn: Fetch = (u, i) => fetch(u, i), origin: string | undefined = globalThis.origin, known: Version = {}) {
+   * taken as the reader's own. `given` is the file's end as another reader holds it. */
+  constructor(url: string, fetchFn: Fetch = (u, i) => fetch(u, i), origin: string | undefined = globalThis.origin, given?: FileTail) {
     this.#url = url;
     this.name = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? url);
     this.#fetch = fetchFn;
     this.#otherOrigin = origin !== undefined && new URL(url).origin !== origin;
-    this.version = new FileVersion(this.name, known, () => this.#renew());
+    this.versions = new FileVersions(given?.size, given?.versions);
+    if (given) [this.#end, this.#endFrom] = [given.bytes, given.from];
   }
 
-  /** Rids the browser's cache of the old version. Still fresh there, it would be read again beside
-   * the new one once the page reloads. `bytes=0-` is the one range Firefox keeps. */
-  #renew(): void {
-    const stop = new AbortController();
-    this.#fetch(this.#url, { headers: { Range: "bytes=0-" }, cache: "reload", signal: stop.signal }).then(
-      () => stop.abort(),
-      () => {},
-    );
+  /** The error of a file that isn't the one read. The first rids the browser's cache of the old
+   * version: still fresh there, it would be read again beside the new one once the page reloads.
+   * `bytes=0-` is the one range Firefox keeps. */
+  changed(): Error {
+    if (this.end && !this.#renewed) {
+      this.#renewed = true;
+      const stop = new AbortController();
+      this.#fetch(this.#url, { headers: { Range: "bytes=0-" }, cache: "reload", signal: stop.signal }).then(
+        () => stop.abort(),
+        () => {},
+      );
+    }
+    return named("TickwaveChanged", `${this.name} changed on the server while it was read: reload the page`);
+  }
+
+  /** Whether an answer to a read of `pastEnd(end)` brings the bytes of `end`, the file's end held
+   * here, and no more. Its version is then this file. */
+  proves(end: End, status: number, header: Header, body: ArrayBuffer): boolean {
+    if (this.versions.judge(status, header, true) === "changed") return false;
+    if (status !== 200 && status !== 206) throw named("TickwaveHttpError", `${this.name}: HTTP ${status}`);
+    const got = new Uint8Array(body).subarray(status === 200 ? end.from : 0);
+    const same = got.length === end.bytes.length && got.every((b, i) => b === end.bytes[i]);
+    this.versions.settle(header, same);
+    return same;
+  }
+
+  /** Reads the file's end again, past the browser's cache, and throws where it is another. Reads
+   * that ask meanwhile share the answer. */
+  #ask(): Promise<void> {
+    const read = async () => {
+      const end = this.end!;
+      const [from, to] = pastEnd(end);
+      const res = await this.#send(`bytes=${from}-${to - 1}`, undefined, new AbortController(), "reload");
+      if (!this.proves(end, res.status, (h) => res.headers.get(h), await res.arrayBuffer())) throw this.changed();
+    };
+    return (this.#asking ??= read().finally(() => (this.#asking = null)));
   }
 
   /** The whole file, once a server has sent it whole. */
@@ -149,7 +228,7 @@ export class HttpBytes implements Bytes {
    * or, of a file a server sent whole, `END_CAP` bytes at most; null before a read from the end.
    * The decode worker holds what it is given within its bound, so a whole file it couldn't keep
    * would be read again. */
-  get end(): { readonly from: number; readonly bytes: Uint8Array } | null {
+  get end(): End | null {
     if (this.#whole) {
       const from = Math.max(0, this.#whole.length - END_CAP);
       return { from, bytes: this.#whole.subarray(from) };
@@ -157,21 +236,41 @@ export class HttpBytes implements Bytes {
     return this.#endFrom === Infinity ? null : { from: this.#endFrom, bytes: this.#end };
   }
 
-  /** `stop` stops the answer's body. Firefox goes on downloading one that is only cancelled. */
-  async #get(range: string, signal?: AbortSignal, allow416 = false, stop = new AbortController()): Promise<Response> {
+  /** One request. `stop` stops its answer's body: Firefox goes on downloading one that is only
+   * cancelled. */
+  async #send(range: string, signal: AbortSignal | undefined, stop: AbortController, cache?: RequestCache): Promise<Response> {
     if (signal?.aborted) throw aborted();
-    let res: Response;
     try {
-      res = await this.#fetch(this.#url, { headers: { Range: range }, signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal });
+      return await this.#fetch(this.#url, { headers: { Range: range }, signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, ...(cache && { cache }) });
     } catch (e) {
       if (signal?.aborted) throw aborted();
       throw named("TickwaveNetworkError", `${this.name}: no answer from ${new URL(this.#url).host || "the server"} (${e instanceof Error ? e.message : e})`);
     }
-    try {
-      this.version.answered(res.status, (h) => res.headers.get(h), !allow416);
-    } catch (e) {
+  }
+
+  async #get(range: string, signal?: AbortSignal, allow416 = false, stop = new AbortController()): Promise<Response> {
+    let res = await this.#send(range, signal, stop);
+    const judge = () => this.versions.judge(res.status, (h) => res.headers.get(h), !allow416);
+    let is = judge();
+    if (is === "unsure" && this.end) {
+      // The whole file isn't waited for: Chromium's cache asks for a range by `If-Range` where it
+      // holds others of the old version, and is sent all of the new one.
+      const part = res.status === 206;
+      if (part) res = new Response(await res.arrayBuffer(), res);
+      else stop.abort();
+      // Another read can have settled it meanwhile.
+      if (judge() === "unsure") await this.#ask();
+      is = judge();
+      // The end can have come from a later version than the answer.
+      if (!part || is === "unsure") {
+        stop = new AbortController();
+        res = await this.#send(range, signal, stop, "reload");
+        is = judge();
+      }
+    }
+    if (is !== "same") {
       stop.abort();
-      throw e;
+      throw this.changed();
     }
     if (res.status !== 200 && res.status !== 206 && !(allow416 && res.status === 416)) {
       throw named("TickwaveHttpError", `${this.name}: HTTP ${res.status}`);
@@ -187,7 +286,7 @@ export class HttpBytes implements Bytes {
   /** Keeps the whole file, which `res` sends. */
   async #keepWhole(res: Response): Promise<Uint8Array> {
     const whole = new Uint8Array(await res.arrayBuffer());
-    this.version.sized(whole.length);
+    if (!this.versions.sized(whole.length)) throw this.changed();
     return (this.#whole = whole);
   }
 
@@ -231,7 +330,7 @@ export class HttpBytes implements Bytes {
     }
     // A read from the start is unsatisfiable only when the file is empty.
     if (res.status === 416) {
-      this.version.sized(0);
+      if (!this.versions.sized(0)) throw this.changed();
       return { bytes: new Uint8Array(0), size: 0 };
     }
     const range = res.headers.get("content-range");
@@ -241,7 +340,10 @@ export class HttpBytes implements Bytes {
       throw new Error(`${this.name}: the server's answer to a read from the start says no size`);
     }
     const size = Number(said);
-    this.version.sized(size);
+    if (!this.versions.sized(size)) {
+      stop.abort();
+      throw this.changed();
+    }
     if (size <= n) {
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.length !== size) throw new Error(`${this.name}: asked for its ${size} bytes, got ${bytes.length}`);
@@ -267,7 +369,7 @@ export class HttpBytes implements Bytes {
     if (range && Number(range[1]) !== from) throw new Error(`${this.name}: asked for bytes from ${from}, got ${range[1]}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
     // Where the answer starts can't be seen: its length is checked instead.
-    const { size } = this.version.known;
+    const { size } = this.versions;
     if (!range && (size === undefined ? bytes.length > to - from : bytes.length !== Math.max(0, Math.min(to, size) - from))) {
       throw new Error(`${this.name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
     }
