@@ -579,7 +579,9 @@ so their memory grows with how many different periods the span holds, not with h
 holds. Past 2,097,152 distinct periods, far more than a clock's, the count, minimum and maximum
 stay exact. But the median is null (the readout shows a dash in its place), and the running clock
 is the mean of every period, the pauses included, and the note says so. `tickwave-select`'s
-`periods` carries the same figures.
+`periods` carries the same figures. Its `min`, `median`, `max` and `span` are in the recording's
+ticks, and need not be whole: a period is a whole number of its source's ticks, and in a merged or
+stretched recording one of those may not last a whole number of the recording's.
 
 The stepper at the toolbar's end, a dropdown of kinds, ‹, a count and ›, steps through one kind of
 annotation, as "3 of 16". It starts with the kind of the annotation the view opened at, or else the
@@ -922,7 +924,7 @@ and again as it ends, not each count between, and the keys.
 |---|---|
 | `tickwave-open` | the view opens: `{src}` |
 | `tickwave-window` | the span shown changes: `{start, end}` |
-| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel |
+| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole |
 | `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |

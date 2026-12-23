@@ -354,6 +354,15 @@ function pairs(r: Float64Array | number[]): [number, number][] {
   return out;
 }
 
+/** Whether two source ticks can share an axis tick, so a channel mapped by `map` states its source
+ * ticks beside them. */
+const shares = (map: Mapping): boolean => map.m.num < map.m.den;
+
+/** A gap from source tick `from` to `to`, on the axis. */
+function gapOn(map: Mapping, from: number, to: number, level: boolean): Gap {
+  return { from: axisTick(map, from), to: axisTick(map, to), level: level ? 1 : 0, ...(shares(map) && { sourceTicks: [from, to] as const }) };
+}
+
 export class Opened {
   readonly header: Header;
   readonly info: RecordingInfo;
@@ -364,8 +373,6 @@ export class Opened {
   /** Each channel's and derived channel's mapping to the axis, and its start in source ticks. */
   readonly #maps: Mapping[];
   readonly #starts: number[];
-  /** Each digital channel's gaps from the header, on the axis, the one from its start included. */
-  readonly #gaps: (Gap[] | null)[];
 
   private constructor(rec: WasmRecording, fileLength: number, bytes: Bytes) {
     this.#rec = rec;
@@ -386,11 +393,6 @@ export class Opened {
     this.#maps = h.channels.map(mapping);
     // A channel's start in its source's ticks (FORMAT.md, "Header").
     this.#starts = h.channels.map((c) => c.kept?.[0] ?? -h.sources[c.source].origin);
-    this.#gaps = h.channels.map((c, i) =>
-      c.kind === "digital" && c.gap_count === undefined
-        ? (c.gaps ?? []).map(([from, to, level]) => ({ from: axisTick(this.#maps[i], from), to: axisTick(this.#maps[i], to), level: level ? 1 : 0 }))
-        : null,
-    );
     const plain = (map: Mapping) => map.origin === 0 && map.offset === 0 && map.m.num === map.m.den;
     /** What a channel moved or trimmed states, for the details a page lists. */
     const shaped = (c: HeaderShaped) => ({
@@ -408,8 +410,9 @@ export class Opened {
         const first = this.#starts[i];
         const paged = c.gap_count !== undefined;
         const leading = !paged && c.gaps?.[0]?.[0] === first;
-        const gaps = paged ? [] : this.#gaps[i]!.slice(leading ? 1 : 0);
-        const start = axisTick(map, leading ? c.gaps![0][1] : first);
+        const gaps = paged ? [] : (c.gaps ?? []).slice(leading ? 1 : 0).map(([from, to, level]) => gapOn(map, from, to, level));
+        const own = leading ? c.gaps![0][1] : first;
+        const start = axisTick(map, own);
         return {
           ...shaped(c),
           kind: "digital",
@@ -421,6 +424,7 @@ export class Opened {
           ...(gaps.length > 0 && { gaps }),
           ...(paged && { paged: true }),
           ...(!plain(map) && { map }),
+          ...(shares(map) && { sourceTicks: [own, c.end] as const }),
         };
       }
       const period = { num: c.period[0], den: c.period[1] };
@@ -576,16 +580,17 @@ export class Opened {
     const known = !Number.isNaN(last);
     const entries = Array.from({ length: (listed.length - 1) / ENTRY }, (_, i) => ENTRY * i);
     if (this.info.channels[o].kind === "digital") {
-      const gaps = entries.map((i): Gap => ({ from: listed[i], to: listed[i + 1], level: listed[i + 2] ? 1 : 0 }));
-      return { gaps, ...(known && { start: last }) };
+      const map = this.#maps[o];
+      const gaps = entries.map((i) => gapOn(map, listed[i], listed[i + 1], listed[i + 2] !== 0));
+      return { gaps, ...(known && { start: axisTick(map, last), ...(shares(map) && { sourceStart: last }) }) };
     }
     return { breaks: entries.map((i) => breakAt(listed, i)), ...(known && { end: last }) };
   }
 
   async edges(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Edges> {
     this.#digital(channel);
-    const { level, ticks, listed } = await this.#ask(() => this.#rec.edges(channel, start, end), signal);
-    return { level, ticks, ...(listed && { listed: this.#listing(channel, listed) }) };
+    const { level, ticks, sourceTicks, listed } = await this.#ask(() => this.#rec.edges(channel, start, end), signal);
+    return { level, ticks, ...(sourceTicks && { sourceTicks }), ...(listed && { listed: this.#listing(channel, listed) }) };
   }
 
   /**
