@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use escapement_tickwave_egui::view::format::{
     annotations::{self, Included},
     record::MAX_BUNDLE,
 };
+use escapement_tickwave_files::Staged;
 
 #[derive(Clone, Debug)]
 pub struct Sidecar {
@@ -52,7 +53,13 @@ impl Sidecar {
             Err(error) if !required && error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
-        let mut remaining = MAX_BUNDLE - hand.len();
+        Self::including(path, hand).map(Some)
+    }
+
+    /// The sidecar at `path` whose hand-written file is `hand`, with the files that includes, read
+    /// from beside it.
+    pub fn including(path: PathBuf, hand: String) -> Result<Self, String> {
+        let mut remaining = MAX_BUNDLE.saturating_sub(hand.len());
         let mut files = Vec::new();
         let mut seen = BTreeSet::new();
         for name in annotations::include_order(&hand).unwrap_or_default() {
@@ -67,7 +74,7 @@ impl Sidecar {
             remaining -= text.len();
             files.push((name, text));
         }
-        Ok(Some(Self { path, hand, files }))
+        Ok(Self { path, hand, files })
     }
 
     pub fn check_size(&self, hand: &str) -> Result<(), String> {
@@ -89,22 +96,18 @@ impl Sidecar {
 
     pub fn replace(&self, hand: &str) -> Result<(), String> {
         let write = || -> io::Result<()> {
-            let metadata = fs::symlink_metadata(&self.path)?;
-            if !metadata.is_file() {
-                return Err(io::Error::other("expected a regular sidecar file"));
-            }
-            let out = crate::stage(&self.path, hand)?;
-            out.as_file().set_permissions(metadata.permissions())?;
-            let current = Self::load(self.path.clone(), true).map_err(io::Error::other)?;
-            if !current
-                .is_some_and(|current| current.hand == self.hand && current.files == self.files)
-            {
-                return Err(io::Error::other(
+            let mut out = Staged::replacing(&self.path)?;
+            out.write_all(hand.as_bytes())?;
+            let placed = out.place_if(|| {
+                let current = Self::load(self.path.clone(), true).map_err(io::Error::other)?;
+                Ok(current.is_some_and(|c| c.hand == self.hand && c.files == self.files))
+            })?;
+            match placed {
+                true => Ok(()),
+                false => Err(io::Error::other(
                     "the sidecar or its includes changed on disk; reopen it before saving",
-                ));
+                )),
             }
-            out.persist(&self.path)?;
-            Ok(())
         };
         write().map_err(|error| format!("Could not save {}: {error}", self.path.display()))
     }
@@ -134,23 +137,25 @@ impl Sidecar {
                     ));
                 }
                 if !same_or_missing(&include, text)? {
-                    includes.push((crate::stage(&include, text)?, include, text));
+                    let mut out = Staged::creating(&include)?;
+                    out.write_all(text.as_bytes())?;
+                    includes.push((out, include, text));
                 }
             }
-            let out = crate::stage(path, hand)?;
-            for (temp, include, text) in includes {
-                if let Err(error) = temp.persist_noclobber(&include)
-                    && (error.error.kind() != io::ErrorKind::AlreadyExists
+            let mut out = match over {
+                true => Staged::replacing(path)?,
+                false => Staged::creating(path)?,
+            };
+            out.write_all(hand.as_bytes())?;
+            for (staged, include, text) in includes {
+                if let Err(error) = staged.place()
+                    && (error.kind() != io::ErrorKind::AlreadyExists
                         || !same_or_missing(&include, text)?)
                 {
-                    return Err(error.error);
+                    return Err(error);
                 }
             }
-            match over {
-                true => out.persist(path)?,
-                false => out.persist_noclobber(path)?,
-            };
-            Ok(())
+            out.place()
         };
         write().map_err(|error| format!("Could not save {}: {error}", path.display()))
     }
@@ -254,5 +259,32 @@ mod tests {
             fs::read_to_string(new_copy.join("events.jsonl")).unwrap(),
             "original\n"
         );
+
+        // A sidecar that can't go there leaves no include there either.
+        let none = dir.path().join("none");
+        fs::create_dir_all(none.join("folder.toml")).unwrap();
+        let folder = none.join("folder.toml");
+        assert!(baseline.copy_to(&folder, &updated, true).is_err());
+        assert_eq!(fs::read_dir(&none).unwrap().count(), 1);
+    }
+
+    /// Save writes the file a link leads to, which keeps its permissions, and the link stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_through_a_link_keeps_the_link_and_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
+        let link = dir.path().join("link.toml");
+        fs::write(&real, "# Old\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink("real.toml", &link).unwrap();
+        let sidecar = Sidecar::load(link.clone(), true).unwrap().unwrap();
+        sidecar.replace("# New\n").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(fs::read_to_string(&real).unwrap(), "# New\n");
+        let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o640);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

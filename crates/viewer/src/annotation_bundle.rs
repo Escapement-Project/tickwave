@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use escapement_tickwave_egui::view::{Bytes, Error};
+use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::ContentId;
@@ -11,7 +12,6 @@ use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 
 use crate::source::Source;
-use crate::temporary_at;
 
 /// Bytes read at a time from the recording copied.
 const CHUNK: usize = 1 << 20;
@@ -23,7 +23,7 @@ pub fn write(
     files: BTreeMap<String, String>,
     over: bool,
 ) -> Result<(), Error> {
-    if over && crate::same_file(&capture.path(), path) {
+    if over && same_file(&capture.path(), path) {
         let why = "The copy can't take the place of the recording it copies.";
         return Err(io::Error::other(why).into());
     }
@@ -39,22 +39,22 @@ pub fn write(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let out = bundled(capture, path, expected, files)?;
-    match over {
-        true => out.persist(path).map_err(|error| error.error)?,
-        false => out.persist_noclobber(path).map_err(|error| error.error)?,
+    let out = match over {
+        true => Staged::replacing(path)?,
+        false => Staged::creating(path)?,
     };
+    bundled(capture, out, expected, files)?.place()?;
     Ok(())
 }
 
-/// The recording `capture` holds with `files` bundled in it, checked and synced in a temporary
-/// file beside `path`, which goes unless the caller persists it.
+/// `out` with the recording `capture` holds and `files` bundled in it, checked, for the caller to
+/// place.
 pub fn bundled(
     capture: &Source,
-    path: &Path,
+    mut out: Staged,
     expected: ContentId,
     files: BTreeMap<String, String>,
-) -> Result<tempfile::NamedTempFile, Error> {
+) -> Result<Staged, Error> {
     let source = capture.bytes()?;
     let source = &*source;
     let head = footer(source)?;
@@ -68,7 +68,6 @@ pub fn bundled(
     let tail = bundled_tail(&footer_record, &head, files, options.level, |at, len| {
         read(source, at, len)
     })?;
-    let mut out = temporary_at(path)?;
     match tail {
         Tail::Append { keep, tail } => {
             chunks(source, keep, &mut |chunk| Ok(out.write_all(chunk)?))?;
@@ -86,17 +85,16 @@ pub fn bundled(
             out.write_all(&cut.finish().map_err(io::Error::other)?.tail)?;
         }
     }
-    let check = footer(out.as_file())?;
+    let check = footer(out.file())?;
     if check.header.content_id != expected {
         return Err(io::Error::other("Bundling changed the capture's content ID.").into());
     }
     if check
-        .read_bundle(|offset, len| read(out.as_file(), offset, len))?
+        .read_bundle(|offset, len| read(out.file(), offset, len))?
         .is_none()
     {
         return Err(io::Error::other("The saved capture has no annotation bundle.").into());
     }
-    out.as_file().sync_all()?;
     Ok(out)
 }
 

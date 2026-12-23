@@ -15,12 +15,14 @@ benchmarks, and any dependency that the arrows already lead to by another way.
 ```mermaid
 flowchart BT
     format["format<br/>the file, and its sidecar"]
+    files["files<br/>a file written whole"]
     import["import<br/>captures in, merge, shaping"] --> format
+    import --> files
     view["view<br/>what a window shows"] --> format
     decode["decode<br/>decoder contract and host"] --> view
     decoders["decoders<br/>SWD, JTAG, cJTAG, UART, ..."] --> decode
     present["present<br/>what is said of decoded items"] --> decode
-    desktop["desktop<br/>the project's look for its apps"]
+    desktop["desktop<br/>the project's look for its apps"] --> files
     egui["egui<br/>native renderer"] --> present
     egui --> desktop
     render["render<br/>SVG and PNG"] --> present
@@ -41,6 +43,8 @@ flowchart BT
   the decode record, and the sidecar's text. It opens no files: callers hand it bytes and take
   bytes from it. [`FORMAT.md`](FORMAT.md) and [`ANNOTATIONS.md`](ANNOTATIONS.md) specify what it
   reads and writes.
+- **`files`** puts a file in place whole, over the one there or as a new one. Everything the CLI
+  and the native viewer write for the user goes through it.
 - **`import`** turns other tools' captures into recordings, and merges, moves and trims channels.
 - **`view`** answers what a window of a recording shows: columns, samples, statistics, markers,
   readouts, the time axis, and persistence views. It draws nothing.

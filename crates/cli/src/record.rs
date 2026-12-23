@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Fault, Reading};
 use escapement_tickwave_decode::{Host, HostOptions};
+use escapement_tickwave_files::{Original, same_file};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::auxiliary;
 use escapement_tickwave_format::decode::Footer;
@@ -162,6 +163,9 @@ fn counted(n: usize, one: &str, many: &str) -> String {
 /// `registry`'s decoders, into the file or into a copy at `output`: in place of its own, just
 /// before its annotation bundle or its footer, every byte before it kept. A file whose record
 /// holds that result already is left as it is, or copied as it is.
+///
+/// A decode takes a while. The file it updates is the one there after it: a bundle made meanwhile
+/// stays, and another recording is an error and stays too.
 pub fn write(
     registry: &Registry,
     path: &Path,
@@ -170,7 +174,16 @@ pub fn write(
     options: record::Options,
 ) -> Result<()> {
     let started = Instant::now();
-    let (mut file, _, footer) = crate::recording::read_footer(path)?;
+    let dest = output.unwrap_or(path);
+    crate::output::check(
+        dest,
+        match tables {
+            Tables::Recipe(p) | Tables::Sidecar(p) => Some(p),
+            Tables::Bundled => None,
+        },
+    )?;
+    let in_place = same_file(dest, path);
+    let (mut file, _, mut footer) = crate::recording::read_footer(path)?;
     let recipe = recipe_of(path, &mut file, &footer, tables)?;
     if recipe.analyses.is_empty() {
         bail!("{}: no [[decode]] table to decode with", path.display());
@@ -178,47 +191,68 @@ pub fn write(
     let rec = open(path)?;
     let written = pass(registry, path, &rec, &recipe, options)?;
     let result = rec::result(payload(&written.record))?;
-    let dest = output.unwrap_or(path);
-    let footer_record = fetch(&mut file)(footer.trailer.footer_offset, footer.trailer.footer_len)?;
-    // Placed first, so a file whose record lies elsewhere is refused whatever it holds.
-    let placed_tail = auxiliary::place_decode_record(
-        &footer_record,
-        &footer,
-        Some(&written.record),
-        fetch(&mut file),
-    )
-    .with_context(|| format!("placing the decode record in {}", path.display()))?;
-    let held = match placed(&mut file, &footer)? {
-        Some(Ok((_, bytes, _))) => rec::result(payload(&bytes)).ok(),
-        _ => None,
-    };
-    if held.as_ref() == Some(&result) {
-        if dest != path {
-            crate::output::write_atomically(dest, |out| {
-                file.seek(SeekFrom::Start(0))?;
-                std::io::copy(&mut file, out)?;
-                Ok(())
-            })?;
+    let decoded = footer.header.content_id;
+    let mut tries = 0..crate::output::TRIES;
+    loop {
+        if tries.next().is_none() {
+            return Err(crate::output::changing(path));
         }
-        info!(
-            "{}: its decode record holds what decoding it gives, so the file is as it was",
-            dest.display()
-        );
-        return Ok(());
-    }
-    crate::output::write_atomically(dest, |out| {
-        crate::output::copy_then(&mut file, placed_tail.keep, &placed_tail.tail, out)
-    })?;
-    let (mut back, _, check) = crate::recording::read_footer(dest)?;
-    if check.header.content_id != footer.header.content_id {
-        bail!("writing the decode record changed the content id");
-    }
-    match placed(&mut back, &check)? {
-        Some(Ok((_, bytes, _))) if rec::result(payload(&bytes))? == result => {}
-        _ => bail!(
-            "{}: the decode record written doesn't read back",
-            dest.display()
-        ),
+        if in_place {
+            (file, _, footer) = crate::recording::read_footer(path)?;
+            if footer.header.content_id != decoded {
+                return Err(crate::output::replaced(path));
+            }
+        }
+        let original = Original::of(&file)?;
+        let trailer = &footer.trailer;
+        let footer_record = fetch(&mut file)(trailer.footer_offset, trailer.footer_len)?;
+        // Placed first, so a file whose record lies elsewhere is refused whatever it holds.
+        let placed_tail = auxiliary::place_decode_record(
+            &footer_record,
+            &footer,
+            Some(&written.record),
+            fetch(&mut file),
+        )
+        .with_context(|| format!("placing the decode record in {}", path.display()))?;
+        let held = match placed(&mut file, &footer)? {
+            Some(Ok((_, bytes, _))) => rec::result(payload(&bytes)).ok(),
+            _ => None,
+        };
+        if held.as_ref() == Some(&result) {
+            if !in_place {
+                crate::output::write_atomically(dest, |out| {
+                    file.seek(SeekFrom::Start(0))?;
+                    std::io::copy(&mut file, out)?;
+                    Ok(())
+                })?;
+            }
+            info!(
+                "{}: its decode record holds what decoding it gives, so the file is as it was",
+                dest.display()
+            );
+            return Ok(());
+        }
+        let record = |out: &mut fs::File| {
+            crate::output::copy_then(&mut file, placed_tail.keep, &placed_tail.tail, out)?;
+            let (_, check) = crate::recording::footer_of(out, dest)?;
+            if check.header.content_id != decoded {
+                bail!("writing the decode record changed the content id");
+            }
+            match placed(out, &check)? {
+                Some(Ok((_, bytes, _))) if rec::result(payload(&bytes))? == result => Ok(()),
+                _ => bail!(
+                    "{}: the decode record written doesn't read back",
+                    dest.display()
+                ),
+            }
+        };
+        if !in_place {
+            crate::output::write_atomically(dest, record)?;
+            break;
+        }
+        if crate::output::update(dest, &original, record)? {
+            break;
+        }
     }
     let checkpoints: usize = (written.chains.iter()).map(|c| c.checkpoints.len()).sum();
     info!(
@@ -390,6 +424,7 @@ fn differs(a: &rec::Unpacked, b: &rec::Unpacked) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_format::decode::from_memory;
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -667,6 +702,92 @@ inputs = { transfers = { analysis = "swd" } }
             place.offset, f.trailer.footer_offset,
             "just before the footer"
         );
+    }
+
+    /// `registry`, whose SWD decoder runs `meanwhile` as a decode starts: once the recording has
+    /// been read, and before its record is written.
+    fn during(meanwhile: impl FnOnce() + Send + 'static) -> Registry {
+        let mut registry = registry();
+        let swd = (registry.decoders.iter_mut()).find(|e| e.definition.name == "swd");
+        let swd = swd.unwrap();
+        let (own, restores) = (swd.clone(), swd.clone());
+        let meanwhile = std::sync::Mutex::new(Some(meanwhile));
+        *swd = Entry::new(own.definition.clone(), own.label.clone(), move |window| {
+            if let Some(run) = meanwhile.lock().unwrap().take() {
+                run();
+            }
+            own.factory(window)
+        })
+        .with_restorer(move |window| restores.restorer(window).unwrap());
+        registry
+    }
+
+    /// A capture that takes the recording's place during its decode, by its own name or by a link
+    /// moved on to it, is refused and stays, and so does the one decoded.
+    #[cfg(unix)]
+    #[test]
+    fn another_recording_that_comes_during_a_decode_stays() {
+        use std::os::unix::fs::symlink;
+        for linked in [false, true] {
+            let case = Case::new();
+            let next = case.at("next.tickwave");
+            swd(&next, &[70, 50]);
+            let (decoded, came) = (fs::read(&case.rec).unwrap(), fs::read(&next).unwrap());
+            let named = case.at("latest.tickwave");
+            symlink("s.tickwave", &named).unwrap();
+            let path = if linked { &named } else { &case.rec };
+            let (link, rec) = (named.clone(), case.rec.clone());
+            let registry = during(move || {
+                if linked {
+                    fs::remove_file(&link).unwrap();
+                    symlink("next.tickwave", &link).unwrap();
+                } else {
+                    fs::rename(&next, &rec).unwrap();
+                }
+            });
+            let tables = Tables::Sidecar(&case.sidecar);
+            let e = write(&registry, path, None, tables, options()).unwrap_err();
+            let said = "another recording took its place meanwhile, so nothing was written";
+            assert_eq!(e.to_string(), format!("{}: {said}", path.display()));
+            assert!(fs::read(path).unwrap() == came, "linked: {linked}");
+            if linked {
+                assert!(fs::read(&case.rec).unwrap() == decoded, "the one decoded");
+            }
+        }
+    }
+
+    /// A bundle made over the recording during its decode stays, with the record in it.
+    #[test]
+    fn a_bundle_made_during_a_decode_stays() {
+        let case = Case::new();
+        let (rec, sidecar) = (case.rec.clone(), case.sidecar.clone());
+        let registry = during(move || crate::bundle::bundle_file(&rec, &sidecar, &rec).unwrap());
+        let tables = Tables::Sidecar(&case.sidecar);
+        write(&registry, &case.rec, None, tables, options()).unwrap();
+        opened(&case.rec);
+        let (mut file, _, footer) = crate::recording::read_footer(&case.rec).unwrap();
+        assert!(bundled(&case.rec, &mut file, &footer).unwrap().is_some());
+        crate::verify::verify_file(&case.rec, &[], 64 << 20).unwrap();
+    }
+
+    /// A copy with `-o` is of the recording decoded, whatever has its name by the end.
+    #[test]
+    fn a_copy_is_of_the_recording_decoded() {
+        let case = Case::new();
+        let next = case.at("next.tickwave");
+        swd(&next, &[70, 50]);
+        let id = |path: &Path| {
+            let (_, _, f) = crate::recording::read_footer(path).unwrap();
+            f.header.content_id
+        };
+        let was = id(&case.rec);
+        let (rec, copy) = (case.rec.clone(), case.at("copy.tickwave"));
+        let registry = during(move || fs::rename(&next, &rec).unwrap());
+        let tables = Tables::Sidecar(&case.sidecar);
+        write(&registry, &case.rec, Some(&copy), tables, options()).unwrap();
+        opened(&copy);
+        assert_eq!(id(&copy), was);
+        assert_ne!(id(&case.rec), was);
     }
 
     /// Bundling a decoded recording drops its record and keeps every byte before it, rather than

@@ -19,6 +19,8 @@
 
 A command's status lines go to standard error with the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and the examples here leave that out.
 
+A command writes its output whole, or leaves what was there as it was. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
+
 ## Getting it
 
 Each [release](https://github.com/Escapement-Project/tickwave/releases) comes with the program, viewer included, for Linux on x86_64, macOS on Apple silicon and Windows on x86_64. [Getting started](getting-started.md#install-tickwave) names each archive.

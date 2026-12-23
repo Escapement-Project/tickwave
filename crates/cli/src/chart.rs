@@ -194,6 +194,7 @@ pub fn run(registry: &Registry, recipe: &Path, check: bool) -> Result<()> {
     let charts = charts(registry, recipe)?;
     if !check {
         for (path, text) in &charts {
+            crate::output::check(path, [recipe])?;
             crate::output::write_atomically(path, |f| {
                 f.write_all(text.as_bytes())
                     .with_context(|| format!("writing {}", path.display()))
