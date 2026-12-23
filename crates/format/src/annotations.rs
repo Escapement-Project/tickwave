@@ -549,12 +549,14 @@ impl Lines {
         }
     }
 
-    /// Lines on the channels `declaration` declares.
+    /// Lines on the channels `declaration` declares, its derived ones included.
     pub fn declared(declaration: &Declaration) -> Self {
-        Self::new(declaration.channels.iter().map(|c| {
+        let stored = declaration.channels.iter().map(|c| {
             let digital = matches!(c.data, DeclaredKind::Digital { .. });
             (c.name.clone(), digital)
-        }))
+        });
+        let derived = declaration.derived.iter().map(|d| (d.name.clone(), false));
+        Self::new(stored.chain(derived))
     }
 
     /// Lines a tool carries from a recording it writes again (FORMAT.md, "Annotations"), which
@@ -664,20 +666,21 @@ impl Lines {
     }
 }
 
-/// Each of `header`'s channels by name, as `place_problems` takes them.
+/// Each of `header`'s channels by name, its derived ones included, as `place_problems` takes them.
 fn edges_of(header: &Header) -> BTreeMap<&str, Option<bool>> {
-    header
-        .channels
+    let stored = header.channels.iter().map(|c| {
+        let digital = match c.data {
+            ChannelKind::Digital { .. } => Some(true),
+            ChannelKind::Analog { .. } => Some(false),
+            ChannelKind::Other { .. } => None,
+        };
+        (c.name.as_str(), digital)
+    });
+    let derived = header
+        .derived
         .iter()
-        .map(|c| {
-            let digital = match c.data {
-                ChannelKind::Digital { .. } => Some(true),
-                ChannelKind::Analog { .. } => Some(false),
-                ChannelKind::Other { .. } => None,
-            };
-            (c.name.as_str(), digital)
-        })
-        .collect()
+        .map(|d| (d.name.as_str(), Some(false)));
+    stored.chain(derived).collect()
 }
 
 fn check_id(id: &str, generated: bool) -> Option<String> {

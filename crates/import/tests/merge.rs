@@ -566,6 +566,87 @@ fn verge(stem_v: &str) -> Recording {
     }
 }
 
+/// ANNOTATIONS.md, "Merging": a derived channel's name in a line follows the name the merge gives
+/// it, as any channel's does, and a line on every channel names it too. Where the merge leaves the
+/// derived channel out, so does the line.
+#[test]
+fn a_line_on_a_derived_channel_follows_its_name() {
+    let sidecar = || {
+        let lines = [
+            r#"{"id":"on-p","start":10,"channels":["P"]}"#,
+            r#"{"id":"on-both","start":20,"channels":["P","V"]}"#,
+            r#"{"id":"on-all","start":30}"#,
+        ];
+        let id = Footer::parse_file(&file(verge("V")))
+            .unwrap()
+            .header
+            .content_id;
+        let head =
+            format!(r#"{{"format":"tickwave-annotations/1","source":"g","recording_id":"{id}"}}"#);
+        let text = format!("{head}\n{}\n", lines.join("\n"));
+        Some(std::collections::BTreeMap::from([(
+            "rec.g.jsonl".to_owned(),
+            text,
+        )]))
+    };
+    let a = file(verge("V"));
+    let two = [(a.clone(), "one", sidecar()), (a.clone(), "two", sidecar())];
+    let channels = |out: &[u8]| -> Vec<(String, Vec<String>)> {
+        let footer = Footer::parse_file(out).unwrap();
+        let mut found = Vec::new();
+        footer
+            .each_generated_line(from_memory(out), |source, line| {
+                let line: serde_json::Value = serde_json::from_str(line).unwrap();
+                let names = serde_json::from_value(line["channels"].clone()).unwrap();
+                let id = line["id"].as_str().unwrap();
+                found.push((format!("{source}/{id}"), names));
+                Ok::<_, escapement_tickwave_format::decode::DecodeError>(())
+            })
+            .unwrap();
+        found
+    };
+    let line = |id: &str, names: &[&str]| {
+        (
+            id.to_owned(),
+            names.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    let one = [
+        line("g/on-p", &["P"]),
+        line("g/on-both", &["P", "V"]),
+        line("g/on-all", &["V", "I", "P"]),
+    ];
+    let (out, _) = run(&two, &settings(vec![])).unwrap();
+    let renamed = [
+        line("two-g/on-p", &["two/P"]),
+        line("two-g/on-both", &["two/P", "two/V"]),
+        line("two-g/on-all", &["two/V", "two/I", "two/P"]),
+    ];
+    assert_eq!(channels(&out), [&one[..], &renamed].concat());
+    // The second's V alone: no P over it.
+    let only_v = settings(vec![
+        InputSettings::default(),
+        InputSettings {
+            channels: vec![("V".into(), Some("V2".into()))],
+            ..InputSettings::default()
+        },
+    ]);
+    let (out, merged) = run(&two, &only_v).unwrap();
+    let kept = [
+        line("two-g/on-both", &["V2"]),
+        line("two-g/on-all", &["V2"]),
+    ];
+    assert_eq!(channels(&out), [&one[..], &kept].concat());
+    let said: Vec<String> = merged.notes.iter().map(|n| n.to_string()).collect();
+    assert!(
+        said.contains(
+            &"input 2 (two): 1 generated annotation left out: none of their channels is taken"
+                .to_owned()
+        ),
+        "{said:?}"
+    );
+}
+
 #[test]
 fn names_clash_apart_and_derived_channels_follow_their_operands() {
     // Two inputs named alike: the second's default names take its stem, and a third clash on

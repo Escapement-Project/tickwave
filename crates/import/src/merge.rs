@@ -940,6 +940,8 @@ fn anchored(number: usize, input: &Input, anchor: &Anchor) -> Result<Anchored, E
 /// The merge's plan from its settings.
 struct Plan {
     layout: Layout,
+    /// Each derived channel of the layout's: its input, its name there, and its name in the merge.
+    derived: Vec<(usize, String, String)>,
     notes: Vec<Note>,
     /// The tables `Settings::overlay` writes.
     overlays: Vec<Shared>,
@@ -990,8 +992,13 @@ fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
     } else {
         Vec::new()
     };
+    let derived = (chosen.derived.iter())
+        .filter(|(_, d, _)| layout.derived.iter().any(|e| e.name == d.name))
+        .map(|(j, d, own)| (*j, own.name.clone(), d.name.clone()))
+        .collect();
     Ok(Plan {
         layout,
+        derived,
         notes,
         overlays,
     })
@@ -1954,6 +1961,7 @@ type Heads = Vec<(String, serde_json::Map<String, serde_json::Value>)>;
 fn carried(
     inputs: &[Input],
     layout: &Layout,
+    derived: &[(usize, String, String)],
     notes: &mut Vec<Note>,
 ) -> (Annotations, Roles, Heads) {
     let mut out = Vec::new();
@@ -1962,33 +1970,30 @@ fn carried(
     let mut generators: BTreeSet<String> = BTreeSet::new();
     // The writer refuses a line that would not resolve: such a line is left out here instead.
     // What a later minor version adds to a line of its file is carried, and named.
-    let mut lines = annotations::Lines::new(layout.channels.iter().map(|c| {
+    let stored = layout.channels.iter().map(|c| {
         let data = &inputs[c.input].recording.channels[c.channel].data;
         (c.name.clone(), matches!(data, ChannelData::Digital(_)))
-    }));
+    });
+    let computed = derived.iter().map(|(_, _, name)| (name.clone(), false));
+    let mut lines = annotations::Lines::new(stored.chain(computed));
     for (j, input) in inputs.iter().enumerate() {
         let number = j + 1;
         let Some(files) = &input.bundled else {
             continue;
         };
         let map = layout.inputs[j];
-        let names: BTreeMap<&str, &str> = layout
+        // The input's channels, derived ones included, by their names in it and in the merge.
+        let stored = layout
             .channels
             .iter()
             .filter(|c| c.input == j)
-            .map(|c| {
-                (
-                    input.recording.channels[c.channel].name.as_str(),
-                    c.name.as_str(),
-                )
-            })
-            .collect();
-        let all: Vec<serde_json::Value> = layout
-            .channels
-            .iter()
-            .filter(|c| c.input == j)
-            .map(|c| c.name.clone().into())
-            .collect();
+            .map(|c| (&*input.recording.channels[c.channel].name, &*c.name));
+        let computed = (derived.iter())
+            .filter(|(i, ..)| *i == j)
+            .map(|(_, own, name)| (&**own, &**name));
+        let in_order: Vec<(&str, &str)> = stored.chain(computed).collect();
+        let all: Vec<serde_json::Value> = in_order.iter().map(|&(_, n)| n.into()).collect();
+        let names: BTreeMap<&str, &str> = in_order.into_iter().collect();
         let tb = input.recording.timebase;
         let (mut no_channel, mut before, mut after, mut unread, mut broken) = (0, 0, 0, 0, 0);
         let carried_before = out.len();
@@ -2175,10 +2180,11 @@ pub fn merge<F: Write + Seek>(
     let inputs = open()?;
     let Plan {
         mut layout,
+        derived,
         mut notes,
         overlays,
     } = plan(&inputs, settings)?;
-    let (annotations, roles, heads) = carried(&inputs, &layout, &mut notes);
+    let (annotations, roles, heads) = carried(&inputs, &layout, &derived, &mut notes);
     // One name declared differently by two inputs' generators would leave the merged sidecar
     // refused by every reader.
     let problems =

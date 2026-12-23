@@ -74,7 +74,7 @@ roles the generator's lines paint with, each a table as the hand-written file's 
 | --- | --- |
 | `id` | Hand-written: any name without whitespace or `/`. Generated: the full id is `<source>/<id>`. |
 | `start`, `end` | Times. `end` is absent for a point. |
-| `channels` | Channel names. Absent or empty means every channel. |
+| `channels` | Names of the recording's channels, derived ones included. Absent or empty means every channel. |
 | `label` | Short text shown with the annotation. |
 | `kind` | A free word (`transfer`, `misread`, `stall`). Styling and filtering key on it. |
 | `text` | Longer text, shown in an inset's caption. |
@@ -360,7 +360,7 @@ traces = [
 | `anchor` | What an occurrence is, below. Required. |
 | `around` | The window around each occurrence, `"START..END"`: two times from the occurrence, such as `"-20ns..80ns"`. Once each rounds to a tick, START is zero or less and END more. Required. |
 | `span` | Optional: where the occurrences are taken from. `"START..END"` in the recording's own time, which lies in the capture and ends after it starts, as `[view]`'s span does. Or `"@<id>"`: the span of the annotation the sidecar gives that id, a generated one by its full id, and an alias of a decoded item by its item's span. The whole recording where it is left out. |
-| `paint` | Optional: `{ channel, role }`. Only the occurrences at whose tick that channel is painted that role count, below. The channel is any of the recording's but a derived one, which nothing paints. |
+| `paint` | Optional: `{ channel, role }`. Only the occurrences at whose tick that channel is painted that role count, below. The channel is any of the recording's but a derived one. |
 | `scale` | `"shared"` or `"own"`, as an overlay's. Required where two or more traces are analog or derived, and a problem where fewer could be: a trace of a kind the reader doesn't know may be either. |
 | `traces` | 1 to 16 tables, in the order they draw. |
 | `traces[].channel` | A channel of the recording: digital, analog or derived, or one of a kind the reader doesn't know, which it holds to no kind. |
@@ -506,8 +506,8 @@ the prose cites breaks the build instead of the page. It checks that:
   in a file of version 1.1 or later, has a decoded item's shape and names a declared analysis;
 - an alias of a decoded item gives no span, channels or measure, and names no value the item has
   (with `--decode`, where the item's values are known);
-- every channel exists, a point and a span's `start` lie in `0..length`, and a span's `end` is
-  not before its `start` and not past `length`;
+- every channel is one the recording stores or derives, a point and a span's `start` lie in
+  `0..length`, and a span's `end` is not before its `start` and not past `length`;
 - every `measure` names a digital channel, or one of a kind this version doesn't know, which may
   have edges; a known measure; and sits on a span;
 - every value is a decimal, with one space and a unit where it has one, under a name of lower-case
@@ -526,7 +526,7 @@ the prose cites breaks the build instead of the page. It checks that:
 - each `[[persistence]]` table holds to the rules above: its fields, its `paint`'s and its traces',
   a unique id, an anchor the grammar takes on a digital channel or a `[[decode]]` table the file
   keeps, a window around the occurrence, a span in the capture or naming an annotation the sidecar
-  holds, a `paint` on a channel annotations can paint with a role the sidecar declares or leaves to
+  holds, a `paint` on a channel that isn't derived with a role the sidecar declares or leaves to
   its analyses, 1 to 16 traces on the recording's channels with a channel once under each anchor, a
   scale where two or more traces are analog or derived and none where fewer, a dash for a fifth of
   those and later, and for a shared scale one unit; a file holds at most 64, and a file of minor
@@ -626,7 +626,7 @@ generator's line. The merge counts each of these.
 Channel names in `channels` and `measure` follow the names the merge gives. A channel the merge
 leaves out is dropped from `channels`, and an annotation left with none is left out. A `measure` on
 a channel left out is dropped. An annotation without `channels`, or with an empty list, meant every
-channel of its recording, so it names that input's channels.
+channel of its recording, so it names that input's channels, derived ones included.
 
 Each carried generator's file keeps its first line as it was: its version, `version`, the roles it
 declares and any other key, except `source`, renamed as above, and `recording_id`, which becomes the

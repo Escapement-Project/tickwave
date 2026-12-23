@@ -293,7 +293,7 @@ fn each_broken_rule_is_a_problem_and_its_table_is_left_out() {
         ),
         (
             format!("paint = {{ channel = \"P\", role = \"probe\" }}\n{}", anchored("TCKC:rise")),
-            "paint: \"P\" is a derived channel, which no annotation or analysis paints",
+            "paint: \"P\" is a derived channel, and a view's paint is another channel's",
         ),
         (
             format!("paint = {{ channel = \"TMSC\", role = \"Probe\" }}\n{}", anchored("TCKC:rise")),
