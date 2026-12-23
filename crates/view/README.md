@@ -258,6 +258,13 @@ them in with `add` and reads again. A plan lets none of its ranges go, whatever 
 read refuses what it was given, `refused` ends the plan in place of `planned` and lets go of what it
 read, so that bytes that came wrong are fetched again.
 
+`annotations` gives a bundled sidecar's annotations as far as the host has read them: a call adds the
+annotation parts its span meets to the host's `PartsRead`, and answers with the lines of every part
+there and the annotations of the hand-written file the host passes, the bundle's or an edit of it. A
+`ref` and the hand-written file's problems wait until every part is read, which `complete` says.
+`PartsRead` keeps its parts whatever the cache lets go, and a read that would take it past the bound
+it was made with is refused.
+
 `Recording::from_footer` opens a recording whose footer the host has read, with the most it may
 decode from one frame, and reads nothing. Recordings can share one bound for what they decode:
 `Cache::another_file` gives a cache for another file that shares this one's, and `resize` changes

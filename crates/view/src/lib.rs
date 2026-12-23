@@ -36,7 +36,7 @@ pub use bytes::Bytes;
 pub use cache::Cache;
 pub use escapement_tickwave_format as format;
 pub use held::{Fetch, Held};
-pub use markers::{Marker, MarkerCursor, Page, Paint};
+pub use markers::{AnnotationsRead, Marker, MarkerCursor, Page, Paint, PartsRead};
 pub use periods::Periods;
 pub use query::{
     AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, NoteLane, Point, Query,
@@ -86,6 +86,10 @@ pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
 /// ```compile_fail,E0639
 /// # use escapement_tickwave_view::*;
 /// fn again(a: &Page) -> Page { Page { ..a.clone() } }
+/// ```
+/// ```compile_fail,E0639
+/// # use escapement_tickwave_view::*;
+/// fn again<'a>(a: &AnnotationsRead<'a>) -> AnnotationsRead<'a> { AnnotationsRead { ..a.clone() } }
 /// ```
 /// ```compile_fail,E0639
 /// # use escapement_tickwave_view::*;

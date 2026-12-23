@@ -4,8 +4,9 @@
 //! `resolve` turns them into one list and checks it against the recording's header. It reports
 //! every problem it finds, not only the first, so a page's build can show them all at once.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -700,6 +701,48 @@ pub fn generator_source(text: &str) -> Option<String> {
     let first = text.lines().find(|l| !l.trim().is_empty())?;
     let head = head_json(first).ok()?;
     minor(&head.format).map(|_| head.source)
+}
+
+/// The generator a bundled file's first line names, where that is a JSON object with a `format`,
+/// whatever else it holds and whether or not it holds to the rules (`generator_source`).
+pub fn source_named(text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Named {
+        #[serde(rename = "format")]
+        _format: IgnoredAny,
+        source: String,
+    }
+    let first: Named = json(text.lines().next()?).ok()?;
+    Some(first.source)
+}
+
+/// The id a line of a generator's file gives, where it gives a string, whether or not the line
+/// holds to the rules: a reader names what it leaves out by it.
+pub fn line_id(line: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Line {
+        id: Option<String>,
+    }
+    json::<Line>(line).ok()?.id
+}
+
+/// The ids that the refs of `hand` name, a hand-written file's TOML parsed and written out as
+/// JSON; none where it doesn't read.
+pub fn refs_json(hand: &str) -> HashSet<String> {
+    #[derive(Default, Deserialize)]
+    struct Hand {
+        #[serde(default)]
+        annotation: Vec<Ref>,
+    }
+    #[derive(Deserialize)]
+    struct Ref {
+        #[serde(rename = "ref")]
+        target: Option<String>,
+    }
+    let hand: Hand = json(hand).unwrap_or_default();
+    (hand.annotation.into_iter())
+        .filter_map(|a| a.target)
+        .collect()
 }
 
 /// The generators whose files `included` holds, by name, in its order: names no `[[decode]]`

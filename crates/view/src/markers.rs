@@ -2,14 +2,17 @@
 //! with a cursor that names one in that order. A finished file's are read a range at a time, from
 //! the annotation parts the range meets, until something asks for all of them.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 
-use escapement_tickwave_format::annotations::{self, Analysis, Annotation, Included, Role, View};
+use escapement_tickwave_format::annotations::{
+    self, Analysis, Annotation, Included, Pending, Role, Targets, View,
+};
 use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::header::Header;
-use escapement_tickwave_format::index::Table;
+use escapement_tickwave_format::index::{self, Table};
 use escapement_tickwave_format::parts::{self, Part, PartRow};
 
 use crate::bytes::read;
@@ -18,6 +21,7 @@ use crate::notes::{self, NoteIn};
 use crate::overlay::Overlay;
 use crate::persistence::Persistence;
 use crate::query::NoteLane;
+use crate::read::NotHere;
 use crate::recording::{
     ChannelKind, Error, Markers, Recording, annotations_cause, bundled, marked, widen,
 };
@@ -109,6 +113,43 @@ pub struct Page {
     pub total: usize,
 }
 
+/// The annotation parts a host has read of one recording through `Recording::annotations`, each kept
+/// until this is dropped. Give each recording its own.
+pub struct PartsRead {
+    /// Each with its row, in the order of the rows.
+    parts: Vec<(u64, Arc<PartMarkers>)>,
+    at_most: usize,
+}
+
+impl PartsRead {
+    /// None read yet. A read that would have it hold more than about `bytes` is refused.
+    pub fn new(bytes: usize) -> Self {
+        Self {
+            parts: Vec::new(),
+            at_most: bytes,
+        }
+    }
+}
+
+/// A bundled sidecar's annotations as far as its parts are read (`Recording::annotations`).
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct AnnotationsRead<'a> {
+    /// In the sidecar's order: the hand-written file's, then each generator file's lines.
+    pub list: Vec<Cow<'a, Annotation>>,
+    /// The hand-written file's aliases of decoded items, each with the index it takes in `list`
+    /// once those before it are put in.
+    pub pending: Vec<(usize, Pending)>,
+    /// What reading them left out, and why: the lines read, in order, then, once every part is
+    /// read, what is wrong with the hand-written file and the generator files' first lines.
+    pub problems: Vec<String>,
+    /// What files of a later minor version hold that this version leaves out.
+    pub notes: Vec<String>,
+    /// Whether every part is read. Until then the hand-written file's refs are left out, and so are
+    /// its problems, since a ref resolves only once every part is read.
+    pub complete: bool,
+}
+
 /// A part's lines number fewer than 2^19: it decodes to at most 4 MiB, and a line takes 12 bytes
 /// at least, `{"start":0}` and its newline. A recording has at most 256 generators, 9 bits.
 const LINE_BITS: u32 = 19;
@@ -123,20 +164,58 @@ pub(crate) fn arrival(rank: usize, row: u64, line: usize) -> u64 {
         | (line as u64).min((1 << LINE_BITS) - 1)
 }
 
+/// The rank `arrival` was given.
+fn rank_of(arrival: u64) -> usize {
+    (arrival >> (ROW_BITS + LINE_BITS)) as usize
+}
+
 /// What reading a finished file's markers by range needs of its annotation bundle.
 #[derive(Clone, Default)]
 pub(crate) struct FileAnnotations {
     /// The bundle's files: the hand-written file, and each generator file's first line.
     files: BTreeMap<String, String>,
-    /// Each generator's file's rank in the sidecar's order, from 1, by the generator's name;
-    /// None where the file's first line breaks a rule, which leaves out every line of it.
-    ranks: BTreeMap<String, Option<usize>>,
-    /// The name of each generator's file whose first line names a later minor version, by the
-    /// generator's name: its lines are read as `annotations::resolve_line` reads a later one's.
-    later: BTreeMap<String, String>,
+    heads: Heads,
     /// The hand-written file's annotations in order, those but its refs and those naming a
     /// channel this version can't read.
     plain: Vec<Marker>,
+}
+
+/// What each generator's file in a bundle says of its lines, by the generator's name.
+type Heads = HashMap<String, Head>;
+
+#[derive(Clone)]
+struct Head {
+    /// The file's rank in the sidecar's order, from 1; None where its first line breaks a rule,
+    /// which leaves out every line of it.
+    rank: Option<usize>,
+    /// The file's name and first line, where that names a later minor version: its lines are read
+    /// as `annotations::resolve_line` reads a later one's.
+    later: Option<(String, String)>,
+}
+
+/// The heads of `files`, each a generator's name, its file's and the file's text; `order` is the
+/// files in the sidecar's order, each with whether its lines are kept. Err with the generator that
+/// two of the files are of.
+fn heads_of<'f>(
+    files: impl Iterator<Item = (String, &'f str, &'f str)>,
+    order: &[(&str, bool)],
+) -> Result<Heads, String> {
+    let rank: HashMap<&str, Option<usize>> = (order.iter().enumerate())
+        .map(|(i, &(name, kept))| (name, kept.then_some(i + 1)))
+        .collect();
+    let mut heads = Heads::new();
+    for (source, name, text) in files {
+        if heads.contains_key(&source) {
+            return Err(source);
+        }
+        let later = annotations::later_generator(text);
+        let head = Head {
+            rank: rank.get(name).copied().flatten(),
+            later: later.then(|| (name.to_owned(), text.to_owned())),
+        };
+        heads.insert(source, head);
+    }
+    Ok(heads)
 }
 
 /// An annotation part's lines as markers read them, each resolved alone.
@@ -144,6 +223,8 @@ pub(crate) struct PartMarkers {
     source: String,
     /// Each line, in order.
     lines: Vec<PartLine>,
+    /// About the bytes it holds.
+    size: usize,
 }
 
 enum PartLine {
@@ -163,12 +244,10 @@ impl PartMarkers {
     /// `later` says its generator's file names a later minor version.
     fn of(part: Part, header: &Header, later: bool) -> Self {
         let length = header.length;
-        let lines = part
+        let lines: Vec<PartLine> = part
             .lines()
             .map(|line| {
-                let id = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(line)
-                    .ok()
-                    .and_then(|f| f.get("id")?.as_str().map(str::to_owned));
+                let id = annotations::line_id(line);
                 let name = format!("{}/{}", part.source, id.as_deref().unwrap_or("(no id)"));
                 // A decoded part's lines' spans read; `resolve_line` names what else is wrong.
                 if let Ok((start, _)) = parts::line_span(line, header.timebase)
@@ -193,14 +272,10 @@ impl PartMarkers {
             })
             .collect();
         Self {
+            size: list_size(&lines) + 2 * part.lines.len(),
             source: part.source,
             lines,
         }
-    }
-
-    /// About the bytes it holds.
-    fn size(&self, decoded: u32) -> usize {
-        list_size(&self.lines) + 2 * decoded as usize
     }
 }
 
@@ -209,10 +284,9 @@ impl PartMarkers {
 #[derive(Default)]
 struct Parts<'a> {
     markers: Vec<(MarkerCursor, &'a Annotation)>,
-    /// Each line left out for the length or as the second of an id, in the order of the lines.
-    joined: Vec<String>,
-    /// Each line left out for a rule it breaks, in the order of the lines.
-    broken: Vec<String>,
+    /// Each line left out and why, in the order of the lines, and whether that is a rule it breaks
+    /// itself, not the length or an id given before it.
+    left_out: Vec<(bool, String)>,
     /// What was left out of the lines kept of a later minor version's generator file, by the
     /// generator's name.
     noted: BTreeMap<&'a str, BTreeSet<String>>,
@@ -402,8 +476,7 @@ impl Recording {
         }
         let _span = tracing::debug_span!("read markers in range").entered();
         let footer = f.footer();
-        let rows = footer
-            .parts_meeting_at(interval.clone(), |offset, len| self.parts_page(offset, len))?;
+        let rows = self.part_rows(&footer, &interval)?;
         let lo = file
             .plain
             .partition_point(|m| m.cursor.tick < interval.start);
@@ -411,8 +484,8 @@ impl Recording {
             .plain
             .partition_point(|m| m.cursor.tick < interval.end)
             .max(lo);
-        let parts = self.read_parts(file, &footer, &rows)?;
-        let read = kept_lines(file, &parts)?;
+        let parts = self.read_parts(&file.heads, &footer, &rows)?;
+        let read = kept_lines(&file.heads, &parts)?;
         let mut list: Vec<(MarkerCursor, &Annotation)> = file.plain[lo..hi]
             .iter()
             .map(|m| (m.cursor, &m.annotation))
@@ -459,10 +532,9 @@ impl Recording {
         }
         let _span = tracing::debug_span!("read notes in range").entered();
         let footer = f.footer();
-        let rows =
-            footer.parts_meeting_at(window.clone(), |offset, len| self.parts_page(offset, len))?;
-        let parts = self.read_parts(file, &footer, &rows)?;
-        let read = kept_lines(file, &parts)?;
+        let rows = self.part_rows(&footer, &window)?;
+        let parts = self.read_parts(&file.heads, &footer, &rows)?;
+        let read = kept_lines(&file.heads, &parts)?;
         let none = HashSet::new();
         let takes = |a: &Annotation| meets(a) && notes::takes(a, channels, &none);
         let mut list: Vec<(MarkerCursor, &Annotation)> = (file.plain.iter())
@@ -498,11 +570,9 @@ impl Recording {
             return Ok(Markers::default());
         };
         let footer = f.footer();
-        let rows = footer.parts_meeting_at(i64::MIN..i64::MAX, |offset, len| {
-            self.parts_page(offset, len)
-        })?;
-        let parts = self.read_parts(file, &footer, &rows)?;
-        let read = kept_lines(file, &parts)?;
+        let rows = self.part_rows(&footer, &(i64::MIN..i64::MAX))?;
+        let parts = self.read_parts(&file.heads, &footer, &rows)?;
+        let read = kept_lines(&file.heads, &parts)?;
         // Read whole, a bundle's hand-written file is there: `read_file_annotations` refuses a
         // bundle without one, or with more. A file with no bundle has no part either, since
         // `kept_lines` refuses a part whose generator has no file in the bundle.
@@ -517,13 +587,15 @@ impl Recording {
         let apart = annotations::resolve_apart(hand, &included, &footer.header, &|target| {
             by_id.get(target).map(|a| (*a).clone())
         });
-        let mut left_out = read.joined;
-        left_out.extend(read.broken);
+        let (broken, joined): (Vec<_>, Vec<_>) = (read.left_out.into_iter()).partition(|l| l.0);
+        let mut left_out: Vec<String> = (joined.into_iter().chain(broken))
+            .map(|(_, why)| why)
+            .collect();
         left_out.extend(apart.problems);
         left_out.extend(annotations::notes(hand, &included));
         left_out.extend(read.noted.iter().filter_map(|(source, left)| {
-            let name = file.later.get(*source)?;
-            annotations::lines_note(name, file.files.get(name)?, left)
+            let (name, first) = file.heads.get(*source)?.later.as_ref()?;
+            annotations::lines_note(name, first, left)
         }));
         let mut list = hand_markers(apart.annotations);
         list.extend(read.markers.iter().map(|&(cursor, a)| Marker {
@@ -536,6 +608,130 @@ impl Recording {
         markers.left_out = left_out;
         markers.decoded = apart.pending;
         Ok(markers)
+    }
+
+    /// A finished file's bundled annotations for a host that reads them a span at a time and shows
+    /// all it has read: it adds the parts that meet ticks `span` to `read`, none for an empty span,
+    /// and gives the lines of every part there with the annotations of `hand`. That is the
+    /// hand-written file as JSON (`annotations::resolve_apart_json`), the bundle's or a reader's
+    /// edit of it, and `included` the bundle's generator files.
+    ///
+    /// Where it fails, `read` stays as it was. For want of bytes that aren't here yet
+    /// (`Held::planning`), it has asked for every page or every part it lacks. An annotation that
+    /// names a channel this version can't read stays in the list, for the host to leave out, and one
+    /// on a channel `shaped` moves lies where the file puts it.
+    pub fn annotations<'a>(
+        &self,
+        hand: &str,
+        included: &[Included<'_>],
+        span: Range<i64>,
+        read: &'a mut PartsRead,
+    ) -> Result<AnnotationsRead<'a>, Error> {
+        let Some(f) = self.finished() else {
+            return Ok(AnnotationsRead::default());
+        };
+        let footer = f.footer();
+        let header = &footer.header;
+        let resolve =
+            |targets: Targets<'_>| annotations::resolve_apart_json(hand, included, header, targets);
+        let mut apart = resolve(&|_| None);
+        let generators = (included.iter())
+            .filter_map(|f| Some((annotations::source_named(f.text)?, f.name, f.text)));
+        let heads = heads_of(generators, &apart.files).map_err(|source| {
+            let why = format!("the annotation bundle holds two files of generator {source:?}");
+            Error::Annotations(why)
+        })?;
+        if span.start < span.end {
+            self.read_more(&heads, &footer, &span, read)?;
+        }
+        let parts = &read.parts;
+        let kept = kept_lines(&heads, parts).map_err(|e| Error::Annotations(e.to_string()))?;
+        let complete = parts.len() as u64 == header.annotation_parts.unwrap_or(0);
+        if complete {
+            // Only those: a persistence view over the span of another says that it names none.
+            let refs = annotations::refs_json(hand);
+            let targets: HashMap<&str, &Annotation> = (kept.markers.iter())
+                .map(|&(_, a)| (a.id.as_str(), a))
+                .filter(|(id, _)| refs.contains(*id))
+                .collect();
+            apart = resolve(&|id| targets.get(id).map(|a| (*a).clone()));
+        }
+        let mut problems: Vec<String> = kept.left_out.into_iter().map(|(_, why)| why).collect();
+        if complete {
+            problems.append(&mut apart.problems);
+        }
+        let mut notes = annotations::notes_json(hand, included);
+        notes.extend(notes_of(&heads, parts));
+        let place = |at: usize| apart.annotations.partition_point(|&(p, _)| p < at);
+        let pending = (apart.pending.into_iter().enumerate())
+            .map(|(before, (at, alias))| (place(at) + before, alias))
+            .collect();
+        // The lines come in the order of the parts' rows, and the sidecar's order puts each
+        // generator file's together: a sort by it would cost the page's module another sort's code.
+        let mut files = vec![Vec::new(); included.len() + 1];
+        for (cursor, a) in kept.markers {
+            files[rank_of(cursor.arrival)].push(a);
+        }
+        let hand = apart.annotations.into_iter().map(|(_, a)| Cow::Owned(a));
+        Ok(AnnotationsRead {
+            list: (hand.chain(files.into_iter().flatten().map(Cow::Borrowed))).collect(),
+            pending,
+            problems,
+            notes,
+            complete,
+        })
+    }
+
+    /// Adds to `read` the parts that meet `span` and aren't in it, all or none.
+    fn read_more(
+        &self,
+        heads: &Heads,
+        footer: &Footer,
+        span: &Range<i64>,
+        read: &mut PartsRead,
+    ) -> Result<(), Error> {
+        let mut rows = self.part_rows(footer, span)?;
+        rows.retain(|(at, _)| read.parts.binary_search_by_key(at, |p| p.0).is_err());
+        let fits = |bytes: usize| match bytes <= read.at_most {
+            true => Ok(()),
+            false => Err(DecodeError::Resource(format!(
+                "the annotations read take more than the {} bytes kept for them",
+                read.at_most
+            ))),
+        };
+        let mut size: usize = read.parts.iter().map(|(_, p)| p.size).sum();
+        // What the rows say their parts decode to, before any of them is asked for.
+        let least = rows.iter().map(|(_, r)| 2 * r.decoded_length as usize);
+        fits(least.fold(size, usize::saturating_add))?;
+        let mut lacking = NotHere::default();
+        let mut refused = None;
+        let mut more = Vec::new();
+        for (at, row) in &rows {
+            match lacking.take(self.part(heads, footer, row)) {
+                Ok(Some(part)) => {
+                    size = size.saturating_add(part.size);
+                    fits(size)?;
+                    more.push((*at, part));
+                }
+                Ok(None) => {}
+                // The rest go into the cache, so the next read asks for this one alone.
+                Err(e) => {
+                    refused.get_or_insert(e);
+                }
+            }
+        }
+        refused.map_or(Ok(()), Err)?;
+        lacking.done()?;
+        // Merged, both in the order of their rows.
+        let mut old = std::mem::take(&mut read.parts).into_iter().peekable();
+        for new in more {
+            while let Some(p) = old.next_if(|p| p.0 < new.0) {
+                read.parts.push(p);
+            }
+            read.parts.push(new);
+        }
+        read.parts.extend(old);
+        Ok(())
     }
 
     /// The roles and view the sidecar declares: a host's sidecar's, else the bundle's, read the
@@ -676,10 +872,9 @@ impl Recording {
                 return Ok(Vec::new());
             }
             let footer = f.footer();
-            let rows = footer
-                .parts_meeting_at(interval.clone(), |offset, len| self.parts_page(offset, len))?;
-            let parts = self.read_parts(file, &footer, &rows)?;
-            let read = kept_lines(file, &parts)?;
+            let rows = self.part_rows(&footer, &interval)?;
+            let parts = self.read_parts(&file.heads, &footer, &rows)?;
+            let read = kept_lines(&file.heads, &parts)?;
             file.plain
                 .iter()
                 .map(|m| (m.cursor, &m.annotation))
@@ -741,59 +936,69 @@ impl Recording {
             return Ok(FileAnnotations::default());
         };
         let by_source = parts::generator_files(&files)?;
-        let later = by_source
-            .iter()
-            .filter(|(_, name)| {
-                files
-                    .get(name.as_str())
-                    .is_some_and(|text| annotations::later_generator(text))
-            })
-            .map(|(source, name)| (source.clone(), name.clone()))
-            .collect();
         let (hand, included) = hand_and_included(&files)?;
         // A ref resolves once every part is read.
         let apart = annotations::resolve_apart(hand, &included, &footer.header, &|_| None);
-        let rank: BTreeMap<&str, Option<usize>> = apart
-            .files
-            .iter()
-            .enumerate()
-            .map(|(i, (name, kept))| (*name, kept.then_some(i + 1)))
-            .collect();
-        let ranks = by_source
-            .into_iter()
-            .map(|(source, name)| {
-                let r = rank.get(name.as_str()).copied().flatten();
-                (source, r)
-            })
-            .collect();
+        let generators = by_source.into_iter().filter_map(|(source, name)| {
+            let (name, text) = files.get_key_value(&name)?;
+            Some((source, name.as_str(), text.as_str()))
+        });
+        // No two of them are of one generator: `generator_files` refuses that.
+        let heads = heads_of(generators, &apart.files).unwrap_or_default();
         let mut plain = hand_markers(apart.annotations);
         plain.retain(|m| self.unavailable_in(&m.annotation).is_none());
         plain.sort_unstable_by_key(by_cursor);
         drop(footer);
         Ok(FileAnnotations {
             files,
-            ranks,
-            later,
+            heads,
             plain,
         })
+    }
+
+    /// The rows of the parts whose span meets ticks `span`, each with its place among the rows, in
+    /// that order.
+    fn part_rows(&self, footer: &Footer, span: &Range<i64>) -> Result<Vec<(u64, PartRow)>, Error> {
+        let Some(table) = &footer.parts else {
+            return Ok(Vec::new());
+        };
+        let mut fetch = |offset, len| self.parts_page(offset, len);
+        let mut pages = Vec::new();
+        table.locate(span.clone(), &mut fetch, |at| {
+            pages.push(at);
+            Ok::<_, Error>(ControlFlow::Continue(()))
+        })?;
+        let mut lacking = NotHere::default();
+        let mut rows = Vec::new();
+        for at in pages {
+            let Some(bytes) = lacking.take(fetch(at.entry.offset, at.entry.length))? else {
+                continue;
+            };
+            if let index::Page::Parts(page) = table.parse_page(0, at.j, &at.entry, &bytes)? {
+                let first = at.j.saturating_mul(index::PAGE as u64);
+                rows.extend((first..).zip(page).filter(|(_, r)| r.meets(span)));
+            }
+        }
+        lacking.done()?;
+        Ok(rows)
     }
 
     /// The parts at `rows`, each with its row, in the order of the rows.
     fn read_parts(
         &self,
-        file: &FileAnnotations,
+        heads: &Heads,
         footer: &Footer,
         rows: &[(u64, PartRow)],
     ) -> Result<Vec<(u64, Arc<PartMarkers>)>, Error> {
         rows.iter()
-            .map(|(at, row)| Ok((*at, self.part(file, footer, row)?)))
+            .map(|(at, row)| Ok((*at, self.part(heads, footer, row)?)))
             .collect()
     }
 
     /// The part at `row`, read and resolved the first time, then from the cache.
     fn part(
         &self,
-        file: &FileAnnotations,
+        heads: &Heads,
         footer: &Footer,
         row: &PartRow,
     ) -> Result<Arc<PartMarkers>, Error> {
@@ -801,9 +1006,9 @@ impl Recording {
             let _span = tracing::debug_span!("read annotation part", offset = row.offset).entered();
             let frame = read(&*self.bytes, row.offset, row.length as usize)?;
             let part = footer.decode_part(row, &frame)?;
-            let later = file.later.contains_key(&part.source);
+            let later = (heads.get(&part.source)).is_some_and(|h| h.later.is_some());
             let part = PartMarkers::of(part, &footer.header, later);
-            let size = part.size(row.decoded_length);
+            let size = part.size;
             Ok::<_, Error>((Entry::Part(Arc::new(part)), size))
         })?;
         match entry {
@@ -867,17 +1072,14 @@ impl Recording {
 
 /// The markers of `parts`, given in the order of their rows: each line resolved alone, and the
 /// second of an id its generator gave already among them left out.
-fn kept_lines<'a>(
-    file: &FileAnnotations,
-    parts: &'a [(u64, Arc<PartMarkers>)],
-) -> Result<Parts<'a>, Error> {
+fn kept_lines<'a>(heads: &Heads, parts: &'a [(u64, Arc<PartMarkers>)]) -> Result<Parts<'a>, Error> {
     let mut out = Parts::default();
     // Room for every line's id up front: the set never grows.
     let lines = parts.iter().map(|(_, part)| part.lines.len()).sum();
     let mut ids: HashSet<(&str, &str), foldhash::fast::RandomState> =
         HashSet::with_capacity_and_hasher(lines, Default::default());
     for (at, part) in parts {
-        let Some(&rank) = file.ranks.get(&part.source) else {
+        let Some(&Head { rank, .. }) = heads.get(&part.source) else {
             return Err(DecodeError::Corrupt(format!(
                 "an annotation part of generator {:?}, which has no file in the bundle",
                 part.source
@@ -887,7 +1089,7 @@ fn kept_lines<'a>(
         for (n, line) in part.lines.iter().enumerate() {
             let (id, annotation, left) = match line {
                 PartLine::Past(why) => {
-                    out.joined.push(why.clone());
+                    out.left_out.push((false, why.clone()));
                     continue;
                 }
                 PartLine::Read {
@@ -899,10 +1101,11 @@ fn kept_lines<'a>(
             if let Some(id) = id
                 && !ids.insert((&part.source, id))
             {
-                out.joined.push(format!(
+                let why = format!(
                     "{}/{id}: an id its generator has given already",
                     part.source
-                ));
+                );
+                out.left_out.push((false, why));
                 continue;
             }
             let Some(rank) = rank else {
@@ -925,11 +1128,31 @@ fn kept_lines<'a>(
                         a,
                     ));
                 }
-                Err(why) => out.broken.push(why.clone()),
+                Err(why) => out.left_out.push((true, why.clone())),
             }
         }
     }
     Ok(out)
+}
+
+/// A note for each of `parts` whose lines held what this version leaves out of a later minor
+/// version's, naming it, each once.
+fn notes_of(heads: &Heads, parts: &[(u64, Arc<PartMarkers>)]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let note = |part: &PartMarkers| {
+        let head = heads.get(&part.source).filter(|h| h.rank.is_some())?;
+        let (name, first) = head.later.as_ref()?;
+        let mut all = BTreeSet::new();
+        for line in &part.lines {
+            if let PartLine::Read { left, .. } = line {
+                all.extend(left.iter().cloned());
+            }
+        }
+        annotations::lines_note(name, first, &all)
+    };
+    (parts.iter().filter_map(|(_, part)| note(part)))
+        .filter(|n| seen.insert(n.clone()))
+        .collect()
 }
 
 /// The hand-written file of a bundle and its generator files. A bundle that holds another number
