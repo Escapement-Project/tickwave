@@ -18,7 +18,7 @@ flowchart BT
     import["import<br/>captures in, merge, shaping"] --> format
     view["view<br/>what a window shows"] --> format
     decode["decode<br/>decoder contract and host"] --> view
-    decoders["decoders<br/>SWD, JTAG, cJTAG, ..."] --> decode
+    decoders["decoders<br/>SWD, JTAG, cJTAG, UART, ..."] --> decode
     present["present<br/>what is said of decoded items"] --> decode
     desktop["desktop<br/>the project's look for its apps"]
     egui["egui<br/>native renderer"] --> present

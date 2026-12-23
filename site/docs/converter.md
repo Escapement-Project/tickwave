@@ -549,6 +549,19 @@ settings = { pause = "20 ms" }
 
 A session's `request`, `read_data` and `write_data` read as a sidecar's values do, such as `"read_data":{"value":"1.0 MHz"}`. A transfer's label here says how many of its group there are: `"Read DP 0x00: OK, 0x6BA02477 (one of 127 whose data periods are mostly 1000 ns)"`. But the group only has that count once it closes, at the session's end, so `decode` reads the recording twice. The first time it keeps the groups and sessions, and the second time it writes every line with its label whole.
 
+A UART takes one table for each line it reads, with the line's rate and format as settings. Here RX runs at 57,600 baud with 7 data bits, odd parity and 2 stop bits, and idles low:
+
+```toml
+[[decode]]
+id = "uart-rx"
+decoder = "uart"
+version = 1
+inputs = { line = "RX" }
+settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
+```
+
+`parity` and `stop` are choices, so they go in quotes: `stop = 2` is refused. `measure = true` has the decoder measure the rate instead ([Measuring the baud rate](viewer.md#measuring-the-baud-rate)).
+
 ### Writing the decode into the recording
 
 A recording can carry what its decoders give, as its decode record ([Decode record](../../FORMAT.md#decode-record)). That's the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. With a record, a view and `annotations check` don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
