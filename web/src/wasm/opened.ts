@@ -138,41 +138,6 @@ export interface Header {
   content_id: ContentId;
   /** The finest overview level's shift of a channel that states none (FORMAT.md, "Overview"). */
   overview_shift: number;
-  /** How many annotation parts the recording holds, where it holds any. */
-  annotation_parts?: number;
-}
-
-/** Numbers a part row takes (crates/wasm, `partRows`). */
-const PART = 6;
-
-/** A line of an annotation part, as `partAnnotations` gives it: its id where it reads, and its
- * annotation or why it is left out; `past` the length, it claims no id. */
-interface PartLine {
-  readonly id?: string | null;
-  readonly annotation?: CoreAnnotation;
-  readonly left?: string;
-  readonly past?: boolean;
-}
-
-/** An annotation part, read, each of its lines resolved alone, and a note naming what a later
- * minor version's lines held that this reader left out of them. */
-interface PartRead {
-  readonly source: string;
-  readonly lines: readonly PartLine[];
-  readonly note?: string;
-}
-
-/** The annotation bundle as reading annotations a range at a time needs it. */
-interface BundleRead {
-  /** The hand-written file as JSON, and the full ids its refs name. */
-  readonly hand: string;
-  readonly refs: ReadonlySet<string>;
-  /** The generator files, each its first line alone. */
-  readonly names: string[];
-  readonly texts: string[];
-  /** Each generator's file's place in the sidecar's order, from 1, by the generator's name; null
-   * where its first line breaks a rule, which leaves out every line of it. */
-  readonly ranks: ReadonlyMap<string, number | null>;
 }
 
 /** A bundled sidecar's annotations as far as they are read (FORMAT.md, "Annotations"). */
@@ -199,17 +164,6 @@ export interface AnnotationsRead {
   readonly pending: Waiting[];
   /** The bundle's generators' names, which no analysis takes, whole before any part is read. */
   readonly generators: string[];
-}
-
-/** The generator a bundled file's first line names, where it is a generator file's head. */
-function generatorOf(text: string): string | null {
-  try {
-    const head: unknown = JSON.parse(text.split("\n", 1)[0]);
-    if (head && typeof head === "object" && "format" in head && "source" in head && typeof head.source === "string") return head.source;
-  } catch {
-    // Not JSON: the hand-written resolver says what is wrong with the file.
-  }
-  return null;
 }
 
 /** The module the page's recordings are read by, once one is open. */
@@ -706,45 +660,6 @@ export class Opened {
     return JSON.parse(await this.#ask(() => this.#rec.bundleFiles(), signal)) as Record<string, string>;
   }
 
-  /** The parts read so far, by row. */
-  readonly #parts = new Map<number, PartRead>();
-  #bundleRead: Promise<BundleRead | null> | null = null;
-
-  /** The bundle as reading annotations needs it, read the first time asked; null without one. */
-  #readBundle(): Promise<BundleRead | null> {
-    // Read once for every caller, so none's abort ends another's read: it is one range.
-    this.#bundleRead ??= (async () => {
-      const files = await this.bundle();
-      if (!files) return null;
-      const hand = Object.keys(files).filter((n) => n.endsWith(".toml"));
-      if (hand.length !== 1) throw new Error(`${this.#name}: the bundled sidecar has ${hand.length} TOML files, not one`);
-      const { json } = handJson(files[hand[0]], hand[0]);
-      const names = Object.keys(files).filter((n) => n !== hand[0]);
-      return this.#withHand(json, names, names.map((n) => files[n]));
-    })();
-    this.#bundleRead.catch(() => (this.#bundleRead = null));
-    return this.#bundleRead;
-  }
-
-  /** The bundle as reading annotations needs it, with `json` its hand-written file: the full ids
-   * that file's refs name, and each generator's file's rank in the order it includes them. */
-  #withHand(json: string, names: string[], texts: string[]): BundleRead {
-    const refs = new Set<string>();
-    const entries: unknown = (JSON.parse(json) as { annotation?: unknown }).annotation;
-    for (const a of Array.isArray(entries) ? entries : []) if (a && typeof a === "object" && typeof a.ref === "string") refs.add(a.ref);
-    // The files' order and which are kept come from resolving the file apart, refs aside.
-    const apart = JSON.parse(this.#rec.resolveBundled(json, names, texts, "[]")) as { files: { name: string; kept: boolean }[] };
-    const rank = new Map(apart.files.map((f, i) => [f.name, f.kept ? i + 1 : null]));
-    const ranks = new Map<string, number | null>();
-    names.forEach((name, i) => {
-      const source = generatorOf(texts[i]);
-      if (source === null) return;
-      if (ranks.has(source)) throw new Error(`${this.#name}: the annotation bundle holds two files of generator ${JSON.stringify(source)}`);
-      ranks.set(source, rank.get(name) ?? null);
-    });
-    return { hand: json, refs, names, texts, ranks };
-  }
-
   /** The bundled sidecar's hand-written file, by name; null for a recording that bundles none. */
   async bundleHand(signal?: AbortSignal): Promise<{ name: string; text: string } | null> {
     const files = await this.bundle(signal);
@@ -754,16 +669,29 @@ export class Opened {
     return { name: hand[0], text: files[hand[0]] };
   }
 
+  #hand: Promise<string | null> | null = null;
+
+  /** The bundled hand-written file as JSON, read the first time asked; null without one. */
+  #bundledHand(): Promise<string | null> {
+    // Read once for every caller, so none's abort ends another's read: it is one range.
+    this.#hand ??= this.bundleHand().then(async (hand) => {
+      if (!hand) return null;
+      const { json } = handJson(hand.text, hand.name);
+      // Refuses a bundle whose files don't fit together, before anything is asked of an edit of it.
+      await this.#annotations(json, [0, 0]);
+      return json;
+    });
+    this.#hand.catch(() => (this.#hand = null));
+    return this.#hand;
+  }
+
   /** The annotations of a sidecar whose hand-written file is `text` and whose includes are the
    * bundle's files, each with every annotation part's lines, read as the bundled sidecar's own
    * are: a file it includes that the bundle doesn't hold is among the problems. Null for a
    * recording that bundles none. */
   async textAnnotations(text: string, signal?: AbortSignal): Promise<AnnotationsRead | null> {
-    const b = await this.#readBundle();
-    if (!b) return null;
-    const { json } = handJson(text, "the TOML file");
-    await this.annotations(null, signal);
-    return this.#gathered(this.#withHand(json, b.names, b.texts));
+    if ((await this.#bundledHand()) === null) return null;
+    return this.#annotations(handJson(text, "the TOML file").json, null, signal);
   }
 
   /**
@@ -775,73 +703,17 @@ export class Opened {
    * a repeat in.
    */
   async annotations(span: readonly [number, number] | null, signal?: AbortSignal): Promise<AnnotationsRead | null> {
-    const b = await this.#readBundle();
-    if (!b) return null;
-    // Rows may pass the length, and start before 0 only in a crafted file: every tick a double holds.
-    const [lo, hi] = span ?? [-(2 ** 53), 2 ** 53];
-    if (hi <= lo) return this.#gathered(b);
-    const found = await this.#ask(() => this.#rec.partRows(lo, hi), signal);
-    const rows = Array.from({ length: found.length / PART }, (_, i) => found.subarray(PART * i, PART * (i + 1))).filter((r) => !this.#parts.has(r[0]));
-    const read = await Promise.all(
-      rows.map(async (r) => JSON.parse(await this.#ask(() => this.#rec.partAnnotations(r, b.names, b.texts), signal)) as PartRead),
-    );
-    rows.forEach((r, i) => this.#parts.set(r[0], read[i]));
-    return this.#gathered(b);
+    const hand = await this.#bundledHand();
+    return hand === null ? null : this.#annotations(hand, span, signal);
   }
 
-  /** The annotations of the bundle and the parts read so far. */
-  #gathered(b: BundleRead): AnnotationsRead {
-    const problems: string[] = [];
-    const notes = new Set<string>();
-    const generated: { order: [number, number, number]; a: CoreAnnotation }[] = [];
-    const claimed = new Set<string>();
-    for (const row of [...this.#parts.keys()].sort((x, y) => x - y)) {
-      const part = this.#parts.get(row)!;
-      const rank = b.ranks.get(part.source);
-      if (rank === undefined) throw new Error(`${this.#name}: an annotation part of generator ${JSON.stringify(part.source)}, which has no file in the bundle`);
-      if (part.note !== undefined && rank !== null) notes.add(part.note);
-      part.lines.forEach((line, n) => {
-        if (line.past) {
-          problems.push(line.left!);
-          return;
-        }
-        if (line.id != null) {
-          const id = `${part.source}\n${line.id}`;
-          if (claimed.has(id)) {
-            problems.push(`${part.source}/${line.id}: an id its generator has given already`);
-            return;
-          }
-          claimed.add(id);
-        }
-        // A file whose first line breaks a rule: the bundle's problems name it.
-        if (rank === null) return;
-        if (line.annotation) generated.push({ order: [rank, row, n], a: line.annotation });
-        else problems.push(line.left!);
-      });
-    }
-    generated.sort((x, y) => x.order[0] - y.order[0] || x.order[1] - y.order[1] || x.order[2] - y.order[2]);
-    const complete = this.#parts.size === (this.header.annotation_parts ?? 0);
-    // A ref resolves once every part is read: a part not read can hold its target's id first.
-    const targets = complete ? generated.filter((g) => b.refs.has(g.a.id)).map((g) => g.a) : [];
-    const apart = JSON.parse(this.#rec.resolveBundled(b.hand, b.names, b.texts, JSON.stringify(targets))) as {
-      annotations: { place: number; annotation: CoreAnnotation }[];
-      pending: Waiting[];
-      analyses: Analysis[];
-      generators: string[];
-      problems: string[];
-      notes: string[];
-      roles: Role[];
-      view: StoredView | null;
-      overlays: DeclaredOverlay[];
-      persistences: DeclaredPersistence[];
-    };
-    if (complete) problems.push(...apart.problems);
-    const placed = apart.annotations.sort((x, y) => x.place - y.place);
-    const hand = placed.map((h) => h.annotation);
-    // From its place in the hand-written file to the index it takes in the list, as a sidecar
-    // resolved whole gives it.
-    const pending = apart.pending.map((w, before) => ({ place: placed.filter((h) => h.place < w.place).length + before, alias: w.alias }));
-    return { list: [...hand, ...generated.map((g) => g.a)], problems, notes: [...apart.notes, ...notes], complete, roles: apart.roles, view: apart.view, overlays: apart.overlays, persistences: apart.persistences, analyses: apart.analyses, pending, generators: apart.generators };
+  /** `annotations` with `hand`, as JSON, in place of the bundled hand-written file. */
+  async #annotations(hand: string, span: readonly [number, number] | null, signal?: AbortSignal): Promise<AnnotationsRead> {
+    // Rows may pass the length, and start before 0 only in a crafted file: every tick a double holds.
+    const [start, end] = span ?? [-(2 ** 53), 2 ** 53];
+    const read = JSON.parse(await this.#ask(() => this.#rec.annotations(hand, start, end), signal)) as AnnotationsRead | { refused: string };
+    if ("refused" in read) throw new Error(`${this.#name}: ${read.refused}`);
+    return read;
   }
 
   /** Resolves a sidecar (the hand-written file as JSON, and the files it includes) against this recording. */

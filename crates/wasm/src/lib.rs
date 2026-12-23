@@ -4,7 +4,10 @@
 
 mod reads;
 
-use std::cell::RefCell;
+#[cfg(feature = "annotations")]
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 #[cfg(feature = "annotations")]
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -23,6 +26,12 @@ use escapement_tickwave_view as view;
 #[cfg(feature = "annotations")]
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
+
+/// About the most a recording's annotation parts take once read: they are kept for as long as it is
+/// open, whatever the page's bound. A part of 4 MiB takes a few hundred bytes of a file, so a small
+/// file can claim any number, and past the memory a module has, every recording on the page ends.
+#[cfg(feature = "annotations")]
+const ANNOTATIONS_AT_MOST: usize = 256 << 20;
 
 fn js(e: DecodeError) -> JsError {
     JsError::new(&e.to_string())
@@ -102,6 +111,11 @@ pub struct Recording {
     header: String,
     /// The bytes the last call that read lacked.
     missing: RefCell<Vec<(u64, u32)>>,
+    /// The annotation bundle's files by name, once read.
+    files: OnceCell<BTreeMap<String, String>>,
+    /// The annotation parts read so far.
+    #[cfg(feature = "annotations")]
+    parts: RefCell<view::PartsRead>,
 }
 
 #[wasm_bindgen]
@@ -126,6 +140,9 @@ impl Recording {
             held,
             footer,
             missing: RefCell::default(),
+            files: OnceCell::new(),
+            #[cfg(feature = "annotations")]
+            parts: RefCell::new(view::PartsRead::new(ANNOTATIONS_AT_MOST)),
         })
     }
 
@@ -388,6 +405,50 @@ impl Recording {
         Ok(serde_json::to_string(&out).expect("annotations serialise"))
     }
 
+    /// The bundled sidecar's annotations as far as its parts are read, with those that meet ticks
+    /// `[start, end)` read too, none where that is empty: `AnnotationsRead` (opened.ts) as JSON, or
+    /// `{refused}`, why the bundle's files don't fit its parts. `hand` is the hand-written file,
+    /// parsed and written out as JSON: the bundle's, or a reader's edit of it.
+    #[cfg(feature = "annotations")]
+    pub fn annotations(&self, hand: &str, start: f64, end: f64) -> Result<Option<String>, JsError> {
+        let Some(files) = self.files()? else {
+            return Ok(None);
+        };
+        let included: Vec<Included<'_>> = (files.iter())
+            .filter(|(name, _)| !name.ends_with(".toml"))
+            .map(|(name, text)| Included { name, text })
+            .collect();
+        let from = start.floor() as i64;
+        let span = match end <= start {
+            true => 0..0,
+            false => from..(end.ceil() as i64).max(from.saturating_add(1)),
+        };
+        let header = &self.footer.header;
+        let mut parts = self.parts.borrow_mut();
+        let read = self.ask(|v| match v.annotations(hand, &included, span, &mut parts) {
+            Err(view::Error::Annotations(why)) => Ok(Err(why)),
+            read => read.map(Ok),
+        })?;
+        let json = match read {
+            None => return Ok(None),
+            Some(Err(why)) => serde_json::to_string(&Refused { refused: &why }),
+            Some(Ok(read)) => serde_json::to_string(&Read {
+                list: &read.list,
+                problems: &read.problems,
+                notes: &read.notes,
+                complete: read.complete,
+                roles: annotations::roles_json(hand, &included).0,
+                view: annotations::view_json(hand, header).ok().flatten(),
+                overlays: annotations::overlays_json(hand, header).0,
+                persistences: annotations::persistences_json(hand, &included, header).0,
+                analyses: annotations::analyses_json(hand, &included, header).0,
+                pending: placed(&read.pending),
+                generators: annotations::generator_names(&included),
+            }),
+        };
+        Ok(Some(json.expect("annotations serialise")))
+    }
+
     /// Whether the file holds a decode record (FORMAT.md, "Decode record"): written from its
     /// sidecar's `[[decode]]` tables.
     #[wasm_bindgen(js_name = decodeRecorded)]
@@ -406,6 +467,18 @@ impl Recording {
     /// The annotation bundle's files: a JSON object of each file's name and text.
     #[wasm_bindgen(js_name = bundleFiles)]
     pub fn bundle_files(&self) -> Result<Option<String>, JsError> {
+        let files = self.files()?;
+        Ok(files.map(|f| serde_json::to_string(f).expect("strings serialise")))
+    }
+}
+
+impl Recording {
+    /// The annotation bundle's files by name, read the first time; None where its bytes aren't
+    /// here, which `missing` then names.
+    fn files(&self) -> Result<Option<&BTreeMap<String, String>>, JsError> {
+        if let Some(files) = self.files.get() {
+            return Ok(Some(files));
+        }
         let Some((_, len)) = self.footer.bundle else {
             return Err(JsError::new("the recording bundles no annotations"));
         };
@@ -418,7 +491,7 @@ impl Recording {
             let fetch = |offset, len: u32| v.stored(offset, len as usize);
             Ok(self.footer.read_bundle(fetch)?.unwrap_or_default())
         })?;
-        Ok(files.map(|f| serde_json::to_string(&f).expect("strings serialise")))
+        Ok(files.map(|f| self.files.get_or_init(|| f)))
     }
 }
 
@@ -488,6 +561,30 @@ struct Sidecar<'a> {
     overlays: Vec<Overlay>,
     /// The persistence views that hold to the rules (ANNOTATIONS.md, "Persistence").
     persistences: Vec<Persistence>,
+}
+
+/// `annotations`' answer, whose fields opened.ts describes. What the sidecar declares is in its
+/// hand-written file and its generator files' first lines, so it is whole before any part is read.
+#[cfg(feature = "annotations")]
+#[derive(Serialize)]
+struct Read<'a> {
+    list: &'a [Cow<'a, Annotation>],
+    problems: &'a [String],
+    notes: &'a [String],
+    complete: bool,
+    roles: Vec<Role>,
+    view: Option<View>,
+    overlays: Vec<Overlay>,
+    persistences: Vec<Persistence>,
+    analyses: Vec<Analysis>,
+    pending: Vec<Waiting<'a>>,
+    generators: Vec<String>,
+}
+
+#[cfg(feature = "annotations")]
+#[derive(Serialize)]
+struct Refused<'a> {
+    refused: &'a str,
 }
 
 #[cfg(feature = "annotations")]
