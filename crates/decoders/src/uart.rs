@@ -967,13 +967,14 @@ impl Uart {
                 out.set(id, NINTH, Value::Bool(ninth == 1));
             }
         }
-        let bits: Vec<Element> = (1..sampled.min(after))
-            .map(|k| {
-                let at = Observation::Wire(f.start + plan.samples[k]);
-                Element::new(u8::from(bit(k)), at, span(k, k + 1))
-            })
-            .collect();
-        out.extend(id, BITS, 0, &bits);
+        // Nine data bits at the most.
+        let mut bits = [Element::new(0, Observation::Wire(0), span(0, 0)); 9];
+        let bits = &mut bits[..sampled.min(after).saturating_sub(1)];
+        for (e, k) in bits.iter_mut().zip(1..) {
+            let at = Observation::Wire(f.start + plan.samples[k]);
+            *e = Element::new(u8::from(bit(k)), at, span(k, k + 1));
+        }
+        out.extend(id, BITS, 0, bits);
 
         let parity = self.format.parity.map(|p| bit(after) == p.of(raw));
         let wrong = parity == Some(false) && sampled > after;
