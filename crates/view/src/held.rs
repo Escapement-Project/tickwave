@@ -37,10 +37,28 @@ struct Inner {
     whole: Option<Arc<Vec<u8>>>,
     /// The decode record's span of the file, whose ranges are never let go.
     kept: std::ops::Range<u64>,
-    /// While a plan is made, the reads none of the ranges holds.
-    planning: Option<Vec<(u64, u32)>>,
+    planning: Option<Plan>,
     /// Reads the synchronous fetch served: how many, and their bytes.
     fetched: (u64, u64),
+}
+
+/// A plan being made: the reads none of the ranges holds, and the count of reads it began at.
+struct Plan {
+    missed: Vec<(u64, u32)>,
+    since: u64,
+}
+
+impl Inner {
+    /// Lets go of the range from `offset`.
+    fn remove(&mut self, offset: u64) {
+        let Some(r) = self.ranges.remove(&offset) else {
+            return;
+        };
+        self.by_use.remove(&r.used);
+        if !self.kept.contains(&offset) {
+            self.bytes = self.bytes.saturating_sub(r.bytes.len());
+        }
+    }
 }
 
 /// A recording's bytes: what the worker fetched, and its fetch for the rest.
@@ -138,18 +156,32 @@ impl Held {
         self.let_go(&mut g);
     }
 
-    /// Starts a plan: from now until `planned`, a read none of the ranges holds fails, and none of
-    /// them is let go.
+    /// Starts a plan, or goes on with the one started: from now until `planned`, a read none of the
+    /// ranges holds fails, and none of them is let go.
     pub fn planning(&self) {
-        self.lock().planning = Some(vec![]);
+        let mut g = self.lock();
+        let since = g.reads + 1;
+        let missed = vec![];
+        g.planning.get_or_insert(Plan { missed, since });
     }
 
     /// Ends a plan, with the reads it couldn't make.
     pub fn planned(&self) -> Vec<(u64, u32)> {
         let mut g = self.lock();
-        let missed = g.planning.take().unwrap_or_default();
+        let plan = g.planning.take();
         self.let_go(&mut g);
-        missed
+        plan.map_or(vec![], |p| p.missed)
+    }
+
+    /// Ends a plan whose reader refused what it read: lets go of every range the plan read or was
+    /// handed, so that bytes that came wrong are fetched afresh by the next.
+    pub fn refused(&self) {
+        let mut g = self.lock();
+        if let Some(plan) = g.planning.take() {
+            let read: Vec<u64> = g.by_use.range(plan.since..).map(|(_, &o)| o).collect();
+            read.into_iter().for_each(|o| g.remove(o));
+        }
+        self.let_go(&mut g);
     }
 
     /// How many reads the synchronous fetch served, and their bytes.
@@ -164,19 +196,14 @@ impl Held {
             return;
         }
         let mut oldest = Vec::new();
-        for (&used, &offset) in g.by_use.iter().filter(|(_, o)| !g.kept.contains(o)) {
+        for &offset in g.by_use.values().filter(|o| !g.kept.contains(o)) {
             if past == 0 {
                 break;
             }
             past = past.saturating_sub(g.ranges.get(&offset).map_or(0, |r| r.bytes.len()));
-            oldest.push((used, offset));
+            oldest.push(offset);
         }
-        for (used, offset) in oldest {
-            g.by_use.remove(&used);
-            if let Some(r) = g.ranges.remove(&offset) {
-                g.bytes = g.bytes.saturating_sub(r.bytes.len());
-            }
-        }
+        oldest.into_iter().for_each(|o| g.remove(o));
     }
 }
 
@@ -221,8 +248,9 @@ impl Bytes for Held {
                 buf.copy_from_slice(&bytes[a..a + buf.len()]);
                 return Ok(());
             }
-            if let Some(missed) = &mut g.planning {
-                missed.push((offset, u32::try_from(len).unwrap_or(u32::MAX)));
+            if let Some(plan) = &mut g.planning {
+                plan.missed
+                    .push((offset, u32::try_from(len).unwrap_or(u32::MAX)));
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
                     "planning: these bytes are not here yet",
@@ -312,6 +340,32 @@ mod tests {
         h.keep_at_most(100);
         h.add(400, vec![0; 100]);
         assert!(h.holds(400, 100), "a larger one keeps again");
+    }
+
+    #[test]
+    fn a_refused_plan_lets_go_of_what_it_read_and_nothing_else() {
+        let h = Held::new(1000, Box::new(Counted(1000, 0.into())), 1 << 20);
+        for o in [0, 100, 200] {
+            h.add(o, vec![0; 100]);
+        }
+        h.planning();
+        h.add(300, vec![0; 100]);
+        // Asked again as the next range is handed in: the same plan.
+        h.planning();
+        h.add(400, vec![0; 100]);
+        read(&h, 110, 20).unwrap();
+        h.refused();
+        let held: Vec<u64> = [0, 100, 200, 300, 400]
+            .into_iter()
+            .filter(|&o| h.holds(o, 100))
+            .collect();
+        assert_eq!(held, [0, 200], "what the plan neither read nor was handed");
+        // The bound counts what is left: room for 50 bytes past the two.
+        h.keep_at_most(250);
+        h.add(500, vec![0; 50]);
+        assert!(h.holds(0, 100) && h.holds(200, 100) && h.holds(500, 50));
+        read(&h, 110, 20).unwrap();
+        assert_eq!(h.fetched(), (1, 20), "fetched, the plan over");
     }
 
     #[test]

@@ -95,7 +95,7 @@ pub(crate) fn open(footer: Footer, len: u64, max_decoded: usize) -> (view::Recor
     (rec, held)
 }
 
-fn not_here(e: &Error) -> bool {
+pub(crate) fn not_here(e: &Error) -> bool {
     matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
@@ -213,21 +213,25 @@ type AnalogBuckets = { kind: "analog"; bucket: number; start: number; min: Float
 
 impl Recording {
     /// What `read` gives of the view, or None where it needs bytes that aren't here, which `missing`
-    /// then names.
-    fn ask<T>(
-        &mut self,
+    /// then names. Bytes it refuses are let go, so that they are read afresh.
+    pub(crate) fn ask<T>(
+        &self,
         read: impl FnOnce(&view::Recording) -> Result<T, Error>,
     ) -> Result<Option<T>, JsError> {
         self.held.planning();
-        let got = read(&self.view);
-        self.missing = self.held.planned();
-        self.missing.sort_unstable();
-        self.missing.dedup();
-        match got {
-            Ok(got) => Ok(Some(got)),
-            Err(e) if not_here(&e) => Ok(None),
-            Err(e) => Err(JsError::new(&e.to_string())),
-        }
+        let got = match read(&self.view) {
+            Ok(got) => Some(got),
+            Err(e) if not_here(&e) => None,
+            Err(e) => {
+                self.held.refused();
+                return Err(JsError::new(&e.to_string()));
+            }
+        };
+        let mut missing = self.held.planned();
+        missing.sort_unstable();
+        missing.dedup();
+        self.missing.replace(missing);
+        Ok(got)
     }
 }
 
@@ -255,7 +259,7 @@ impl Recording {
     #[wasm_bindgen(
         unchecked_return_type = "{ level: 0 | 1; ticks: Float64Array; listed: ListedNumbers } | undefined"
     )]
-    pub fn edges(&mut self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
+    pub fn edges(&self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
         let got = self.ask(|v| {
             both(
                 edges(v, channel, start, end),
@@ -277,7 +281,7 @@ impl Recording {
     #[wasm_bindgen(
         unchecked_return_type = "{ first: number; values: Floats; runs: { min: Floats; max: Floats }; listed: ListedNumbers } | undefined"
     )]
-    pub fn samples(&mut self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
+    pub fn samples(&self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
         let got = self.ask(|v| {
             let at = start.ceil() as i64..end.ceil() as i64;
             both(
@@ -314,7 +318,7 @@ impl Recording {
     /// draw's, the coarsest level, from what the footer holds alone: it carries nothing listed.
     #[wasm_bindgen(unchecked_return_type = "DigitalBuckets | AnalogBuckets | null | undefined")]
     pub fn overview(
-        &mut self,
+        &self,
         channel: usize,
         start: f64,
         end: f64,
@@ -333,7 +337,7 @@ impl Recording {
         let Some((read, listed)) = got else {
             return Ok(JsValue::UNDEFINED);
         };
-        let coding = (self.footer().header.channels.get(channel)).and_then(|c| c.coding());
+        let coding = (self.footer.header.channels.get(channel)).and_then(|c| c.coding());
         let narrow = matches!(coding, Some(AnalogCoding::F32 | AnalogCoding::Codes { .. }));
         let floats = |v: &[f64]| if narrow { narrowed(v) } else { f64s(v) };
         let bytes = |v: &[u8]| -> JsValue { Uint8Array::from(v).into() };
@@ -377,12 +381,7 @@ impl Recording {
     /// How many edges digital channel `channel` has in `[start, end)`, from its index and the
     /// blocks that hold the span's ends.
     #[wasm_bindgen(js_name = edgeCount)]
-    pub fn edge_count(
-        &mut self,
-        channel: usize,
-        start: f64,
-        end: f64,
-    ) -> Result<Option<f64>, JsError> {
+    pub fn edge_count(&self, channel: usize, start: f64, end: f64) -> Result<Option<f64>, JsError> {
         let (from, to) = (start.ceil() as i64, end.ceil() as i64);
         let got = self.ask(|v| v.edge_count(channel, from, to, &NEVER))?;
         Ok(got.map(|n| n as f64))
@@ -392,14 +391,14 @@ impl Recording {
     /// groups of at most `group_edges` edges by their first edges' places (a block alone may hold
     /// more), and the ends of its gaps. Past `distinct_at_most` distinct periods it keeps no counts.
     pub fn periods(
-        &mut self,
+        &self,
         channel: usize,
         start: f64,
         end: f64,
         group_edges: f64,
         distinct_at_most: usize,
     ) -> Result<Option<Periods>, JsError> {
-        let edges = match self.footer().header.channels.get(channel).map(|c| &c.data) {
+        let edges = match self.footer.header.channels.get(channel).map(|c| &c.data) {
             Some(ChannelKind::Digital { edges, .. }) => *edges,
             _ => 0,
         };
@@ -456,7 +455,7 @@ impl Recording {
     /// Reads group `group` of `periods`' blocks, for `count` to take after those read before it.
     #[wasm_bindgen(js_name = readPeriods)]
     pub fn read_periods(
-        &mut self,
+        &self,
         periods: &mut Periods,
         group: usize,
     ) -> Result<Option<bool>, JsError> {

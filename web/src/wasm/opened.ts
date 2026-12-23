@@ -3,7 +3,6 @@
 // overview blocks they place, fetched by range and decoded on demand, kept in an LRU. Runs in the
 // worker; the unit tests run it in Node.
 
-import { LRUCache } from "lru-cache";
 import type { Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import { DISTINCT_AT_MOST, PIECE_EDGES, type PeriodStats } from "../readouts.ts";
 import {
@@ -143,17 +142,7 @@ export interface Header {
   annotation_parts?: number;
 }
 
-interface Sized {
-  readonly size: number;
-}
-
-/** A page of a table, checked: its entries, a fixed count of numbers each. */
-interface DecodedPage extends Sized {
-  readonly entries: Float64Array;
-}
-
-/** Numbers a located page and a part row take (crates/wasm). */
-const LOCATED = 7;
+/** Numbers a part row takes (crates/wasm, `partRows`). */
 const PART = 6;
 
 /** A line of an annotation part, as `partAnnotations` gives it: its id where it reads, and its
@@ -167,7 +156,7 @@ interface PartLine {
 
 /** An annotation part, read, each of its lines resolved alone, and a note naming what a later
  * minor version's lines held that this reader left out of them. */
-interface PartRead extends Sized {
+interface PartRead {
   readonly source: string;
   readonly lines: readonly PartLine[];
   readonly note?: string;
@@ -222,32 +211,17 @@ function generatorOf(text: string): string | null {
   }
   return null;
 }
-/** Decoded blocks, pages and overview blocks of every recording the worker holds, by size. */
-let cache = new LRUCache<string, Sized>({ maxSize: 192 << 20, sizeCalculation: (b) => b.size });
 
 /** The module the page's recordings are read by, once one is open. */
 let module: WasmApi | null = null;
 let cacheBytes = 192 << 20;
 
-/** Sizes the cache. Every recording's open asks for the page's size, so the same size changes
- * nothing; a new one keeps the entries that fit, the most recently used first. */
+/** Sizes what the page's recordings keep between them of what they decoded and read, whichever was
+ * used last. Every recording's open asks for the page's size, so the same size changes nothing. */
 export function setCacheBytes(bytes: number): void {
   if (bytes === cacheBytes) return;
   cacheBytes = bytes;
   module?.setCacheBytes(bytes);
-  const next = new LRUCache<string, Sized>({ maxSize: bytes, sizeCalculation: (b) => b.size });
-  for (const key of cache.rkeys()) next.set(key, cache.peek(key)!);
-  cache = next;
-}
-
-let nextId = 0;
-
-/** A range of the file a request wants, and what it makes of the bytes. */
-interface Want<T> {
-  readonly key: string;
-  readonly from: number;
-  readonly to: number;
-  readonly make: (bytes: Uint8Array) => T;
 }
 
 /**
@@ -412,7 +386,6 @@ export class Opened {
   readonly header: Header;
   readonly info: RecordingInfo;
   readonly #rec: WasmRecording;
-  readonly #id = nextId++;
   readonly #reader: Reader;
   readonly #bytes: Bytes;
   readonly #name: string;
@@ -541,7 +514,7 @@ export class Opened {
       contentId: h.content_id,
       sources: h.sources,
       ...(h.meta && { meta: h.meta }),
-      ...(rec.bundleRange().length > 0 && { bundled: true }),
+      ...(rec.bundled() && { bundled: true }),
       ...(rec.decodeRecorded() && { decodeRecorded: true }),
     };
   }
@@ -606,64 +579,6 @@ export class Opened {
       const bytes = await this.#reader.get(lacks, signal);
       lacks.forEach((r, i) => mine.set(keyOf(r), [r[0], bytes[i]]));
     }
-  }
-
-  /** What each of `wants` makes, from the cache or read, in their order. */
-  async #made<T extends Sized>(wants: readonly Want<T>[], signal?: AbortSignal): Promise<T[]> {
-    const got = new Map<string, T>();
-    const lacks = new Map<string, Want<T>>();
-    for (const w of wants) {
-      const cached = cache.get(w.key) as T | undefined;
-      if (cached) got.set(w.key, cached);
-      else lacks.set(w.key, w);
-    }
-    const bytes = await this.#reader.get([...lacks.values()].map((w) => [w.from, w.to]), signal);
-    [...lacks.values()].forEach((w, i) => {
-      const made = w.make(bytes[i]);
-      cache.set(w.key, made);
-      got.set(w.key, made);
-    });
-    return wants.map((w) => got.get(w.key)!);
-  }
-
-  /** The pages of a table that hold keys `[k0, k1)`, located through its directories, which are
-   * fetched as the look-up asks for them. */
-  async #located(look: () => Float64Array | undefined, signal?: AbortSignal): Promise<Float64Array[]> {
-    let asked = "";
-    for (;;) {
-      const pages = look();
-      if (pages) {
-        const out: Float64Array[] = [];
-        for (let i = 0; i < pages.length; i += LOCATED) out.push(pages.subarray(i, i + LOCATED));
-        return out;
-      }
-      const ranges = pairs(this.#rec.missing());
-      // Each round hands in a directory one depth further down, or the look-up has stalled.
-      if (ranges.length === 0 || JSON.stringify(ranges) === asked) throw new Error(`${this.#name}: a look-up stopped short of its pages`);
-      asked = JSON.stringify(ranges);
-      const dirs = await this.#made(
-        ranges.map(([from, to]) => ({ key: `${this.#id} d${from}`, from, to, make: (bytes: Uint8Array) => ({ bytes: bytes.slice(), size: 64 + bytes.length }) })),
-        signal,
-      );
-      // The decoder keeps what it is handed, so the next look-up finds it there.
-      dirs.forEach((d, i) => this.#rec.addDirectory(ranges[i][0], d.bytes));
-    }
-  }
-
-  /** The located pages `at`, each checked by `parse` and kept under `key`. */
-  #pages(at: Float64Array[], key: (j: number) => string, parse: (at: Float64Array, bytes: Uint8Array) => Float64Array, signal?: AbortSignal): Promise<DecodedPage[]> {
-    return this.#made(
-      at.map((p) => ({
-        key: key(p[0]),
-        from: p[1],
-        to: p[1] + p[2],
-        make: (bytes: Uint8Array): DecodedPage => {
-          const entries = parse(p, bytes);
-          return { entries, size: 64 + entries.byteLength };
-        },
-      })),
-      signal,
-    );
   }
 
   /** Throws, saying why, for a channel this version can't read: nothing of it is fetched. */
@@ -762,16 +677,10 @@ export class Opened {
     return { ...buckets, ...(listed && { listed: this.#listing(channel, listed) }) };
   }
 
-  /** The annotation bundle's files, by name, read the first time they are asked for and kept in
-   * the cache; null for a recording that bundles none. */
+  /** The annotation bundle's files, by name; null for a recording that bundles none. */
   async bundle(signal?: AbortSignal): Promise<Record<string, string> | null> {
-    const range = this.#rec.bundleRange();
-    if (range.length === 0) return null;
-    const [b] = await this.#made(
-      [{ key: `${this.#id} a`, from: range[0], to: range[1], make: (b: Uint8Array) => ({ files: JSON.parse(this.#rec.bundleFiles(b)) as Record<string, string>, size: 64 + b.length }) }],
-      signal,
-    );
-    return b.files;
+    if (!this.info.bundled) return null;
+    return JSON.parse(await this.#ask(() => this.#rec.bundleFiles(), signal)) as Record<string, string>;
   }
 
   /** The parts read so far, by row. */
@@ -848,23 +757,10 @@ export class Opened {
     // Rows may pass the length, and start before 0 only in a crafted file: every tick a double holds.
     const [lo, hi] = span ?? [-(2 ** 53), 2 ** 53];
     if (hi <= lo) return this.#gathered(b);
-    const at = await this.#located(() => this.#rec.partPages(lo, hi), signal);
-    const pages = await this.#pages(at, (j) => `${this.#id} p${j}`, (p, bytes) => this.#rec.partPage(p, bytes), signal);
-    const rows: Float64Array[] = [];
-    for (const { entries } of pages) {
-      for (let i = 0; i < entries.length; i += PART) {
-        // A part meets the span where it starts before the span's end and ends at or after its start.
-        if (entries[i + 4] < hi && entries[i + 5] >= lo && !this.#parts.has(entries[i])) rows.push(entries.subarray(i, i + PART));
-      }
-    }
-    const read = await this.#made(
-      rows.map((r) => ({
-        key: `${this.#id} a${r[0]}`,
-        from: r[1],
-        to: r[1] + r[2],
-        make: (frame: Uint8Array): PartRead => ({ ...(JSON.parse(this.#rec.partAnnotations(r, frame, b.names, b.texts)) as Omit<PartRead, "size">), size: 64 + 2 * r[3] }),
-      })),
-      signal,
+    const found = await this.#ask(() => this.#rec.partRows(lo, hi), signal);
+    const rows = Array.from({ length: found.length / PART }, (_, i) => found.subarray(PART * i, PART * (i + 1))).filter((r) => !this.#parts.has(r[0]));
+    const read = await Promise.all(
+      rows.map(async (r) => JSON.parse(await this.#ask(() => this.#rec.partAnnotations(r, b.names, b.texts), signal)) as PartRead),
     );
     rows.forEach((r, i) => this.#parts.set(r[0], read[i]));
     return this.#gathered(b);

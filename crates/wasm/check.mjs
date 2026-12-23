@@ -1,29 +1,30 @@
 // Decodes a recording through the WASM build and prints each digital channel's edge count, tick
 // sum and XOR, for comparison against values computed independently from the source. Where a
 // channel's finest level is in overview blocks, it also checks that level against the channel's
-// blocks: a digital channel's densities against its edges, an analog channel's minimums and
+// items: a digital channel's densities against its edges, an analog channel's minimums and
 // maximums against its samples' values.
 //   node crates/wasm/check.mjs FILE.tickwave
 import { readFileSync } from "node:fs";
-import { initSync, footerStart, Recording } from "./pkg/escapement_tickwave_wasm.js";
+import { ask, open } from "./whole.mjs";
 
-initSync({ module: readFileSync(new URL("./pkg/escapement_tickwave_wasm_bg.wasm", import.meta.url)) });
 const file = readFileSync(process.argv[2]);
-const from = footerStart(file.subarray(Math.max(0, file.length - 32768)), file.length);
-const rec = new Recording(file.subarray(from), file.length);
-for (let ranges = rec.indexRanges(); ranges.length > 0; ranges = rec.indexRanges()) {
-  for (let i = 0; i < ranges.length; i += 2) {
-    rec.addIndexPage(ranges[i], file.subarray(ranges[i], ranges[i + 1]));
-  }
-}
+const rec = open(file);
 const header = JSON.parse(rec.header);
-// An f32 or codes channel's values come as f32; f64 and int channels' as f64.
-const wide = (c) => c.coding.type === "f64" || c.coding.type === "int";
+/// Items a read takes at most, about, so a long recording's are never all held.
+const AT_ONCE = 2 ** 20;
 let ok = true;
+
+/// Ticks [start, end) in spans that hold about `AT_ONCE` items or fewer, as `count` gives them.
+function* spans(count, start, end) {
+  if (end - start < 2 || count(start, end) <= AT_ONCE) return yield [start, end];
+  const mid = start + Math.floor((end - start) / 2);
+  yield* spans(count, start, mid);
+  yield* spans(count, mid, end);
+}
+
 header.channels.forEach((c, k) => {
-  const shifts = rec.shifts(k);
   // The finest level, where it is in overview blocks rather than the strip.
-  const finest = shifts.length > 1 ? shifts[0] : null;
+  const finest = c.overview_blocks?.[0]?.shift ?? null;
   const buckets = finest === null ? 0 : Math.ceil(header.length / 2 ** finest);
   const sums = { count: 0, sum: 0n, xor: 0n, buckets: new Set() };
   let extremes = null;
@@ -32,7 +33,8 @@ header.channels.forEach((c, k) => {
     const [num, den] = c.period;
     const runs = [[0, c.first], ...(c.breaks ?? []).map(([index, tick]) => [index, tick])];
     if (c.count * num >= 2 ** 53) throw new Error(`${c.name}: sample ticks pass 2^53`);
-    const Floats = wide(c) ? Float64Array : Float32Array;
+    // An f32 or codes channel's values come as f32; f64 and int channels' as f64.
+    const Floats = c.coding.type === "f64" || c.coding.type === "int" ? Float64Array : Float32Array;
     extremes = {
       // Sample i of the run that starts at [index, tick] sits at tick + floor((i - index) x period).
       tick: (i) => {
@@ -45,55 +47,47 @@ header.channels.forEach((c, k) => {
       checked: 0,
     };
   }
-  for (let i = 0; i < rec.blockCount(k); i++) {
-    const [from, to] = rec.blockRange(k, i);
-    const block = rec.decodeBlock(k, i, file.subarray(from, to));
-    if (extremes) {
-      const first = block.firstIndex();
-      (wide(c) ? block.values64() : block.values()).forEach((v, j) => {
-        if (Number.isNaN(v)) return;
-        const b = Math.floor(extremes.tick(first + j) / 2 ** finest);
-        if (v < extremes.min[b]) extremes.min[b] = v;
-        if (v > extremes.max[b]) extremes.max[b] = v;
-      });
-    }
-    if (c.kind === "digital") {
-      for (const t of block.edges()) {
+  if (c.kind === "digital") {
+    for (const [s, e] of spans((s, e) => ask(rec, file, () => rec.edgeCount(k, s, e)), 0, header.length)) {
+      for (const t of ask(rec, file, () => rec.edges(k, s, e)).ticks) {
         sums.count++;
         sums.sum += BigInt(t);
         sums.xor ^= BigInt(t);
         if (finest !== null) sums.buckets.add(Math.floor(t / 2 ** finest));
       }
     }
-    block.free();
+    console.log(c.name, sums.count, sums.sum, sums.xor);
+  } else if (extremes) {
+    let read = 0;
+    for (const [s, e] of spans((s, e) => ((e - s) * c.period[1]) / c.period[0], 0, header.length)) {
+      const { first, values } = ask(rec, file, () => rec.samples(k, s, e));
+      values.forEach((v, j) => {
+        if (Number.isNaN(v)) return;
+        const b = Math.floor(extremes.tick(first + j) / 2 ** finest);
+        if (v < extremes.min[b]) extremes.min[b] = v;
+        if (v > extremes.max[b]) extremes.max[b] = v;
+      });
+      read += values.length;
+    }
+    if (read !== c.count) throw new Error(`${c.name}: ${read} samples of ${c.count}`);
   }
-  if (c.kind === "digital") console.log(c.name, sums.count, sums.sum, sums.xor);
   if (finest === null) return;
   let changed = 0;
-  const [r0, r1] = rec.overviewRowsCovering(k, 0, 0, header.length);
-  for (let r = r0; r < r1; r++) {
-    const [from, to] = rec.overviewRowRange(k, 0, r);
-    const block = rec.decodeOverviewRow(k, 0, r, file.subarray(from, to));
-    // A row stands for `n` blocks alike, each of 4,096 buckets.
-    for (let n = 0; n < block.n; n++) {
-      const first = block.first + n * 4096;
-      if (extremes) {
-        const [min, max] = wide(c) ? block.analog64() : block.analog();
-        for (let i = 0; i < min.length; i++) {
-          const b = first + i;
-          if (min[i] !== extremes.min[b] || max[i] !== extremes.max[b]) {
-            console.log(`${c.name}: bucket ${b} holds ${min[i]}..${max[i]}, the samples ${extremes.min[b]}..${extremes.max[b]}`);
-            process.exit(1);
-          }
+  for (let b = 0; b < buckets; b += AT_ONCE) {
+    const level = ask(rec, file, () => rec.overview(k, b * 2 ** finest, (b + AT_ONCE) * 2 ** finest, 2 ** finest));
+    if (level.bucket !== 2 ** finest || level.start !== b * 2 ** finest) throw new Error(`${c.name}: a level of ${level.bucket} from ${level.start}`);
+    if (extremes) {
+      // A page reads none of a channel's buckets past its last sample: no sample lies there either.
+      const n = Math.min(AT_ONCE, buckets - b);
+      for (let i = 0; i < n; i++) {
+        const [min, max] = i < level.min.length ? [level.min[i], level.max[i]] : [Infinity, -Infinity];
+        if (min !== extremes.min[b + i] || max !== extremes.max[b + i]) {
+          console.log(`${c.name}: bucket ${b + i} holds ${min}..${max}, the samples ${extremes.min[b + i]}..${extremes.max[b + i]}`);
+          process.exit(1);
         }
-        extremes.checked += min.length;
       }
-      if (c.kind === "digital") {
-        const [density] = block.digital();
-        for (const d of density) if (d > 0) changed++;
-      }
-    }
-    block.free();
+      extremes.checked += n;
+    } else for (const d of level.density) if (d > 0) changed++;
   }
   if (extremes) {
     console.log(`${c.name}: 2^${finest} minimums and maximums match the samples in ${extremes.checked} of ${buckets} buckets`);
