@@ -304,8 +304,9 @@ pub struct InputSettings {
 /// Where an input's anchor lies, in the input's own time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Anchor {
-    /// A tick of the input's axis, such as an annotation's start.
-    Tick(i64),
+    /// An annotation's start, a tick of the input's axis, and its channels, by the input's own
+    /// names for them.
+    Annotation { start: i64, channels: Vec<String> },
     /// The first edge of a digital channel, by the input's own name for it, that rises, or falls,
     /// at or after a time in the input's own time, or from its start.
     Edge {
@@ -341,7 +342,7 @@ impl Anchor {
 impl std::fmt::Display for Anchor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Anchor::Tick(t) => write!(f, "tick {t}"),
+            Anchor::Annotation { start, .. } => write!(f, "tick {start}"),
             Anchor::Edge {
                 channel,
                 rise,
@@ -741,6 +742,66 @@ impl InputMap {
     }
 }
 
+/// Where the times of an annotation on one channel go (ANNOTATIONS.md, "Merging"): by the
+/// channel's own source ticks, so the annotation stays on the edges it marks.
+struct Landing {
+    own: Mapping,
+    merged: Mapping,
+    q: Ratio,
+}
+
+impl Landing {
+    /// For channel `channel` of `r`, placed by `map` on an axis at `timebase` and moved by `offset`
+    /// of its source's ticks. None where a tick of its source can't be placed there.
+    fn new(
+        r: &Recording,
+        channel: usize,
+        map: InputMap,
+        offset: i64,
+        timebase: Ratio,
+    ) -> Option<Self> {
+        let c = r.channels.get(channel)?;
+        let source = r.sources.get(c.source as usize)?;
+        let m = compose(source.stretch, map.stretch)
+            .and_then(|st| axis_ratio(st, timebase, source.timebase))?;
+        let origin = i64::try_from(source_ticks(source, map).0).ok()?;
+        Some(Self {
+            own: input_mapping(r, c)?,
+            merged: Mapping::new(origin, offset, m),
+            q: map.q,
+        })
+    }
+
+    fn at(&self, k: i64) -> i128 {
+        i128::from(self.merged.axis_saturating(k))
+    }
+
+    /// Input tick `x` on the merged axis: where the source tick at `x` lies. Between two source
+    /// ticks, as far past the earlier one as `x` is in the input, and never on it or past the
+    /// later one.
+    fn tick(&self, x: i64) -> i128 {
+        let next = self.own.first_at(x);
+        if self.own.axis(next) == Some(x) {
+            return self.at(next);
+        }
+        let last = next.saturating_sub(1);
+        let past = scaled(x.saturating_sub(self.own.axis_saturating(last)), self.q);
+        (self.at(last) + past.max(1)).min(self.at(next))
+    }
+
+    /// The end of a span from `start` to `end` on the input's axis: past every source tick the span
+    /// holds, where a merged tick can hold two.
+    fn end(&self, start: i64, end: i64) -> i128 {
+        let next = self.own.first_at(end);
+        let tick = self.tick(end);
+        if self.own.first_at(start) < next {
+            tick.max(self.at(next.saturating_sub(1)) + 1)
+        } else {
+            tick
+        }
+    }
+}
+
 /// `floor(x × q)`.
 fn scaled(x: i64, q: Ratio) -> i128 {
     (i128::from(x) * i128::from(q.num())).div_euclid(i128::from(q.den()))
@@ -878,6 +939,8 @@ struct Chosen {
 enum Anchored {
     /// A tick of the input's axis.
     Axis(i64),
+    /// A tick of the input's axis where an annotation on `channel` alone starts.
+    Channel { channel: usize, start: i64 },
     /// A tick of the input's source `source`, its channel's own offset added: where an edge lies.
     Source { source: usize, tick: i64 },
 }
@@ -885,7 +948,17 @@ enum Anchored {
 /// Where input `number`'s `anchor` lies: an edge is looked for through its channel's index.
 fn anchored(number: usize, input: &Input, anchor: &Anchor) -> Result<Anchored, Error> {
     let (channel, rise, from) = match anchor {
-        Anchor::Tick(t) => return Ok(Anchored::Axis(*t)),
+        Anchor::Annotation { start, channels } => {
+            let place =
+                |name: &String| (input.recording.channels.iter()).position(|c| c.name == *name);
+            return Ok(match &channels[..] {
+                [only] => place(only).map_or(Anchored::Axis(*start), |channel| Anchored::Channel {
+                    channel,
+                    start: *start,
+                }),
+                _ => Anchored::Axis(*start),
+            });
+        }
         Anchor::Edge {
             channel,
             rise,
@@ -1663,6 +1736,16 @@ fn anchor_at(
 ) -> Option<i128> {
     match anchor {
         Anchored::Axis(t) => Some(scaled(t, q)),
+        Anchored::Channel { channel, start } => {
+            let map = InputMap {
+                q,
+                stretch,
+                align: 0,
+                moved: 0,
+            };
+            let offset = (r.channels.get(channel)?.shaping.offset.as_ref()).map_or(0, |o| o.ticks);
+            Some(Landing::new(r, channel, map, offset, timebase)?.tick(start))
+        }
         Anchored::Source { source, tick } => {
             let s = r.sources.get(source)?;
             let m =
@@ -1983,6 +2066,15 @@ fn carried(
                 )
             })
             .collect();
+        let landings: BTreeMap<&str, Landing> = (layout.channels.iter())
+            .filter(|c| c.input == j)
+            .filter_map(|c| {
+                let r = &input.recording;
+                let offset = c.shaping.offset.as_ref().map_or(0, |o| o.ticks);
+                let landing = Landing::new(r, c.channel, map, offset, layout.timebase)?;
+                Some((r.channels[c.channel].name.as_str(), landing))
+            })
+            .collect();
         let all: Vec<serde_json::Value> = layout
             .channels
             .iter()
@@ -2038,22 +2130,32 @@ fn carried(
                     broken += 1;
                     continue;
                 }
-                // In i128: a time far past the merged recording's end is left out below, not
-                // wrapped round into it.
-                let mapped = |key: &str, a: &serde_json::Map<String, serde_json::Value>| {
-                    a.get(key).map(|v| time_ticks(v, tb).map(|t| map.tick(t)))
-                };
-                let (Some(Some(mut start)), end) = (mapped("start", &a), mapped("end", &a)) else {
+                let own = |key: &str| a.get(key).map(|v| time_ticks(v, tb));
+                let (Some(Some(own_start)), own_end) = (own("start"), own("end")) else {
                     unread += 1;
                     continue;
                 };
-                let end = match end {
+                let own_end = match own_end {
                     None => None,
                     Some(Some(e)) => Some(e),
                     Some(None) => {
                         unread += 1;
                         continue;
                     }
+                };
+                let landing = match a
+                    .get("channels")
+                    .and_then(|c| c.as_array())
+                    .map(Vec::as_slice)
+                {
+                    Some([only]) => only.as_str().and_then(|n| landings.get(n)),
+                    _ => None,
+                };
+                // In i128: a time far past the merged recording's end is left out below, not
+                // wrapped round into it.
+                let (mut start, end) = match landing {
+                    Some(l) => (l.tick(own_start), own_end.map(|e| l.end(own_start, e))),
+                    None => (map.tick(own_start), own_end.map(|e| map.tick(e))),
                 };
                 // Before the merged recording's start: a span that reaches into it starts at 0,
                 // as one that runs past its end ends there.

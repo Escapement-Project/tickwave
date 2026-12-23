@@ -1989,6 +1989,211 @@ fn generated_annotations_before_the_merged_start_are_left_out_or_start_there() {
     );
 }
 
+/// CLK at `rate` over 400,000 ticks, 300 pulses of 40 ticks, the first rising at 2,000 and each
+/// 997 after the one before it, converted with only its ticks from 1,234 kept: tick 0 of its
+/// source lies 1,234 before the recording's.
+fn trimmed_pulses(rate: u64) -> Vec<u8> {
+    use escapement_tickwave_import::convert::{self, Settings as ConvertSettings};
+    let timebase = Ratio::integer(rate).unwrap();
+    let open = || {
+        let edges = (0..300).flat_map(|i| [2_000 + 997 * i, 2_040 + 997 * i]);
+        Ok(Recording {
+            timebase,
+            length: 400_000,
+            channels: vec![digital("CLK", false, edges.collect(), 400_000)],
+            derived: Vec::new(),
+            sources: vec![source("pulses", timebase)],
+        })
+    };
+    let mut out = Cursor::new(Vec::new());
+    convert::convert(
+        &open,
+        &ConvertSettings {
+            level: 3,
+            keeps: vec![("CLK".into(), Some("1234".into()), None)],
+            ..ConvertSettings::default()
+        },
+        &Quiet,
+        &mut out,
+    )
+    .unwrap();
+    out.into_inner()
+}
+
+/// MARK, a rise at 10, at `rate`.
+fn mark(rate: u64) -> Vec<u8> {
+    let timebase = Ratio::integer(rate).unwrap();
+    file(Recording {
+        timebase,
+        length: 1_000,
+        channels: vec![digital("MARK", false, vec![10], 1_000)],
+        derived: Vec::new(),
+        sources: vec![source("mark", timebase)],
+    })
+}
+
+/// `file` with a sidecar beside it that holds generator `dec`'s `lines`.
+fn beside(file: Vec<u8>, stem: &'static str, lines: &[serde_json::Value]) -> File<'static> {
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    (file, stem, Some(sidecar_of(id, lines, &[], None)))
+}
+
+/// The merged axis's floors put an edge up to a tick from where its input's axis would: a span from
+/// a pulse's rise to one tick past its fall holds both, and nothing else, wherever they land.
+#[test]
+fn an_annotation_on_one_channel_stays_on_the_edges_it_marks() {
+    use serde_json::json;
+    // On the input's axis, 1,234 before its source's ticks.
+    let pulses: Vec<_> = (0..300)
+        .map(|i| {
+            let (start, end) = (766 + 997 * i, 807 + 997 * i);
+            json!({"id": format!("pulse/{i}"), "start": start, "end": end, "channels": ["CLK"],
+                   "measure": {"channel": "CLK", "what": "duration"}})
+        })
+        .collect();
+    let of = |rate, other, stretch: &str, offsets: &[(&str, &str)]| {
+        let s = Settings {
+            offsets: (offsets.iter())
+                .map(|&(c, t)| (c.into(), t.into()))
+                .collect(),
+            ..settings(vec![stretched(stretch)])
+        };
+        let files = [
+            beside(trimmed_pulses(rate), "pulses", &pulses),
+            (mark(other), "mark", None),
+        ];
+        let (out, _) = run(&files, &s).unwrap();
+        let (h, (edges, _)) = items(&out);
+        let spans: Vec<(i64, i64)> = (resolved_in(&out, &h).into_iter())
+            .map(|(_, start, end, ..)| (start, end.unwrap()))
+            .collect();
+        assert_eq!((spans.len(), edges[0].len()), (300, 600));
+        for (i, &(start, end)) in spans.iter().enumerate() {
+            let held: Vec<i64> = (edges[0].iter().copied())
+                .filter(|e| (start..end).contains(e))
+                .collect();
+            assert_eq!(
+                held,
+                edges[0][2 * i..2 * i + 2],
+                "pulse {i} at {start}..{end}"
+            );
+            assert_eq!(start, held[0], "pulse {i}");
+        }
+        (spans[0], edges[0][..2].to_vec())
+    };
+    // The source's tick 0 at floor(−1,234 × 1.00002) = −1,235, and its tick 1,234 at −1, which
+    // starts the merge: so tick 2,000 lies at −1,234 + 2,000.
+    let mhz = 1_000_000;
+    let at = of(mhz, mhz, "+20ppm", &[]);
+    assert_eq!(at, ((766, 807), vec![766, 806]));
+    // Moved 40 of its ticks later, a span goes with its channel. MARK starts the merge, so the
+    // source's tick 0 is back at −1,235: tick 2,000 lies at −1,235 + 2,040.
+    let at = of(mhz, mhz, "+20ppm", &[("CLK", "40")]);
+    assert_eq!(at, ((805, 846), vec![805, 845]));
+    of(mhz, mhz, "-1000ppm", &[]);
+    // Two source ticks share a merged one: the tick past the fall can be the fall's own.
+    of(mhz, mhz, "2/3", &[]);
+    // At the fastest of two rates with no common multiple below 2^53.
+    of(96_000_019, 1_000_000_000, "1/1", &[]);
+    of(96_000_019, 1_000_000_000, "+20ppm", &[]);
+}
+
+#[test]
+fn a_time_between_two_of_its_channels_ticks_stays_between_them() {
+    use serde_json::json;
+    // The merged input ticks at 12 GHz, and its probe/CLK, 125 of its ticks a source tick, falls,
+    // rises and falls at 2,375, 3,625 and 4,875. Beside a rate with no common multiple with it, the
+    // merge ticks at 999,999,937 Hz, a twelfth of the input's: those edges lie at 83 + floor((k +
+    // 1) × 10.4166…) for k of 10, 20 and 30.
+    let clk = |id: &str, start: i64, end: Option<i64>| json!({"id": id, "start": start, "end": end, "channels": ["probe/CLK"]});
+    let mut lines = vec![
+        clk("two", 2_375, Some(3_626)),
+        clk("after-the-first", 2_376, Some(4_876)),
+        clk("before-the-last", 3_625, Some(4_875)),
+        clk("half-way", 3_000, Some(4_250)),
+        clk("nothing", 3_000, Some(3_000)),
+    ];
+    lines.push(json!({"id": "last", "start": 4_875, "channels": ["probe/CLK"]}));
+    let files = [
+        beside(merged_input(), "m", &lines),
+        (mark(999_999_937), "mark", None),
+    ];
+    let (out, _) = run(&files, &settings(vec![])).unwrap();
+    let (h, (edges, _)) = items(&out);
+    assert_eq!(edges[1], [197, 301, 405]);
+    let got: Vec<_> = (resolved_in(&out, &h).into_iter())
+        .map(|(id, start, end, ..)| (id, start, end))
+        .collect();
+    let want = |id: &str, start, end| (format!("dec/{id}"), start, end);
+    // 3,000 is its source's tick 15 exactly, at 83 + floor(16 × 10.4166…) = 249, and 4,250 its 25,
+    // at 83 + 270.
+    assert_eq!(
+        got,
+        [
+            want("two", 197, Some(302)),
+            want("after-the-first", 198, Some(406)),
+            want("before-the-last", 301, Some(405)),
+            want("half-way", 249, Some(353)),
+            want("nothing", 249, Some(249)),
+            want("last", 405, None),
+        ]
+    );
+    // A at 1 GHz and B at 1.5 GHz merge at 3 GHz, 2 ticks to one of B's. Merged again at 1.5 GHz and
+    // half as long, two of B's ticks share a merged one: B's 100 and its rise at 101 lie at 50. A
+    // time between the two, at 201, can't go past the later one's.
+    let ghz = |hz: u64, edges: Vec<i64>, name: &str| {
+        let timebase = Ratio::integer(hz).unwrap();
+        file(Recording {
+            timebase,
+            length: 1_000,
+            channels: vec![digital(name, false, edges, 1_000)],
+            derived: Vec::new(),
+            sources: vec![source(name, timebase)],
+        })
+    };
+    let (a, b) = (
+        ghz(1_000_000_000, vec![10], "A"),
+        ghz(1_500_000_000, vec![101, 200], "B"),
+    );
+    let (m, _) = run(&[(a, "a", None), (b, "b", None)], &settings(vec![])).unwrap();
+    let line = json!({"id": "rise", "start": 201, "end": 203, "channels": ["B"]});
+    let files = [beside(m, "m", &[line]), (mark(999_999_937), "mark", None)];
+    let (out, _) = run(&files, &settings(vec![stretched("1/2")])).unwrap();
+    let (h, (edges, _)) = items(&out);
+    assert_eq!(edges[1], [50, 100]);
+    let got = resolved_in(&out, &h);
+    assert_eq!((got[0].1, got[0].2), (50, Some(51)));
+}
+
+#[test]
+fn an_annotation_anchor_on_one_channel_lands_the_edge_it_marks() {
+    // The pulses' first rise, at 766 on their input's axis: stretched, 765 before any move, where
+    // floor(766 × 1.00002) is 766.
+    let on = |start, channels: &[&str]| Anchor::Annotation {
+        start,
+        channels: channels.iter().map(|&c| c.into()).collect(),
+    };
+    let merged = |anchor| {
+        let inputs = vec![
+            anchored(on(10, &["MARK"])),
+            InputSettings {
+                stretch: Some("+20ppm".into()),
+                ..anchored(anchor)
+            },
+        ];
+        let files = [
+            (mark(1_000_000), "mark", None),
+            (trimmed_pulses(1_000_000), "pulses", None),
+        ];
+        let (out, _) = run(&files, &settings(inputs)).unwrap();
+        let (_, (edges, _)) = items(&out);
+        edges[1][0] - edges[0][0]
+    };
+    assert_eq!(merged(on(766, &["CLK"])), 0);
+    // On no channel in particular, it lands as a time of its input's.
+    assert_eq!(merged(on(766, &[])), -1);
+}
+
 #[test]
 fn expected_refuses_a_header_its_inputs_do_not_give() {
     // Two channels of one source under one source name: which is which can't be told.
