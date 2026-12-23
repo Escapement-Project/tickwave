@@ -11,7 +11,11 @@
 // - each method over many spans of each channel, on a recording opened afresh for each request;
 // - the same on one recording, its cache filling;
 // - several at once, as a view asks for its channels in one turn;
-// - over copies of small recordings with a byte changed, and with a small `maxDecoded`: refusals.
+// - over copies of small recordings with a byte changed, and with a small `maxDecoded`: refusals;
+// - of a bundled sidecar, its annotations a span at a time in several orders, with its hand-written
+//   file edited, and with a byte of its bundle or of a part changed.
+// `cargo run -p escapement-tickwave-format --example annotated -- DIR` writes recordings whose
+// sidecars break the rules a reader checks.
 // `time` runs each file's requests on one recording and prints each method's milliseconds.
 
 import { createHash } from "node:crypto";
@@ -21,9 +25,9 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Bytes, Tail } from "../src/wasm/bytes.ts";
 import type { Opened, WasmApi } from "../src/wasm/opened.ts";
-import { blockRows, layout } from "../test/layout.ts";
+import { blockRows, layout, partRows } from "../test/layout.ts";
 
-type Method = "edges" | "edgeCount" | "periods" | "samples" | "overview" | "annotations" | "bundle" | "bundleHand";
+type Method = "edges" | "edgeCount" | "periods" | "samples" | "overview" | "annotations" | "textAnnotations" | "bundle" | "bundleHand";
 
 /** A request: its method and arguments, `Infinity` as a string. */
 type Ask = readonly [Method, ...(number | string | null)[]];
@@ -39,6 +43,9 @@ interface Line {
   readonly asks: readonly Ask[];
   /** Each request's answer, or its refusal. */
   readonly answers: readonly string[];
+  /** Of annotations asked for together, each request's other answers: each of them may find parts
+   * another has read, so what it answers after any of the others is right too. */
+  readonly also?: readonly (readonly string[])[];
   /** Each round trip's reads, in the order asked. A "warm" line's are of all its requests. */
   readonly rounds: readonly (readonly [number, number])[][];
 }
@@ -56,7 +63,21 @@ const web = options.web ? resolve(options.web) : new URL("..", import.meta.url).
 const from = (path: string) => pathToFileURL(resolve(web, path)).href;
 const { wasm } = (await import(from("scripts/node-wasm.ts"))) as typeof import("./node-wasm.ts");
 const { Opened: Reader } = (await import(from("src/wasm/opened.ts"))) as typeof import("../src/wasm/opened.ts");
-const api: WasmApi = wasm();
+const built: WasmApi = wasm();
+let last: InstanceType<WasmApi["Recording"]> | null = null;
+/** The module, letting go of each recording as the next opens: the open ones share what the page keeps
+ * of what it read, so one the collector hasn't come to yet would change what the next reads again. */
+const api: WasmApi = {
+  ...built,
+  Recording: class extends built.Recording {
+    constructor(tail: Uint8Array, fileLen: number, maxDecoded?: number) {
+      last?.free();
+      last = null;
+      super(tail, fileLen, maxDecoded);
+      last = this;
+    }
+  },
+};
 
 /** A task's turn, after those already waiting. */
 const task = () =>
@@ -144,6 +165,8 @@ async function answer(r: Opened, [method, ...args]: Ask): Promise<string> {
         return said(await r.overview(n[0], n[1], n[2], n[3]));
       case "annotations":
         return said(await r.annotations(args[0] === null ? null : [n[0], n[1]]));
+      case "textAnnotations":
+        return said(await r.textAnnotations(args[0] as string));
       case "bundle":
       case "bundleHand":
         return said(await r[method]());
@@ -235,6 +258,77 @@ async function asksOf(file: Uint8Array, name: string, few: boolean): Promise<Ask
   return kept;
 }
 
+/** The spans a page may ask a bundled sidecar's annotations for: ones that meet no part, one,
+ * several and all, their ends at, beside and between the parts'. */
+function annotationSpans(file: Uint8Array): Ask[] {
+  const { header, parts } = layout(file);
+  const rows = parts ? spread(partRows(file, parts), 7) : [];
+  const spans: [number, number][] = [
+    [0, 0],
+    [10, 5],
+    [-10, 0],
+    [header.length + 5, header.length + 20],
+    [0, header.length],
+  ];
+  for (const [i, { start, end }] of rows.entries()) {
+    const later = rows[Math.min(i + 2, rows.length - 1)];
+    spans.push([start - 1, start], [start, start + 1], [end, end + 1], [end + 1, end + 2], [(start + end) / 2 + 0.25, (start + end) / 2 + 0.5]);
+    if (later.end > start) spans.push([start, later.end]);
+  }
+  return [...spans.map(([a, b]): Ask => ["annotations", a, b]), ["annotations", null]];
+}
+
+/** The bundled sidecar's hand-written file as a reader may edit it. */
+async function editedTexts(file: Uint8Array, name: string): Promise<Ask[]> {
+  const r = await Reader.open(api, new RoundBytes(file, name));
+  const hand = await r.bundleHand().catch(() => null);
+  const whole = await r.annotations(null).catch(() => null);
+  const generated = whole?.list.filter((a) => a.source !== null) ?? [];
+  const text = hand?.text ?? 'format = "tickwave-annotations/1"\n';
+  const added = (fields: string) => `${text}\n[[annotation]]\nid = "added"\n${fields}\n`;
+  return [
+    text,
+    added("start = 5"),
+    ...spread(generated, 2).map((a) => added(`ref = ${JSON.stringify(a.id)}\nlabel = "named"`)),
+    added("start = 9007199254740993"),
+    added("start = 5.0"),
+    text.replace(/^include = .*$/m, "include = []"),
+    text.replace(/^format = .*$/m, 'format = "tickwave-annotations/1.9"\nchart = 1'),
+    text.replace(/blake3:..../, "blake3:0000"),
+    `${text}\n[[annotation`,
+    "",
+  ].map((t): Ask => ["textAnnotations", t]);
+}
+
+/** `from` in another order, the same each run. */
+function shuffled<T>(from: readonly T[], seed: number): T[] {
+  const [out, next] = [[...from], random(seed)];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** What a page asks of a bundled sidecar: alone, in several orders, several at once, and over a
+ * copy with a byte of the bundle or of a part changed. */
+async function* annotationLines(name: string, file: Uint8Array): AsyncGenerator<Omit<Line, "answers" | "rounds">> {
+  const { bundle, parts } = layout(file);
+  if (!bundle) return;
+  const spans = annotationSpans(file);
+  const texts = await editedTexts(file, name);
+  for (const a of [...spans, ...texts]) yield { file: name, how: "cold", asks: [a] };
+  for (const asks of [spans, spans.toReversed(), shuffled(spans, 1), shuffled([...spans, ...texts], 2), [...texts, ...spans]]) yield { file: name, how: "warm", asks };
+  const mixed = shuffled([...spans, ...texts], 3);
+  for (let i = 0; i < mixed.length; i += 4) yield { file: name, how: "together", asks: mixed.slice(i, i + 4) };
+  const rows = parts ? spread(partRows(file, parts), 6) : [];
+  const [first] = rows;
+  for (const { from, to, start, end } of [{ from: bundle[0], to: bundle[1], start: 0, end: 1 }, ...rows]) {
+    const near: Ask[] = first ? [["annotations", first.start, first.start + 1]] : [];
+    yield { file: name, flip: Math.floor((from + to) / 2), how: "warm", asks: [["annotations", 0, 0], ["annotations", start, end], ...near, ["annotations", null], texts[0], ["annotations", 0, 0]] };
+  }
+}
+
 const loaded = files.map((path) => ({ name: basename(path), file: new Uint8Array(readFileSync(path)) }));
 const fileOf = (name: string) => loaded.find((f) => f.name === name)?.file;
 
@@ -259,6 +353,23 @@ async function run(l: Pick<Line, "file" | "flip" | "max" | "how" | "asks">): Pro
   return { answers, rounds: bytes.take() };
 }
 
+/** What each of `l`'s requests answers alone after any of the others, on a recording of its own. */
+async function afterOthers(l: Pick<Line, "file" | "asks">): Promise<string[][]> {
+  const out: string[][] = [];
+  for (const [i, a] of l.asks.entries()) {
+    const others = l.asks.filter((_, j) => j !== i);
+    const answers = new Set<string>();
+    for (let some = 0; some < 2 ** others.length; some++) {
+      const asks = [...others.filter((_, j) => some & (1 << j)), a];
+      answers.add((await run({ file: l.file, how: "warm", asks })).answers.at(-1)!);
+    }
+    out.push([...answers]);
+  }
+  return out;
+}
+
+const annotates = (l: Pick<Line, "how" | "asks">) => l.how === "together" && l.asks.some((a) => a[0] === "annotations" || a[0] === "textAnnotations");
+
 async function* linesOf(name: string, file: Uint8Array): AsyncGenerator<Omit<Line, "answers" | "rounds">> {
   let asks: Ask[];
   try {
@@ -282,6 +393,7 @@ async function* linesOf(name: string, file: Uint8Array): AsyncGenerator<Omit<Lin
     yield { file: name, how: "together", asks: channels.map((c) => ["overview", c, s, e, Math.max(1, (e - s) / 1000)] as Ask) };
     yield { file: name, how: "together", asks: channels.flatMap((c) => (["edges", "samples", "edgeCount"] as const).map((m) => [m, c, s, e] as Ask)) };
   }
+  yield* annotationLines(name, file);
   for (const max of [64, 1000, 5000]) yield { file: name, max, how: "warm", asks: spread(asks, 60) };
   if (file.length > 200_000) return;
   const few = await asksOf(file, name, true);
@@ -305,7 +417,7 @@ if (mode === "record") {
   for (const { name, file } of loaded) {
     let n = 0;
     for await (const l of linesOf(name, file)) {
-      writeSync(out, JSON.stringify({ ...l, ...(await run(l)) }) + "\n");
+      writeSync(out, JSON.stringify({ ...l, ...(await run(l)), ...(annotates(l) && { also: await afterOthers(l) }) }) + "\n");
       n += l.asks.length;
     }
     requests += n;
@@ -322,7 +434,7 @@ if (mode === "record") {
     const note = (kind: string, what: string) => wrong.set(kind, [...(wrong.get(kind) ?? []), what]);
     for (const [i, want] of l.answers.entries()) {
       requests++;
-      if (got.answers[i] === want) continue;
+      if (got.answers[i] === want || l.also?.[i].includes(got.answers[i])) continue;
       differ++;
       note(want.startsWith("{") || want === "null" ? "answers" : "refusals", `${at(l.asks[i])}\n    was ${want}\n    now ${got.answers[i]}`);
     }
