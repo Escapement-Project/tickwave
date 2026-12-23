@@ -1,6 +1,7 @@
 //! `tickwave decode --record`, `--check` and `--full`: a recipe's decode record written into the
 //! recording, and whether the one it holds is current (FORMAT.md, "Decode record").
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -78,6 +79,7 @@ pub fn recipe_of(
             ),
         },
     };
+    crate::sidecar::say_later(&name, &files);
     let checked = match tables {
         Tables::Bundled => crate::sidecar::resolve_bundled(&footer.header, &files),
         _ => crate::sidecar::resolve_files(&footer.header, path, &files),
@@ -98,21 +100,43 @@ pub fn bundled(
     file: &mut fs::File,
     footer: &Footer,
 ) -> Result<Option<(PathBuf, SidecarFiles)>> {
-    let Some(sidecar) = footer.read_sidecar(fetch(file))? else {
-        return Ok(None);
-    };
-    let names = sidecar.files.keys().map(String::as_str);
-    let hand = match annotations::hand_written(names) {
+    let sidecar = footer.read_sidecar(fetch(file))?;
+    sidecar.map(|s| hand_first(path, s.files)).transpose()
+}
+
+/// `files`, bundled in the recording at `path`, as `bundled` gives them.
+fn hand_first(path: &Path, mut files: BTreeMap<String, String>) -> Result<(PathBuf, SidecarFiles)> {
+    let hand = match annotations::hand_written(files.keys().map(String::as_str)) {
         Ok(hand) => hand.to_owned(),
         Err(n) => bail!(
             "{}: its bundled sidecar holds {n} TOML files, not one",
             path.display()
         ),
     };
-    let mut files = vec![(hand.clone(), sidecar.files[&hand].clone())];
-    files.extend(sidecar.files.into_iter().filter(|(n, _)| *n != hand));
-    let name = PathBuf::from(format!("{} (bundled {hand})", path.display()));
-    Ok(Some((name, files)))
+    let name = bundled_name(path, &hand);
+    let first = files.remove_entry(&hand);
+    Ok((name, first.into_iter().chain(files).collect()))
+}
+
+/// The name a sidecar bundled in the recording at `path` goes by, `hand` its hand-written file.
+pub fn bundled_name(path: &Path, hand: &str) -> PathBuf {
+    PathBuf::from(format!("{} (bundled {hand})", path.display()))
+}
+
+/// `sidecar::say_later` of the sidecar bundled in the recording at `path`, for a command that reads
+/// of it only what it shows. A generator's lines are read only where its first line names a later
+/// version. A bundle that doesn't read is for what reads it to report.
+pub fn say_later(path: &Path, file: &mut fs::File, footer: &Footer) {
+    let Ok(Some(heads)) = footer.read_bundle(fetch(file)) else {
+        return;
+    };
+    let files = match heads.values().any(|t| annotations::later_generator(t)) {
+        true => bundled(path, file, footer),
+        false => hand_first(path, heads).map(Some),
+    };
+    if let Ok(Some((name, files))) = files {
+        crate::sidecar::say_later(&name, &files);
+    }
 }
 
 /// The recording at `path`, open for decoding.

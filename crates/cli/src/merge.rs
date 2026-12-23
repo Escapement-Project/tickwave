@@ -15,7 +15,9 @@ use tracing::{info, warn};
 use crate::output::write_atomically;
 use crate::progress::Bars;
 use crate::recording::{is_recording, read_footer};
-use crate::sidecar::{load_sidecar, read_sidecar, reported, resolve_bundled, sidecar_beside};
+use crate::sidecar::{
+    read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged, sidecar_beside,
+};
 use crate::words::blocks;
 use crate::{Given, MergeArgs, TARGET, check, record};
 
@@ -100,11 +102,15 @@ fn merge_input(path: &Path) -> Result<merge::Input> {
         bail!("it isn't a tickwave recording: convert a capture with `tickwave convert` first");
     }
     let mut input = merge::Input::read(input, stem_of(path))?;
-    if input.bundled.is_none() {
+    let bundled = input.bundled.is_some();
+    if !bundled {
         let beside = sidecar_beside(path);
         if beside.is_file() {
             input.bundled = Some(read_sidecar(&beside)?.into_iter().collect());
         }
+    }
+    if let Some(files) = &input.bundled {
+        say_later_merged(path, bundled, files);
     }
     Ok(input)
 }
@@ -178,7 +184,8 @@ fn annotation_start(
                     beside.display()
                 );
             }
-            let (checked, files) = load_sidecar(&footer.header, path, &beside)?;
+            let files = read_sidecar(&beside)?;
+            let checked = resolve_sidecar(&footer.header, path, &beside, &files)?;
             (beside, files, checked)
         }
     };

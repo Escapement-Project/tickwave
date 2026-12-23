@@ -40,7 +40,8 @@ use tracing::{info, warn};
 
 use crate::recording::read_footer;
 use crate::sidecar::{
-    include_names, read_sidecar, resolve_files, resolve_sidecar, sidecar_beside, with_includes,
+    include_names, read_sidecar, resolve_files, resolve_sidecar, say_later, sidecar_beside,
+    with_includes,
 };
 use crate::words::annotations;
 use crate::{OpenArgs, TARGET};
@@ -736,6 +737,7 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
         }));
     }
     let read = read_sidecar(&path)?;
+    say_later(&path, &read);
     let checks = match resolve_sidecar(header, recording, &path, &read) {
         Ok(resolved) => {
             info!(
@@ -1800,6 +1802,44 @@ mod tests {
         // Something else by that name: nothing to show, and nowhere to save.
         fs::create_dir(dir.path().join("rec.annotations.toml")).unwrap();
         assert!(sidecar_for(&header(), &recording, None).unwrap().is_none());
+    }
+
+    /// What a test's log lines go to.
+    #[derive(Clone, Default)]
+    struct Said(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl io::Write for Said {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// ANNOTATIONS.md, "Versions": the page names what it leaves out of a later version's sidecar,
+    /// and so does the command that serves it. The page may still save it.
+    #[test]
+    fn a_later_versions_sidecar_is_served_and_what_is_left_out_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("rec.tickwave");
+        let hand = HAND.replacen("annotations/1", "annotations/1.9", 1) + "zap = 1\n";
+        fs::write(dir.path().join("rec.annotations.toml"), hand).unwrap();
+        let said = Said::default();
+        let writer = said.clone();
+        let log = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let sidecar =
+            tracing::subscriber::with_default(log, || sidecar_for(&header(), &recording, None));
+        assert!(sidecar.unwrap().unwrap().check.is_some());
+        let said = String::from_utf8(said.0.lock().unwrap().clone()).unwrap();
+        let named = "rec.annotations.toml: the TOML file: \"tickwave-annotations/1.9\" is newer \
+                     than this reader, which leaves out zap";
+        assert!(said.contains(named), "{said}");
     }
 
     #[test]
