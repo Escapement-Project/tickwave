@@ -12,6 +12,7 @@ use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Bytes, Cache, Drawn, Error, Query, Recording};
 
@@ -192,6 +193,78 @@ fn a_live_recordings_edges_are_counted_as_read() {
             "{a}..{b}"
         );
     }
+}
+
+/// A span's samples are those whose ticks lie in it, as the format crate alone places and values
+/// them, over spans of every fixture's channels: in f32 where the channel stores f32 or codes, bit
+/// for bit, in f64 for any other. A moved channel's are at its moved ticks.
+#[test]
+fn a_spans_samples_are_those_the_format_puts_there() {
+    let never = AtomicBool::new(false);
+    let (mut narrow, mut wide, mut empty) = (0, 0, 0);
+    for name in common::FIXTURES {
+        // Its channels this version can't read have no samples to place.
+        if name == "unavailable.tickwave" {
+            continue;
+        }
+        let file = common::fixture(name);
+        let rec = common::open(&file);
+        let codings: Vec<_> = (Footer::parse_file(&file).unwrap().header.channels.iter())
+            .map(|c| c.coding())
+            .collect();
+        for (c, truth) in common::oracle(&file).iter().enumerate() {
+            let Some(truth) = truth else {
+                assert!(
+                    rec.samples(c, 0..10, &never).is_err(),
+                    "{name}, channel {c}"
+                );
+                continue;
+            };
+            let per = i128::try_from(truth.per).unwrap();
+            let ticks: Vec<i64> = (truth.samples.iter())
+                .map(|s| s.0.div_euclid(per) as i64)
+                .collect();
+            let moved = rec.moved(&[(c, 5)]).unwrap();
+            let (first, last) = (ticks[0], ticks[ticks.len() - 1]);
+            let mid = ticks[ticks.len() / 2];
+            for span in [
+                0..rec.length(),
+                first..last,
+                first + 1..mid,
+                mid..mid + 1,
+                mid + 1..mid + 2,
+                mid..mid,
+                last..last + 10,
+                last + 1..rec.length() + 50,
+                -50..first,
+            ] {
+                let at = format!("{name}, channel {c}, {span:?}");
+                let from = ticks.partition_point(|&t| t < span.start);
+                let to = ticks.partition_point(|&t| t < span.end).max(from);
+                let want = truth.samples[from..to].iter().map(|s| s.2);
+                empty += usize::from(from == to);
+                let (index, got) = rec.samples(c, span.clone(), &never).unwrap();
+                assert_eq!(index, from as u64, "{at}");
+                match (&got, codings.get(c).copied().flatten()) {
+                    (Values::F32(v), Some(AnalogCoding::F32 | AnalogCoding::Codes { .. })) => {
+                        narrow += 1;
+                        assert!(v.iter().map(|&x| f64::from(x)).eq(want), "{at}");
+                    }
+                    (Values::F64(v), None | Some(AnalogCoding::Int(_) | AnalogCoding::F64)) => {
+                        wide += 1;
+                        assert!(v.iter().copied().eq(want), "{at}");
+                    }
+                    (_, coding) => panic!("{at}: {coding:?} as another kind"),
+                }
+                let later = moved.samples(c, span.start + 5..span.end + 5, &never);
+                assert_eq!(later.unwrap(), (index, got), "{at}: moved");
+            }
+        }
+    }
+    assert!(
+        narrow > 20 && wide > 50 && empty > 20,
+        "{narrow}, {wide}, {empty}"
+    );
 }
 
 /// Two files whose blocks lie at the same offsets, over one cache: each reads its own, and what they

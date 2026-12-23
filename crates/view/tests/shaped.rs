@@ -503,6 +503,7 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
         is_trimmed(r.index_at(c, a), c, &no("index_at"));
         let each = r.each_sample(c, 0, 9, &NEVER, |_, _, _| Ok(()));
         is_trimmed(each, c, &no("each_sample"));
+        is_trimmed(r.samples(c, span.clone(), &NEVER), c, &no("samples"));
         is_trimmed(probe::value_at(r, c, a, &NEVER), c, &no("value_at"));
         if !matches!(r.channels()[c].kind, ChannelKind::Derived { .. }) {
             is_trimmed(AnalogCursor::seek(r, c, a, &NEVER), c, &no("AnalogCursor"));
@@ -711,7 +712,7 @@ const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline
                       edge_total visit_frames block_ranges trim shaped moved";
 const REFUSE: &str = "known listed query sketch render_columns gaps lost lost_before lost_after edges \
                       edge_count periods gap_ends pulse_at find_edge complete_pulse runs index_at \
-                      each_sample value_at statistics extent";
+                      each_sample samples value_at statistics extent";
 /// Reads that give nothing a trim leaves out: what the file or its sidecar states, its bytes, and
 /// those that take an answer, a cursor or a table whose own reads follow or refuse.
 const APART: &str = "open from_footer live update with_sidecar with_persistences check_sidecar \

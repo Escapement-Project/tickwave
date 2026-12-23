@@ -15,6 +15,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::index::Entry;
 use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Bytes, Cache, MarkerQuery, Query, Recording};
 
@@ -200,6 +201,19 @@ fn a_read_over_handed_bytes_names_all_it_lacks_at_once() {
     let (got, rounds) = handed(&file, &held, || rec.edge_count(D, from, to, &NEVER));
     assert_eq!(got.unwrap() as i64, EDGES - 3);
     assert_eq!(lens(&rounds), [1, 2, 2]);
+
+    // P's samples are I's times V's: both operands' at once, a directory page each, the 5 pages
+    // of each that hold blocks 20,000 to 40,000, and those blocks.
+    let span = 200_000..400_000;
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.samples(P, span.clone(), &NEVER));
+    let (first, Values::F64(values)) = got.unwrap() else {
+        panic!("P's values are f64")
+    };
+    let product = |i: u64| ((1_000_000 + (i * 7919) % 100_000) * (3300 + i % 17)) as f64;
+    let want: Vec<f64> = (20_000..40_000).map(product).collect();
+    assert_eq!((first, values), (20_000, want));
+    assert_eq!(lens(&rounds), [2, 12, 40_000]);
 }
 
 fn query(window: Range<i64>, columns: u32) -> Query {

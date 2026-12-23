@@ -4,21 +4,16 @@
 // worker; the unit tests run it in Node.
 
 import { LRUCache } from "lru-cache";
-import type { Block as WasmBlock, OverviewLevel as WasmLevel, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
+import type { OverviewLevel as WasmLevel, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import { DISTINCT_AT_MOST, PIECE_EDGES, type PeriodStats } from "../readouts.ts";
 import {
   aborted,
   axisTick,
-  channelIndexAtOrAfter,
-  channelSampleTick,
   dataEnd,
-  fillRuns,
   firstAt,
   IDENTITY,
   isAbort,
   named,
-  SAMPLES_PER_RUN,
-  type AnalogChannel,
   type AnalogOverview,
   type Break,
   type Channel,
@@ -158,21 +153,6 @@ interface Sized {
   readonly size: number;
 }
 
-/** One channel's block, decoded. */
-type DecodedBlock = Sized &
-  (
-    | { readonly kind: "digital"; readonly start: number; readonly end: number; readonly initial: 0 | 1; readonly edges: Float64Array }
-    | {
-        readonly kind: "analog";
-        readonly start: number;
-        readonly end: number;
-        readonly first: number;
-        readonly values: Float32Array | Float64Array;
-        /** An integer operand's codes, for a derived channel's exact result. */
-        readonly codes?: BigInt64Array;
-      }
-  );
-
 /** A level's buckets, laid out as `OverviewLevel` gives them: [density, duty] for a digital
  * channel, a byte a bucket each, and [min, max] for an analog one. */
 type Arrays = Uint8Array[] | Float32Array[] | Float64Array[];
@@ -187,9 +167,8 @@ interface DecodedPage extends Sized {
   readonly entries: Float64Array;
 }
 
-/** Numbers a located page, a block, an overview row and a part row take (crates/wasm). */
+/** Numbers a located page, an overview row and a part row take (crates/wasm). */
 const LOCATED = 7;
-const BLOCK = 8;
 const ROW = 5;
 const PART = 6;
 
@@ -488,8 +467,6 @@ export class Opened {
   /** Each overview channel's levels' shifts, finest first, the strip's last. */
   readonly #shifts = new Map<number, number[]>();
   readonly #strips = new Map<number, Arrays>();
-  /** The stored `int` channels some derived channel takes, as codes. */
-  readonly #operands = new Set<number>();
 
   private constructor(rec: WasmRecording, fileLength: number, bytes: Bytes) {
     this.#rec = rec;
@@ -591,7 +568,6 @@ export class Opened {
       const ca = channels[a];
       const cb = channels[b];
       if (ca?.kind !== "analog" || cb?.kind !== "analog") throw named("TickwaveNotRecording", `${bytes.name}: ${dc.name} is derived from channels it doesn't hold`);
-      for (const i of [a, b]) if ((h.channels[i] as HeaderAnalog).coding.type === "int") this.#operands.add(i);
       channels.push({
         ...ca,
         name: dc.name,
@@ -779,20 +755,6 @@ export class Opened {
     );
   }
 
-  /** Stored channel `c`'s blocks holding any tick of `[start, end)`, each as `blockPage` gives
-   * it, in order. */
-  async #blockRefs(c: number, start: number, end: number, signal?: AbortSignal): Promise<Float64Array[]> {
-    const at = await this.#located(() => this.#rec.blockPages(c, start, end), signal);
-    const pages = await this.#pages(at, (j) => `${this.#id} b${c}.${j}`, (p, b) => this.#rec.blockPage(c, p, b), signal);
-    const out: Float64Array[] = [];
-    for (const { entries } of pages) {
-      for (let i = 0; i < entries.length; i += BLOCK) {
-        if (entries[i + 1] > start && entries[i] < end) out.push(entries.subarray(i, i + BLOCK));
-      }
-    }
-    return out;
-  }
-
   /** Stored channel `c`'s gaps or breaks in pages that source ticks `[lo, hi)` need, as `Listed`
    * words it, each page read once into the cache. */
   async #slice(c: number, lo: number, hi: number, signal?: AbortSignal): Promise<Slice> {
@@ -864,49 +826,6 @@ export class Opened {
     const phase = h.phase && { num: h.phase[0], den: h.phase[1] };
     const runs = { first: h.first, period: { num: h.period[0], den: h.period[1] }, phase, count: h.count, breaks: last, map };
     return { breaks, end: dataEnd(runs, h.kept?.[1], this.header.length) };
-  }
-
-  /** Stored channel `c`'s blocks `refs`, decoded, each checked against the entries of `slice` its
-   * ticks need where the channel's list is in pages. */
-  #blocks(c: number, refs: Float64Array[], slice: Slice | null, signal?: AbortSignal): Promise<DecodedBlock[]> {
-    const map = this.#maps[c];
-    const digital = this.header.channels[c].kind === "digital";
-    return this.#made(
-      refs.map((r) => ({
-        key: `${this.#id} f${r[3]}`,
-        from: r[3],
-        to: r[3] + r[4],
-        make: (frame: Uint8Array) => {
-          const list = slice ? restrict(slice.entries, digital, firstAt(map, r[0]) - 1, firstAt(map, r[1]) + 1) : undefined;
-          return this.#decode(c, r, frame, list);
-        },
-      })),
-      signal,
-    );
-  }
-
-  #decode(c: number, r: Float64Array, frame: Uint8Array, list: Float64Array | undefined): DecodedBlock {
-    const b = this.#rec.decodeBlockAt(c, r, frame, list);
-    try {
-      const h = this.header.channels[c];
-      if (h.kind === "digital") {
-        const edges = b.edges()!;
-        return { kind: "digital", start: b.start, end: b.end, initial: b.initial() ? 1 : 0, edges, size: 64 + edges.byteLength };
-      }
-      const values = wide(h) ? b.values64()! : b.values()!;
-      const codes = this.#operands.has(c) ? b.codes() : undefined;
-      return { kind: "analog", start: b.start, end: b.end, first: b.firstIndex()!, values, ...(codes && { codes }), size: 64 + values.byteLength + (codes?.byteLength ?? 0) };
-    } finally {
-      (b as WasmBlock).free();
-    }
-  }
-
-  /** Stored channel `c`'s blocks over `[start, end)`, and the slice of its list they and the span
-   * need where it is in pages. */
-  async #covered(c: number, start: number, end: number, signal?: AbortSignal): Promise<{ blocks: DecodedBlock[]; slice: Slice | null }> {
-    const refs = await this.#blockRefs(c, start, end, signal);
-    const slice = this.#paged(c) && refs.length > 0 ? await this.#sliceOver(c, Math.min(start, refs[0][0]), Math.max(end, refs[refs.length - 1][1]), signal) : null;
-    return { blocks: await this.#blocks(c, refs, slice, signal), slice };
   }
 
   /** Throws, saying why, for a channel this version can't read: nothing of it is fetched. */
@@ -987,65 +906,9 @@ export class Opened {
 
   async samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples> {
     this.#readable(channel);
-    const info = this.info.channels[channel];
-    if (info?.kind !== "analog") throw new RangeError(`channel ${channel} is not analog`);
-    const C = this.header.channels.length;
-    const by = this.#listedBy(channel);
-    // A channel whose breaks are in pages is placed by those the span needs.
-    const slice = this.#paged(by) ? await this.#sliceOver(by, start, end, signal) : null;
-    const listed = slice ? this.#listed(channel, slice, start, end) : undefined;
-    const place: AnalogChannel = slice ? { ...info, breaks: listed!.breaks } : info;
-    const i0 = channelIndexAtOrAfter(place, start);
-    const i1 = Math.max(i0, channelIndexAtOrAfter(place, end));
-    const h = this.header.channels[channel] as HeaderChannel | undefined;
-    // A derived channel's values are f64.
-    const Values = !h || (h.kind === "analog" && wide(h)) ? Float64Array : Float32Array;
-    let values: Float32Array | Float64Array = new Values(i1 - i0);
-    if (i1 > i0) {
-      const from = channelSampleTick(place, i0);
-      const to = channelSampleTick(place, i1 - 1) + 1;
-      if (channel < C) {
-        const { blocks } = await this.#covered(channel, from, to, signal);
-        for (const b of blocks) {
-          if (b.kind !== "analog") throw new RangeError(`channel ${channel} is not analog`);
-          const lo = Math.max(i0, b.first);
-          const hi = Math.min(i1, b.first + b.values.length);
-          if (hi > lo) values.set(b.values.subarray(lo - b.first, hi - b.first), lo - i0);
-        }
-      } else values = await this.#product(channel - C, from, to, i0, i1, signal);
-    }
-    // Built here, off the page's thread, so a draw never builds them.
-    const n = Math.floor(values.length / SAMPLES_PER_RUN);
-    const runs = { min: new Values(n), max: new Values(n) };
-    fillRuns(values, runs.min, runs.max, 0, n);
-    return { first: i0, values, runs, ...(listed && { listed }) };
-  }
-
-  /** Derived channel `d`'s samples `i0..i1`, whose ticks lie in `[from, to)`: its operands'
-   * samples at the same indices, through its operation by the format's rule in the decoder. */
-  async #product(d: number, from: number, to: number, i0: number, i1: number, signal?: AbortSignal): Promise<Float64Array> {
-    const names = this.header.derived![d].operands;
-    const operands = names.map((n) => this.header.channels.findIndex((c) => c.name === n));
-    const stored = await Promise.all(
-      operands.map(async (c) => {
-        const h = this.header.channels[c] as HeaderAnalog;
-        const { blocks } = await this.#covered(c, from, to, signal);
-        const out = h.coding.type === "int" ? new BigInt64Array(i1 - i0) : h.coding.type === "f64" ? new Float64Array(i1 - i0) : new Float32Array(i1 - i0);
-        let filled = 0;
-        for (const b of blocks) {
-          if (b.kind !== "analog") throw new RangeError(`channel ${c} is not analog`);
-          const lo = Math.max(i0, b.first);
-          const hi = Math.min(i1, b.first + b.values.length);
-          if (hi <= lo) continue;
-          if (out instanceof BigInt64Array) out.set(b.codes!.subarray(lo - b.first, hi - b.first), lo - i0);
-          else out.set(b.values.subarray(lo - b.first, hi - b.first), lo - i0);
-          filled += hi - lo;
-        }
-        if (filled !== i1 - i0) throw new Error(`${this.#name}: ${h.name}'s blocks hold ${filled} of its samples ${i0} to ${i1}`);
-        return out;
-      }),
-    );
-    return this.#rec.productValues(d, stored[0], stored[1]);
+    if (this.info.channels[channel]?.kind !== "analog") throw new RangeError(`channel ${channel} is not analog`);
+    const { first, values, runs, listed } = await this.#ask(() => this.#rec.samples(channel, start, end), signal);
+    return { first, values, runs, ...(listed && { listed: this.#listing(channel, listed) }) };
   }
 
   /**

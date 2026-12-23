@@ -15,9 +15,11 @@ use std::sync::{Arc, Weak};
 
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::ChannelKind;
+use escapement_tickwave_format::samples::Values;
+use escapement_tickwave_view::columns::{SAMPLES_PER_RUN, fill_runs};
 use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
 use escapement_tickwave_view::{self as view, Cache, Error, Fetch, Held, Listed};
-use js_sys::{Float64Array, Object, Reflect};
+use js_sys::{Float32Array, Float64Array, Object, Reflect};
 use wasm_bindgen::prelude::*;
 
 use crate::Recording;
@@ -144,8 +146,23 @@ fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
 
 /// Ticks as JavaScript's numbers: they stay below 2^53, so a double holds each one exactly.
 fn ticks_of(ticks: Vec<i64>) -> JsValue {
-    let ticks: Vec<f64> = ticks.into_iter().map(|t| t as f64).collect();
-    Float64Array::from(&ticks[..]).into()
+    f64s(&ticks.into_iter().map(|t| t as f64).collect::<Vec<f64>>())
+}
+
+fn f32s(values: &[f32]) -> JsValue {
+    Float32Array::from(values).into()
+}
+
+fn f64s(values: &[f64]) -> JsValue {
+    Float64Array::from(values).into()
+}
+
+/// The smallest and largest of each whole run of `SAMPLES_PER_RUN` of `values`, NaN left out.
+fn runs<T: Copy + Into<f64>>(values: &[T]) -> (Vec<f64>, Vec<f64>) {
+    let n = values.len() / SAMPLES_PER_RUN;
+    let (mut min, mut max) = (vec![0.0; n], vec![0.0; n]);
+    fill_runs(values, &mut min, &mut max, 0, n);
+    (min, max)
 }
 
 /// `Listed` in numbers, four an entry, a gap's `from`, `to`, level and 0 or a break's index, tick,
@@ -174,7 +191,7 @@ fn numbers_of(listed: Option<Listed>) -> JsValue {
         }
         _ => return JsValue::UNDEFINED,
     }
-    Float64Array::from(&out[..]).into()
+    f64s(&out)
 }
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -184,6 +201,7 @@ const TYPES: &str = r#"
  * its source's ticks; then where the channel's level is first known or its data ends, NaN where
  * the span doesn't reach it. */
 type ListedNumbers = Float64Array | undefined;
+type Floats = Float64Array | Float32Array;
 "#;
 
 impl Recording {
@@ -244,6 +262,44 @@ impl Recording {
                 ("listed", numbers_of(listed)),
             ])
         }))
+    }
+
+    /// Analog or derived channel `channel`'s samples whose ticks fall in `[start, end)`: the index
+    /// of the first, their values, in 32 bits where the channel stores those or codes, and each
+    /// whole run of 64's smallest and largest.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ first: number; values: Floats; runs: { min: Floats; max: Floats }; listed: ListedNumbers } | undefined"
+    )]
+    pub fn samples(&mut self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
+        let got = self.ask(|v| {
+            let at = start.ceil() as i64..end.ceil() as i64;
+            both(
+                v.samples(channel, at, &NEVER),
+                v.listed(channel, whole(start, end)),
+            )
+        })?;
+        let Some(((first, values), listed)) = got else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        // Worked out here, off the page's thread, so a draw never builds the runs.
+        let (values, (min, max)) = match &values {
+            Values::F32(v) => {
+                let (min, max) = runs(v);
+                let narrow = |x: Vec<f64>| f32s(&x.iter().map(|&x| x as f32).collect::<Vec<_>>());
+                (f32s(v), (narrow(min), narrow(max)))
+            }
+            Values::F64(v) => {
+                let (min, max) = runs(v);
+                (f64s(v), (f64s(&min), f64s(&max)))
+            }
+            _ => return Err(JsError::new("samples are not as a view gives them")),
+        };
+        Ok(object([
+            ("first", (first as f64).into()),
+            ("values", values),
+            ("runs", object([("min", min), ("max", max)])),
+            ("listed", numbers_of(listed)),
+        ]))
     }
 
     /// How many edges digital channel `channel` has in `[start, end)`, from its index and the

@@ -737,26 +737,48 @@ impl Recording {
             return Err(Error::NoChannel(channel));
         };
         let rule = *rule;
-        let n = i1.saturating_sub(i0);
-        // The count is the header's, which a block that does not decode can't back: up front it
-        // costs at most 128 MB before the blocks refuse it, and past that the values grow with
-        // what the blocks give. A view's samples are fewer than that by far.
-        if n <= SAMPLES_UP_FRONT {
-            let mut out = vec![f64::NAN; n as usize];
-            self.each_stored(r, channel, place, i0, i1, |first, values, range| {
-                fill(&mut out[(first - i0) as usize..], values, range, rule);
-                Ok(())
-            })?;
-            return Ok(out);
-        }
+        self.gathered(r, channel, place, i0..i1, f64::NAN, |out, values, range| {
+            fill(out, values, range, rule);
+        })
+    }
+
+    /// Samples `range` of analog or derived channel `channel`, each stretch of them as it is stored
+    /// put in its place by `put`, and `none` for one the blocks skip; `place` the channel's, exact
+    /// over them.
+    pub(crate) fn gathered<T: Copy>(
+        &self,
+        r: &Reading,
+        channel: usize,
+        place: &Place,
+        range: Range<u64>,
+        none: T,
+        mut put: impl FnMut(&mut [T], &Values, Range<usize>),
+    ) -> Result<Vec<T>, Error> {
+        // The count is the header's, which a block that does not decode can't back: with the first
+        // block here it costs at most 128 MB before the blocks refuse it, and past that the values
+        // grow with what the blocks give. A view's samples are fewer than that by far.
+        let n = range.end.saturating_sub(range.start);
+        let room = if n <= SAMPLES_UP_FRONT { n as usize } else { 0 };
         let mut out = Vec::new();
-        self.each_stored(r, channel, place, i0, i1, |first, values, range| {
-            // Stretches come in index order; a sample the blocks skip stays NaN, as up front.
-            let at = (first - i0) as usize;
-            out.resize(at + range.len(), f64::NAN);
-            fill(&mut out[at..], values, range, rule);
-            Ok(())
-        })?;
+        self.each_stored(
+            r,
+            channel,
+            place,
+            range.start,
+            range.end,
+            |first, values, of| {
+                // Stretches come in index order.
+                let at = (first - range.start) as usize;
+                if out.len() < at + of.len() {
+                    out.resize(room.max(at + of.len()), none);
+                }
+                put(&mut out[at..], values, of);
+                Ok(())
+            },
+        )?;
+        if out.is_empty() {
+            out.resize(room, none);
+        }
         Ok(out)
     }
 

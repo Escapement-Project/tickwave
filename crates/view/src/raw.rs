@@ -1,14 +1,17 @@
-//! What a host that draws for itself reads of a recording, a span at a time: the gaps or breaks a
-//! span needs where the file keeps them in pages.
+//! What a host that draws for itself reads of a recording, a span at a time: a channel's samples,
+//! and the gaps or breaks the span needs where the file keeps them in pages.
 
 use std::ops::Range;
+use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::decode::List;
+use escapement_tickwave_format::header::AnalogCoding;
 use escapement_tickwave_format::model::{Break, Gap};
+use escapement_tickwave_format::samples::Values;
 
 use crate::cache::Reading;
-use crate::read::NEVER;
-use crate::recording::{Error, Recording, list_keys, sliced_place};
+use crate::read::{NEVER, index_in};
+use crate::recording::{Error, Place, Recording, Rule, list_keys, sliced_place};
 
 /// The gaps or breaks of a channel that a span of it needs, where the file keeps them in list pages
 /// (`Recording::listed`).
@@ -33,6 +36,47 @@ pub enum Listed {
 }
 
 impl Recording {
+    /// Analog or derived channel `channel`'s samples whose axis ticks lie in `span`: the index of
+    /// the first, or of the one after where there are none, and their values. They are
+    /// `Values::F32` where the channel stores those or `codes`, and `Values::F64` for any other, an
+    /// `int` channel's through its scale and a derived one's by its rule. The blocks it decodes are
+    /// kept in the cache, and cancel is checked between them.
+    pub fn samples(
+        &self,
+        channel: usize,
+        span: Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<(u64, Values), Error> {
+        let (span, _) = self.back(channel, span);
+        let r = Reading::new(cancel);
+        let over = span.start..span.end.max(span.start.saturating_add(1));
+        let place = self.place_over(&r, channel, over)?;
+        let rule = match &*place {
+            Place::Analog { rule, .. } => *rule,
+            Place::Digital { .. } => return Err(Error::NoChannel(channel)),
+            Place::Unavailable(why) => {
+                return Err(Error::Unavailable {
+                    channel,
+                    why: why.clone(),
+                });
+            }
+        };
+        let from = index_in(channel, &place, span.start)?;
+        let to = index_in(channel, &place, span.end)?.max(from);
+        let values = match rule {
+            Rule::Coding(AnalogCoding::F32 | AnalogCoding::Codes { .. }) => {
+                let put = |out: &mut [f32], values: &Values, of: Range<usize>| {
+                    if let Values::F32(v) = values {
+                        out[..of.len()].copy_from_slice(&v[of]);
+                    }
+                };
+                Values::F32(self.gathered(&r, channel, &place, from..to, f32::NAN, put)?)
+            }
+            _ => Values::F64(self.values(&r, channel, &place, from, to)?),
+        };
+        Ok((from, values))
+    }
+
     /// What axis ticks `span` of channel `channel` need of its gaps or breaks, where the file keeps
     /// them in list pages, from the pages the span needs: the last two that start at or before the
     /// span's start, every one that starts inside it, and the first at or past its end. A derived
