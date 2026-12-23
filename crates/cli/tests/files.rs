@@ -167,6 +167,51 @@ fn cases() -> Vec<Case> {
 /// Neither a new file's permissions nor those a file has while it's written.
 const MODE: u32 = 0o640;
 
+/// A case's folder, `out` in it a link to a file of that name in `kept`, whose mode is `mode`, and
+/// beside each a file named `<out>.partial`.
+struct Laid {
+    dir: tempfile::TempDir,
+    kept: PathBuf,
+    real: PathBuf,
+}
+
+impl Case {
+    fn lay(&self, mode: u32) -> Laid {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("kept");
+        fs::create_dir(&kept).unwrap();
+        let real = kept.join(self.out);
+        fs::write(&real, &self.before).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(mode)).unwrap();
+        symlink(Path::new("kept").join(self.out), dir.path().join(self.out)).unwrap();
+        for folder in [dir.path(), &kept] {
+            fs::write(folder.join(format!("{}.partial", self.out)), "someone's\n").unwrap();
+        }
+        for (file, bytes) in &self.given {
+            fs::write(dir.path().join(file), bytes).unwrap();
+        }
+        Laid { dir, kept, real }
+    }
+}
+
+impl Laid {
+    fn listed(&self) -> [BTreeMap<String, Vec<u8>>; 2] {
+        [listed(self.dir.path()), listed(&self.kept)]
+    }
+
+    fn run(&self, args: &[String]) -> (bool, String) {
+        run_in(self.dir.path(), args)
+    }
+}
+
+/// `tickwave` with `args`, `DIR` in them the folder `dir`: whether it succeeded, and its errors.
+fn run_in(dir: &Path, args: &[String]) -> (bool, String) {
+    let at = dir.to_str().unwrap();
+    let args: Vec<String> = args.iter().map(|a| a.replace("DIR", at)).collect();
+    let (ok, _, err) = tickwave(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    (ok, err)
+}
+
 /// Each command writing over a file through a link: the file the link leads to is replaced and
 /// keeps its permissions, the link stays, and every other file in both folders is as it was, one
 /// named `<output>.partial` among them.
@@ -175,26 +220,12 @@ fn a_command_writes_through_a_link_and_touches_nothing_beside_it() {
     let mut wrong = Vec::new();
     for case in cases() {
         let Case { name, out, .. } = case;
-        let dir = tempfile::tempdir().unwrap();
-        let kept = dir.path().join("kept");
-        fs::create_dir(&kept).unwrap();
-        let real = kept.join(out);
-        fs::write(&real, &case.before).unwrap();
-        fs::set_permissions(&real, fs::Permissions::from_mode(MODE)).unwrap();
-        symlink(Path::new("kept").join(out), dir.path().join(out)).unwrap();
-        for folder in [dir.path(), &kept] {
-            fs::write(folder.join(format!("{out}.partial")), "someone's\n").unwrap();
-        }
-        for (file, bytes) in &case.given {
-            fs::write(dir.path().join(file), bytes).unwrap();
-        }
-        let before = [listed(dir.path()), listed(&kept)];
-        let at = dir.path().to_str().unwrap();
-        let args: Vec<String> = case.args.iter().map(|a| a.replace("DIR", at)).collect();
-        let (ok, _, err) = tickwave(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let laid = case.lay(MODE);
+        let before = laid.listed();
+        let (ok, err) = laid.run(&case.args);
         assert!(ok, "{name}: {err}");
 
-        let [mut around, mut beside] = [listed(dir.path()), listed(&kept)];
+        let [mut around, mut beside] = laid.listed();
         for written in case.beside {
             assert!(around.remove(*written).is_some(), "{name}: {written}");
         }
@@ -216,11 +247,204 @@ fn a_command_writes_through_a_link_and_touches_nothing_beside_it() {
         if new == case.before {
             wrong.push(format!("{name}: the file the link leads to isn't written"));
         }
-        if mode(&real) != MODE {
-            wrong.push(format!("{name}: mode {:o}", mode(&real)));
+        if mode(&laid.real) != MODE {
+            wrong.push(format!("{name}: mode {:o}", mode(&laid.real)));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Each command over a read-only file, through a link: refused, and every file stays.
+#[test]
+fn a_command_refuses_a_file_that_may_not_be_written() {
+    for case in cases() {
+        let laid = case.lay(0o444);
+        // Root writes to it whatever its mode.
+        if fs::File::options().write(true).open(&laid.real).is_ok() {
+            eprintln!("skipped: this user writes to a file with mode 0444");
+            return;
+        }
+        let before = laid.listed();
+        let (ok, err) = laid.run(&case.args);
+        assert!(!ok, "{}", case.name);
+        let why = "you may not write to it. Make it writable first, or write to another file";
+        assert!(err.contains(why), "{}: {err}", case.name);
+        assert!(laid.listed() == before, "{}", case.name);
+    }
+}
+
+/// Each command that reads a file and writes another, told to write over the one it reads, by its
+/// name and by a link to it: refused, and the file stays.
+#[test]
+fn a_command_refuses_to_write_over_a_file_it_reads() {
+    let copied = [
+        ("a.vcd", "testdata/import/demo-logic.vcd"),
+        ("a.sr", "testdata/import/demo-logic.sr"),
+        ("a.tickwave", SWD),
+        ("b.tickwave", "web/fixtures/energy.tickwave"),
+        (
+            "a.annotations.toml",
+            "web/fixtures/persistence.annotations.toml",
+        ),
+        (
+            "export/digital_3_0.bin",
+            "testdata/saleae/identify-swd/digital_3_0.bin",
+        ),
+    ];
+    let cases: [(&str, &[&str]); 11] = [
+        ("a.vcd", &["convert", "vcd", "DIR/a.vcd"]),
+        ("a.sr", &["convert", "sigrok", "DIR/a.sr"]),
+        (
+            "export/digital_3_0.bin",
+            &[
+                "convert",
+                "saleae",
+                "DIR/export",
+                "--channel",
+                "digital_3_0=A",
+            ],
+        ),
+        ("b.tickwave", &["merge", "DIR/a.tickwave", "DIR/b.tickwave"]),
+        (
+            "a.annotations.toml",
+            &["merge", "DIR/a.tickwave", "DIR/b.tickwave"],
+        ),
+        ("cut.tickwave", &["repair", "DIR/cut.tickwave"]),
+        ("a.tickwave", &["recut", "DIR/a.tickwave"]),
+        (
+            "a.annotations.toml",
+            &["bundle", "DIR/a.tickwave", "DIR/a.annotations.toml"],
+        ),
+        (
+            "r.toml",
+            &[
+                "decode",
+                "DIR/a.tickwave",
+                "--recipe",
+                "DIR/r.toml",
+                "--record",
+            ],
+        ),
+        (
+            "a.tickwave",
+            &["render", "DIR/a.tickwave", "--format", "svg"],
+        ),
+        (
+            "a.annotations.toml",
+            &[
+                "render",
+                "DIR/a.tickwave",
+                "--format",
+                "svg",
+                "--sidecar",
+                "DIR/a.annotations.toml",
+            ],
+        ),
+    ];
+    for (over, args) in cases {
+        for linked in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join("export")).unwrap();
+            for (name, file) in copied {
+                fs::copy(root().join(file), dir.path().join(name)).unwrap();
+            }
+            let cut = &fs::read(root().join("web/fixtures/swd50-cut.tickwave")).unwrap()[..60_000];
+            fs::write(dir.path().join("cut.tickwave"), cut).unwrap();
+            fs::write(dir.path().join("r.toml"), RECIPE).unwrap();
+            symlink(over, dir.path().join("link")).unwrap();
+            let seen = || [listed(dir.path()), listed(&dir.path().join("export"))];
+            let before = seen();
+            let output = if linked { "link" } else { over };
+            let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            args.extend(["-o".into(), format!("DIR/{output}")]);
+            let (ok, err) = run_in(dir.path(), &args);
+            assert!(!ok, "{args:?}");
+            assert!(
+                err.contains("this command reads that file"),
+                "{args:?}: {err}"
+            );
+            assert!(seen() == before, "{args:?}");
+        }
+    }
+}
+
+/// `-o /dev/stdout` with standard output appended to a log: refused, saying how to write there, and
+/// the log stays.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_that_is_a_stream_is_refused_and_keeps_what_it_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let (swd, energy) = (from(SWD), from("web/fixtures/energy.tickwave"));
+    let hint = ". Leave out -o to write to standard output";
+    for (args, hint) in [(["render", &swd], hint), (["recut", &energy], "")] {
+        fs::write(&log, "day 1\n").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+            .args(args)
+            .args(["-o", "/dev/stdout"])
+            .stdout(fs::File::options().append(true).open(&log).unwrap())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).replace("\n\nCaused by:\n    ", ": ");
+        assert!(!out.status.success(), "{args:?}");
+        let said = format!("writing /dev/stdout: it's a stream or a device, not a file{hint}\n");
+        assert!(err.ends_with(&said), "{args:?}: {err}");
+        assert_eq!(fs::read_to_string(&log).unwrap(), "day 1\n", "{args:?}");
+        assert_eq!(listed(dir.path()).len(), 1, "{args:?}");
+    }
+}
+
+/// A named pipe nobody reads, as an output: refused at once, not waited on.
+#[test]
+fn an_output_that_is_a_pipe_is_refused_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let pipe = dir.path().join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let mut run = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+        .args(["recut", &from(SWD), "-o", pipe.to_str().unwrap()])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Far longer than a refusal takes, and only to end a run that waits.
+    for _ in 0..1000 {
+        if run.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let waited = run.try_wait().unwrap().is_none();
+    run.kill().unwrap();
+    let err = run.wait_with_output().unwrap().stderr;
+    assert!(!waited, "it waits on the pipe");
+    let err = String::from_utf8_lossy(&err);
+    assert!(
+        err.contains("it's a stream or a device, not a file"),
+        "{err}"
+    );
+}
+
+/// A recording takes a sidecar in place, by its own name or by a link.
+#[test]
+fn a_recording_is_bundled_in_place() {
+    let sidecar = from("web/fixtures/persistence.annotations.toml");
+    for output in ["identify-swd.tickwave", "link"] {
+        let dir = tempfile::tempdir().unwrap();
+        let [rec, output] = ["identify-swd.tickwave", output].map(|n| dir.path().join(n));
+        fs::copy(root().join(SWD), &rec).unwrap();
+        symlink("identify-swd.tickwave", dir.path().join("link")).unwrap();
+        let [rec, output] = [&rec, &output].map(|p| p.to_str().unwrap());
+        for args in [
+            &["bundle", rec, &sidecar, "-o", output][..],
+            &["bundle", rec, &sidecar, "--check"],
+        ] {
+            let (ok, _, err) = tickwave(args);
+            assert!(ok, "{args:?}: {err}");
+        }
+        assert!(dir.path().join("link").is_symlink());
+        assert_eq!(listed(dir.path()).len(), 2);
+    }
 }
 
 /// `tickwave` run six times at once with `args`: each must succeed.

@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use escapement_tickwave_egui::view::{Bytes, Error};
-use escapement_tickwave_files::Staged;
+use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::ContentId;
@@ -23,7 +23,7 @@ pub fn write(
     files: BTreeMap<String, String>,
     over: bool,
 ) -> Result<(), Error> {
-    if over && crate::same_file(&capture.path(), path) {
+    if over && same_file(&capture.path(), path) {
         let why = "The copy can't take the place of the recording it copies.";
         return Err(io::Error::other(why).into());
     }

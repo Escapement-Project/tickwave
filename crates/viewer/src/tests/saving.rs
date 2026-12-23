@@ -633,6 +633,24 @@ fn a_save_under_way_goes_with_the_window() {
     opener.join().unwrap();
 }
 
+/// Save over the capture it converts is refused in the bar's words, and the capture stays.
+#[test]
+fn a_save_over_its_capture_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("demo-mixed.sr");
+    std::fs::copy(data().join("import/demo-mixed.sr"), &capture).unwrap();
+    let held = std::fs::read(&capture).unwrap();
+    let (ctx, mut app) = shaped(&capture, &capture);
+    press(&mut app, &ctx, "Save demo-mixed.tickwave");
+    run_until(&mut app, &ctx, SIZE, "the refusal", |app| {
+        problem(app).is_some()
+    });
+    let said = "Choose another file to save to: demo-mixed.sr stays as it is.";
+    assert_eq!(problem(&app).as_deref(), Some(said));
+    assert!(std::fs::read(&capture).unwrap() == held);
+    assert_eq!(names(dir.path()), ["demo-mixed.sr"]);
+}
+
 /// A Save cancelled once its recording is written, as a copy is, puts nothing at the
 /// destination and leaves nothing beside it.
 #[test]
@@ -650,7 +668,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
     let plan = crate::save::Plan {
         origin: Arc::new(crate::save::Origin {
             captured,
-            _files: Vec::new(),
+            files: Vec::new(),
         }),
         chosen,
         first: Some((

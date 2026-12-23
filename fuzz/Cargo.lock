@@ -391,6 +391,7 @@ dependencies = [
 name = "escapement-tickwave-files"
 version = "0.3.0"
 dependencies = [
+ "rustix",
  "tempfile",
 ]
 

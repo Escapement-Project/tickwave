@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,6 +31,7 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use escapement_tickwave_files::Staged;
 use escapement_tickwave_format::header::Header;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -555,12 +556,44 @@ async fn put(served: &Served, req: Request) -> Response {
 }
 
 impl Save {
+    /// The ETag of the file there now; None where there's none.
+    fn current(&self) -> io::Result<Option<String>> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok(Some(etag(&bytes))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Writes `new` over the file whose ETag is `expected`, or where there's none, as a new one.
+    /// False, and the file as it is, where an editor has saved another meanwhile.
+    fn write(&self, new: &str, expected: Option<&str>) -> io::Result<bool> {
+        // A link to a file that isn't there yet is something there to `creating`.
+        let staged = match expected.is_none() && !self.path.is_symlink() {
+            true => Staged::creating(&self.path),
+            false => Staged::replacing(&self.path),
+        };
+        let written = staged.and_then(|mut staged| {
+            staged.write_all(new.as_bytes())?;
+            staged.place_if(|| Ok(self.current()?.as_deref() == expected))
+        });
+        match written {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            written => written,
+        }
+    }
+
     fn put(&self, new: &str, if_match: Option<&str>, if_none_match: Option<&str>) -> Response {
         let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let current = match fs::read(&self.path) {
-            Ok(bytes) => Some(etag(&bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        let current = match self.current() {
+            Ok(tag) => tag,
             Err(e) => return text(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        };
+        let changed = || {
+            text(
+                StatusCode::PRECONDITION_FAILED,
+                "the sidecar on disk is not the one the page read",
+            )
         };
         // Strong comparison: no `*` and no weak tag matches, so a save always names the bytes it
         // replaces.
@@ -571,20 +604,21 @@ impl Save {
         });
         let absent = if_none_match.is_none_or(|v| v.trim() == "*" && current.is_none());
         if !(matched && absent) {
-            return text(
-                StatusCode::PRECONDITION_FAILED,
-                "the sidecar on disk is not the one the page read",
-            );
+            return changed();
         }
         if let Err(problems) = (self.check)(new) {
             return (StatusCode::BAD_REQUEST, problems.join("\n") + "\n").into_response();
         }
-        if let Err(e) = escapement_tickwave_files::write(&self.path, new.as_bytes()) {
-            warn!("saving {}: {e}", self.path.display());
-            return text(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("saving the sidecar: {e}"),
-            );
+        match self.write(new, current.as_deref()) {
+            Ok(true) => {}
+            Ok(false) => return changed(),
+            Err(e) => {
+                warn!("saving {}: {e}", self.path.display());
+                return text(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("saving the sidecar: {e}"),
+                );
+            }
         }
         info!("saved {}", self.path.display());
         let status = match current {
@@ -1635,6 +1669,51 @@ mod tests {
                 .map(|e| e.unwrap().file_name())
                 .collect();
             assert_eq!(left, ["real.toml"]);
+        });
+    }
+
+    /// An editor's save that lands after the page's is taken and before it is written, as the check
+    /// between them runs: the page's is refused and the editor's stays, over a file and as the
+    /// first there.
+    #[test]
+    fn an_editors_save_during_the_pages_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.toml");
+        let editor = path.clone();
+        let save = Save {
+            name: "a.toml".into(),
+            path: path.clone(),
+            check: Box::new(move |_| {
+                fs::write(&editor, "the editor's").unwrap();
+                Ok(())
+            }),
+            lock: Mutex::new(()),
+        };
+        let first = save.put("the page's", None, Some("*"));
+        assert_eq!(first.status(), StatusCode::PRECONDITION_FAILED);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "the editor's");
+        fs::write(&path, "both have").unwrap();
+        let next = save.put("the page's", Some(&etag(b"both have")), None);
+        assert_eq!(next.status(), StatusCode::PRECONDITION_FAILED);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "the editor's");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// The first save through a link to a file that isn't there makes the file and keeps the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_first_save_through_a_link_makes_the_file_it_leads_to() {
+        let (dir, router) = writable(false);
+        let link = dir.path().join("rec 1.annotations.toml");
+        std::os::unix::fs::symlink("real.toml", &link).unwrap();
+        run(async {
+            let new = hand("", "id = \"first\"\nstart = 12");
+            let headers = page_headers(&[("if-none-match", "*")]);
+            let (status, _, body) = put(&router, HAND_AT, &headers, new.clone()).await;
+            assert_eq!(status, StatusCode::CREATED, "{body:?}");
+            assert!(link.is_symlink());
+            let real = dir.path().join("real.toml");
+            assert_eq!(fs::read_to_string(real).unwrap(), new);
         });
     }
 

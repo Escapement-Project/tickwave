@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 
-use escapement_tickwave_files::{Staged, write};
+use escapement_tickwave_files::{Original, Staged, check, same_file, write};
 use tempfile::tempdir;
 
 /// Each file in `dir` by its name, with what it holds.
@@ -138,7 +138,7 @@ fn a_folder_isnt_replaced_and_a_missing_one_is_named() {
     let folder = dir.path().join("folder");
     fs::create_dir(&folder).unwrap();
     let e = write(&folder, b"new").unwrap_err();
-    assert_eq!(e.to_string(), "something other than a file is there");
+    assert_eq!(e.to_string(), "it's a folder");
     assert!(folder.is_dir());
 
     let missing = dir.path().join("missing");
@@ -147,6 +147,76 @@ fn a_folder_isnt_replaced_and_a_missing_one_is_named() {
     let said = format!("the folder {} takes no new file: ", missing.display());
     assert!(e.to_string().starts_with(&said), "{e}");
     assert_eq!(listed(dir.path()).len(), 1);
+}
+
+/// `place_if` asks last, while the old file still stands, and places nothing on a no or an error.
+#[test]
+fn a_file_is_placed_only_where_its_last_look_says_so() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a");
+    write(&path, b"old").unwrap();
+    let staged = || {
+        let mut staged = Staged::replacing(&path).unwrap();
+        staged.write_all(b"new").unwrap();
+        staged
+    };
+    let old = || assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+    let look = |say: bool| {
+        old();
+        Ok(say)
+    };
+    assert!(!staged().place_if(|| look(false)).unwrap());
+    let failed = staged().place_if(|| Err(ErrorKind::Other.into()));
+    assert_eq!(failed.unwrap_err().kind(), ErrorKind::Other);
+    old();
+    assert_eq!(listed(dir.path()).len(), 1);
+    assert!(staged().place_if(|| look(true)).unwrap());
+    assert_eq!(listed(dir.path()), files([("a", "new")]));
+}
+
+#[test]
+fn an_original_is_there_until_its_replaced_written_to_or_gone() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a");
+    let open = || {
+        fs::write(&path, "old").unwrap();
+        Original::of(&fs::File::open(&path).unwrap()).unwrap()
+    };
+    let original = open();
+    assert!(original.still_at(&path).unwrap());
+    // The same bytes in another file.
+    write(&path, b"old").unwrap();
+    assert!(!original.still_at(&path).unwrap(), "replaced");
+    let original = open();
+    fs::write(&path, "older").unwrap();
+    assert!(!original.still_at(&path).unwrap(), "written to");
+    let original = open();
+    fs::remove_file(&path).unwrap();
+    assert!(!original.still_at(&path).unwrap(), "gone");
+}
+
+#[test]
+fn a_file_is_the_same_by_any_name() {
+    let dir = tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    fs::create_dir(at("folder")).unwrap();
+    fs::write(at("a"), "").unwrap();
+    fs::write(at("b"), "").unwrap();
+    assert!(same_file(&at("a"), &at("folder/../a")));
+    assert!(!same_file(&at("a"), &at("b")));
+    assert!(!same_file(&at("a"), &at("none")));
+    assert!(!same_file(&at("none"), &at("none")), "nothing there");
+}
+
+#[test]
+fn a_check_leaves_nothing() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a");
+    check(&path).unwrap();
+    assert!(listed(dir.path()).is_empty());
+    fs::write(&path, "old").unwrap();
+    check(&path).unwrap();
+    assert_eq!(listed(dir.path()), files([("a", "old")]));
 }
 
 #[cfg(unix)]
@@ -174,7 +244,7 @@ mod unix {
         let created = dir.path().join("b");
         Staged::creating(&created).unwrap().place().unwrap();
         assert_eq!(mode(&created), mode(&made), "a new file, none replaced");
-        for kept in [0o600, 0o666, 0o444, 0o4750] {
+        for kept in [0o600, 0o666, 0o644, 0o4750] {
             set_mode(&path, kept);
             let staged = Staged::replacing(&path).unwrap();
             assert_eq!(mode(staged.path()), 0o600, "closed until it's placed");
@@ -242,6 +312,159 @@ mod unix {
         symlink("round", at("round")).unwrap();
         let e = write(&at("round"), b"new").unwrap_err();
         assert_eq!(e.to_string(), "its links lead round in a circle");
+    }
+
+    /// A read-only file is refused, through a link too, though its folder would let it go.
+    #[test]
+    fn a_file_that_may_not_be_written_is_refused() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a");
+        fs::write(&path, "old").unwrap();
+        set_mode(&path, 0o444);
+        symlink("a", dir.path().join("link")).unwrap();
+        // Root writes to it whatever its mode.
+        if fs::File::options().write(true).open(&path).is_ok() {
+            eprintln!("skipped: this user writes to a file with mode 0444");
+            return;
+        }
+        for name in ["a", "link"] {
+            let e = write(&dir.path().join(name), b"new").unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::PermissionDenied, "{name}");
+            assert_eq!(
+                e.to_string(),
+                "you may not write to it. Make it writable first, or write to another file",
+                "{name}"
+            );
+        }
+        assert_eq!(listed(dir.path()), files([("a", "old"), ("link", "old")]));
+    }
+
+    /// A pipe, a device, and on Linux an open file by its number, as `/dev/stdout` leads to one:
+    /// each is refused, and what is there stays.
+    #[test]
+    fn a_stream_is_refused_and_keeps_what_it_holds() {
+        let dir = tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let made = std::process::Command::new("mkfifo")
+            .arg(at("pipe"))
+            .status();
+        assert!(made.unwrap().success());
+        let mut streams = vec![at("pipe"), "/dev/null".into()];
+        fs::write(at("log"), "day 1\n").unwrap();
+        let log = fs::File::options().append(true).open(at("log")).unwrap();
+        if cfg!(target_os = "linux") {
+            let n = std::os::fd::AsRawFd::as_raw_fd(&log);
+            symlink(format!("/proc/self/fd/{n}"), at("link")).unwrap();
+            streams.extend([
+                format!("/proc/self/fd/{n}").into(),
+                format!("/dev/fd/{n}").into(),
+                at("link"),
+            ]);
+        }
+        for stream in streams {
+            let e = write(&stream, b"new").unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidInput, "{stream:?}: {e}");
+            assert_eq!(e.to_string(), "it's a stream or a device, not a file");
+        }
+        assert_eq!(fs::read_to_string(at("log")).unwrap(), "day 1\n");
+        let left = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, if cfg!(target_os = "linux") { 3 } else { 2 });
+    }
+
+    #[test]
+    fn a_link_and_a_hard_link_are_the_same_file() {
+        let dir = tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        fs::write(at("a"), "").unwrap();
+        symlink("a", at("link")).unwrap();
+        fs::hard_link(at("a"), at("hard")).unwrap();
+        assert!(same_file(&at("a"), &at("link")) && same_file(&at("hard"), &at("a")));
+        // A pipe nobody writes to: asking waits on nothing.
+        let made = std::process::Command::new("mkfifo")
+            .arg(at("pipe"))
+            .status();
+        assert!(made.unwrap().success());
+        assert!(!same_file(&at("a"), &at("pipe")));
+    }
+
+    /// A link moved on to another file no longer leads to the original.
+    #[test]
+    fn an_original_isnt_at_a_link_that_has_moved_on() {
+        let dir = tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        for name in ["a", "b"] {
+            fs::write(at(name), "same").unwrap();
+        }
+        symlink("a", at("link")).unwrap();
+        let original = Original::of(&fs::File::open(at("link")).unwrap()).unwrap();
+        assert!(original.still_at(&at("link")).unwrap());
+        fs::remove_file(at("link")).unwrap();
+        symlink("b", at("link")).unwrap();
+        assert!(!original.still_at(&at("link")).unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    mod list {
+        use rustix::fs::{XattrFlags, getxattr, setxattr};
+
+        use super::*;
+
+        const LIST: &str = "system.posix_acl_access";
+
+        /// An access control list as Linux stores one: its owner and user 1 read and write, its
+        /// group and everybody else nothing.
+        fn list() -> Vec<u8> {
+            let any = u32::MAX;
+            let mut list = 2u32.to_le_bytes().to_vec();
+            for (who, may, id) in [
+                (1u16, 6u16, any),
+                (2, 6, 1),
+                (4, 0, any),
+                (16, 6, any),
+                (32, 0, any),
+            ] {
+                list.extend(who.to_le_bytes());
+                list.extend(may.to_le_bytes());
+                list.extend(id.to_le_bytes());
+            }
+            list
+        }
+
+        fn held(path: &Path) -> Option<Vec<u8>> {
+            let mut held = [0; 1024];
+            let len = getxattr(path, LIST, &mut held[..]).ok()?;
+            Some(held[..len].to_vec())
+        }
+
+        /// The mode of a file with a list gives its group what the list lets anybody in it have, so
+        /// without the list its group would be let in. And a folder can give its new files a list
+        /// that a file there before never had.
+        #[test]
+        fn a_file_keeps_its_access_list_and_takes_none_from_its_folder() {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("a");
+            fs::write(&path, "old").unwrap();
+            if setxattr(&path, LIST, &list(), XattrFlags::empty()).is_err() {
+                eprintln!("skipped: no access lists here");
+                return;
+            }
+            assert_eq!(mode(&path), 0o660);
+            write(&path, b"new").unwrap();
+            assert_eq!((mode(&path), held(&path)), (0o660, Some(list())));
+
+            let plain = dir.path().join("b");
+            fs::write(&plain, "old").unwrap();
+            set_mode(&plain, 0o640);
+            setxattr(
+                dir.path(),
+                "system.posix_acl_default",
+                &list(),
+                XattrFlags::empty(),
+            )
+            .unwrap();
+            write(&plain, b"new").unwrap();
+            assert_eq!((mode(&plain), held(&plain)), (0o640, None));
+        }
     }
 
     #[test]

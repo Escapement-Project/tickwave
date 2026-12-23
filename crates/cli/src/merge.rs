@@ -234,6 +234,9 @@ pub fn merge_files(
     settings: &merge::Settings,
 ) -> Result<merge::Merged> {
     let started = Instant::now();
+    let sidecars: Vec<PathBuf> = inputs.iter().map(|p| sidecar_beside(p)).collect();
+    let reads = inputs.iter().chain(&sidecars).map(PathBuf::as_path);
+    crate::output::check(output, reads)?;
     let open = || -> Result<Vec<merge::Input>, merge::Error> {
         inputs
             .iter()

@@ -876,6 +876,26 @@ fn save_takes_each_time_on_its_own_ticks() {
     assert_eq!(saved.err(), None, "the merge takes them");
 }
 
+/// A merge's Save over one of its recordings is refused in the bar's words, and they stay.
+#[test]
+fn a_merges_save_over_an_input_is_refused() {
+    use super::saving::{names, problem};
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    let inputs = names(dir.path());
+    let to = dir.path().join("energy.tickwave");
+    let held = std::fs::read(&to).unwrap();
+    crate::testing::set_save_to(&ctx, to.clone());
+    press(&mut app, &ctx, "Save identify-swd+energy.tickwave");
+    run_until(&mut app, &ctx, SIZE, "the refusal", |app| {
+        problem(app).is_some()
+    });
+    let said = "Choose another file to save to: energy.tickwave stays as it is.";
+    assert_eq!(problem(&app).as_deref(), Some(said));
+    assert!(std::fs::read(&to).unwrap() == held);
+    assert_eq!(names(dir.path()), inputs);
+}
+
 /// A merge's Save cancelled once the merge is written puts nothing at the destination and leaves
 /// nothing beside it.
 #[test]

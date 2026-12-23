@@ -7,12 +7,12 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use escapement_tickwave_files::Staged;
+use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
@@ -34,9 +34,9 @@ use crate::source::{Hand, Item, Source};
 /// the files it reads.
 pub struct Origin {
     pub captured: Captured,
-    /// Held, never read: a zip's deflated file is the spool file `captured` maps, which goes with
-    /// the last item holding it.
-    pub _files: Vec<Item>,
+    /// Its files. A zip's deflated file is the spool file `captured` maps, which goes with the last
+    /// item holding it.
+    pub files: Vec<Item>,
 }
 
 /// What Save converts the capture with: the list's settings and the view's moves and trims, as the
@@ -146,6 +146,7 @@ pub fn save(
     } = plan;
     let name = crate::source::filename(&destination);
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
+    refuse_read(&destination, origin.files.iter().map(Item::read_from))?;
     let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
     let (took_words, stored_words) = match first {
         Some((mut from, took_words, stored_words)) => {
@@ -229,6 +230,21 @@ pub fn save(
     })
 }
 
+/// Refuses `destination` where it's one of `reads`, the files a Save reads: the reader's only copy
+/// of a capture would go.
+fn refuse_read<'a>(
+    destination: &Path,
+    reads: impl IntoIterator<Item = Option<&'a Path>>,
+) -> Result<(), String> {
+    match (reads.into_iter().flatten()).find(|read| same_file(read, destination)) {
+        Some(read) => Err(format!(
+            "Choose another file to save to: {} stays as it is.",
+            crate::source::filename(read)
+        )),
+        None => Ok(()),
+    }
+}
+
 /// What a merge's Save writes: `inputs` merged with `settings` at `destination`.
 pub struct MergePlan {
     pub inputs: Vec<Input>,
@@ -256,6 +272,10 @@ pub fn save_merge(
     let sidecars = (inputs.iter().map(Input::sidecar))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|why| failed(&why, true))?;
+    let captures = inputs.iter().filter_map(|i| i.capture.as_ref());
+    let files = captures.flat_map(|c| c.origin.files.iter().map(Item::read_from));
+    let recordings = inputs.iter().map(|i| i.source.read_from());
+    refuse_read(&destination, recordings.chain(files))?;
     let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
     let started = Instant::now();
     progress.merging();

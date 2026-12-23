@@ -104,6 +104,15 @@ impl Source {
         }
     }
 
+    /// The user's file its bytes are read from: its own, or the zip it's in.
+    pub fn read_from(&self) -> Option<&Path> {
+        match self {
+            Source::File(path) => Some(path),
+            Source::Zipped(z) => Some(&z.zip),
+            Source::Url(_) | Source::Converted(_) => None,
+        }
+    }
+
     /// Its bytes, opened afresh: a file's, or a zip's file's, in place or from its spool.
     pub fn bytes(&self) -> io::Result<Arc<dyn Bytes>> {
         match self {
@@ -253,6 +262,15 @@ impl Item {
         Self {
             name: filename(&path),
             at: At::Path(path),
+        }
+    }
+
+    /// The user's file it's read from: its own, or the zip it's in.
+    pub fn read_from(&self) -> Option<&Path> {
+        match &self.at {
+            At::Path(path) => Some(path),
+            At::Zipped(source) => source.read_from(),
+            At::Text(_) => None,
         }
     }
 

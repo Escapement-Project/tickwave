@@ -1241,7 +1241,7 @@ impl App {
     /// `from` is only read: a `to` that names it is refused.
     fn repair(&mut self, ctx: &Context, from: PathBuf, to: PathBuf) {
         let name = filename(&from);
-        if same_file(&from, &to) {
+        if escapement_tickwave_files::same_file(&from, &to) {
             self.error = Some(format!(
                 "Choose another file for the copy: {name} stays as it is."
             ));
@@ -1654,18 +1654,6 @@ fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<(Vec<PathBuf>, Option<String
         [one] if one.is_dir() => Ok((own_files(one)?, folder_name(one))),
         _ => Ok((dropped.into_iter().filter(|p| !p.is_dir()).collect(), None)),
     }
-}
-
-/// Whether `a` and `b` name one file, `b` perhaps not there yet: a link or another spelling of the
-/// path included.
-fn same_file(a: &Path, b: &Path) -> bool {
-    let real = |p: &Path| {
-        std::fs::canonicalize(p).ok().or_else(|| {
-            let folder = std::fs::canonicalize(p.parent()?).ok()?;
-            Some(folder.join(p.file_name()?))
-        })
-    };
-    a == b || real(a).is_some_and(|a| Some(a) == real(b))
 }
 
 /// Whether a capture that finished opening takes the shown one's place. One read `over` the

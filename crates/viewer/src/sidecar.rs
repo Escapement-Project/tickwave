@@ -53,7 +53,13 @@ impl Sidecar {
             Err(error) if !required && error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
-        let mut remaining = MAX_BUNDLE - hand.len();
+        Self::including(path, hand).map(Some)
+    }
+
+    /// The sidecar at `path` whose hand-written file is `hand`, with the files that includes, read
+    /// from beside it.
+    pub fn including(path: PathBuf, hand: String) -> Result<Self, String> {
+        let mut remaining = MAX_BUNDLE.saturating_sub(hand.len());
         let mut files = Vec::new();
         let mut seen = BTreeSet::new();
         for name in annotations::include_order(&hand).unwrap_or_default() {
@@ -68,7 +74,7 @@ impl Sidecar {
             remaining -= text.len();
             files.push((name, text));
         }
-        Ok(Some(Self { path, hand, files }))
+        Ok(Self { path, hand, files })
     }
 
     pub fn check_size(&self, hand: &str) -> Result<(), String> {
@@ -92,15 +98,16 @@ impl Sidecar {
         let write = || -> io::Result<()> {
             let mut out = Staged::replacing(&self.path)?;
             out.write_all(hand.as_bytes())?;
-            let current = Self::load(self.path.clone(), true).map_err(io::Error::other)?;
-            if !current
-                .is_some_and(|current| current.hand == self.hand && current.files == self.files)
-            {
-                return Err(io::Error::other(
+            let placed = out.place_if(|| {
+                let current = Self::load(self.path.clone(), true).map_err(io::Error::other)?;
+                Ok(current.is_some_and(|c| c.hand == self.hand && c.files == self.files))
+            })?;
+            match placed {
+                true => Ok(()),
+                false => Err(io::Error::other(
                     "the sidecar or its includes changed on disk; reopen it before saving",
-                ));
+                )),
             }
-            out.place()
         };
         write().map_err(|error| format!("Could not save {}: {error}", self.path.display()))
     }

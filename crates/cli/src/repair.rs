@@ -15,6 +15,7 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let len = fs::metadata(file)
         .with_context(|| format!("reading {}", file.display()))?
         .len();
+    crate::output::check(output, [file])?;
     let repaired =
         match repair::repair_file(file, output, level, &mut |_| ControlFlow::Continue(())) {
             Ok(repaired) => repaired,

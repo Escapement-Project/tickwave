@@ -17,6 +17,7 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
     let len = fs::metadata(input)
         .with_context(|| format!("reading {}", input.display()))?
         .len();
+    crate::output::check(output, [input])?;
     let started = Instant::now();
     let recut = match repair::recut_file(input, output, options, &mut |_| ControlFlow::Continue(()))
     {
