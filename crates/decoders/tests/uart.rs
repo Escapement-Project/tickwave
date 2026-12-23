@@ -1653,7 +1653,7 @@ fn a_measured_line_reads_as_it_does_at_its_rate_given() {
     }
 }
 
-/// 0x55 over and over is a square wave, which 0x38 three times as fast is too. A whole line of it is
+/// 0x55 over and over is a square wave, which 0x1C three times as fast is too. A whole line of it is
 /// tried several times, wherever its idles lie, and never comes out as the other.
 #[test]
 fn a_line_of_0x55_over_and_over_isnt_measured_as_another() {

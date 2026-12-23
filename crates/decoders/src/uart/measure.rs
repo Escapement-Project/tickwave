@@ -8,7 +8,7 @@
 //! framed by that. The bit is the line's where the latest frames all hold, enough of them and half of
 //! those tried, and where no other bit's do.
 //!
-//! A line of a few values may be another at another rate: 0x55 is a square wave, and so is 0x38 three
+//! A line of a few values may be another at another rate: 0x55 is a square wave, and so is 0x1C three
 //! times as fast. Both bits fit then, and neither is taken.
 
 use super::{Bit, Falls, Format, NO_FIT, Plan, SHORT};
@@ -300,8 +300,8 @@ mod tests {
         }
     }
 
-    /// Of what's left in doubt, a line of one or two values measures wrong now and then, most often
-    /// at few ticks a bit: at most as often as this.
+    /// Of what's left in doubt, a line of one value measures wrong now and then, most often at few
+    /// ticks a bit: at most as often as this.
     #[test]
     fn a_line_of_a_few_values_over_and_over_may_measure_wrong() {
         for (values, wrong_at_most) in [(1, 12), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0)] {
