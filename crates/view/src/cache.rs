@@ -1,5 +1,5 @@
-//! Decoded blocks, overview blocks, index pages and annotation parts of one file, the least
-//! recently used dropped first once they hold more than the cache's bytes.
+//! Decoded blocks, overview blocks, index pages and annotation parts, the least recently used
+//! dropped first once they hold more than the cache's bytes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -59,19 +59,36 @@ pub(crate) enum Entry {
 }
 
 struct Held {
-    lru: LruCache<Key, (Entry, usize)>,
+    /// Each entry by its file's number and its place there.
+    lru: LruCache<(u32, Key), (Entry, usize)>,
+    /// How many files share the cache.
+    files: u32,
     bytes: usize,
     limit: usize,
     /// The blocks reads that keep nothing decoded, found while a cursor still holds them: a
     /// window read where a pass reads takes the pass's block, not a decode of its own.
-    passing: HashMap<Key, Weak<Block>>,
+    passing: HashMap<(u32, Key), Weak<Block>>,
+}
+
+impl Held {
+    /// Drops the least recently used entries until the rest fit.
+    fn fit(&mut self) {
+        while self.bytes > self.limit {
+            let Some((_, (_, size))) = self.lru.pop_lru() else {
+                break;
+            };
+            self.bytes -= size;
+        }
+    }
 }
 
 /// Decoded blocks, overview blocks and index pages of one file, least recently used out, by
-/// bytes held. Give each file its own: entries are keyed by where they sit in it.
+/// bytes held. Give each file its own, or `another_file` of one: entries are keyed by where they
+/// sit in it. A clone is the same file's.
 #[derive(Clone)]
 pub struct Cache {
     held: Arc<Mutex<Held>>,
+    file: u32,
 }
 
 impl Cache {
@@ -81,14 +98,35 @@ impl Cache {
         Self {
             held: Arc::new(Mutex::new(Held {
                 lru: LruCache::unbounded(),
+                files: 1,
                 bytes: 0,
                 limit: bytes,
                 passing: HashMap::new(),
             })),
+            file: 0,
         }
     }
 
-    /// About the bytes the cache holds.
+    /// This cache for another file: the two hold about `bytes` between them, whichever file's
+    /// entries were used last.
+    pub fn another_file(&self) -> Self {
+        let mut held = self.lock();
+        let file = held.files;
+        held.files += 1;
+        Self {
+            held: Arc::clone(&self.held),
+            file,
+        }
+    }
+
+    /// Holds about `bytes` from now on, dropping the least recently used entries past it.
+    pub fn resize(&self, bytes: usize) {
+        let mut held = self.lock();
+        held.limit = bytes;
+        held.fit();
+    }
+
+    /// About the bytes the cache holds, of every file that shares it.
     pub fn bytes(&self) -> usize {
         self.lock().bytes
     }
@@ -106,6 +144,7 @@ impl Cache {
         key: Key,
         make: impl FnOnce() -> Result<(Entry, usize), E>,
     ) -> Result<Entry, E> {
+        let key = (self.file, key);
         {
             let mut held = self.lock();
             if let Some((entry, _)) = held.lru.get(&key) {
@@ -131,6 +170,7 @@ impl Cache {
         key: Key,
         make: impl FnOnce() -> Result<(Entry, usize), E>,
     ) -> Result<Entry, E> {
+        let key = (self.file, key);
         let passed = {
             let mut held = self.lock();
             if let Some((entry, _)) = held.lru.get(&key) {
@@ -148,12 +188,7 @@ impl Cache {
             held.bytes -= old;
         }
         held.bytes += size;
-        while held.bytes > held.limit {
-            let Some((_, (_, size))) = held.lru.pop_lru() else {
-                break;
-            };
-            held.bytes -= size;
-        }
+        held.fit();
         Ok(entry)
     }
 }

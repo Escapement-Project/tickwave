@@ -2,7 +2,8 @@
 //! read, kept up to a bound, the least recently read let go first, and those of the decode record
 //! kept whatever the bound. A read none of them holds whole goes to the worker's synchronous fetch,
 //! and is kept too. While a plan is made, such a read fails instead and is noted, for the worker
-//! to fetch the ranges a plan needs before it plans again.
+//! to fetch the ranges a plan needs before it plans again, and no range is let go, so a plan
+//! finds every range handed in for it.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -24,6 +25,9 @@ struct Range {
 
 struct Inner {
     ranges: BTreeMap<u64, Range>,
+    /// Each range's offset by when it was last read, which no two share.
+    by_use: BTreeMap<u64, u64>,
+    at_most: usize,
     /// What the ranges outside `kept` hold.
     bytes: usize,
     /// The longest range it has held: none starting further before a read holds it.
@@ -42,7 +46,6 @@ struct Inner {
 /// A recording's bytes: what the worker fetched, and its fetch for the rest.
 pub struct Held {
     size: u64,
-    at_most: usize,
     inner: Mutex<Inner>,
     fetch: Box<dyn Fetch>,
 }
@@ -52,9 +55,10 @@ impl Held {
     pub fn new(size: u64, fetch: Box<dyn Fetch>, at_most: usize) -> Self {
         Self {
             size,
-            at_most,
             inner: Mutex::new(Inner {
                 ranges: BTreeMap::new(),
+                by_use: BTreeMap::new(),
+                at_most,
                 bytes: 0,
                 longest: 0,
                 reads: 0,
@@ -88,10 +92,12 @@ impl Held {
                 used,
             },
         );
-        if let Some(old) = old
-            && !kept
-        {
-            g.bytes = g.bytes.saturating_sub(old.bytes.len());
+        g.by_use.insert(used, offset);
+        if let Some(old) = old {
+            g.by_use.remove(&old.used);
+            if !kept {
+                g.bytes = g.bytes.saturating_sub(old.bytes.len());
+            }
         }
         self.let_go(&mut g);
     }
@@ -102,6 +108,7 @@ impl Held {
         let mut g = self.lock();
         g.whole = Some(Arc::new(bytes));
         g.ranges.clear();
+        g.by_use.clear();
         g.bytes = 0;
         g.longest = 0;
     }
@@ -124,14 +131,25 @@ impl Held {
         g.whole.is_some() || covering(&g, offset, len).is_some()
     }
 
-    /// Starts a plan: from now until `planned`, a read none of the ranges holds fails.
+    /// Keeps `bytes` at most from now on, the decode record's aside.
+    pub fn keep_at_most(&self, bytes: usize) {
+        let mut g = self.lock();
+        g.at_most = bytes;
+        self.let_go(&mut g);
+    }
+
+    /// Starts a plan: from now until `planned`, a read none of the ranges holds fails, and none of
+    /// them is let go.
     pub fn planning(&self) {
         self.lock().planning = Some(vec![]);
     }
 
     /// Ends a plan, with the reads it couldn't make.
     pub fn planned(&self) -> Vec<(u64, u32)> {
-        self.lock().planning.take().unwrap_or_default()
+        let mut g = self.lock();
+        let missed = g.planning.take().unwrap_or_default();
+        self.let_go(&mut g);
+        missed
     }
 
     /// How many reads the synchronous fetch served, and their bytes.
@@ -141,16 +159,21 @@ impl Held {
 
     /// Lets go of the least recently read ranges outside the record until the rest fit.
     fn let_go(&self, g: &mut Inner) {
-        while g.bytes > self.at_most {
-            let kept = g.kept.clone();
-            let oldest = (g.ranges.iter())
-                .filter(|(o, _)| !kept.contains(o))
-                .min_by_key(|(_, r)| r.used)
-                .map(|(&o, _)| o);
-            let Some(o) = oldest else {
+        let mut past = g.bytes.saturating_sub(g.at_most);
+        if g.planning.is_some() || past == 0 {
+            return;
+        }
+        let mut oldest = Vec::new();
+        for (&used, &offset) in g.by_use.iter().filter(|(_, o)| !g.kept.contains(o)) {
+            if past == 0 {
                 break;
-            };
-            if let Some(r) = g.ranges.remove(&o) {
+            }
+            past = past.saturating_sub(g.ranges.get(&offset).map_or(0, |r| r.bytes.len()));
+            oldest.push((used, offset));
+        }
+        for (used, offset) in oldest {
+            g.by_use.remove(&used);
+            if let Some(r) = g.ranges.remove(&offset) {
                 g.bytes = g.bytes.saturating_sub(r.bytes.len());
             }
         }
@@ -190,7 +213,9 @@ impl Bytes for Held {
                 g.reads += 1;
                 let used = g.reads;
                 if let Some(r) = g.ranges.get_mut(&from) {
-                    r.used = used;
+                    let was = std::mem::replace(&mut r.used, used);
+                    g.by_use.remove(&was);
+                    g.by_use.insert(used, from);
                 }
                 let a = (offset - from) as usize;
                 buf.copy_from_slice(&bytes[a..a + buf.len()]);
@@ -269,6 +294,24 @@ mod tests {
         assert_eq!(h.fetched(), (0, 0));
         read(&h, 10, 5).unwrap();
         assert_eq!(h.fetched(), (1, 5), "fetched once the plan is made");
+    }
+
+    #[test]
+    fn a_plan_keeps_what_is_handed_in_for_it_whatever_the_bound() {
+        let h = Held::new(1000, Box::new(Counted(1000, 0.into())), 150);
+        h.planning();
+        h.add(0, vec![0; 100]);
+        h.add(200, vec![0; 100]);
+        assert!(h.holds(0, 100) && h.holds(200, 100), "past the bound");
+        read(&h, 0, 100).unwrap();
+        assert_eq!(h.planned(), []);
+        assert!(h.holds(0, 100), "read last");
+        assert!(!h.holds(200, 100), "let go once the plan is made");
+        h.keep_at_most(0);
+        assert!(!h.holds(0, 100), "a smaller bound lets go at once");
+        h.keep_at_most(100);
+        h.add(400, vec![0; 100]);
+        assert!(h.holds(400, 100), "a larger one keeps again");
     }
 
     #[test]

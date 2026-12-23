@@ -20,7 +20,7 @@ use escapement_tickwave_view::{Bytes, Cache, MarkerQuery, Query, Recording};
 
 mod common;
 
-use common::Counted;
+use common::{Counted, bare, handed};
 
 const V: usize = 0;
 const I: usize = 1;
@@ -169,6 +169,37 @@ fn ending_a_frame_visit_early_leaves_later_index_pages_unread() {
     .unwrap();
     assert_eq!(frames, 97);
     assert_eq!(bytes.take().len(), 2, "only the directory and first leaf");
+}
+
+/// A reader that fetches hands in what a read lacked and asks it again. Each round names all the
+/// read can reach: the directory that lists its pages, then every page its span needs, then every
+/// block, however many there are.
+#[test]
+fn a_read_over_handed_bytes_names_all_it_lacks_at_once() {
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    let file = recording();
+    let whole = common::open(&file);
+    let (from, to) = (15, 10 * EDGES - 15);
+    // D's first block and its last are left out.
+    let blocks = whole.block_ranges(D, from, to).unwrap();
+    assert_eq!(blocks.len() as i64, EDGES - 2);
+    let lens = |rounds: &[Vec<Range<u64>>]| rounds.iter().map(Vec::len).collect::<Vec<_>>();
+
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.block_ranges(D, from, to));
+    assert_eq!(got.unwrap(), blocks);
+    assert_eq!(lens(&rounds), [1, 18], "a directory page, and D's 18 pages");
+
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.edges(D, from, to, &NEVER));
+    assert_eq!(got.unwrap(), whole.edges(D, from, to, &NEVER).unwrap());
+    assert_eq!(lens(&rounds), [1, 18, blocks.len()]);
+
+    // The pages and the blocks at both of a count's ends together: none between.
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.edge_count(D, from, to, &NEVER));
+    assert_eq!(got.unwrap() as i64, EDGES - 3);
+    assert_eq!(lens(&rounds), [1, 2, 2]);
 }
 
 fn query(window: Range<i64>, columns: u32) -> Query {

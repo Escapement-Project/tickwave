@@ -1,6 +1,7 @@
 //! What a view decodes to answer: a selection's edge count from the index, with only the blocks
 //! at its ends decoded; and a window's samples, with the block before it read only where a
-//! sample there reaches into it.
+//! sample there reaches into it. What a cache keeps where two files share it, and the most a
+//! recording decodes from one frame.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Cache, Drawn, Query, Recording};
+use escapement_tickwave_view::{Bytes, Cache, Drawn, Error, Query, Recording};
 
 mod common;
 
@@ -190,5 +191,95 @@ fn a_live_recordings_edges_are_counted_as_read() {
             (truth, truth),
             "{a}..{b}"
         );
+    }
+}
+
+/// Two files whose blocks lie at the same offsets, over one cache: each reads its own, and what they
+/// keep between them goes least recently used first, whichever file's it is.
+#[test]
+fn two_files_share_a_cache_and_read_their_own_blocks() {
+    let never = AtomicBool::new(false);
+    let file = |k: i64| {
+        let options = WriteOptions::default()
+            .with_level(1)
+            .with_block_bytes(1)
+            .with_promise_with_items(true);
+        let mut w = Writer::new(declaration(DeclaredKind::digital(false)), options).unwrap();
+        for i in 0..100 {
+            w.edge(0, 10 * i + k).unwrap();
+        }
+        let mut file = w.take_output();
+        file.extend(w.finish(1000, &[1000], Finish::default()).unwrap().tail);
+        file
+    };
+    let (a, b) = (file(1), file(4));
+    assert_eq!(block_offsets(&a), block_offsets(&b), "the same places");
+    let cache = Cache::new(1 << 20);
+    let (a, b) = (Counted::new(a), Counted::new(b));
+    let first = Recording::open(a.clone(), cache.clone()).unwrap();
+    let second = Recording::open(b.clone(), cache.another_file()).unwrap();
+    let edges = |k: i64| (0..100).map(|i| 10 * i + k).collect::<Vec<_>>();
+    for _ in 0..2 {
+        assert_eq!(first.edges(0, 0, 1000, &never).unwrap().1, edges(1));
+        assert_eq!(second.edges(0, 0, 1000, &never).unwrap().1, edges(4));
+    }
+    // Each block read once: the second time both files' come from the cache.
+    let blocks = block_offsets(&a.bytes);
+    assert_eq!(
+        (a.frames_read(&blocks), b.frames_read(&blocks)),
+        (blocks.len(), blocks.len())
+    );
+    // Half the bytes: what the first file read, least recently used, goes and the second's stays.
+    let held = cache.bytes();
+    cache.resize(held / 2);
+    assert!(cache.bytes() <= held / 2 && cache.bytes() > held / 4);
+    second.edges(0, 0, 1000, &never).unwrap();
+    assert_eq!(b.frames_read(&blocks), 0, "the second's are here");
+    first.edges(0, 0, 1000, &never).unwrap();
+    assert_eq!(
+        a.frames_read(&blocks),
+        blocks.len(),
+        "the first's are read again"
+    );
+}
+
+/// Opened with the most it may decode from one frame, a recording refuses a block, an overview
+/// block and a strip that decode to more, and reads those that don't.
+#[test]
+fn a_frame_past_the_most_a_recording_decodes_is_refused() {
+    let never = AtomicBool::new(false);
+    let file = common::fixture("swd50-cut.tickwave");
+    let open = |max: usize| {
+        let footer = Footer::parse_file(&file).unwrap();
+        let bytes: Arc<dyn Bytes> = Arc::new(file.clone());
+        Recording::from_footer(footer, bytes, Cache::new(64 << 20), max)
+    };
+    let refused = |e: Result<(), Error>, max: usize| {
+        let said = e.unwrap_err().to_string();
+        let want = format!("more than this reader holds ({max})");
+        assert!(said.contains(&want), "{said}");
+    };
+    // SWCLK: 50,000 samples of 16-bit codes in a block, 172,373 buckets of 2^6 ticks in overview
+    // blocks of 4,096, and a strip of 674.
+    let asked = |per: i64| Query::new(0..per * 100, 100);
+    for (max, block, level, strip) in [
+        (1 << 20, true, true, true),
+        (99_999, false, true, true),
+        (20_000, false, false, true),
+        (1_000, false, false, false),
+    ] {
+        let rec = open(max);
+        let draw = |per: i64| {
+            let mut q = asked(per);
+            q.channels = vec![0];
+            rec.query(&q, &never).map(|_| ())
+        };
+        let samples = rec.each_sample(0, 0, 10, &never, |_, _, _| Ok(()));
+        for (read, reads) in [(samples, block), (draw(64), level), (draw(1 << 14), strip)] {
+            match reads {
+                true => read.unwrap(),
+                false => refused(read, max),
+            }
+        }
     }
 }

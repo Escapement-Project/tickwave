@@ -18,6 +18,7 @@ mod periods;
 pub mod persistence;
 pub mod probe;
 mod query;
+mod raw;
 mod read;
 pub mod readouts;
 mod recording;
@@ -41,6 +42,7 @@ pub use query::{
     AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, NoteLane, Point, Query,
     SpanEdges, StripAnswer,
 };
+pub use raw::Listed;
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
 pub use render::Oversample;
 pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};

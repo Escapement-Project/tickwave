@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use escapement_tickwave_format::decode::{BlockChannel, Index};
+use escapement_tickwave_format::decode::{BlockChannel, Footer, Index, MAX_DECODED};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact,
     IntCoding, SourceFormat, SourceHeader,
@@ -16,7 +16,7 @@ use escapement_tickwave_format::model::{Kept, Ratio, Sample, Shaping};
 use escapement_tickwave_format::overview::Level;
 use escapement_tickwave_format::samples::value_f64;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Bytes, Cache, Recording, Ticks};
+use escapement_tickwave_view::{Bytes, Cache, Error, Fetch, Held, Recording, Ticks};
 
 /// Every recording committed under web/fixtures.
 pub const FIXTURES: [&str; 13] = [
@@ -564,5 +564,55 @@ impl Counted {
     /// The reads since the last call.
     pub fn take(&self) -> Vec<Range<u64>> {
         std::mem::take(&mut *self.reads.lock().unwrap())
+    }
+}
+
+/// Fetches nothing: every byte is handed in.
+struct Nothing;
+
+impl Fetch for Nothing {
+    fn fetch(&self, offset: u64, _: usize) -> std::io::Result<Vec<u8>> {
+        panic!("a fetch from {offset}, where a plan was made")
+    }
+}
+
+/// A recording of `file` over no byte of it but its footer's: what it reads is handed in.
+pub fn bare(file: &[u8]) -> (Recording, Arc<Held>) {
+    let held = Arc::new(Held::new(file.len() as u64, Box::new(Nothing), 0));
+    let footer = Footer::parse_file(file).unwrap();
+    let bytes = Arc::clone(&held) as Arc<dyn Bytes>;
+    let rec = Recording::from_footer(footer, bytes, Cache::new(64 << 20), MAX_DECODED);
+    (rec, held)
+}
+
+/// `read`, asked again with every range of `file` it lacked handed in, until it answers: its
+/// answer, and the ranges each round handed in, in file order.
+pub fn handed<T>(
+    file: &[u8],
+    held: &Held,
+    mut read: impl FnMut() -> Result<T, Error>,
+) -> (Result<T, Error>, Vec<Vec<Range<u64>>>) {
+    let mut rounds: Vec<Vec<Range<u64>>> = Vec::new();
+    loop {
+        held.planning();
+        for r in rounds.iter().flatten() {
+            held.add(r.start, file[r.start as usize..r.end as usize].to_vec());
+        }
+        let got = read();
+        let mut lacked: Vec<Range<u64>> = (held.planned().into_iter())
+            .map(|(offset, len)| offset..offset + u64::from(len))
+            .collect();
+        match got {
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                lacked.sort_by_key(|r| r.start);
+                lacked.dedup();
+                assert!(
+                    !lacked.is_empty() && !rounds.iter().flatten().any(|r| lacked.contains(r)),
+                    "a read lacks what it was handed"
+                );
+                rounds.push(lacked);
+            }
+            got => return (got, rounds),
+        }
     }
 }

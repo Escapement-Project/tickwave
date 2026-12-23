@@ -469,6 +469,7 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
     let mut q = Query::new(span.clone(), 50);
     q.channels = vec![c];
     is_trimmed(r.known(c), c, &no("known"));
+    is_trimmed(r.listed(c, span.clone()), c, &no("listed"));
     is_trimmed(r.query(&q, &NEVER), c, &no("query"));
     is_trimmed(r.sketch(&q, &NEVER), c, &no("sketch"));
     let render = r.render_columns(c, span.clone(), 9, Oversample::Exact, &NEVER, &|_, _| {});
@@ -708,12 +709,12 @@ fn a_live_recording_refuses_a_trim() {
 /// The public reads the tests above hold to a trim, and those `refused` asks.
 const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline_map mapping length \
                       edge_total visit_frames block_ranges trim shaped moved";
-const REFUSE: &str = "known query sketch render_columns gaps lost lost_before lost_after edges \
+const REFUSE: &str = "known listed query sketch render_columns gaps lost lost_before lost_after edges \
                       edge_count periods gap_ends pulse_at find_edge complete_pulse runs index_at \
                       each_sample value_at statistics extent";
 /// Reads that give nothing a trim leaves out: what the file or its sidecar states, its bytes, and
 /// those that take an answer, a cursor or a table whose own reads follow or refuse.
-const APART: &str = "open live update with_sidecar with_persistences check_sidecar \
+const APART: &str = "open from_footer live update with_sidecar with_persistences check_sidecar \
                      bundled_sidecar timebase channels channel sources title meta shaping \
                      marker_count markers_left_out load_markers decoded_aliases has_markers \
                      content_id decode_place block_pages stored identity markers marker_after \

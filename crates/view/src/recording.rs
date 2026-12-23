@@ -12,7 +12,9 @@ use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
 use escapement_tickwave_format::annotations::{self, Annotation, Included};
 #[cfg(feature = "live")]
 use escapement_tickwave_format::decode::LevelRef;
-use escapement_tickwave_format::decode::{BlockRef, DecodeError, FIRST_READ, Footer, List};
+use escapement_tickwave_format::decode::{
+    self, BlockRef, DecodeError, FIRST_READ, Footer, List, MAX_DECODED,
+};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind as HeaderKind, Exact, MAGIC, PREAMBLE_LEN, Shaping, SourceHeader,
 };
@@ -26,6 +28,7 @@ use crate::bytes::{Bytes, read};
 use crate::cache::{Cache, Entry, Key, Reading, list_size};
 use crate::cursor::Cut;
 use crate::markers::{Marker, MarkerCursor, by_cursor};
+use crate::read::NotHere;
 use crate::runs::{Runs, data_end, lost_after_time, lost_before_time};
 use crate::shape::ChannelShape;
 use crate::spans::ChannelPlace;
@@ -1008,6 +1011,8 @@ struct Pending {
 pub struct Recording {
     pub(crate) bytes: Arc<dyn Bytes>,
     pub(crate) cache: Cache,
+    /// The most a finished file's frame may decode to.
+    max_decoded: usize,
     pub(crate) store: Store,
     pub(crate) timebase: Ratio,
     /// The ticks it covers: a finished file's length, or, live, the later of the end of what a
@@ -1332,11 +1337,20 @@ pub(crate) struct Slice {
     pub next: Option<(i64, u64)>,
 }
 
+/// The keys of a channel's list that axis ticks `span` need, by its mapping: source ticks, one
+/// either way of the span's, so no rounding leaves out an entry it needs.
+pub(crate) fn list_keys(map: &Mapping, span: &Range<i64>) -> (i64, i64) {
+    (
+        map.first_at(span.start).saturating_sub(1),
+        map.first_at(span.end).saturating_add(1),
+    )
+}
+
 /// Stored channel `i` of `footer` from `slice` of its list. A span's place: exact for the ticks
 /// of the span the slice was read for, and the sample either side of it. Where the slice holds
 /// the list's last run its data's end is the channel's, else the length, past every span, and
 /// no samples lost after its last: only the last run places those, and the slice doesn't hold it.
-fn sliced_place(footer: &Footer, i: usize, slice: Slice) -> Place {
+pub(crate) fn sliced_place(footer: &Footer, i: usize, slice: Slice) -> Place {
     let h = &footer.header;
     let c = &h.channels[i];
     let map = h.mapping(i).unwrap_or(Mapping::IDENTITY);
@@ -1644,6 +1658,18 @@ impl Recording {
                 Err(e) => return Err(e.into()),
             }
         };
+        Ok(Self::from_footer(footer, bytes, cache, MAX_DECODED))
+    }
+
+    /// The finished file `bytes` holds, whose footer the caller has read, as a reader that fetches
+    /// the file's end first has: `open` without a read. A block, overview block or strip that
+    /// decodes to more than `max_decoded` bytes is refused where it is asked for.
+    pub fn from_footer(
+        footer: Footer,
+        bytes: Arc<dyn Bytes>,
+        cache: Cache,
+        max_decoded: usize,
+    ) -> Self {
         let products = footer.products.clone();
         let Built { channels, places } = header_channels(&footer, &products);
         let h = &footer.header;
@@ -1685,7 +1711,7 @@ impl Recording {
             })
             .collect();
         let length = h.length;
-        Ok(Self {
+        Self {
             timebase: h.timebase,
             length,
             sources: h.sources.clone(),
@@ -1695,6 +1721,7 @@ impl Recording {
             products,
             bytes,
             cache,
+            max_decoded,
             channels,
             places,
             #[cfg(feature = "live")]
@@ -1718,7 +1745,12 @@ impl Recording {
             revision: Revision::new(),
             shaped: None,
             shaped_length: length,
-        })
+        }
+    }
+
+    /// `frame` decoded to `len` bytes, refused past the most this recording decodes.
+    pub(crate) fn inflate(&self, frame: &[u8], len: usize) -> Result<Vec<u8>, DecodeError> {
+        decode::inflate_limited(frame, len, self.max_decoded)
     }
 
     /// Markers from a sidecar the host passes, in place of the file's bundled ones: `hand` the
@@ -1871,6 +1903,7 @@ impl Recording {
             products: products.into_iter().map(Some).collect(),
             bytes,
             cache,
+            max_decoded: MAX_DECODED,
             channels: built.channels,
             places: built.places,
             blocks: vec![Vec::new(); n],
@@ -2670,6 +2703,7 @@ impl Recording {
         let mut copy = Recording {
             bytes: Arc::clone(&self.bytes),
             cache: self.cache.clone(),
+            max_decoded: self.max_decoded,
             store: self.store.shared(),
             timebase: self.timebase,
             length: self.length,
@@ -2862,7 +2896,8 @@ impl Recording {
         self.list_slice(r, f, c, span, false)
     }
 
-    fn list_slice(
+    /// `list_over`; where `next_gap`, with the first gap that starts at or past the span's end too.
+    pub(crate) fn list_slice(
         &self,
         r: &Reading,
         f: &Finished,
@@ -2880,12 +2915,7 @@ impl Recording {
             (table, footer.mapping(c).ok_or(Error::NoChannel(c))?)
         };
         let gaps = table.table == escapement_tickwave_format::index::Table::Gaps;
-        // The list's keys are source ticks: a tick either way of the span's, so no rounding
-        // leaves out an entry it needs.
-        let (lo, hi) = (
-            map.first_at(span.start).saturating_sub(1),
-            map.first_at(span.end).saturating_add(1),
-        );
+        let (lo, hi) = list_keys(&map, &span);
         let first_entry = table.levels.last().and_then(|l| l.first()).copied();
         // The page that starts at or holds key `k`.
         let page_at = |k: i64| -> Result<Option<Located>, Error> {
@@ -2903,9 +2933,13 @@ impl Recording {
             pages.push(at);
         }
         let mut lists: Vec<(u64, Arc<List>)> = Vec::with_capacity(pages.len() + 2);
+        let mut lacking = NotHere::default();
         for at in &pages {
-            lists.push((at.j, self.list_page(r, f, &table, c, at)?));
+            if let Some(list) = lacking.take(self.list_page(r, f, &table, c, at))? {
+                lists.push((at.j, list));
+            }
         }
+        lacking.done()?;
         let key = |l: &List, i: usize| match l {
             List::Gaps(g) => g[i].from,
             List::Breaks(b) => b[i].tick,
@@ -2915,16 +2949,19 @@ impl Recording {
             List::Breaks(b) => b.len(),
         };
         // Two entries at or before the span's start: the page before the first where it holds
-        // fewer.
+        // fewer. It and the page after the last are noted together where neither is here yet.
+        let mut lacking = NotHere::default();
+        let mut before_first = None;
         if let Some((j, first)) = lists.first().cloned() {
             let before = (0..len(&first)).filter(|&i| key(&first, i) <= lo).count();
             if before < 2
                 && j > 0
                 && let Some(e) = pages.first().map(|p| p.entry)
-                && let Some(at) = page_at(e.first.saturating_sub(1))?
+                && let Some(Some(at)) = lacking.take(page_at(e.first.saturating_sub(1)))?
                 && at.j + 1 == j
+                && let Some(list) = lacking.take(self.list_page(r, f, &table, c, &at))?
             {
-                lists.insert(0, (at.j, self.list_page(r, f, &table, c, &at)?));
+                before_first = Some((at.j, list));
             }
         }
         // A sample's support and a pulse's known span need the next list entry.
@@ -2934,11 +2971,16 @@ impl Recording {
             && lists
                 .last()
                 .is_some_and(|(_, l)| (0..len(l)).all(|i| key(l, i) < hi))
-            && let Some(at) = page_at(next)?
+            && let Some(Some(at)) = lacking.take(page_at(next))?
             && at.j == last.j + 1
+            && let Some(list) = lacking.take(self.list_page(r, f, &table, c, &at))?
         {
-            lists.push((at.j, self.list_page(r, f, &table, c, &at)?));
+            lists.push((at.j, list));
             pages.push(at);
+        }
+        lacking.done()?;
+        if let Some(before) = before_first {
+            lists.insert(0, before);
         }
         let to_end = pages.iter().any(|p| p.next.is_none());
         let first = lists.first().is_none_or(|(j, _)| *j == 0);

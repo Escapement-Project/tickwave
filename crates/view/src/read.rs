@@ -2,6 +2,7 @@
 //! span asked for, and its decoded blocks, through the cache, and from them a channel's edges and
 //! sample values; overview buckets at a level.
 
+use std::io;
 use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +33,55 @@ pub(crate) fn check(cancel: &AtomicBool) -> Result<(), Error> {
     } else {
         Ok(())
     }
+}
+
+/// Passes over reads whose bytes aren't here yet (`Held::planning`), so that a read which fails for
+/// want of them has asked for every one it could reach, and the plan it was made in names them all.
+#[derive(Default)]
+pub(crate) struct NotHere(Option<Error>);
+
+impl NotHere {
+    /// What `read` gave, or None where its bytes aren't here yet; any other failure is passed on.
+    pub fn take<T>(&mut self, read: Result<T, Error>) -> Result<Option<T>, Error> {
+        match read {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if not_here(&e) => {
+                self.0.get_or_insert(e);
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether none was passed over so far.
+    pub fn none(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Fails where a read was passed over.
+    pub fn done(self) -> Result<(), Error> {
+        self.0.map_or(Ok(()), Err)
+    }
+}
+
+fn not_here(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
+}
+
+/// What two reads gave, or why one failed, a refusal before bytes that aren't here yet. Both were
+/// made by then, so a plan names what either lacks.
+fn both<A, B>(a: Result<A, Error>, b: Result<B, Error>) -> Result<(A, B), Error> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(a), Err(b)) if not_here(&a) => Err(b),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
+/// The blocks of a page, in order, that hold any tick of [from, to).
+fn meeting(refs: &[BlockRef], from: i64, to: i64) -> impl Iterator<Item = &BlockRef> {
+    let first = refs.partition_point(|x| x.end <= from);
+    refs[first..].iter().take_while(move |b| b.start < to)
 }
 
 /// A level's buckets from one source: bucket `first` of the level is `level`'s bucket 0.
@@ -78,11 +128,34 @@ impl Recording {
         to: i64,
     ) -> Result<Vec<BlockAt>, Error> {
         let mut out = vec![];
-        self.visit_covering(r, c, from, to, |block| {
-            out.push(block);
-            ControlFlow::Continue(())
+        let Some(f) = self.finished() else {
+            self.visit_covering(r, c, from, to, |block| {
+                out.push(block);
+                ControlFlow::Continue(())
+            })?;
+            return Ok(out);
+        };
+        let table = self.block_table(f, c)?;
+        let mut lacking = NotHere::default();
+        self.visit_pages(r, &table, c, from..to.max(from.saturating_add(1)), |at| {
+            if let Some(refs) = lacking.take(self.block_page(r, f, &table, c, &at))? {
+                out.extend(meeting(&refs, from, to).map(|b| BlockAt {
+                    start: b.start,
+                    end: b.end,
+                    from: BlockFrom::Frame(*b),
+                }));
+            }
+            Ok(ControlFlow::Continue(()))
         })?;
+        lacking.done()?;
         Ok(out)
+    }
+
+    /// Finished channel `c`'s block table.
+    fn block_table(&self, f: &Finished, c: usize) -> Result<TableIndex, Error> {
+        (f.footer().channels.get(c))
+            .and_then(|ch| ch.blocks.clone())
+            .ok_or(Error::NoChannel(c))
     }
 
     /// The first of channel `c`'s blocks that holds any tick of [from, to), the rest unread.
@@ -131,16 +204,10 @@ impl Recording {
                 return Ok(());
             }
         };
-        let table = f
-            .footer()
-            .channels
-            .get(c)
-            .and_then(|ch| ch.blocks.clone())
-            .ok_or(Error::NoChannel(c))?;
+        let table = self.block_table(f, c)?;
         self.visit_pages(r, &table, c, from..to.max(from.saturating_add(1)), |at| {
             let refs = self.block_page(r, f, &table, c, &at)?;
-            let first = refs.partition_point(|x| x.end <= from);
-            for b in refs[first..].iter().take_while(|b| b.start < to) {
+            for b in meeting(&refs, from, to) {
                 if visit(BlockAt {
                     start: b.start,
                     end: b.end,
@@ -160,12 +227,32 @@ impl Recording {
     /// pages that list them, as reading the blocks would. A trimmed channel's are those that meet
     /// its kept span.
     pub fn block_ranges(&self, c: usize, from: i64, to: i64) -> Result<Vec<(u64, u32)>, Error> {
+        let Some((axis, _)) = self.kept_back(c, from..to) else {
+            return Ok(vec![]);
+        };
         let mut out = vec![];
-        self.visit_frames(c, from..to, |f| {
-            out.push((f.row.offset, f.row.length));
-            ControlFlow::Continue(())
-        })?;
+        for b in self.blocks_covering(&Reading::new(&NEVER), c, axis.start, axis.end)? {
+            match b.from {
+                BlockFrom::Frame(f) => out.push((f.row.offset, f.row.length)),
+                #[cfg(feature = "live")]
+                BlockFrom::Unwritten(_) => {}
+            }
+        }
         Ok(out)
+    }
+
+    /// `span` moved back by channel `c`'s move and held to what its trim keeps, and the move; None
+    /// where that is nothing.
+    fn kept_back(&self, c: usize, span: Range<i64>) -> Option<(Range<i64>, i64)> {
+        let (mut axis, d) = self.back(c, span);
+        if let Some(cut) = self.cut(c) {
+            let kept = self.kept_axis(c, cut);
+            axis = axis.start.max(kept.start)..axis.end.min(kept.end);
+            if axis.is_empty() {
+                return None;
+            }
+        }
+        Some((axis, d))
     }
 
     /// `span` moved back by channel `c`'s move: the ticks it asks of the channel's data.
@@ -185,17 +272,11 @@ impl Recording {
         axis: Range<i64>,
         mut visit: impl FnMut(BlockRef) -> ControlFlow<()>,
     ) -> Result<(), Error> {
-        let cancel = AtomicBool::new(false);
-        let (mut axis, d) = self.back(c, axis);
-        if let Some(cut) = self.cut(c) {
-            let kept = self.kept_axis(c, cut);
-            axis = axis.start.max(kept.start)..axis.end.min(kept.end);
-            if axis.is_empty() {
-                return Ok(());
-            }
-        }
+        let Some((axis, d)) = self.kept_back(c, axis) else {
+            return Ok(());
+        };
         self.visit_covering(
-            &Reading::new(&cancel),
+            &Reading::new(&NEVER),
             c,
             axis.start,
             axis.end,
@@ -297,23 +378,27 @@ impl Recording {
             .ok_or(Error::NoChannel(o))?;
         let keys = i64::try_from(b0).unwrap_or(i64::MAX)..i64::try_from(b1).unwrap_or(i64::MAX);
         let mut out = Vec::new();
+        let mut lacking = NotHere::default();
         for at in self.pages(r, table, o, keys)? {
             let key = Key::Leaf(o, Table::Level(level.shift), at.j);
-            let entry = r.get_or_make(&self.cache, key, || {
+            let entry = lacking.take(r.get_or_make(&self.cache, key, || {
                 let _span = tracing::debug_span!("read page", channel = o, page = at.j).entered();
                 let bytes = read(&*self.bytes, at.entry.offset, at.entry.length as usize)?;
                 let page = table.parse_page(0, at.j, &at.entry, &bytes)?;
                 let rows = footer.level_page(o, li, &at, &page)?;
                 let size = list_size(&rows);
                 Ok::<_, Error>((Entry::Rows(Arc::new(rows)), size))
-            })?;
-            let Entry::Rows(rows) = entry else {
-                return Err(misplaced("a page of overview rows"));
+            }))?;
+            let rows = match entry {
+                Some(Entry::Rows(rows)) => rows,
+                Some(_) => return Err(misplaced("a page of overview rows")),
+                None => continue,
             };
             let first = rows.partition_point(|x| x.k + u64::from(x.row.n) <= b0);
             let last = rows.partition_point(|x| x.k < b1).max(first);
             out.extend_from_slice(&rows[first..last]);
         }
+        lacking.done()?;
         Ok(out)
     }
 
@@ -325,7 +410,7 @@ impl Recording {
         }
         let strip = {
             let _span = tracing::debug_span!("decode strip", channel = o).entered();
-            f.footer().strip(o)?
+            f.footer().strip_with(o, |f, len| self.inflate(f, len))?
         };
         Ok(cell.get_or_init(|| strip))
     }
@@ -353,17 +438,26 @@ impl Recording {
                         length = b.row.length
                     )
                     .entered();
-                    let frame = read(&*self.bytes, b.row.offset, b.row.length as usize)?;
-                    let block = match &self.store {
-                        // A list in pages not read whole: the entries the block's ticks need.
+                    let frame = read(&*self.bytes, b.row.offset, b.row.length as usize);
+                    // A list in pages not read whole: the entries the block's ticks need.
+                    let list = match &self.store {
                         Store::Finished(f) if self.paged(c) => {
-                            let list = self.list_over(r, f, c, b.start..b.end)?.list;
-                            f.footer().decode_block_in(c, &b, &frame, &list)?
+                            Some(self.list_over(r, f, c, b.start..b.end))
                         }
-                        Store::Finished(f) => f.footer().decode_block(c, &b, &frame)?,
-                        #[cfg(feature = "live")]
-                        Store::Live(live) => live.snapshot.decode_block(c, &b, &frame)?,
+                        _ => None,
                     };
+                    let (frame, list) = both(frame.map_err(Error::from), list.transpose())?;
+                    let inflate = |f: &[u8], len| self.inflate(f, len);
+                    let block =
+                        match (&self.store, list) {
+                            (Store::Finished(f), Some(slice)) => (f.footer())
+                                .decode_block_in_with(c, &b, &frame, &slice.list, inflate)?,
+                            (Store::Finished(f), None) => {
+                                f.footer().decode_block_with(c, &b, &frame, inflate)?
+                            }
+                            #[cfg(feature = "live")]
+                            (Store::Live(live), _) => live.snapshot.decode_block(c, &b, &frame)?,
+                        };
                     let size = block_size(&block);
                     Ok::<_, Error>((Entry::Block(Arc::new(block)), size))
                 })?;
@@ -388,8 +482,11 @@ impl Recording {
         let runs = place.runs().ok_or(Error::NoChannel(c))?;
         let (from, to) = (runs.tick(i0), runs.tick(i1 - 1) + 1);
         let mut out: Option<Values> = None;
+        let mut lacking = NotHere::default();
         for at in self.blocks_covering(r, c, from, to)? {
-            let block = self.block(r, c, &at)?;
+            let Some(block) = lacking.take(self.block(r, c, &at))? else {
+                continue;
+            };
             let BlockChannel::Analog {
                 first_index,
                 values,
@@ -411,6 +508,7 @@ impl Recording {
                 _ => unreachable!("a channel's blocks store its samples alike"),
             }
         }
+        lacking.done()?;
         Ok(out.unwrap_or(Values::F64(Vec::new())))
     }
 
@@ -440,8 +538,11 @@ impl Recording {
         cancel: &AtomicBool,
     ) -> Result<(bool, Vec<i64>), Error> {
         let r = Reading::new(cancel);
-        let place = self.place_over(&r, channel, from..to.max(from.saturating_add(1)))?;
-        self.edges_in(&r, channel, &place, from, to)
+        let (place, blocks) = both(
+            self.place_over(&r, channel, from..to.max(from.saturating_add(1))),
+            self.edge_blocks(&r, channel, from, to),
+        )?;
+        self.edges_of(&r, channel, &place, &blocks, from, to)
     }
 
     /// How many edges digital channel `channel` has in [from, to), within the recording. A
@@ -486,7 +587,11 @@ impl Recording {
             let place = self.place_over(r, channel, from..to)?;
             return Ok(self.edges_in(r, channel, &place, from, to)?.1.len() as u64);
         }
-        Ok(self.edges_before(r, channel, to)? - self.edges_before(r, channel, from)?)
+        let (before, up_to) = both(
+            self.edges_before(r, channel, from),
+            self.edges_before(r, channel, to),
+        )?;
+        Ok(up_to - before)
     }
 
     /// How many edges digital channel `channel` has in all, from a finished file's header, with
@@ -508,12 +613,13 @@ impl Recording {
         if t <= 0 {
             return Ok(0);
         }
-        if t >= self.length {
-            let f = self.finished().ok_or(Error::NoChannel(c))?;
-            return match f.footer().header.channels.get(c).map(|ch| &ch.data) {
-                Some(HeaderKind::Digital { edges, .. }) => Ok(*edges),
-                _ => Err(Error::NoChannel(c)),
-            };
+        let f = self.finished().ok_or(Error::NoChannel(c))?;
+        let all = match f.footer().header.channels.get(c).map(|ch| &ch.data) {
+            Some(HeaderKind::Digital { edges, .. }) => *edges,
+            _ => return Err(Error::NoChannel(c)),
+        };
+        if t >= self.length || all == 0 {
+            return Ok(all);
         }
         let covering = self.blocks_covering(r, c, t, t + 1)?;
         let Some(at) = covering.first() else {
@@ -547,6 +653,37 @@ impl Recording {
         from: i64,
         to: i64,
     ) -> Result<(bool, Vec<i64>), Error> {
+        let blocks = self.edge_blocks(r, channel, from, to)?;
+        self.edges_of(r, channel, place, &blocks, from, to)
+    }
+
+    /// `from` held within the recording: its last tick for one past it.
+    fn first_within(&self, from: i64) -> i64 {
+        from.clamp(0, self.length.max(1) - 1)
+    }
+
+    /// The blocks `edges_of` reads over [from, to): the one that holds `from` at the least.
+    fn edge_blocks(
+        &self,
+        r: &Reading,
+        channel: usize,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<BlockAt>, Error> {
+        let from = self.first_within(from);
+        self.blocks_covering(r, channel, from, to.min(self.length).max(from + 1))
+    }
+
+    /// `edges_in`, from the blocks `edge_blocks` gives.
+    fn edges_of(
+        &self,
+        r: &Reading,
+        channel: usize,
+        place: &Place,
+        blocks: &[BlockAt],
+        from: i64,
+        to: i64,
+    ) -> Result<(bool, Vec<i64>), Error> {
         let Place::Digital {
             gaps,
             leading,
@@ -556,13 +693,14 @@ impl Recording {
         else {
             return Err(Error::NoChannel(channel));
         };
-        let from = from.clamp(0, self.length.max(1) - 1);
-        let to = to.min(self.length);
-        let covering = self.blocks_covering(r, channel, from, to.max(from + 1))?;
+        let (from, to) = (self.first_within(from), to.min(self.length));
         let mut level = *initial;
         let mut out = Vec::new();
-        for (k, at) in covering.iter().enumerate() {
-            let block = self.block(r, channel, at)?;
+        let mut lacking = NotHere::default();
+        for (k, at) in blocks.iter().enumerate() {
+            let Some(block) = lacking.take(self.block(r, channel, at))? else {
+                continue;
+            };
             let BlockChannel::Digital { initial, edges, .. } = &block.data else {
                 return Err(Error::NoChannel(channel));
             };
@@ -581,6 +719,7 @@ impl Recording {
             let hi = lo + edges[lo..].partition_point(|&t| t < to);
             out.extend_from_slice(&edges[lo..hi]);
         }
+        lacking.done()?;
         Ok((level, out))
     }
 
@@ -678,8 +817,11 @@ impl Recording {
         if channel < stored {
             let runs = place.runs().ok_or(Error::NoChannel(channel))?;
             let (from, to) = (runs.tick(i0), runs.tick(i1 - 1) + 1);
+            let mut lacking = NotHere::default();
             for at in self.blocks_covering(r, channel, from, to)? {
-                let block = self.block(r, channel, &at)?;
+                let Some(block) = lacking.take(self.block(r, channel, &at))? else {
+                    continue;
+                };
                 let BlockChannel::Analog {
                     first_index,
                     values,
@@ -689,7 +831,8 @@ impl Recording {
                 };
                 let lo = i0.max(*first_index);
                 let hi = i1.min(first_index + values.len() as u64);
-                if hi > lo {
+                // Nothing past a block that isn't here, whose samples come first.
+                if hi > lo && lacking.none() {
                     f(
                         lo,
                         values,
@@ -697,7 +840,7 @@ impl Recording {
                     )?;
                 }
             }
-            return Ok(());
+            return lacking.done();
         }
         let values = {
             // A derived channel's samples are its operands' at the same indices, which share its
@@ -705,14 +848,14 @@ impl Recording {
             let (a, b, product) = self.product(channel - stored)?;
             let runs = place.runs().ok_or(Error::NoChannel(channel))?;
             let ticks = runs.tick(i0)..runs.tick(i1 - 1).saturating_add(1);
-            let (pa, pb) = (
-                self.place_over(r, a, ticks.clone())?,
-                self.place_over(r, b, ticks)?,
-            );
-            let (va, vb) = (
-                self.stored_values(r, a, &pa, i0, i1)?,
-                self.stored_values(r, b, &pb, i0, i1)?,
-            );
+            let (pa, pb) = both(
+                self.place_over(r, a, ticks.clone()),
+                self.place_over(r, b, ticks),
+            )?;
+            let (va, vb) = both(
+                self.stored_values(r, a, &pa, i0, i1),
+                self.stored_values(r, b, &pb, i0, i1),
+            )?;
             samples::product_values(product, &va, &vb).map_err(|what| {
                 DecodeError::Corrupt(format!(
                     "derived channel {}: {what}",
@@ -764,12 +907,18 @@ impl Recording {
                     out.push((0, Piece::Borrowed(self.strip(f, c)?)));
                 }
                 (Part::Blocks(li), Store::Finished(f)) => {
+                    let mut lacking = NotHere::default();
                     for row in self.rows_covering(r, f, c, li, b0, b1 + 1)? {
                         let block = self.overview_block(r, &row, |frame| {
-                            Ok(f.footer().decode_overview(c, li, &row, frame)?)
-                        })?;
-                        push(block, &mut out);
+                            let inflate = |f: &[u8], len| self.inflate(f, len);
+                            Ok(f.footer()
+                                .decode_overview_with(c, li, &row, frame, inflate)?)
+                        });
+                        if let Some(block) = lacking.take(block)? {
+                            push(block, &mut out);
+                        }
                     }
+                    lacking.done()?;
                 }
                 #[cfg(feature = "live")]
                 (Part::LiveBlocks(li), Store::Live(live)) => {

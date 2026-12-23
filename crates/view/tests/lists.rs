@@ -17,11 +17,11 @@ use escapement_tickwave_format::index::{Located, PAGE_HEAD};
 use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::record::{self, Kind};
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Answer, Cache, Query, Recording, probe};
+use escapement_tickwave_view::{Answer, Cache, Listed, Query, Recording, probe};
 
 mod common;
 
-use common::Counted;
+use common::{Counted, bare, handed};
 
 const A: usize = 0;
 const B: usize = 1;
@@ -319,6 +319,166 @@ fn a_query_reads_only_the_list_pages_its_span_needs_and_answers_as_the_whole_lis
 }
 
 use escapement_tickwave_view::spans::ChannelPlace;
+
+/// Where `got` starts in `all`, of which it is a run.
+fn run_in<T: PartialEq + std::fmt::Debug>(got: &[T], all: &[T], at: &str) -> usize {
+    let from = all.iter().position(|x| Some(x) == got.first());
+    let from = from.unwrap_or_else(|| panic!("{at}: {:?} is in the list", got.first()));
+    assert_eq!(got, &all[from..from + got.len()], "{at}");
+    from
+}
+
+/// `listed` over spans within a page, across two and at the list's ends: a run of the whole list
+/// that holds what the span needs, and an entry more at most either side.
+#[test]
+fn a_spans_listed_entries_are_those_it_needs_of_the_whole_list() {
+    let (file, length) = listed();
+    let (pa, pd) = (list_pages(&file, A), list_pages(&file, D));
+    let oracle = whole(&file);
+    let breaks = oracle.runs(A).unwrap().breaks;
+    let ChannelPlace::Digital { gaps, start, .. } = oracle.known(D).unwrap() else {
+        panic!("D is digital")
+    };
+    let rec = Recording::open(Arc::new(file.clone()), Cache::new(64 << 20)).unwrap();
+    let by = 777;
+    let moved = rec.moved(&[(A, by), (B, by), (D, by), (P, by)]).unwrap();
+    // How far a run from `from` of `n` entries reaches past what `keys` of the whole list need.
+    let more = |keys: &[i64], from: usize, n: usize, span: &Range<i64>, at: &str| {
+        let upto = keys.partition_point(|&k| k <= span.start);
+        let past = keys.partition_point(|&k| k < span.end).max(upto);
+        let need = upto.saturating_sub(2)..(past + 1).min(keys.len());
+        assert!(from <= need.start && from + n >= need.end, "{at}: {need:?}");
+        assert!(
+            from + 1 >= need.start && from + n <= need.end + 1,
+            "{at}: {need:?}, not {from}..{}",
+            from + n
+        );
+    };
+    let of_breaks: Vec<i64> = breaks.iter().map(|b| b.tick).collect();
+    let of_gaps: Vec<i64> = gaps.iter().map(|g| g.from).collect();
+    let mut ends = (0, 0);
+    for page in pa[1..].iter().chain(&pd[1..]).map(|p| p.0.entry.first) {
+        for span in [
+            page - 700..page + 700,
+            page..page + 1,
+            page + 60..page + 61,
+            page - 300..page - 1,
+            0..40,
+            40..page,
+            length - 90..length,
+            0..length,
+        ] {
+            for c in [A, P] {
+                let at = format!("channel {c}, {span:?}");
+                let got = rec.listed(c, span.clone()).unwrap();
+                let Some(Listed::Breaks { breaks: b, end, .. }) = &got else {
+                    panic!("{at}: {got:?}")
+                };
+                more(&of_breaks, run_in(b, breaks, &at), b.len(), &span, &at);
+                // The pages read reach the last run where the span is on the last page.
+                if let Some(end) = end {
+                    ends.0 += 1;
+                    assert_eq!(*end, oracle.known(c).unwrap().end(), "{at}");
+                }
+                assert!(end.is_some() || span.end < length, "{at}");
+                // Breaks are in the source's ticks, which a move leaves; the end is on the axis.
+                let shifted = moved.listed(c, span.start + by..span.end + by).unwrap();
+                let Some(Listed::Breaks {
+                    breaks: m, end: e, ..
+                }) = shifted
+                else {
+                    panic!("{at}: moved")
+                };
+                assert_eq!((&m, e), (b, end.map(|e| e + by)), "{at}: moved");
+            }
+            let at = format!("D, {span:?}");
+            let got = rec.listed(D, span.clone()).unwrap();
+            let Some(Listed::Gaps {
+                gaps: g, start: s, ..
+            }) = &got
+            else {
+                panic!("{at}: {got:?}")
+            };
+            more(&of_gaps, run_in(g, gaps, &at), g.len(), &span, &at);
+            if let Some(s) = s {
+                ends.1 += 1;
+                assert_eq!(*s, start, "{at}");
+            }
+            assert!(s.is_some() || span.start > 30, "{at}");
+            let shifted = moved.listed(D, span.start + by..span.end + by).unwrap();
+            let Some(Listed::Gaps {
+                gaps: m, start: s2, ..
+            }) = shifted
+            else {
+                panic!("{at}: moved")
+            };
+            let back = |g: &Gap| Gap {
+                from: g.from - by,
+                to: g.to - by,
+                level: g.level,
+            };
+            assert_eq!(m.iter().map(back).collect::<Vec<_>>(), *g, "{at}: moved");
+            assert_eq!(s2, s.map(|s| s + by), "{at}: moved");
+        }
+    }
+    assert!(ends.0 > 8 && ends.1 > 8, "{ends:?}");
+    // A channel whose header holds its list has none to give, nor one past the last.
+    let plain = common::open(&common::fixture("middle-gap.tickwave"));
+    assert_eq!(plain.listed(0, 0..700_000).unwrap(), None);
+    assert!(rec.listed(9, 0..1).is_err());
+}
+
+/// Over handed bytes, a channel's index pages come with its list's, and each block's frame with
+/// the list pages its ticks need: three rounds at most, where a page either side of those is needed.
+#[test]
+fn a_paged_channels_reads_over_handed_bytes_take_few_rounds() {
+    let (file, length) = listed();
+    let (oracle, pd) = (whole(&file), list_pages(&file, D));
+    let never = AtomicBool::new(false);
+    let mut most = 0;
+    for page in [pd[1].0.entry.first, pd[2].0.entry.first] {
+        for span in [
+            page - 700..page + 700,
+            page + 60..page + 100,
+            page - 100..page - 60,
+            0..length,
+        ] {
+            let (rec, held) = bare(&file);
+            let (from, to) = (span.start, span.end);
+            let (got, rounds) = handed(&file, &held, || rec.edges(D, from, to, &never));
+            let want = oracle.edges(D, from, to, &never).unwrap();
+            assert_eq!(got.unwrap(), want, "{span:?}");
+            assert!((2..=3).contains(&rounds.len()), "{span:?}: {rounds:?}");
+            most = most.max(rounds.len());
+        }
+    }
+    assert_eq!(most, 3, "a span that needs the page before its own");
+    // A narrow span in a block that runs on into the list's next page: that page comes with the
+    // block's frame, not after it.
+    let mut blocks = Vec::new();
+    let every = |b: escapement_tickwave_format::decode::BlockRef| {
+        blocks.push(b.start..b.end);
+        ControlFlow::Continue(())
+    };
+    oracle.visit_frames(D, 0..length, every).unwrap();
+    let mut crossing = 0;
+    for page in pd[1..].iter().map(|p| p.0.entry.first) {
+        let Some(block) = blocks
+            .iter()
+            .find(|b| b.start + 2_000 < page && page < b.end)
+        else {
+            continue;
+        };
+        crossing += 1;
+        let (from, to) = (page - 1_500, page - 1_000);
+        let (rec, held) = bare(&file);
+        let (got, rounds) = handed(&file, &held, || rec.edges(D, from, to, &never));
+        assert_eq!(got.unwrap(), oracle.edges(D, from, to, &never).unwrap());
+        let lens: Vec<usize> = rounds.iter().map(Vec::len).collect();
+        assert_eq!(lens, [2, 2], "{block:?}, across {page}: {rounds:?}");
+    }
+    assert!(crossing > 0, "no block of D's runs across two list pages");
+}
 
 /// The extent reads at most the pages of each list's last run; a sketch reads nothing past the
 /// footer, its channels with lists in pages drawn without their gaps and breaks.
