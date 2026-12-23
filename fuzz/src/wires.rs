@@ -529,13 +529,19 @@ pub fn uart(c: &Case) {
     uart_with(c, &Mode::Plain)
 }
 
-/// A UART at 1 to 40 ticks a bit, of any format. A case's line starts at either level, so it is
-/// read uninverted.
+/// A UART of any format, at 1 to 9 ticks a bit or measured. A case's line starts at either level, so
+/// it is read uninverted.
 pub fn uart_with(c: &Case, mode: &Mode) {
     let (source, window, local) = wires(c, 1, None);
     let digit = |place: u8, of: usize| usize::from(c.setting / place) % of;
     let choice = |of: &[&'static str], k: usize| Setting::Name(of[k].into());
-    let baud = [1_000_000_000, 300_000_000, 115_200_000, 25_000_000][digit(75, 4)];
+    let rate = match digit(75, 4) {
+        0 => ("measure", Setting::Flag(true)),
+        k => (
+            "baud",
+            Setting::Int([300_000_000, 115_200_000, 1_000_000_000][k - 1]),
+        ),
+    };
     let mut h = Host::default();
     let u = h
         .add(
@@ -549,7 +555,7 @@ pub fn uart_with(c: &Case, mode: &Mode) {
                 uart::Uart::restorer(window),
             ),
             &[
-                ("baud", Setting::Int(baud)),
+                rate,
                 ("data", Setting::Int(5 + digit(1, 5) as i64)),
                 (
                     "parity",

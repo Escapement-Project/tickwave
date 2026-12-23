@@ -74,6 +74,31 @@ fn noise(seed: u64, len: usize) -> Vec<u8> {
         .collect()
 }
 
+/// Text on a UART's line, 8N1 at 8.68 ticks a bit, read as `setting` says: a `Case` as its
+/// `Arbitrary` reads one. Noise holds no run of bytes to measure a rate from.
+fn uart_text(setting: u8) -> Vec<u8> {
+    let (mut at, mut high, mut last) = (100.0f64, true, 0);
+    // One line, high at first, and each step between its edges after a 1.
+    let mut out = vec![1, 1];
+    for byte in b"boot ok\r\nadc=1234 temp 23.5\r\n".repeat(2) {
+        let data = (0..8).map(|k| byte >> k & 1 == 1);
+        for level in [false].into_iter().chain(data).chain([true]) {
+            if level != high {
+                let edge = at.ceil() as i64;
+                out.extend([1, (edge - last - 1) as u8]);
+                (high, last) = (level, edge);
+            }
+            at += 8.68;
+        }
+    }
+    // No more steps, no gaps and no more lines; its end, windows of 100 ticks, from the start.
+    out.extend([0, 0, 0]);
+    out.extend((at as u16 + 200).to_le_bytes());
+    out.extend(100u16.to_le_bytes());
+    out.extend([0, 0, setting]);
+    out
+}
+
 /// The lengths of the structured targets' seeds.
 const NOISE: [usize; 4] = [64, 512, 4096, 16384];
 
@@ -438,6 +463,11 @@ fn main() {
             c.put(target, name, bytes);
         }
     }
+    // 8N1 measured, and at the rate it was sent at.
+    let text = [("text-measured", 3), ("text", 153)].map(|(n, s)| (n.to_owned(), uart_text(s)));
+    for (name, bytes) in &text {
+        c.put("decode_uart", name, bytes);
+    }
     // The restore target's, from no fixture: states the decoders wrote on their targets' seeds,
     // and on a sample of their local corpora, where those are there.
     for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag", "decode_uart"]
@@ -445,6 +475,9 @@ fn main() {
         .enumerate()
     {
         let mut cases = noise.clone();
+        if *target == "decode_uart" {
+            cases.extend(text.clone());
+        }
         if let Ok(d) = fs::read_dir(repo.join("fuzz/corpus").join(target)) {
             let mut local: Vec<PathBuf> = d.flatten().map(|e| e.path()).collect();
             local.sort();
