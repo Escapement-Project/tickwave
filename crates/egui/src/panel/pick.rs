@@ -6,7 +6,8 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Button, Id, Key, Popup, PopupCloseBehavior, Response, RichText, TextEdit, TextFormat, Ui,
+    Button, Id, Key, Popup, PopupCloseBehavior, Response, RichText, Role, TextEdit, TextFormat, Ui,
+    WidgetInfo,
 };
 use escapement_tickwave_present::rank;
 
@@ -223,6 +224,11 @@ pub(crate) fn filtered(
                         }
                     })
                     .inner;
+                // By its text the row's name would run the two together.
+                if let (None, Some(hint)) = (choice.ticked, choice.hint) {
+                    let name = format!("{}, {hint}", choice.label);
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                }
                 if r.hovered() {
                     t.lit = i;
                 }

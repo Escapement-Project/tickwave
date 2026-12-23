@@ -8,5 +8,6 @@
 /fixtures/*.bundle.tickwave
 /fixtures/*.record.tickwave
 /fixtures/swd-long.tickwave
+/fixtures/uart.tickwave
 /fixtures/render-*.svg
 /fixtures/render-*.png

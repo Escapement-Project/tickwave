@@ -236,13 +236,14 @@ the SWD decoder's annotations of `identify-swd.tickwave` with its `recording_id`
 files include. Where the converter is built, it writes `identify-swd.bundle.tickwave` and
 `roles.bundle.tickwave`, the recording with each sidecar bundled. It also writes, where the
 converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a VCD in blocks of
-4 KiB, 381 KB, so that its blocks lie past an open's first read. And it writes decode records into
-recordings with `tickwave decode --record`: `decoding.record.tickwave` with
-`decoding.bundle.tickwave`'s own table, `swd-long.record.tickwave` with SWD, and
-`jtag-dap.record.tickwave` and `cjtag.record.tickwave` with the recipes above. For persistence
-views it writes `persistence.bundle.tickwave`, `swd-long.tickwave` with an SWD table and three
-views bundled, and `persistence-analog.bundle.tickwave`, the overlaid rails of `overlaid.tickwave`
-with two.
+4 KiB, 381 KB, so that its blocks lie past an open's first read. From another VCD it writes
+`uart.tickwave`, a UART's two directions at 115,200 baud: two lines of text on TX, and an answer on
+RX with one framing error in it. And it writes decode records into recordings with
+`tickwave decode --record`: `decoding.record.tickwave` with `decoding.bundle.tickwave`'s own table,
+`swd-long.record.tickwave` with SWD, and `jtag-dap.record.tickwave` and `cjtag.record.tickwave` with
+the recipes above. For persistence views it writes `persistence.bundle.tickwave`,
+`swd-long.tickwave` with an SWD table and three views bundled, and
+`persistence-analog.bundle.tickwave`, the overlaid rails of `overlaid.tickwave` with two.
 
 `scripts/swd-annotations.ts` decodes SWD in a `.tickwave` (through the same WASM code, in Node) or a
 `.tickwavefx`: line resets, the JTAG-to-SWD select, and each transfer with its request, acknowledge
@@ -710,11 +711,13 @@ analysis's items, zoomed out, the List says to zoom in to list them.
 
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
 dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
-string or a log read from the target reads as it is. A line longer than the panel is wide goes on
-in the rows under it, which give no time. Text's ⋯ menu copies the text whole, a line a line, its
-start's time then its text, tab-separated, or downloads the same as `mem.txt`, named after the
-analysis's id. What the tabs say of the items comes from the decode, as the native renderer's panel
-has it.
+string or a log read from the target reads as it is. So do a UART's bytes, in the order its line
+sent them. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
+other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
+than the panel is wide goes on in the rows under it, which give no time. Text's ⋯ menu copies the
+text whole, a line a line, its start's time then its text, tab-separated, or downloads the same as
+`mem.txt`, named after the analysis's id. What the tabs say of the items comes from the decode, as
+the native renderer's panel has it.
 
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
 Add decoder…, after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.
@@ -727,23 +730,25 @@ dialog, as Cancel does.
 
 Add decoder… opens the dialog on a list of what can be added, filtered as the reader types: a
 decoder reading the recording's channels, a decoder that reads an analysis already there, and a
-preset stack. The decode ranks what's typed, as the native renderer's lists rank it, and marks the
-letters that matched, and with nothing typed, the picks made on the page come first. A decoder on an
-analysis is offered while it doesn't read that analysis already, and a stack while not all of it is
-there. Under the list are the sidecar's aliases of items whose analysis the view doesn't decode,
-with where each stands.
+preset, which adds several decoders at once. Beside a preset's name, the list says what it is: "a
+stack" where one of its decoders reads another, and otherwise how many it adds side by side, as "2
+decoders" for a UART's two directions. The decode ranks what's typed, as the native renderer's lists
+rank it, and marks the letters that matched, and with nothing typed, the picks made on the page come
+first. A decoder on an analysis is offered while it doesn't read that analysis already, and a preset
+while not all of it is there. Under the list are the sidecar's aliases of items whose analysis the
+view doesn't decode, with where each stands.
 
 Picking one shows its form in the same dialog, as "Add SWD". Each port is a dropdown of the
-recording's channels, each named with its edges in all. Each setting is one control under its
-label, as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a
-choice a dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each
-with its default and what it does beside it. A stack's form has a section for each decoder. A form
-starts each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC or clock) that no
-channel is named for starts on the channel with clearly the most edges, at least twice any other's.
-Save adds it, and so does Enter in a field, but Save waits for every port that needs a channel.
-Cancel or Escape closes the dialog, and Reset puts every setting at its default. One added that's
-there already, the same decoder on the same inputs, is refused, saying so, and the analyses of a
-stack that are there already are the ones the rest of it reads.
+recording's channels, each named with its edges in all. Each setting is one control under its label,
+as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a choice a
+dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each with its
+default and what it does beside it. A preset's form has a section for each decoder. A form starts
+each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC or clock) that no channel
+is named for starts on the channel with clearly the most edges, at least twice any other's. Save
+adds it, and so does Enter in a field, but Save waits for every port that needs a channel. Cancel or
+Escape closes the dialog, and Reset puts every setting at its default. One added that's there
+already, the same decoder on the same inputs, is refused, saying so. A preset adds those of its
+analyses that aren't there yet, and in a stack they read the ones that are.
 
 A track's name opens the dialog on its analysis's form. The form also says the decoder and what it
 reads, and what the analysis takes from the decode record, in plain words with the worker's on

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
+and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
+or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
+such as the first ones of a capture that starts inside a byte. The panel's Text tab shows the bytes
+as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
+for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
+
 A page reads a recording and its bundled annotations through the view crate, as the native viewer
 does, in place of TypeScript of its own. What a view shows is the same, except that a page refuses
 to read a recording's annotations past 256 MiB of them. Where a channel's gaps or breaks are in

@@ -261,6 +261,10 @@ editor closed, and the change stays in the view only. Where the recording's deco
 give an analysis, a line above the plot says which one decodes from the start, how far it has come
 and why; point at it for the record's own words.
 
+The list, the forms and the tracks work as they do in the browser, so [the viewer's
+page](viewer.md#decoding) covers them, and [Reading a UART](viewer.md#reading-a-uart) takes you
+through a serial line.
+
 Select a decoded item in its track to inspect it in the Selected, List and Text panel, and
 double-click it to zoom to it. Choose A to B in List to see decoded items between the cursors. Each
 tab's ⋯ menu can save what it copies, in a file named after the analysis: the List's rows as TSV,
