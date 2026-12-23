@@ -1,0 +1,16 @@
+# A UART's two directions, each decoded on its own, from a recording's TX and RX: 115,200 baud,
+# 8 data bits, no parity and 1 stop bit, which each analysis's settings change.
+
+[[decode]]
+id = "uart-tx"
+decoder = "uart"
+version = 1
+label = "UART TX"
+inputs = { line = "TX" }
+
+[[decode]]
+id = "uart-rx"
+decoder = "uart"
+version = 1
+label = "UART RX"
+inputs = { line = "RX" }
