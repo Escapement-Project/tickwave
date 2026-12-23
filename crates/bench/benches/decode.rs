@@ -11,6 +11,8 @@
 //!   groups.
 //! - `clock_jitter`: the clock over 40 bursts of 5,000 periods, each one of 16 lengths in no
 //!   order: a burst holding more lengths than a few.
+//! - `clock_slow`: the clock over 2,000 periods of 1 ms, each longer than the windows it asks for,
+//!   read as a viewer reads: per read and turn.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -27,8 +29,8 @@ use std::sync::atomic::AtomicBool;
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::cjtag_wires;
 use escapement_tickwave_decode::{
-    Host, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Source, SourceError, Span,
-    Status, Store, Tick, TickLength, Window, name,
+    Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Source,
+    SourceError, Span, Status, Store, Tick, TickLength, Window, name,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, sessions, swd};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
@@ -192,11 +194,13 @@ impl Source for Clock {
         &mut self,
         from: Tick,
         upto: Tick,
-        _: usize,
+        most: usize,
         _: &AtomicBool,
     ) -> Result<Option<Window>, SourceError> {
-        let mut w = Window::new(from, upto);
         let before = self.edges.partition_point(|&e| e < from);
+        let full = self.edges.get(before.saturating_add(most));
+        let upto = full.map_or(upto, |&e| e.min(upto));
+        let mut w = Window::new(from, upto);
         w.events.push(Observed::Start {
             port: 0,
             level: (from > 0).then_some(before % 2 == 1),
@@ -386,7 +390,7 @@ fn clock_host(_: ()) -> Host {
         }
         at += 6_000;
     }
-    clock_over(edges, at)
+    clock_over(HostOptions::default(), edges, at)
 }
 
 #[library_benchmark]
@@ -398,8 +402,8 @@ fn clock_bursts(mut h: Host) -> Host {
 }
 
 /// The clock alone over `edges`, ending at `end`, counting its items only.
-fn clock_over(edges: Vec<Tick>, end: Tick) -> Host {
-    let mut h = Host::default();
+fn clock_over(options: HostOptions, edges: Vec<Tick>, end: Tick) -> Host {
+    let mut h = Host::new(options);
     h.add(
         name("clock"),
         clock::definition(),
@@ -430,12 +434,26 @@ fn jitter_host(_: ()) -> Host {
         }
         at += 6_000;
     }
-    clock_over(edges, at)
+    clock_over(HostOptions::default(), edges, at)
 }
 
 #[library_benchmark]
 #[bench::counted(args = ((),), setup = jitter_host)]
 fn clock_jitter(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// 2,000 periods of 1 ms.
+fn slow_host(_: ()) -> Host {
+    let edges = (0..2_000).flat_map(|k| [k * 1_000_000 + 100, k * 1_000_000 + 500_100]);
+    clock_over(HostOptions::filling(), edges.collect(), 2_000_000_000)
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = slow_host)]
+fn clock_slow(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);
     h
@@ -635,6 +653,7 @@ library_benchmark_group!(
         sessions_session,
         clock_bursts,
         clock_jitter,
+        clock_slow,
         track_frame,
         driver_paint,
         summary_rows
