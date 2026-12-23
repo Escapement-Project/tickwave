@@ -1,6 +1,6 @@
 // The decoder dialog: one modal dialog for a decoder's ports and settings, adding and editing.
 // "Add decoder…" opens it on a list filtered as the reader types over the wire decoders, the
-// decoders that read an analysis here and the preset stacks; a pick shows its form in the same
+// decoders that read an analysis here and the presets; a pick shows its form in the same
 // dialog. A track's name opens it on that analysis's form, which also says what the analysis is,
 // where its result comes from, what it has decoded or why nothing, and where each alias of its items
 // stands. The form gives each port a channel dropdown with its edges and each setting one control
@@ -363,7 +363,7 @@ export class DecoderDialog {
     field.dataset.key = "find";
     field.spellcheck = false;
     field.setAttribute("role", "combobox");
-    field.setAttribute("aria-label", "Find a decoder or a stack");
+    field.setAttribute("aria-label", "Find a decoder or a preset");
     field.setAttribute("aria-autocomplete", "list");
     field.setAttribute("aria-controls", "decoder-dialog-options");
     field.setAttribute("part", "decoder-dialog-find");

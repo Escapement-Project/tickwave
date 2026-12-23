@@ -455,7 +455,7 @@ impl<'a> Dialog<'a> {
                 id,
                 text: self.text("Add decoder"),
                 width: 0.0,
-                name: "Find a decoder or a stack",
+                name: "Find a decoder or a preset",
                 choices: &choices,
                 first: &first,
                 multi: false,
