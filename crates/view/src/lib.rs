@@ -9,6 +9,7 @@ mod bytes;
 mod cache;
 pub mod columns;
 pub mod cursor;
+mod held;
 mod js;
 mod markers;
 pub mod notes;
@@ -33,6 +34,7 @@ pub mod time;
 pub use bytes::Bytes;
 pub use cache::Cache;
 pub use escapement_tickwave_format as format;
+pub use held::{Fetch, Held};
 pub use markers::{Marker, MarkerCursor, Page, Paint};
 pub use periods::Periods;
 pub use query::{
