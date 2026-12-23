@@ -33,9 +33,21 @@ missing, where it called it no recording.
 `tickwave` and the native viewer keep a file's permissions when they write over it, follow a link to
 it, and leave the files beside it alone. If you ran `tickwave decode --record` on a recording only
 you could read, check its permissions: others may be able to read it. Runs that write one file at
-the same moment all succeed. Where a file can't be replaced because its folder takes no new file,
-the error says so. A `tickwave repair` that fails leaves a recording already at its output as it
-was. The native viewer saves a sidecar that is a link.
+the same moment all succeed. A `tickwave repair` that fails leaves a recording already at its output
+as it was.
+
+`tickwave` refuses to write to a file you may not write to, to a file the same command reads, and to
+a stream such as `/dev/stdout`. `tickwave render` writes to standard output without `-o`. The native
+viewer's Save refuses the capture or recording it's saving from. Where a file can't be replaced
+because its folder takes no new file, the error says so.
+
+If another recording takes a recording's name while `tickwave decode --record` runs on it, the
+command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
+bundled into the recording meanwhile stays.
+
+An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
+is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
+a link.
 
 ## v0.3.0
 
