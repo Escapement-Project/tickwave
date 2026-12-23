@@ -411,11 +411,20 @@ export class TickwaveView extends TickwaveElement {
       openMark: true,
       noteRules: false,
       labelPx: 12,
+    }, {
+      onError: (e) => this.fail(e),
+      onRange: () => this.#layout(true),
+      onRecovered: (m) => this.forgetProblem(m),
+      onStall: (ms) => this.waiting(ms),
+      onDraw: () => {
+        this.#followFit();
+        this.#decoding.followTrackNames();
+        this.#drawn();
+        this.#rehover();
+        this.#editor.placeTrims();
+        this.#prober.probeIfMoved();
+      },
     });
-    this.#plot.onError = (e) => this.fail(e);
-    this.#plot.onRange = () => this.#layout(true);
-    this.#plot.onRecovered = (m) => this.forgetProblem(m);
-    this.#plot.onStall = (ms) => this.waiting(ms);
     this.#decoding = new Decoding({
       element: this,
       root: this.root,
@@ -528,14 +537,6 @@ export class TickwaveView extends TickwaveElement {
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
-    this.#plot.onDraw = () => {
-      this.#followFit();
-      this.#decoding.followTrackNames();
-      this.#drawn();
-      this.#rehover();
-      this.#editor.placeTrims();
-      this.#prober.probeIfMoved();
-    };
     this.#resize = new ResizeObserver(() => this.#sized());
     const on = (sel: string, f: () => void) => this.root.querySelector(sel)!.addEventListener("click", f);
     on(".toggle", () => {
@@ -1104,8 +1105,7 @@ export class TickwaveView extends TickwaveElement {
     const shown = this.#decoding.annotationsOf(l);
     const annotated = this.#plot.annotations !== shown;
     if (annotated) {
-      this.#plot.annotations = shown;
-      this.#plot.aliasNotes = this.#decoding.aliasNotes();
+      this.#plot.annotate(shown, this.#decoding.aliasNotes());
       this.storedColourChanged();
       this.#renderKey();
       this.#plot.focus = null;
@@ -1979,8 +1979,7 @@ export class TickwaveView extends TickwaveElement {
       this.#hoverBox = null;
       this.#hoverColumn = null;
       this.#decoding.placeWash();
-      this.#plot.hoverItem = null;
-      this.#decoding.placeBoxWash();
+      this.#decoding.hover(null);
       if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null) {
         this.#plot.hoverRow = null;
         this.#plot.hoverNote = null;
@@ -2091,17 +2090,14 @@ export class TickwaveView extends TickwaveElement {
     const column = counted && hit.area === "track" ? { analysis: hit.analysis, ...counted } : null;
     this.#hoverBox = box;
     this.#plotBox.style.cursor = note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
-    const was = this.#plot.hoverItem;
+    const was = this.#decoding.hoverItem;
     const item = box && { analysis: box.analysis, key: box.key, start: box.start };
     const wasColumn = this.#hoverColumn;
     if (wasColumn !== column && !(wasColumn && column && wasColumn.analysis === column.analysis && wasColumn.start === column.start)) {
       this.#hoverColumn = column;
       this.#decoding.placeWash();
     }
-    if (!sameItem(was, item)) {
-      this.#plot.hoverItem = item;
-      this.#decoding.placeBoxWash();
-    }
+    if (!sameItem(was, item)) this.#decoding.hover(item);
     if (row !== this.#plot.hoverRow || note !== this.#plot.hoverNote) {
       this.#plot.hoverRow = row;
       this.#plot.hoverNote = note;

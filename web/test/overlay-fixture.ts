@@ -5,7 +5,7 @@ import { MemorySource } from "../src/memory-source.ts";
 import { Plot } from "../src/render/plot.ts";
 import type { Overlay } from "../src/render/overlay.ts";
 import type { Palette } from "../src/palette.ts";
-import { browser, context, frames, type Drawn } from "./plot-stub.ts";
+import { browser, context, frames, host, type Drawn } from "./plot-stub.ts";
 
 export const TRACE = "#111111";
 export const INK2 = "#222222";
@@ -80,7 +80,7 @@ export async function drawn(
     openMark: true,
     noteRules: false,
     labelPx: 11,
-  });
+  }, { ...host(), onRange: () => plot.resize(800, null) });
   plot.palette = palette;
   // The samples V5 and V3 lost before their first, as a recording's header says.
   const read = await s.info();
@@ -89,7 +89,6 @@ export async function drawn(
   plot.overlays = overlays;
   set?.(plot);
   plot.view = { start: 0, end: info.length };
-  plot.onRange = () => plot.resize(800, null);
   plot.resize(800, null);
   await frames(frame, 40);
   d.texts.length = 0;

@@ -8,13 +8,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemorySource } from "../src/memory-source.ts";
-import { Plot } from "../src/render/plot.ts";
+import { Plot, type PlotHost } from "../src/render/plot.ts";
 import { formatMarks } from "../src/readouts.ts";
 import type { Palette } from "../src/palette.ts";
-import { browser, context, frames } from "./plot-stub.ts";
+import { browser, context, frames, host } from "./plot-stub.ts";
 
 /** A plot over `source`'s channels `shown`, its view the whole recording. */
-async function plotOf(source: MemorySource, shown: number[], texts: string[]): Promise<Plot> {
+async function plotOf(source: MemorySource, shown: number[], texts: string[], told: PlotHost): Promise<Plot> {
   const plot = new Plot({ getContext: () => context({ texts, strokes: [] }), style: {}, width: 0, height: 0 } as unknown as HTMLCanvasElement, {
     axis: false,
     lanes: 0,
@@ -23,7 +23,7 @@ async function plotOf(source: MemorySource, shown: number[], texts: string[]): P
     openMark: true,
     noteRules: false,
     labelPx: 11,
-  });
+  }, told);
   plot.palette = palette;
   const info = await source.info();
   plot.setRecording(source, info, shown);
@@ -51,16 +51,16 @@ const analog = (name: string, n: number, f: (i: number) => number) => ({
   values: Float64Array.from({ length: n }, (_, i) => f(i)),
 });
 
-/** Lays `plot` out as the element does, again whenever it asks (`onRange`), and keeps the names
- * column of every frame it draws. */
-function laidOut(plot: Plot): { said: () => number; drawn: number[] } {
+/** Lays `plot` out as the element does, again whenever it asks `told`, its host (`onRange`), and
+ * keeps the names column of every frame it draws. */
+function laidOut(plot: Plot, told: ReturnType<typeof host>): { said: () => number; drawn: number[] } {
   let said = 0;
   const drawn: number[] = [];
-  plot.onRange = () => {
+  told.onRange = () => {
     said++;
     plot.resize(800, null);
   };
-  plot.onDraw = () => void drawn.push(plot.layout!.plotLeft);
+  told.onDraw = () => void drawn.push(plot.layout!.plotLeft);
   plot.resize(800, null);
   return { said: () => said, drawn };
 }
@@ -72,9 +72,10 @@ test("until an analog row's base is in, nothing is drawn and the canvas keeps it
     { levels: [64, 1024], latency: 5 },
   );
   const texts: string[] = [];
-  const plot = await plotOf(source, [0], texts);
+  const told = host();
+  const plot = await plotOf(source, [0], texts, told);
   const [vdd] = plot.tracks;
-  const { said, drawn } = laidOut(plot);
+  const { said, drawn } = laidOut(plot, told);
   const held = plot.layout!;
   assert.equal(held.rows[0].range, undefined);
   assert.equal(plot.wholeRange(vdd), null);
@@ -123,8 +124,9 @@ test("shown another analog channel, the plot keeps the canvas and draws nothing 
     { levels: [64, 1024], latency: 5 },
   );
   const texts: string[] = [];
-  const plot = await plotOf(source, [0], texts);
-  const { said, drawn } = laidOut(plot);
+  const told = host();
+  const plot = await plotOf(source, [0], texts, told);
+  const { said, drawn } = laidOut(plot, told);
   await frames(frame, 40);
   assert.equal(said(), 1);
   const before = { left: plot.layout!.plotLeft, width: plot.canvas.width, height: plot.canvas.height, style: plot.canvas.style.height };
@@ -168,10 +170,11 @@ test("a row whose base comes back null, with no overview, shows its name alone, 
     { levels: [], latency: 5 },
   );
   const texts: string[] = [];
-  const plot = await plotOf(source, [0], texts);
+  const told = host();
+  const plot = await plotOf(source, [0], texts, told);
   const [vdd] = plot.tracks;
   plot.view = { start: 10_000, end: 12_000 };
-  const { said, drawn } = laidOut(plot);
+  const { said, drawn } = laidOut(plot, told);
   await frames(frame, 40);
   // The base came back null: laid out once more, drawn, with no range.
   assert.ok(vdd.baseSettled);
@@ -206,8 +209,9 @@ test("a base that comes back null lets the layout go, though no other read has c
   );
   source.samples = () => new Promise(() => {});
   const texts: string[] = [];
-  const plot = await plotOf(source, [0], texts);
-  const { said, drawn } = laidOut(plot);
+  const told = host();
+  const plot = await plotOf(source, [0], texts, told);
+  const { said, drawn } = laidOut(plot, told);
   assert.ok(frame());
   await new Promise((r) => setTimeout(r, 40));
   while (frame());
@@ -231,10 +235,11 @@ test("a row whose base fails is in, for the plot's layout: it draws, the row its
   };
   source.samples = () => new Promise(() => {});
   const texts: string[] = [];
-  const plot = await plotOf(source, [0], texts);
+  const told = host();
+  const plot = await plotOf(source, [0], texts, told);
   const errors: unknown[] = [];
-  plot.onError = (e) => void errors.push(e);
-  const { said, drawn } = laidOut(plot);
+  told.onError = (e) => void errors.push(e);
+  const { said, drawn } = laidOut(plot, told);
   assert.ok(frame());
   await new Promise((r) => setTimeout(r, 40));
   while (frame());
@@ -257,10 +262,11 @@ test("a base still out after 5 s puts up the stall notice, though nothing is dra
   const overview = source.overview.bind(source);
   source.overview = (c, s, e, maxBucket, signal) => (maxBucket === Infinity ? new Promise(() => {}) : overview(c, s, e, maxBucket, signal));
   const texts: string[] = [];
-  const plot = await plotOf(source, [0], texts);
+  const told = host();
+  const plot = await plotOf(source, [0], texts, told);
   const stalls: (number | null)[] = [];
-  plot.onStall = (ms) => void stalls.push(ms);
-  const { drawn } = laidOut(plot);
+  told.onStall = (ms) => void stalls.push(ms);
+  const { drawn } = laidOut(plot, told);
   await new Promise((r) => setImmediate(r));
   assert.equal(plot.tracks[0].busy, false);
   assert.ok(frame());
@@ -278,8 +284,9 @@ test("however many rows' bases land between two frames, the plot says so once, a
   const channels = Array.from({ length: 40 }, (_, k) => analog(`A${k}`, 40_000, (i) => k + Math.sin(i / 30)));
   const source = new MemorySource({ title: "a", timebase: { num: 1e6, den: 1 }, length: 400_000, channels }, { levels: [64, 1024], latency: 5 });
   const texts: string[] = [];
-  const plot = await plotOf(source, channels.map((_, k) => k), texts);
-  const { said } = laidOut(plot);
+  const told = host();
+  const plot = await plotOf(source, channels.map((_, k) => k), texts, told);
+  const { said } = laidOut(plot, told);
   assert.ok(frame());
   await new Promise((r) => setTimeout(r, 60));
   assert.ok(plot.tracks.every((t) => plot.wholeRange(t)));

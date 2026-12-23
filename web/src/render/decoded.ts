@@ -90,6 +90,30 @@ export interface DecodedPaint {
   readonly provisional: boolean;
 }
 
+/** What a decode draws on the plot, replaced whole: its tracks as it bound them, and what it last
+ * answered for them. */
+export interface Decoded {
+  /** A decode's tracks, one an analysis, as it bound them: their rows are laid out under the
+   * channel rows. */
+  readonly specs: readonly TrackSpec[];
+  /** The places in `specs` in the order the tracks lay out, top down: each place once.
+   * Null lays them out in their places' order. */
+  readonly order: readonly number[] | null;
+  /** While the reader moves a track by its grip: the order the tracks lay out in meanwhile, in
+   * place of `order`, and the ids of those drawn faded, at the place they would land. */
+  readonly preview: { readonly order: readonly number[]; readonly faded: ReadonlySet<string> } | null;
+  /** What each track draws, as the decode last answered for it. */
+  readonly answers: readonly (TrackAnswer | null)[];
+  /** What the tracks drew before the last answer, drawn under it outside its window while the
+   * view eases out of what it drew, so it draws no less there than it did. */
+  readonly kept: KeptAnswers | null;
+  /** The channels a decode paints by who drives them, each with each analysis's paint, in the
+   * decode's order: a later analysis's drawn over an earlier one's where both paint. */
+  readonly paint: ReadonlyMap<string, readonly DecodedPaint[]>;
+}
+
+export const NOTHING_DECODED: Decoded = { specs: [], order: null, preview: null, answers: [], kept: null, paint: new Map() };
+
 /** A box drawn this frame, for the pointer to find. */
 export interface Box {
   readonly analysis: number;

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import type { Annotation, Resolved } from "../src/annotations.ts";
 import { Plot, type Layout } from "../src/render/plot.ts";
 import type { Track } from "../src/render/track.ts";
+import { host } from "./plot-stub.ts";
 
 /** Annotations whose list counts the walks over it. */
 function counted(list: Partial<Annotation>[]): { annotations: Resolved; walks: () => number } {
@@ -19,14 +20,17 @@ function counted(list: Partial<Annotation>[]): { annotations: Resolved; walks: (
   return { annotations: { byTime } as unknown as Resolved, walks: () => walks };
 }
 
+/** Puts `value` in place of the tracks or the layout `plot` makes itself, from a recording. */
+const give = <K extends "tracks" | "layout">(plot: Plot, key: K, value: Plot[K]) => Object.defineProperty(plot, key, { value, configurable: true });
+
 const tracks = (...names: string[]) => names.map((name) => ({ channel: { name } })) as unknown as Track[];
 
 test("the lane says its words only with no annotation on a shown channel, and walks the list only when that may have changed", () => {
-  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never);
-  plot.layout = { laneHeight: 58 } as Layout;
+  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never, host());
+  give(plot, "layout", { laneHeight: 58 } as Layout);
   const { annotations, walks } = counted([{ id: "on-swdio", channels: ["SWDIO"] }]);
-  plot.annotations = annotations;
-  plot.tracks = tracks("SWCLK");
+  plot.annotate(annotations);
+  give(plot, "tracks", tracks("SWCLK"));
   // While the annotations load: no words, and no walk.
   assert.equal(plot.laneSays(), null);
   assert.equal(walks(), 0);
@@ -35,31 +39,31 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   for (let i = 0; i < 5; i++) assert.equal(plot.laneSays(), "No annotations on the channels shown");
   assert.equal(walks(), 1);
   // Another set of channels, the same names in new tracks: no walk; SWDIO shown: one, and no words.
-  plot.tracks = tracks("SWCLK");
+  give(plot, "tracks", tracks("SWCLK"));
   plot.laneSays();
   assert.equal(walks(), 1);
-  plot.tracks = tracks("SWCLK", "SWDIO");
+  give(plot, "tracks", tracks("SWCLK", "SWDIO"));
   assert.equal(plot.laneSays(), null);
   plot.laneSays();
   assert.equal(walks(), 2);
   // Another list, as a reannotate makes: walked again.
   const again = counted([{ id: "on-swdio", channels: ["SWDIO"] }]);
-  plot.annotations = again.annotations;
-  plot.tracks = tracks("SWCLK");
+  plot.annotate(again.annotations);
+  give(plot, "tracks", tracks("SWCLK"));
   assert.equal(plot.laneSays(), "No annotations on the channels shown");
   assert.equal(again.walks(), 1);
   // A recording-wide annotation falls on every channel.
   const wide = counted([{ id: "all", channels: null }]);
-  plot.annotations = wide.annotations;
+  plot.annotate(wide.annotations);
   assert.equal(plot.laneSays(), null);
   // No lane laid out: nothing to say.
-  plot.annotations = annotations;
-  plot.layout = { laneHeight: 0 } as Layout;
+  plot.annotate(annotations);
+  give(plot, "layout", { laneHeight: 0 } as Layout);
   assert.equal(plot.laneSays(), null);
 });
 
 test("a note's text is its number, then its label, an empty label as none", () => {
-  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never);
+  const plot = new Plot({ getContext: () => ({}) } as unknown as HTMLCanvasElement, {} as never, host());
   const note = (id: string, label: string | null, values: Record<string, string> | null) =>
     ({ id, start: 5, end: null, label, values }) as Annotation;
   const notes = plot.noteIns([note("both", "Reset", { number: "3" }), note("empty", "", { number: "4" }), note("label", "Attach", null), note("none", null, null)]);
