@@ -41,7 +41,7 @@ pub struct Origin {
 
 /// What Save converts the capture with: the list's settings and the view's moves and trims, as the
 /// Open page's Save sends them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Chosen {
     /// Each channel taken, its name in the capture and its name as typed, in the list's order.
     pub channels: Vec<(String, String)>,
@@ -56,6 +56,9 @@ pub struct Chosen {
     /// Each channel moved, by its name as typed, by a time as Save's settings write one.
     pub offsets: Vec<(String, String)>,
     pub keeps: Vec<Keep>,
+    /// Where there are keeps, the `begin_s` of the first conversion, whose axis the view shows and
+    /// their times are on.
+    pub keeps_begin_s: Option<f64>,
 }
 
 impl Chosen {
@@ -75,6 +78,7 @@ impl Chosen {
             units: Vec::new(),
             offsets: Vec::new(),
             keeps: Vec::new(),
+            keeps_begin_s: None,
         }
     }
 
@@ -87,6 +91,7 @@ impl Chosen {
             units: self.units.clone(),
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
+            keeps_begin_s: self.keeps_begin_s,
         }
     }
 }
@@ -352,17 +357,18 @@ fn carried(
         })
         .collect();
     let (tables, _) = annotations::analyses(&hand, &[], &from);
-    let origin = |h: &Header| h.sources.first().map_or(0, |s| s.origin);
+    let axis = |h: &Header| {
+        let source = h.sources.first();
+        Axis {
+            timebase: h.timebase,
+            origin: source.map_or(0, |s| s.origin),
+            begin_s: source.and_then(|s| s.begin_s).unwrap_or(0.0),
+        }
+    };
     let saved = Saved {
         channels: kept,
-        from: Axis {
-            timebase: from.timebase,
-            origin: origin(&from),
-        },
-        to: Axis {
-            timebase: header.timebase,
-            origin: origin(header),
-        },
+        from: axis(&from),
+        to: axis(header),
         length: header.length,
     };
     let c = carry::carry(&notes, &tables, &saved);

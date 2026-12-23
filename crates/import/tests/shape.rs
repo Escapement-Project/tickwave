@@ -147,7 +147,7 @@ fn try_run(
 ) -> Result<Out, convert::Error> {
     let mut out = Cursor::new(Vec::new());
     let converted = convert::convert(open, settings, &Quiet, &mut out)?;
-    let base = Plan::new(&open()?, &settings.offsets, &settings.keeps)?.base();
+    let base = Plan::new(&open()?, &settings.offsets, &settings.keeps, None)?.base();
     let file = out.into_inner();
     // Checked against the source, moved and cut as its header says, as `tickwave verify` does.
     let source = || convert::set_units(open()?, &settings.units);
@@ -410,7 +410,7 @@ fn a_shaped_conversion_checks_against_the_source_moved_and_cut() {
     );
     // `convert` checked the file it wrote; check it again, against the source shaped and not.
     let out = run(&|| Ok(source()), &s);
-    let mut plan = Plan::new(&source(), &s.offsets, &s.keeps).unwrap();
+    let mut plan = Plan::new(&source(), &s.offsets, &s.keeps, None).unwrap();
     plan.count(source());
     verify(&out.file[..], plan.apply(source())).unwrap();
     let err = verify(&out.file[..], source()).expect_err("the source as it is differs");
@@ -424,7 +424,7 @@ fn a_shaped_conversion_checks_against_the_source_moved_and_cut() {
         &[("A", "-3"), ("V", "5")],
         &[("A", Some("12"), Some("91")), ("V", Some("4"), None)],
     );
-    let mut plan = Plan::new(&source(), &other.offsets, &other.keeps).unwrap();
+    let mut plan = Plan::new(&source(), &other.offsets, &other.keeps, None).unwrap();
     plan.count(source());
     assert!(verify(&out.file[..], plan.apply(source())).is_err());
 }

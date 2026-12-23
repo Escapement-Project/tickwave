@@ -58,6 +58,11 @@ pub struct Settings {
     pub offsets: Vec<(String, String)>,
     /// Channels to keep only part of, by name.
     pub keeps: Vec<Keep>,
+    /// The source's own time the keeps' times count from, in seconds: the `begin_s` of another
+    /// conversion of the capture, on whose axis they were chosen. None counts them from this
+    /// conversion's tick 0, which lies later in a Saleae export where a channel left out began
+    /// first.
+    pub keeps_begin_s: Option<f64>,
 }
 
 impl Default for Settings {
@@ -70,6 +75,7 @@ impl Default for Settings {
             units: Vec::new(),
             offsets: Vec::new(),
             keeps: Vec::new(),
+            keeps_begin_s: None,
         }
     }
 }
@@ -393,7 +399,12 @@ pub fn convert<F: Write + Seek>(
     let open = || set_units(open()?, &settings.units);
     // The first pass's recording resolves the moves and cuts, before any pass reads an item.
     let whole = open()?;
-    let mut plan = Plan::new(&whole, &settings.offsets, &settings.keeps)?;
+    let mut plan = Plan::new(
+        &whole,
+        &settings.offsets,
+        &settings.keeps,
+        settings.keeps_begin_s,
+    )?;
     // A cut digital channel's edges kept are counted before any pass writes its declaration.
     if plan.cuts_edges() {
         plan.count(stoppable(open()?, &stop));
