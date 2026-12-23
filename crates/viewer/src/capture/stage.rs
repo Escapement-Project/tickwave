@@ -1,0 +1,59 @@
+use crate::capture_list::{Saved, Shaping};
+use crate::merge::Merging;
+
+/// What a capture shown is, which says what its bar and its list hold and what Save writes.
+pub enum Stage {
+    /// A recording, as it was opened.
+    Recording,
+    /// A capture converted as it opened, while it is shaped: the list that describes it and what
+    /// its conversion found.
+    Shaped(Shaping),
+    /// A merge being made, not saved yet: the recordings this one merged as they were added, and
+    /// the list that shapes them.
+    Merge { merging: Merging, shaping: Shaping },
+    /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
+    Saved(Saved),
+}
+
+impl Stage {
+    /// The list, where there is one: a capture's or a merge's.
+    pub fn shaping(&self) -> Option<&Shaping> {
+        match self {
+            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => Some(shaping),
+            Stage::Recording | Stage::Saved(_) => None,
+        }
+    }
+
+    pub fn shaping_mut(&mut self) -> Option<&mut Shaping> {
+        match self {
+            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => Some(shaping),
+            Stage::Recording | Stage::Saved(_) => None,
+        }
+    }
+
+    pub fn merging(&self) -> Option<&Merging> {
+        match self {
+            Stage::Merge { merging, .. } => Some(merging),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn saved(&self) -> Option<&Saved> {
+        match self {
+            Stage::Saved(saved) => Some(saved),
+            _ => None,
+        }
+    }
+
+    /// What Save wrote this recording from, taken out for Shape again: a plain recording is left.
+    pub fn take_saved(&mut self) -> Option<Saved> {
+        match std::mem::replace(self, Stage::Recording) {
+            Stage::Saved(saved) => Some(saved),
+            other => {
+                *self = other;
+                None
+            }
+        }
+    }
+}

@@ -1,0 +1,261 @@
+//! A capture's sidecar: the one its viewer reads, what is wrong with it, the document the editor
+//! edits, and the annotation the Annotations panel shows.
+
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use eframe::egui;
+use escapement_tickwave_egui::view::format::annotations::MeasureKind;
+use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::readouts::{Measure, Reading, measure_reading};
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::{Palette, Viewer};
+
+use crate::annotation_edit::Editing;
+use crate::lines::{Line, NONE, WAITING, figures, words};
+use crate::measurements;
+use crate::navigation::Selected;
+use crate::sidecar::Sidecar;
+
+/// The web's lead over a sidecar's problems.
+pub(super) const PROBLEMS_LEAD: &str =
+    "The sidecar has problems, so the recording shows without its annotations:";
+/// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
+pub(super) const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
+/// The most the problems' list takes of the window's height; past it, it scrolls.
+const PROBLEMS_HEIGHT: f32 = 96.0;
+
+/// A sidecar that didn't resolve: where it is, a line a problem, the lead over them, and whether
+/// its box is shown.
+pub(super) struct SidecarProblems {
+    pub(super) path: PathBuf,
+    pub(super) lines: Vec<String>,
+    pub(super) lead: &'static str,
+    pub(super) shown: bool,
+}
+
+/// A measure to read: a digital channel's edges over a span.
+#[derive(Clone, PartialEq)]
+struct MeasureAsk {
+    channel: usize,
+    span: Range<i64>,
+    what: Measure,
+}
+
+/// A measure's reading, as the web's insets read it: the span's edges and gaps, to the digit of
+/// the channel's source's tick.
+fn read_measure(
+    r: &Recording,
+    ask: &MeasureAsk,
+    cancel: &AtomicBool,
+) -> Result<Option<Reading>, Error> {
+    let MeasureAsk {
+        channel,
+        span,
+        what,
+    } = ask;
+    let (level, ticks) = r.edges(*channel, span.start, span.end, cancel)?;
+    let gaps = r.gap_ends(*channel, span.clone(), cancel)?;
+    let step = r.mapping(*channel).map_or(Ratio::ONE, |m| m.m());
+    Ok(measure_reading(
+        *what,
+        level,
+        &ticks,
+        &gaps,
+        r.timebase(),
+        step,
+    ))
+}
+
+/// A measure's name in the panel's line: "rate of SWCLK".
+fn measure_word(what: Measure) -> &'static str {
+    match what {
+        Measure::Rate => "rate",
+        Measure::Period => "period",
+        Measure::Duration => "duration",
+    }
+}
+
+/// The sidecar the viewer reads now, shared with the decode's opener.
+pub(super) type Viewed = Arc<Mutex<Option<Arc<Sidecar>>>>;
+
+/// The capture's annotations: the sidecar they are read from, and the editor's document of it.
+pub(super) struct Annotating {
+    pub(super) sidecar: Option<Arc<Sidecar>>,
+    /// Save writes the sidecar where it stands: one read from disk, or beside a local recording.
+    /// Otherwise the editor's first Save asks where.
+    pub(super) placed: bool,
+    /// The sidecar that didn't resolve, the capture shown without it.
+    pub(super) problems: Option<SidecarProblems>,
+    /// The measure reading of the annotation the Annotations panel shows.
+    measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
+    /// The annotation editor is open beside the plot.
+    pub(super) editor_open: bool,
+    /// The sidecar document the editor edits, kept while it is closed.
+    pub(super) editing: Editing,
+    /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
+    /// recording: a decode bound again in place takes the document's text as it is then.
+    pub(super) viewed: Viewed,
+    /// The sidecar Save carried into this recording from the capture it was written from, saved
+    /// nowhere yet: the document opens with it over a new sidecar's text.
+    pub(super) carried_in: Option<String>,
+}
+
+impl Annotating {
+    /// The capture as it opens with `sidecar`, which Save writes where it stands where `placed`, or
+    /// without the one `problems` tells of.
+    pub(super) fn new(
+        sidecar: Option<Arc<Sidecar>>,
+        placed: bool,
+        problems: Option<SidecarProblems>,
+    ) -> Self {
+        Self {
+            sidecar: sidecar.clone(),
+            placed,
+            problems,
+            measure: Default::default(),
+            editor_open: false,
+            editing: Editing::Idle,
+            viewed: Arc::new(Mutex::new(sidecar)),
+            carried_in: None,
+        }
+    }
+
+    /// The sidecar the decode's opener reads.
+    pub(super) fn viewed(&self) -> std::sync::MutexGuard<'_, Option<Arc<Sidecar>>> {
+        self.viewed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The sidecar the viewer reads: the document's text where it has changes, else the
+    /// capture's own sidecar, or None for the recording's bundled one.
+    pub(super) fn read_sidecar(&self) -> Option<Arc<Sidecar>> {
+        (self.editing.document())
+            .filter(|d| d.changed())
+            .map(|d| d.previewed())
+            .or_else(|| self.sidecar.clone())
+    }
+
+    /// A sidecar opened over this capture, `opened` read with it: where it has problems, this
+    /// capture keeps its own annotations and its box lists the other's, and it says so. Where the
+    /// sidecar opened, false, and `opened` takes this capture's place.
+    pub(super) fn refuse(&mut self, opened: &mut Annotating) -> bool {
+        let Some(problems) = opened.problems.take() else {
+            return false;
+        };
+        self.problems = Some(SidecarProblems {
+            lead: REFUSED_LEAD,
+            shown: true,
+            ..problems
+        });
+        true
+    }
+
+    /// The sidecar's problems under the toolbar, from the capture's first frame until closed: the
+    /// lead, then a line a problem, scrolling past a few.
+    pub(super) fn show_problems(&mut self, ui: &mut egui::Ui) {
+        let Some(problems) = self.problems.as_mut().filter(|p| p.shown) else {
+            return;
+        };
+        egui::Panel::top("sidecar problems")
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let lead =
+                        egui::RichText::new(problems.lead).color(ui.visuals().error_fg_color);
+                    ui.label(lead)
+                        .on_hover_text(problems.path.display().to_string());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            problems.shown = false;
+                        }
+                    });
+                });
+                // At least its bound where the lines fill it: the panel is as tall as its first
+                // frame's content, which a scroll area otherwise sizes to the room it is offered.
+                egui::ScrollArea::vertical()
+                    .id_salt("sidecar problems")
+                    .max_height(PROBLEMS_HEIGHT)
+                    .min_scrolled_height(PROBLEMS_HEIGHT)
+                    .show(ui, |ui| {
+                        for line in &problems.lines {
+                            ui.label(line);
+                        }
+                    });
+            });
+    }
+
+    /// The annotation the panel shows: its title, its text, and its measure with the reading,
+    /// read on a worker.
+    pub(super) fn details(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        shown: Option<Selected>,
+        channels: &[ChannelInfo],
+        viewer: &Arc<Viewer>,
+    ) {
+        let mut ask = None;
+        if let Some(shown) = &shown {
+            ui.label(egui::RichText::new(shown.title).strong());
+            if let Some(text) = shown.text {
+                ui.label(text);
+            }
+        }
+        let measured = shown
+            .as_ref()
+            .and_then(|s| Some((s.id, s.measure.clone()?)));
+        if let Some((id, (measure, span))) = measured {
+            let channel = (channels.iter())
+                .position(|c| c.name == measure.channel && c.kind == ChannelKind::Digital);
+            match channel {
+                Some(channel) => {
+                    let what = match measure.what {
+                        MeasureKind::Rate => Measure::Rate,
+                        MeasureKind::Period => Measure::Period,
+                        MeasureKind::Duration => Measure::Duration,
+                    };
+                    let name = format!("{} of {}:", measure_word(what), measure.channel);
+                    ask = Some((
+                        MeasureAsk {
+                            channel,
+                            span,
+                            what,
+                        },
+                        name,
+                    ));
+                }
+                // The web view's words.
+                None => {
+                    let problem = format!(
+                        "annotation {id} measures {}, which is not a digital channel",
+                        measure.channel
+                    );
+                    Line(vec![words(problem)]).show(ui, palette);
+                }
+            }
+        }
+        let (ask, name) = ask.unzip();
+        let ctx = ui.ctx().clone();
+        (self.measure).ask(&ctx, viewer, ask, "tickwave measure", read_measure);
+        let Some(name) = name else {
+            return;
+        };
+        let reading = match (&self.measure.answer, &self.measure.problem) {
+            (Some(Ok(Some(r))), _) => vec![figures(r.value.clone()), words(r.note.clone())],
+            (Some(Ok(None)), _) => vec![figures(NONE)],
+            (Some(Err(error)), _) => vec![words(error.to_string())],
+            (None, Some(problem)) => vec![words(problem.clone())],
+            (None, None) => vec![figures(WAITING)],
+        };
+        let mut parts = vec![words(name)];
+        parts.extend(reading);
+        Line(parts).show(ui, palette);
+    }
+}

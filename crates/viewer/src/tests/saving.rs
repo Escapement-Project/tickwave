@@ -36,19 +36,27 @@ fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     crate::testing::set_save_to(&ctx, to.to_owned());
     dropping(&mut app, &ctx, &[capture.to_owned()]);
     settled(&mut app, &ctx, "the conversion");
-    assert!(app.capture.as_ref().is_some_and(|c| c.shaping.is_some()));
+    assert!(
+        app.capture
+            .as_ref()
+            .is_some_and(|c| c.stage.shaping().is_some())
+    );
     (ctx, app)
 }
 
 fn shaping(app: &mut App) -> &mut crate::capture_list::Shaping {
-    app.capture.as_mut().unwrap().shaping.as_mut().unwrap()
+    app.capture.as_mut().unwrap().stage.shaping_mut().unwrap()
 }
 
 /// Frames until the Save under way has landed: the recording it wrote shown, with the capture
 /// kept for Shape again.
 pub(super) fn saved(app: &mut App, ctx: &Context) {
     run_until(app, ctx, SIZE, "the save", |app| {
-        problem(app).is_some() || app.capture.as_ref().is_some_and(|c| c.saved.is_some())
+        problem(app).is_some()
+            || app
+                .capture
+                .as_ref()
+                .is_some_and(|c| c.stage.saved().is_some())
     });
     assert_eq!(problem(app), None);
     settled(app, ctx, "the saved recording");
@@ -56,7 +64,7 @@ pub(super) fn saved(app: &mut App, ctx: &Context) {
 
 /// What the shaped capture's list last couldn't do.
 pub(super) fn problem(app: &App) -> Option<String> {
-    app.capture.as_ref()?.shaping.as_ref()?.problem.clone()
+    app.capture.as_ref()?.stage.shaping()?.problem.clone()
 }
 
 /// The node labelled `label`'s place.
@@ -131,7 +139,7 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     );
     assert!(partials(dir.path()).is_empty());
     let shown = app.capture.as_ref().unwrap();
-    assert!(shown.shaping.is_none());
+    assert!(shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
     let after = quiet(&mut app, &ctx);
     assert_eq!(place(&after, "Shape again"), save, "in Save's place");
@@ -141,7 +149,7 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     let again = quiet(&mut app, &ctx);
     assert_eq!(place(&again, "Save swd50-cut.tickwave"), save);
     let capture = app.capture.as_ref().unwrap();
-    assert!(capture.shaping.is_some() && capture.saved.is_none());
+    assert!(capture.stage.shaping().is_some() && capture.stage.saved().is_none());
     assert_eq!(capture.save_destination(), to, "where the last Save wrote");
 }
 
@@ -253,7 +261,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_partial() {
     gate.open();
     let capture = app.capture.as_ref().unwrap();
     assert!(
-        capture.shaping.is_some() && capture.saved.is_none(),
+        capture.stage.shaping().is_some() && capture.stage.saved().is_none(),
         "the capture stays"
     );
     let t = std::time::Instant::now();
@@ -328,7 +336,11 @@ fn save_says_what_the_list_cant_save() {
         run_until(&mut app, &ctx, SIZE, said, |app| problem(app).is_some());
         assert!(says(&mut app, &ctx, said), "{said}: {:?}", problem(&app));
         assert!(!to.exists() && partials(dir.path()).is_empty(), "{said}");
-        assert!(app.capture.as_ref().is_some_and(|c| c.shaping.is_some()));
+        assert!(
+            app.capture
+                .as_ref()
+                .is_some_and(|c| c.stage.shaping().is_some())
+        );
     }
 }
 
@@ -367,7 +379,11 @@ fn leaving_a_changed_capture_asks_first() {
         "{said:?}"
     );
     press(&mut app, &ctx, "Keep editing");
-    assert!(app.capture.as_ref().is_some_and(|c| c.shaping.is_some()));
+    assert!(
+        app.capture
+            .as_ref()
+            .is_some_and(|c| c.stage.shaping().is_some())
+    );
 
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
@@ -581,7 +597,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
                 )
             })
             .collect();
-        let saved = capture.saved.as_ref().unwrap();
+        let saved = capture.stage.saved().unwrap();
         assert_eq!(saved.stored, stored(&codes), "{name}: the codes");
     }
 }

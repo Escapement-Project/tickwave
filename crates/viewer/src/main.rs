@@ -36,7 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use capture::{Capture, MERGE_UNEDITED};
+use capture::{Capture, MERGE_UNEDITED, Stage};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
@@ -552,9 +552,11 @@ impl App {
     fn shown(&self) -> Shown {
         match &self.capture {
             None => Shown::Nothing,
-            Some(c) if c.merging.is_some() => Shown::Merge,
-            Some(c) if c.shaping.is_some() => Shown::Capture,
-            Some(_) => Shown::Recording,
+            Some(c) => match c.stage {
+                Stage::Merge { .. } => Shown::Merge,
+                Stage::Shaped(_) => Shown::Capture,
+                Stage::Recording | Stage::Saved(_) => Shown::Recording,
+            },
         }
     }
 
@@ -790,7 +792,7 @@ impl App {
     /// first conversion, a recording with its sidecar.
     fn remove(&mut self, ctx: &Context, k: usize) {
         let Some(shown) = &self.capture else { return };
-        let Some(merging) = &shown.merging else {
+        let Some(merging) = shown.stage.merging() else {
             return;
         };
         let fields = shown.table_fields();
@@ -978,9 +980,9 @@ impl App {
             return self.start_save(ctx, to, bundle);
         }
         let destination = capture.save_destination();
-        let title = match capture.merging {
-            Some(_) => "Save the merge as a recording",
-            None => "Save the capture as a recording",
+        let title = match capture.stage {
+            Stage::Merge { .. } => "Save the merge as a recording",
+            _ => "Save the capture as a recording",
         };
         let mut dialog = AsyncFileDialog::new()
             .set_parent(frame)
@@ -1017,7 +1019,7 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
         saved.keep_fitted(self.settings.keep_values_fitted);
         saved.carry_view(&shaped);
-        saved.saved = Some(capture_list::Saved {
+        saved.stage = Stage::Saved(capture_list::Saved {
             again: Box::new(shaped),
             took: written.took,
             stored: written.stored,
@@ -1030,7 +1032,7 @@ impl App {
     /// Shape again: the recording Save wrote put away for the capture or merge it came from, with
     /// its list and its view's shape as they were.
     fn shape_again(&mut self, ctx: &Context) {
-        let Some(saved) = self.capture.as_mut().and_then(|c| c.saved.take()) else {
+        let Some(saved) = self.capture.as_mut().and_then(|c| c.stage.take_saved()) else {
             return;
         };
         let mut again = *saved.again;
@@ -1063,7 +1065,7 @@ impl App {
             return;
         };
         // On a capture shaped, its notes and decoders go with the list's settings, moves and trims.
-        let capture = (self.capture.as_ref()).is_some_and(|c| c.shaping.is_some());
+        let capture = (self.capture.as_ref()).is_some_and(|c| c.stage.shaping().is_some());
         let (words, go) = match (leave, capture) {
             // The list's settings, moves and trims go into the merge; the notes don't.
             (Leave::Open(Next::Add { .. }), _) => (LOSE_ON_OPEN, "Add without saving"),

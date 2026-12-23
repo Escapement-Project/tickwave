@@ -29,7 +29,7 @@ pub(super) fn showing(ctx: &Context, path: &Path) -> App {
 /// What the app shows merges, each recording's name in the merge and stem; empty where it shows
 /// no merge.
 pub(super) fn merged(app: &App) -> Vec<(String, String)> {
-    let merging = app.capture.as_ref().and_then(|c| c.merging.as_ref());
+    let merging = app.capture.as_ref().and_then(|c| c.stage.merging());
     (merging.iter().flat_map(|m| &m.inputs))
         .map(|i| (i.name.clone(), i.stem.clone()))
         .collect()
@@ -137,7 +137,7 @@ fn a_recording_added_merges_with_the_one_shown() {
     settled(&mut app, &ctx, "the drop");
     let capture = app.capture.as_ref().unwrap();
     assert_eq!(capture.source.name(), "energy.tickwave");
-    assert!(capture.merging.is_none(), "a drop opens");
+    assert!(capture.stage.merging().is_none(), "a drop opens");
 }
 
 /// A capture shaped joins a merge as its capture's name, and a capture added converts whole
@@ -148,7 +148,7 @@ fn a_capture_added_converts_whole_first() {
     let mut app = app(None);
     dropping(&mut app, &ctx, &[data().join("import/demo-logic.vcd")]);
     settled(&mut app, &ctx, "demo-logic.vcd");
-    assert!(app.capture.as_ref().unwrap().shaping.is_some());
+    assert!(app.capture.as_ref().unwrap().stage.shaping().is_some());
     let own = channels(&app);
     app.add(
         &ctx,
@@ -270,7 +270,7 @@ fn what_cant_be_added_says_why() {
         assert!(error.starts_with(&says), "{add:?}: {error}");
         let capture = app.capture.as_ref().unwrap();
         assert_eq!(capture.source.name(), before, "{add:?}");
-        assert!(capture.merging.is_none(), "{add:?}");
+        assert!(capture.stage.merging().is_none(), "{add:?}");
     }
 }
 
@@ -315,7 +315,7 @@ fn a_cancelled_add_leaves_what_was_shown() {
         assert_eq!(app.error, None);
         let capture = app.capture.as_ref().unwrap();
         assert_eq!(capture.source.name(), "identify-swd.tickwave");
-        assert!(capture.merging.is_none());
+        assert!(capture.stage.merging().is_none());
         gate.open();
         let t = std::time::Instant::now();
         while left() > 0 {
@@ -452,7 +452,7 @@ fn a_zip_added_is_unzipped_first() {
         error.starts_with("nothing.zip holds nothing to open or convert: "),
         "{error}"
     );
-    assert!(app.capture.as_ref().unwrap().merging.is_none());
+    assert!(app.capture.as_ref().unwrap().stage.merging().is_none());
     app.add(&ctx, vec![zips.join("capture.zip")], None);
     settled(&mut app, &ctx, "capture.zip");
     assert_eq!(app.error, None);

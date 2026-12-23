@@ -20,18 +20,16 @@ fn shaped() -> (Context, App) {
     let mut app = app(None);
     dropping(&mut app, &ctx, &[data().join("saleae/swd50-cut")]);
     settled(&mut app, &ctx, "swd50-cut");
-    assert!(app.capture.as_ref().is_some_and(|c| c.shaping.is_some()));
+    assert!(
+        app.capture
+            .as_ref()
+            .is_some_and(|c| c.stage.shaping().is_some())
+    );
     (ctx, app)
 }
 
 fn shape(app: &App) -> &escapement_tickwave_egui::ShapeState {
-    &app.capture
-        .as_ref()
-        .unwrap()
-        .shaping
-        .as_ref()
-        .unwrap()
-        .shape
+    &app.capture.as_ref().unwrap().stage.shaping().unwrap().shape
 }
 
 /// The recording's channel named `name`.
@@ -344,7 +342,7 @@ fn a_shaped_capture_takes_no_sidecar() {
     use crate::files::{CAPTURE_SIDECAR, NOTHING_HERE};
     let (ctx, mut app) = shaped();
     let clk = channel(&app, "digital_4_0");
-    let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     shaping.shape.set_offset(clk, 1000);
     assert!(app.capture.as_ref().unwrap().unsaved(), "a change to lose");
     let nodes = nodes(&mut app, &ctx);
@@ -360,7 +358,7 @@ fn a_shaped_capture_takes_no_sidecar() {
         assert!(app.leaving.is_none(), "no ask for {dropped:?}");
         assert_eq!(app.error.as_deref(), Some(said));
         let capture = app.capture.as_ref().unwrap();
-        assert!(capture.shaping.is_some(), "the capture stays");
+        assert!(capture.stage.shaping().is_some(), "the capture stays");
         assert!(capture.unsaved(), "as it was");
     }
 }
@@ -425,7 +423,7 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     let at = |tick: i64| Ok(tick - lead);
     let (clk, dio) = (channel(&app, "digital_3_0"), channel(&app, "digital_3_1"));
     let offset = |app: &mut App, c: usize, d: i64| {
-        let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+        let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
         shaping.shape.set_offset(c, d);
     };
     let n = app.capture.as_ref().unwrap().starts();
@@ -496,7 +494,7 @@ fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
     );
     assert!(panel.selected.is_some());
     let other = channel(&app, "digital_3_2");
-    let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     shaping.shape.set_offset(other, 500);
     started(&mut app, &ctx, n + 1);
     // Until the decode bound again has finished its pass, by when it has read the selection
@@ -699,7 +697,7 @@ fn a_trim_bar_starts_the_decode_again_once_let_go() {
     let clk = channel(&app, "digital_3_0");
     let n = app.capture.as_ref().unwrap().starts();
     let end = 523_583_070;
-    let shaping = app.capture.as_mut().unwrap().shaping.as_mut().unwrap();
+    let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     shaping.shape.set_keep(clk, Some(377_050_000..end));
     started(&mut app, &ctx, n + 1);
     assert!(decoded(&mut app, &ctx, kept).is_ok());
