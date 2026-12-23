@@ -421,6 +421,38 @@ fn a_spans_buckets_are_its_levels_as_the_format_decodes_it() {
     );
 }
 
+/// A small file claims 2^46 buckets, runs of empty ones a few bytes each: a span that holds more than
+/// a read gives is refused, and one that holds fewer, or a coarser level, reads.
+#[test]
+fn a_span_of_more_buckets_than_a_read_gives_is_refused() {
+    let never = AtomicBool::new(false);
+    let digital = declaration(DeclaredKind::digital(false));
+    let mut w = Writer::new(digital, WriteOptions::default()).unwrap();
+    for t in [5, 10, 1 << 40] {
+        w.edge(0, t).unwrap();
+    }
+    let length = 1 << 50;
+    let mut file = w.take_output();
+    file.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+    assert!(file.len() < 10_000, "{} bytes", file.len());
+    let rec = common::open(&file);
+    let most = 1 << 24;
+    let level = |span: Range<i64>, at_most: f64| rec.overview(0, span, at_most, &never);
+    for span in [0..length, 0..16 * most + 1, length - 16 * most - 1..length] {
+        let e = level(span.clone(), 16.0).unwrap_err().to_string();
+        assert!(
+            e.contains("more than a read holds (16777216)"),
+            "{span:?}: {e}"
+        );
+    }
+    let Some(Overview::Digital { density, .. }) = level(0..16 * most, 16.0).unwrap() else {
+        panic!("2^24 buckets read")
+    };
+    assert_eq!((density.len() as i64, density[0] > 0), (most, true));
+    let strip = level(0..length, f64::INFINITY).unwrap();
+    assert!(matches!(strip, Some(Overview::Digital { density, .. }) if density.len() <= 1024));
+}
+
 /// Two files whose blocks lie at the same offsets, over one cache: each reads its own, and what they
 /// keep between them goes least recently used first, whichever file's it is.
 #[test]

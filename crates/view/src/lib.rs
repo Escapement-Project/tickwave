@@ -119,6 +119,18 @@ pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
 ///     if let Drawn::Digital { columns, gaps, edges, crowded } = d {}
 /// }
 /// ```
+/// ```compile_fail,E0638
+/// # use escapement_tickwave_view::*;
+/// fn read(o: &Overview) {
+///     if let Overview::Digital { bucket, start, density, duty } = o {}
+/// }
+/// ```
+/// ```compile_fail,E0638
+/// # use escapement_tickwave_view::*;
+/// fn read(l: &Listed) {
+///     if let Listed::Breaks { breaks, end } = l {}
+/// }
+/// ```
 /// ```compile_fail,E0004
 /// # use escapement_tickwave_view::*;
 /// fn kind(d: &Drawn) -> u8 {

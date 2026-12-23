@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_format::decode::List;
+use escapement_tickwave_format::decode::{DecodeError, List};
 use escapement_tickwave_format::header::AnalogCoding;
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::overview::buckets;
@@ -14,6 +14,10 @@ use escapement_tickwave_format::samples::Values;
 use crate::cache::Reading;
 use crate::read::{NEVER, index_in};
 use crate::recording::{Error, Place, Recording, Rule, list_keys, sliced_place};
+
+/// The most buckets `overview` gives. How many a level has is the header's to say, and a run of
+/// empty ones takes a few bytes however long it is, so a small file can claim any number.
+const BUCKETS_AT_MOST: u64 = 1 << 24;
 
 /// The gaps or breaks of a channel that a span of it needs, where the file keeps them in list pages
 /// (`Recording::listed`).
@@ -67,8 +71,9 @@ impl Recording {
     /// Channel `channel`'s buckets over axis ticks `span`, at the coarsest level of its overview
     /// whose buckets hold no more than `at_most` ticks: from the one the span starts in to the one
     /// it ends in, or the channel's data, as its header alone gives its end, if that is sooner. None
-    /// where its finest level's hold more. A finished file's coarsest level is in its footer, so an
-    /// infinite `at_most` reads nothing.
+    /// where its finest level's hold more, and an error where the span holds more than 16 million of
+    /// them. A finished file's coarsest level is in its footer, so an infinite `at_most` reads
+    /// nothing.
     pub fn overview(
         &self,
         channel: usize,
@@ -93,6 +98,13 @@ impl Recording {
         let first = (span.start.max(0) as u64 >> shift).min(count);
         let end = span.end.min(place.known().end()).max(0) as u64;
         let to = end.div_ceil(bucket as u64).clamp(first, count);
+        if to - first > BUCKETS_AT_MOST {
+            let n = to - first;
+            let why = format!(
+                "channel {channel}: {n} buckets of {bucket} ticks, more than a read holds ({BUCKETS_AT_MOST})"
+            );
+            return Err(DecodeError::Resource(why).into());
+        }
         let start = (first as i64).saturating_mul(bucket).saturating_add(d);
         let r = Reading::new(cancel);
         Ok(Some(match &*place {
@@ -160,8 +172,8 @@ impl Recording {
 
     /// What axis ticks `span` of channel `channel` need of its gaps or breaks, where the file keeps
     /// them in list pages, from the pages the span needs: the last two that start at or before the
-    /// span's start, every one that starts inside it, and the first at or past its end. A derived
-    /// channel's are its first operand's. None for a channel whose header holds them, which `known`
+    /// span's start, every one that starts inside it, and the first at or past its end, with an
+    /// entry more either side at most. A derived channel's are its first operand's. None for a channel whose header holds them, which `known`
     /// gives whole, and while live.
     pub fn listed(&self, channel: usize, span: Range<i64>) -> Result<Option<Listed>, Error> {
         self.untrimmed(channel)?;

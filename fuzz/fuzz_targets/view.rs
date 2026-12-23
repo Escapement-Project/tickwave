@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicBool;
 use arbitrary::{Arbitrary, Unstructured};
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Until, timeline_map};
 use escapement_tickwave_view::format::decode::{Footer, MAX_DECODED};
+use escapement_tickwave_view::format::header::ChannelKind as HeaderKind;
 use escapement_tickwave_view::persistence::{Fold, Grid, Persistence, Progress, Row, RowGrid};
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::shape::ChannelShape;
@@ -203,33 +204,52 @@ fn handed<T: std::fmt::Debug>(
     }
 }
 
-/// What a page asks of each channel over `span`, over handed bytes and over the whole file.
-fn paged(file: &[u8], span: Range<i64>, at_most: f64, cancel: &AtomicBool) {
+/// Items a recording may hold for `paged` to read it whole.
+const WHOLE_AT_MOST: u64 = 1 << 17;
+
+/// What a page asks of each channel over `span`, and over the whole of a small recording, its levels
+/// up to 2^`shift` and at a few set widths: over handed bytes and over the whole file.
+fn paged(file: &[u8], span: Range<i64>, shift: u32, cancel: &AtomicBool) {
     let (Ok(footer), Ok(whole)) = (
         Footer::parse_file(file),
         Recording::open(Arc::new(file.to_vec()), Cache::new(1 << 20)),
     ) else {
         return;
     };
+    let items = footer.header.channels.iter().map(|c| match &c.data {
+        HeaderKind::Digital { edges, .. } => *edges,
+        HeaderKind::Analog { count, .. } => *count,
+        HeaderKind::Other { .. } => 0,
+    });
+    let mut asked = vec![(span, vec![shift])];
+    if items.fold(0, u64::saturating_add) <= WHOLE_AT_MOST {
+        asked.push((0..whole.length(), vec![4, 6, 8, 12, 16, 62]));
+    }
     let held = Arc::new(Held::new(file.len() as u64, Box::new(Nothing), 0));
     let bytes = Arc::clone(&held) as Arc<dyn Bytes>;
     let rec = Recording::from_footer(footer, bytes, Cache::new(1 << 20), MAX_DECODED);
-    let (a, b) = (span.start, span.end);
-    for c in 0..=whole.channels().len() {
-        let edges = |r: &Recording| r.edges(c, a, b, cancel);
-        handed(file, &held, edges(&whole), || edges(&rec));
-        let count = |r: &Recording| r.edge_count(c, a, b, cancel);
-        handed(file, &held, count(&whole), || count(&rec));
-        let ends = |r: &Recording| r.gap_ends(c, a..b, cancel);
-        handed(file, &held, ends(&whole), || ends(&rec));
-        let samples = |r: &Recording| r.samples(c, a..b, cancel);
-        handed(file, &held, samples(&whole), || samples(&rec));
-        let level = |r: &Recording| r.overview(c, a..b, at_most, cancel);
-        handed(file, &held, level(&whole), || level(&rec));
-        let listed = |r: &Recording| r.listed(c, a..b);
-        handed(file, &held, listed(&whole), || listed(&rec));
-        let blocks = |r: &Recording| r.block_ranges(c, a, b);
-        handed(file, &held, blocks(&whole), || blocks(&rec));
+    for (span, shifts) in asked {
+        let (a, b) = (span.start, span.end);
+        for c in 0..=whole.channels().len() {
+            // First, before another read has brought its pages in.
+            let listed = |r: &Recording| r.listed(c, a..b);
+            handed(file, &held, listed(&whole), || listed(&rec));
+            let edges = |r: &Recording| r.edges(c, a, b, cancel);
+            handed(file, &held, edges(&whole), || edges(&rec));
+            let count = |r: &Recording| r.edge_count(c, a, b, cancel);
+            handed(file, &held, count(&whole), || count(&rec));
+            let ends = |r: &Recording| r.gap_ends(c, a..b, cancel);
+            handed(file, &held, ends(&whole), || ends(&rec));
+            let samples = |r: &Recording| r.samples(c, a..b, cancel);
+            handed(file, &held, samples(&whole), || samples(&rec));
+            for shift in &shifts {
+                let at_most = 2f64.powi(*shift as i32);
+                let level = |r: &Recording| r.overview(c, a..b, at_most, cancel);
+                handed(file, &held, level(&whole), || level(&rec));
+            }
+            let blocks = |r: &Recording| r.block_ranges(c, a, b);
+            handed(file, &held, blocks(&whole), || blocks(&rec));
+        }
     }
 }
 
@@ -334,5 +354,5 @@ fuzz_target!(|data: &[u8]| {
         let _ = (rec.lost(c), rec.gaps(c), rec.mapping(c));
     }
     shaped(&rec, &a, &cancel);
-    paged(&file, from..to, f64::from(a.columns) * 64.0, &cancel);
+    paged(&file, from..to, u32::from(a.columns % 64), &cancel);
 });

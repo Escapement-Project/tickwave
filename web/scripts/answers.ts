@@ -54,9 +54,8 @@ if (!["record", "check", "time"].includes(mode) || !record || files.length === 0
 }
 const web = options.web ? resolve(options.web) : new URL("..", import.meta.url).pathname;
 const from = (path: string) => pathToFileURL(resolve(web, path)).href;
-const { openTickwave, wasm } = (await import(from("scripts/node-wasm.ts"))) as typeof import("./node-wasm.ts");
+const { wasm } = (await import(from("scripts/node-wasm.ts"))) as typeof import("./node-wasm.ts");
 const { Opened: Reader } = (await import(from("src/wasm/opened.ts"))) as typeof import("../src/wasm/opened.ts");
-void openTickwave;
 const api: WasmApi = wasm();
 
 /** A task's turn, after those already waiting. */

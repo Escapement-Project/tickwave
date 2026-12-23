@@ -763,6 +763,43 @@ test("bytes that don't decode refuse the request, and the next one reads them af
   }
 });
 
+test("what a request still waiting has read, another finds, though nothing is kept of it", async (t) => {
+  // A count over SWCLK's middle reads its page, then the second block and the seventh. The seventh is
+  // held back; once the second has come, edges in it alone read nothing but what the count has.
+  setCacheBytes(1);
+  t.after(() => setCacheBytes(192 << 20));
+  const rows = blockRows(NINE, tables(NINE).channels[0].blocks!);
+  const inner = new MemoryBytes(NINE, "identify-swd.4k.tickwave");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const bytes: Bytes = {
+    name: inner.name,
+    tail: (n) => inner.tail(n),
+    read: async (from, to) => {
+      const got = await inner.read(from, to);
+      if (from === rows[6].from) await held;
+      return got;
+    },
+  };
+  const r = await Opened.open(wasm(), bytes);
+  // The open reads the whole of a file this short.
+  inner.reads = [];
+  const second = (rows[1].start + rows[2].start) / 2;
+  const count = r.edgeCount(0, second, (rows[6].start + rows[7].start) / 2);
+  const read = (row: { from: number; to: number }) => inner.reads.filter(([a, b]) => a <= row.from && b >= row.to).length;
+  while (read(rows[6]) === 0) await new Promise((r) => setImmediate(r));
+  assert.deepEqual([read(rows[1]), read(rows[6])], [1, 1]);
+  const page = layout(NINE, 0).page;
+  const edges = await r.edges(0, second, second + 1000);
+  assert.deepEqual(edges, await (await memory()).edges(0, second, second + 1000));
+  assert.deepEqual([read(rows[1]), read({ from: page[0], to: page[1] })], [1, 1], "read again for the second request");
+  release();
+  assert.ok((await count) > 0);
+  // The count has its answer, so nothing holds on to the block: with nothing kept, it is read again.
+  await r.edges(0, second, second + 1000);
+  assert.equal(read(rows[1]), 2);
+});
+
 test("a bundle asked for twice at once: the first caller's abort leaves the other's read going", async () => {
   const file = readFileSync(at("fixtures/energy.tickwave"));
   const slow = new SlowBytes(new MemoryBytes(file, "energy.tickwave"));

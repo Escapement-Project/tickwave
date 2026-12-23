@@ -13,20 +13,27 @@ use std::ops::{ControlFlow, Range};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
-use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
+use escapement_tickwave_format::decode::{DecodeError, Footer};
+use escapement_tickwave_format::header::{AnalogCoding, ChannelKind as HeaderKind};
 use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_view::columns::{SAMPLES_PER_RUN, fill_runs};
 use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
-use escapement_tickwave_view::{self as view, Cache, Error, Fetch, Held, Listed, Overview};
+use escapement_tickwave_view::{
+    self as view, Cache, ChannelKind, Error, Fetch, Held, Listed, Overview,
+};
 use js_sys::{Float32Array, Float64Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 use crate::Recording;
 
-/// The part of the page's bound kept for bytes read: an eighth. They are what a request let go of
-/// before its answer had read, and decode again what the rest let go.
+/// The part of the page's bound kept for bytes read: an eighth. What was decoded and let go of
+/// decodes again from them without another read, and so does what an aborted request had read.
 const BYTES_PART: usize = 8;
+
+/// The most edges or samples one answer holds. A block holds 4 million in a few bytes, so a small
+/// file can claim any number, and past this an answer and the blocks it is made from could take
+/// all the memory a module has, which ends it and every recording on the page.
+const ITEMS_AT_MOST: u64 = 1 << 26;
 
 /// Nothing raises it: a page aborts a request between its reads.
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -114,24 +121,73 @@ fn whole(start: f64, end: f64) -> Range<i64> {
     start.floor() as i64..end.ceil() as i64
 }
 
+/// `[start, end)` widened to whole ticks and held inside `v`, one tick at the least.
+fn within(v: &view::Recording, start: f64, end: f64) -> Range<i64> {
+    let Range { start, end } = whole(start, end);
+    let from = start.clamp(0, (v.length() - 1).max(0));
+    from..end.min(v.length()).max(from + 1)
+}
+
+/// Channel `c`'s blocks holding any of `ticks`: the ticks each covers, its first item's place among
+/// the channel's and how many it holds. Its index pages are asked for together, then walked.
+fn blocks_over(
+    v: &view::Recording,
+    c: usize,
+    ticks: Range<i64>,
+) -> Result<Vec<(Range<i64>, u64, u32)>, Error> {
+    v.block_ranges(c, ticks.start, ticks.end)?;
+    let digital = v.channels().get(c).map(|ch| ch.kind) == Some(ChannelKind::Digital);
+    let mut blocks = Vec::new();
+    v.visit_frames(c, ticks, |b| {
+        blocks.push((b.start..b.end, b.first_index, b.row.items(digital)));
+        ControlFlow::Continue(())
+    })?;
+    Ok(blocks)
+}
+
+/// Refuses an answer for channel `c` from `n` items where that is more than `at_most`.
+fn limited(c: usize, n: u64, at_most: u64) -> Result<(), Error> {
+    if n <= at_most {
+        return Ok(());
+    }
+    let why = format!("channel {c}: {n} edges or samples, more than one answer holds ({at_most})");
+    Err(DecodeError::Resource(why).into())
+}
+
 /// Digital channel `c`'s level at `start` and its edges in `[start, end)`, ends that need not be
-/// whole ticks nor inside the recording.
-fn edges(v: &view::Recording, c: usize, start: f64, end: f64) -> Result<(bool, Vec<i64>), Error> {
-    let Range { start: at, end: to } = whole(start, end);
-    let from = at.clamp(0, (v.length() - 1).max(0));
-    let read = v.edges(c, from, to.min(v.length()).max(from + 1), &NEVER);
-    // Past the recording's last tick, a gap that ends with it has set the level.
-    let after = from.saturating_add(1)..at.saturating_add(1);
-    let ((mut level, mut ticks), ends) = both(read, v.gap_ends(c, after, &NEVER))?;
+/// whole ticks nor inside the recording; refused where the span's blocks hold more than `at_most`.
+fn edges(
+    v: &view::Recording,
+    c: usize,
+    start: f64,
+    end: f64,
+    at_most: u64,
+) -> Result<(bool, Vec<i64>), Error> {
+    let within = within(v, start, end);
+    let blocks = blocks_over(v, c, within.clone())?;
+    limited(c, blocks.iter().map(|b| u64::from(b.2)).sum(), at_most)?;
+    // From a whole tick inside the recording: every gap ends inside it too (FORMAT.md, "Gaps"), so
+    // edges alone set the level between there and `start`.
+    let (level, mut ticks) = v.edges(c, within.start, within.end, &NEVER)?;
     ticks.truncate(ticks.partition_point(|&t| (t as f64) < end));
     let before = ticks.partition_point(|&t| (t as f64) < start);
-    let mut since = 0;
-    if let Some(&(gap, set)) = ends.last() {
-        (level, since) = (set, ticks.partition_point(|&t| t < gap));
-    }
-    level ^= before.saturating_sub(since) % 2 == 1;
     ticks.drain(..before);
-    Ok((level, ticks))
+    Ok((level ^ (before % 2 == 1), ticks))
+}
+
+/// Analog or derived channel `c`'s samples whose ticks fall in `[start, end)`: the first's index and
+/// their values; refused where they are more than `at_most`.
+fn samples(
+    v: &view::Recording,
+    c: usize,
+    start: f64,
+    end: f64,
+    at_most: u64,
+) -> Result<(u64, Values), Error> {
+    let ticks = start.ceil() as i64..end.ceil() as i64;
+    let (from, to) = both(v.index_at(c, ticks.start), v.index_at(c, ticks.end))?;
+    limited(c, to.saturating_sub(from), at_most)?;
+    v.samples(c, ticks, &NEVER)
 }
 
 /// A plain object of `fields`.
@@ -262,7 +318,7 @@ impl Recording {
     pub fn edges(&self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
         let got = self.ask(|v| {
             both(
-                edges(v, channel, start, end),
+                edges(v, channel, start, end, ITEMS_AT_MOST),
                 v.listed(channel, whole(start, end)),
             )
         })?;
@@ -283,9 +339,8 @@ impl Recording {
     )]
     pub fn samples(&self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
         let got = self.ask(|v| {
-            let at = start.ceil() as i64..end.ceil() as i64;
             both(
-                v.samples(channel, at, &NEVER),
+                samples(v, channel, start, end, ITEMS_AT_MOST),
                 v.listed(channel, whole(start, end)),
             )
         })?;
@@ -399,28 +454,18 @@ impl Recording {
         distinct_at_most: usize,
     ) -> Result<Option<Periods>, JsError> {
         let edges = match self.footer.header.channels.get(channel).map(|c| &c.data) {
-            Some(ChannelKind::Digital { edges, .. }) => *edges,
+            Some(HeaderKind::Digital { edges, .. }) => *edges,
             _ => 0,
         };
         let got = self.ask(|v| {
-            let last = (v.length() - 1).max(0);
-            let from = whole(start, end).start.clamp(0, last);
-            let to = whole(start, end).end.min(v.length()).max(from + 1);
             let ends = v.gap_ends(channel, start.ceil() as i64..end.ceil() as i64, &NEVER);
-            // The index pages are asked for together, then walked.
-            let (_, ends) = both(v.block_ranges(channel, from, to), ends)?;
-            let mut blocks = Vec::new();
-            v.visit_frames(channel, from..to, |b| {
-                blocks.push((b.start..b.end, b.first_index));
-                ControlFlow::Continue(())
-            })?;
-            Ok((blocks, ends))
+            both(blocks_over(v, channel, within(v, start, end)), ends)
         })?;
         Ok(got.map(|(blocks, ends)| {
             let mut groups: Vec<Range<f64>> = Vec::new();
             // The place of the group's first edge.
             let mut first = 0;
-            for (k, (ticks, index)) in blocks.iter().enumerate() {
+            for (k, (ticks, index, _)) in blocks.iter().enumerate() {
                 let after = blocks.get(k + 1).map_or(edges, |b| b.1);
                 let ticks = ticks.start as f64..ticks.end as f64;
                 match groups.last_mut() {
@@ -461,7 +506,7 @@ impl Recording {
     ) -> Result<Option<bool>, JsError> {
         let Range { start, end } = (periods.groups.get(group).cloned())
             .ok_or_else(|| JsError::new(&format!("no group {group}")))?;
-        let got = self.ask(|v| edges(v, periods.channel, start, end))?;
+        let got = self.ask(|v| edges(v, periods.channel, start, end, ITEMS_AT_MOST))?;
         Ok(got.map(|read| {
             periods.ready.push_back(read);
             true
@@ -550,5 +595,95 @@ impl Periods {
                 ("span", (s.span as f64).into()),
             ])
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use escapement_tickwave_format::header::{
+        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_format::model::{Gap, Ratio};
+    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+
+    use super::*;
+
+    fn open(file: Vec<u8>) -> view::Recording {
+        view::Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap()
+    }
+
+    fn fixture(name: &str) -> view::Recording {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+        open(std::fs::read(path.join(name)).unwrap())
+    }
+
+    /// D over 50 ticks, low at first: an edge at 10, not known from 20 to 25 and low after, and
+    /// edges at 30 and at the last tick, 49.
+    fn gapped() -> view::Recording {
+        let timebase = Ratio::integer(1000).unwrap();
+        let channel = DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+            .with_source_name("d".into());
+        let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+        let declaration = Declaration::new(timebase, vec![channel], vec![source]);
+        let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+        let gap = Gap {
+            from: 20,
+            to: 25,
+            level: false,
+        };
+        w.edge(0, 10).unwrap();
+        w.gap(0, gap).unwrap();
+        w.edge(0, 30).unwrap();
+        w.edge(0, 49).unwrap();
+        let mut file = w.take_output();
+        file.extend(w.finish(50, &[50], Finish::default()).unwrap().tail);
+        open(file)
+    }
+
+    #[test]
+    fn a_spans_ends_need_be_neither_whole_nor_inside_the_recording() {
+        let v = gapped();
+        let at = |start, end| edges(&v, 0, start, end, 100).unwrap();
+        // An edge at or past the start is in the span, one at its end is not.
+        assert_eq!(at(10.0, 30.0), (false, vec![10]));
+        assert_eq!(at(10.5, 30.5), (true, vec![30]));
+        assert_eq!(at(-7.25, 10.0), (false, vec![]));
+        assert_eq!(at(10.0, 10.0), (false, vec![]));
+        assert_eq!(at(10.25, 10.75), (true, vec![]));
+        // The gap's end sets the level, once the span starts at or past it.
+        assert_eq!(at(24.5, 25.5), (true, vec![]));
+        assert_eq!(at(25.0, 31.0), (false, vec![30]));
+        // From past the last tick, what the edge there left.
+        assert_eq!(at(49.0, 60.0), (true, vec![49]));
+        assert_eq!(at(49.5, 60.0), (false, vec![]));
+        assert_eq!(at(1e300, f64::INFINITY), (false, vec![]));
+    }
+
+    #[test]
+    fn an_answer_past_the_most_it_holds_is_refused_before_it_is_read() {
+        let refused = |e: Error, n: u64, most: u64| {
+            let want = format!("{n} edges or samples, more than one answer holds ({most})");
+            assert!(e.to_string().ends_with(&want), "{e}");
+        };
+        let swd = fixture("identify-swd.tickwave");
+        let end = swd.length() as f64;
+        assert_eq!(edges(&swd, 0, 0.0, end, 15_286).unwrap().1.len(), 15_286);
+        refused(
+            edges(&swd, 0, 0.0, end, 15_285).unwrap_err(),
+            15_286,
+            15_285,
+        );
+        // V's 2,600 samples, and P's, which are as many.
+        let energy = fixture("energy.tickwave");
+        let end = energy.length() as f64;
+        for c in [0, 5] {
+            assert_eq!(samples(&energy, c, 0.0, end, 2_600).unwrap().1.len(), 2_600);
+            refused(
+                samples(&energy, c, 0.0, end, 2_599).unwrap_err(),
+                2_600,
+                2_599,
+            );
+            assert_eq!(samples(&energy, c, 0.0, 9_600.0, 10).unwrap().1.len(), 10);
+        }
     }
 }

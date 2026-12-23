@@ -1,5 +1,6 @@
 //! A digital channel's periods over a span, its blocks read a group at a time and their edges
-//! never joined: a port of web/src/wasm/opened.ts `periods`.
+//! never joined. The browser's module works them out the same way, over groups it can wait for
+//! (`Periods` in crates/wasm/src/reads.rs).
 
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;

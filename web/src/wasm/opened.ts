@@ -254,15 +254,19 @@ const keyOf = ([from, to]: Range) => `${from}-${to}`;
 interface Flight {
   readonly ranges: readonly Range[];
   readonly result: Promise<Map<string, Uint8Array>>;
+  /** The requests that hold on to its bytes until they have their answers. */
+  users: number;
+  landed: boolean;
 }
 
 /**
  * Ranges of one recording's bytes, read for the requests that want them. The ranges every request
  * asks for in one turn are read together, and those lying close share one read: a view asks for each
  * of its channels apart, and Chromium starts a request to a URL only once the one before it has its
- * answer. A read in flight is shared by every request for its ranges. An abort stops waiting at once
- * and leaves the read going, and what it reads is kept (`landed`), so a window that takes the place
- * of an aborted one finds its bytes in flight or here, not read twice.
+ * answer. A read is shared by every request for its ranges, while it is in flight and after, for as
+ * long as one of them holds on to it. An abort stops waiting at once and leaves the read going, and
+ * what it reads is kept (`landed`), so a window that takes the place of an aborted one finds its
+ * bytes in flight or here, not read twice.
  */
 class Reader {
   readonly #bytes: Bytes;
@@ -312,23 +316,32 @@ class Reader {
       }
       return out;
     })();
-    const flight: Flight = { ranges, result };
+    const flight: Flight = { ranges, result, users: 0, landed: false };
     for (const r of ranges) this.#flights.set(keyOf(r), flight);
     result.then(
-      () => this.#land(flight),
-      () => this.#land(flight),
+      () => {
+        flight.landed = true;
+        if (flight.users === 0) this.#clear(flight);
+      },
+      // A failed read is tried afresh by the next request for its ranges.
+      () => this.#clear(flight),
     );
     return flight;
   }
 
-  /** Takes a flight off the board once it lands: a failed read is tried afresh by the next request
-   * for its ranges. */
-  #land(flight: Flight): void {
+  /** Takes a flight off the board. */
+  #clear(flight: Flight): void {
     for (const k of flight.ranges.map(keyOf)) if (this.#flights.get(k) === flight) this.#flights.delete(k);
   }
 
-  /** The bytes of each of `ranges`, in their order. */
-  async get(ranges: readonly Range[], signal?: AbortSignal): Promise<Uint8Array[]> {
+  /** Lets go of the flights a request held on to. */
+  release(held: ReadonlySet<Flight>): void {
+    for (const f of held) if (--f.users === 0 && f.landed) this.#clear(f);
+  }
+
+  /** The bytes of each of `ranges`, in their order. The flights that bring them join `held`, which
+   * the request releases once it has its answer. */
+  async get(ranges: readonly Range[], held: Set<Flight>, signal?: AbortSignal): Promise<Uint8Array[]> {
     if (signal?.aborted) throw aborted();
     const joined = new Set<Flight>();
     const fresh: string[] = [];
@@ -345,6 +358,11 @@ class Reader {
       const flown = await this.#flush();
       if (signal?.aborted) throw aborted();
       for (const k of fresh) joined.add(flown.get(k)!);
+    }
+    for (const f of joined) {
+      if (held.has(f)) continue;
+      held.add(f);
+      f.users++;
     }
     const got = new Map<string, Uint8Array>();
     if (joined.size > 0) {
@@ -570,14 +588,19 @@ export class Opened {
   async #ask<T>(ask: () => T | undefined, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) throw aborted();
     const mine = new Map<string, [number, Uint8Array]>();
-    for (;;) {
-      for (const [from, bytes] of mine.values()) if (!this.#rec.holds(from, from + bytes.length)) this.#rec.hand(from, bytes);
-      const got = ask();
-      if (got !== undefined) return got;
-      const lacks = pairs(this.#rec.missing());
-      if (lacks.length === 0 || lacks.some((r) => mine.has(keyOf(r)))) throw new Error(`${this.#name}: a read stopped short of its bytes`);
-      const bytes = await this.#reader.get(lacks, signal);
-      lacks.forEach((r, i) => mine.set(keyOf(r), [r[0], bytes[i]]));
+    const flights = new Set<Flight>();
+    try {
+      for (;;) {
+        for (const [from, bytes] of mine.values()) if (!this.#rec.holds(from, from + bytes.length)) this.#rec.hand(from, bytes);
+        const got = ask();
+        if (got !== undefined) return got;
+        const lacks = pairs(this.#rec.missing());
+        if (lacks.length === 0 || lacks.some((r) => mine.has(keyOf(r)))) throw new Error(`${this.#name}: a read stopped short of its bytes`);
+        const bytes = await this.#reader.get(lacks, flights, signal);
+        lacks.forEach((r, i) => mine.set(keyOf(r), [r[0], bytes[i]]));
+      }
+    } finally {
+      this.#reader.release(flights);
     }
   }
 
