@@ -1,7 +1,7 @@
 //! This crate's decoders as a registry that binds recipes (`escapement_tickwave_decode::recipe`),
 //! with the stacks in `recipes/` as its presets.
 
-use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd};
+use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
 
 /// The presets: each `recipes/` file a whole stack, by the name it is offered under.
@@ -39,6 +39,8 @@ pub fn registry() -> Registry {
                 sessions::Sessions::factory()
             })
             .with_restorer(|_| sessions::Sessions::restorer()),
+            Entry::new(uart::definition(), "UART", uart::Uart::factory)
+                .with_restorer(uart::Uart::restorer),
             Entry::new(clock::definition(), "Clock", clock::Clock::factory)
                 .with_restorer(clock::Clock::restorer),
         ],

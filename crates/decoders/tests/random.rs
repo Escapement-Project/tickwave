@@ -4,9 +4,10 @@
 
 mod common;
 
+use common::uart_wire::{Format, PARITIES, Sender, baud};
 use common::*;
-use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Span, Status, Tick, name};
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, jtagdp, swd};
+use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Status, Tick, name};
+use escapement_tickwave_decoders::{adiv5, cjtag, jtag, jtagdp, swd, uart};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const CASES: u64 = 2000;
@@ -186,6 +187,29 @@ fn swd_stack(
     (h, vec![s, a, m])
 }
 
+fn uart_host(
+    w: Wires,
+    window: Tick,
+    local: Option<Tick>,
+    settings: &[(&str, Setting)],
+) -> (Host, AnalysisId) {
+    let mut h = Host::default();
+    let u = h
+        .add(
+            name("uart"),
+            uart::definition(),
+            InputSpec::Wire {
+                source: Box::new(w),
+                local,
+            },
+            uart::Uart::factory(window),
+            settings,
+            all(),
+        )
+        .unwrap();
+    (h, u)
+}
+
 /// The fuzz targets' first finding: every stack, started locally past the end of its input, closed
 /// what it held at the input's end, before it started.
 #[test]
@@ -236,6 +260,7 @@ fn a_local_start_past_the_end_of_the_input_finishes_cleanly() {
     )
     .unwrap();
     hosts.push((h, c));
+    hosts.push(uart_host(empty(1), 1_150, Some(1_279), &[]));
     for (mut h, root) in hosts {
         h.run_until(|_| false).unwrap();
         assert!(h.finished(root).is_some());
@@ -371,4 +396,37 @@ fn cjtag_with_jtag_over_it_never_panics_and_never_breaks_a_rule() {
         (h, analyses)
     });
     assert!(reached.items[..2].iter().all(|&n| n > 0), "{reached:?}");
+}
+
+#[test]
+fn uart_never_panics_and_never_breaks_a_rule() {
+    let reached = cases(0x0a_0004, |r| {
+        let f = Format {
+            data: r.u32(5..=9),
+            parity: PARITIES[r.usize(..5)],
+            stop: ["1", "1.5", "2"][r.usize(..3)],
+            msb_first: r.bool(),
+            inverted: r.bool(),
+        };
+        let bit = [0.7, 1.7, 3.3, 8.68, 40.0][r.usize(..5)];
+        let w = if r.bool() {
+            clocked(r, 0)
+        } else {
+            let mut s = Sender::new(f, bit, r.f64() * 12.0);
+            for _ in 0..r.usize(0..=12) {
+                s.byte(r.u16(..1 << f.data));
+                s.idle((r.f64() * 20.0 - 10.0).max(0.0));
+            }
+            perturb(r, s.wires(2.0))
+        };
+        let rate = match r.u8(0..8) {
+            0 => Setting::Int(1),
+            _ if bit < 1.0 => Setting::Int(1_000_000_000),
+            _ => baud(bit),
+        };
+        let (window, local) = reading(r, &w);
+        let (h, u) = uart_host(w, window, local, &f.settings(rate));
+        (h, vec![u])
+    });
+    assert!(reached.items[0] > 0, "{reached:?}");
 }
