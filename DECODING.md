@@ -478,7 +478,9 @@ That's a forward pass's read, or the read of an alias's derive the session didn'
 change, or again over a longer span for an item still open past the first. Each request has a
 timeout, 20 s unless the page sets another. A read that fails or times out comes back to the page as
 an error, and is made again at the page's next request. Where a server answers a range with the
-whole file, the file is kept, and every read is served from it.
+whole file, the file is kept, and every read is served from it. Where the recording has been replaced
+on its server since the worker's first read, or since the viewer's read of the end, a read comes back
+as an error too.
 
 The worker keeps what it fetched up to a bound, 64 MiB unless the page sets another, letting the
 least recently read go first. It keeps the decode record's bytes, the head and the frames read
