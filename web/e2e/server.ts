@@ -5,8 +5,10 @@
 // was fetched: GET /__log?tag=X lists the requests whose URL holds X.
 // A request URL with `after=N` makes every Range read past the Nth for its tag wait `stall`
 // milliseconds, then fail with status `fail` or be answered; with `until=M`, only the reads up to
-// the Mth. /named/<path>/<name> serves web/<path> under another name: a recording without a title
-// of its own takes its file's name as one.
+// the Mth. With `then=PATH`, web/PATH takes a recording's place once GET /__replace?tag=X has named
+// its tag, and each of the two has an ETag and a Last-Modified of its own. `fresh` lets the browser's
+// cache keep the answers. /named/<path>/<name> serves web/<path> under another name: a recording
+// without a title of its own takes its file's name as one.
 //
 //   node e2e/server.ts
 
@@ -23,6 +25,7 @@ interface Entry {
 }
 const log: Entry[] = [];
 const rangeReads = new Map<string, number>();
+const replaced = new Set<string>();
 
 function serve(port: number, acceptRanges: boolean, cors = false): void {
   createServer((req, res) => {
@@ -33,10 +36,15 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
       res.end(JSON.stringify(log.filter((e) => e.url.includes(tag))));
       return;
     }
+    if (url.pathname === "/__replace") {
+      replaced.add(url.searchParams.get("tag") ?? "");
+      res.end();
+      return;
+    }
     const entry: Entry = { port, url: req.url ?? "/", range: req.headers.range ?? null, status: 0 };
     log.push(entry);
     res.on("finish", () => (entry.status = res.statusCode));
-    res.setHeader("cache-control", "no-store");
+    res.setHeader("cache-control", url.searchParams.has("fresh") ? "max-age=600" : "no-store");
     if (cors) res.setHeader("access-control-allow-origin", "*");
     if (cors && req.method === "OPTIONS") {
       res.statusCode = 405;
@@ -45,8 +53,15 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
     }
     const named = /^\/named(\/.+)\/[^/]+$/.exec(url.pathname);
     const path = decodeURIComponent(named ? named[1] : url.pathname);
+    // The page that shows the recording has the same query.
+    const then = path.endsWith(".tickwave") ? url.searchParams.get("then") : null;
+    const second = then !== null && replaced.has(url.searchParams.get("tag") ?? "");
+    if (then !== null) {
+      res.setHeader("etag", second ? '"second"' : '"first"');
+      res.setHeader("last-modified", second ? "Thu, 02 Jan 2025 00:00:00 GMT" : "Wed, 01 Jan 2025 00:00:00 GMT");
+    }
     const answer = () =>
-      send(req, path, { root, acceptRanges, etag: false, lastModified: false, cacheControl: false })
+      send(req, second ? then : path, { root, acceptRanges, etag: false, lastModified: false, cacheControl: false })
         .on("error", (e: { status?: number }) => {
           res.statusCode = e.status ?? 500;
           res.end();

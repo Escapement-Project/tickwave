@@ -6,6 +6,7 @@ import type { Role } from "../roles.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
 import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "../source.ts";
+import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
 import { startWorker } from "./start.ts";
@@ -91,8 +92,8 @@ function call<T>(body: Body, signal?: AbortSignal): Promise<T> {
   });
 }
 
-/** A file's last bytes, from `from` to its `size`. */
-export interface FileTail {
+/** A file's last bytes, from `from` to its `size`, and the version of it they came from. */
+export interface FileTail extends Version {
   readonly from: number;
   readonly bytes: Uint8Array;
   readonly size: number;

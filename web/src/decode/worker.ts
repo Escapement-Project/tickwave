@@ -10,7 +10,7 @@
 
 import init, { DecodeFile, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
-import { FileBytes, HttpBytes, type Bytes, type Fetch } from "../wasm/bytes.ts";
+import { FileBytes, HttpBytes, type Bytes, type Fetch, type FileVersion } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
 import {
@@ -81,9 +81,9 @@ globals.tickwaveDecodePanicked = (message: string) => {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Bytes [from, to) of `url` by a synchronous range request. A server that sends the whole file
- * has it kept, and `whole` hears of it. */
-function syncHttp(url: string, name: string, timeout: number, counts: Counts, whole: (b: Uint8Array) => void) {
+/** Bytes [from, to) of `url` by a synchronous range request, of the version of the file the reads
+ * ahead are of. A server that sends the whole file has it kept, and `whole` hears of it. */
+function syncHttp(url: string, name: string, timeout: number, counts: Counts, version: FileVersion, whole: (b: Uint8Array) => void) {
   let all: Uint8Array | null = null;
   return (from: number, to: number): Uint8Array => {
     if (all) return all.slice(from, to);
@@ -98,9 +98,12 @@ function syncHttp(url: string, name: string, timeout: number, counts: Counts, wh
       throw named("TickwaveNetworkError", `${name}: no answer for bytes ${from} to ${to} (${message(e)})`);
     }
     counts.sync.requests++;
+    version.answered(x.status, (h) => x.getResponseHeader(h), true);
     if (x.status === 200) {
-      all = new Uint8Array(x.response as ArrayBuffer);
-      counts.sync.bytes += all.length;
+      const sent = new Uint8Array(x.response as ArrayBuffer);
+      counts.sync.bytes += sent.length;
+      version.sized(sent.length);
+      all = sent;
       whole(all);
       return all.slice(from, to);
     }
@@ -139,7 +142,7 @@ function aheadFetch(timeout: number, counts: Counts): Fetch {
   return async (url, init) => {
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
     counts.ahead.requests++;
-    const res = await fetch(url, { ...init, cache: "no-store", signal });
+    const res = await fetch(url, { cache: "no-store", ...init, signal });
     const body = res.arrayBuffer.bind(res);
     res.arrayBuffer = async () => {
       const b = await body();
@@ -316,7 +319,8 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   await load();
   const counts: Counts = { ahead: { requests: 0, bytes: 0 }, sync: { requests: 0, bytes: 0 } };
   const timeout = m.timeout ?? READ_TIMEOUT;
-  const bytes: Bytes = m.file ? new FileBytes(m.file, m.file.name) : new HttpBytes(m.url!, aheadFetch(timeout, counts));
+  const http = m.file ? null : new HttpBytes(m.url!, aheadFetch(timeout, counts), undefined, m.tail);
+  const bytes: Bytes = http ?? new FileBytes(m.file!, m.file!.name);
   const { tail, magic, whole } = !m.file && m.tail ? await magicRound(bytes, m.tail, signal) : await firstRound(bytes, signal);
   const size = whole?.length ?? tail!.size;
   const number = nextFile++;
@@ -327,9 +331,9 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   try {
     readers.set(
       number,
-      m.file
-        ? syncFile(m.file, counts)
-        : syncHttp(m.url!, bytes.name, timeout, counts, (b) => queueMicrotask(() => readers.has(number) && file.whole(b))),
+      http
+        ? syncHttp(m.url!, http.name, timeout, counts, http.version, (b) => queueMicrotask(() => readers.has(number) && file.whole(b)))
+        : syncFile(m.file!, counts),
     );
     if (whole) file.whole(whole);
     else {

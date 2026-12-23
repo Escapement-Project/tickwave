@@ -160,6 +160,10 @@ opened once, in one worker that holds the WASM module.
   read is served from it.
 - A 206 with a `Content-Encoding` is refused, because its ranges count bytes of the compressed
   stream.
+- An answer from another version of the file than the first answer's is refused
+  (`TickwaveChanged`). The worker compares the file's size, its `ETag` and its `Last-Modified`,
+  each where both answers show it. The same strong `ETag` settles it, whatever the dates. The
+  browser's cache is then renewed, so that reloading the page reads the new version alone.
 - A local file reads through `File.slice`.
 - The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
   and index pages, in one cache that lets go of the least recently used first, whichever
@@ -361,6 +365,14 @@ shows. A server that ignores ranges still works, as long as it sends the whole f
 another site needs that site to send `Access-Control-Allow-Origin`, as GitHub Pages does. The
 decoder then asks for the whole file, and stops the read once the answer gives the file's size, so
 a recording larger than the first read, 32 KiB by default, takes one more request to open.
+
+When a recording is replaced on its server while a page shows it, the page stops reading it, and the
+element's notice says to reload the page. The page can tell by the file's size, its `ETag` or its
+`Last-Modified` header. For a recording on another site, a browser shows the page only
+`Last-Modified`, unless that site also sends `Access-Control-Expose-Headers: Content-Range, ETag`.
+A server that sends none of these can replace a recording without the page noticing. The notice also
+comes where only a file's `ETag` or date has changed: GitHub Pages gives every file new ones each
+time a site is published.
 
 A page that shows a closed view can write the view's title and facts into it. The view then lays
 out before `tickwave.js` has loaded, and keeps its height once it has:

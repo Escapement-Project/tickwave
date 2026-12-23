@@ -29,6 +29,7 @@ import {
 import type { Analysis, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
 import { HttpBytes, join, type Bytes } from "./bytes.ts";
+import type { FileTail } from "./client.ts";
 import { handJson } from "./hand.ts";
 import { FIRST_READ } from "./protocol.ts";
 
@@ -508,8 +509,9 @@ export class Opened {
       first = api.footerStart(tail, size);
     } catch (e) {
       // A recording's start with no trailer at its end was cut off, and a repair finishes it. A
-      // start that doesn't read leaves the trailer's refusal to say what it can.
-      const head = tail.length >= size ? tail : await bytes.read(0, Math.min(MAGIC_LEN, size), signal).catch((r: unknown) => (isAbort(r) ? Promise.reject(r) : null));
+      // start that doesn't read leaves the trailer's refusal to say what it can, unless it shows that
+      // the file has changed.
+      const head = tail.length >= size ? tail : await bytes.read(0, Math.min(MAGIC_LEN, size), signal).catch((r: unknown) => (isAbort(r) || (r as Error).name === "TickwaveChanged" ? Promise.reject(r) : null));
       if (head && api.cutOff(head, tail)) throw named("TickwaveUnfinished", `${bytes.name}: the recording has no footer: it was cut off, or is still being written`);
       throw notRecording(e);
     }
@@ -530,10 +532,11 @@ export class Opened {
 
   /** A copy of the file's end as the open read it, `[from, size)`, for the decode worker to take
    * in place of reading it again; null for a local file. */
-  tail(): { from: number; bytes: Uint8Array; size: number } | null {
-    const end = this.#bytes instanceof HttpBytes ? this.#bytes.end : null;
+  tail(): FileTail | null {
+    if (!(this.#bytes instanceof HttpBytes)) return null;
+    const { end, version } = this.#bytes;
     // What it holds of the end runs to the file's last byte.
-    return end && { from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length };
+    return end && { ...version.known, from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length };
   }
 
   /** What `ask` gives of the recording once the bytes it needs are here: undefined says it lacks
