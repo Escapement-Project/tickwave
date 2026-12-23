@@ -885,17 +885,6 @@ test("a 1.1 sidecar's analyses come through, and its aliases of decoded items wa
   // After the file's 8 others, each resolved: the ninth place in the list.
   assert.deepEqual(whole.pending, [{ place: 8, alias }]);
   assert.ok(!whole.annotations.some((a) => a.id === "first-read"));
-  // Read as a bundle's, with no generated annotation to follow a ref to: only attach and
-  // reset-clock resolve, and the alias's place is still its place in the file.
-  const head = jsonl.split("\n", 1)[0];
-  const raw = new (wasm().Recording)(ONE, ONE.length);
-  const apart = JSON.parse(raw.resolveBundled(hand, ["identify-swd.swd.jsonl"], [head], "[]")) as Omit<Read, "annotations"> & { annotations: { place: number }[] };
-  assert.deepEqual(
-    apart.annotations.map((a) => a.place),
-    [1, 7],
-  );
-  assert.deepEqual(apart.pending, [{ place: 8, alias }]);
-  assert.deepEqual(apart.analyses, whole.analyses);
 });
 
 test("the sidecar resolves through the Rust core, and its problems come back", async () => {
@@ -1200,8 +1189,8 @@ test("a crafted recording is refused with an error, and the module goes on decod
       r.hand(page[0], bad);
       r.edges(1, 0, 1);
     },
-    "a part's row of five numbers": () => r.partAnnotations(new Float64Array(5), [], []),
     "a bundle it lacks": () => r.bundleFiles(),
+    "annotations of a bundle it lacks": () => r.annotations("{}", 0, 1),
   })) {
     assert.throws(f, (e: unknown) => !(e instanceof WebAssembly.RuntimeError) && e instanceof Error, what);
   }

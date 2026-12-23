@@ -12,14 +12,15 @@ use std::sync::atomic::AtomicBool;
 
 use arbitrary::{Arbitrary, Unstructured};
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Until, timeline_map};
-use escapement_tickwave_view::format::decode::{Footer, MAX_DECODED};
+use escapement_tickwave_view::format::annotations::Included;
+use escapement_tickwave_view::format::decode::{Footer, MAX_DECODED, from_memory};
 use escapement_tickwave_view::format::header::ChannelKind as HeaderKind;
 use escapement_tickwave_view::persistence::{Fold, Grid, Persistence, Progress, Row, RowGrid};
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{
-    Bytes, Cache, ChannelKind, Error, Fetch, Held, MarkerCursor, MarkerQuery, Query, Recording,
-    persistence, probe, readouts, runs, spans,
+    AnnotationsRead, Bytes, Cache, ChannelKind, Error, Fetch, Held, MarkerCursor, MarkerQuery,
+    PartsRead, Query, Recording, persistence, probe, readouts, runs, spans,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -176,7 +177,7 @@ fn handed<T: std::fmt::Debug>(
     file: &[u8],
     held: &Held,
     whole: Result<T, Error>,
-    read: impl Fn() -> Result<T, Error>,
+    mut read: impl FnMut() -> Result<T, Error>,
 ) {
     let mut mine: Vec<(u64, u32)> = Vec::new();
     let got = loop {
@@ -204,11 +205,51 @@ fn handed<T: std::fmt::Debug>(
     }
 }
 
+/// A bundled sidecar's annotations as a page reads them, the parts `span` meets and then every one:
+/// the bundle's generator files under a hand-written file that includes them all and names one of
+/// their annotations, and one that isn't there.
+fn annotated(file: &[u8], held: &Held, rec: &Recording, whole: &Recording, span: Range<i64>) {
+    let Ok(footer) = Footer::parse_file(file) else {
+        return;
+    };
+    let Ok(Some(files)) = footer.read_bundle(from_memory(file)) else {
+        return;
+    };
+    let included: Vec<Included<'_>> = (files.iter())
+        .filter(|(name, _)| !name.ends_with(".toml"))
+        .map(|(name, text)| Included { name, text })
+        .collect();
+    let named = (whole
+        .markers(i64::MIN..i64::MAX, None, 64)
+        .entries
+        .into_iter())
+    .find(|m| m.annotation.source.is_some())
+    .map_or("a/b".into(), |m| m.annotation.id);
+    let hand = serde_json::json!({
+        "format": "tickwave-annotations/1.3",
+        "recording_id": footer.header.content_id.to_string(),
+        "include": included.iter().map(|i| i.name).collect::<Vec<_>>(),
+        "annotation": [
+            {"id": "r", "ref": named}, {"id": "p", "start": 0}, {"id": "n", "ref": "a/none"},
+        ],
+    })
+    .to_string();
+    let text = |r: Result<AnnotationsRead<'_>, Error>| r.map(|a| format!("{a:?}"));
+    let (mut mine, mut its) = (PartsRead::new(1 << 24), PartsRead::new(1 << 24));
+    for span in [0..0, span, i64::MIN..i64::MAX, 0..0] {
+        let want = text(whole.annotations(&hand, &included, span.clone(), &mut its));
+        handed(file, held, want, || {
+            text(rec.annotations(&hand, &included, span.clone(), &mut mine))
+        });
+    }
+}
+
 /// Items a recording may hold for `paged` to read it whole.
 const WHOLE_AT_MOST: u64 = 1 << 17;
 
-/// What a page asks of each channel over `span`, and over the whole of a small recording, its levels
-/// up to 2^`shift` and at a few set widths: over handed bytes and over the whole file.
+/// What a page asks of the annotations and of each channel over `span`, and over the whole of a
+/// small recording, its levels up to 2^`shift` and at a few set widths: over handed bytes and over
+/// the whole file.
 fn paged(file: &[u8], span: Range<i64>, shift: u32, cancel: &AtomicBool) {
     let (Ok(footer), Ok(whole)) = (
         Footer::parse_file(file),
@@ -228,6 +269,7 @@ fn paged(file: &[u8], span: Range<i64>, shift: u32, cancel: &AtomicBool) {
     let held = Arc::new(Held::new(file.len() as u64, Box::new(Nothing), 0));
     let bytes = Arc::clone(&held) as Arc<dyn Bytes>;
     let rec = Recording::from_footer(footer, bytes, Cache::new(1 << 20), MAX_DECODED);
+    annotated(file, &held, &rec, &whole, asked[0].0.clone());
     for (span, shifts) in asked {
         let (a, b) = (span.start, span.end);
         for c in 0..=whole.channels().len() {

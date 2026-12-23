@@ -57,10 +57,10 @@ function readAll(file) {
     periods.free();
   }
   if (rec.bundled()) {
-    const files = Object.entries(JSON.parse(call(() => rec.bundleFiles()))).filter(([name]) => !name.endsWith(".toml"));
-    const [names, texts] = [files.map((f) => f[0]), files.map((f) => f[1])];
-    const rows = call(() => rec.partRows(-(2 ** 53), 2 ** 53));
-    for (let i = 0; i < rows.length; i += 6) call(() => rec.partAnnotations(rows.subarray(i, i + 6), names, texts));
+    const include = Object.keys(JSON.parse(call(() => rec.bundleFiles()))).filter((name) => !name.endsWith(".toml"));
+    const hand = JSON.stringify({ format: "tickwave-annotations/1", recording_id: header.content_id, include });
+    const read = JSON.parse(call(() => rec.annotations(hand, -(2 ** 53), 2 ** 53)));
+    if (!read.complete || read.list.length === 0) throw new Error("its annotations didn't all read");
   }
   rec.free();
 }
@@ -109,6 +109,8 @@ console.log(`the right pages after a corrupt one: ${e ? `error: ${e.message}` : 
 if (e) failed++;
 
 const good = open(swd);
+const energy = readFileSync(new URL("energy.tickwave", fixtures));
+const bundled = open(energy);
 const call = (read, edit) => ask(good, swd, read, edit);
 const short = (b) => b.subarray(0, b.length - 1);
 const periods = call(() => good.periods(0, 0, 1000, 2 ** 20, 2 ** 21));
@@ -122,7 +124,7 @@ const wrong = {
   "readPeriods(.., 99)": () => call(() => good.readPeriods(periods, 99)),
   "edges(1, ..), every range a byte short": () => call(() => good.edges(1, 0, 1000), short),
   "bundleFiles(), no bundle": () => call(() => good.bundleFiles()),
-  "partAnnotations(five numbers, ..)": () => call(() => good.partAnnotations(new Float64Array(5), [], [])),
+  "annotations(..), no bundle": () => call(() => good.annotations("{}", 0, 1)),
   "footerStart(a byte past the trailer)": () => footerStart(swd.subarray(0, swd.length - 1), swd.length - 1),
 };
 for (const [what, f] of Object.entries(wrong)) {
@@ -137,7 +139,7 @@ for (const [s, e] of [[-1e300, 1e300], [Infinity, Infinity], [NaN, NaN], [2 ** 6
     edgeCount: () => call(() => good.edgeCount(0, s, e)),
     periods: () => call(() => good.periods(0, s, e, NaN, 0)),
     overview: () => call(() => good.overview(0, s, e, 2 ** 40)),
-    partRows: () => call(() => good.partRows(s, e)),
+    annotations: () => ask(bundled, energy, () => bundled.annotations("not JSON", s, e)),
   })) {
     const why = attempt(`${what} over [${s}, ${e})`, f);
     if (why) {

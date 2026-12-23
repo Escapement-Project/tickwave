@@ -14,16 +14,19 @@ use escapement_tickwave_format::header::{
     AnalogCoding, ContentId, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, Header,
     IntCoding, SourceFormat, SourceHeader,
 };
+use escapement_tickwave_format::index::{Entry, Table, TableWriter};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::parts::PartRow;
+use escapement_tickwave_format::record;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer, generator_file};
 use escapement_tickwave_view::{
-    Cache, ChannelKind, Drawn, Marker, MarkerQuery, NoteLane, Page, Query, Recording,
+    AnnotationsRead, Cache, ChannelKind, Drawn, Error, Marker, MarkerQuery, NoteLane, Page,
+    PartsRead, Query, Recording,
 };
 
 mod common;
 
-use common::Counted;
+use common::{Counted, bare, handed};
 
 impl Counted {
     /// The rows of `rows` whose part's frame was read since the last call.
@@ -1107,4 +1110,396 @@ fn a_lanes_page_laid_out_again_places_every_note_on_it() {
         "{:?} on the page",
         page_ids(page)
     );
+}
+
+/// The hand-written file and the generator files a host hands `Recording::annotations`: the first
+/// as JSON, each of the others its first line.
+struct Handed {
+    hand: String,
+    files: Vec<(String, String)>,
+}
+
+impl Handed {
+    /// `annotations` in the hand-written file, and `files` by their names and generators.
+    fn new(file: &[u8], annotations: serde_json::Value, files: &[(&str, &str)]) -> Self {
+        let id = Footer::parse_file(file).unwrap().header.content_id;
+        let include: Vec<&str> = files.iter().map(|f| f.0).collect();
+        let hand = serde_json::json!({
+            "format": "tickwave-annotations/1", "recording_id": id.to_string(),
+            "include": include, "annotation": annotations,
+        });
+        let first = |source: &str| generator_file(source, None, id, &[]);
+        Self {
+            hand: hand.to_string(),
+            files: (files.iter())
+                .map(|&(name, source)| (name.to_owned(), first(source)))
+                .collect(),
+        }
+    }
+
+    fn read<'a>(
+        &self,
+        rec: &Recording,
+        span: Range<i64>,
+        read: &'a mut PartsRead,
+    ) -> Result<AnnotationsRead<'a>, Error> {
+        let included: Vec<Included<'_>> = (self.files.iter())
+            .map(|(name, text)| Included { name, text })
+            .collect();
+        rec.annotations(&self.hand, &included, span, read)
+    }
+}
+
+const NONE: Range<i64> = 0..0;
+const ALL: Range<i64> = i64::MIN..i64::MAX;
+
+fn ids_of(read: &AnnotationsRead<'_>) -> Vec<String> {
+    read.list.iter().map(|a| a.id.clone()).collect()
+}
+
+/// A host that shows all it has read of a bundled sidecar: each span adds the parts it meets, asked
+/// for together and once, and gives every part's lines so far in the sidecar's order, whatever
+/// order they came in. A ref, and the hand-written file's own problems, wait for the last part;
+/// then the list is the file's markers, read whole.
+#[test]
+fn a_host_reads_annotations_a_span_at_a_time_and_has_the_sidecar_once_every_part_is_read() {
+    let hand = "[[annotation]]\nid = \"h\"\nstart = 30\n[[annotation]]\nid = \"r\"\nref = \
+                \"beta/x/last\"\n[[annotation]]\nid = \"n\"\nref = \"beta/none\"\n";
+    let broken = r#"{"id":"b","start":7985,"colour":"red"}"#.to_owned();
+    let s = sidecar(
+        hand,
+        800,
+        &[broken, line("x/3", 7990), line("x/last", 7995)],
+        &[line("y/0", 30), line("y/1", 31)],
+    );
+    assert_eq!(s.rows.len(), 3, "B's two parts, then A's");
+    let given = Handed::new(
+        &s.file,
+        serde_json::json!([
+            {"id": "h", "start": 30}, {"id": "r", "ref": "beta/x/last"},
+            {"id": "n", "ref": "beta/none"},
+        ]),
+        &[("rec.b.jsonl", "beta"), ("rec.a.jsonl", "alpha")],
+    );
+    let (rec, held) = bare(&s.file);
+    let mut read = PartsRead::new(1 << 30);
+    // The rows of the parts whose frames `rounds` handed in, after the table's page.
+    let parts_in = |rounds: &[Vec<Range<u64>>]| -> Vec<usize> {
+        let named = |r: &&PartRow| rounds.iter().flatten().any(|x| x.start == r.offset);
+        let at = |r: &PartRow| s.rows.iter().position(|x| x == r).unwrap();
+        s.rows.iter().filter(named).map(at).collect()
+    };
+    let mut ask = |span: Range<i64>| {
+        let mut out = None;
+        let (got, rounds) = handed(&s.file, &held, || {
+            let a = given.read(&rec, span.clone(), &mut read)?;
+            out = Some((ids_of(&a), a.problems.clone(), a.complete));
+            Ok(())
+        });
+        got.unwrap();
+        (out.unwrap(), rounds)
+    };
+
+    // No span: the hand-written file alone, and nothing read.
+    let ((ids, problems, complete), rounds) = ask(NONE);
+    assert_eq!((ids, problems, complete), (vec!["h".into()], vec![], false));
+    assert!(rounds.is_empty(), "{rounds:?}");
+
+    // B's second part alone, whose line the first part gave already shows until that is read.
+    let second = s.rows[1].start..s.rows[1].end;
+    let ((ids, problems, complete), rounds) = ask(second.clone());
+    assert_eq!((rounds.len(), parts_in(&rounds)), (2, vec![1]));
+    assert_eq!(ids[0], "h");
+    assert_eq!(ids[ids.len() - 2..], ["beta/x/3", "beta/x/last"]);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("beta/b: unknown field"));
+    assert!(!complete);
+    assert!(ask(second).1.is_empty(), "read once");
+
+    // The others, asked for in one round: B's lines come before A's, as the sidecar has them.
+    let ((ids, problems, complete), rounds) = ask(30..31);
+    assert_eq!((rounds.len(), parts_in(&rounds)), (1, vec![0, 2]));
+    assert!(complete);
+    assert_eq!(ids[..3], ["h", "r", "beta/x/0"]);
+    assert_eq!(
+        ids[ids.len() - 3..],
+        ["beta/x/last", "alpha/y/0", "alpha/y/1"]
+    );
+    let whole = Recording::open(Arc::new(s.file.clone()), Cache::new(64 << 20)).unwrap();
+    whole.load_markers().unwrap();
+    let mut markers = within(&whole, ALL);
+    markers.sort_by_key(|m| m.cursor.arrival);
+    assert_eq!(ids, ids_of_markers(&markers));
+    // The lines' problems in the order of the lines, then the hand-written file's.
+    assert!(problems[0].starts_with("beta/b: unknown field"));
+    assert_eq!(
+        problems[1..],
+        [
+            "beta/x/3: an id its generator has given already",
+            "annotation 3: ref \"beta/none\" does not resolve",
+        ]
+    );
+    let mut left_out = whole.markers_left_out().to_vec();
+    left_out.sort();
+    let mut sorted = problems;
+    sorted.sort();
+    assert_eq!(sorted, left_out);
+}
+
+fn ids_of_markers(markers: &[Marker]) -> Vec<String> {
+    markers.iter().map(|m| m.annotation.id.clone()).collect()
+}
+
+/// The parts read serve another hand-written file, as a reader edits it: its annotations, its refs
+/// followed, and its generators' files in the order it includes them.
+#[test]
+fn an_edited_hand_written_file_reads_over_the_parts_already_read() {
+    let s = sidecar("", 3, &[], &[line("y/0", 30)]);
+    let of = |annotations: serde_json::Value, files: &[(&str, &str)]| {
+        Handed::new(&s.file, annotations, files)
+    };
+    let (b, a) = (("rec.b.jsonl", "beta"), ("rec.a.jsonl", "alpha"));
+    let bytes = Counted::new(s.file.clone());
+    let rec = Recording::open(bytes.clone(), Cache::new(0)).unwrap();
+    let mut read = PartsRead::new(1 << 30);
+    let first = of(serde_json::json!([]), &[b, a]);
+    let ids = ids_of(&first.read(&rec, ALL, &mut read).unwrap());
+    assert_eq!(ids, ["beta/x/0", "beta/x/1", "beta/x/2", "alpha/y/0"]);
+    bytes.take();
+    let edited = of(serde_json::json!([{"id": "r", "ref": "beta/x/1"}]), &[a, b]);
+    let got = edited.read(&rec, NONE, &mut read).unwrap();
+    assert_eq!(
+        ids_of(&got),
+        ["r", "alpha/y/0", "beta/x/0", "beta/x/1", "beta/x/2"]
+    );
+    assert_eq!((got.list[0].start, got.complete), (10, true));
+    assert_eq!(bytes.take(), []);
+}
+
+/// A read that fails keeps what was read, and adds nothing: a part that doesn't decode, one whose
+/// generator has no file, and parts past what the host keeps, refused before any of them is asked
+/// for.
+#[test]
+fn a_read_of_annotations_that_fails_adds_none() {
+    let s = sidecar("", 1200, &[], &[line("y/0", 30)]);
+    let files = [("rec.b.jsonl", "beta"), ("rec.a.jsonl", "alpha")];
+    let given = Handed::new(&s.file, serde_json::json!([]), &files);
+    let mut file = s.file.clone();
+    file[s.rows[1].offset as usize + s.rows[1].length as usize / 2] ^= 0x15;
+    let rec = Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap();
+    let mut read = PartsRead::new(1 << 30);
+    let first = s.rows[0].start..s.rows[0].start + 1;
+    let before = ids_of(&given.read(&rec, first.clone(), &mut read).unwrap());
+    // Every part, the good ones with the bad.
+    assert!(matches!(
+        given.read(&rec, ALL, &mut read),
+        Err(Error::Decode(_))
+    ));
+    assert_eq!(ids_of(&given.read(&rec, NONE, &mut read).unwrap()), before);
+
+    let no_file = Handed::new(&s.file, serde_json::json!([]), &files[..1]);
+    let whole = Recording::open(Arc::new(s.file.clone()), Cache::new(64 << 20)).unwrap();
+    let says = |r: Result<AnnotationsRead<'_>, Error>| match r {
+        Err(Error::Annotations(why)) => why,
+        r => panic!("{:?}", r.map(|a| ids_of(&a).len())),
+    };
+    assert_eq!(
+        says(no_file.read(&whole, ALL, &mut PartsRead::new(1 << 30))),
+        "an annotation part of generator \"alpha\", which has no file in the bundle"
+    );
+    let two = Handed::new(
+        &s.file,
+        serde_json::json!([]),
+        &[files[0], ("rec.z.jsonl", "beta")],
+    );
+    assert_eq!(
+        says(two.read(&whole, NONE, &mut PartsRead::new(1 << 30))),
+        "the annotation bundle holds two files of generator \"beta\""
+    );
+
+    // Room for the first part and not for every one.
+    let (rec, held) = bare(&s.file);
+    let mut read = PartsRead::new(2 * s.rows[0].decoded_length as usize * 3 / 2);
+    let mut ask = |span: Range<i64>| {
+        handed(&s.file, &held, || {
+            Ok(given.read(&rec, span.clone(), &mut read)?.list.len())
+        })
+    };
+    let (got, _) = ask(first.clone());
+    let n = got.unwrap();
+    assert_eq!(n, before.len());
+    let (got, rounds) = ask(ALL);
+    let e = got.unwrap_err();
+    assert!(matches!(e, Error::Decode(DecodeError::Resource(_))), "{e}");
+    assert!(rounds.is_empty(), "the table's page was read: {rounds:?}");
+    assert_eq!(ask(NONE).0.unwrap(), n);
+}
+
+/// `file` with its annotation parts written `times` over.
+fn parts_repeated(file: &[u8], times: usize) -> Vec<u8> {
+    let footer = Footer::parse_file(file).unwrap();
+    let rows = rows(file);
+    let head = record::PAYLOAD_AT + 4;
+    let mut out = file[..rows[0].offset as usize - head].to_vec();
+    let mut table: TableWriter<PartRow> = TableWriter::new(0, Table::Parts, false);
+    for mut row in std::iter::repeat_n(&rows, times).flatten().copied() {
+        let from = row.offset as usize - head;
+        row.offset = (out.len() + head) as u64;
+        out.extend_from_slice(&file[from..][..head + row.length as usize + record::CHECK_LEN]);
+        let mut due = table.push(row);
+        while let Some(d) = due {
+            let at = out.len() as u64;
+            out.extend_from_slice(&d.record);
+            due = table.placed(&d, at);
+        }
+    }
+    while let Some(d) = table.finish_next(0) {
+        let at = out.len() as u64;
+        out.extend_from_slice(&d.record);
+        assert!(table.placed(&d, at).is_none());
+    }
+    let (bundle, len) = footer.bundle.unwrap();
+    let (depth, entries) = table.top().unwrap();
+    let mut index = (out.len() as u64).to_le_bytes().to_vec();
+    index.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&file[bundle as usize..][..len as usize]);
+    let payload = &file[footer.trailer.footer_offset as usize + record::PAYLOAD_AT..];
+    let u32_at = |at: usize| u32::from_le_bytes(payload[at..at + 4].try_into().unwrap()) as usize;
+    let top = record::FOOTER_HEAD_LEN + u32_at(0);
+    let strips = top + u32_at(4);
+    let old = footer.parts.as_ref().unwrap().levels.last().unwrap().len();
+    let channels = top + 12 + 2 + old * Entry::SIZE;
+    index.extend([depth, entries.len() as u8]);
+    entries.iter().for_each(|e| e.write(&mut index));
+    index.extend_from_slice(&payload[channels..strips]);
+    let mut header = footer.header.clone();
+    header.annotation_parts = Some(table.count());
+    let json = serde_json::to_vec(&header).unwrap();
+    let end = footer.trailer.footer_len as usize - record::FRAMING;
+    let bytes = record::footer_bytes(&json, &index, &payload[strips..end]).unwrap();
+    record::write_footer(&mut out, 0, &bytes);
+    out
+}
+
+/// The pages of the parts table a span meets are asked for together, then every part they list; and
+/// parts that hold more once decoded than the host keeps are refused, though what their rows say
+/// they decode to fits.
+#[test]
+fn every_page_of_the_parts_table_is_asked_for_at_once_and_what_they_list_is_bounded() {
+    let s = sidecar("", 1, &[], &[line("y/0", 30)]);
+    let file = parts_repeated(&s.file, 2_500);
+    assert_eq!(rows(&file).len(), 5_000);
+    let files = [("rec.b.jsonl", "beta"), ("rec.a.jsonl", "alpha")];
+    let given = Handed::new(&file, serde_json::json!([]), &files);
+    let (rec, held) = bare(&file);
+    let mut read = PartsRead::new(1 << 30);
+    let (got, rounds) = handed(&file, &held, || {
+        let a = given.read(&rec, ALL, &mut read)?;
+        Ok((ids_of(&a), a.problems.len(), a.complete))
+    });
+    let ids = vec!["beta/x/0".to_owned(), "alpha/y/0".to_owned()];
+    assert_eq!(got.unwrap(), (ids, 4_998, true));
+    assert_eq!(rounds.iter().map(Vec::len).collect::<Vec<_>>(), [2, 5_000]);
+
+    let decoded: usize = rows(&file).iter().map(|r| r.decoded_length as usize).sum();
+    let whole = Recording::open(Arc::new(file), Cache::new(0)).unwrap();
+    let e = (given.read(&whole, ALL, &mut PartsRead::new(2 * decoded + 1_000))).unwrap_err();
+    assert!(matches!(e, Error::Decode(DecodeError::Resource(_))), "{e}");
+}
+
+/// What the parts read hold of a later minor version is noted a part at a time, each note once,
+/// with what the hand-written file and the first line hold of it.
+#[test]
+fn notes_name_what_each_part_read_holds_of_a_later_minor_version() {
+    let plain = written(100_000, &[], Some(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let mut lines: Vec<String> = (0..1200).map(|i| line(&format!("x/{i}"), 10 * i)).collect();
+    let n = lines.len();
+    for (i, key) in [(0, "colour"), (n / 2, "colour"), (n - 1, "shape")] {
+        lines[i] = lines[i].replacen('{', &format!("{{\"{key}\":1,"), 1);
+    }
+    let first = generator_file("beta", None, id, &[]).replacen("ons/1\"", "ons/1.9\"", 1);
+    let toml = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"rec.b.jsonl\"]\n"
+    );
+    let files = BTreeMap::from([
+        ("rec.annotations.toml".to_owned(), toml),
+        (
+            "rec.b.jsonl".to_owned(),
+            format!("{first}{}\n", lines.join("\n")),
+        ),
+    ]);
+    let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+    assert_eq!(rows(&file).len(), 3);
+    let mut given = Handed::new(&file, serde_json::json!([]), &[("rec.b.jsonl", "beta")]);
+    given.files[0].1 = first;
+    let rec = Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap();
+    let mut read = PartsRead::new(1 << 30);
+    let says = |key: &str| {
+        format!(
+            "rec.b.jsonl: \"tickwave-annotations/1.9\" is newer than this reader, which leaves out \
+             annotation.{key}"
+        )
+    };
+    assert_eq!(given.read(&rec, NONE, &mut read).unwrap().notes, [""; 0]);
+    let start = given.read(&rec, 0..1, &mut read).unwrap().notes;
+    assert_eq!(start, [says("colour")]);
+    let whole = given.read(&rec, ALL, &mut read).unwrap();
+    assert_eq!(whole.notes, [says("colour"), says("shape")]);
+    assert_eq!((whole.list.len(), whole.problems.len()), (1200, 0));
+}
+
+/// An alias of a decoded item is given with the index it takes in the list as far as it is read: an
+/// annotation left out before it, such as a ref that waits for a part, takes no place.
+#[test]
+fn an_aliass_place_counts_the_annotations_read_before_it() {
+    let s = sidecar("", 3, &[], &[line("y/0", 30)]);
+    let annotations = serde_json::json!([
+        {"id": "r", "ref": "beta/x/1"}, {"id": "first", "ref": "wire/transfer/5"},
+        {"id": "h", "start": 5}, {"id": "second", "ref": "wire/transfer/6"},
+    ]);
+    let files = [("rec.b.jsonl", "beta"), ("rec.a.jsonl", "alpha")];
+    let mut given = Handed::new(&s.file, annotations, &files);
+    let mut hand: serde_json::Value = serde_json::from_str(&given.hand).unwrap();
+    hand["format"] = "tickwave-annotations/1.1".into();
+    hand["decode"] = serde_json::json!([
+        {"id": "wire", "decoder": "swd", "version": 1, "inputs": {"SWCLK": "V", "SWDIO": "V"}},
+    ]);
+    given.hand = hand.to_string();
+    let rec = Recording::open(Arc::new(s.file), Cache::new(1 << 20)).unwrap();
+    let mut read = PartsRead::new(1 << 30);
+    let mut places = |span| {
+        let a = given.read(&rec, span, &mut read).unwrap();
+        let of = |(at, p): &(usize, annotations::Pending)| (*at, p.id.clone());
+        a.pending.iter().map(of).collect::<Vec<_>>()
+    };
+    assert_eq!(places(NONE), [(0, "first".into()), (2, "second".into())]);
+    assert_eq!(places(ALL), [(1, "first".into()), (3, "second".into())]);
+}
+
+/// A persistence view's span can name any annotation, a generated one's that no `ref` names
+/// included. One that names none is a problem, once every part is read.
+#[test]
+fn a_persistence_span_names_a_generated_annotation_that_no_ref_does() {
+    let s = sidecar("", 3, &[], &[line("y/0", 30)]);
+    let files = [("rec.b.jsonl", "beta"), ("rec.a.jsonl", "alpha")];
+    let mut given = Handed::new(&s.file, serde_json::json!([]), &files);
+    let mut hand: serde_json::Value = serde_json::from_str(&given.hand).unwrap();
+    hand["format"] = "tickwave-annotations/1.3".into();
+    let over = |id: &str, span: &str| {
+        serde_json::json!({
+            "id": id, "anchor": "#read", "around": "-1ms..1ms", "span": span,
+            "traces": [{"channel": "V"}],
+        })
+    };
+    hand["persistence"] = serde_json::json!([over("p", "@beta/x/1"), over("q", "@beta/none")]);
+    given.hand = hand.to_string();
+    let rec = Recording::open(Arc::new(s.file), Cache::new(1 << 20)).unwrap();
+    let mut read = PartsRead::new(1 << 30);
+    let mut says = |span| given.read(&rec, span, &mut read).unwrap().problems;
+    assert_eq!(says(NONE), [""; 0]);
+    let whole = says(ALL);
+    assert_eq!(whole.len(), 1, "{whole:?}");
+    assert!(whole[0].contains("beta/none"), "{whole:?}");
 }

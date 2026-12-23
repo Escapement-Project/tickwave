@@ -102,7 +102,7 @@ pub(crate) fn open(footer: Footer, len: u64, max_decoded: usize) -> (view::Recor
     (rec, held)
 }
 
-pub(crate) fn not_here(e: &Error) -> bool {
+fn not_here(e: &Error) -> bool {
     matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 

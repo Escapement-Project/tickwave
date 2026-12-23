@@ -724,9 +724,9 @@ const APART: &str = "open from_footer live update with_sidecar with_persistences
                      bundled_sidecar timebase channels channel sources title meta shaping \
                      marker_count markers_left_out load_markers decoded_aliases has_markers \
                      content_id decode_place block_pages stored identity markers marker_after \
-                     try_markers try_notes notes_anywhere generators analyses roles stored_view \
-                     overlays persistences paints markers_span extend sample step decodes \
-                     annotation_given named_span";
+                     try_markers try_notes notes_anywhere annotations generators analyses roles \
+                     stored_view overlays persistences paints markers_span extend sample step \
+                     decodes annotation_given named_span";
 
 /// Every public function of the view that reads a recording is in one of the lists: a new one is
 /// put in the list its answer over a trimmed channel belongs to, and in the test that holds it.

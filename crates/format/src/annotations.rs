@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -700,6 +701,29 @@ pub fn generator_source(text: &str) -> Option<String> {
     let first = text.lines().find(|l| !l.trim().is_empty())?;
     let head = head_json(first).ok()?;
     minor(&head.format).map(|_| head.source)
+}
+
+/// The generator a bundled file's first line names, where that is a JSON object with a `format`,
+/// whatever else it holds and whether or not it holds to the rules (`generator_source`).
+pub fn source_named(text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Named {
+        #[serde(rename = "format")]
+        _format: IgnoredAny,
+        source: String,
+    }
+    let first: Named = json(text.lines().next()?).ok()?;
+    Some(first.source)
+}
+
+/// The id a line of a generator's file gives, where it gives a string, whether or not the line
+/// holds to the rules: a reader names what it leaves out by it.
+pub fn line_id(line: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Line {
+        id: Option<String>,
+    }
+    json::<Line>(line).ok()?.id
 }
 
 /// The generators whose files `included` holds, by name, in its order: names no `[[decode]]`
