@@ -1,10 +1,10 @@
 # escapement-tickwave-view
 
-This crate is the viewer's logic apart from the drawing, for a native renderer and later the web. It
-opens a recording, finished or still being written, and answers what a view asks of it: each
-channel's pixel columns, single samples once there are few enough, the overview strip, statistics
-over an interval, and the markers. It also has the web viewer's readouts with exact digits, times,
-value scale, time axis and point probes.
+This crate is the viewer's logic apart from the drawing, for a native renderer, and the web's reads
+of a recording. It opens a recording, finished or still being written, and answers what a view asks
+of it: each channel's pixel columns, single samples once there are few enough, the overview strip,
+statistics over an interval, and the markers. It also has the web viewer's readouts with exact
+digits, times, value scale, time axis and point probes.
 
 ```rust
 use std::sync::{Arc, atomic::AtomicBool};
@@ -242,6 +242,27 @@ block such a cursor still holds takes it from the cursor, and keeps it. A cursor
 recording it was made from; given another, a call returns `Error::OtherRecording`. On a live
 recording, a cursor carries on across `Recording::update` and reports only what is settled: nothing
 the writer can still add comes before what it has reported.
+
+## A span at a time, over bytes fetched
+
+A host that draws for itself, as the web's does, asks for a channel's data over a span: `edges` and
+`edge_count` for a digital channel, `samples` for an analog or derived one, and `overview` for its
+buckets at the coarsest level no wider than a column. Where a channel's gaps or breaks are in list
+pages, `listed` gives those the span needs, read from those pages alone.
+
+Every read is synchronous. A host that fetches a recording's bytes gives the recording a `Held`,
+which keeps the ranges handed to it up to a bound, and makes each read a plan: `planning`, the read,
+then `planned`. A read that lacks bytes fails, and `planned` gives every range it could tell it
+lacked: a span's index pages together, then all the blocks they place. The host fetches those, hands
+them in with `add` and reads again. A plan lets none of its ranges go, whatever the bound. Where a
+read refuses what it was given, `refused` ends the plan in place of `planned` and lets go of what it
+read, so that bytes that came wrong are fetched again.
+
+`Recording::from_footer` opens a recording whose footer the host has read, with the most it may
+decode from one frame, and reads nothing. Recordings can share one bound for what they decode:
+`Cache::another_file` gives a cache for another file that shares this one's, and `resize` changes
+it. An `overview` of more than 16 million buckets is refused, since a small file can claim any
+number of empty ones.
 
 ## Modules
 

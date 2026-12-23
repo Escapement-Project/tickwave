@@ -161,12 +161,27 @@ opened once, in one worker that holds the WASM module.
 - A 206 with a `Content-Encoding` is refused, because its ranges count bytes of the compressed
   stream.
 - A local file reads through `File.slice`.
-- Decoded blocks and index pages sit in an LRU of 192 MiB, shared by every recording on the page.
-- An aborted request stops at once. A read it started goes on, and its bytes go into the cache, so
-  a request that takes its place, as a view's next window takes its last one's, finds them there,
-  or shares the read while it's under way.
+- The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
+  and index pages, in one cache that lets go of the least recently used first, whichever
+  recording's it is. The last eighth holds the bytes they read, an even share each, so what the
+  cache let go of decodes again without another request while its bytes are still there.
+- An aborted request stops at once. A read it started goes on, and its bytes are kept, so a request
+  that takes its place, as a view's next window takes its last one's, finds them there, or shares
+  the read while it's under way. Bytes that don't decode are let go of, and the next request reads
+  them afresh.
 - `configure({ firstRead, maxDecodedBytes, cacheBytes })` changes the first read, the most the
-  decoder takes from one block, and the cache's size.
+  decoder takes from one block, and how much the page's recordings keep.
+
+The module reads a span through `crates/view`, as the native viewer does. A request asks it for an
+answer; where it lacks bytes it names every range it can tell it needs, and the worker
+(`src/wasm/opened.ts`) reads those, hands them in and asks again. `scripts/answers.ts` records what
+one build answers over a set of recordings, with the ranges and round trips each answer took, and
+checks another build against the record:
+
+```sh
+node scripts/answers.ts record /tmp/answers.jsonl --web ../../other-checkout/web fixtures/*.tickwave
+node scripts/answers.ts check /tmp/answers.jsonl fixtures/*.tickwave
+```
 
 An element's `annotations` attribute names a sidecar's TOML file. The worker fetches it and the
 files it includes, relative to its URL, while the recording's footer comes, and resolves them with
@@ -1273,4 +1288,4 @@ view is open, and it's as wide either way.
 | `resolveSidecar(src, text, annotations)` | the annotations of a sidecar whose hand-written file is `text`, checked against the recording as `tickwave annotations check` checks them. Its includes are read beside `annotations`, the sidecar's address; when that is null, from the files registered with the recording, else from the files the recording bundles. An include none of them holds is a problem. Rejects with every problem, one a line |
 | `readSidecar(src, text, annotations)` | as `resolveSidecar`, resolving to `{annotations, roles, view}`: the annotations, the roles the sidecar declares in their order, and its stored view, in ticks, or null |
 | `bundledSidecar(src)` | the hand-written file of the sidecar the recording bundles, `{name, text}`, or null where it bundles none: what a page that edits the recording's sidecar starts from. Handed back with no address, to `readSidecar` or `annotationsText`, its includes are read from the same bundle |
-| `configure({firstRead, maxDecodedBytes, cacheBytes})` | the size of the first read, from a recording's end, 32 KiB by default; the most the decoder takes from one block, overview block or strip, 64 MiB, past which it refuses the recording; and the size of the cache of decoded blocks and index pages, 192 MiB |
+| `configure({firstRead, maxDecodedBytes, cacheBytes})` | the size of the first read, from a recording's end, 32 KiB by default; the most the decoder takes from one block, overview block or strip, 64 MiB, past which it refuses the recording; and how much the page's recordings keep between them of what they decoded and read, 192 MiB |
