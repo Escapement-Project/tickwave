@@ -20,6 +20,9 @@ samples, its buckets at a level, and the gaps or breaks it needs of a list in pa
 at a time, into a `PartsRead` the host keeps.
 `Cache::another_file` lets recordings share one cache, and `Cache::resize` changes its size.
 
+In the native viewer, a decoder's changed setting could clear the selected item and say "The change
+leaves no such item here" where the item was still there.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
