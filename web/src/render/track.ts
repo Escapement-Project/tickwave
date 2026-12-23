@@ -6,6 +6,7 @@ import {
   axisPeriod,
   channelStart,
   isAbort,
+  type AnalogChannel,
   type AnalogOverview,
   type Channel,
   type DigitalOverview,
@@ -22,7 +23,8 @@ export type Tile =
   | { readonly kind: "samples"; readonly start: number; readonly end: number; readonly data: Samples }
   | { readonly kind: "analog-overview"; readonly start: number; readonly end: number; readonly asked: number; readonly data: AnalogOverview };
 
-/** A digital row's tile of its finest overview level where its edges are `dense`. */
+/** A row's tile of its finest overview level, where its edges or samples are too many to read, is
+ * `dense`. */
 type Mode = "edges" | "overview" | "samples" | "dense";
 
 /** A tile and the ticks it draws over. */
@@ -47,19 +49,39 @@ const SAMPLES_PER_COLUMN = 32;
 const RETRY_MS = 3000;
 
 /**
- * The most edges a digital row reads for a view. Past it, counted from the index first where the
- * source can, the row keeps its finest overview level, each bucket across the columns it spans,
- * until the view narrows enough: a burst far denser than the channel's average density, whose
- * finest level is coarse, never makes a zoom decode it whole. The view core's columns keep the same
- * bound (crates/view/src/query.rs `EDGES_AT_MOST`).
+ * The most edges a digital row reads for a view, and an analog row samples. Past it, by the index's
+ * count or the header's, the row keeps its finest overview level, each bucket across the columns it
+ * spans, until the view narrows enough: a burst far denser than the channel's average density, or a
+ * channel whose finest level is coarse, never makes a zoom decode it whole. The view core's columns
+ * keep the same bound on edges (crates/view/src/query.rs `EDGES_AT_MOST`).
  */
 export const EDGES_AT_MOST = 2 ** 21;
+
+/** The most edges and samples a plot's rows read for a view between them: 256 MiB of ticks, which 16
+ * rows can take at `EDGES_AT_MOST` each, as many as an instrument's analog channels. */
+export const TOGETHER_AT_MOST = 2 ** 25;
+
+/**
+ * The most each row reads where they want `wants` between them (`Track.wants`): `EDGES_AT_MOST`, or
+ * the largest half of it, half of that and so on that lets every row wanting no more have its own.
+ * So the rows that want the most draw a coarser level, and rows that want alike draw alike.
+ */
+export function shareOf(wants: readonly number[]): number {
+  let most = EDGES_AT_MOST;
+  while (most > 1 && wants.reduce((sum, n) => (n <= most ? sum + n : sum), 0) > TOGETHER_AT_MOST) most /= 2;
+  return most;
+}
 
 /** The most edges a bucket of each density can hold (shade.ts `counts`): Infinity for one it can't
  * read, so the row asks the index. */
 const MOST = Float64Array.from({ length: 256 }, (_, d) => (d === 0 ? 0 : Number(counts(d)?.[1] ?? Infinity)));
 
-type Pending = { mode: Mode; start: number; end: number; per: number; abort: AbortController; since: number };
+/** At most how many samples analog channel `c` has in [start, end). */
+function samplesIn(c: AnalogChannel, start: number, end: number): number {
+  return Math.min(c.count, Math.max(0, Math.ceil((end - start) / axisPeriod(c)) + 1));
+}
+
+type Pending = { mode: Mode; start: number; end: number; per: number; most: number; abort: AbortController; since: number };
 
 /** `t` moved by `by` ticks. Samples go by index, so theirs move with the channel's first sample. */
 function moved(t: Tile, by: number): Tile {
@@ -94,10 +116,12 @@ export class Track {
   #whole: { of: Tile; range: ValueRange } | null = null;
   /** The finest overview level's buckets, once a request has met it. */
   #finest = Infinity;
-  /** The last read that would have held more than `EDGES_AT_MOST` edges: its span and the view's
-   * ticks a column then. A view whose read lies inside it, at no more than twice as fine, is
-   * `dense` too. */
-  #dense: { start: number; end: number; per: number } | null = null;
+  /** The channel turned out to have no overview at all. */
+  #noLevel = false;
+  /** The last read that would have held more edges than the row may read: its span, the view's
+   * ticks a column then, and that bound. A view whose read lies inside it, at no more than twice as
+   * fine, is `dense` too under the same bound. */
+  #dense: { start: number; end: number; per: number; most: number } | null = null;
   readonly #changed: () => void;
   readonly #failed: (e: unknown) => void;
 
@@ -160,18 +184,29 @@ export class Track {
     return p === null ? b : b === null ? p : Math.min(p, b);
   }
 
-  #mode(start: number, end: number, per: number): Mode {
+  #mode(start: number, end: number, per: number, most: number): Mode {
     const c = this.channel;
+    if (c.kind === "unavailable") return "overview";
+    const [lo, hi] = this.#reads(start, end);
     if (c.kind === "digital") {
       if (per > this.#noOverviewAtOrBelow) return "overview";
       const d = this.#dense;
-      const [lo, hi] = this.#reads(start, end);
-      return d && per > d.per / 2 && d.start <= lo && hi <= d.end ? "dense" : "edges";
+      return d && most <= d.most && per > d.per / 2 && d.start <= lo && hi <= d.end ? "dense" : "edges";
     }
-    if (c.kind === "unavailable") return "overview";
-    const period = axisPeriod(c);
-    if (per < SAMPLES_PER_COLUMN * period) return "samples";
-    return per > this.#noOverviewAtOrBelow ? "overview" : "samples";
+    if (per >= SAMPLES_PER_COLUMN * axisPeriod(c) && per > this.#noOverviewAtOrBelow) return "overview";
+    return samplesIn(c, lo, hi) > most && !this.#noLevel ? "dense" : "samples";
+  }
+
+  /** At most how many edges or samples the row reads for the view [start, end) at `per` ticks a
+   * column, by what it holds: 0 where a level it has met is fine enough, and Infinity where nothing
+   * it holds can say. */
+  wants(start: number, end: number, per: number): number {
+    const c = this.channel;
+    if (c.kind === "unavailable") return 0;
+    const [lo, hi] = this.#reads(start, end);
+    if (c.kind === "analog" && per < SAMPLES_PER_COLUMN * axisPeriod(c)) return samplesIn(c, lo, hi);
+    if (this.#finest <= per) return 0;
+    return c.kind === "analog" ? samplesIn(c, lo, hi) : this.#atMost(lo, hi);
   }
 
   /** What a row reads for the view [start, end): a view's width either side, so a small pan draws
@@ -188,9 +223,10 @@ export class Track {
   /** Whether `tile` is what the view [start, end) at `per` ticks a column wants. */
   #fits(tile: Tile, mode: Mode, start: number, end: number, per: number): boolean {
     if (!this.#covers(tile, start, end)) return false;
-    if (mode === "dense") return tile.kind === "digital-overview";
-    if (mode !== "overview") return tile.kind === mode;
+    if (mode === "edges" || mode === "samples") return tile.kind === mode;
     if (tile.kind !== "digital-overview" && tile.kind !== "analog-overview") return false;
+    // The finest there is: levels are twice as coarse as each other at least.
+    if (mode === "dense") return tile.data.bucket <= 2 * Math.max(1, this.#noOverviewAtOrBelow);
     // Zoomed out far past what was asked for, a coarser level may exist.
     return tile.data.bucket <= per && per <= tile.asked * 4;
   }
@@ -216,15 +252,16 @@ export class Track {
 
   /** Whether the current tile is the one this view wants: always, for a channel this version
    * can't read, which reads nothing. */
-  settled(start: number, end: number, per: number): boolean {
+  settled(start: number, end: number, per: number, most = EDGES_AT_MOST): boolean {
     if (this.channel.kind === "unavailable") return true;
-    return this.tile !== null && this.#fits(this.tile, this.#mode(start, end, per), start, end, per) && this.#pending === null;
+    return this.tile !== null && this.#fits(this.tile, this.#mode(start, end, per, most), start, end, per) && this.#pending === null;
   }
 
-  /** Starts a fetch if the current tile and any pending one do not fit the view. */
-  need(start: number, end: number, per: number): void {
+  /** Starts a fetch if the current tile and any pending one do not fit the view, of `most` edges or
+   * samples at most (`shareOf`). */
+  need(start: number, end: number, per: number, most = EDGES_AT_MOST): void {
     if (this.channel.kind === "unavailable") return;
-    const mode = this.#mode(start, end, per);
+    const mode = this.#mode(start, end, per, most);
     if (this.tile && this.#fits(this.tile, mode, start, end, per)) {
       this.#pending?.abort.abort();
       this.#pending = null;
@@ -238,7 +275,7 @@ export class Track {
     if (performance.now() < this.#retryAt) return;
     const [lo, hi] = this.#reads(start, end);
     const abort = new AbortController();
-    const pending = { mode, start: lo, end: hi, per, abort, since: performance.now() };
+    const pending = { mode, start: lo, end: hi, per, most, abort, since: performance.now() };
     this.#pending = pending;
     void this.#fetch(pending).catch((e) => {
       if (this.#pending === pending) this.#pending = null;
@@ -324,12 +361,12 @@ export class Track {
       }
       this.#noOverviewAtOrBelow = Math.max(this.#noOverviewAtOrBelow, p.per);
       if (this.#pending !== p) return;
-      p.mode = this.channel.kind === "digital" ? "edges" : "samples";
+      p.mode = this.channel.kind !== "analog" ? "edges" : samplesIn(this.channel, p.start, p.end) > p.most ? "dense" : "samples";
     }
     // The index's count, a round trip, only where the overview in hand can't rule the bound out.
-    const over = p.mode === "edges" && this.#atMost(p.start, p.end) > EDGES_AT_MOST;
-    if (over && this.source.edgeCount && (await this.source.edgeCount(this.index, p.start, p.end, signal)) > EDGES_AT_MOST) {
-      this.#dense = { start: p.start, end: p.end, per: p.per };
+    const over = p.mode === "edges" && this.#atMost(p.start, p.end) > p.most;
+    if (over && this.source.edgeCount && (await this.source.edgeCount(this.index, p.start, p.end, signal)) > p.most) {
+      this.#dense = { start: p.start, end: p.end, per: p.per, most: p.most };
       if (this.#pending !== p) return;
       p.mode = "dense";
     }
@@ -342,13 +379,16 @@ export class Track {
         if (!ov) this.#noOverviewAtOrBelow = Math.max(this.#noOverviewAtOrBelow, b);
       }
       ov ??= await this.source.overview(this.index, p.start, p.end, this.#finest, signal);
-      if (ov?.kind === "digital") {
+      if (ov) {
         this.#met(ov);
-        done({ kind: "digital-overview", start: p.start, end: p.end, asked: ov.bucket, data: ov });
+        this.#noOverviewAtOrBelow = Math.max(this.#noOverviewAtOrBelow, ov.bucket / 2);
+        const span = { start: p.start, end: p.end, asked: ov.bucket };
+        done(ov.kind === "digital" ? { kind: "digital-overview", ...span, data: ov } : { kind: "analog-overview", ...span, data: ov });
         return;
       }
-      // No level at all: the edges, as many as they are.
-      p.mode = "edges";
+      // No level at all, which only a page's own source has: what there is, as much as it is.
+      this.#noLevel = true;
+      p.mode = this.channel.kind === "analog" ? "samples" : "edges";
       this.#dense = null;
     }
     if (p.mode === "edges") {

@@ -28,6 +28,7 @@ import { timeAxis } from "./axis.ts";
 import {
   analogFromOverview,
   analogFromSamples,
+  columnsOver,
   digitalFromEdges,
   digitalFromLevels,
   HIGH,
@@ -38,7 +39,6 @@ import {
   LOW,
   NONE,
   type AnalogColumns,
-  type DigitalColumns,
   type Grid,
 } from "./columns.ts";
 import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, NOTHING_DECODED, type Box, type Decoded, type DrawnTrack, type Picked, type TrackRow, type TrackSpec } from "./decoded.ts";
@@ -48,18 +48,22 @@ import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { drawMarks, flagsOf, type Flag } from "./marks.ts";
 import { looks } from "./shade.ts";
-import { digitalTrace, type Fills, type Pen } from "./trace.ts";
-import { grain, Track, type Layer, type Tile } from "./track.ts";
+import { digitalTrace, FillPen, type Fills, type Pen } from "./trace.ts";
+import { EDGES_AT_MOST, grain, shareOf, Track, type Layer, type Tile } from "./track.ts";
 
-/** A piece of a row's trace: its line, stroked a path at a time, its fill, and a digital row's
- * fills (trace.ts). */
-interface Shapes {
-  readonly lines: readonly Line[];
-  readonly fill: Path2D;
+/** What a row's trace draws in one go, clipped to its device-pixel columns `px0` to `px1`: its line,
+ * stroked a path at a time, an analog row's bands and dots, and a digital row's fills (trace.ts). */
+interface Piece {
+  readonly px0: number;
+  readonly px1: number;
+  readonly lines: Line[];
+  readonly fill?: Path2D;
   readonly fills?: Strips;
   /** An analog band's device-pixel columns, `[from, to)`, whose band is taller than two line widths:
    * steep, as an edge or a spike is, which a dash may not clip away (overlay.ts's `dashRuns`). */
-  readonly steep?: readonly (readonly [number, number])[];
+  readonly steep: [number, number][];
+  /** Whether its layer's buckets are wider than a column. */
+  readonly coarse: boolean;
 }
 
 /** A path of a row's line, and the device-pixel columns its stroke can paint, `x0` to `x1`. */
@@ -67,6 +71,8 @@ interface Line {
   readonly path: Path2D;
   x0: number;
   x1: number;
+  /** In a line through samples, the segments it holds. */
+  segments?: number;
   /** In a row a dashed role draws: the length of the row's line before this path, in device
    * pixels, and each of its points' x and length, flat. A dash's phase runs on along the line from
    * where its stretch starts (`lengthAt`), whatever paths it is stroked in. */
@@ -258,6 +264,11 @@ const UNRESOLVED_ALPHA = 0.35;
 const LINE_SEGMENTS = 256;
 /** The device-pixel columns of each path of a digital row's line (`Lines`). */
 const LINE_COLUMNS = 256;
+/** The most spans of its data between gaps or breaks that a row draws a piece each, clipped to its
+ * own columns. A capture can have thousands in view, and a clip and a stroke each cost a browser
+ * far more than the columns do. So past it they draw as one piece, each kept to its columns as it is
+ * drawn: a digital row's lines as fills (`FillPen`). */
+const PIECES_APART = 16;
 /** An overlaid row's key: a swatch at least this long, in CSS pixels, then the channel's name. */
 export const KEY_SWATCH = 18;
 /** Between a key's or a mark's swatch and its text, and between an overlaid row's key and its
@@ -1229,6 +1240,9 @@ export class Plot {
     });
   }
 
+  /** The most edges or samples a row reads for where the view is going (`shareOf`). */
+  #most = EDGES_AT_MOST;
+
   /** Each row reads for where the view is going, so an ease's step asks for its data at once and
    * draws what it holds until that lands. */
   #need(): void {
@@ -1236,7 +1250,9 @@ export class Plot {
     if (!l || !this.info) return;
     const ncols = Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
     const to = this.target;
-    for (const t of this.tracks) t.need(to.start, to.end, (to.end - to.start) / ncols);
+    const per = (to.end - to.start) / ncols;
+    this.#most = shareOf(this.tracks.map((t) => t.wants(to.start, to.end, per)));
+    for (const t of this.tracks) t.need(to.start, to.end, per, this.#most);
     if (this.trackSource && this.decoded.specs.length > 0) {
       const width = l.plotRight - l.plotLeft;
       this.trackSource.need(to, width, trackColumns(to, width), this.bitPx());
@@ -1247,7 +1263,7 @@ export class Plot {
   get settled(): boolean {
     if (this.#ease || this.#trackSlide || this.#tracksMoving) return false;
     const per = this.#perColumn();
-    return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per)) && (this.trackSource?.settled() ?? true);
+    return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per, this.#most)) && (this.trackSource?.settled() ?? true);
   }
 
   /** Resolves after the first frame drawn with every row's data. */
@@ -1571,16 +1587,24 @@ export class Plot {
       }
     }
     spans.sort((a, b) => a[0] - b[0]);
-    ctx.fillStyle = p.wash;
+    this.#shadeLost(r, spans);
+  }
+
+  /** Shades row `r` over `spans`, in order by where they start. Those less than a device pixel apart
+   * are one, as the native viewer has them, so no shade lies over another. */
+  #shadeLost(r: Row, spans: readonly (readonly [number, number])[]): void {
+    const ctx = this.#ctx;
+    ctx.fillStyle = this.palette!.wash;
     let at: [number, number] | null = null;
-    for (const span of [...spans, null]) {
-      if (at && span && span[0] <= at[1]) {
-        at[1] = Math.max(at[1], span[1]);
-        continue;
+    const shade = () => at && ctx.fillRect(at[0], r.top, at[1] - at[0], r.height);
+    for (const [a, b] of spans) {
+      if (at && a - at[1] < 1 / this.#dpr) at[1] = Math.max(at[1], b);
+      else {
+        shade();
+        at = [a, b];
       }
-      if (at) ctx.fillRect(at[0], r.top, at[1] - at[0], r.height);
-      at = span && [span[0], span[1]];
     }
+    shade();
   }
 
   /**
@@ -1608,7 +1632,6 @@ export class Plot {
     // width). Neighbours share a rounded edge, so no seam shows between them. A layer with buckets
     // wider than a column is coarse: its analog bands may claim values the view does not hold, so
     // they draw faded. A digital row's shades come from its model alone (shade.ts).
-    type Piece = { px0: number; px1: number; shapes: Shapes; coarse: boolean };
     const shown = { lo: Infinity, hi: -Infinity };
     // Off the plot, the trace leaves only the losses at either end to draw.
     const traced = x1 > x0;
@@ -1617,30 +1640,68 @@ export class Plot {
     // stroking those it meets; in one, a path.
     const columns = stretches.length > 1 ? LINE_COLUMNS : Infinity;
     const dashed = stretches.some((s) => s.dash !== null);
+    const left = Math.round(l.plotLeft * dpr);
     const byWidth = new Map<number, Piece[]>();
     const piecesAt = (lw: number): Piece[] => {
-      let pieces = byWidth.get(lw);
-      if (pieces) return pieces;
-      // One piece a span of the channel's data, so nothing joins across a gap or a break. A channel
-      // whose list is in pages takes each tile's.
-      pieces = track.layers().flatMap(({ tile, start, end }) => {
+      let all = byWidth.get(lw);
+      if (all) return all;
+      all = [];
+      for (const { tile, start, end } of track.layers()) {
+        // A channel whose list is in pages takes each tile's.
         const cc = spanned(c, tile.data.listed);
-        return knownSpans(cc, start, end).flatMap(([from, to]) => {
-          const px0 = Math.round(Math.max(x0, this.xAt(from)) * dpr);
-          const px1 = Math.round(Math.min(x1, this.xAt(to)) * dpr);
-          if (px1 <= px0) return [];
-          let shapes;
-          if (cc.kind === "analog") shapes = this.#analogShapes(r, range!, cc, grid, tile, from, to, lw, shown, dashed);
-          else if (tile.kind === "edges") {
-            // Past a gap in the tile the level is the gap's, not the one its edges carry to there.
-            const at = rebased(cc, tile.start, tile.data, from);
-            shapes = this.#digitalShapes(r, grid, { ...tile, start: at.start, data: at.edges }, from, to, lw, columns, dashed);
-          } else shapes = this.#digitalShapes(r, grid, tile, from, to, lw, columns, dashed);
-          return [{ px0, px1, shapes, coarse: grain(tile) > grid.per }];
-        });
-      });
-      byWidth.set(lw, pieces);
-      return pieces;
+        const coarse = grain(tile) > grid.per;
+        const spans = knownSpans(cc, start, end, this.tickAt(x0), this.tickAt(x1))
+          .map(([from, to]) => ({ from, to, px0: Math.round(Math.max(x0, this.xAt(from)) * dpr), px1: Math.round(Math.min(x1, this.xAt(to)) * dpr) }))
+          .filter(({ px0, px1 }) => px1 > px0);
+        if (spans.length === 0) continue;
+        // A dash starts again with each span, so a dashed row keeps them apart.
+        const apart = dashed || spans.length <= PIECES_APART;
+        const whole = { px0: spans[0].px0, px1: spans[spans.length - 1].px1, steep: [], coarse };
+        if (cc.kind === "analog") {
+          const one: Piece | null = apart ? null : { ...whole, lines: [], fill: new Path2D() };
+          if (one) all.push(one);
+          for (const s of spans) {
+            const piece = one ?? { ...whole, px0: s.px0, px1: s.px1, steep: [], lines: [], fill: new Path2D() };
+            if (!one) all.push(piece);
+            this.#analogShapes(piece, r, range!, cc, grid, tile, s, lw, shown, dashed);
+          }
+          continue;
+        }
+        const { yH, yL, layers } = this.#levels(r, lw);
+        // One row of fills holds every span's, each its own columns; a lone span as wide as the row
+        // keeps its own.
+        let row: FillPen | null = null;
+        let fills: Fills | null = null;
+        for (const { from, to, px0, px1 } of spans) {
+          const part = columnsOver(grid, from, to);
+          // Past a gap in the tile the level is the gap's, not the one its edges carry to there.
+          const cols =
+            tile.kind === "edges"
+              ? digitalFromEdges(part, rebased(cc, tile.start, tile.data, from).edges, from, to)
+              : tile.kind === "digital-overview"
+                ? digitalFromLevels(part, tile.data, from, to)
+                : null;
+          if (!cols) continue;
+          let pen: Pen;
+          if (apart) {
+            const own = new Lines(left, columns, lw, dashed);
+            all.push({ ...whole, px0, px1, lines: own.lines });
+            pen = own;
+          } else {
+            row ??= new FillPen(grid.count, left, { yH, yL, lw });
+            row.over(px0, px1);
+            pen = row;
+          }
+          const look = looks(cols, 0, part.count, lw, grid.per, this.info!.timebase);
+          const got = digitalTrace(cols, look, part.count, { left: left + part.skip, yH, yL, lw }, pen);
+          if (got && spans.length === 1 && part.count === grid.count) fills = got;
+          else if (got) (row ??= new FillPen(grid.count, left, { yH, yL, lw })).take(got, part.skip, px0, px1);
+        }
+        fills ??= row?.fills ?? null;
+        if (fills) all.push({ ...whole, lines: [], fills: { fills, left, layers } });
+      }
+      byWidth.set(lw, all);
+      return all;
     };
     if (traced && piecesAt(width(p.lineWeight)).length === 0) return;
     if (shown.lo <= shown.hi) this.#shown.set(track.index, { lo: shown.lo, hi: shown.hi });
@@ -1667,7 +1728,7 @@ export class Plot {
       ctx.lineWidth = lw;
       // A dash is in line widths, the role's weight included.
       ctx.setLineDash(dash ? dash.map((d) => d * lw) : []);
-      for (const { px0, px1, shapes, coarse } of piecesAt(lw)) {
+      for (const { px0, px1, lines, fill, fills, steep, coarse } of piecesAt(lw)) {
         const spans: [number, number][] = [];
         for (const s of group) {
           const a = Math.max(px0, s.px0);
@@ -1685,29 +1746,29 @@ export class Plot {
           // One phase along the stretch, from its start or the data's after a gap, in whatever
           // paths its line is in.
           const [a, b] = spans[0];
-          const origin = lengthAt(shapes.lines, a);
-          for (const line of shapes.lines) {
+          const origin = lengthAt(lines, a);
+          for (const line of lines) {
             if (line.x1 <= a || line.x0 >= b) continue;
             ctx.lineDashOffset = line.at! - origin;
             ctx.stroke(line.path);
           }
         } else {
-          for (const line of shapes.lines) if (spans.some(([a, b]) => line.x1 > a && line.x0 < b)) ctx.stroke(line.path);
+          for (const line of lines) if (spans.some(([a, b]) => line.x1 > a && line.x0 < b)) ctx.stroke(line.path);
         }
         ctx.fillStyle = colour;
-        if (shapes.fills) this.#drawFills(shapes.fills, colour);
+        if (fills) this.#drawFills(fills, colour);
         ctx.globalAlpha = (coarse ? UNRESOLVED_ALPHA : 1) * alpha;
-        if (dash && shapes.lines.length === 0) {
+        if (fill && dash && lines.length === 0) {
           // An analog trace drawn as columns' bands has no line to dash: its fill takes the dash
           // along the row instead, from the stretch's start, but for its steep columns.
           ctx.save();
           ctx.beginPath();
           const pattern = dash.map((d) => d * lw);
-          for (const [x0, x1] of dashRuns(spans[0][0], spans[spans.length - 1][1], pattern, shapes.steep ?? [])) ctx.rect(x0, r.top * dpr, x1 - x0, r.height * dpr);
+          for (const [x0, x1] of dashRuns(spans[0][0], spans[spans.length - 1][1], pattern, steep)) ctx.rect(x0, r.top * dpr, x1 - x0, r.height * dpr);
           ctx.clip();
-          ctx.fill(shapes.fill);
+          ctx.fill(fill);
           ctx.restore();
-        } else ctx.fill(shapes.fill);
+        } else if (fill) ctx.fill(fill);
         ctx.restore();
       }
     }
@@ -1715,16 +1776,14 @@ export class Plot {
 
     // Where the instrument lost data: a digital channel's gaps, an analog channel's lost samples. A
     // pause only breaks the trace.
-    const lost = look ? [] : lostIn(c, track.layers());
-    if (lost.length > 0) {
-      ctx.save();
-      ctx.fillStyle = p.wash;
-      for (const g of lost) {
+    if (!look) {
+      const lost: [number, number][] = [];
+      for (const g of lostIn(c, track.layers())) {
         const a = Math.max(lx0, this.xAt(g.from));
         const b = Math.min(lx1, this.xAt(g.to));
-        if (b > a) ctx.fillRect(a, r.top, Math.max(1, b - a), r.height);
+        if (b > a) lost.push([a, Math.max(b, a + 1)]);
       }
-      ctx.restore();
+      this.#shadeLost(r, lost);
     }
 
     // What a trim leaves out, faded under the page's colour: still there to trim back to.
@@ -1817,27 +1876,21 @@ export class Plot {
     return roleLook(this.palette!, this.#rolesWithDecoded(), name);
   }
 
-  #digitalShapes(r: Row, grid: Grid, tile: Tile, from: number, to: number, lw: number, columns: number, dashed: boolean): Shapes {
-    const l = this.layout!;
-    const dpr = this.#dpr;
-    let cols: DigitalColumns;
-    if (tile.kind === "edges") cols = digitalFromEdges(grid, tile.data, from, to);
-    else if (tile.kind === "digital-overview") cols = digitalFromLevels(grid, tile.data, from, to);
-    else return { lines: [], fill: new Path2D() };
+  /** Where digital row `r`'s levels sit at line width `lw`, in device pixels, and its fills' layers. */
+  #levels(r: Row, lw: number): { yH: number; yL: number; layers: Strips["layers"] } {
     const snap = (y: number) => (lw % 2 === 1 ? Math.floor(y) + 0.5 : Math.round(y));
-    const yH = snap((r.top + 6) * dpr);
-    const yL = snap((r.top + r.height - 6) * dpr);
-    const left = Math.round(l.plotLeft * dpr);
-    const line = new Lines(left, columns, lw, dashed);
-    const look = looks(cols, 0, grid.count, lw, grid.per, this.info!.timebase);
-    const fills = digitalTrace(cols, look, grid.count, { left, yH, yL, lw }, line);
+    const yH = snap((r.top + 6) * this.#dpr);
+    const yL = snap((r.top + r.height - 6) * this.#dpr);
     const h = lw / 2;
-    const layers = [
-      [yH + h, yL - yH - lw],
-      [yH - h, lw],
-      [yL - h, lw],
-    ] as const;
-    return { lines: line.lines, fill: new Path2D(), fills: fills ? { fills, left, layers } : undefined };
+    return {
+      yH,
+      yL,
+      layers: [
+        [yH + h, yL - yH - lw],
+        [yH - h, lw],
+        [yL - h, lw],
+      ],
+    };
   }
 
   /**
@@ -1881,26 +1934,27 @@ export class Plot {
     ctx.restore();
   }
 
+  /** Draws one run of analog row `r`'s samples, ticks `from` to `to`, into `piece`. */
   #analogShapes(
+    piece: Piece,
     r: Row,
     range: ValueRange,
     c: AnalogChannel,
     grid: Grid,
     tile: Tile,
-    from: number,
-    to: number,
+    { from, to, px0, px1 }: { readonly from: number; readonly to: number; readonly px0: number; readonly px1: number },
     lw: number,
     shown: { lo: number; hi: number },
     dashed: boolean,
-  ): Shapes {
+  ): void {
     const l = this.layout!;
     const dpr = this.#dpr;
     const top = (r.top + 6) * dpr;
     const bottom = (r.top + r.height - 6) * dpr;
     const y = (v: number) => bottom - ((v - range.lo) / (range.hi - range.lo)) * (bottom - top);
     const left = l.plotLeft * dpr;
-    const lines: Line[] = [];
-    const fill = new Path2D();
+    const { lines, steep } = piece;
+    const fill = piece.fill!;
     const period = axisPeriod(c);
     if (tile.kind === "samples" && grid.per < period) {
       // Fewer samples than columns: a line through the samples, with a dot on each once they
@@ -1918,7 +1972,7 @@ export class Plot {
       // A dashed row's paths carry their lengths, as `Lines` gives a digital row's.
       let length = 0;
       const path = (x: number): Line =>
-        dashed ? { path: new Path2D(), x0: Infinity, x1: -Infinity, at: length, points: [x, length] } : { path: new Path2D(), x0: Infinity, x1: -Infinity };
+        dashed ? { path: new Path2D(), x0: Infinity, x1: -Infinity, segments: 0, at: length, points: [x, length] } : { path: new Path2D(), x0: Infinity, x1: -Infinity, segments: 0 };
       const point = (l: Line, x: number) => {
         l.x0 = Math.min(l.x0, x - reach);
         l.x1 = Math.max(l.x1, x + reach);
@@ -1930,7 +1984,6 @@ export class Plot {
         l.points!.push(x, length);
       };
       let line: Line | null = null;
-      let segments = 0;
       let lx = 0;
       let ly = 0;
       const dot = (x: number, yy: number) => {
@@ -1942,7 +1995,6 @@ export class Plot {
       // A piece is one run of the channel's data, so only a NaN sample breaks its line.
       for (const [a, b] of lineRuns(s.values, null, k0, k1)) {
         line = null;
-        segments = 0;
         for (let k = a; k < b; k++) {
           const t = tickOf(s.first + k);
           const x = left + (t - grid.x0) / grid.per;
@@ -1954,10 +2006,13 @@ export class Plot {
             continue;
           }
           if (!line) {
-            line = path(x);
-            lines.push(line);
+            // The path under way takes the next run too, or thousands of short ones would be a
+            // stroke each.
+            const last = lines[lines.length - 1];
+            if (last && !dashed && last.segments! < LINE_SEGMENTS) line = last;
+            else lines.push((line = path(x)));
             line.path.moveTo(x, yy);
-          } else if (segments === LINE_SEGMENTS) {
+          } else if (line.segments! >= LINE_SEGMENTS) {
             const [mx, my] = [(lx + x) / 2, (ly + yy) / 2];
             along(line, lx, ly, mx, my);
             point(line, mx);
@@ -1966,10 +2021,10 @@ export class Plot {
             line.path.moveTo(mx, my);
             point(line, mx);
             along(line, mx, my, x, yy);
-            segments = 1;
+            line.segments = 1;
           } else {
             along(line, lx, ly, x, yy);
-            segments++;
+            line.segments!++;
           }
           point(line, x);
           lx = x;
@@ -1978,18 +2033,24 @@ export class Plot {
         }
       }
       if (fit.lo <= fit.hi) [shown.lo, shown.hi] = [Math.min(shown.lo, fit.lo), Math.max(shown.hi, fit.hi)];
-      return { lines, fill };
+      return;
     }
+    const part = columnsOver(grid, from, to);
     let cols: AnalogColumns;
-    if (tile.kind === "samples") cols = analogFromSamples(grid, tile.data, c, from, to);
-    else if (tile.kind === "analog-overview") cols = analogFromOverview(grid, tile.data, from, to);
-    else return { lines, fill };
+    if (tile.kind === "samples") cols = analogFromSamples(part, tile.data, c, from, to);
+    else if (tile.kind === "analog-overview") cols = analogFromOverview(part, tile.data, from, to);
+    else return;
     // Each run of columns with a band is one outline, along the bands' tops and back along their
     // bottoms, with a corner only where a band's end moves: the pixels of a rectangle a column,
     // which Firefox fills far slower.
-    const x0 = Math.round(left);
-    const steep: [number, number][] = [];
-    for (let k = 0; k < grid.count; ) {
+    const x0 = Math.round(left) + part.skip;
+    for (let k = 0; k < part.count; k++) {
+      if (cols.min[k] < shown.lo) shown.lo = cols.min[k];
+      if (cols.max[k] > shown.hi) shown.hi = cols.max[k];
+    }
+    // A column the run ends in part way is its where it takes the pixel.
+    const end = Math.min(part.count, px1 - x0);
+    for (let k = Math.max(0, px0 - x0); k < end; ) {
       if (cols.min[k] > cols.max[k]) {
         k++;
         continue;
@@ -1997,9 +2058,7 @@ export class Plot {
       let top = y(cols.max[k]) - lw / 2;
       fill.moveTo(x0 + k, top);
       let j = k;
-      for (; j < grid.count && cols.min[j] <= cols.max[j]; j++) {
-        shown.lo = Math.min(shown.lo, cols.min[j]);
-        shown.hi = Math.max(shown.hi, cols.max[j]);
+      for (; j < end && cols.min[j] <= cols.max[j]; j++) {
         // The band is the values' span and a line width: taller than two line widths, steep.
         if (dashed && y(cols.min[j]) - y(cols.max[j]) > lw) {
           const last = steep[steep.length - 1];
@@ -2024,11 +2083,10 @@ export class Plot {
           bottom = b;
         }
       }
+      // Left open: a fill closes it, and Chromium's `closePath` walks the whole path each time.
       fill.lineTo(x0 + k, bottom);
-      fill.closePath();
       k = j;
     }
-    return { lines, fill, steep };
   }
 
   // The pulse under the pointer ----------------------------------------------------------------
@@ -2089,8 +2147,7 @@ export class Plot {
       for (const { track, trace, range } of traces) {
         for (const { tile, start, end } of track.layers()) {
           const c = spanned(track.channel, tile.data.listed);
-          for (const [a, b] of knownSpans(c, start, end)) {
-            if (b <= t0 || a >= t1) continue;
+          for (const [a, b] of knownSpans(c, start, end, t0, t1)) {
             if (c.kind === "analog" && range) this.#analogSpans(spans, r, trace, c, tile, a, b, grid, lo, hi);
             else if (c.kind === "digital") this.#digitalSpans(spans, c, tile, a, b, grid, yH, yL);
           }

@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { digitalFromEdges, digitalFromLevels, NONE } from "../src/render/columns.ts";
-import { EDGES_AT_MOST, Track } from "../src/render/track.ts";
+import { drawn } from "./overlay-fixture.ts";
+import { EDGES_AT_MOST, shareOf, TOGETHER_AT_MOST, Track } from "../src/render/track.ts";
 import { MemorySource } from "../src/memory-source.ts";
 
 // A clock edge every 1,000 ticks over 2^24 ticks: overview levels of 4,096 and 65,536 ticks.
@@ -36,6 +37,8 @@ function clockTrack(): Track {
 
 /** Lets every answer the source owes arrive. */
 const arrive = () => new Promise((r) => setTimeout(r, 0));
+
+const kindOf = (track: Track) => track.tile?.kind;
 
 /** How many of the view's columns no layer draws. */
 function blank(track: Track, start: number, end: number): number {
@@ -226,4 +229,135 @@ test("an analog row with no overview has its whole range once a read covers its 
   track.need(0, 50_000, 50);
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(track.wholeRange(), { lo: -5, hi: 9 });
+});
+
+// An analog channel whose finest level is far too coarse for the view, as another writer may pick
+// it: 2^22 samples 10 ticks apart, under levels of 2^20 and 2^24 ticks.
+const LONG = { count: 2 ** 22, period: 10, length: 10 * 2 ** 22 };
+
+function longTrack(levels: number[]): { track: Track; asked: { samples: number[]; overviews: number } } {
+  const channel = { kind: "analog" as const, name: "A", end: LONG.length, unit: "V", first: 0, period: { num: LONG.period, den: 1 }, resolution: null, values: new Float64Array(LONG.count) };
+  const source = new MemorySource({ title: "long", timebase: { num: 1e9, den: 1 }, length: LONG.length, channels: [channel] }, { levels });
+  const asked = { samples: [] as number[], overviews: 0 };
+  const [samples, overview] = [source.samples.bind(source), source.overview.bind(source)];
+  source.samples = async (...a) => {
+    const got = await samples(...a);
+    asked.samples.push(got.values.length);
+    return got;
+  };
+  source.overview = (...a) => {
+    asked.overviews++;
+    return overview(...a);
+  };
+  const track = new Track(source, 0, { ...channel, count: LONG.count }, () => {}, (e) => assert.fail(String(e)));
+  return { track, asked };
+}
+
+test("an analog row whose read would hold more samples than it reads at most draws its finest overview level, and reads none", async () => {
+  const { track, asked } = longTrack([2 ** 20, 2 ** 24]);
+  await arrive();
+  const per = LONG.length / COLUMNS;
+  track.need(0, LONG.length, per);
+  await landed(track);
+  assert.deepEqual(asked.samples, []);
+  assert.equal(track.tile?.kind, "analog-overview");
+  assert.equal(track.tile.data.bucket, 2 ** 20);
+  assert.ok(track.settled(0, LONG.length, per));
+  // Drawn again, it asks for nothing more.
+  const asks = asked.overviews;
+  track.need(0, LONG.length, per);
+  assert.ok(!track.busy);
+  assert.equal(asked.overviews, asks);
+  // A view of a tenth of it reads three tenths: 1,258,292 samples, under the bound.
+  const [start, end] = [0.4 * LONG.length, 0.5 * LONG.length];
+  track.need(start, end, (end - start) / COLUMNS);
+  await landed(track);
+  assert.equal(track.tile?.kind, "samples");
+  assert.ok(asked.samples.length === 1 && asked.samples[0] <= EDGES_AT_MOST, String(asked.samples));
+  // Given less, it draws the level again; and back out, the same.
+  track.need(start, end, (end - start) / COLUMNS, 2 ** 20);
+  await landed(track);
+  assert.equal(kindOf(track), "analog-overview");
+  assert.ok(track.settled(start, end, (end - start) / COLUMNS, 2 ** 20));
+  assert.ok(!track.settled(start, end, (end - start) / COLUMNS));
+});
+
+test("an analog row reads a level finer than the one it holds before it settles for its finest", async () => {
+  const { track } = longTrack([2 ** 18, 2 ** 20, 2 ** 24]);
+  await arrive();
+  // Zoomed out on a narrow plot, a column takes a bucket of 2^20.
+  track.need(0, LONG.length, 2 ** 21);
+  await landed(track);
+  assert.equal(track.tile?.kind === "analog-overview" && track.tile.data.bucket, 2 ** 20);
+  // On a wide one no level is as fine as a column: the finest is 2^18.
+  const wide = async () => {
+    track.need(0, LONG.length, 2 ** 16);
+    await landed(track);
+    return track.tile?.kind === "analog-overview" && track.tile.data.bucket;
+  };
+  assert.equal(await wide(), 2 ** 18);
+  // Narrow and wide again, with the finest level known by now.
+  track.need(0, LONG.length, 2 ** 21);
+  await landed(track);
+  assert.equal(track.tile?.kind === "analog-overview" && track.tile.data.bucket, 2 ** 20);
+  assert.equal(await wide(), 2 ** 18);
+});
+
+test("a source with no overview at all is read as it is, however many samples, and once", async () => {
+  const { track, asked } = longTrack([]);
+  await arrive();
+  for (let i = 0; i < 3; i++) {
+    track.need(0, LONG.length, LONG.length / COLUMNS);
+    await landed(track);
+  }
+  assert.deepEqual(asked.samples, [LONG.count]);
+  assert.ok(track.settled(0, LONG.length, LONG.length / COLUMNS));
+});
+
+test("rows that want more between them than they may read each have less, alike for those that want alike", () => {
+  // Each its own bound while they fit together, whatever one that can't have its own wants.
+  assert.equal(shareOf([]), EDGES_AT_MOST);
+  assert.equal(shareOf(new Array(16).fill(EDGES_AT_MOST)), EDGES_AT_MOST);
+  assert.equal(shareOf([1000, EDGES_AT_MOST + 1, Infinity, 0]), EDGES_AT_MOST);
+  // Seventeen don't fit, and none reads; the few that want little do.
+  assert.equal(shareOf([...new Array(17).fill(EDGES_AT_MOST), 5000]), EDGES_AT_MOST / 2);
+  // Whatever the rows want, those that read hold no more than the bound between them.
+  for (let n = 1; n < 5000; n = Math.ceil(n * 1.7)) {
+    const wants = Array.from({ length: n }, (_, i) => ((i * 7919) % 1000) * 2000);
+    const most = shareOf(wants);
+    const read = (m: number) => wants.filter((w) => w <= m).reduce((a, b) => a + b, 0);
+    assert.ok(read(most) <= TOGETHER_AT_MOST, `${n} rows`);
+    assert.ok(most === EDGES_AT_MOST || read(2 * most) > TOGETHER_AT_MOST, `${n} rows could have more`);
+  }
+});
+
+test("a digital row given less than it wants counts its edges, draws its finest level, and reads them once given more", async () => {
+  const { track, asked } = burstTrack();
+  await arrive();
+  const [start, end] = [BURST.at + 2 ** 20, BURST.at + 2 ** 21];
+  const per = (end - start) / COLUMNS;
+  assert.ok(track.wants(start, end, per) >= (3 * 2 ** 20) / 2);
+  track.need(start, end, per, 2 ** 20);
+  await landed(track);
+  assert.equal(asked.edges, 0);
+  assert.equal(track.tile?.kind, "digital-overview");
+  assert.ok(track.settled(start, end, per, 2 ** 20));
+  track.need(start, end, per);
+  await landed(track);
+  assert.equal(asked.edges, 1);
+  assert.equal(track.tile?.kind, "edges");
+});
+
+test("a plot's rows hold no more between them than the bound, however many there are", async (t) => {
+  const values = new Float64Array(EDGES_AT_MOST);
+  const read = async (rows: number) => {
+    const channels = Array.from({ length: rows }, (_, i) => ({ kind: "analog" as const, name: `A${i}`, end: values.length, unit: "V", first: 0, period: { num: 1, den: 1 }, resolution: null, values }));
+    const source = new MemorySource({ title: "rows", timebase: { num: 1e9, den: 1 }, length: values.length, channels }, { levels: [2 ** 18] });
+    const { plot } = await drawn(t, channels.map((_, i) => i), undefined, [], source);
+    assert.ok(plot.settled);
+    return plot.tracks.map((t) => (t.tile?.kind === "samples" ? t.tile.data.values.length : 0));
+  };
+  const together = (held: number[]) => held.reduce((a, b) => a + b, 0);
+  assert.equal(together(await read(16)), TOGETHER_AT_MOST);
+  assert.equal(together(await read(17)), 0);
 });
