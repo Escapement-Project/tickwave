@@ -8,9 +8,6 @@ mod reads;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
-#[cfg(feature = "annotations")]
-use std::collections::HashMap;
-use std::ops::ControlFlow;
 use std::sync::Arc;
 
 #[cfg(feature = "annotations")]
@@ -19,12 +16,9 @@ use escapement_tickwave_format::annotations::{
 };
 use escapement_tickwave_format::decode::{self, DecodeError, Footer};
 use escapement_tickwave_format::header::{MAGIC, MAJOR, PREAMBLE_LEN, TRAILER_LEN, Trailer};
-use escapement_tickwave_format::index::{PAGE, Page};
-#[cfg(feature = "annotations")]
-use escapement_tickwave_format::parts::{self, PartRow};
 use escapement_tickwave_view as view;
 #[cfg(feature = "annotations")]
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 /// About the most a recording's annotation parts take once read: they are kept for as long as it is
@@ -81,24 +75,6 @@ pub fn footer_start(tail: &[u8], file_len: f64) -> Result<f64, JsError> {
         ));
     }
     Ok(trailer.footer_offset.min(tail_start) as f64)
-}
-
-/// An annotation part's row from the six numbers `partRows` gives it in.
-#[cfg(feature = "annotations")]
-fn part_row(r: &[f64]) -> Result<PartRow, JsError> {
-    let &[_, offset, length, decoded, start, end] = r else {
-        return Err(JsError::new(&format!(
-            "a part row is 6 numbers, not {}",
-            r.len()
-        )));
-    };
-    Ok(PartRow {
-        offset: offset as u64,
-        length: length as u32,
-        decoded_length: decoded as u32,
-        start: start as i64,
-        end: end as i64,
-    })
 }
 
 /// A recording as its footer says, and what a page asks of it.
@@ -215,196 +191,6 @@ impl Recording {
             .collect()
     }
 
-    /// The rows of the annotation parts table whose part meets ticks `[start, end)`: six numbers a
-    /// row, its place among the rows, which is the order the parts were written in, its frame's
-    /// offset, length and decoded length, and the earliest tick and the latest its annotations
-    /// reach. None for a recording with no parts.
-    #[wasm_bindgen(js_name = partRows)]
-    pub fn part_rows(&self, start: f64, end: f64) -> Result<Option<Vec<f64>>, JsError> {
-        let Some(table) = self.footer.parts.clone() else {
-            return Ok(Some(Vec::new()));
-        };
-        let from = start.floor() as i64;
-        let ticks = from..(end.ceil() as i64).max(from.saturating_add(1));
-        self.ask(|v| {
-            let mut fetch = |offset: u64, len: u32| v.stored(offset, len as usize);
-            let mut pages = Vec::new();
-            table.locate(ticks.clone(), &mut fetch, |at| {
-                pages.push(at);
-                Ok(ControlFlow::Continue(()))
-            })?;
-            let mut out = Vec::new();
-            let mut lacking = None;
-            for at in pages {
-                let bytes = match fetch(at.entry.offset, at.entry.length) {
-                    Err(e) if reads::not_here(&e) => {
-                        lacking = Some(e);
-                        continue;
-                    }
-                    bytes => bytes?,
-                };
-                let Page::Parts(rows) = table.parse_page(0, at.j, &at.entry, &bytes)? else {
-                    let why = "an annotation parts page holds other rows";
-                    return Err(DecodeError::Corrupt(why.into()).into());
-                };
-                // A part meets the span where it starts before the span's end and ends at or after
-                // its start.
-                let first = at.j.saturating_mul(PAGE as u64);
-                for (place, r) in (first..).zip(rows) {
-                    if r.start < ticks.end && r.end >= ticks.start {
-                        out.extend([
-                            place as f64,
-                            r.offset as f64,
-                            f64::from(r.length),
-                            f64::from(r.decoded_length),
-                            r.start as f64,
-                            r.end as f64,
-                        ]);
-                    }
-                }
-            }
-            lacking.map_or(Ok(out), Err)
-        })
-    }
-
-    /// The annotation part at `row` (six numbers, as `partRows` gives it), each line resolved
-    /// alone (FORMAT.md, "Annotations"). `names` and `texts` are the bundle's generator files, as
-    /// `resolveBundled` takes them: a part of a generator whose file's first line names a later
-    /// minor version has what this version doesn't know left out of its lines (ANNOTATIONS.md,
-    /// "Versions"). JSON: its generator, `source`, and its `lines`, each with its `id` where it
-    /// reads, and either its `annotation` or why it is `left` out. One that starts at or past the
-    /// length is `past` it too, and claims no id. And a `note`, where something was left out of
-    /// the lines kept, naming each: not a problem.
-    #[cfg(feature = "annotations")]
-    #[wasm_bindgen(js_name = partAnnotations)]
-    pub fn part_annotations(
-        &self,
-        row: &[f64],
-        names: Vec<String>,
-        texts: Vec<String>,
-    ) -> Result<Option<String>, JsError> {
-        let row = part_row(row)?;
-        let part = self.ask(|v| {
-            let frame = v.stored(row.offset, row.length as usize)?;
-            Ok(self.footer.decode_part(&row, &frame)?)
-        })?;
-        let Some(part) = part else {
-            return Ok(None);
-        };
-        let header = &self.footer.header;
-        let file = names.iter().zip(&texts).find(|(_, text)| {
-            annotations::generator_source(text).as_deref() == Some(part.source.as_str())
-        });
-        let later = file.is_some_and(|(_, text)| annotations::later_generator(text));
-        let mut left_out = std::collections::BTreeSet::new();
-        let lines: Vec<PartLine> = part
-            .lines()
-            .map(|line| {
-                // A line whose id is not a string has none, as the resolver reads it.
-                let id = serde_json::from_str::<LineId>(line).ok().and_then(|l| l.id);
-                let name = format!("{}/{}", part.source, id.as_deref().unwrap_or("(no id)"));
-                if let Ok((start, _)) = parts::line_span(line, header.timebase)
-                    && start >= header.length
-                {
-                    let why = format!("{name}: starts at or past the length, {}", header.length);
-                    return PartLine {
-                        left: Some(why),
-                        past: true,
-                        ..PartLine::default()
-                    };
-                }
-                match annotations::resolve_line(&part.source, line, header, later) {
-                    Ok((a, left)) => {
-                        left_out.extend(left);
-                        PartLine {
-                            id,
-                            annotation: Some(a),
-                            ..PartLine::default()
-                        }
-                    }
-                    Err(problems) => PartLine {
-                        id,
-                        left: Some(format!("{name}: {}", problems.join("; "))),
-                        ..PartLine::default()
-                    },
-                }
-            })
-            .collect();
-        let note = file.and_then(|(name, text)| annotations::lines_note(name, text, &left_out));
-        let out = PartOut {
-            source: &part.source,
-            lines,
-            note,
-        };
-        Ok(Some(
-            serde_json::to_string(&out).expect("a part serialises"),
-        ))
-    }
-
-    /// A bundled sidecar's hand-written annotations, resolved apart from its generator files'
-    /// lines, which the annotation parts hold, leaving out what breaks a rule (FORMAT.md,
-    /// "Annotations"). `hand` is the TOML file parsed and written out as JSON, `names` and
-    /// `texts` the bundle's generator files, each its first line alone, and `targets` a JSON
-    /// array of the generated annotations its refs may name; a ref to one not there is left out.
-    /// JSON: its `annotations`, each with its `place` in the file; its aliases of decoded items,
-    /// which wait for a decode, as `pending`, each with its `place` in the file too; the `analyses`
-    /// its `[[decode]]` tables give, and its `generators`' names, which no analysis takes; its
-    /// included `files` in sidecar order, each with whether its lines are `kept`; and its
-    /// `problems`.
-    #[cfg(feature = "annotations")]
-    #[wasm_bindgen(js_name = resolveBundled)]
-    pub fn resolve_bundled(
-        &self,
-        hand: &str,
-        names: Vec<String>,
-        texts: Vec<String>,
-        targets: &str,
-    ) -> Result<String, JsError> {
-        let targets: Vec<Annotation> = serde_json::from_str(targets)
-            .map_err(|e| JsError::new(&format!("the refs' targets: {e}")))?;
-        let by_id: HashMap<&str, &Annotation> =
-            targets.iter().map(|a| (a.id.as_str(), a)).collect();
-        let included: Vec<Included<'_>> = names
-            .iter()
-            .zip(&texts)
-            .map(|(name, text)| Included { name, text })
-            .collect();
-        let header = &self.footer.header;
-        let apart = annotations::resolve_apart_json(hand, &included, header, &|t| {
-            by_id.get(t).map(|a| (*a).clone())
-        });
-        // A downloaded file shows the roles and the view before any part is read: they are in
-        // the bundle, the hand-written file's and the generator files' first lines. So are the
-        // analyses.
-        let roles = annotations::roles_json(hand, &included).0;
-        let view = annotations::view_json(hand, header).ok().flatten();
-        let out = Apart {
-            annotations: apart
-                .annotations
-                .iter()
-                .map(|(place, annotation)| Placed {
-                    place: *place,
-                    annotation,
-                })
-                .collect(),
-            pending: placed(&apart.pending),
-            analyses: annotations::analyses_json(hand, &included, header).0,
-            generators: annotations::generator_names(&included),
-            files: apart
-                .files
-                .iter()
-                .map(|&(name, kept)| Kept { name, kept })
-                .collect(),
-            problems: &apart.problems,
-            notes: annotations::notes_json(hand, &included),
-            roles,
-            view,
-            overlays: annotations::overlays_json(hand, header).0,
-            persistences: annotations::persistences_json(hand, &included, header).0,
-        };
-        Ok(serde_json::to_string(&out).expect("annotations serialise"))
-    }
-
     /// The bundled sidecar's annotations as far as its parts are read, with those that meet ticks
     /// `[start, end)` read too, none where that is empty: `AnnotationsRead` (opened.ts) as JSON, or
     /// `{refused}`, why the bundle's files don't fit its parts. `hand` is the hand-written file,
@@ -495,56 +281,6 @@ impl Recording {
     }
 }
 
-/// A line's id, where it is a string.
-#[cfg(feature = "annotations")]
-#[derive(Deserialize)]
-struct LineId {
-    id: Option<String>,
-}
-
-/// A line of an annotation part as `partAnnotations` gives it.
-#[cfg(feature = "annotations")]
-#[derive(Default, Serialize)]
-struct PartLine {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    annotation: Option<Annotation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    left: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    past: bool,
-}
-
-#[cfg(feature = "annotations")]
-#[derive(Serialize)]
-struct PartOut<'a> {
-    source: &'a str,
-    lines: Vec<PartLine>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-}
-
-/// `resolveBundled`'s answer.
-#[cfg(feature = "annotations")]
-#[derive(Serialize)]
-struct Apart<'a> {
-    annotations: Vec<Placed<'a>>,
-    pending: Vec<Waiting<'a>>,
-    analyses: Vec<Analysis>,
-    generators: Vec<String>,
-    files: Vec<Kept<'a>>,
-    problems: &'a [String],
-    /// What a later minor version holds that this reader leaves out: not problems.
-    notes: Vec<String>,
-    roles: Vec<Role>,
-    view: Option<View>,
-    /// The overlays that hold to the rules (ANNOTATIONS.md, "Overlays").
-    overlays: Vec<Overlay>,
-    /// The persistence views that hold to the rules (ANNOTATIONS.md, "Persistence").
-    persistences: Vec<Persistence>,
-}
-
 /// A sidecar resolved whole: its annotations, and what it declares beside them.
 #[cfg(feature = "annotations")]
 #[derive(Serialize)]
@@ -553,7 +289,7 @@ struct Sidecar<'a> {
     pending: Vec<Waiting<'a>>,
     analyses: Vec<Analysis>,
     generators: Vec<String>,
-    /// As `Apart`'s.
+    /// What a later minor version holds that this reader leaves out: not problems.
     notes: Vec<String>,
     roles: Vec<Role>,
     view: Option<View>,
@@ -587,14 +323,7 @@ struct Refused<'a> {
     refused: &'a str,
 }
 
-#[cfg(feature = "annotations")]
-#[derive(Serialize)]
-struct Placed<'a> {
-    place: usize,
-    annotation: &'a Annotation,
-}
-
-/// An alias of a decoded item, and its place, as `Placed` gives an annotation's.
+/// An alias of a decoded item, and the index it takes among the annotations.
 #[cfg(feature = "annotations")]
 #[derive(Serialize)]
 struct Waiting<'a> {
@@ -611,11 +340,4 @@ fn placed(pending: &[(usize, Pending)]) -> Vec<Waiting<'_>> {
             alias,
         })
         .collect()
-}
-
-#[cfg(feature = "annotations")]
-#[derive(Serialize)]
-struct Kept<'a> {
-    name: &'a str,
-    kept: bool,
 }

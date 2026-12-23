@@ -172,11 +172,15 @@ opened once, in one worker that holds the WASM module.
 - `configure({ firstRead, maxDecodedBytes, cacheBytes })` changes the first read, the most the
   decoder takes from one block, and how much the page's recordings keep.
 
-The module reads a span through `crates/view`, as the native viewer does. A request asks it for an
-answer; where it lacks bytes it names every range it can tell it needs, and the worker
-(`src/wasm/opened.ts`) reads those, hands them in and asks again. `scripts/answers.ts` records what
-one build answers over a set of recordings, with the ranges and round trips each answer took, and
-checks another build against the record:
+The module reads a span through `crates/view`, as the native viewer does, and a bundled sidecar's
+annotations with it. A request asks it for an answer; where it lacks bytes it names every range it
+can tell it needs, and the worker (`src/wasm/opened.ts`) reads those, hands them in and asks again.
+It keeps each annotation part it has read for as long as the recording is open, outside
+`cacheBytes`, and refuses a read that would take them past 256 MiB. Each answer for annotations
+holds all of those read so far.
+
+`scripts/answers.ts` records what one build answers over a set of recordings, with the ranges and
+round trips each answer took, and checks another build against the record:
 
 ```sh
 node scripts/answers.ts record /tmp/answers.jsonl --web ../../other-checkout/web fixtures/*.tickwave
