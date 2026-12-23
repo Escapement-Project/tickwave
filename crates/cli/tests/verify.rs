@@ -136,3 +136,58 @@ fn a_recording_checks_on_its_own_and_one_changed_inside_a_record_is_refused() {
         "{err}"
     );
 }
+
+/// Verified against the recordings it merged, a merge knows which each source came from: the drift
+/// gives the `--stretch` for each, by the number `merge` takes, and merging with it takes that drift
+/// away.
+#[test]
+fn a_merge_verified_against_its_recordings_gives_each_drifts_stretch() {
+    let dir = tempfile::tempdir().unwrap();
+    let tickwave = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {err}");
+        err
+    };
+    // A 10 ms marker three instruments recorded, the third's clock 1,000 ppm fast.
+    for (name, period) in [("x", 10_000), ("y", 10_000), ("z", 10_010)] {
+        let mut text = String::from(
+            "$timescale 1 us $end\n$var wire 1 ! MARK $end\n$enddefinitions $end\n#0\n0!\n",
+        );
+        for k in 1..=200 {
+            let rise = k * period;
+            text += &format!("#{rise}\n1!\n#{}\n0!\n", rise + 2_000);
+        }
+        let vcd = format!("{name}.vcd");
+        std::fs::write(dir.path().join(&vcd), text).unwrap();
+        tickwave(&["convert", "vcd", &vcd, "-o", &format!("{name}.tickwave")]);
+    }
+    let all = ["x.tickwave", "y.tickwave", "z.tickwave"];
+    let drifts = |merged: &str| -> Vec<String> {
+        let against = all.map(|f| ["--against", f]).concat();
+        let err = tickwave(&[&["verify", merged], &against[..]].concat());
+        (err.lines())
+            .filter_map(|l| Some(l.split_once("drift: ")?.1.split(';').next()?.to_owned()))
+            .collect()
+    };
+    let merge = |to: &str, flags: &[&str]| {
+        tickwave(&[&["merge"], &all[..], &["-o", to], flags].concat());
+    };
+    let would = "the stretch that would make the first tick as the second does";
+    let of_y = format!(
+        "y/MARK (y.tickwave) against z/MARK (z.tickwave): +1000.0 ± 0.0 ppm, {would}, \
+         `--stretch 2=+1000.0ppm` in the merge"
+    );
+    merge("m.tickwave", &[]);
+    let found = drifts("m.tickwave");
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[1].ends_with("`--stretch 1=+1000.0ppm` in the merge"));
+    assert_eq!(found[2], of_y);
+    merge("again.tickwave", &["--stretch", "2=+1000.0ppm"]);
+    let found = drifts("again.tickwave");
+    assert!(found[2].contains("+0.0 ± 0.0 ppm"), "{found:?}");
+}
