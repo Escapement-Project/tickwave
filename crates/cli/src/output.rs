@@ -2,41 +2,22 @@
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use escapement_tickwave_files::Staged;
 
-/// Writes through `write` beside the destination, then syncs and renames, so a failed run never
-/// leaves half a file.
+/// Writes `path` through `write`, which may read back what it wrote. On an error, `write`'s or its
+/// own, `path` is as it was.
 pub fn write_atomically<T>(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> Result<T>,
 ) -> Result<T> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".partial");
-    let tmp = PathBuf::from(tmp);
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)
-        .with_context(|| format!("creating {}", tmp.display()))?;
-    let written = write(&mut file).and_then(|t| {
-        file.sync_all()
-            .with_context(|| format!("writing {}", tmp.display()))?;
-        Ok(t)
-    });
-    match written {
-        Ok(t) => {
-            fs::rename(&tmp, path).with_context(|| format!("renaming to {}", path.display()))?;
-            Ok(t)
-        }
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    let writing = || format!("writing {}", path.display());
+    let mut staged = Staged::replacing(path).with_context(writing)?;
+    let written = write(staged.file())?;
+    staged.place().with_context(writing)?;
+    Ok(written)
 }
 
 /// Copies the first `keep` bytes of `from` into `to`, then `tail`.

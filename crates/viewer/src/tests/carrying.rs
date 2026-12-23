@@ -248,6 +248,49 @@ fn save_carries_the_notes_into_the_recordings_sidecar() {
     );
 }
 
+/// Save over a file through a link, once as the conversion wrote the recording and once with its
+/// sidecar bundled: the file the link leads to is replaced and keeps its permissions, the link
+/// stays, and a file named as the destination with `.partial` after it is left alone.
+#[cfg(unix)]
+#[test]
+fn a_save_over_a_file_keeps_its_link_and_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::saving::{names, saved};
+    for (bundle, save) in [
+        (false, "Save swd50-cut.tickwave"),
+        (true, "Save with its sidecar"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        let real = folder.join("real.tickwave");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::write(folder.join("real.tickwave.partial"), "other").unwrap();
+        let to = dir.path().join("link.tickwave");
+        std::os::unix::fs::symlink("folder/real.tickwave", &to).unwrap();
+        let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+        if bundle {
+            edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
+            save_with_its_sidecar(&mut app, &ctx);
+        }
+        press(&mut app, &ctx, save);
+        saved(&mut app, &ctx);
+        assert_eq!(names(dir.path()), ["folder", "link.tickwave"], "{save}");
+        assert!(to.is_symlink(), "{save}");
+        assert_eq!(
+            names(&folder),
+            ["real.tickwave", "real.tickwave.partial"],
+            "{save}"
+        );
+        assert_ne!(std::fs::read(&real).unwrap(), b"old", "{save}");
+        assert_eq!(file_mode(&real), 0o640, "{save}");
+        let other = std::fs::read(folder.join("real.tickwave.partial")).unwrap();
+        assert_eq!(other, b"other", "{save}");
+    }
+}
+
 /// Save with its sidecar, on once there are notes on the capture, writes the recording with the
 /// carried sidecar bundled in it, under the sidecar's own name and with a new file's mode; the
 /// recording opens with it as its own, saved, so the bar says so, the toolbar says nothing of a new
@@ -276,7 +319,7 @@ fn save_with_its_sidecar_bundles_the_notes() {
     assert_eq!(names, ["bundled.annotations.toml"]);
     assert!(files["bundled.annotations.toml"].contains("id = \"every\""));
     assert!(!shown.unsaved(), "the bundle is its own");
-    assert!(!to.with_file_name("bundled.tickwave.partial").exists());
+    assert_eq!(super::saving::names(dir.path()), ["bundled.tickwave"]);
     let said = "The sidecar saved in the recording holds 1 note from the capture.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
     assert_eq!(capture(&mut app).status_line(), None, "nothing new to save");

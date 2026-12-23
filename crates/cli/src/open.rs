@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -579,7 +579,7 @@ impl Save {
         if let Err(problems) = (self.check)(new) {
             return (StatusCode::BAD_REQUEST, problems.join("\n") + "\n").into_response();
         }
-        if let Err(e) = replace(&self.path, new) {
+        if let Err(e) = escapement_tickwave_files::write(&self.path, new.as_bytes()) {
             warn!("saving {}: {e}", self.path.display());
             return text(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -593,80 +593,6 @@ impl Save {
         };
         (status, [(header::ETAG, etag(new.as_bytes()))]).into_response()
     }
-}
-
-/// The file `path` names, following symlinks, whether or not it exists.
-fn link_target(path: &Path) -> io::Result<PathBuf> {
-    let mut path = path.to_owned();
-    for _ in 0..40 {
-        match fs::symlink_metadata(&path) {
-            Ok(m) if m.file_type().is_symlink() => {
-                let to = fs::read_link(&path)?;
-                path = path.parent().unwrap_or(Path::new("")).join(to);
-            }
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => return Ok(path),
-        }
-    }
-    Err(io::Error::other(format!(
-        "{}: too many symlinks",
-        path.display()
-    )))
-}
-
-/// Puts `text` in place of the file at `path`, whole or not at all: written and synced beside the
-/// file, so a symlink at `path` stays one, with the old file's permissions, then renamed over it.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
-    let target = link_target(path)?;
-    let dir = match target.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::other(format!("{} names no file", target.display())))?;
-    let old = match fs::metadata(&target) {
-        Ok(m) => Some(m.permissions()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    let tmp = dir.join(format!(
-        ".{}.{}.tmp",
-        name.to_string_lossy(),
-        random().map_err(io::Error::other)?
-    ));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    // Readable by no one else until it takes the old file's permissions.
-    #[cfg(unix)]
-    if old.is_some() {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    let mut file = options.open(&tmp)?;
-    let written = (|| {
-        if let Some(permissions) = old {
-            file.set_permissions(permissions)?;
-        }
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&tmp, &target)?;
-        sync_dir(dir)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written
-}
-
-/// Makes a rename in `dir` durable.
-#[cfg(unix)]
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    fs::File::open(dir)?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn sync_dir(_: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 fn router(served: Served) -> Router {

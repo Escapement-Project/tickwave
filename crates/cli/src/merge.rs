@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
+use escapement_tickwave_files::Staged;
 use escapement_tickwave_import::input::map;
 use escapement_tickwave_import::merge;
 use tracing::{info, warn};
@@ -205,8 +206,7 @@ fn there_already(path: &Path) -> anyhow::Error {
 }
 
 /// Writes each of `files` beside `output`, each a new file, or fails naming the one it can't
-/// write. Each file it creates goes in `written`, the one it failed to fill too, for the caller to
-/// remove where the merge fails.
+/// write. Each file it creates goes in `written`, for the caller to remove where the merge fails.
 fn write_beside(
     output: &Path,
     files: &[(String, String)],
@@ -214,19 +214,16 @@ fn write_beside(
 ) -> Result<()> {
     for (name, text) in files {
         let path = output.with_file_name(name);
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
+        Staged::creating(&path)
             .and_then(|mut f| {
-                written.push(path.clone());
-                f.write_all(text.as_bytes())?;
-                f.sync_all()
+                f.file().write_all(text.as_bytes())?;
+                f.place()
             })
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::AlreadyExists => there_already(&path),
                 _ => anyhow::Error::new(e).context(format!("writing {}", path.display())),
             })?;
+        written.push(path);
     }
     Ok(())
 }
@@ -250,8 +247,8 @@ pub fn merge_files(
             })
             .collect()
     };
-    // A sidecar's files are written before the merged recording is renamed into place: it is
-    // kept only once they are, and they are removed where it isn't.
+    // A sidecar's files are written before the merged recording takes its place: it is kept only
+    // once they are, and they are removed where it isn't.
     let mut beside = Vec::new();
     let merged = write_atomically(output, |file| {
         let merged = merge::merge(&open, settings, &Bars::default(), file)?;

@@ -74,6 +74,16 @@ mod tests {
     use crate::recording::read_footer;
     use crate::recut::recut_file;
 
+    /// The names in `dir`, in order.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn a_moved_or_trimmed_recording_cut_off_is_refused_and_a_whole_one_repairs() {
         let dir = tempfile::tempdir().unwrap();
@@ -108,6 +118,7 @@ mod tests {
             let output = dir
                 .path()
                 .join(format!("shaped-{percent}-repaired.tickwave"));
+            let before = names(dir.path());
             let err = repair_file(&input, &output, 3).expect_err("refused");
             assert_eq!(
                 err.to_string(),
@@ -117,9 +128,7 @@ mod tests {
                     input.display()
                 )
             );
-            let mut partial = output.clone().into_os_string();
-            partial.push(".partial");
-            assert!(!output.exists() && !Path::new(&partial).exists());
+            assert_eq!(names(dir.path()), before);
 
             let input = cut(&whole, "whole");
             let output = dir
@@ -269,15 +278,21 @@ mod tests {
             fs::read_to_string(dir.path().join("rec.x.jsonl")).unwrap(),
             want
         );
-        let mut partial = dir.path().join("rec.x.jsonl").into_os_string();
-        partial.push(".partial");
-        assert!(!Path::new(&partial).exists());
+        assert_eq!(
+            names(dir.path()),
+            [
+                "cut.tickwave",
+                "rec.tickwave",
+                "rec.x.jsonl",
+                "whole.tickwave"
+            ]
+        );
     }
 
-    /// Generators x, y and z, and a folder where y's file goes: renaming y's fails. x's file,
-    /// renamed before, stays; no `.partial` file is left, y's or z's.
+    /// Generators x, y and z, and a folder where y's file goes: nothing is written, not the copy
+    /// nor x's or z's file, and a copy there before stays.
     #[test]
-    fn a_failed_rename_of_a_generator_file_leaves_no_partial_file() {
+    fn a_generator_file_that_cant_be_written_leaves_every_file_as_it_was() {
         use escapement_tickwave_format::decode::Footer;
         use escapement_tickwave_format::record::{self, Kind};
         let dir = tempfile::tempdir().unwrap();
@@ -300,14 +315,12 @@ mod tests {
         let input = dir.path().join("cut.tickwave");
         fs::write(&input, &cut).unwrap();
         fs::create_dir(dir.path().join("rec.y.jsonl")).unwrap();
-        let err = repair_file(&input, &dir.path().join("rec.tickwave"), 3).expect_err("refused");
+        let output = dir.path().join("rec.tickwave");
+        fs::write(&output, "old").unwrap();
+        let before = names(dir.path());
+        let err = repair_file(&input, &output, 3).expect_err("refused");
         assert!(format!("{err:#}").contains("rec.y.jsonl"), "{err:#}");
-        assert!(dir.path().join("rec.x.jsonl").is_file());
-        let partials: Vec<_> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".partial"))
-            .collect();
-        assert!(partials.is_empty(), "{partials:?}");
+        assert_eq!(names(dir.path()), before);
+        assert!(fs::read(&output).unwrap() == b"old", "replaced");
     }
 }

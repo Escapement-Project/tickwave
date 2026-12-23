@@ -1540,6 +1540,7 @@ dependencies = [
  "clap",
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
+ "escapement-tickwave-files",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
  "escapement-tickwave-render",
@@ -1625,6 +1626,7 @@ dependencies = [
  "dark-light",
  "egui",
  "egui_kittest",
+ "escapement-tickwave-files",
  "objc2-app-kit 0.3.2",
  "pollster",
  "rfd",
@@ -1659,6 +1661,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "escapement-tickwave-files"
+version = "0.3.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "escapement-tickwave-format"
 version = "0.3.0"
 dependencies = [
@@ -1680,6 +1689,7 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "csv",
+ "escapement-tickwave-files",
  "escapement-tickwave-format",
  "indicatif",
  "memmap2",
@@ -1757,6 +1767,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-desktop",
  "escapement-tickwave-egui",
+ "escapement-tickwave-files",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
  "escapement-tickwave-present",

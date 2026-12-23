@@ -207,19 +207,19 @@ pub fn write(
         return Ok(());
     }
     crate::output::write_atomically(dest, |out| {
-        crate::output::copy_then(&mut file, placed_tail.keep, &placed_tail.tail, out)
+        crate::output::copy_then(&mut file, placed_tail.keep, &placed_tail.tail, out)?;
+        let (_, check) = crate::recording::footer_of(out, dest)?;
+        if check.header.content_id != footer.header.content_id {
+            bail!("writing the decode record changed the content id");
+        }
+        match placed(out, &check)? {
+            Some(Ok((_, bytes, _))) if rec::result(payload(&bytes))? == result => Ok(()),
+            _ => bail!(
+                "{}: the decode record written doesn't read back",
+                dest.display()
+            ),
+        }
     })?;
-    let (mut back, _, check) = crate::recording::read_footer(dest)?;
-    if check.header.content_id != footer.header.content_id {
-        bail!("writing the decode record changed the content id");
-    }
-    match placed(&mut back, &check)? {
-        Some(Ok((_, bytes, _))) if rec::result(payload(&bytes))? == result => {}
-        _ => bail!(
-            "{}: the decode record written doesn't read back",
-            dest.display()
-        ),
-    }
     let checkpoints: usize = (written.chains.iter()).map(|c| c.checkpoints.len()).sum();
     info!(
         "{}: decode record of {}, {}, {} bytes, in {:.1} s",

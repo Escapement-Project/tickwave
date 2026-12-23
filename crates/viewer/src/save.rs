@@ -2,16 +2,17 @@
 //! gives one. With the list and the view as the first conversion left them, the recording that
 //! conversion wrote; otherwise the capture converted again with the list's settings and the view's
 //! moves and trims. A merge's Save merges its recordings again with their sidecars and the list's
-//! settings. It goes to `<destination>.partial` first, which takes its place once whole, so a Save
-//! that fails or is cancelled leaves nothing.
+//! settings. It takes the destination's place once whole, so a Save that fails or is cancelled
+//! leaves nothing.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use escapement_tickwave_files::Staged;
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
@@ -116,38 +117,6 @@ pub struct Carry {
     pub bundle: bool,
 }
 
-/// `<destination>.partial`, which goes unless the save puts it in place.
-struct Partial {
-    path: PathBuf,
-    placed: bool,
-}
-
-impl Partial {
-    fn beside(destination: &Path) -> Self {
-        let mut path = destination.as_os_str().to_owned();
-        path.push(".partial");
-        Self {
-            path: path.into(),
-            placed: false,
-        }
-    }
-
-    /// Puts it at `destination`, over whatever is there.
-    fn place(mut self, destination: &Path) -> std::io::Result<()> {
-        fs::rename(&self.path, destination)?;
-        self.placed = true;
-        Ok(())
-    }
-}
-
-impl Drop for Partial {
-    fn drop(&mut self) {
-        if !self.placed {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
 /// What Save writes: `chosen` from `origin`, or, where `first` holds the first conversion's
 /// recording and what it found, that recording as it is; with the notes and decoders `carry`
 /// carries, where there are any, in a new sidecar beside it or bundled in it.
@@ -177,11 +146,10 @@ pub fn save(
     } = plan;
     let name = crate::source::filename(&destination);
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
-    let partial = Partial::beside(&destination);
-    let mut out = File::create(&partial.path).map_err(|e| could_not(&e))?;
+    let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
     let (took_words, stored_words) = match first {
         Some((mut from, took_words, stored_words)) => {
-            std::io::copy(&mut from, &mut out).map_err(|e| could_not(&e))?;
+            std::io::copy(&mut from, out.file()).map_err(|e| could_not(&e))?;
             (took_words, stored_words)
         }
         None => {
@@ -192,12 +160,12 @@ pub fn save(
             let started = Instant::now();
             let settings = chosen.settings();
             let converted = (origin.captured)
-                .convert(&chosen.channels, rate, &settings, progress, &mut out)
+                .convert(&chosen.channels, rate, &settings, progress, out.file())
                 .map_err(|why| match why {
                     Error::Stopped => why.to_string(),
                     why => failed(&why.to_string(), false),
                 })?;
-            let size = out.metadata().map_or(0, |m| m.len());
+            let size = out.file().metadata().map_or(0, |m| m.len());
             (
                 took(size, started.elapsed().as_secs_f64(), false),
                 stored(&converted.codes),
@@ -207,9 +175,7 @@ pub fn save(
     if cancelled.load(Ordering::Relaxed) {
         return Err(Error::Stopped.to_string());
     }
-    out.sync_all().map_err(|e| could_not(&e))?;
-    drop(out);
-    let written = Source::File(partial.path.clone());
+    let written = Source::File(out.path().to_owned());
     let bundle = carry.as_ref().is_some_and(|c| c.bundle);
     // Notes that can't be carried leave the recording saved, and the bar says why.
     let (text, said) = match carry {
@@ -228,16 +194,16 @@ pub fn save(
                 .header
                 .content_id;
             let files = BTreeMap::from([(crate::source::filename(&sidecar), text.clone())]);
-            let bundled = annotation_bundle::bundled(&written, &destination, id, files)
+            let bundled = Staged::replacing(&destination)
+                .map_err(Into::into)
+                .and_then(|out| annotation_bundle::bundled(&written, out, id, files))
                 .map_err(|e| format!("{name} couldn't be saved with its sidecar: {e}"))?;
             if cancelled.load(Ordering::Relaxed) {
                 return Err(Error::Stopped.to_string());
             }
-            bundled
-                .persist(&destination)
-                .map_err(|e| could_not(&e.error))?;
+            bundled.place().map_err(|e| could_not(&e))?;
         }
-        _ => partial.place(&destination).map_err(|e| could_not(&e))?,
+        _ => out.place().map_err(|e| could_not(&e))?,
     }
     // A sidecar carried and not bundled opens with the recording, saved nowhere yet; a bundled
     // one is the recording's own.
@@ -290,8 +256,7 @@ pub fn save_merge(
     let sidecars = (inputs.iter().map(Input::sidecar))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|why| failed(&why, true))?;
-    let partial = Partial::beside(&destination);
-    let mut out = File::create(&partial.path).map_err(|e| could_not(&e))?;
+    let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
     let started = Instant::now();
     progress.merging();
     let open = || {
@@ -299,17 +264,15 @@ pub fn save_merge(
             .map(|(input, sidecar)| input.carrying(sidecar.clone()))
             .collect()
     };
-    let merged = merge::merge(&open, &settings, progress, &mut out).map_err(|why| match why {
+    let merged = merge::merge(&open, &settings, progress, out.file()).map_err(|why| match why {
         merge::Error::Stopped => why.to_string(),
         why => failed(&why.to_string(), true),
     })?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(merge::Error::Stopped.to_string());
     }
-    out.sync_all().map_err(|e| could_not(&e))?;
-    let size = out.metadata().map_or(0, |m| m.len());
-    drop(out);
-    partial.place(&destination).map_err(|e| could_not(&e))?;
+    let size = out.file().metadata().map_or(0, |m| m.len());
+    out.place().map_err(|e| could_not(&e))?;
     let capture =
         Capture::open_source(ctx, Source::File(destination), None).map_err(|f| f.words())?;
     let report: Vec<String> = merged.notes.iter().map(ToString::to_string).collect();

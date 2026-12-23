@@ -15,7 +15,7 @@ use escapement_tickwave_import::convert::Settings;
 use tracing::info;
 
 use crate::output::{copy_then, write_atomically};
-use crate::recording::read_footer;
+use crate::recording::{footer_of, read_footer};
 use crate::sidecar::{SidecarFiles, load_sidecar, read_sidecar, reported, resolve_bundled};
 use crate::words::annotations;
 use crate::{Exit, TARGET, record};
@@ -124,19 +124,19 @@ fn recut_with_sidecar(
 pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
     let (mut file, _, head) = read_footer(recording)?;
     let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
-    match bundled_tail(&mut file, &head, files)? {
-        Tail::Append { keep, tail } => {
-            write_atomically(output, |out| copy_then(&mut file, keep, &tail, out))?
+    let tail = bundled_tail(&mut file, &head, files)?;
+    write_atomically(output, |out| {
+        match tail {
+            Tail::Append { keep, tail } => copy_then(&mut file, keep, &tail, out)?,
+            // A recorder's file: its annotations are written again in parts with the copy.
+            Tail::Recut(files) => recut_with_sidecar(recording, &mut file, files, out)?,
         }
-        // A recorder's file: its annotations are written again in parts with the copy.
-        Tail::Recut(files) => write_atomically(output, |out| {
-            recut_with_sidecar(recording, &mut file, files, out)
-        })?,
-    }
-    let (_, _, check) = read_footer(output)?;
-    if check.header.content_id != head.header.content_id {
-        bail!("bundling changed the content id");
-    }
+        let (_, check) = footer_of(out, output)?;
+        if check.header.content_id != head.header.content_id {
+            bail!("bundling changed the content id");
+        }
+        Ok(())
+    })?;
     info!(
         target: TARGET,
         "{}: {} with {}",
