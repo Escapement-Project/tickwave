@@ -2,7 +2,8 @@
 //! statistics, the markers by range and whole, edges read and counted, its persistence views,
 //! their rows and a short fold of each, and the readers' helpers, at spans and columns the input
 //! picks; then the file read with channels moved and trimmed, and two channels merged on their
-//! source's timeline as a wire source reads them.
+//! source's timeline as a wire source reads them; and what a page asks, over bytes handed in as each
+//! read says it lacks them, held to what the whole file answers.
 #![no_main]
 
 use std::ops::Range;
@@ -11,12 +12,14 @@ use std::sync::atomic::AtomicBool;
 
 use arbitrary::{Arbitrary, Unstructured};
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Until, timeline_map};
+use escapement_tickwave_view::format::decode::{Footer, MAX_DECODED};
+use escapement_tickwave_view::format::header::ChannelKind as HeaderKind;
 use escapement_tickwave_view::persistence::{Fold, Grid, Persistence, Progress, Row, RowGrid};
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{
-    Cache, ChannelKind, MarkerCursor, MarkerQuery, Query, Recording, persistence, probe, readouts,
-    runs, spans,
+    Bytes, Cache, ChannelKind, Error, Fetch, Held, MarkerCursor, MarkerQuery, Query, Recording,
+    persistence, probe, readouts, runs, spans,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -158,10 +161,102 @@ fn fold(rec: &Recording, p: &Persistence, a: &Asks, span: Range<i64>, cancel: &A
     );
 }
 
+/// Fetches nothing: a read outside a plan is a bug.
+struct Nothing;
+
+impl Fetch for Nothing {
+    fn fetch(&self, offset: u64, _: usize) -> std::io::Result<Vec<u8>> {
+        panic!("a fetch from {offset} while a plan is made")
+    }
+}
+
+/// `read` of a recording over `held`, asked again with every range of `file` it lacked handed in:
+/// what `whole` gives, or a refusal where that refuses. Each round names ranges not named before.
+fn handed<T: std::fmt::Debug>(
+    file: &[u8],
+    held: &Held,
+    whole: Result<T, Error>,
+    read: impl Fn() -> Result<T, Error>,
+) {
+    let mut mine: Vec<(u64, u32)> = Vec::new();
+    let got = loop {
+        held.planning();
+        for &(offset, len) in &mine {
+            held.add(offset, file[offset as usize..][..len as usize].to_vec());
+        }
+        let got = read();
+        let lacked = held.planned();
+        match got {
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(!lacked.is_empty() && lacked.iter().all(|r| !mine.contains(r)));
+                mine.extend(lacked);
+                mine.sort_unstable();
+                mine.dedup();
+            }
+            got => break got,
+        }
+    };
+    match (got, whole) {
+        // As text: a sample can be NaN.
+        (Ok(got), Ok(whole)) => assert_eq!(format!("{got:?}"), format!("{whole:?}")),
+        (Err(_), Err(_)) => {}
+        (got, whole) => panic!("handed in, {got:?}; whole, {whole:?}"),
+    }
+}
+
+/// Items a recording may hold for `paged` to read it whole.
+const WHOLE_AT_MOST: u64 = 1 << 17;
+
+/// What a page asks of each channel over `span`, and over the whole of a small recording, its levels
+/// up to 2^`shift` and at a few set widths: over handed bytes and over the whole file.
+fn paged(file: &[u8], span: Range<i64>, shift: u32, cancel: &AtomicBool) {
+    let (Ok(footer), Ok(whole)) = (
+        Footer::parse_file(file),
+        Recording::open(Arc::new(file.to_vec()), Cache::new(1 << 20)),
+    ) else {
+        return;
+    };
+    let items = footer.header.channels.iter().map(|c| match &c.data {
+        HeaderKind::Digital { edges, .. } => *edges,
+        HeaderKind::Analog { count, .. } => *count,
+        HeaderKind::Other { .. } => 0,
+    });
+    let mut asked = vec![(span, vec![shift])];
+    if items.fold(0, u64::saturating_add) <= WHOLE_AT_MOST {
+        asked.push((0..whole.length(), vec![4, 6, 8, 12, 16, 62]));
+    }
+    let held = Arc::new(Held::new(file.len() as u64, Box::new(Nothing), 0));
+    let bytes = Arc::clone(&held) as Arc<dyn Bytes>;
+    let rec = Recording::from_footer(footer, bytes, Cache::new(1 << 20), MAX_DECODED);
+    for (span, shifts) in asked {
+        let (a, b) = (span.start, span.end);
+        for c in 0..=whole.channels().len() {
+            // First, before another read has brought its pages in.
+            let listed = |r: &Recording| r.listed(c, a..b);
+            handed(file, &held, listed(&whole), || listed(&rec));
+            let edges = |r: &Recording| r.edges(c, a, b, cancel);
+            handed(file, &held, edges(&whole), || edges(&rec));
+            let count = |r: &Recording| r.edge_count(c, a, b, cancel);
+            handed(file, &held, count(&whole), || count(&rec));
+            let ends = |r: &Recording| r.gap_ends(c, a..b, cancel);
+            handed(file, &held, ends(&whole), || ends(&rec));
+            let samples = |r: &Recording| r.samples(c, a..b, cancel);
+            handed(file, &held, samples(&whole), || samples(&rec));
+            for shift in &shifts {
+                let at_most = 2f64.powi(*shift as i32);
+                let level = |r: &Recording| r.overview(c, a..b, at_most, cancel);
+                handed(file, &held, level(&whole), || level(&rec));
+            }
+            let blocks = |r: &Recording| r.block_ranges(c, a, b);
+            handed(file, &held, blocks(&whole), || blocks(&rec));
+        }
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let (asks, file) = data.split_at(data.len().min(escapement_tickwave_fuzz::VIEW_ASKS));
     let file = escapement_tickwave_fuzz::file(file);
-    let Ok(rec) = Recording::open(Arc::new(file), Cache::new(1 << 20)) else {
+    let Ok(rec) = Recording::open(Arc::new(file.clone()), Cache::new(1 << 20)) else {
         return;
     };
     let Ok(a) = Asks::arbitrary(&mut Unstructured::new(asks)) else {
@@ -259,4 +354,5 @@ fuzz_target!(|data: &[u8]| {
         let _ = (rec.lost(c), rec.gaps(c), rec.mapping(c));
     }
     shaped(&rec, &a, &cancel);
+    paged(&file, from..to, u32::from(a.columns % 64), &cancel);
 });

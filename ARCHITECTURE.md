@@ -30,7 +30,7 @@ flowchart BT
     cli["cli<br/>the tickwave program"] --> import
     cli --> render
     cli --> decoders
-    wasm["wasm"] --> format
+    wasm["wasm"] --> view
     convertwasm["convert-wasm"] --> import
     convertwasm --> present
     decodewasm["decode-wasm"] --> present
@@ -71,9 +71,10 @@ the result for `tickwave open`.
 
 ### The web's own copy of the view logic
 
-The web's drawing doesn't use `crates/view`. It has its own TypeScript for columns, readouts,
-scales, probes and the rest, because it draws on the main thread and `view` came later. The decode
-worker does use `view`, through `decode-wasm`.
+Both workers read recordings through `crates/view`: the reading worker through `wasm`, the decoding
+worker through `decode-wasm`. The web's drawing doesn't use it. It has its own TypeScript for
+columns, readouts, scales, probes and the rest, because it draws on the main thread, where no WASM
+module is loaded.
 
 `testdata/view/` holds the two copies together. Each file there is a table of cases, and the
 TypeScript and the Rust tests both run it. If you change one of these rules, change the table first,
@@ -91,7 +92,8 @@ In the browser:
 2. The worker reads the file's last 32 KiB by HTTP Range, and `wasm` parses the footer. The footer
    has a coarse overview of each channel, so the view draws from that at once.
 3. The view asks for each channel's data over its window. The worker picks an overview level, or
-   the exact edges and samples once zoomed in, fetches those blocks and decodes them.
+   the exact edges and samples once zoomed in, by asking `view` through `wasm`. `view` says which
+   bytes it lacks, and the worker fetches those and asks again.
 4. The answer goes to the page as a tile. `render/plot.ts` reduces tiles to pixel columns and draws
    them. A frame never waits for data: it draws the tiles it has, and draws again when more come.
 5. If the sidecar names decoders, the decoding worker runs them over the same recording and sends

@@ -28,7 +28,7 @@ reader's computer.
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
 | `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, the conversion and the merge the CLI, the browser and the native viewer share, and the repair the CLI and the native viewer share |
 | `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, render, chart, repair and re-cut |
-| `crates/wasm` | the same decoder compiled to WASM, for the browser |
+| `crates/wasm` | what a page asks of a recording, for the browser: `crates/view`'s reads of a span and the annotations a file bundles, compiled to WASM |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
 | `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel, and folding its persistence views |
 | `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, the rows a sidecar overlays, the fold of a persistence view, and the web's readouts, times, value scale, time axis and point probes |

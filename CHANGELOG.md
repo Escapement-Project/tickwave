@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+A page reads a recording through the view crate, as the native viewer does, in place of TypeScript
+of its own. What a view shows is the same. Where a channel's gaps or breaks are in pages, a span
+of it often takes one round trip fewer. `cacheBytes` now bounds the bytes a page's recordings keep
+as well as what they decoded. `tickwave.wasm` is larger and `tickwave-worker.js` smaller.
+
+For Rust hosts that fetch a recording's bytes, the view crate has `Held`, which keeps fetched ranges
+and says which a read lacks, and `Recording::from_footer`, which opens a recording from a footer
+already read. `Recording::samples`, `Recording::overview` and `Recording::listed` give a span's
+samples, its buckets at a level, and the gaps or breaks it needs of a list in pages.
+`Cache::another_file` lets recordings share one cache, and `Cache::resize` changes its size.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

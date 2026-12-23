@@ -9,6 +9,7 @@ mod bytes;
 mod cache;
 pub mod columns;
 pub mod cursor;
+mod held;
 mod js;
 mod markers;
 pub mod notes;
@@ -17,6 +18,7 @@ mod periods;
 pub mod persistence;
 pub mod probe;
 mod query;
+mod raw;
 mod read;
 pub mod readouts;
 mod recording;
@@ -33,12 +35,14 @@ pub mod time;
 pub use bytes::Bytes;
 pub use cache::Cache;
 pub use escapement_tickwave_format as format;
+pub use held::{Fetch, Held};
 pub use markers::{Marker, MarkerCursor, Page, Paint};
 pub use periods::Periods;
 pub use query::{
     AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, NoteLane, Point, Query,
     SpanEdges, StripAnswer,
 };
+pub use raw::{Listed, Overview};
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
 pub use render::Oversample;
 pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
@@ -113,6 +117,18 @@ pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
 /// # use escapement_tickwave_view::*;
 /// fn read(d: &Drawn) {
 ///     if let Drawn::Digital { columns, gaps, edges, crowded } = d {}
+/// }
+/// ```
+/// ```compile_fail,E0638
+/// # use escapement_tickwave_view::*;
+/// fn read(o: &Overview) {
+///     if let Overview::Digital { bucket, start, density, duty } = o {}
+/// }
+/// ```
+/// ```compile_fail,E0638
+/// # use escapement_tickwave_view::*;
+/// fn read(l: &Listed) {
+///     if let Listed::Breaks { breaks, end } = l {}
 /// }
 /// ```
 /// ```compile_fail,E0004

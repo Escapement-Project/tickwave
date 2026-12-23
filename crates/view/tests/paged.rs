@@ -15,12 +15,13 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::index::Entry;
 use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Bytes, Cache, MarkerQuery, Query, Recording};
 
 mod common;
 
-use common::Counted;
+use common::{Counted, bare, handed};
 
 const V: usize = 0;
 const I: usize = 1;
@@ -169,6 +170,65 @@ fn ending_a_frame_visit_early_leaves_later_index_pages_unread() {
     .unwrap();
     assert_eq!(frames, 97);
     assert_eq!(bytes.take().len(), 2, "only the directory and first leaf");
+}
+
+/// A reader that fetches hands in what a read lacked and asks it again. Each round names all the
+/// read can reach: the directory that lists its pages, then every page its span needs, then every
+/// block, however many there are.
+#[test]
+fn a_read_over_handed_bytes_names_all_it_lacks_at_once() {
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    let file = recording();
+    let whole = common::open(&file);
+    let (from, to) = (15, 10 * EDGES - 15);
+    // D's first block and its last are left out.
+    let blocks = whole.block_ranges(D, from, to).unwrap();
+    assert_eq!(blocks.len() as i64, EDGES - 2);
+    let lens = |rounds: &[Vec<Range<u64>>]| rounds.iter().map(Vec::len).collect::<Vec<_>>();
+
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.block_ranges(D, from, to));
+    assert_eq!(got.unwrap(), blocks);
+    assert_eq!(lens(&rounds), [1, 18], "a directory page, and D's 18 pages");
+
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.edges(D, from, to, &NEVER));
+    assert_eq!(got.unwrap(), whole.edges(D, from, to, &NEVER).unwrap());
+    assert_eq!(lens(&rounds), [1, 18, blocks.len()]);
+
+    // The pages and the blocks at both of a count's ends together: none between.
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.edge_count(D, from, to, &NEVER));
+    assert_eq!(got.unwrap() as i64, EDGES - 3);
+    assert_eq!(lens(&rounds), [1, 2, 2]);
+
+    // P's samples are I's times V's: both operands' at once, a directory page each, the 5 pages
+    // of each that hold blocks 20,000 to 40,000, and those blocks.
+    let span = 200_000..400_000;
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || rec.samples(P, span.clone(), &NEVER));
+    let (first, Values::F64(values)) = got.unwrap() else {
+        panic!("P's values are f64")
+    };
+    let product = |i: u64| ((1_000_000 + (i * 7919) % 100_000) * (3300 + i % 17)) as f64;
+    let want: Vec<f64> = (20_000..40_000).map(product).collect();
+    assert_eq!((first, values), (20_000, want));
+    assert_eq!(lens(&rounds), [2, 12, 40_000]);
+
+    // V's finest level, 2^4, over the whole recording: its pages, then all its overview blocks.
+    // Its coarsest reads nothing.
+    let level = |rec: &Recording, at_most| rec.overview(V, 0..LENGTH, at_most, &NEVER);
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || level(&rec, 16.0));
+    assert_eq!(got.unwrap(), level(&whole, 16.0).unwrap());
+    let rows = Footer::parse_file(&file).unwrap().channels[V].levels[0]
+        .1
+        .rows;
+    assert_eq!(lens(&rounds), [1, rows as usize]);
+    assert!(rows > 5, "{rows} rows");
+    let (got, rounds) = handed(&file, &held, || level(&rec, f64::INFINITY));
+    assert_eq!(got.unwrap(), level(&whole, f64::INFINITY).unwrap());
+    assert_eq!(lens(&rounds), [0; 0]);
 }
 
 fn query(window: Range<i64>, columns: u32) -> Query {

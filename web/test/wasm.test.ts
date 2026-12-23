@@ -732,6 +732,74 @@ test("a read whose only request was aborted lands in the cache: the next request
   assert.equal(slow.reads - reads, whole - 1, "the aborted request's page was read again");
 });
 
+test("bytes that don't decode refuse the request, and the next one reads them afresh", async () => {
+  // energy's bundle and V's blocks, and SWCLK's index page and blocks: each comes wrong once.
+  const energy = readFileSync(at("fixtures/energy.tickwave"));
+  const v = blockRows(energy, tables(energy).channels[0].blocks!)[0];
+  const { page, blocks } = layout(NINE, 0);
+  for (const [what, file, [from, to], ask] of [
+    ["the page", NINE, page, (r: Opened) => r.edges(0, 0, r.info.length)],
+    ["the blocks", NINE, [blocks[0][0], blocks[blocks.length - 1][1]], (r: Opened) => r.edges(0, 0, r.info.length)],
+    ["a block of samples", energy, [v.from, v.to], (r: Opened) => r.samples(0, 0, 1000)],
+    ["the bundle", energy, tables(energy).bundle!, (r: Opened) => r.bundle()],
+  ] as const) {
+    const inner = new MemoryBytes(file, "wrong once");
+    let wrong = 1;
+    const bytes: Bytes = {
+      name: inner.name,
+      tail: (n) => inner.tail(n),
+      read: async (a, b) => {
+        // A copy: what a Buffer's slice gives is the file itself.
+        const got = Uint8Array.from(await inner.read(a, b));
+        if (a === from && b === to && wrong-- > 0) got[got.length - 9] ^= 0x40;
+        return got;
+      },
+    };
+    const r = await Opened.open(wasm(), bytes);
+    const want = await ask(await Opened.open(wasm(), new MemoryBytes(file, "right")));
+    await assert.rejects(ask(r), (e) => !isAbort(e) && !(e instanceof WebAssembly.RuntimeError), what);
+    assert.equal(wrong, 0, `${what} was read`);
+    assert.deepEqual(await ask(r), want, `${what}, read again`);
+  }
+});
+
+test("what a request still waiting has read, another finds, though nothing is kept of it", async (t) => {
+  // A count over SWCLK's middle reads its page, then the second block and the seventh. The seventh is
+  // held back; once the second has come, edges in it alone read nothing but what the count has.
+  setCacheBytes(1);
+  t.after(() => setCacheBytes(192 << 20));
+  const rows = blockRows(NINE, tables(NINE).channels[0].blocks!);
+  const inner = new MemoryBytes(NINE, "identify-swd.4k.tickwave");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const bytes: Bytes = {
+    name: inner.name,
+    tail: (n) => inner.tail(n),
+    read: async (from, to) => {
+      const got = await inner.read(from, to);
+      if (from === rows[6].from) await held;
+      return got;
+    },
+  };
+  const r = await Opened.open(wasm(), bytes);
+  // The open reads the whole of a file this short.
+  inner.reads = [];
+  const second = (rows[1].start + rows[2].start) / 2;
+  const count = r.edgeCount(0, second, (rows[6].start + rows[7].start) / 2);
+  const read = (row: { from: number; to: number }) => inner.reads.filter(([a, b]) => a <= row.from && b >= row.to).length;
+  while (read(rows[6]) === 0) await new Promise((r) => setImmediate(r));
+  assert.deepEqual([read(rows[1]), read(rows[6])], [1, 1]);
+  const page = layout(NINE, 0).page;
+  const edges = await r.edges(0, second, second + 1000);
+  assert.deepEqual(edges, await (await memory()).edges(0, second, second + 1000));
+  assert.deepEqual([read(rows[1]), read({ from: page[0], to: page[1] })], [1, 1], "read again for the second request");
+  release();
+  assert.ok((await count) > 0);
+  // The count has its answer, so nothing holds on to the block: with nothing kept, it is read again.
+  await r.edges(0, second, second + 1000);
+  assert.equal(read(rows[1]), 2);
+});
+
 test("a bundle asked for twice at once: the first caller's abort leaves the other's read going", async () => {
   const file = readFileSync(at("fixtures/energy.tickwave"));
   const slow = new SlowBytes(new MemoryBytes(file, "energy.tickwave"));
@@ -1104,24 +1172,45 @@ test("a crafted recording is refused with an error, and the module goes on decod
   // Asked of what the recording doesn't hold, the decoder throws rather than reading out of
   // bounds.
   const r = new (wasm().Recording)(ONE, ONE.length);
-  const page = [0, 3727, 60, 0, 0, NaN, NaN];
+  /** What `ask` gives once each range it says it lacks is handed in. */
+  const read = <T>(ask: () => T | undefined): T => {
+    for (let got = ask(); ; got = ask()) {
+      if (got !== undefined) return got;
+      const lacks = r.missing();
+      assert.ok(lacks.length > 0);
+      for (let i = 0; i < lacks.length; i += 2) r.hand(lacks[i], ONE.subarray(lacks[i], lacks[i + 1]));
+    }
+  };
+  // SWDIO's page is the first it lacks: handed in wrong, it is refused.
+  const { page } = layout(ONE, 1);
+  assert.equal(r.edges(1, 0, 1), undefined);
+  assert.deepEqual([...r.missing()], page);
+  const { ticks } = read(() => r.edges(0, 0, 523583100));
+  const periods = read(() => r.periods(0, 0, 523583100, 1, 1));
   for (const [what, f] of Object.entries({
-    "a channel past the last": () => r.blockPages(2, 0, 1),
-    "a level it lacks": () => r.levelPages(0, 0, 0, 1),
-    "a list it lacks": () => r.listPages(0, 0, 1),
-    "a located page of six numbers": () => r.blockPage(0, page.slice(0, 6), ONE.subarray(3727, 3787)),
-    "a page's bytes cut short": () => r.blockPage(0, page, ONE.subarray(3727, 3786)),
-    "a block of seven numbers": () => r.decodeBlockAt(0, [0, 1, 0, 527, 1727, 4000, 0], ONE.subarray(527, 2254)),
-    "a block's frame cut short": () => r.decodeBlockAt(0, [0, 523583100, 0, 527, 1727, 4000, 0, NaN], ONE.subarray(527, 2253)),
-    "a list of five numbers": () => r.decodeBlockAt(0, [0, 523583100, 0, 527, 1727, 4000, 0, NaN], ONE.subarray(527, 2254), new Float64Array(5)),
-    "a derived channel it lacks": () => r.productValues(0, new Float32Array(1), new Float32Array(1)),
-    "an overview row of four numbers": () => r.decodeOverviewAt(0, 0, [0, 0, 0, 0], new Uint8Array(1)),
-    "a bundle it lacks": () => r.bundleFiles(new Uint8Array(4)),
+    "a channel past the last": () => r.edges(2, 0, 1),
+    "a count past the last channel": () => r.edgeCount(2, 0, 1),
+    "periods past the last channel": () => r.periods(2, 0, 1, 1, 1),
+    "a level past the last channel": () => r.overview(2, 0, 1, Infinity),
+    "samples of a digital channel": () => r.samples(0, 0, 1),
+    "a group it lacks": () => r.readPeriods(periods, 1),
+    "a page's bytes changed": () => {
+      const bad = Uint8Array.from(ONE.subarray(page[0], page[1]));
+      bad[bad.length - 9] ^= 0x40;
+      r.hand(page[0], bad);
+      r.edges(1, 0, 1);
+    },
+    "a part's row of five numbers": () => r.partAnnotations(new Float64Array(5), [], []),
+    "a bundle it lacks": () => r.bundleFiles(),
   })) {
     assert.throws(f, (e: unknown) => !(e instanceof WebAssembly.RuntimeError) && e instanceof Error, what);
   }
-  // The page handed in as it lies, which those refusals left the module to read.
-  assert.equal(r.blockPage(0, page, ONE.subarray(3727, 3787)).length, 8);
+  // A page handed in a byte short is still lacking.
+  r.hand(page[0], ONE.subarray(page[0], page[1] - 1));
+  assert.equal(r.edges(1, 0, 1), undefined);
+  assert.deepEqual([...r.missing()], page);
+  // Handed the right bytes, the module reads on after those refusals.
+  assert.deepEqual([ticks.length, read(() => r.edges(1, 0, 523583100)).ticks.length], [15286, 1874]);
 });
 
 test("the most the decoder takes from one frame is the page's to set", async () => {
