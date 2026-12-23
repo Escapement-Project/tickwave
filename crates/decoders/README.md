@@ -12,11 +12,13 @@ contract alone, as a decoder loaded at run time would be.
 | `adiv5` | SWD's or JTAG-DP's transfers | ADIv5 DP and AP register accesses, each AP's registers named by the class its IDR gives |
 | `mem-ap` | ADIv5's accesses | MEM-AP memory accesses: the address, size and bytes each moved, single, packed, wide or banked; a read's bytes are its text |
 | `swd-sessions` | SWD's transfers | SWD's sessions: their transfers by acknowledge and their clocks; groups of transfers by kind and typical data period; stretched data periods; each error numbered among its session's |
+| `uart` | one direction of a UART's line | each byte with its start, data, parity and stop bits; framing errors, wrong parity, breaks and glitches; the rate the line is read at, as given or measured from its bytes, and the rate it runs at where that differs |
 | `clock` | any clock line | a clock's sessions, its bursts grouped by median period with each group's share, and an example run of each group |
 
 So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJTAG with the same
-stack on its JTAG. SWD's sessions stack on SWD beside ADIv5, and the clock reads any channel. Each
-module's doc says what its decoder follows and what it leaves unknown, with the reason.
+stack on its JTAG. SWD's sessions stack on SWD beside ADIv5. The clock reads any channel, and a UART
+one line, so a port's two directions are two analyses side by side. Nothing here stacks on either.
+Each module's doc says what its decoder follows and what it leaves unknown, with the reason.
 
 ## SWD's parts, paint, errors and runs of WAITs
 
@@ -95,6 +97,114 @@ shows no difference: the setting `pad` says which. A packet whose TDO element ru
 fall to fall, than the setting `tdo_at_least` names no driver for any of its elements: the target
 can't have driven TDO in that time.
 
+## A UART's bytes, start bits and rate
+
+`uart` reads one line in the format its settings give: 5 to 9 data bits, a parity bit or none, and
+1, 1.5 or 2 stop bits. A bit is an exact fraction of the recording's ticks, and each place in a
+frame is counted from its start bit's fall and rounded down once. Each bit is sampled at its middle,
+and 1.5 stop bits at the first's middle and half a bit before they end. The level at a sample is the
+one after every edge at or before that tick. Nothing inside a frame moves its samples. Levels here
+are those of a line that idles high; with `inverted` set, each is the other way up.
+
+| Kind | Row | Span | Anchor | Parent |
+| --- | --- | --- | --- | --- |
+| `rate`, a summary kind | rate | from the first fall of a stretch to the end of its 32nd byte, break or glitch, or to the stretch's end where that comes first. Where no rate reads the line, from that fall to the stretch's end | that fall | none |
+| `byte` | bytes | from its start bit's fall to its last stop bit's end, or to the next byte's start where that comes sooner | that fall | none |
+| `framing`, `parity` | errors | its byte's | its byte's | its byte |
+| `break` | errors | from the line's fall to its rise | that fall, or where input begins if the line is low already | none |
+| `glitch` | errors | from the line's fall to its rise | that fall | none |
+
+A stretch is the input from the recording's start, or a gap's end, to the next gap or the
+recording's end. A gap or the recording's end cuts whatever it interrupts.
+
+A byte's fields:
+
+- `start` holds no value. It's known where the byte surely begins at a start bit, and unknown where
+  it may begin at a data bit (below).
+- `data` is the data bits, the lowest eight of nine, whichever end the line sends first. It's the
+  byte's text. The bits themselves are the sequence `data`, in the order the line has them.
+- `char` is the data as an ASCII character, a control character by its escape. A byte above 0x7F, or
+  one whose ninth bit is set, has none.
+- `bit 9` is the highest of nine data bits. No other format has it.
+- `parity` is `ok` or `wrong`, in a format with a parity bit.
+- `stop` is `ok`, or `wrong` where any sample of its stop bits is low.
+
+`data`, `parity` and `stop` are unknown where a gap or the recording's end comes before their last
+bit is sampled. The byte is complete once its last stop bit is sampled, though the input may end
+before the bit does. A break's field `lasted` is its span's length as text for its label. It's
+unknown where the break had begun before the input did, and a break that a gap or the recording's
+end cuts has none.
+
+A byte has one error at most: `framing` where `stop` is wrong, and otherwise `parity` where `parity`
+is. A low from a fall through the last stop bit's sample is a break, and no byte begins at that
+fall. Where the break begins inside a byte, that byte is emitted as well, its `stop` wrong, and the
+break stands for its framing error. So a byte that ends with the line low is emitted only once the
+line rises or the low is long enough for a break. A low that has ended by the start bit's middle is
+a glitch, and begins no byte.
+
+### How a start bit is proven
+
+A fall while no frame is under way begins one, though where input begins inside a byte, that fall
+may be a data bit's. It's surely a start bit's in two cases:
+
+- the line was high before it for more than the format's data and parity bits less half a bit: 7½
+  bits for 8N1, 8½ for 8E1. The longest high that a fall ends inside a frame is half a bit shorter;
+- the frame before it began at a proven start bit, and its stop bits held.
+
+Every other byte's `start` is unknown. So the bytes are marked from where input begins, and after a
+gap, a break or a framing error, until the line has been high for that long. A wrong parity bit or a
+glitch leaves the proof as it was. A high that long inside a frame proves nothing of the next one,
+since it shows that the frame under way began at a data bit.
+
+### The rate, given or measured
+
+A `rate` item says what its stretch is read at: `baud`, the rate as text, and `from`, `given` or
+`measured`. A rate given reads every byte while it's off the line's own by less than half a bit over
+the frame up to its last sample, less a tick. That's 4.1 % for 8N1 at 8.68 ticks a bit, and 2.1 % at
+3⅓.
+
+Under a rate given, `runs at` is the line's own rate, where that differs. It's taken from the bytes
+the item covers whose start is proven and which have no error, by the last fall inside each. It's
+there only where the difference is more than rounding edges to ticks can make. Falls are timed
+against falls, so a line that rises slower than it falls doesn't move it. Both it and a measured
+rate are rounded to the last digit those edges can tell.
+
+With `measure` on, the setting `baud` isn't used, and the rate comes from the line. A low lasts a
+whole number of bits, so each low, over each number of bits a frame allows, may give the bit. The
+edges are framed by each of them. A frame holds where its start, parity and stop bits are as they
+should be and every edge in it lies near a border between bits. A bit fits where the latest eight
+frames or more all hold, five of them or more with a fall inside. It's taken where it alone fits,
+its latest frames are at least half of all it tried, and no bit a whole number of times as long
+holds for half the frames it tries.
+
+The edges are held until they give a rate, and then read from the first of them. Each try reads the
+latest 192 edges. The first try comes at the 192nd edge and the next every 96 after it, with one
+more at a gap or the recording's end over what's held, where that's 16 edges or more. A stretch that
+ends without a rate isn't read, and measuring starts again after the gap. After 16 tries in all it
+gives up for the rest of the recording. Once measured, the rate holds to the recording's end,
+through any gap, so a rate that changes later isn't followed.
+
+Where no rate reads the line, the `rate` item covers the whole stretch, its `bytes` is
+`not decoded`, no byte is emitted, and `baud` is unknown with the reason:
+
+| Reason | When |
+| --- | --- |
+| the rate given leaves fewer than 2 ticks a bit | with `measure` off. In fewer, not even the exact rate is sure to read |
+| the recording doesn't say how long a tick is | whether the rate is given or measured |
+| the line has fewer than 4 ticks a bit | with `measure` on, where only a bit that short fits. In fewer, an edge anywhere lies near a border |
+| no one rate fits the line in this format | with `measure` on, where none or several do |
+| too little of the line comes before a gap or the recording's end | with `measure` on, where fewer than 192 edges came and gave no rate |
+| it is measured from the recording's start, which the decode hasn't reached here yet | with `measure` on, in a window ahead of the pass |
+
+A line that repeats a few values can fit several rates. 0x55 over and over is a square wave, and so
+is 0x1C three times as fast. A line of nothing but 0x00 or 0xFF has no fall inside a frame, so it
+never measures. A line of one value, sent at few ticks a bit, can now and then measure wrong. And a
+line in another format measures right only where its frames are as long: 7E1 reads as 8N1 with the
+parity bit as the highest data bit, and 8E1 doesn't measure as 8N1 at all.
+
+A window decoded ahead of the pass at a rate given starts without context, so its bytes are marked
+until the line idles in it. It holds a `rate` item only for a stretch that begins after a gap in it.
+
 ## Summaries
 
 `swd-sessions` and `clock` summarise many transfers or periods in a few items, whose fields are the
@@ -163,23 +273,29 @@ its label, "Turnaround cycles" for `turnaround`:
   longest low phase of TCKC inside a burst. 0, the default, takes a low phase no longer than four
   times the period before it. `pad` says who drives OScan6's PAD element: the probe, the default,
   as reference probes do, or nobody.
+- `uart`: `baud`, the bits a second, from 1 to 1,000,000,000 with up to 2 decimal places, 115,200 by
+  default; and `measure`, whether the rate is measured instead. `data`, 5 to 9 data bits; `parity`,
+  `"none"`, `"even"`, `"odd"`, `"mark"` or `"space"`; and `stop`, `"1"`, `"1.5"` or `"2"`: 8N1 by
+  default. `msb_first`, whether a byte's most significant bit comes first, and `inverted`, whether
+  the line idles low.
 - `swd-sessions` and `clock`: their times and `share`, as Summaries says.
 
 A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole tick of the
-recording. The clock's `share` is a whole number or a number with up to 2 decimal places, as `2` or
-`0.5`.
+recording. The clock's `share` and the UART's `baud` are each a whole number or a number with up to
+2 decimal places, as `2` or `45.45`.
 
 ## State as data
 
-SWD has output version 2 and state version 2, and every other decoder here 1 and 1. Each writes its
-state as postcard's encoding of a struct that mirrors it, with maps in key order and no `usize`. The
-longest lists of ticks, SWD's edges and a clock burst's rises, go as differences. Each decoder's
-`restorer` makes a decoder from those bytes. It refuses what the decoder's own steps never leave: a
-length past a bound it keeps, such as a scan's head of bits or a session's groups, and a value past
-the range its steps keep, such as a group's kind or cJTAG's count of zero-bit scans. It refuses a
-tick more than 2^60 from 0, and a count past 2^53, alone or added up with the others the decoder
-sums it with. `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's
-`session` and `clock`.
+SWD has output version 3 and state version 2. The UART has 1 and 1, and every other decoder here has
+2 and 1. Each writes its state as postcard's encoding of a struct that mirrors it, with maps in key
+order and no `usize`. The longest lists of ticks go as differences: SWD's edges, a clock burst's
+rises, and the edges a UART holds to measure its rate. Each decoder's `restorer` makes a decoder
+from those bytes. It refuses what the decoder's own steps never leave: a length past a bound it
+keeps, such as a scan's head of bits or a session's groups, and a value past the range its steps
+keep, such as a group's kind or cJTAG's count of zero-bit scans. It refuses a tick more than 2^60
+from 0, and a count past 2^53, alone or added up with the others the decoder sums it with.
+`swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session` and
+`clock` and the UART's `rate`.
 
 ## Expected output
 
@@ -194,15 +310,18 @@ holds and how to write it again). The fixtures and what they exercise:
 | `testdata/decoders/jtag-dap.tickwave` | `jtag` with TDO on a chain of two TAPs, `jtag-dp`, `adiv5` and `mem-ap` |
 | `testdata/decoders/cjtag.tickwave` | `cjtag`, and `jtag` on it |
 | `testdata/decoders/swd-wait-runs.tickwave` | `swd`'s runs of WAITs |
+| `testdata/decoders/uart.tickwave` | `uart` on TX, at a rate given and measured, and on RX, an inverted 7O2 line |
 
 The clock's state isn't held, since the decode record takes no checkpoints of its chain.
 
 ## Recipes
 
 With the `recipe` feature, `recipe::registry()` holds these decoders for a host binding a recipe
-(`escapement-tickwave-decode`'s README describes recipes), and offers three stacks whole: the
-recipes `swd.toml`, `jtag-adi.toml` and `cjtag-adi.toml` in `recipes/`. `jtag.toml` and
-`cjtag.toml` there are JTAG alone and cJTAG with JTAG, for a chain the presets don't fit.
+(`escapement-tickwave-decode`'s README describes recipes), and offers four of the recipes in
+`recipes/` as presets. `swd.toml`, `jtag-adi.toml` and `cjtag-adi.toml` are each a whole stack.
+`uart.toml` is two UARTs side by side, `uart-tx` on the channel TX and `uart-rx` on RX, both at the
+settings' defaults. `jtag.toml` and `cjtag.toml` there are JTAG alone and cJTAG with JTAG, for a
+chain the presets don't fit.
 
 The JTAG presets take one Arm debug TAP with a 4-bit IR. A chain with more TAPs needs its own
 `chain`, and JTAG-DP's `tap` the debug TAP's place in it.
@@ -228,5 +347,5 @@ cargo run --release -p escapement-tickwave-decoders --example cjtag_check -- cap
   view's forward pass on a worker, a seek through checkpoints, and a window decoded beside the
   pass.
 
-The tests run every stack on seeded random wires and through the host, and `fuzz/` has a target
-for each stack and one for the host.
+The tests run every stack and the UART on seeded random wires and through the host, and `fuzz/` has
+a target for each stack, one for the UART and one for the host.

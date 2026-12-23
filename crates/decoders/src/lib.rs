@@ -3,7 +3,7 @@
 //! it and its sessions summarised on it, JTAG, with JTAG-DP stacked on it and ADIv5 on that,
 //! cJTAG, one direction of a UART, and a clock on any channel. With the `recipe` feature,
 //! `recipe::registry` holds them, for a host binding `[[decode]]` tables, with presets of whole
-//! stacks.
+//! stacks and of a UART's two directions.
 
 pub mod adiv5;
 pub mod cjtag;
