@@ -91,14 +91,14 @@ fn stem_of(path: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
-/// The input at `path` for a merge: its bundled sidecar, or else the one beside it, as `tickwave
-/// open` finds one.
-/// An input's recording and its sidecar; the caller says which file a failure is about.
+/// The recording at `path` for a merge, with its bundled sidecar, or else the one beside it, as
+/// `tickwave open` finds one. The caller says which file a failure is about.
 fn merge_input(path: &Path) -> Result<merge::Input> {
+    let input = map(path)?;
     if !is_recording(path) {
         bail!("it isn't a tickwave recording: convert a capture with `tickwave convert` first");
     }
-    let mut input = merge::Input::read(map(path)?, stem_of(path))?;
+    let mut input = merge::Input::read(input, stem_of(path))?;
     if input.bundled.is_none() {
         let beside = sidecar_beside(path);
         if beside.is_file() {

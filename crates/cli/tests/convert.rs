@@ -151,3 +151,28 @@ fn every_case_converts_to_the_content_and_facts_converted_json_pins() {
         wrong.join("\n")
     );
 }
+
+/// A command names the file it couldn't open and says that it isn't there, whatever it was to be.
+#[test]
+fn a_missing_file_is_named_as_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let missing = missing.to_str().unwrap();
+    let out = dir.path().join("out.tickwave");
+    let out = out.to_str().unwrap();
+    let swd = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/fixtures/identify-swd.tickwave"
+    );
+    for args in [
+        &["convert", "sigrok", missing, "-o", out][..],
+        &["convert", "vcd", missing, "-o", out],
+        &["merge", swd, missing, "-o", out],
+        &["info", missing],
+    ] {
+        let (ok, _, err) = tickwave(args);
+        assert!(!ok, "{args:?}");
+        assert_eq!(err.matches(missing).count(), 1, "{args:?}: {err}");
+        assert!(err.contains("No such file or directory"), "{args:?}: {err}");
+    }
+}
