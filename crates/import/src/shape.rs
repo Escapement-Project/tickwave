@@ -151,8 +151,7 @@ pub struct Plan {
 struct ChannelPlan {
     /// Ticks the channel moves, positive later.
     offset: i64,
-    /// Where the channel is cut, in its own source ticks; None at an end not cut. An analog
-    /// channel's `from` has moved to its first sample where that keeps the samples' ticks.
+    /// Where the channel is cut, in its own source ticks; None at an end not cut.
     from: Option<i64>,
     to: Option<i64>,
     /// An analog channel's samples kept: how many to skip, then how many to keep.
@@ -447,8 +446,8 @@ impl ChannelPlan {
                     ChannelData::Digital(digital(d, from, to, count))
                 }
                 ChannelData::Analog(a) => {
-                    let (skip, keep) = self.samples.expect("an analog channel's plan");
-                    ChannelData::Analog(analog(a, from, to, skip, keep))
+                    let samples = self.samples.expect("an analog channel's plan");
+                    ChannelData::Analog(analog(a, (from, to), self.to.is_some(), samples))
                 }
             }
         };
@@ -548,11 +547,11 @@ fn cut_start(a: &Analog, skip: u64, keep: u64) -> Option<(i64, Option<Ratio>, Ve
 }
 
 /// How many of the samples lost before an analog channel's first and after its last it states, kept
-/// at source ticks `from..to`. Of a channel `cut` there, those whose whole time lies in the span
-/// (FORMAT.md, "Moved and trimmed channels"): the recording can start at `from` or end at `to`, and a
-/// loss lies inside it. Of one kept whole, those that end past `to` by a fraction of a tick too: its
-/// input ends at a whole tick, which the last sample's time needn't.
-pub(crate) fn losses_held(a: &Analog, from: i64, to: i64, cut: bool) -> (u64, u64) {
+/// at source ticks `from..to`: those whose whole time lies in the span (FORMAT.md, "Moved and trimmed
+/// channels"), since the recording can start at `from` or end at `to`. Where `to` isn't cut, but the
+/// source's own end, the last of them can end a fraction of a tick past it: the source ends at a
+/// whole tick, which a sample's time needn't.
+pub(crate) fn losses_held(a: &Analog, from: i64, to: i64, end_cut: bool) -> (u64, u64) {
     let grid = grid_of(a);
     let at = |tick: i64| i128::from(tick) * i128::from(grid.d());
     // Whole periods in `units`; none where the samples reach past the span's end.
@@ -562,7 +561,7 @@ pub(crate) fn losses_held(a: &Analog, from: i64, to: i64, cut: bool) -> (u64, u6
     };
     let first = grid.start(grid.first_run(a.first, 0));
     let after_last = lost_end(a, 0);
-    let end = at(to) + if cut { 0 } else { i128::from(grid.d()) - 1 };
+    let end = at(to) + if end_cut { 0 } else { i128::from(grid.d()) - 1 };
     (
         held(a.lost_before, first - at(from)),
         held(a.lost_after, end - after_last),
@@ -577,8 +576,8 @@ pub(crate) fn lost_end(a: &Analog, lost: u64) -> i128 {
 }
 
 /// `a` stating the losses `losses_held` gives.
-pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64, cut: bool) -> Analog {
-    (a.lost_before, a.lost_after) = losses_held(&a, from, to, cut);
+pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64, end_cut: bool) -> Analog {
+    (a.lost_before, a.lost_after) = losses_held(&a, from, to, end_cut);
     a
 }
 
@@ -586,9 +585,14 @@ pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64, cut: bool) -> Analo
 /// and the next `keep` kept. Every kept sample keeps its place (FORMAT.md, "Moved and trimmed
 /// channels"): a cut inside a run starts the first run at the first kept sample's place, its whole
 /// tick as `first` and the rest as its phase. `AnalogCut::new` has checked that the cut can be
-/// stated.
-pub(crate) fn analog(a: Analog, from: i64, to: i64, skip: u64, keep: u64) -> Analog {
-    let a = hold_losses(a, from, to, true);
+/// stated. `end_cut` says whether `to` is the cut's or the source's own end.
+pub(crate) fn analog(
+    a: Analog,
+    (from, to): (i64, i64),
+    end_cut: bool,
+    (skip, keep): (u64, u64),
+) -> Analog {
+    let a = hold_losses(a, from, to, end_cut);
     let end = skip + keep;
     let (first, phase, breaks) = if keep == 0 {
         (0, None, Vec::new())

@@ -289,7 +289,8 @@ impl Input {
 #[derive(Clone, Debug, Default)]
 pub struct InputSettings {
     /// A move: a time at the merged rate, positive later, a whole number of merged ticks or a
-    /// decimal with a unit, within 0.01 of a merged tick. Or two marks, `x@y,x@y`: each an event's
+    /// decimal with a unit, within 0.01 of a merged tick, or taken to the nearest where one is
+    /// under 1/100 of the fastest source's (`fine`). Or two marks, `x@y,x@y`: each an event's
     /// time in the input's own time and the merged time it takes, each with a unit or 0, which
     /// give a move and a stretch.
     pub align: Option<String>,
@@ -619,6 +620,21 @@ pub fn fastest_rate(rates: &[Ratio]) -> Ratio {
         .expect("at least one rate")
 }
 
+/// The rate of each source of `inputs`.
+fn rates(inputs: &[Input]) -> Vec<Ratio> {
+    (inputs.iter())
+        .flat_map(|i| i.recording.sources.iter().map(|s| s.timebase))
+        .collect()
+}
+
+/// Whether a tick at `timebase` is under 1/100 of the fastest of `rates`: the nearest one is then
+/// closer to any time than an instrument there could tell.
+fn fine(timebase: Ratio, rates: &[Ratio]) -> bool {
+    let fastest = fastest_rate(rates);
+    let product = |a: u64, b: u64| u128::from(a) * u128::from(b);
+    product(timebase.num(), fastest.den()) > 100 * product(fastest.num(), timebase.den())
+}
+
 /// A time at `timebase` in whole ticks, within 0.01 of one; `grid` names whose ticks they are.
 fn on_grid(name: &str, text: &str, timebase: Ratio, grid: &'static str) -> Result<i64, Error> {
     let (ticks, off) = nearest(name, text, timebase, grid)?;
@@ -875,10 +891,11 @@ struct ChannelMap {
     channel: usize,
     name: String,
     source: u32,
-    /// The source-tick cut `from..to`, and whether it cuts the channel's own span.
+    /// The source-tick cut `from..to`, and whether it cuts the channel's own span, and its end.
     from: i64,
     to: i64,
     cut: bool,
+    end_cut: bool,
     /// An analog channel's samples skipped, then kept.
     samples: Option<(u64, u64)>,
     /// A cut digital channel's edges kept, once counted.
@@ -1111,10 +1128,7 @@ fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
     let (chosen, mut notes) = choose(inputs, settings)?;
     // FORMAT.md, "Times": the least common multiple of the sources' rates, where every term it
     // puts on the axis stays below 2^53; otherwise the fastest of them.
-    let rates: Vec<Ratio> = inputs
-        .iter()
-        .flat_map(|i| i.recording.sources.iter().map(|s| s.timebase))
-        .collect();
+    let rates = rates(inputs);
     // Recordings that hold no channel hold no source: nothing to tick at.
     if rates.is_empty() {
         return Err(Error::NoSource(inputs.len()));
@@ -1637,6 +1651,7 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
         from: i64,
         to: i64,
         cut: bool,
+        end_cut: bool,
         samples: Option<(u64, u64)>,
         offset: i64,
         m: Ratio,
@@ -1719,6 +1734,7 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
             from,
             to,
             cut: from > own_from || to < own_to,
+            end_cut: to < own_to,
             samples,
             offset,
             m,
@@ -1763,7 +1779,7 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
             &map,
             input_channel,
             (cut.from, cut.to),
-            cut.cut,
+            cut.end_cut,
             cut.samples,
         );
         length = length.max(i128::from(end.unwrap_or(i64::MAX)));
@@ -1780,6 +1796,7 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
             from: cut.from,
             to: cut.to,
             cut: cut.cut,
+            end_cut: cut.end_cut,
             samples: cut.samples,
             edges: None,
             shaping: Shaping::default()
@@ -1794,7 +1811,7 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
     if length >= i128::from(JSON_SAFE) {
         return Err(Error::Length(length));
     }
-    if let Some(refused) = off {
+    if let Some(refused) = off.filter(|_| !fine(timebase, &rates(inputs))) {
         return Err(refused);
     }
     // A derived channel's operands must still share their samples: cut and moved alike.
@@ -1825,14 +1842,15 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
 }
 
 /// The least length that holds a merged channel of the input channel `c`, kept at source ticks
-/// `from..to`, `cut` there or whole, where `map` places it. The tick `to` maps to, and past what can
-/// share it: a digital channel's last tick, or the last of an analog one's `samples`, those skipped
-/// and kept. And to the end of the samples it lost after that. None past an i64.
+/// `from..to`, `to` cut or its own end (`end_cut`), where `map` places it. The tick `to` maps to, and
+/// past what can share it: a digital channel's last tick, or the last of an analog one's `samples`,
+/// those skipped and kept. And to the end of the samples it states as lost after that. None past an
+/// i64.
 fn reach(
     map: &Mapping,
     c: &Channel,
     (from, to): (i64, i64),
-    cut: bool,
+    end_cut: bool,
     samples: Option<(u64, u64)>,
 ) -> Option<i64> {
     let end = map.axis(to)?;
@@ -1842,7 +1860,7 @@ fn reach(
             let grid = Grid::new(a.period, a.phase)?;
             let last = grid.sample_place(a.first, &a.breaks, skip + keep - 1);
             let end = end.max(past(map.axis_place(last, grid.d())?)?);
-            match shape::losses_held(a, from, to, cut) {
+            match shape::losses_held(a, from, to, end_cut) {
                 (_, 0) => Some(end),
                 (_, lost) => Some(end.max(map.axis_place(shape::lost_end(a, lost), grid.d())?)),
             }
@@ -2120,9 +2138,9 @@ fn apply(layout: &Layout, inputs: Vec<Recording>) -> Recording {
                     ChannelData::Digital(shape::digital(d, c.from, c.to, count))
                 }
                 ChannelData::Analog(a) => {
-                    let (skip, keep) = c.samples.expect("an analog channel's cut");
+                    let samples = c.samples.expect("an analog channel's cut");
                     let mut a = if c.cut {
-                        shape::analog(a, c.from, c.to, skip, keep)
+                        shape::analog(a, (c.from, c.to), c.end_cut, samples)
                     } else {
                         // Its input can state a loss that reaches out of its kept span, and the
                         // merged recording can start at that span.
@@ -2819,13 +2837,14 @@ pub fn expected(header: &Header, against: Vec<Recording>) -> Result<Recording, E
         if unit.is_some() && matches!(input_channel.data, ChannelData::Digital(_)) {
             return Err(Error::UnitOnDigital(c.name.clone()));
         }
-        let cut = from > own.0 || to < own.1;
+        let end_cut = to < own.1;
         // The channel's end on the merged axis, by the header's own mapping.
         let map = header.mapping(channels.len());
         let end = |at: Option<i64>| at.unwrap_or(i64::MAX);
-        length = length.max(end(
-            map.and_then(|m| reach(&m, input_channel, (from, to), cut, samples))
-        ));
+        length =
+            length.max(end(map.and_then(|m| {
+                reach(&m, input_channel, (from, to), end_cut, samples)
+            })));
         short = short.max(end(map.and_then(|m| m.axis(to))));
         channels.push(ChannelMap {
             input: j,
@@ -2834,7 +2853,8 @@ pub fn expected(header: &Header, against: Vec<Recording>) -> Result<Recording, E
             source: c.source,
             from,
             to,
-            cut,
+            cut: from > own.0 || end_cut,
+            end_cut,
             samples,
             edges,
             shaping: c.shaping.clone(),

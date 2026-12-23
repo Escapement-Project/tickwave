@@ -626,7 +626,7 @@ fn with_losses(phase: Option<Ratio>) -> Recording {
             breaks: Vec::new(),
             samples: Samples::F32(Box::new((0..4).map(|i| i as f32))),
             lost_before: 3,
-            lost_after: if phase.is_some() { 2 } else { 3 },
+            lost_after: 3,
             phase,
         }),
         shaping: Shaping::default(),
@@ -660,9 +660,10 @@ fn a_cut_states_the_lost_samples_whose_time_lies_in_its_span() {
         // A span with no sample states no loss: there is no run to place one on.
         (None, Some("5"), Some("25"), 0, (0, 0)),
         (None, Some("65"), Some("95"), 0, (0, 0)),
-        // Places half a tick past each whole one.
-        (half, Some("10"), None, 4, (2, 2)),
-        (half, Some("11"), None, 4, (1, 2)),
+        // Places half a tick past each whole one: the last lost sample's time ends at 100.5, past
+        // the capture's 100, and only a cut of that end leaves it out.
+        (half, Some("10"), None, 4, (2, 3)),
+        (half, Some("11"), None, 4, (1, 3)),
         (half, None, Some("81"), 4, (3, 1)),
         (half, None, Some("80"), 4, (3, 0)),
     ] {

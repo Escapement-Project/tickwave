@@ -2661,6 +2661,50 @@ fn an_alignment_is_held_to_the_rate_the_merge_ticks_at() {
     assert!(err.contains("is 0.600 merged ticks"), "{err}");
 }
 
+/// A merged tick under 1/100 of the fastest source's is finer than any instrument there could tell:
+/// an alignment off those ticks goes to the nearest.
+#[test]
+fn an_alignment_goes_to_the_nearest_of_ticks_too_fine_to_tell_apart() {
+    let of = |rate: u64, length: i64, name: &str| {
+        let timebase = Ratio::integer(rate).unwrap();
+        file(Recording {
+            timebase,
+            length,
+            channels: vec![digital(name, false, vec![1], length)],
+            derived: Vec::new(),
+            sources: vec![source(name, timebase)],
+        })
+    };
+    let align = |a: (u64, i64), b: (u64, i64), to: &str| {
+        let inputs = [
+            (of(a.0, a.1, "A"), "a", None),
+            (of(b.0, b.1, "B"), "b", None),
+        ];
+        run(
+            &inputs,
+            &settings(vec![InputSettings::default(), aligned(to)]),
+        )
+        .map(|(_, m)| (m.header.timebase.num(), origins(&m.header)[1]))
+        .map_err(|e| e.to_string())
+    };
+    // 0.1 s at 96,000,019 Hz and at 50 MHz merge at 4,800,000,950,000,000 Hz, where the time is at
+    // 61,700,172,211.49.
+    let (a, b) = ((96_000_019, 9_600_000), (50_000_000, 5_000_000));
+    let at = 61_700_172_211;
+    assert_eq!(
+        align(a, b, "12.8542us"),
+        Ok((4_800_000_950_000_000, (at, Some(at))))
+    );
+    // 101 and 102 Hz merge at 102 times 101 Hz, and 100 and 101 Hz at 100 times the faster, which
+    // is a grid still.
+    assert_eq!(
+        align((102, 10), (101, 10), "0.05ms"),
+        Ok((10_302, (1, Some(1))))
+    );
+    let err = align((101, 10), (100, 10), "0.05ms").unwrap_err();
+    assert!(err.contains("is 0.505 merged ticks"), "{err}");
+}
+
 /// A sample every 7/2 ticks, at 0 and 3.5, then one lost, from 7 to 10.5: the recording, 10 ticks
 /// long, holds it, since its end maps to 10.
 #[test]
@@ -2706,13 +2750,19 @@ fn a_merge_keeps_a_loss_that_ends_a_fraction_past_an_input() {
     // Merged again, at 3 kHz: three merged ticks to one, and the loss ends at 31.5.
     let (_, h) = with(m, 3_000, &settings(Vec::new()));
     assert_eq!((lost(&h), kepts(&h)[0], h.length), (1, (0, 10), 31));
-    // Cut inside it, the channel holds none whole.
-    let cut = Settings {
-        keeps: vec![("A".into(), None, Some("9".into()))],
+    let cut = |from: Option<&str>, to: Option<&str>| Settings {
+        keeps: vec![("A".into(), from.map(Into::into), to.map(Into::into))],
         ..settings(Vec::new())
     };
-    let (_, h) = with(recording("A", 1_000, 1), 1_000, &cut);
+    // Cut inside it, the channel holds none whole.
+    let (_, h) = with(recording("A", 1_000, 1), 1_000, &cut(None, Some("9")));
     assert_eq!((lost(&h), kepts(&h)[0], h.length), (0, (0, 9), 10));
+    // Cut at its start alone, it ends where the source did, and the loss with it. And again, on the
+    // finer axis.
+    let (m, h) = with(recording("A", 1_000, 1), 1_000, &cut(Some("3"), None));
+    assert_eq!((lost(&h), kepts(&h)[0], h.length), (1, (3, 10), 10));
+    let (_, h) = with(m, 3_000, &settings(Vec::new()));
+    assert_eq!((lost(&h), kepts(&h)[0], h.length), (1, (3, 10), 31));
 }
 
 /// Stretched by 999/1000, source ticks 2,000 and 2,001 share merged tick 1,998: the merge ends past
