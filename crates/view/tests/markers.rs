@@ -1477,3 +1477,29 @@ fn an_aliass_place_counts_the_annotations_read_before_it() {
     assert_eq!(places(NONE), [(0, "first".into()), (2, "second".into())]);
     assert_eq!(places(ALL), [(1, "first".into()), (3, "second".into())]);
 }
+
+/// A persistence view's span can name any annotation, a generated one's that no `ref` names
+/// included. One that names none is a problem, once every part is read.
+#[test]
+fn a_persistence_span_names_a_generated_annotation_that_no_ref_does() {
+    let s = sidecar("", 3, &[], &[line("y/0", 30)]);
+    let files = [("rec.b.jsonl", "beta"), ("rec.a.jsonl", "alpha")];
+    let mut given = Handed::new(&s.file, serde_json::json!([]), &files);
+    let mut hand: serde_json::Value = serde_json::from_str(&given.hand).unwrap();
+    hand["format"] = "tickwave-annotations/1.3".into();
+    let over = |id: &str, span: &str| {
+        serde_json::json!({
+            "id": id, "anchor": "#read", "around": "-1ms..1ms", "span": span,
+            "traces": [{"channel": "V"}],
+        })
+    };
+    hand["persistence"] = serde_json::json!([over("p", "@beta/x/1"), over("q", "@beta/none")]);
+    given.hand = hand.to_string();
+    let rec = Recording::open(Arc::new(s.file), Cache::new(1 << 20)).unwrap();
+    let mut read = PartsRead::new(1 << 30);
+    let mut says = |span| given.read(&rec, span, &mut read).unwrap().problems;
+    assert_eq!(says(NONE), [""; 0]);
+    let whole = says(ALL);
+    assert_eq!(whole.len(), 1, "{whole:?}");
+    assert!(whole[0].contains("beta/none"), "{whole:?}");
+}

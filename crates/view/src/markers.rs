@@ -648,11 +648,8 @@ impl Recording {
         let kept = kept_lines(&heads, parts).map_err(|e| Error::Annotations(e.to_string()))?;
         let complete = parts.len() as u64 == header.annotation_parts.unwrap_or(0);
         if complete {
-            // Only those: a persistence view over the span of another says that it names none.
-            let refs = annotations::refs_json(hand);
             let targets: HashMap<&str, &Annotation> = (kept.markers.iter())
                 .map(|&(_, a)| (a.id.as_str(), a))
-                .filter(|(id, _)| refs.contains(*id))
                 .collect();
             apart = resolve(&|id| targets.get(id).map(|a| (*a).clone()));
         }

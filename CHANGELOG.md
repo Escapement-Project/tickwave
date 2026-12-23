@@ -9,6 +9,9 @@ pages, a span of it often takes one round trip fewer. `cacheBytes` now bounds th
 recordings keep as well as what they decoded. `tickwave.wasm` is larger and `tickwave-worker.js`
 smaller.
 
+A page said that a persistence view's `span` names no annotation where it named a generated one of a
+bundled sidecar that no `ref` names too. The view is no longer called a problem.
+
 For Rust hosts that fetch a recording's bytes, the view crate has `Held`, which keeps fetched ranges
 and says which a read lacks, and `Recording::from_footer`, which opens a recording from a footer
 already read. `Recording::samples`, `Recording::overview` and `Recording::listed` give a span's

@@ -4,7 +4,7 @@
 //! `resolve` turns them into one list and checks it against the recording's header. It reports
 //! every problem it finds, not only the first, so a page's build can show them all at once.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -724,25 +724,6 @@ pub fn line_id(line: &str) -> Option<String> {
         id: Option<String>,
     }
     json::<Line>(line).ok()?.id
-}
-
-/// The ids that the refs of `hand` name, a hand-written file's TOML parsed and written out as
-/// JSON; none where it doesn't read.
-pub fn refs_json(hand: &str) -> HashSet<String> {
-    #[derive(Default, Deserialize)]
-    struct Hand {
-        #[serde(default)]
-        annotation: Vec<Ref>,
-    }
-    #[derive(Deserialize)]
-    struct Ref {
-        #[serde(rename = "ref")]
-        target: Option<String>,
-    }
-    let hand: Hand = json(hand).unwrap_or_default();
-    (hand.annotation.into_iter())
-        .filter_map(|a| a.target)
-        .collect()
 }
 
 /// The generators whose files `included` holds, by name, in its order: names no `[[decode]]`
