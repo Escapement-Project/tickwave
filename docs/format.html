@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -54,7 +60,9 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,6 +78,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
 <li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
@@ -86,6 +95,8 @@ takes the file in order needs no footer. A file cut off at any byte, by a crash,
 full disk, still reads up to its last whole record, and so does a file a recorder is still writing.</p>
 <p>Status: stable. Version 1.0 recordings are published, so a change that would break them comes as a
 new major version, and tickwave keeps reading version 1.</p>
+<p><a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/testdata/format/README.md"><code>testdata/format/README.md</code></a> describes reference vectors that an
+implementation of this format can check itself against.</p>
 <h2 id="times" tabindex="-1">Times<a class="anchor" href="#times" aria-label="Link to this section">#</a></h2>
 <p>Every time a channel stores is in ticks of its source. A source's tick is its resolution: 1 ns for
 a 1 GS/s logic analyser, one sample period for a sigrok capture, the timescale for VCD, one count
@@ -650,9 +661,11 @@ and for any other operands, sample i is <code><span class="word">f64(a_i)</span>
 </ul>
 <p>In both, a <code><span class="word">scale</span></code> a channel doesn't state is 1.</p>
 <p>An <code><span class="word">int</span></code> operand's f64 follows the rule for an <code><span class="word">int</span></code> channel. An integer result's value as an f64
-follows that rule too, and a reading of it the rule for an <code><span class="word">int</span></code> channel; a reading of an f64
-result follows the rule for a float. A derived entry can state <code><span class="word">significant</span></code>, as an analog channel
-can.</p>
+follows that rule too. A result of two <code><span class="word">int</span></code> operands has a step, whether it is an integer or an
+f64: a product's is the product of their scales, where neither states an <code><span class="word">offset</span></code>, and a
+difference's is <code><span class="word">s</span></code>. A reading of it keeps to one step and to <code><span class="word">significant</span></code> where stated,
+whichever is coarser, as a reading of an <code><span class="word">int</span></code> channel does. A reading of any other f64 result
+follows the rule for a float. A derived entry can state <code><span class="word">significant</span></code>, as an analog channel can.</p>
 <p>A later version can add operations, and an operation's further terms go in <code><span class="word">params</span></code>, an object of
 strings, so a reader that doesn't know the operation can still check the content id (see Content
 id). The operations this version defines take no <code><span class="word">params</span></code>, and a reader treats an entry of one of
@@ -701,6 +714,8 @@ whole tick as the run's tick and the rest as its phase. Nothing moves forward, a
 lost. That phase is the channel's declared one, so it sets the grid, and a later run's phase has to
 be a whole number of the new grid's units. A converter refuses a cut where it isn't, which only a
 run whose phase has a finer denominator than the period's and the cut's first phase can meet.</p>
+<p>A cut states the samples lost before the first or after the last (see Gaps) whose whole time lies in
+the span, so a recording can start or end at the cut. It states none where it keeps no sample.</p>
 <p>When no channel is moved or cut, and there is one source with no stretch, the recording starts at
 the source's tick <code><span class="word">−origin</span></code>: where the source does, for a capture converted whole. Otherwise it
 starts at the earliest of the channels' starts on the axis, each after its move and its source's
@@ -1345,7 +1360,7 @@ its discriminator.</p>
 </tr>
 <tr>
 <td>state</td>
-<td>choice: 0, open, then u64, how far after its start the latest of its spans, elements and closed children ends, and a list of u32, one for each sequence its kind declares, in order, the elements it has had; or 1, closed, then u64, the end's distance after the start, and an option of u16, the cause where it closed incomplete</td>
+<td>choice: 0, open, then u64, how far after its start the latest of its spans, elements and closed children ends, and a list of u32, one for each sequence its kind declares, in order, the elements it has had; or 1, closed, then u64, the extent after the start, and an option of u16, the close code below</td>
 </tr>
 <tr>
 <td>fields</td>
@@ -1357,6 +1372,13 @@ its discriminator.</p>
 </tr>
 </tbody>
 </table>
+<p>For an observed end, the close code is absent for a complete item or the schema's
+cause index (0 to 255) for an incomplete one. A decoder targeting contract 1.2 or
+later may report a cut. Its extent then says how far to draw the item. The code
+is 0x1000 for a gap or 0x2000 for the end of the recording, plus zero for a
+complete item or one plus the cause index for an incomplete one. A reader rejects
+any other code, a cause the schema doesn't declare or a cut from an earlier target.
+It checks the decoder's output version before interpreting these codes.</p>
 <p>Fields go in the order the decoder set them, and links in the order it made them. An item holds no
 elements: the pass that writes the record keeps none (see Writing the record).</p>
 <p>A value is a choice:</p>
@@ -1537,9 +1559,14 @@ summaries and density overview where the record holds that analysis, and each an
 near or far, as the reader runs them: with the same id, decoder, major version, inputs and settings
 once bound, and with its own decoder's output version. It uses a chain's checkpoints where the
 record holds the chain's analyses, no more and no fewer, each as it runs them, with its own
-decoders' state versions as well, and where the head's host version is its own. It decodes a chain
-whose checkpoints it doesn't use as it would without a record: a window at once, provisional, with
-the forward pass behind it (DECODING.md, &quot;Checkpoints and windows&quot;). It says which, and why.</p>
+decoders' state versions as well, and where the head's host version is its own. An analysis's
+settings may differ from the record's in those its decoder declares output-only (DECODING.md,
+&quot;Settings&quot;), where every analysis that reads it, near or far, targets version 1.2 of the decoder
+contract or later, and none that reads it directly reads a field those settings name. The reader
+then uses the chain's checkpoints, though not that analysis's summaries or density overview, nor
+those of any analysis that reads it. It decodes a chain whose checkpoints it doesn't use as it would
+without a record: a window at once, provisional, with the forward pass behind it (DECODING.md,
+&quot;Checkpoints and windows&quot;). It says which, and why.</p>
 <p>A view draws each row of an analysis's track zoomed out from that row's density overview, and
 derives a window of a chain from the latest of its checkpoints whose <code><span class="word">consumed</span></code> is at or before the
 window's start. It holds the summaries as items of their analyses whatever window it derives, so a
@@ -1847,6 +1874,9 @@ table differ from what the table's count gives.</p>
 <p>A writer writes a table's page once it holds 4,096 entries, after the records its entries place,
 and a directory page once it holds 4,096 entries likewise. A page of gaps or breaks waits for the
 block that Gap and run records names. It writes every table's last pages at the finish.</p>
+<p>A block's gaps and breaks join their list together when it closes, so more of them can come behind
+the page they fill, up to the limit (see Limits). A reader in order refuses an entry past that
+limit, and an entry of any other table while that table's page is due.</p>
 <h2 id="footer" tabindex="-1">Footer<a class="anchor" href="#footer" aria-label="Link to this section">#</a></h2>
 <table>
 <thead>
@@ -2006,6 +2036,9 @@ any of them, as an error it reports, before it fetches or allocates for the part
 <ul>
 <li>A block decodes to at most 4 MiB, 2^22 bytes. So a block holds at most 2^22 edges, since each
 takes a byte at least, or 2^22 samples.</li>
+<li>Behind a page of a channel's gap list that is due, at most 246,723 gaps come: 4 MiB of them at 17
+bytes each. Behind a page of a break list, at most 2^22 breaks come, one for each sample a block
+holds (see Index).</li>
 <li>An overview block holds at most 4,096 buckets and a strip at most 1,024, at most 32 bytes for each
 bucket (see Overview).</li>
 <li>An annotation bundle decodes to at most 64 MiB, and an annotation part to at most 4 MiB. An
@@ -2095,6 +2128,18 @@ promises or flushes, and the item can go in. A flush always closes at its own ti
 meets this limit. It refuses a sample of a derived channel's operand that would leave more than 4
 MiB of that operand's samples, in its coding, waiting for the other operand's: an operand can run
 ahead of its partner by at most that much.</p>
+<p><strong>Copied blocks.</strong> <code><span class="word">copy_block(c,</span> <span class="word">span,</span> <span class="word">frame,</span> <span class="word">decoded_length)</span></code> takes a block of channel <code><span class="word">c</span></code>
+whole from another recording of the channel's source, for a merge. The frame goes in as the block's
+payload as it is, so neither the level nor the target applies to it. The writer decodes the frame
+and takes its items as it takes any channel's, so the content id, the overview and every check are
+what the items would give. The open block closes at <code><span class="word">span</span></code>'s start, and the copied block at its end.
+A gap goes in before the block that lists it, and a run before its first sample. So a block that
+lists a gap ending after its first edge, or holds a run starting after its first sample, has to go
+in as items: the writer refuses the first, and can't tell the second, whose samples would go on the
+run before. The encoder refuses both. It copies the blocks it is given for a channel, each at its
+start in axis order, and copies no item between them. A merge gives it a channel's blocks where the
+channel isn't cut, stretched or moved by part of one of its recording's ticks, holds no gap or
+break, and its recording's ticks are a whole number of the merged recording's.</p>
 <p><strong>Flush.</strong> <code><span class="word">flush(before)</span></code> promises <code><span class="word">before</span></code>, closes at <code><span class="word">before</span></code> every channel's open block that
 holds an item, or the end of a gap it has taken, before it, and then writes one known-through record
 at <code><span class="word">before</span></code>, after every block record that flush closed. Items at or after <code><span class="word">before</span></code> stay in the open
@@ -2127,9 +2172,10 @@ toward that bound for a long while.</p>
 <p><strong>Gaps and runs.</strong> It writes a run's record with the run's first sample, so it leaves out no run.
 It hashes a gap, and adds it to its list's open page, once the channel's block that holds the gap's
 <code><span class="word">to</span></code> closes. It refuses a gap that would leave more than 4 MiB of gaps waiting, at 17 bytes each,
-as it refuses an item past its limit; the producer then promises or flushes. At the finish it
-hashes a gap still waiting unless the channel's end leaves it out, and refuses an end that would
-leave out a gap it has hashed.</p>
+as it refuses an item past its limit; the producer then promises or flushes. So no block it closes
+lists more gaps than a reader takes behind a page (see Limits). At the finish it hashes a gap still
+waiting unless the channel's end leaves it out, and refuses an end that would leave out a gap it
+has hashed.</p>
 <p><strong>Annotations.</strong> It writes a generator's annotation part once that generator's lines since its last
 part reach 64 KiB, after the record whose line takes them there. Before a line that would take them
 past 4 MiB, it writes the lines it holds as a part first. At the finish it writes each generator's

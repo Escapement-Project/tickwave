@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -54,11 +60,13 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group" open><summary>In your page</summary><ul>
-<li><a href="elements.html" aria-current="page">Elements</a><ul class="toc"><li><a href="#loading">Loading</a></li><li><a href="#tickwave-view"><code><span class="word">&lt;tickwave-view&gt;</span></code></a></li><li><a href="#tickwave-inset"><code><span class="word">&lt;tickwave-inset&gt;</span></code></a></li><li><a href="#tickwave-ref"><code><span class="word">&lt;tickwave-ref&gt;</span></code></a></li><li><a href="#tickwave-chart"><code><span class="word">&lt;tickwave-chart&gt;</span></code></a></li><li><a href="#styling">Styling</a></li><li><a href="#from-the-module">From the module</a></li></ul></li>
+<li><a href="elements.html" aria-current="page">Elements</a><ul class="toc"><li><a href="#loading">Loading</a></li><li><a href="#tickwave-view"><code><span class="word">&lt;tickwave-view&gt;</span></code></a><ul><li><a href="#shaping-a-recording">Shaping a recording</a></li></ul></li><li><a href="#tickwave-inset"><code><span class="word">&lt;tickwave-inset&gt;</span></code></a></li><li><a href="#tickwave-ref"><code><span class="word">&lt;tickwave-ref&gt;</span></code></a></li><li><a href="#tickwave-chart"><code><span class="word">&lt;tickwave-chart&gt;</span></code></a></li><li><a href="#styling">Styling</a></li><li><a href="#from-the-module">From the module</a></li></ul></li>
 <li><a href="charts.html">Charts</a></li>
 </ul></details>
 <details class="group"><summary>The files</summary><ul>
@@ -70,6 +78,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
 <li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
@@ -81,10 +90,46 @@ turns a phrase in the text into a reference, so pointing at it opens an inset be
 rings a chart's points. A fourth, <code><span class="word">&lt;tickwave-chart&gt;</span></code>, in a module of its own, draws measurements
 against a setting. None of them answers a key held with Alt, Ctrl or Cmd, because those are the
 browser's, such as Alt with an arrow to go back or forward.</p>
-<h2 id="loading" tabindex="-1">Loading<a class="anchor" href="#loading" aria-label="Link to this section">#</a></h2>
-<p>Include one module, and the three elements are defined:</p>
-<pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
+<p>Here is a page that uses all four, with its recording, the recording's sidecar of annotations and
+the chart's data beside it:</p>
+<pre><code class="language-html"><span style="color:var(--code-keyword)">&lt;!doctype</span> <span style="color:var(--code-type)">html</span><span style="color:var(--code-keyword)">&gt;</span>
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">title</span><span style="color:var(--code-operator)">&gt;</span>A debug probe's first read<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">title</span><span style="color:var(--code-operator)">&gt;</span>
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span>
+  <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"https://escapement-project.github.io/tickwave/v0.3.0/tickwave-load.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
+
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-view</span> <span style="color:var(--code-type)">id</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"capture"</span>
+  <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.tickwave"</span>
+  <span style="color:var(--code-type)">annotations</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.annotations.toml"</span><span style="color:var(--code-operator)">&gt;&lt;/</span><span style="color:var(--code-function)">tickwave-view</span><span style="color:var(--code-operator)">&gt;</span>
+
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-inset</span>
+  <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.tickwave"</span>
+  <span style="color:var(--code-type)">annotations</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.annotations.toml"</span>
+  <span style="color:var(--code-type)">annotation</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"dpidr-read"</span><span style="color:var(--code-operator)">&gt;&lt;/</span><span style="color:var(--code-function)">tickwave-inset</span><span style="color:var(--code-operator)">&gt;</span>
+
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>The probe first <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-ref</span> <span style="color:var(--code-type)">for</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"capture"</span>
+  <span style="color:var(--code-type)">annotation</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"dpidr-read"</span><span style="color:var(--code-operator)">&gt;</span>reads the debug port's ID<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">tickwave-ref</span><span style="color:var(--code-operator)">&gt;</span>.<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>
+
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-chart</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"figure1.chart.json"</span><span style="color:var(--code-operator)">&gt;&lt;/</span><span style="color:var(--code-function)">tickwave-chart</span><span style="color:var(--code-operator)">&gt;</span>
 </code></pre>
+<ul>
+<li><code><span class="word">&lt;tickwave-view&gt;</span></code> shows the recording's title and facts, with an Open button. Open, it's the
+viewer.</li>
+<li><code><span class="word">&lt;tickwave-inset&gt;</span></code> draws the span of the annotation <code><span class="word">dpidr-read</span></code>, with its label and a reading.</li>
+<li><code><span class="word">&lt;tickwave-ref&gt;</span></code> cites the same annotation from the text. Point at the phrase, and an inset of it
+opens beside the text. Click it, and the view <code><span class="word">capture</span></code> opens there.</li>
+<li><code><span class="word">&lt;tickwave-chart&gt;</span></code> draws the measurements in its data file.</li>
+</ul>
+<p>The script loads each element's module as the reader nears one (<a href="#loading">Loading</a>).</p>
+<h2 id="loading" tabindex="-1">Loading<a class="anchor" href="#loading" aria-label="Link to this section">#</a></h2>
+<p>Each <a href="https://github.com/Escapement-Project/tickwave/releases">release</a> puts the elements' files on
+tickwave's site, in a directory named after its version. Link its stylesheet and one module from
+there, and the three elements are defined:</p>
+<pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">link</span> <span style="color:var(--code-type)">rel</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"stylesheet"</span> <span style="color:var(--code-type)">href</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"https://escapement-project.github.io/tickwave/v0.3.0/tickwave.css"</span><span style="color:var(--code-operator)">&gt;</span>
+<span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"https://escapement-project.github.io/tickwave/v0.3.0/tickwave.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
+</code></pre>
+<p>A published directory never changes, and its <code><span class="word">SHA256SUMS</span></code> lists each file's SHA-256 digest. To serve
+the files from your own site instead, copy the whole directory. The snippets below leave the address
+out, as for files beside the page.</p>
 <p><code><span class="word">tickwave.js</span></code> reads recordings through a decoder in a worker. The first time a page needs a
 recording, it loads <code><span class="word">tickwave-worker.js</span></code> and <code><span class="word">tickwave.wasm</span></code> from beside itself, so keep the three
 files together. They can be on another site, such as a release's directory on tickwave's site, as
@@ -94,8 +139,9 @@ That way, a page opened from disk can load them from a site, and its recordings 
 URLs.</p>
 <p>Protocol decoding has a worker and a module of its own, <code>tickwave-decode-worker.js</code> and
 <code><span class="word">tickwave-decode.wasm</span></code>, which sit beside <code><span class="word">tickwave.js</span></code> too. A page only loads them when it first
-decodes a recording. It starts that worker the way it starts the decoder's, so they can be on
-another site as well. DECODING.md, &quot;In the browser&quot;, says how it reads a recording.</p>
+decodes a recording or shows a persistence view. It starts that worker the way it starts the
+decoder's, so they can be on another site as well. DECODING.md, &quot;In the browser&quot;, says how it reads
+a recording.</p>
 <p>Or a page loads <code><span class="word">tickwave-load.js</span></code>, from the same directory, and the elements load as they're
 needed:</p>
 <pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave-load.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
@@ -188,8 +234,16 @@ check can tell a match from a view whose footer never came.</p>
 <td>a Download control in the summary: a link to the recording, or, with <code><span class="word">annotations</span></code>, a button that lists the recording and its sidecar's files to download (below)</td>
 </tr>
 <tr>
+<td><code><span class="word">values</span></code></td>
+<td><code><span class="word">fit</span></code>: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows</td>
+</tr>
+<tr>
 <td><code><span class="word">shaping</span></code></td>
-<td>shape the recording, as the Open page's converter does: a grip at each row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its data's ends trim it. A move up or down rewrites <code><span class="word">channels</span></code>. A group's head has a grip that moves the whole group in time (see <code><span class="word">groups</span></code>): an edge of it lands on another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held; it says the group's alignment beside the pointer; and held at the plot's edge, or past it, it scrolls the window that way at a plot's width a second. A derived channel has no grip or bars: it moves and trims with its first operand. An annotation on one channel is drawn moved with it. Without it, there are no grips or bars, and no room kept for them</td>
+<td>the reader can move, trim and reorder the channels, as on the Open page (<a href="#shaping-a-recording">Shaping a recording</a>). Without it, there are no grips or bars, and no room kept for them</td>
+</tr>
+<tr>
+<td><code><span class="word">persistence</span></code></td>
+<td>the id of one of the sidecar's persistence views, to show in place of the timeline (below). Set, changed or removed at any time; removed, the timeline is back as it was</td>
 </tr>
 </tbody>
 </table>
@@ -246,18 +300,48 @@ the window the ease is going to.</p>
 pointer instead. A drag moves them, and a double click fits them to the values in view. A scale
 takes the focus, and then up and down move it, plus and minus zoom it, Enter fits it and Home shows
 its whole range. Once a row's values are zoomed in, a drag over its traces with a mouse or a pen
-moves them too, as well as along the capture.</p>
+moves them too, as well as along the capture. With <code><span class="word">values=&quot;fit&quot;</span></code>, a scale takes none of these.</p>
 <p>An analog row's whole range is the least and greatest value in its channel's coarsest overview,
 which are those of all its samples, so the row reads that overview first. The plot draws nothing
-until every analog row's overview has landed, come back empty or failed, so that the names column,
-which the scales' labels widen, is in place from the first frame. When the channels shown change,
+until every analog row's overview has landed, come back empty or failed, so that each scale is in
+place from the first frame. When the channels shown change,
 it keeps its last frame until the new rows' overviews are in. A channel with no overview, as in a
 merge preview whose recording's ticks don't fall on whole merged ticks, shows its name alone, with
-no scale, until the view has read all of it, and its range then widens the names column. A
+no scale, until the view has read all of it, and then its scale too. The names column keeps room for
+the widest label an analog channel's unit can take, such as &quot;−888.888 MV&quot;, whatever range its scale
+shows, so a zoom or a move of a scale, a fit or data arriving leaves the plot where it is. A
 channel's name that the names column can't hold squeezes to fit it, to no less than 55 % of its
 width. Past that it's cut with an ellipsis, and left off where fewer than six characters would
 show. A name of six characters or fewer, which no cut can shorten, squeezes to 45 % of its width
 before it's left off.</p>
+<p>A scale's labels never carry a digit finer than its channel's resolution: one code step of an <code><span class="word">int</span></code>
+channel, or the step of a derived channel of two <code><span class="word">int</span></code> channels (FORMAT.md, &quot;Derived channels&quot;).
+At the channel's whole range they sit at its two ends, its least and greatest values rounded out
+to steps no finer than that, so a channel that holds 100 mV all through at a 1 mV step reads
+100 mV to 101 mV. Zoomed or fitted, they sit at round values inside the range, on a step no finer
+than the channel's: two, one where only one such value falls inside, and none where none does. A
+float channel has no step, and its labels follow its range alone.</p>
+<p>Where the recording's sidecar overlays channels (ANNOTATIONS.md, &quot;Overlays&quot;), the view draws each
+overlay in one row, at the place of the earliest of its channels the view shows, and
+<code><span class="word">&lt;tickwave-inset&gt;</span></code> draws the same rows. <code><span class="word">channels</span></code> chooses among them as among any channels: one
+it leaves out leaves the row, and an overlay with one channel left draws it in a row of its own.
+No attribute declares an overlay. The sidecar does, so a recording downloaded with its sidecar
+bundled shows the same rows wherever it's opened. The names column gives the row's label, or its
+channels' names joined by &quot; / &quot;, then a key of each trace's line and name, its swatch at least one
+whole period of the trace's dash. The traces draw in the overlay's order, each over the ones
+before it. A trace takes the page's <code><span class="word">--series-&lt;name&gt;</span></code> where the sidecar names its series, else the
+sidecar's <code><span class="word">traces[].colour</span></code>, else one by its place in the list: the first the colour its channel
+would draw in a row of its own, and the rest <code><span class="word">--ink-2</span></code>. Its dash is the sidecar's, else solid in
+the first place and <code><span class="word">--dash-overlay-2</span></code> to <code><span class="word">--dash-overlay-4</span></code> in the second to fourth (Styling,
+below). Traces on one scale share one set of labels. On scales of their own, each trace's labels
+give its range's two ends, stacked beside its swatch, and the names column keeps room for the
+widest. The row is never shorter than its names column needs.</p>
+<p>Over an overlaid row, the label reads every trace, each on a line of its own after its key, and
+marks the point read on each in ink. Its scale takes the gestures above: traces on one scale move
+as one, and scales of their own move together, each trace by the same share of its own range. A
+double click or Enter fits each trace, Home shows each one's whole range, and with <code><span class="word">values=&quot;fit&quot;</span></code>
+each trace follows its own values. A range or a height the reader sets stays when the page shows
+another set of the overlay's channels.</p>
 <p>A mouse over a row reads it at the pointer. An analog channel gives the value of the sample there
 in a label, or the smallest and largest value where one pixel covers several samples. The point
 read is marked on the trace in ink, with a dot on the sample or a bar over the range. On a digital
@@ -320,8 +404,9 @@ annotation, as &quot;3 of 16&quot;. It starts with the kind of the annotation th
 kind of the sidecar's first annotation. From no place among them, › goes to the first that starts
 in the view or after it, and ‹ to the last that starts in it or before it, so from the whole
 recording, the first and the last. A decoded item selected that an annotation of the kind names, as
-an alias names a session, is the place the steps go on from. Clicking an annotation's label shows
-its span.</p>
+an alias names a session, is the place the steps go on from. An annotation names an open item
+only by its citation. Once the end is known, a matching span also counts. The first match in
+the chosen kind wins. Clicking an annotation's label shows its span.</p>
 <p>While a decoded item is selected that no annotation of the kind shown names, the stepper shows the
 item's kind, last among the kinds, and ‹ and › step through that kind's items. Where the window's
 items hold no other, they look past the window and select the one they find. The view jumps, at its
@@ -360,7 +445,8 @@ such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drive
 analysis's items. Input that isn't decoded yet is hatched, and lost input is shaded. A condition is
 outlined in the attention ink. A window decoded ahead of the pass is pale and dashed, and so is its
 paint on the wire. After a change of settings, the window on screen decodes that way at once, and
-is exact once the pass has passed it. A window decoded again fills in a lane at a time: each lane
+is exact once the pass has passed it. Where the change keeps the decode record's checkpoints
+(below), it's exact at once. A window decoded again fills in a lane at a time: each lane
 draws its new items once its own decoder has decoded past the window, the wire's first, and a lane
 stacked on it keeps what it drew until its own has.</p>
 <p>A recording whose bundle has the tables can lay its tracks out from its first frame, when the page
@@ -469,8 +555,8 @@ settings changed into one change, and with none changed, closes the dialog, chan
 value the decoder doesn't take is refused, naming the setting by its label and saying what it
 takes. The dialog then stays open with what was typed and the setting marked, to be put right.</p>
 <p>A decoded track's name is a button over its name in the names column. While it has the pointer or
-the focus, a grip (⠿) and a ⋯ show after the name, over the start of its row's label, so the name
-stays whole. On a touch screen, a first tap on a name shows them, and the next opens its dialog.
+the focus, a grip (⠿) and a ⋯ show after the name, so the name stays whole. Where they reach the
+row's label, the label is left off until they hide. On a touch screen, a first tap on a name shows them, and the next opens its dialog.
 The ⋯ holds Move up and Move down, each disabled at its end of the track's siblings, and Remove,
 which removes the track with every analysis reading it. A drag of the grip up or down moves the
 track, and so do the up and down arrows while the grip has the focus. A track moves among its
@@ -484,11 +570,13 @@ reader's back, and it shares what it keeps with a reference's control (below). I
 the reader's analyses differ from the recording's tables, their order included. A recording without
 tables has no settings of its own, so it's disabled there, and the form marks a setting changed from
 its decoder's default as it marks one that differs from the recording's tables. The window on screen
-decodes at once after a change, pale and dashed until the pass behind it reaches it. The panel keeps
-its place on screen: where a change adds a track, or the line on the decode record above it, the
-page scrolls by what grew. The view keeps out of the browser's scroll anchoring, which would make up
-for the same move again. The changes stay in the view until the page reloads, and each one fires
-<code><span class="word">tickwave-recipe</span></code>.</p>
+decodes at once after a change, pale and dashed until the pass behind it reaches it. A change only
+to settings a decoder marks output-only, such as cJTAG's least TDO element (DECODING.md,
+&quot;Settings&quot;), keeps the decode record's checkpoints, so the window draws its final items at once.
+The panel keeps its place on screen: where a change adds a track, or the line on the decode record
+above it, the page scrolls by what grew. The view keeps out of the browser's scroll anchoring, which
+would make up for the same move again. The changes stay in the view until the page reloads, and each
+one fires <code><span class="word">tickwave-recipe</span></code>.</p>
 <p>A row, the stepper's ‹ and ›, a link or a reader selects its item. Where the window doesn't show the
 item whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an
 item longer than it with a quarter of the item's length either side. A row of a span the List
@@ -531,6 +619,64 @@ the recording's key, not the window's, so it changes when the roles or the page'
 as the reader moves. Where the toolbar's line has room for every role, the key sits there. Where it
 hasn't, the key takes a line of its own under the buttons, and a second where that one can't hold
 them all, and it goes back beside the buttons as the room does.</p>
+<p>A sidecar's persistence views (ANNOTATIONS.md, &quot;Persistence&quot;) each lay a window of the recording
+around every occurrence of an anchor over the others, and shade each pixel by the share of the
+occurrences that pass through it. <code><span class="word">persistence</span></code> names one by its id, and the view shows it in place
+of the timeline, at the timeline's height, so nothing under the view moves. A table taller than
+that grows the view to the table's own height, and the view keeps it. The timeline's parts
+stay where they are, hidden, and so do the stepper and the Panel button. Removing <code><span class="word">persistence</span></code>
+gives the timeline back as it was: its window, cursors and selection, and the roles' key. An id the
+sidecar doesn't have, or a table it leaves out, leaves the timeline shown, and the view's notice and
+a <code><span class="word">tickwave-error</span></code> say why. Another <code><span class="word">src</span></code> or <code><span class="word">annotations</span></code> stops the fold, and the view folds the
+table again from the new recording once its sidecar is in. No attribute declares a persistence view.
+The sidecar does, so a recording downloaded with its sidecar shows the same view wherever it's
+opened.</p>
+<p>The view folds the table's occurrences in the decode worker (Loading, above), in the order they come
+in the recording, and draws each image the worker sends, so the view grows denser while the key
+counts up. As decoding does, it needs the recording as a <code><span class="word">.tickwave</span></code> file, by its address or from
+the reader's computer. Each digital trace takes a row of its own, and every other trace one row, at
+the place of the first, laid out as an overlaid row: its label, a key of each trace's line and name,
+and its scale's marks. Each trace's colour and dash are an overlaid trace's (above). The time axis
+runs from the anchor, and a rule across the rows marks 0. A pixel's shade runs on a log scale, from
+a fifth of the trace's colour for one occurrence to the whole of it for all of them. A change of the
+page's face shades the fold again in its colours, with nothing folded again, and a change of the
+plot's width folds again at the new width.</p>
+<p>The key takes the roles' place on the toolbar, a line for each anchor: each of its traces' swatches,
+shading from one occurrence to all of them, then &quot;share of 4,096 so far, of 18,330&quot; while the fold
+grows, &quot;share of 18,330 occurrences&quot; once it's complete, and &quot;no occurrence in its span&quot;, or &quot;no
+occurrence in the recording&quot; for a table without <code><span class="word">span</span></code>, where there's none. Its figures are
+tabular and it's as wide as its widest form, so it keeps its place as it counts. Before the first
+image, it says what the fold waits for: &quot;reading the annotations&quot;, or &quot;waiting for the decode&quot; where
+an anchor, the <code><span class="word">paint</span></code> or the <code><span class="word">span</span></code> needs decoded items. Where the fold can't go on, such as for an
+anchor whose decoder declares no such kind, the key says why, and so do the notice and a
+<code><span class="word">tickwave-error</span></code>. An anchor on a channel this version can't read says &quot;no occurrence: E is
+unavailable to this version&quot;, and a trace on one takes no row and draws nothing, and takes a line
+of its own after the anchors', &quot;V unavailable to this version&quot;. The traces after it keep their
+colours and dashes, by their places in the table.</p>
+<p>The fold reads the recording as converted. So while <code><span class="word">shaping</span></code> has any channel moved or trimmed, it
+refuses, as above, in the words &quot;it folds the capture as converted: Save the capture to fold its
+channels moved or trimmed&quot;. Once no channel is, it folds again. A change of the decode's analyses or
+their settings, by <code><span class="word">recipe</span></code> or the decoder dialog, folds a table that reads decoded items again from
+the decode as changed.</p>
+<p>A mouse or a pen over a trace reads it, a line for each trace there: the time from the anchor, and
+how many of the occurrences passed through that pixel, with their share, as &quot;+553 ns from the
+anchor · 296 of 7,643 occurrences, 3.9 %&quot;.</p>
+<p>The view's gestures and keys are the timeline's, inside the table's window around each occurrence:
+it zooms in as close as the timeline does, and no further out or along than that window. A zoom or
+a move draws the last image moved and stretched at once, then folds again once the gesture ends, or
+once the wheel and the keys have rested for 150 ms. Home, and the ⋯ menu's first item, which reads
+&quot;Fit the window around each occurrence&quot; while a table shows, show that whole window, with each
+analog trace's whole range. Zoom in and Zoom out step about the middle. A click or a tap on a row
+places cursor A, then B, at the time there, with no snap to an edge. Enter places them at the middle
+of the view, and Shift+Enter places B there, or A where none is placed. A drag along the time axis,
+or a Shift-drag on the plot, selects a span, and Escape or Clear clears them all. The readout under
+the view gives A and B from the anchor and B − A, and the span's start and end from the anchor and
+its duration. After a tap places A, it says the next tap places B, as the timeline's does. These
+cursors and the selection are the persistence view's own: <code><span class="word">cursors</span></code>, <code><span class="word">selection</span></code> and <code><span class="word">window</span></code>, and
+their events, keep the timeline's. The analog row's scale takes an overlaid row's gestures and keys.
+A double click or Enter fits it to the values the fold has met in the window, and a range set there
+folds again. The plot's accessible name names the table and gives the key's words as a fold starts
+and again as it ends, not each count between, and the keys.</p>
 <table>
 <thead>
 <tr>
@@ -557,7 +703,7 @@ them all, and it goes back beside the buttons as the room does.</p>
 </tr>
 <tr>
 <td><code><span class="word">settled()</span></code></td>
-<td>resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record</td>
+<td>resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed</td>
 </tr>
 <tr>
 <td><code><span class="word">tickAt(clientX)</span></code></td>
@@ -584,8 +730,20 @@ them all, and it goes back beside the buttons as the room does.</p>
 <td>the attribute, as a boolean</td>
 </tr>
 <tr>
+<td><code><span class="word">values</span></code></td>
+<td>the attribute, or null; setting null removes it</td>
+</tr>
+<tr>
+<td><code><span class="word">persistence</span></code></td>
+<td>the attribute, or null; setting null removes it, and the timeline is back</td>
+</tr>
+<tr>
+<td><code><span class="word">persistences</span></code></td>
+<td>the persistence views the sidecar declares and keeps, in its order, each <code><span class="word">{id,</span> <span class="word">label}</span></code>: its label, or its traces' channels joined by &quot; / &quot;, each by the name it shows under (<code><span class="word">names</span></code>). Empty until the sidecar is read</td>
+</tr>
+<tr>
 <td><code><span class="word">shape</span></code></td>
-<td>each channel's shape, by its name: <code><span class="word">offset</span></code>, the ticks it is moved by, and <code><span class="word">keep</span></code>, the part of its own data kept (<code><span class="word">{from,</span> <span class="word">to}</span></code> in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names. Nothing changes the recording</td>
+<td>each channel's shape, by its name: <code><span class="word">offset</span></code>, the ticks it is moved by, and <code><span class="word">keep</span></code>, the part of its own data kept (<code><span class="word">{from,</span> <span class="word">to}</span></code> in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names, each move landing on whole ticks of the channel's source as a grip's does (<code><span class="word">shaping</span></code>). Nothing changes the recording</td>
 </tr>
 <tr>
 <td><code><span class="word">groups</span></code></td>
@@ -597,7 +755,7 @@ them all, and it goes back beside the buttons as the room does.</p>
 </tr>
 <tr>
 <td><code><span class="word">names</span></code></td>
-<td>the name each channel shows under, by its recorded name: <code><span class="word">{recorded:</span> <span class="word">shown}</span></code>, as the Open page sets it while a reader types a new name. The names column, the summary's facts, the readout and the controls' accessible names give it. Everything else keeps the recorded name: the recording, <code><span class="word">shape</span></code>, <code><span class="word">groups</span></code>, <code><span class="word">channels</span></code>, the sidecar's annotations and the events, but for <code><span class="word">tickwave-summary</span></code>, which gives the facts as shown. A name left empty, or the recorded one, shows the recorded name. Setting <code><span class="word">shape</span></code> leaves it</td>
+<td>the name each channel shows under, by its recorded name: <code><span class="word">{recorded:</span> <span class="word">shown}</span></code>, as the Open page sets it while a reader types a new name. The names column, the summary's facts, the readout, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, <code><span class="word">shape</span></code>, <code><span class="word">groups</span></code>, <code><span class="word">channels</span></code>, the sidecar's annotations and the events, but for <code><span class="word">tickwave-summary</span></code>, which gives the facts as shown, and <code><span class="word">tickwave-persistences</span></code>, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting <code><span class="word">shape</span></code> leaves it</td>
 </tr>
 <tr>
 <td><code><span class="word">annotationsText</span></code></td>
@@ -609,7 +767,7 @@ them all, and it goes back beside the buttons as the room does.</p>
 </tr>
 <tr>
 <td><code><span class="word">selectedItem</span></code></td>
-<td>the item selected on a track, <code><span class="word">{citation,</span> <span class="word">analysis,</span> <span class="word">kind,</span> <span class="word">start,</span> <span class="word">end,</span> <span class="word">label}</span></code>: its citation, its analysis's id, its kind, its span in ticks and its fullest label; or null. Setting it to a citation, or to another view's <code><span class="word">selectedItem</span></code>, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection</td>
+<td>the item selected on a track, <code><span class="word">{citation,</span> <span class="word">analysis,</span> <span class="word">kind,</span> <span class="word">start,</span> <span class="word">end,</span> <span class="word">label}</span></code>: its citation, its analysis's id, its kind, its start and end in ticks and its fullest label. The property is null when nothing is selected. An open item has an <code><span class="word">end</span></code> key with value null. It stays null if a gap or the recording's end cuts the item short. Check for null before using <code><span class="word">end</span></code> as a tick. JavaScript treats null as zero in arithmetic. Setting it to a citation, or to another view's <code><span class="word">selectedItem</span></code>, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection</td>
 </tr>
 <tr>
 <td><code><span class="word">recipe</span></code></td>
@@ -650,8 +808,16 @@ them all, and it goes back beside the buttons as the room does.</p>
 <td>an annotation's label is clicked: <code><span class="word">{id}</span></code></td>
 </tr>
 <tr>
+<td><code><span class="word">tickwave-persistence</span></code></td>
+<td>a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: <code><span class="word">{id,</span> <span class="word">folded,</span> <span class="word">total,</span> <span class="word">complete}</span></code>, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event</td>
+</tr>
+<tr>
+<td><code><span class="word">tickwave-persistences</span></code></td>
+<td>the view has read its sidecar, and again whenever its persistence views change: <code><span class="word">{persistences}</span></code>, each <code><span class="word">{id,</span> <span class="word">label}</span></code> in the sidecar's order. The <code><span class="word">persistences</span></code> property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells &quot;no tables&quot; from &quot;not read yet&quot;. A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then</td>
+</tr>
+<tr>
 <td><code><span class="word">tickwave-item</span></code></td>
-<td>an item is selected, by a click, the panel or <code><span class="word">selectedItem</span></code>, or the selection cleared: the <code><span class="word">selectedItem</span></code>. Null where <code><span class="word">selectedItem</span></code> was set to a citation the decode can't find, even where it was already null</td>
+<td>an item is selected, by a click, the panel or <code><span class="word">selectedItem</span></code>, or the selection cleared: the <code><span class="word">selectedItem</span></code>. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where <code><span class="word">selectedItem</span></code> was set to a citation the decode can't find, even where it was already null</td>
 </tr>
 <tr>
 <td><code><span class="word">tickwave-decode</span></code></td>
@@ -679,6 +845,25 @@ them all, and it goes back beside the buttons as the room does.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="shaping-a-recording" tabindex="-1">Shaping a recording<a class="anchor" href="#shaping-a-recording" aria-label="Link to this section">#</a></h3>
+<p>With <code><span class="word">shaping</span></code>, the view shapes the recording as the Open page's converter does. A grip at each
+row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its
+data's ends trim it. A move up or down rewrites <code><span class="word">channels</span></code>. A derived channel has no grip or bars:
+it moves and trims with its first operand.</p>
+<p>A group's head has a grip that moves the whole group in time (see <code><span class="word">groups</span></code>). An edge of it lands on
+another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held. It
+says the group's alignment beside the pointer. Held at the plot's edge, or past it, it scrolls the
+window that way at a plot's width a second.</p>
+<p>A channel's own move, by its grip, its keys or <code><span class="word">shape</span></code>, lands on a whole number of its source's
+ticks, as Save writes it. In a merge, a slower recording's tick spans several of the axis's; a
+capture's channels, whose source ticks with the axis, take any tick. A group's alignment takes any
+tick.</p>
+<p>An annotation on one channel is drawn moved with it. Decoders read the channels moved, as the plot
+draws them. Once the moves settle, as a grip is let go or its arrow key released, or as <code><span class="word">shape</span></code>,
+<code><span class="word">aligns</span></code> or <code><span class="word">shaping</span></code> is set, the decode binds again in place where they changed, never during a
+drag: the panel, the dialog and the decoders as set stay. An item's citation follows its channels'
+ticks, so an item selected on a moved channel goes, and the panel says why. A persistence view
+refuses while any channel is moved or trimmed (above).</p>
 <h2 id="tickwave-inset" tabindex="-1"><code><span class="word">&lt;tickwave-inset&gt;</span></code><a class="anchor" href="#tickwave-inset" aria-label="Link to this section">#</a></h2>
 <p>One annotation's span, magnified, with the annotation's label and text above it. The annotations
 inside the span show as notes, and an annotation's <code><span class="word">paint</span></code> draws a line in its role's look where the
@@ -701,16 +886,20 @@ hiding, it doesn't sweep again. A reader who prefers reduced motion sees it draw
 <td>the annotation to show, by id, or a decoded item's citation. Set it to switch</td>
 </tr>
 <tr>
+<td><code><span class="word">persistence</span></code></td>
+<td>the id of one of the sidecar's persistence views, to show in place of the annotation (below). It wins over <code><span class="word">annotation</span></code>. Set, changed or removed at any time</td>
+</tr>
+<tr>
 <td><code><span class="word">pad</span></code></td>
-<td>room either side of the span: a share of it (<code><span class="word">&quot;10%&quot;</span></code>, <code><span class="word">6%</span></code> by default) or a time</td>
+<td>room either side of the span: a share of it (<code><span class="word">&quot;10%&quot;</span></code>, <code><span class="word">6%</span></code> by default) or a time. None with <code><span class="word">persistence</span></code></td>
 </tr>
 <tr>
 <td><code><span class="word">scale</span></code></td>
-<td>a fixed time scale, such as <code><span class="word">&quot;50</span> <span class="word">ns/px&quot;</span></code>, so insets side by side compare</td>
+<td>a fixed time scale, such as <code><span class="word">&quot;50</span> <span class="word">ns/px&quot;</span></code>, so insets side by side compare. With <code><span class="word">persistence</span></code>, the window the inset shows first: as much time as the plot's width holds at that scale, centred on the anchor, or slid along to lie inside the table's <code><span class="word">around</span></code> where centring would cross it. Where <code><span class="word">around</span></code> is shorter than that, the inset shows all of <code><span class="word">around</span></code>, at the scale it fits</td>
 </tr>
 <tr>
 <td><code><span class="word">sweep</span></code></td>
-<td><code><span class="word">off</span></code> to draw at once</td>
+<td><code><span class="word">off</span></code> to draw at once. A persistence view never sweeps</td>
 </tr>
 <tr>
 <td><code><span class="word">for</span></code></td>
@@ -797,16 +986,34 @@ same span once the pass resolves it. Where no window holds the item yet, or the 
 the anchor, a note over the track says why, in the decode's words. The inset keeps one height
 through all of them. Where the decode fails to load, the inset lays out its rows, empty, and its
 notice says why.</p>
+<p>With <code><span class="word">persistence</span></code>, the inset shows that persistence view in place of its annotation, as a view
+shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
+traces' channel names, takes the caption's place, and its key the roles' key's, while the
+annotation's text and its measure hide. The inset doesn't sweep, as the fold grows in the
+sweep's place. It has no readout, so no cursors and no selection. The left and right arrow keys
+move along the window, the up and down arrows or plus and minus zoom, and Home goes back to the
+window shown first, with each analog trace's whole range. The inset is then one Tab stop, a group
+named as a view's plot is, and a click on its plot opens nothing. Open, at the end of the line under
+the trace, opens the table, and so do Enter and Space on the inset. With <code><span class="word">for</span></code>, they show the table
+in that view and bring the view into sight, at the inset's annotation where it has one, as Open does
+for an annotation, with the focus on its plot. With <code><span class="word">href</span></code>, the link names the table as
+<code><span class="word">persistence</span></code>, beside the annotation where the inset has one. The inset's name ends &quot;Enter opens it
+in the view.&quot; or &quot;Enter opens it on its page.&quot;, whichever applies, and says nothing of Enter where
+nothing opens. It keeps the annotation's height where it showed one, and else lays out at its rows'
+own, then keeps its height as the fold grows and as the table changes, but for a table taller than
+it, which it grows to.</p>
 <p>An inset takes its final height once its recording's footer and sidecar are in. From then, the line
 under the trace is held, where the annotation asks for a measure or a reader can point at the inset,
 so neither the data's arrival nor the pointer moves anything below it. Before then it has no label
 and no rows to size by. So a page that wants nothing to move at all gives the inset its height, as
 tickwave's main page does for the figure beside its name. <code><span class="word">settled()</span></code> and the <code><span class="word">tickwave-ready</span></code> event
 (<code><span class="word">{annotation,</span> <span class="word">height}</span></code>) work as on the view, so a page can lay itself out around an inset's final
-height. <code><span class="word">sweeping</span></code> says whether the sweep is playing. <code><span class="word">window</span></code> gives the span shown, <code><span class="word">{start,</span> <span class="word">end}</span></code>
-in ticks. <code><span class="word">zoomed</span></code> gives the span the reader has zoomed to, or null while the whole span shows, as
-it does again when the inset is shown after 800 ms hidden. While a zoom step eases, <code><span class="word">window</span></code> gives
-the span drawn on the way and <code><span class="word">zoomed</span></code> where it's going.</p>
+height. <code><span class="word">persistence</span></code>, <code><span class="word">persistences</span></code> and the <code><span class="word">tickwave-persistence</span></code> and <code><span class="word">tickwave-persistences</span></code>
+events work as on the view too. <code><span class="word">sweeping</span></code> says whether the sweep is playing. <code><span class="word">window</span></code> gives the
+span shown, <code><span class="word">{start,</span> <span class="word">end}</span></code> in ticks. <code><span class="word">zoomed</span></code> gives the span the reader has zoomed to, or null while
+the whole span shows, as it does again when the inset is shown after 800 ms hidden. While a zoom
+step eases, <code><span class="word">window</span></code> gives the span drawn on the way and <code><span class="word">zoomed</span></code> where it's going. Both are the
+annotation's while a persistence view shows.</p>
 <h2 id="tickwave-ref" tabindex="-1"><code><span class="word">&lt;tickwave-ref&gt;</span></code><a class="anchor" href="#tickwave-ref" aria-label="Link to this section">#</a></h2>
 <p>A phrase that cites an annotation. Pointing at it, or reaching it with Tab, opens an inset in a
 popover beside the text, so nothing on the page moves. The pointer can move into the popover to
@@ -936,7 +1143,11 @@ and fall back to system colours on a page without them:</p>
 </tr>
 <tr>
 <td><code><span class="word">--series-&lt;name&gt;</span></code></td>
-<td>the traces, with <code><span class="word">series=&quot;&lt;name&gt;&quot;</span></code>. Where the page doesn't set it, the recording's stored colour</td>
+<td>the traces, with <code><span class="word">series=&quot;&lt;name&gt;&quot;</span></code>, and an overlaid trace whose sidecar names series <code><span class="word">&lt;name&gt;</span></code>. Where the page doesn't set it, the recording's stored colour; an overlaid trace takes the sidecar's <code><span class="word">traces[].colour</span></code>, else one by its place (above)</td>
+</tr>
+<tr>
+<td><code><span class="word">--dash-overlay-2</span></code>, <code><span class="word">--dash-overlay-3</span></code>, <code><span class="word">--dash-overlay-4</span></code></td>
+<td>the dash of an overlaid row's second, third and fourth trace where its sidecar gives none: dash and gap lengths in pixels at a 2 px line, scaled with the line's width. Where the page doesn't set them, <code><span class="word">6</span> <span class="word">2</span> <span class="word">6</span> <span class="word">6</span></code>, <code><span class="word">6</span> <span class="word">2</span> <span class="word">2</span> <span class="word">2</span> <span class="word">2</span> <span class="word">2</span></code> and <code><span class="word">2</span> <span class="word">2</span> <span class="word">2</span> <span class="word">2</span> <span class="word">2</span> <span class="word">6</span></code></td>
 </tr>
 <tr>
 <td><code><span class="word">--tickwave-role-&lt;name&gt;</span></code></td>

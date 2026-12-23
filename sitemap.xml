@@ -4,7 +4,9 @@
 <url><loc>https://escapement-project.github.io/tickwave/open.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/getting-started.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/viewer.html</loc></url>
+<url><loc>https://escapement-project.github.io/tickwave/docs/native-viewer.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/converter.html</loc></url>
+<url><loc>https://escapement-project.github.io/tickwave/docs/render.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/worked-example.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/elements.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/charts.html</loc></url>
@@ -12,6 +14,7 @@
 <url><loc>https://escapement-project.github.io/tickwave/docs/annotations.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/decoding.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/egui.html</loc></url>
+<url><loc>https://escapement-project.github.io/tickwave/docs/architecture.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/building.html</loc></url>
 <url><loc>https://escapement-project.github.io/tickwave/docs/</loc></url>
 </urlset>

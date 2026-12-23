@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -54,7 +60,9 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,6 +78,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
 <li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
@@ -154,8 +163,10 @@ new to the window take a lane, fitting around those that stay. Where the window'
 provisional to exact, or back, its items are laid out afresh, as the track redraws them pale or
 solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.</p>
 <p>A decoder says what it can't know. A field whose value depends on input the decoder hasn't seen is
-unknown, with a reason from the schema, such as SELECT not having been written yet. An item cut
-short closes incomplete, with a cause, such as a gap in the recording.</p>
+unknown, with a reason from the schema, such as SELECT not having been written yet. An incomplete
+item names the cause. Whether the recording shows its end is a separate question. A TAP
+state can have all its fields and no recorded transition out. A write can end a pending
+read before it gets its data.</p>
 <p>A link may name an item that's still open. Each SWD WAIT names the run of WAITs it's in, for
 example, and the transfer that ends the run closes it.</p>
 <p>A kind lists its labels fullest first, and a view heads an item with the first one that applies to
@@ -177,6 +188,12 @@ hundredths and a default of 200. A recipe gives a decimal as a whole number, or 
 more places than it takes: <code><span class="word">share</span> <span class="word">=</span> <span class="word">2</span></code> or <code><span class="word">share</span> <span class="word">=</span> <span class="word">0.5</span></code>. The decoder reads the whole number of units
 (<code><span class="word">Bound::decimal</span></code>), 200 or 50. It holds no float, so a decoder compares it exactly, in integers. A
 value with more places than the setting takes is refused, and the refusal says how many it takes.</p>
+<p>A setting may change only what its decoder emits (<code>SettingDecl::output_only</code>). It names the fields
+whose values it may change, besides who drives each spanned field. Whatever its value, the decoder
+keeps the same state and emits the same items at the same ticks, but for those fields and drivers.
+cJTAG's <code><span class="word">tdo_at_least</span></code>, <code><span class="word">pad</span></code> and <code><span class="word">assume_qualified</span></code> are such settings. Each changes who drives, and
+<code><span class="word">tdo_at_least</span></code> and <code><span class="word">assume_qualified</span></code> also change a Scan Packet's <code><span class="word">driver</span></code> field. Such a setting can
+change while a decode record's checkpoints still apply (FORMAT.md, &quot;Using a record&quot;).</p>
 <h2 id="measures" tabindex="-1">Measures<a class="anchor" href="#measures" aria-label="Link to this section">#</a></h2>
 <p>A kind may declare a measure on one of its definition's wire ports: the rate or the period of the
 clock there, or the time from the first edge to the last. The decoder computes no figure. Whatever
@@ -203,6 +220,27 @@ this way.</li>
 <p>The host delivers each in order with the rest of the upstream's output: its start frontier as it
 moves, its losses at their place among its items, and its end. A stacked decoder declares each loss
 it receives again, so a gap shows on every track of the chain.</p>
+<p>An input may name the fields it reads of each kind (<code>UpstreamDecl::with_fields</code>), and the host
+delivers only those. Where it names none for a kind, it gets every field. JTAG on cJTAG reads a
+Scan Packet's TMS, TDI, TDO and advance. Who drives a field is no input to a decoder of contract 1.2:
+the host delivers its upstream's items to it without drivers.</p>
+<p>The fields an input reads, output-only settings and items delivered without drivers are part of
+version 1.2 of the contract. A decoder that declares fields or an output-only setting targets 1.2,
+and a host of 1.1 refuses it. A decoder that targets 1.1 or earlier receives drivers.</p>
+<p>A decoder targeting 1.2 calls <code><span class="word">Out::close</span></code> for an end the recording shows. If a gap or
+the recording's end cuts the item short, it calls <code><span class="word">Out::cut</span></code> with <code><span class="word">Gap</span></code> or <code><span class="word">RecordingEnd</span></code>.
+The tick still says how far to draw the item. <code><span class="word">Item::recorded_end</span></code> gives <code><span class="word">None</span></code> for a cut
+or an open item. A stacked decoder carries the cut through when it uses that item's end.
+Earlier targets can only close items. A view warns that those ends can be recording
+boundaries, including when a decoder in the chain targets an earlier contract.</p>
+<p><code><span class="word">Delivery::Lost</span></code> and <code><span class="word">Delivery::End</span></code> can carry the start of input still unfinished at
+the boundary. SWD supplies the earliest request it could still have framed, including
+a partial header. SWD sessions count a pause from the last transfer's end to that start,
+or to the start of the gap or end of contiguous input if sooner. A clock session counts
+from the last rise. Only a pause longer than the setting proves the session ended. A proven
+pause closes the session complete, with no cut, at its last transfer's end (a clock session just
+after its last rise), at a gap as at the recording's end.
+SWD skips writing a checkpoint while it holds a partial request's start across a gap.</p>
 <h2 id="stores-keeping-and-tallies" tabindex="-1">Stores, keeping and tallies<a class="anchor" href="#stores-keeping-and-tallies" aria-label="Link to this section">#</a></h2>
 <p>A store holds the items still open, and whole items only where they meet a span a view asked to
 keep. So the forward pass over a long recording, the decode from its start to its end, holds a few
@@ -222,6 +260,14 @@ more will start in the window. The window chain's stores keep the window's items
 them. It reads each analysis once that analysis's own run will start nothing more in the window,
 before the analyses stacked on it get there, so the wire's items draw first. Until then an analysis
 draws what it drew before, so the tracks fill in and nothing goes blank while a window settles.</p>
+<p>An item still open when an exact window stops decoding has a break in its box's right edge and,
+outside an inset, a question mark where it fits. The forward pass can close a summary in the same
+window. For other items, such as a TAP state or a WAIT run, the end stays unknown until a new window
+reads far enough to find it.</p>
+<p>A slash in place of the question mark means the recording doesn't show the end.
+The tip and Selected say “end not recorded (gap)” or “end not recorded (recording ended)”.
+Neither an open item nor a cut one shows a duration. Both have a null selection end
+in the browser and <code><span class="word">None</span></code> in egui.</p>
 <p>A window the forward pass hasn't reached yet starts at its own start instead, without context. Its
 items are provisional: they say what they can't know, and the view marks them. Once the pass is past
 the window, or has finished short of its end, as it does for a window reaching past the recording's
@@ -235,7 +281,10 @@ analysis's window decoded ahead of its pass draws pale while another's draws as 
 <p class="diagram"><a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/DECODING.md">The diagram here is drawn on GitHub, in DECODING.md.</a></p>
 <p>A checkpoint restores only onto the chain it was taken of: the same decoders, at the same versions
 and settings, reading the same input. A stacked analysis takes its upstream's output only as it
-comes, so changing an analysis's settings (<code><span class="word">rebind</span></code>) decodes its whole chain again from the start.</p>
+comes, so changing an analysis's settings (<code><span class="word">rebind</span></code>) decodes its whole chain again from the start.
+A decode record's checkpoints (below) still restore a chain whose settings changed only in
+output-only ones, where every analysis downstream targets contract 1.2 and none reads a field they
+change.</p>
 <p>A recording can carry checkpoints of its own, in its decode record (<a href="format.html#decode-record">FORMAT.md,
 &quot;Decode record&quot;</a>). The record also holds the summaries (below), and a
 density overview of each row: how many of its items start where. Zoomed out, a track draws that
@@ -309,10 +358,22 @@ crowded channel draws its edges: each row where its own items start, and the par
 start together. The items with no parent, every row's together, decide where a track is crowded and
 draws so. Parts don't count there because a part lies within its item, so counting them would turn a
 decoder that emits parts to density sooner.</p>
+<p>The track groups starts into equal spans of time called buckets. It uses the widest buckets
+that fit in a column, or the finest it has if even those are wider. Each column counts every
+bucket it touches in full. A bucket that crosses the boundary between two columns counts in
+both. This holds at every zoom, whether the counts come from a decode record or a forward pass.
+Adding the columns can count the same item twice.</p>
 <p>Zoomed in, the decode derives the window on screen and a width either side, and the tracks and the
-side panel read the window chain's items. A window draws counts or items the same however the reader
-got there. Zoom out to it from a narrower window, whose chain covers it, and it draws counts
-wherever it would if opened afresh. A label that names a linked item's field reads it from the same
+side panel read the window chain's items. A new window can cost too much to read even where
+it holds few items. Each chain gets 768 KiB from its checkpoint or starting point through the widened
+window and two more host windows. Count each stored frame once, including the checkpoint, at its
+stored size or 8 KiB, whichever is larger. A wire block costs at least one byte per four edges,
+rounded up. The same charge applies to cached frames.</p>
+<p>Over budget, the tracks draw counts. Once the visible window meets at most one block on each wire
+channel, the chain derives anyway so zooming in can reach the items. Zoom out from a narrower
+window and the chain may already cover the new window. It needs no new read, so the tracks can
+show items where opening the same window afresh shows counts. The usual crowding rules still apply.</p>
+<p>A label that names a linked item's field reads it from the same
 store, once that item has closed there. The UI locks the host briefly each frame, waiting at most
 for the decoder step under way.</p>
 <p>A chain whose analyses decode summary kinds alone, as a clock does, derives no window and keeps no
@@ -338,8 +399,10 @@ a window holds a summary item open across its end, the view shows the record's c
 the record doesn't give whole decodes as it would without a record, and so does a chain whose
 checkpoint breaks as a window fetches it. A reader's change reads the record again for the analyses
 as changed: a chain changed runs its pass from the start, and one changed back takes the record
-again. An analysis's decoder dialog says what it takes from the record, and why not where it
-doesn't.</p>
+again. A chain changed only in output-only settings keeps the record's checkpoints. Its windows are
+derived from them at once, exact, while its pass runs from the start for the counts and summaries
+of the analysis changed and those it feeds. An analysis's decoder dialog says what it takes from the
+record, and why not where it doesn't.</p>
 <p>The sidecar's aliases of decoded items (<a href="annotations.html#decoded-items">ANNOTATIONS.md,
 &quot;Decoded items&quot;</a>) are markers here, read from the sidecar bundled in
 the recording or from one the host opens it with. Each resolves as <code><span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code>
@@ -546,7 +609,11 @@ kinds such labels read. Then the second writes each line, with its label read th
 </tr>
 <tr>
 <td><code><span class="word">start</span></code>, <code><span class="word">end</span></code></td>
-<td>the item's span, in the recording's axis ticks</td>
+<td>the item's extent in axis ticks. On a cut item, <code><span class="word">end</span></code> is how far the view draws it</td>
+</tr>
+<tr>
+<td><code><span class="word">cut</span></code></td>
+<td><code><span class="word">gap</span></code> or <code><span class="word">recording-end</span></code> if the recording doesn't show the end. Otherwise absent</td>
 </tr>
 <tr>
 <td><code><span class="word">incomplete</span></code></td>

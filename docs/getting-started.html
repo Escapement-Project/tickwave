@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -54,7 +60,9 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <details class="group" open><summary>Using it</summary><ul>
 <li><a href="getting-started.html" aria-current="page">Getting started</a><ul class="toc"><li><a href="#what-you-need">What you need</a></li><li><a href="#open-a-recording">Open a recording</a></li><li><a href="#add-a-decoder">Add a decoder</a></li><li><a href="#select-an-item">Select an item</a></li><li><a href="#read-it-in-the-panel">Read it in the panel</a></li><li><a href="#cite-it">Cite it</a></li><li><a href="#your-own-capture">Your own capture</a><ul><li><a href="#install-tickwave">Install tickwave</a></li><li><a href="#convert-a-capture">Convert a capture</a></li><li><a href="#open-it">Open it</a></li></ul></li><li><a href="#where-next">Where next</a></li></ul></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,6 +78,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
 <li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
@@ -85,8 +94,9 @@ capture, you'll need a Saleae Logic 2 export, a sigrok session (<code><span clas
 converts those in the browser too, or you can use <code><span class="word">tickwave</span></code>, which runs on Linux on x86_64, macOS
 on Apple silicon and Windows on x86_64.</p>
 <h2 id="open-a-recording" tabindex="-1">Open a recording<a class="anchor" href="#open-a-recording" aria-label="Link to this section">#</a></h2>
-<p>Open <a href="../open.html?src=fixtures/identify-swd.tickwave">a debug probe starting an SWD session</a>. It
-opens in the viewer on the Open page:</p>
+<p>Open <a href="../open.html?src=fixtures/identify-swd.tickwave">a debug probe starting an SWD
+session</a>.
+It opens in the viewer on the Open page:</p>
 <figure class="shot">
 <img class="face-day" src="img/getting-started/open-day.webp" alt="The viewer on the Open page, showing identify-swd.tickwave: 524 ms, two channels, SWCLK and SWDIO, idle apart from a short burst just before 400 ms" width="884" height="219" loading="lazy">
 <img class="face-night" src="img/getting-started/open-night.webp" alt="The viewer on the Open page, showing identify-swd.tickwave: 524 ms, two channels, SWCLK and SWDIO, idle apart from a short burst just before 400 ms" width="884" height="219" loading="lazy">
@@ -166,8 +176,8 @@ above the view, and the editor opens under it on a new sidecar that holds the de
 <img class="face-night" src="img/getting-started/sidecar-night.webp" alt="The editor's head: Annotations, the button Download the sidecar with the name it saves as, identify-swd.annotations.toml, and New annotation" width="907" height="146" loading="lazy">
 </figure>
 <p>Press Download the sidecar to save it as <code>identify-swd.annotations.toml</code>, and download
-<a href="../fixtures/identify-swd.tickwave">the recording</a> too. With both beside a page, a reference to the
-transfer reads:</p>
+<a href="../fixtures/identify-swd.tickwave">the recording</a> too.
+With both beside a page, a reference to the transfer reads:</p>
 <pre><code class="language-html"><span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">script</span> <span style="color:var(--code-type)">type</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"module"</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"tickwave.js"</span><span style="color:var(--code-operator)">&gt;</span>&lt;<span style="color:var(--code-operator)">/</span><span style="color:var(--code-function)">script</span><span style="color:var(--code-operator)">&gt;</span>
 <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>The probe's <span style="color:var(--code-operator)">&lt;</span><span style="color:var(--code-function)">tickwave-ref</span> <span style="color:var(--code-type)">src</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.tickwave"</span> <span style="color:var(--code-type)">annotations</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"identify-swd.annotations.toml"</span>
   <span style="color:var(--code-type)">annotation</span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-string)">"swd/transfer/377095057"</span><span style="color:var(--code-operator)">&gt;</span>first read<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">tickwave-ref</span><span style="color:var(--code-operator)">&gt;</span> asks for the debug port's ID.<span style="color:var(--code-operator)">&lt;/</span><span style="color:var(--code-function)">p</span><span style="color:var(--code-operator)">&gt;</span>

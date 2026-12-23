@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Docs – tickwave – Escapement Project</title>
-<meta name="description" content="tickwave's docs: getting started, its viewer and converter, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.">
+<meta name="description" content="tickwave's docs: getting started, its viewers and converter, figures with tickwave render, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, its architecture, and building it.">
 <link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Escapement Project">
 <meta property="og:title" content="Docs – tickwave – Escapement Project">
-<meta property="og:description" content="tickwave's docs: getting started, its viewer and converter, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, and building it.">
+<meta property="og:description" content="tickwave's docs: getting started, its viewers and converter, figures with tickwave render, its elements and charts, the recording format and the sidecar, protocol decoding, the egui crate, its architecture, and building it.">
 <meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/">
 <meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
 <meta property="og:image:width" content="1200">
@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -56,8 +62,10 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <div class="doc-groups">
 <div id="using-it"><h2 class="group">Using it</h2><ul>
 <li><a href="getting-started.html">Getting started</a><p>A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.</p></li>
-<li><a href="viewer.html">Viewer</a><p>Opening and sharing a recording, moving and zooming, reading its channels, cursors and spans, annotations and decoded items, the keys, and what to do when a recording won't open.</p></li>
+<li><a href="viewer.html">Viewer</a><p>Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, persistence views, the keys, and what to do when a recording won't open.</p></li>
+<li><a href="native-viewer.html">Native viewer</a><p>tickwave-viewer, the desktop app: getting it, opening recordings, captures and addresses, reading and measuring, annotations and decoders, persistence views, shaping, saving and merging captures, and its command line.</p></li>
 <li><a href="converter.html">Converter</a><p>Every command of tickwave: converting and merging captures, describing, opening and verifying recordings, checking and bundling sidecars, decoding, repairing and re-cutting.</p></li>
+<li><a href="render.html">Render</a><p>A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays, decoded tracks and persistence views.</p></li>
 <li><a href="worked-example.html">Worked example</a><p>A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.</p></li>
 </ul></div>
 <div id="in-your-page"><h2 class="group">In your page</h2><ul>
@@ -73,6 +81,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <li><a href="egui.html">egui crate</a><p>Drawing a recording, finished or being written, and its decoded tracks in an egui program.</p></li>
 </ul></div>
 <div id="building-it"><h2 class="group">Building it yourself</h2><ul>
+<li><a href="architecture.html">Architecture</a><p>tickwave's crates, what each owns and depends on, and how a recording reaches the screen.</p></li>
 <li><a href="building.html">Building</a><p>Building tickwave from source: the Rust crates, the browser's WebAssembly, the web build and the fuzz targets, and their checks.</p></li>
 </ul></div>
 </div>

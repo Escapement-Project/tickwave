@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -54,7 +60,9 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -67,18 +75,20 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 </ul></details>
 <details class="group" open><summary>For program and decoder authors</summary><ul>
 <li><a href="decoding.html">Decoding</a></li>
-<li><a href="egui.html" aria-current="page">egui crate</a><ul class="toc"><li><a href="#adding-it">Adding it</a></li><li><a href="#the-viewer">The viewer</a></li><li><a href="#a-recording-being-written">A recording being written</a></li><li><a href="#the-view-the-host-keeps">The view the host keeps</a></li><li><a href="#what-the-graph-draws">What the graph draws</a></li><li><a href="#the-probe">The probe</a></li><li><a href="#gestures">Gestures</a></li><li><a href="#the-palette">The palette</a></li><li><a href="#the-stored-view">The stored view</a></li><li><a href="#spans">Spans</a></li><li><a href="#decoding">Decoding</a></li><li><a href="#the-demo">The demo</a></li></ul></li>
+<li><a href="egui.html" aria-current="page">egui crate</a><ul class="toc"><li><a href="#adding-it">Adding it</a></li><li><a href="#rows">Rows</a></li><li><a href="#overlaid-rows">Overlaid rows</a></li><li><a href="#persistence-views">Persistence views</a></li><li><a href="#the-viewer">The viewer</a></li><li><a href="#a-recording-being-written">A recording being written</a></li><li><a href="#the-view-the-host-keeps">The view the host keeps</a></li><li><a href="#what-the-graph-draws">What the graph draws</a></li><li><a href="#the-lane-of-notes">The lane of notes</a></li><li><a href="#the-probe">The probe</a></li><li><a href="#gestures">Gestures</a></li><li><a href="#shaping">Shaping</a></li><li><a href="#the-palette">The palette</a></li><li><a href="#the-stored-view">The stored view</a></li><li><a href="#spans">Spans</a></li><li><a href="#decoding">Decoding</a></li><li><a href="#the-demo">The demo</a></li></ul></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
 <li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
 <div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
 <article class="doc"><h1 id="escapement-tickwave-egui" tabindex="-1">escapement-tickwave-egui</h1>
 <p>This is tickwave's native renderer, which draws a recording with egui, through the view core. A
-<code><span class="word">Graph</span></code> draws one analog trace with digital lanes under it on the same time axis, or digital lanes
-alone when you make it with <code><span class="word">Graph::lanes_only</span></code>. A <code><span class="word">Strip</span></code> draws the whole recording small under the
-graph. Both draw what a <code><span class="word">Viewer</span></code> answers.</p>
+<code><span class="word">Graph::new</span></code> draws one analog trace using the host's <code><span class="word">ViewState::y</span></code>. Use <code><span class="word">Graph::traces</span></code> to draw
+several analog or derived rows, each with a <code><span class="word">TraceState</span></code> for its own scale. Digital lanes share
+the same time axis, and <code><span class="word">Graph::lanes_only</span></code> draws them on their own. A <code><span class="word">Strip</span></code> draws the first
+trace over the whole recording. Both widgets draw what a <code><span class="word">Viewer</span></code> answers.</p>
 <h2 id="adding-it" tabindex="-1">Adding it<a class="anchor" href="#adding-it" aria-label="Link to this section">#</a></h2>
 <p>The crate isn't on crates.io, so depend on it by git, at a release's tag:</p>
 <pre><code class="language-toml"><span style="color:var(--ink-2)">[</span>dependencies<span style="color:var(--ink-2)">]</span>
@@ -88,19 +98,150 @@ escapement-tickwave-egui <span style="color:var(--code-operator)">=</span> <span
 decoders' tracks and the side panel (<a href="#decoding">Decoding</a>). The <code><span class="word">live</span></code> feature, on by default,
 follows a recording a writer in the same process is still writing (<a href="#a-recording-being-written">A recording being
 written</a>). If you only open finished files, leave it out with
-<code><span class="word">default-features</span> <span class="word">=</span> <span class="word">false</span></code>.</p>
+<code><span class="word">default-features</span> <span class="word">=</span> <span class="word">false</span></code>. The <code><span class="word">face</span></code> feature adds a palette in the Escapement Project's desktop
+face (<a href="#the-palette">The palette</a>); without it the crate depends on none of the project's tokens
+or fonts.</p>
+<p>This program shows one recording, its analog channels as traces and its digital ones as lanes. It
+needs <code><span class="word">eframe</span></code> 0.37 beside this crate:</p>
+<pre><code class="language-rust"><span style="color:var(--code-keyword)">use</span> <span style="color:var(--code-type)">std</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">path</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">Path</span><span style="color:var(--ink-2)">;</span>
+
+<span style="color:var(--code-keyword)">use</span> <span style="color:var(--code-type)">eframe</span><span style="color:var(--code-operator)">::</span>egui<span style="color:var(--ink-2)">;</span>
+<span style="color:var(--code-keyword)">use</span> <span style="color:var(--code-type)">escapement_tickwave_egui</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">view</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">ChannelKind</span><span style="color:var(--ink-2)">;</span>
+<span style="color:var(--code-keyword)">use</span> <span style="color:var(--code-type)">escapement_tickwave_egui</span><span style="color:var(--code-operator)">::</span><span style="color:var(--ink-2)">{</span><span style="color:var(--code-type)">Graph</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-type)">Palette</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-type)">TraceState</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-type)">ViewState</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-type)">Viewer</span><span style="color:var(--ink-2)">};</span>
+
+<span style="color:var(--code-keyword)">fn</span> <span style="color:var(--code-function)">main</span><span style="color:var(--ink-2)">()</span> <span style="color:var(--code-operator)">-&gt;</span> <span style="color:var(--code-type)">eframe</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">Result</span> <span style="color:var(--ink-2)">{</span>
+    <span style="color:var(--code-keyword)">let</span> path <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-type)">std</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">env</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">args_os</span><span style="color:var(--ink-2)">()</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">nth</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-number)">1</span><span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">expect</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"a recording's path"</span><span style="color:var(--ink-2)">);</span>
+    <span style="color:var(--code-keyword)">let</span> <span style="color:var(--code-keyword)">mut</span> state <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-type)">ViewState</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">default</span><span style="color:var(--ink-2)">();</span>
+    <span style="color:var(--code-keyword)">let</span> <span style="color:var(--code-keyword)">mut</span> opened <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-type)">None</span><span style="color:var(--ink-2)">;</span>
+    <span style="color:var(--code-keyword)">let</span> options <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-type)">eframe</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">NativeOptions</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">default</span><span style="color:var(--ink-2)">();</span>
+    <span style="color:var(--code-type)">eframe</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">run_ui_native</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"A recording"</span><span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>options<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-keyword)">move</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">|</span>ui<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>_<span style="color:var(--code-operator)">|</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">{</span>
+<span style="color:var(--code-function)">        </span><span style="color:var(--code-keyword)">let</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">(</span>viewer<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>traces<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>lanes<span style="color:var(--ink-2)">)</span> <span style="color:var(--code-operator)">=</span> opened<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">get_or_insert_with</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-operator)">||</span><span style="color:var(--code-function)"> open</span><span style="color:var(--ink-2)">(</span>ui<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">ctx</span><span style="color:var(--ink-2)">(),</span><span style="color:var(--code-function)"> </span>path<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">as_ref</span><span style="color:var(--ink-2)">()));</span>
+        <span style="color:var(--code-keyword)">let</span> palette <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-type)">Palette</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">from_visuals</span><span style="color:var(--ink-2)">(</span>ui<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">visuals</span><span style="color:var(--ink-2)">());</span>
+        <span style="color:var(--code-keyword)">let</span> graph <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-type)">Graph</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">traces</span><span style="color:var(--ink-2)">(</span>viewer<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">&amp;</span><span style="color:var(--code-keyword)">mut</span><span style="color:var(--code-function)"> </span>state<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">&amp;</span>palette<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>traces<span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">lanes</span><span style="color:var(--ink-2)">(</span>lanes<span style="color:var(--ink-2)">);</span>
+        <span style="color:var(--code-type)">egui</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">CentralPanel</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">default</span><span style="color:var(--ink-2)">()</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">show</span><span style="color:var(--ink-2)">(</span>ui<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">|</span>ui<span style="color:var(--code-operator)">|</span><span style="color:var(--code-function)"> </span>ui<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">add</span><span style="color:var(--ink-2)">(</span>graph<span style="color:var(--ink-2)">));</span>
+    <span style="color:var(--ink-2)">})</span>
+<span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--code-keyword)">fn</span> <span style="color:var(--code-function)">open</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-parameter)">ctx</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-operator)">&amp;</span><span style="color:var(--code-type)">egui</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">Context</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-parameter)">path</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--code-operator)">&amp;</span><span style="color:var(--code-type)">Path</span><span style="color:var(--ink-2)">)</span> <span style="color:var(--code-operator)">-&gt;</span> <span style="color:var(--ink-2)">(</span><span style="color:var(--code-type)">Viewer</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-type)">Vec&lt;TraceState&gt;</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-type)">Vec&lt;</span><span style="color:var(--code-keyword)">usize</span><span style="color:var(--code-type)">&gt;</span><span style="color:var(--ink-2)">)</span> <span style="color:var(--ink-2)">{</span>
+    <span style="color:var(--code-keyword)">let</span> viewer <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-type)">Viewer</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-function)">open</span><span style="color:var(--ink-2)">(</span>ctx<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span>path<span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">expect</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"a finished recording"</span><span style="color:var(--ink-2)">);</span>
+    <span style="color:var(--code-keyword)">let</span> <span style="color:var(--ink-2)">(</span>traces<span style="color:var(--ink-2)">,</span> lanes<span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">:</span> <span style="color:var(--ink-2)">(</span><span style="color:var(--code-type)">Vec&lt;</span>_<span style="color:var(--code-type)">&gt;</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-type)">Vec&lt;</span>_<span style="color:var(--code-type)">&gt;</span><span style="color:var(--ink-2)">)</span> <span style="color:var(--code-operator)">=</span> viewer<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">recording</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-operator)">|</span>r<span style="color:var(--code-operator)">|</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">{</span>
+<span style="color:var(--code-function)">        </span><span style="color:var(--code-keyword)">let</span><span style="color:var(--code-function)"> </span>analog<span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">=</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">|</span>c<span style="color:var(--code-operator)">|</span><span style="color:var(--code-function)"> matches!</span><span style="color:var(--ink-2)">(</span>c<span style="color:var(--ink-2)">,</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-type)">ChannelKind</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">Analog</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">|</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-type)">ChannelKind</span><span style="color:var(--code-operator)">::</span><span style="color:var(--code-type)">Derived</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">{</span><span style="color:var(--code-function)"> </span><span style="color:var(--code-operator)">..</span><span style="color:var(--code-function)"> </span><span style="color:var(--ink-2)">});</span>
+        <span style="color:var(--ink-2)">(</span><span style="color:var(--code-number)">0</span><span style="color:var(--code-operator)">..</span>r<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">()</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">len</span><span style="color:var(--ink-2)">())</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">partition</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-operator)">|&amp;</span>c<span style="color:var(--code-operator)">|</span><span style="color:var(--code-function)"> analog</span><span style="color:var(--ink-2)">(</span>r<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">channels</span><span style="color:var(--ink-2)">()[</span>c<span style="color:var(--ink-2)">]</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">kind</span><span style="color:var(--ink-2)">))</span>
+    <span style="color:var(--ink-2)">});</span>
+    <span style="color:var(--code-keyword)">let</span> traces <span style="color:var(--code-operator)">=</span> traces<span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">into_iter</span><span style="color:var(--ink-2)">()</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">map</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-type)">TraceState</span><span style="color:var(--code-operator)">::</span>new<span style="color:var(--ink-2)">)</span><span style="color:var(--code-operator)">.</span><span style="color:var(--code-function)">collect</span><span style="color:var(--ink-2)">();</span>
+    <span style="color:var(--ink-2)">(</span>viewer<span style="color:var(--ink-2)">,</span> traces<span style="color:var(--ink-2)">,</span> lanes<span style="color:var(--ink-2)">)</span>
+<span style="color:var(--ink-2)">}</span>
+</code></pre>
+<h2 id="rows" tabindex="-1">Rows<a class="anchor" href="#rows" aria-label="Link to this section">#</a></h2>
+<p>The traces come first, then the lanes, unless <code><span class="word">Graph::order</span></code> gives the channels' order: then the
+rows follow it, analog and digital interleaved, and those it leaves out come after. A host may
+give its whole order of channels, since a channel without a row is passed over, as the native
+viewer passes the stored view's.</p>
+<p>Each row has a handle on its lower edge in the names column. Drag it to set the row's height. With
+the handle focused, ↑ and ↓ move the edge 4 points, or 16 with Shift; Home and End give the row the
+least and greatest height it can take; and Enter or a double click gives it its default. AccessKit
+reads the handle's height with those bounds. A lane takes 24 to 400 points and is 24 until set; a
+trace takes at least 40. The heights live in <code><span class="word">ViewState::heights</span></code>, by channel, and one for a channel
+the graph has no row for is passed over.</p>
+<p>A graph whose height is fixed fills exactly that height: one given by <code><span class="word">Graph::height</span></code>, or the space
+left, which its traces take up. There, the traces share what the lanes leave in proportion to their
+heights, an unset trace taking an equal share. A trace's handle trades height with the row below it,
+so the total holds, and a last trace has none; a trace's default is an equal share. A lane's handle
+sets that lane's height, as far as the traces can give down to their least heights, and the traces
+take up the difference. Where the traces at their least leave the lanes less than their heights,
+the lanes give way, each in proportion to what it holds above 24, down to 24 points. They take
+their heights again as the graph grows. A handle moved while they give way keeps each lane at the
+height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
+makes it taller or shorter. <code>Graph::row_handles(false)</code> turns the handles off.
+<code><span class="word">Graph::least_height</span></code> gives the least the graph draws at: its rows, each lane at 24 points where
+the graph's height is fixed, the head bands of a shaped graph's groups (<a href="#shaping">Shaping</a>), the
+time axis, the key, and the lane of notes where it shows.</p>
+<p>A channel this version can't read (FORMAT.md, &quot;Unavailable channels&quot;) among the lanes keeps its
+row, with its name and &quot;unavailable to this version&quot;, and draws nothing.</p>
+<h2 id="overlaid-rows" tabindex="-1">Overlaid rows<a class="anchor" href="#overlaid-rows" aria-label="Link to this section">#</a></h2>
+<p>A recording's sidecar can overlay its analog channels (<a href="annotations.html#overlays">ANNOTATIONS.md,
+&quot;Overlays&quot;</a>), and the graph draws the traces of each overlay it
+shows in one row, at the place in the rows' order of the earliest of them. They have no rows of
+their own, and an overlay with fewer than two traces shown is a channel's row as any other.
+<code><span class="word">Graph::overlays</span></code> says which overlays draw. None, the default, draws every one the recording
+declares (<code><span class="word">Recording::overlays</span></code>), <code><span class="word">Some(&amp;[])</span></code> draws none, and a list of some of the declared ones
+draws those. The view core's <code><span class="word">Overlay</span></code> has no public constructor: a host chooses among the
+overlays a recording declares, and declares none of its own.</p>
+<p>The traces draw in the overlay's order, each over the ones before it. A trace takes the palette's
+colour for its series where it names one (<code><span class="word">Palette::series</span></code>), else its own colour from the
+sidecar, on the palette's face, else one by its place in the list: the first trace takes the
+trace's colour, as a channel's row does, and every later one <code><span class="word">ink_2</span></code>. Its dash is the sidecar's,
+else solid in the first place and in the second to fourth a pattern that means only its place
+(<code><span class="word">Palette::dashes</span></code>, else the view core's own). Where any trace lost data, the row is shaded once.</p>
+<p>The names column gives the row's label, else its traces' channel names joined by &quot; / &quot;, then a
+key: each trace's swatch, a whole period of its dash and at least 18 points long, and its name.
+Traces on one scale share the row's marks. Under scales of their own, each trace marks its range's
+two ends, stacked beside its swatch, and the column keeps room for the widest of them, so nothing
+moves as the values change. The row is never shorter than its names column needs. Its height lives
+in <code>ViewState::overlay_heights</code>, by the first channel in the overlay's list, so it holds whichever
+of the overlay's traces show.</p>
+<p>The probe reads every trace the row shows, each on a line of its own in the list's order: its
+swatch, its name, and its value or range as a channel's row reads it, or &quot;–&quot; where it holds none.
+A spot in <code><span class="word">ink</span></code> marks the point read on each trace. <code><span class="word">Reading::traces</span></code> names the channels read, a
+line each, and <code><span class="word">Reading::channel</span></code> is the first of them.</p>
+<p>The row's scale takes the gestures a trace's scale takes (<a href="#gestures">Gestures</a>). On one scale,
+the traces move as one, and zoom in as far as the finest of their resolutions allows. On scales of
+their own, a gesture moves each trace by the same share of its own range, within its own limits.
+A double click or Enter fits each trace to the values in view, and Home shows each one's whole
+range. A range the reader sets holds whichever of the row's traces show.</p>
+<h2 id="persistence-views" tabindex="-1">Persistence views<a class="anchor" href="#persistence-views" aria-label="Link to this section">#</a></h2>
+<p>A recording's sidecar can declare persistence views (<a href="annotations.html#persistence">ANNOTATIONS.md,
+&quot;Persistence&quot;</a>): a window around every occurrence of an anchor,
+laid over the others, each pixel shaded by the share of the occurrences that pass through it.
+<code>Graph::persistence(Some(id))</code> draws the table with that id in place of the graph's rows, and None,
+the default, draws the rows. As with overlays, a host chooses among the tables the recording
+declares (<code>Recording::persistences</code>) and declares none of its own.</p>
+<p>Each digital trace has a row of its own, and the analog and derived traces share one, with its
+label, a key of its traces and its scale's marks. Under scales of their own, each trace's marks
+follow its swatch, as an overlaid row's do. The time axis counts from the anchor, and a rule in
+<code><span class="word">Palette::rule</span></code> across the rows marks 0. Under the axis, the key has a line for each anchor: its
+traces' swatches and its words, which say how many occurrences are in (<code><span class="word">key_words</span></code>), what the fold
+waits for (<code><span class="word">waiting_words</span></code>), or why it refuses or failed.</p>
+<p>The fold runs on the viewer's query thread, after every other job, a slice at a time: at most 4,096
+occurrences and about <code><span class="word">STEP_PIXELS</span></code> pixels drawn, with the thread's other jobs between slices. A
+frame draws what has come. A viewer folds one table at a time, so two graphs of one viewer showing
+two tables take each other's fold, and the first frame without a table drops the fold and its image.</p>
+<p>The graph keeps the height its rows would take, and takes more only where the table needs it:
+<code><span class="word">least_height</span></code> gives the larger of the two, once the viewer has read the table. While a table shows,
+the graph changes none of the host's state. The window, the cursors, the traces' values and the
+shape are the rows', and come back as they were with None. The view keeps its own window, value
+ranges, cursors and selection, in ticks from the anchor, until another table shows or none does. It
+takes the timeline's gestures and keys inside the table's <code><span class="word">around</span></code>, and folds again 150 ms after the
+last wheel turn or key, or as a drag lets go. Home shows the whole <code><span class="word">around</span></code>, a cursor doesn't snap
+to an edge, and <code>press(Some(Key::Escape))</code> clears the view's cursors and selection.</p>
+<p><code><span class="word">Graph::shown</span></code> gives a <code><span class="word">Shown</span></code> whose <code><span class="word">persistence</span></code> is a <code><span class="word">Folded</span></code>: each anchor's count, total and key
+line, whether the fold is complete, and the view's window, cursors and selection in ticks from the
+anchor, where zero is each occurrence. While a table shows, <code><span class="word">Shown::plot</span></code> and <code><span class="word">Shown::scales</span></code> are
+the view's own. <code><span class="word">window</span></code>, <code><span class="word">y</span></code>, <code><span class="word">traces</span></code>, <code><span class="word">grid</span></code> and <code><span class="word">cursor_span</span></code> stay the rows' as they last drew,
+and <code><span class="word">reading</span></code> is None. <code><span class="word">Folded</span></code> and <code><span class="word">FoldedAnchor</span></code> are <code><span class="word">#[non_exhaustive]</span></code>, and a host builds
+neither.</p>
+<p>A table whose anchor, <code><span class="word">paint</span></code> or <code><span class="word">@&lt;id&gt;</span></code> span needs decoded items folds only under a <code><span class="word">DecodedGraph</span></code>
+(<a href="#decoding">Decoding</a>). The decode's worker feeds the fold what it decodes, and the fold starts
+again when the decode starts again. The decoded tracks keep their room and draw nothing, and the
+panel draws as it is. A plain <code><span class="word">Graph</span></code> refuses such a table in the view crate's <code><span class="word">NO_DECODE</span></code> words. A
+graph that <code><span class="word">shaping</span></code> shows with a channel moved refuses any table in its <code><span class="word">MOVED</span></code> words, since the
+fold reads the recording as converted. A table whose grid is past the side a texture holds refuses
+too, and says so.</p>
 <h2 id="the-viewer" tabindex="-1">The viewer<a class="anchor" href="#the-viewer" aria-label="Link to this section">#</a></h2>
-<p><code><span class="word">Viewer::open</span></code> opens a finished recording at a path. <code><span class="word">Viewer::live</span></code> opens one that a writer in the
+<p><code><span class="word">Viewer::open</span></code> opens a finished recording at a path. <code><span class="word">Viewer::open_bytes</span></code> opens one from the <code><span class="word">Bytes</span></code>
+an opener gives, as a recording inside a zip or one read over HTTP needs, with a sidecar in place of
+the bundled annotations where you give one. <code><span class="word">Viewer::live</span></code> opens a recording that a writer in the
 same process is still writing, from the writer's snapshot, and <code><span class="word">Viewer::update</span></code> takes each newer
 snapshot. When the writer finishes the file, or a compacted copy replaces it, <code><span class="word">Viewer::reopen</span></code> opens
-the file at the path again, finished, and the view stays as it was. A <code><span class="word">Viewer</span></code> is <code><span class="word">Send</span></code> and <code><span class="word">Sync</span></code>,
-so you can open it off the UI thread and hand it over, or call it from your file thread.</p>
+it again, finished, from the path or by calling the opener again, and the view stays as it was. A
+<code><span class="word">Viewer</span></code> is <code><span class="word">Send</span></code> and <code><span class="word">Sync</span></code>, so you can open it off the UI thread and hand it over, or call it
+from your file thread.</p>
 <p>A viewer keeps decoded data in a cache: index pages, blocks and overview blocks, letting the least
 recently used go first. It holds about 256 MiB unless <code>ViewerOptions::cache_bytes</code>, given to
-<code><span class="word">Viewer::open_with</span></code> or <code><span class="word">Viewer::live_with</span></code>, says otherwise, and <code><span class="word">reopen</span></code> keeps that budget. A
-recording followed as it's written fills the cache with the tail's blocks, each decoded as the next
-answer reads it, until it reaches its budget. With the default, that's about 160 seconds into a
-verge capture at 100,000 samples a second.</p>
+<code><span class="word">Viewer::open_with</span></code>, <code><span class="word">Viewer::open_bytes</span></code> or <code><span class="word">Viewer::live_with</span></code>, says otherwise, and <code><span class="word">reopen</span></code> keeps
+that budget. A recording followed as it's written fills the cache with the tail's blocks, each
+decoded as the next answer reads it, until it reaches its budget. With the default, that's about 160
+seconds into a verge capture at 100,000 samples a second.</p>
 <p>A compaction renames a copy over the file, and Windows refuses that while the file is open. So
 <code><span class="word">Viewer::release</span></code> lets go of the file first. It cancels the query under way and runs none until
 <code><span class="word">reopen</span></code>, while the graph draws the answer it holds, moved to the window on screen. Meanwhile,
@@ -111,26 +252,36 @@ carries on live.</p>
 that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the first
 answer arrives, the graph and the strip draw a sketch of the first query from each channel's
 coarsest level. A finished file's footer holds that level, so the first frame waits on nothing past
-the footer. From that frame on, the graph keeps room for the marker labels whenever the recording
-has markers, read or not.</p>
+the footer. That frame also settles whether the graph shows the lane of notes by default: it does
+where the recording has annotations then, read or not (<a href="#the-lane-of-notes">The lane of notes</a>).</p>
 <p>A graph following a recording as it's written draws every frame. After each snapshot the viewer
 answers the last request again itself, at once, whatever its window: it keeps the columns of the
 answer it holds before the first tick the snapshot changed, and reads only from there. A followed
 window ends at the now the graph gave it last.</p>
-<p>The graph asks again only when what it asks changes, or when the window has moved past what the
-answer covers; there's no timer. A change of the channels drawn is asked at once. Any other change
-waits only for a request of the graph's own that's under way, so a pan draws its answers as they
-come rather than cancelling each one. Such a change does cancel a snapshot's follow-up, which the
-next snapshot runs again. An answer covers its window and at least a width either side, so a moving
-now alone asks nothing: the graph draws the answer it holds, moved to the window on screen, and the
-trace scrolls every frame. A followed window's columns sit at fixed ticks, so its answer's window
-ends a whole column on, and now scrolls the picture between columns.</p>
+<p>The graph asks again when what it asks changes, or when the window has moved past what the answer
+covers. A change of the channels drawn is asked at once. Any other change waits only for a request
+of the graph's own that's under way, so a pan draws its answers as they come rather than cancelling
+each one. Such a change does cancel a snapshot's follow-up, which the next snapshot runs again. An
+answer covers its window and at least a width either side, so a moving now alone asks nothing: the
+graph draws the answer it holds, moved to the window on screen, and the trace scrolls every frame. A
+followed window's columns sit at fixed ticks, so its answer's window ends a whole column on, and now
+scrolls the picture between columns. A query that failed is asked again three seconds after a frame
+first draws the failure, while nothing else asks, and the graph asks egui for a frame when it's due.</p>
 <p><code><span class="word">Viewer::answer</span></code> gives the latest answer, with the window's and the selection's statistics for your
 panel. <code><span class="word">Viewer::busy</span></code> says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
 answer is of the last snapshot given, unless <code><span class="word">Viewer::failure</span></code> says why not. <code><span class="word">Viewer::failure</span></code> says
-why the last query or snapshot failed. <code><span class="word">Viewer::recording</span></code> reads the recording itself, for what it
-says of the whole capture: samples lost, gaps, sources and markers.</p>
+why the last query or snapshot failed. A query's failure stays until a query's answer lands, a retry
+under way included, so a host can show it as a notice. <code><span class="word">Viewer::recording</span></code> reads the recording
+itself, for what it says of the whole capture: samples lost, gaps, sources and markers.</p>
+<p><code><span class="word">Viewer::annotate</span></code> reads the recording's annotations from a sidecar in place of those it has, or,
+given None, the ones the file bundles. It opens the recording again over the same file and cache:
+its trailer and footer are read again, and its blocks come from the cache. It returns once the
+query thread holds the new recording: from then on <code><span class="word">recording</span></code> and every query read the new
+annotations, and the graph asks again for its view. A query under way can hold it up, so call it
+off the UI thread; the graph draws meanwhile. A sidecar that doesn't fit the recording, a file its
+writer hasn't finished, or a viewer <code><span class="word">release</span></code> let go of returns an error, and the viewer keeps the
+annotations it had.</p>
 <h2 id="a-recording-being-written" tabindex="-1">A recording being written<a class="anchor" href="#a-recording-being-written" aria-label="Link to this section">#</a></h2>
 <p>What you do for a viewer of a recording that its writer is still writing:</p>
 <ul>
@@ -162,7 +313,8 @@ beside it while the viewer reads the original, then <code><span class="word">rel
 and <code><span class="word">reopen</span></code>. Windows refuses the rename while the viewer holds the file.</li>
 </ul>
 <h2 id="the-view-the-host-keeps" tabindex="-1">The view the host keeps<a class="anchor" href="#the-view-the-host-keeps" aria-label="Link to this section">#</a></h2>
-<p>A <code><span class="word">ViewState</span></code> holds the window, the value range, the selection and whether a drag selects. The
+<p>A <code><span class="word">ViewState</span></code> holds the window, the value range, the selection, whether a drag selects, the
+rows' heights the reader set, and the focused note. The
 window follows the recording's end, or stays where it was put. The value range fits what the window
 shows, or stays where it was moved. The graph and the strip change the state as the reader moves
 them, and you can change it too. A pan, a zoom or a selection gives the window a place of its own,
@@ -182,8 +334,9 @@ followed window ends at the later of now and the data's end. Nothing is drawn be
 and now: the trace and the lanes stop where the data does. A finished recording takes no now.</p>
 <h2 id="what-the-graph-draws" tabindex="-1">What the graph draws<a class="anchor" href="#what-the-graph-draws" aria-label="Link to this section">#</a></h2>
 <ul>
-<li>The trace, a band from each column's least to its greatest value; zoomed in far enough, each
-sample, held for its time, with a dot once the samples stand apart.</li>
+<li>The trace, a band from each column's least to its greatest value; zoomed in far enough, a
+straight line from each sample to the next, with a dot on each once the samples stand apart. A
+NaN sample and a pause break the line, and a sample joined to neither neighbour is a dot.</li>
 <li>A column that touches lost time draws pale, and so does a sample where the flag channel (such
 as <code><span class="word">under_range</span></code>) is high. Lost time is shaded at least a pixel wide, so a loss stays visible
 at every zoom. A pause only breaks the trace.</li>
@@ -201,11 +354,13 @@ within a device pixel: one line at its middle, so a short pulse reads alike wher
 columns fall. A line with neighbours near is faded towards the shade their spacing gives; a
 pulse counts no pulse as a neighbour, so pulses near each other stay full ink. The view core's
 <code><span class="word">shade</span></code> module holds the model, which the web's drawing ports.</li>
-<li>Marker lines, with their labels in up to three rows across the plot's top. A fitted value
-range keeps those rows clear once the recording has a marker.</li>
+<li>Over the first row, the lane of notes (<a href="#the-lane-of-notes">below</a>).</li>
 <li>The selection, washed across the plot and the lanes.</li>
-<li>The time axis and two value labels, with the digits their source carries and no more, both
-value labels in one unit.</li>
+<li>The time axis and the value labels, in one unit and with the digits their source carries and no
+more. At a channel's whole range they sit at its two ends, as the web view's do. Zoomed or
+fitted, they sit at round values near the top and bottom of the range, on a step no finer than
+the channel's resolution: two, one where the range holds a single such value, and none where it
+holds none.</li>
 <li>Where an annotation paints a channel (<a href="annotations.html#roles">ANNOTATIONS.md, &quot;Roles&quot;</a>), that
 stretch of the trace or the lane in the role's look: its colour, its weight added to the line
 weight, and its dash, in line widths. A dash starts where its stretch starts, and again after a
@@ -218,24 +373,53 @@ recording declares a role, so the plot keeps its height as the reader moves. A r
 declares none has no key and no room for one.</li>
 <li>At the time axis's right end, while the recording is being written, a Live toggle: filled in
 ink while the window follows, outlined while it doesn't, in one place and one size either way.
-A press, or Space or Enter while it has the focus, stops following at the window drawn, or
+A click, or Space or Enter while it has the focus, stops following at the window drawn, or
 follows again at its span. It shows a followed window the host sets from the next frame, and
 makes the response <code><span class="word">changed()</span></code> when it toggles. AccessKit reads it as a toggled button.</li>
-<li>Near a marker's line, over the plot and the lanes, the pointer reads the marker: its time at
-the recording's tick, then its number and label.</li>
 </ul>
 <p>A dash whose period comes to less than a device pixel, as a tiny <code><span class="word">line_weight</span></code> makes it, draws
 solid.</p>
-<p>A graph from <code><span class="word">Graph::lanes_only</span></code> draws its lanes, a band above them for the markers' labels where
-the recording has markers, and the time axis: no trace, no value axis, and no flag. Its height is
-what those take unless the host gives one. It has no strip either: the strip is the trace's
-overview, so a view of digital channels alone has none.</p>
+<p>A graph from <code><span class="word">Graph::lanes_only</span></code> draws its lanes, the lane of notes over them where it shows, and
+the time axis: no trace, no value scale, and no flag. Its height is what those take unless the host
+gives one. It has no strip either: the strip is the trace's overview, so a view of digital channels
+alone has none.</p>
 <p>While a query runs, the graph draws the latest answer moved to the window on screen. An answer
 covers the window and a width either side, so a pan draws at once and a zoom stretches what is
 held. Past that, the trace comes from the strip's columns and each lane from its own columns over
 the extent, which the graph asks for with every query, so no column goes blank. A column of those
 that the answer's span cuts draws the levels of its part outside the span, read again, not the
 whole column's. A drag never waits for a query.</p>
+<h2 id="the-lane-of-notes" tabindex="-1">The lane of notes<a class="anchor" href="#the-lane-of-notes" aria-label="Link to this section">#</a></h2>
+<p>Over the first row, a trace or a lane, the graph keeps a lane for the recording's annotations:
+three sub-lanes, each a label's row with room for a bracket. <code><span class="word">Graph::notes</span></code> says when. With
+<code><span class="word">Notes::Annotated</span></code>, the default, the lane shows where the recording has annotations at the graph's
+first frame, a decode's aliases of decoded items among them, and keeps to that, so it never comes
+or goes under the reader. <code><span class="word">Notes::Always</span></code> shows it whatever the recording holds, for a recording a
+writer adds annotations to later, and <code><span class="word">Notes::Never</span></code> leaves it out. Shown, the lane keeps its
+height whatever the window holds.</p>
+<p>The lane takes the annotations that meet the window, a span from before it too, that lie on a
+channel shown or on every channel and have a label or paint nothing, as the view core's
+<code><span class="word">MarkerQuery::notes</span></code> gives them; and the aliases a decode resolves whose anchors lie in the window
+(<a href="#decoding">Decoding</a>). A span is a bracket over its ticks and a point a tick. A point's label
+sits beside its tick, an alias's beside its anchor, and a span's over its middle, cut short where
+its neighbours leave less room. The notes go into the sub-lanes in time order, each into the one
+free longest, across the whole window. A note no sub-lane has room for is left out. So is each of
+a run of spans narrower than a point in one sub-lane, but for the last to start in each point:
+they overlap there anyway. The names column beside the lane says how many it leaves out:
+&quot;37 more&quot;. The pointer over that count says &quot;Zoom in or use the list&quot;. Where no annotation lies
+on a channel shown, anywhere in the recording, the lane says the host's words,
+<code><span class="word">Graph::empty_notes</span></code>; with none given, it says nothing. The aliases a decode resolves count
+wherever their anchors are, and an annotation that names no channel lies on every one.</p>
+<p>The pointer within 3 points of a note washes it, and a tooltip gives its time at the recording's
+tick, then its words; an alias's says where it stands. A click on a note shows it, as the web view's
+label click does. The window goes to a quarter of a span's length either side of it, or for a point
+to the larger of ten of the closest span the view shows and a two-thousandth of the recording, held
+inside the recording and eased there. The note becomes the focused one, <code><span class="word">ViewState::note</span></code>, and
+<code><span class="word">Shown::clicked_note</span></code> gives its id, its cursor and its span in the frame of the click. With
+<code><span class="word">Graph::cursors</span></code>, a click between notes places a cursor where it is, snapped to no edge; without,
+it does nothing. The focused note draws in <code><span class="word">ink</span></code>, the others in <code><span class="word">ink_2</span></code>, and the focused and the
+hovered note have their bounds ruled across the rows in <code><span class="word">hair</span></code>. <code>Graph::note_rules(true)</code> rules
+every note's, as the web's inset does, and washes the hovered span across the rows.</p>
 <h2 id="the-probe" tabindex="-1">The probe<a class="anchor" href="#the-probe" aria-label="Link to this section">#</a></h2>
 <p>The probe reads the row under the pointer. It reads the answer the graph holds, so nothing in a
 frame waits on a query.</p>
@@ -273,28 +457,26 @@ figures read meanwhile. A graph handed another <code><span class="word">Viewer</
 old one measured.</li>
 <li><strong>Where it sits.</strong> The reading sits beside the row it reads, on the side toward the middle of the
 rows. A measured pulse's is centred under the pulse. Any other sits beside the pointer's x, as far
-from it on either side. It takes the side away from a marker's tooltip where one shows, else the
-left, or the right where the left has no room on screen, and the neighbour it covers stays in view
-at the pointer. It never covers the row it reads, but may cover a neighbour. A row is tall when it
-is at least three times as tall as the tallest reading it gives: on the trace a value, and the
-flag word's line where the host names one; on a lane a measured pulse's six lines. In a tall row,
-whatever it reads, the reading sits inside the part of the row on screen at the pointer's height,
-beside the pointer on the side on screen, moved up or down to clear the trace there. Where the
-trace leaves no clear place on either side, it sits beside the row as in a short one. Where no
-side of the row has room inside the graph, it goes on one line beside the row, or over the time
-axis clear of the Live toggle: in a graph of the trace alone, that is where a reading the trace
-leaves no room for goes. Wherever it goes, it stays inside the part of the graph on screen, the
-graph's rect within the <code><span class="word">Ui</span></code>'s clip, at its left or top where it is wider or taller than that
-part, so a graph in a scroll area keeps it on screen. It is painted over everything else, so it
-takes no room. Its ground is the palette's <code><span class="word">surface</span></code> with a <code><span class="word">hair</span></code> edge. Its first line is in
-<code><span class="word">ink</span></code> and the rest in <code><span class="word">ink_2</span></code>, its figures tabular, and a level word as wide as &quot;high&quot;.</li>
+from it on either side. It takes the left, or the right where the left has no room on screen, and
+the neighbour it covers stays in view at the pointer. It never covers the row it reads, but may
+cover a neighbour. A row is tall when it is at least three times as tall as the tallest reading it
+gives: on the trace a value, and the flag word's line where the host names one; on a lane a
+measured pulse's six lines. In a tall row, whatever it reads, the reading sits inside the part of
+the row on screen at the pointer's height, beside the pointer on the side on screen, moved up or
+down to clear the trace there. Where the trace leaves no clear place on either side, it sits
+beside the row as in a short one. Where no side of the row has room inside the graph, it goes on
+one line beside the row, or over the time axis clear of the Live toggle: in a graph of the trace
+alone, that is where a reading the trace leaves no room for goes. Wherever it goes, it stays
+inside the part of the graph on screen, the graph's rect within the <code><span class="word">Ui</span></code>'s clip, at its left or
+top where it is wider or taller than that part, so a graph in a scroll area keeps it on screen. It
+is painted over everything else, so it takes no room. Its ground is the palette's <code><span class="word">surface</span></code> with a
+<code><span class="word">hair</span></code> edge. Its first line is in <code><span class="word">ink</span></code> and the rest in <code><span class="word">ink_2</span></code>, its figures tabular, and a level
+word as wide as &quot;high&quot;.</li>
 <li><strong>Around it.</strong> A lane read is washed across the plot in <code><span class="word">wash</span></code>, and its name is drawn in <code><span class="word">ink</span></code>.
 A tall row isn't washed, wherever the reading sits; in a graph that is the trace, which has no
-name drawn. The marker within reach of the pointer is washed too. Where markers sit closer than
-the pointer's reach, that is the first of them, and its tooltip is the only one asked for, so
-the tooltip showing names the marker washed.</li>
-<li><strong>When it hides.</strong> The reading hides while a drag holds the graph: a pan, a select drag or a
-value-axis drag. It comes back when the drag ends. An ease, a scroll and a zoom step read again
+name drawn.</li>
+<li><strong>When it hides.</strong> The reading hides while a drag holds the graph: a pan, a select drag or a drag
+on a value scale. It comes back when the drag ends. An ease, a scroll and a zoom step read again
 every frame instead. A drag, a move of the window by the reader, or a zoom step's ease ends a
 rest and cancels its measurement, so nothing lands from it.</li>
 </ul>
@@ -303,31 +485,169 @@ row's name, then the lines, &quot;SWCLK: low 627 ns, period 1.274 µs, ...&quot;
 <code><span class="word">get_by_label_contains</span></code> finds. <code><span class="word">Graph::probe(false)</span></code> turns the probe off: no reading, no marks,
 no spot, no wash and no node. Nothing the probe does resizes the graph.</p>
 <h2 id="gestures" tabindex="-1">Gestures<a class="anchor" href="#gestures" aria-label="Link to this section">#</a></h2>
-<p>Drag or scroll to move along time; ctrl-scroll or pinch to zoom it. Zooming out stops at the whole
-recording, and never narrows a window the host set wider than it. A vertical drag or scroll past 12
-points takes the value range off the fit and moves it; a drag along the value axis zooms it; a
-double click fits it again. A graph of lanes alone has no value range to move. With <code><span class="word">select_mode</span></code>, a
-drag selects.</p>
-<p>A zoom step sets the host's window to where the view is going at once, so the response is
-<code><span class="word">changed()</span></code> once for each step, and the graph eases the window it draws there over 150 ms, quick at
-first. The step's query goes out in that frame, by the usual rule, and until its answer lands the
-graph draws what it holds mapped onto the window drawn, as for any query. A step during an ease goes
-on from where the last one was going, from the window drawn. A pan during an ease moves on from
-where it was going, at once. The graph eases only toward the window it set itself: a window the host
-sets is drawn at once, and a host that states the same window every frame, as one following a
-recording might, stops nothing. If your reader asked for less motion, pass <code><span class="word">Graph::motion(false)</span></code>
-and each step jumps. The graph doesn't read the platform's setting.</p>
+<p>The wheel over the plot zooms time about the pointer, as Ctrl or Cmd with the wheel and a pinch do.
+Shift with the wheel, a sideways swipe and a drag move along time, held inside the recording where
+the window fits there, as the arrows are; a drag over the whole recording moves nothing. While the
+recording is being written, the recording so far runs to the host's now where that is past the data.
+A decode's tracks under the graph (<code><span class="word">Graph::decoded</span></code>) take the wheel as the plot does. Zooming out
+stops at the whole recording, and never narrows a window the host set wider than it. Over the names
+column, left of the plot and the tracks, the graph leaves the wheel in the <code><span class="word">Ui</span></code>'s input, so a scroll
+area around the graph scrolls there; a value scale in it is the exception (below).</p>
+<p>A drag along the time axis, or a Shift-drag on the plot's traces and lanes or on a decode's
+tracks, selects the span it crosses, as the web view's do, and so does any drag with <code><span class="word">select_mode</span></code>.
+Without Shift, a drag on the tracks moves along time, as on the plot. A click on the axis places no
+cursor. As the pointer comes onto the axis, or clicks it, the plot says how to select for two
+seconds, until a drag has selected in any graph of the app. A drag that moves neither the window
+nor a trace's values says to Shift-drag. A press on the Live toggle stays the toggle's: a drag from
+it selects nothing, moves nothing and leaves the focus where it was, and the pointer coming onto the
+axis there says nothing.</p>
+<p>The wheel zooms at once. For a graph inside a scrolling area, <code>Graph::wheel_after_press(true)</code> takes
+the web view's rule instead: the wheel zooms once the reader has pressed in the graph or its
+tracks, until the pointer leaves them, and stays in the input until then, over a value scale too.
+Ctrl or Cmd with the wheel zooms either way.</p>
+<p>A trace's value scale, beside it in the names column, zooms and moves its values on its own:</p>
+<ul>
+<li><strong>Zoom.</strong> The wheel over the scale, Ctrl or Cmd with it, or a pinch there zooms the values about
+the pointer.</li>
+<li><strong>Move.</strong> A drag on the scale moves them. Once they are zoomed in from the channel's whole range,
+a drag on the trace moves them up and down as well as along time; until then it moves time alone.</li>
+<li><strong>Fit.</strong> A double click on the scale fits it to the values in view again (<code><span class="word">Y::Fit</span></code>). A double
+click on the plot fits nothing.</li>
+<li><strong>Keys.</strong> Each scale is a Tab stop after the plot, and a press on it gives it the focus. With the
+focus, ↑ and ↓ move it an eighth of its span, or half with Shift; + and − zoom it about its
+middle; Enter fits it to the values in view; and Home shows the channel's whole range. A key held
+with Alt, Ctrl or Cmd is left to the host.</li>
+</ul>
+<p><code>Graph::value_gestures(false)</code> turns all of that off, for a host whose values stay fitted. No scale
+then takes the wheel, a pinch, a drag, a double click or a key, and none is a Tab stop: the wheel
+over a scale is left in the <code><span class="word">Ui</span></code>'s input, as over the rest of the names column, and <code><span class="word">Shown::scales</span></code>
+lists none. A drag on the plot moves time alone, and Home, on the plot or pressed by the host, shows
+the whole recording and leaves each trace's <code><span class="word">Y</span></code> as it is. A trace's values change only as the host
+sets them. Each scale keeps its labels, and its AccessKit node names its range and no keys. The
+switch holds for the frame the graph is built in and nothing keeps it, so a host that turns it off
+once a gesture fits a trace takes no gesture from the next frame.</p>
+<p>A channel's whole range is its least and greatest values over the recording, reaching zero where the
+graph has <code><span class="word">include_zero(true)</span></code>, out to round steps no finer than its resolution, as the web view
+gives it. An overlaid row's on one scale is the range over all its traces, rounded once by the
+finest resolution among them. A scale keeps its middle inside that range, zooms out to four times
+it, and zooms in no further than four steps of the instrument's resolution. Until the graph's first
+answer gives the range, Home does nothing and the values in view stand in for it. A graph of lanes
+alone has no value scale.</p>
+<p>The plot is a Tab stop too, and a press on it or on a decode's tracks gives it the focus. The
+tracks aren't Tab stops themselves. With the focus it takes the web view's keys:</p>
+<ul>
+<li><strong>Move.</strong> ← and → move the window an eighth of its span, or half with Shift, kept inside the
+recording where it fits there. Held down, the window glides on as the key repeats.</li>
+<li><strong>Zoom.</strong> ↑ and + zoom in by 1.6 about the window's middle, ↓ and − zoom out.</li>
+<li><strong>Fit.</strong> Home shows the whole recording, followed, and each trace at its channel's whole range.
+While the recording is being written, each trace fits its values instead (<code><span class="word">Y::Fit</span></code>), so it
+grows with the recording; a focused scale's Home still fixes its whole range.</li>
+<li><strong>Cursors.</strong> With <code><span class="word">Graph::cursors</span></code>, Enter places A at the window's middle, then B, as a click
+does but snapping to no edge; Shift and Enter places B there, keeping A, or A where none is.
+Escape clears the cursors and the selection.</li>
+<li><strong>Decoded items.</strong> Under a decode's tracks (<code><span class="word">Graph::decoded</span></code>), Enter selects the decoded item
+under cursor A instead, placing A at the middle where none is, or under the middle without
+cursors: the topmost track's, and on it the topmost row's. Where a crowded track counts items
+there, it zooms in on them first, as a click on the column does, and selects once one is drawn.
+Where there is none, the plot says so.</li>
+</ul>
+<p>A key held with Alt, Ctrl or Cmd is left to the host. When the plot takes the focus after a key
+press or an AccessKit action, not a pointer press, as a page's <code><span class="word">:focus-visible</span></code> has it, a hint over
+the rows names the keys this graph takes for five seconds, or until a key is pressed there. That
+holds whichever frame the focus moves in, the host's own <code><span class="word">request_focus</span></code> included: the graph adds
+an egui plugin that watches the input. A graph without cursors names no Enter or Esc. The hint, and
+a track grip's tooltip, draw the arrows where their font has them, and say them in words where it
+doesn't, as egui's own proportional fonts don't; the desktop face's fonts have them.
+<code><span class="word">Graph::press</span></code> takes a key for the reader as the focused plot takes it, for a menu item that does
+what its key does, as the native viewer's View menu does. <code><span class="word">Cursors::place_at</span></code> places the next
+cursor at a tick, as Enter does.</p>
+<p>A focused scale or plot takes its keys out of the input as the graph draws, so a host that answers
+Home itself reads it after the graph and presses it for the next frame (<code><span class="word">Graph::press</span></code>), as the
+native viewer does. The graph draws no focus ring on the plot, a scale or a row's height handle:
+draw one as for your other widgets. A handle's focus is its edge itself, a line, so a ring drawn
+round it hugs the edge. A host that scrolls with the wheel over the names column leaves out where
+<code><span class="word">Graph::shown</span></code> says the scales lay (<code><span class="word">Shown::scales</span></code>), as the native viewer does.</p>
+<p>Following a recording as it is written, a zoom by the wheel or a key keeps following at the new
+span, and a pan by a drag, the wheel or a key stops following, as a selection does.</p>
+<p>A zoom step, by the wheel or a key, and an arrow's move set the host's window to where the view is
+going at once, so the response is <code><span class="word">changed()</span></code> once for each, and the graph eases the window it
+draws there over 150 ms, quick at first. The step's query goes out in that frame, by the usual
+rule, and until its answer lands the graph draws what it holds mapped onto the window drawn, as for
+any query. A step during an ease goes on from where the last one was going, from the window drawn.
+A pan by a drag or the wheel during an ease moves on from where it was going, at once. The graph
+eases only toward the window it set itself: a window the host sets is drawn at once, and a host that
+states the same window every frame, as one following a recording might, stops nothing. If your
+reader asked for less motion, pass <code><span class="word">Graph::motion(false)</span></code> and each step jumps. The graph doesn't
+read the platform's setting. A step jumps too while the graph's own last three frames each took
+longer than a frame at 60 Hz.</p>
 <p>The strip has a time axis along its foot. A click or a drag on it centres the window. A handle
 at each end of the window drags that end, at least one tick short of the other.</p>
+<h2 id="shaping" tabindex="-1">Shaping<a class="anchor" href="#shaping" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">Graph::shaping</span></code> shapes the rows as the web view's shaping editor does, from a <code><span class="word">ShapeState</span></code> the host
+keeps as it keeps a <code><span class="word">ViewState</span></code>. The state holds each channel's move along the axis, in ticks, later
+where positive (<code><span class="word">offset</span></code>, <code><span class="word">set_offset</span></code>), and the span of its own data it keeps, in its own ticks
+before the move (<code><span class="word">keep</span></code>, <code><span class="word">set_keep</span></code>). Each row draws at its channel's move, and the parts of its
+data outside the kept span fade under the surface.</p>
+<p><code><span class="word">ShapeState::set_steps</span></code> gives each channel's step: the axis ticks one tick of its source spans, as
+in a merge, where a slower recording's tick spans several of the merge's. A channel's own move then
+lands on a whole number of its source's ticks, as Save writes it (<code><span class="word">landed</span></code>): <code><span class="word">set_offset</span></code>, a drag
+and the keys all land there, and a key steps a whole number of its source's ticks. A group's
+alignment takes any tick. Without steps, as for a capture, a move takes any tick.</p>
+<p>A grip at the left of each row's name moves its channel. A drag sideways moves it in time, an edge
+of it landing on another row's edge shown within 6 points unless Alt is held, and a drag up or down
+over another row moves its row there. A bar at each end of the kept span trims it: a drag moves that
+end, landing on the channel's own edge shown within 6 points, else on the nearest whole tick. An
+edge is shown where the answer held reads the channel's columns from its edges, so a window too
+crowded for that snaps to none. With a grip's focus, ← and → move the channel about a point's worth,
+ten with Shift, and ↑ and ↓ move its row; with a bar's, ← and → move its end, and Home a start bar
+and End an end bar back to the data's own. A grip washes under the pointer and draws its own ring in
+ink with the keys' focus, and a bar shows at full ink while it is pointed at, dragged or focused.
+AccessKit reads a grip as a group named for what it moves and where that lies now, and a bar as a
+slider at its end's time. A derived channel's row, an overlaid row and the row of a channel this
+version can't read have neither.</p>
+<p>The graph changes the host's <code><span class="word">ShapeState</span></code> itself and says what a frame changed in
+<code><span class="word">Shown::shape_change</span></code>: <code><span class="word">ShapeChange::Moved</span></code>, <code><span class="word">Trimmed</span></code>, <code><span class="word">Reordered</span></code> or <code><span class="word">Aligned</span></code>, one a frame. A
+frame that both moves a row's channel and its row says it reordered it. The rows stay in the host's
+<code><span class="word">Graph::order</span></code>: a row moves among them once the host puts its channel where <code><span class="word">Reordered</span></code> says, and
+its grip stays under the pointer meanwhile.</p>
+<p><code><span class="word">ShapeState::set_groups</span></code> puts channels in groups, as a merge's recordings are. A band with each
+group's name heads each run of its rows in the host's order, and a channel's grip moves its row only
+among its group's rows. Every channel of a group draws at the group's alignment on top of its own
+move (<code><span class="word">align</span></code>, <code><span class="word">set_align</span></code>). A grip on each group's first band aligns the group: a drag sideways
+moves it by the ticks the pointer crosses, an edge of it landing on another row's edge shown within
+6 points, and on its let-go within 24, unless Alt is held. Beside the pointer it says the alignment,
+and held at the plot's edge, or past it, it scrolls the window that way. With its focus, ← and →
+move the group about a point's worth, ten with Shift. It comes before its rows' grips in the focus
+order, and reports <code><span class="word">ShapeChange::Aligned</span></code>. <code><span class="word">ShapeState::moves</span></code> gives every channel moved with its
+whole move, its own and its group's alignment, and <code><span class="word">clear</span></code> puts every channel back where the
+recording has it, keeping the groups.</p>
+<p>A frame whose moves differ from those the graph last gave its viewer gives them, and the viewer
+reads its recording moved (<code><span class="word">Recording::moved</span></code>) from its next query on; while a drag holds a grip or
+a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its
+channel's move since, with a note or a paint on that one channel, so a drag never waits for a query.
+The probe reads none of those rows meanwhile, nor anything while a grip or a bar drags.</p>
+<p>A decode opens the recording through its own opener, apart from the graph's viewer. To decode the
+channels moved, as the native viewer does, open the recording moved in the decode's opener and
+call <code><span class="word">Decode::restart</span></code> once the moves settle: at a drag's let-go, a key's release or a typed move.</p>
+<p><code><span class="word">Graph::names</span></code> shows the channels listed under names the host gives, in the names column, the
+probe's reading, AccessKit's labels and the decoder dialog's channel choosers and words, as the web
+view shows a name as it is typed. Where two channels would show under one name, the dialog's words
+name them by their own. What names a channel to the recording keeps its own name: the lane of
+notes takes the annotations on it, a row draws the paints on it, and a decoder reads it.</p>
+<p>The grips' words, what AccessKit reads of a grip and what a group's grip says beside the pointer,
+are held to <code>testdata/view/shape.json</code>, which the web's shaping editor reads too.</p>
 <h2 id="the-palette" tabindex="-1">The palette<a class="anchor" href="#the-palette" aria-label="Link to this section">#</a></h2>
 <p>Every colour, font, opacity and line weight comes from your <code><span class="word">Palette</span></code>, and the crate has none of its
 own. Start from <code><span class="word">Palette::from_visuals</span></code>, which takes the colours from your egui theme, as the web's
 elements take the system's colours on a page without tokens, and the web's opacities and line
-weight. Then set what your own tokens give. A <code><span class="word">Palette</span></code> can't be built any other way, because a
-later version may add a field. <code><span class="word">line_weight</span></code>, in points, draws the trace's lines and the lanes'
-levels and edges, 1.5 from <code><span class="word">from_visuals</span></code>. verge keeps that weight and fills the colours and fonts
-from its design tokens. The demo reads the project's tokens from <code><span class="word">site/tokens.css</span></code>, in the day and
-the night face.</p>
+weight. Then set what your own tokens give. A <code><span class="word">Palette</span></code> can't be written out field by field,
+because a later version may add a field. <code><span class="word">line_weight</span></code>, in points, draws the trace's lines and the
+lanes' levels and edges, 1.5 from <code><span class="word">from_visuals</span></code>. verge keeps that weight and fills the colours and
+fonts from its design tokens.</p>
+<p>With the <code><span class="word">face</span></code> feature, <code><span class="word">Palette::from(&amp;Face)</span></code> takes a face of escapement-tickwave-desktop, the
+project's day or night: its colours, its figures and code fonts for the figures and labels, and
+<code><span class="word">from_visuals</span></code>' opacities and line weight. Its fonts are the ones that crate's <code><span class="word">install</span></code> adds, so
+install them before drawing. The demo and the native viewer draw with it.</p>
 <p><code><span class="word">trace</span></code> is the trace's colour and the lanes'. None, as <code><span class="word">from_visuals</span></code> leaves it, takes the colour
 the recording stores (<a href="annotations.html#the-stored-view">ANNOTATIONS.md, &quot;The stored view&quot;</a>) on
 the face <code><span class="word">dark</span></code> names, else <code><span class="word">ink</span></code>. <code><span class="word">from_visuals</span></code> sets <code><span class="word">dark</span></code> from the theme. <code><span class="word">roles</span></code> holds the
@@ -336,6 +656,15 @@ win over the role's declaration, as a page's <code><span class="word">--tickwave
 outside 0 to 4, or a dash outside the bounds a declaration's is held to, is left to the declaration,
 and <code><span class="word">Dash::Solid</span></code> draws a dashed role solid. A role's colour that neither gives comes from its place
 among the declared roles: the first takes the trace's, the rest <code><span class="word">ink</span></code>.</p>
+<p><code><span class="word">series</span></code> holds the host's colour for each series an overlaid trace may name, as a page's
+<code><span class="word">--series-&lt;name&gt;</span></code> tokens do, over the trace's own colour. <code><span class="word">dashes</span></code> holds the host's line patterns
+by token name, <code><span class="word">--dash-overlay-2</span></code> to <code><span class="word">--dash-overlay-4</span></code>, in points at a 2 point line, for the
+traces in the second to fourth places of an overlay that give no dash; where it has none, the view
+core's own values draw (<a href="#overlaid-rows">Overlaid rows</a>). <code><span class="word">from_visuals</span></code> leaves both empty, and
+<code><span class="word">Palette::from(&amp;Face)</span></code> fills them from the desktop face's tokens.</p>
+<p><code><span class="word">rule</span></code> draws a persistence view's anchor rule (<a href="#persistence-views">Persistence views</a>): the face's
+rule colour, the design system's <code><span class="word">--rule</span></code>, or from <code><span class="word">from_visuals</span></code> the text colour mixed into the
+panel's, further toward the text than <code><span class="word">hair</span></code>.</p>
 <h2 id="the-stored-view" tabindex="-1">The stored view<a class="anchor" href="#the-stored-view" aria-label="Link to this section">#</a></h2>
 <p>A recording's sidecar may store the channels a view shows and the span it opens at. The graph draws
 the channels and the window you give it, so applying them is up to you: <code><span class="word">Viewer::recording</span></code> reads
@@ -345,17 +674,17 @@ and its digital ones the lanes, in its order, and its span is the window where <
 none.</p>
 <h2 id="spans" tabindex="-1">Spans<a class="anchor" href="#spans" aria-label="Link to this section">#</a></h2>
 <p>A frame's work is in <code><span class="word">tracing</span></code> spans at debug level: <code><span class="word">graph</span></code>, and in it <code><span class="word">layout</span></code>,
-<code><span class="word">build</span> <span class="word">query</span></code>, <code><span class="word">axes</span></code>, <code><span class="word">trace</span></code>, <code><span class="word">lane</span></code>, <code><span class="word">markers</span></code> and <code><span class="word">tessellate</span></code>, and <code><span class="word">strip</span></code>. The query
-thread's are <code><span class="word">sketch</span> <span class="word">job</span></code>, <code><span class="word">query</span> <span class="word">job</span></code> and <code><span class="word">snapshot</span></code>, around the view core's own: <code><span class="word">sketch</span></code>,
-<code><span class="word">query</span></code>, and <code><span class="word">extend</span></code> where a snapshot's answer extends the one held, followed by <code><span class="word">query</span></code> where
-it can't.</p>
+<code><span class="word">build</span> <span class="word">query</span></code>, <code><span class="word">axes</span></code>, <code><span class="word">trace</span></code>, <code><span class="word">lane</span></code>, <code><span class="word">notes</span></code> and <code><span class="word">tessellate</span></code>, and <code><span class="word">strip</span></code>. The query
+thread's are <code><span class="word">sketch</span> <span class="word">job</span></code>, <code><span class="word">query</span> <span class="word">job</span></code>, <code><span class="word">shape</span> <span class="word">job</span></code>, <code><span class="word">fold</span> <span class="word">job</span></code> and <code><span class="word">snapshot</span></code>, around the view
+core's own: <code><span class="word">sketch</span></code>, <code><span class="word">query</span></code>, and <code><span class="word">extend</span></code> where a snapshot's answer extends the one held, followed
+by <code><span class="word">query</span></code> where it can't.</p>
 <h2 id="decoding" tabindex="-1">Decoding<a class="anchor" href="#decoding" aria-label="Link to this section">#</a></h2>
 <p>With the <code><span class="word">decode</span></code> feature, a graph draws protocol decoders' items as tracks under it, one track for
 each analysis, on the graph's time axis. <code>escapement-tickwave-decode</code> runs the decoders, and
 <code>escapement-tickwave-decoders</code> holds the reference ones and their registry. What the tracks and the
-side panel write of an item, the density a zoomed-out track draws, and the analyses a <code><span class="word">Decode</span></code> runs
-on its worker come from <code>escapement-tickwave-present</code>, which has no drawing in it and builds for
-wasm32.</p>
+side panel write of an item, the fullest of its labels that fits a box (<code><span class="word">first_fitting</span></code>), the
+density a zoomed-out track draws, and the analyses a <code><span class="word">Decode</span></code> runs on its worker come from
+<code>escapement-tickwave-present</code>, which has no drawing in it and builds for wasm32.</p>
 <p><code><span class="word">Decode::start</span></code> takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once, and a worker opens the recording, binds the recipe and runs the
 forward pass. <code><span class="word">Decode::progress</span></code> says where that stands, or why the recipe didn't bind. The pass
@@ -384,48 +713,67 @@ from it at once: zoomed out each row's density overview, and its summaries, such
 and groups. A chain the record gives whole runs no forward pass, and <code><span class="word">Decode::progress</span></code> says it has
 finished. Its windows are decoded from the record's checkpoints, each fetched from the file as a
 window needs it, and are never provisional. A chain the record doesn't give, stale or broken,
-decodes as it would without one.</p>
-<p>The sidecar's aliases of decoded items are markers, drawn with the recording's own and their labels
-in the same rows. The decode reads them from the recording its open function returns: a sidecar
-bundled in it, or one given with <code>Recording::with_sidecar</code>. Each resolves as
+decodes as it would without one. <code><span class="word">Decode::record_line</span></code> gives the line a view shows above its plot
+while that happens: <code><span class="word">said</span></code> in plain words, which analysis decodes from the start, how far it has
+come and why the record doesn't give it, and <code><span class="word">worker</span></code> in the record's own terms, for a tooltip.
+None where the record gives every analysis.</p>
+<p>The sidecar's aliases of decoded items are notes in the lane of notes, laid out with the recording's
+own, each at its anchor. The decode reads them from the recording its open function returns: a
+sidecar bundled in it, or one given with <code>Recording::with_sidecar</code>. Each resolves as
 <code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code> resolves it, from the record where it is current, else from
-the pass. A marker is current; or pending, drawn pale and dashed, until a result under the view's
-settings reaches its anchor; or missing, dashed in the attention ink. It keeps its label in its row
-in each, and the pointer resting near its line says where it stands.</p>
+the pass. An alias is current; or pending, drawn pale and dashed, until a result under the view's
+settings reaches its anchor; or missing, dashed in the attention ink. It keeps its sub-lane in each,
+and the pointer resting on it says where it stands.</p>
 <p><code><span class="word">Graph::decoded</span></code> draws a graph with a decode's tracks under it, from a <code><span class="word">DecodeState</span></code> you keep as you
 keep the <code><span class="word">ViewState</span></code>. A channel on a port that several drivers take turns on, such as SWD's SWDIO,
 is drawn in the look of the role that drives each part of its analysis's items;
 <code><span class="word">DecodedGraph::painted</span></code> names other channels. <code><span class="word">DecodedGraph::panel</span></code> places the side panel beside the
 plot, or under it where the plot would be left too narrow. <code><span class="word">Decode::release</span></code> and <code><span class="word">Decode::reopen</span></code>
-let go of the file and open it again, as the viewer's do.</p>
-<p>You must place <code><span class="word">Decode::menu</span></code> in a menu of your own, as the demo does in its top bar. It adds
-&quot;Add decoder…&quot; and &quot;Use the recording's settings&quot; to that menu, and nothing else adds a decoder.</p>
+let go of the file and open it again, as the viewer's do. <code><span class="word">Decode::restart</span></code> opens the recording and
+binds the analyses again on the worker, as the reader has them, for an opener that now opens it
+otherwise, such as moved (<code><span class="word">Recording::moved</span></code>). What the decode started with, the reader's analyses
+kept for &quot;Use my settings&quot;, the window asked for and the <code><span class="word">DecodeState</span></code> stay. The selection is read
+again as after a change of the decoders (below).</p>
+<p>Nothing in the graph or the side panel adds a decoder, so place <code><span class="word">Decode::menu</span></code> in a menu of your
+own, as the demo does in its top bar. It adds &quot;Add decoder…&quot; and &quot;Use the recording's settings&quot; to
+that menu. Its &quot;Add decoder…&quot; calls <code>DecodeState::add_decoder</code>, which a control of your own may call
+too. That opens the decoder dialog on what can be added, as the decode view next draws with its
+decode bound, and as the dialog closes the focus goes back to what had it outside the menu. Before
+you have a decode, start one with no analyses and call <code><span class="word">add_decoder</span></code> in the same press, as the
+viewer's Decoders menu does: the dialog opens once it binds.</p>
 <p>A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
 A row with more than one lane, where its items may overlap, has a bracket down its lanes beside the
 plot, so a lane under its name reads as part of that row.
 Lost input is shaded as the graph shades lost time, input not decoded yet is hatched, and decoded
 input with nothing in it is left bare. An item closed incomplete, or holding a value the decoder
 couldn't know, is marked at every zoom. The pointer resting on a box shows its fullest label,
-start and length, and a click selects it, outlined in ink.</p>
+start and length, and a click selects it, outlined in ink. A double click zooms to it, as Zoom to it
+does.</p>
 <p>Where the side panel is placed, a track's name is a button that opens its analysis's decoder dialog
 (below). While the pointer is over the name's row, or one of its controls has the focus, a grip and
-a ⋯ show after the name, over the start of its row's label, so the name stays whole. A drag of the
+a ⋯ show after the name, so the name stays whole. Where they reach the row's label, they cover all
+of it. A drag of the
 grip up or down moves the track among its siblings, those reading the same analysis or the wire
-analyses among themselves, and so do the up and down arrows while the grip has the focus. The ⋯
-holds Move up and Move down, each disabled at its end of the siblings, and Remove, which removes the
-track with what reads it. A track moves with everything stacked on it, its table moving in the
-recipe with theirs, and nothing decodes again. With the tracks alone (<code><span class="word">Place::Nowhere</span></code>), the names
-are plain text.</p>
+analyses among themselves, and so do the up and down arrows while the grip has the focus. While the
+grip is held, the track shows faded where it would land, and the tracks it passes move aside. Let
+go, it lands there; Escape first puts it back. A track with no sibling has its grip disabled and
+dimmed, and the grip's hover text says why. The ⋯ holds Move up and Move down, each disabled at its
+end of the siblings, and Remove, which removes the track with what reads it. A track moves with
+everything stacked on it, its table moving in the recipe with theirs, and nothing decodes again.
+Whenever the tracks change order, each slides to its new place over 150 ms, quick at first, and a
+track fades as it is picked up and put down. With <code><span class="word">Graph::motion(false)</span></code> they move and fade at once.
+With the tracks alone (<code><span class="word">Place::Nowhere</span></code>), the names are plain text.</p>
 <p>The side panel holds the decode's results, in three tabs:</p>
 <ul>
-<li><strong>Selected</strong>: the selected item in full: its label, time, duration and status, its fields, its
+<li><strong>Selected</strong>: the selected item in full: its label, time, duration where known, status, fields,
 spanned fields as sections that open to their bits, the values it couldn't know and why, its
 links, each named by its item (&quot;the SWD transfer Read AP 0x0C: OK&quot;) with its citation on hover,
 and among them the items stacked on it that read it, by title, each selecting its item; for an
-item its track marks, why, in the ink it marks it with. Previous and next step through its kind,
-and an item off screen comes into view, keeping the window's span. Its ⋯ menu copies its citation,
-or the tab as text, to the clipboard, and Zoom to it fits the window to the item with a quarter of
-its length either side.</li>
+item its track marks, why, in the ink it marks it with. Previous and next step through its kind
+as <code><span class="word">Decode::step</span></code> does (below), and an item off screen comes into view, keeping the window's
+span. Its ⋯ menu copies its citation, or the tab as text, to the clipboard, and Zoom to it fits
+the window to the item with a quarter of its length either side, no closer than the closest zoom
+and inside the recording, eased as a zoom step is.</li>
 <li><strong>List</strong>: an analysis's items as rows in time order, the analysis chosen from a dropdown where
 there are several: those the decode holds where the window is, the window's own decode zoomed in,
 and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
@@ -449,6 +797,30 @@ analysis chosen from a dropdown where there are several: MEM-AP's reads give the
 bytes in memory order. Its ⋯ menu copies the lines, each after its start.</li>
 </ul>
 <p>With nothing decoded, Selected says to add a decoder with &quot;Add decoder…&quot;.</p>
+<p>Where you turn saving on (<code>PanelState::enable_export</code>), each tab's ⋯ menu saves what it copies too,
+for you to write where the reader picks (<code>PanelState::take_export</code>), offering a name after the
+analysis's id, as the web viewer names its downloads: the List's rows as <code><span class="word">swd.tsv</span></code>, the Text's lines
+as <code><span class="word">mem.txt</span></code>, the selected item as <code><span class="word">swd-item.txt</span></code>. An analysis with no id gives <code><span class="word">items.tsv</span></code>,
+<code><span class="word">text.txt</span></code> and <code><span class="word">item.txt</span></code>.</p>
+<p>The panel's keys are the web viewer's. The tab row is one Tab stop: ← → choose the tab before or
+after the one shown, wrapping, and Home and End the first and last. The List is one Tab stop, a list
+box: ↑ ↓ Page Up Page Down Home End move its active row, from the selected item's row where none is
+active, and stop at either end, and Enter selects the active row as a click does. The Text is one
+Tab stop, which the same keys scroll. Escape in the panel gives the plot the focus, unless it closes
+a menu or a dropdown in the panel.</p>
+<p><code><span class="word">Decode::selected</span></code> returns a <code><span class="word">SelectedItem</span></code> with the item's citation, kind, start and end in
+axis ticks. Its <code><span class="word">end</span></code> is <code><span class="word">None</span></code> while the item is open. Once the decode finds the end, the
+next call gives <code><span class="word">Some(tick)</span></code>. If a gap or the recording's end cuts the item short, its
+end stays <code><span class="word">None</span></code>. With no item selected or held, the call itself returns <code><span class="word">None</span></code>.</p>
+<p><code><span class="word">Decode::step</span></code> steps from the selected item as Selected's previous and next do.
+For a stepper of your own, <code><span class="word">Decode::can_step</span></code> tells you whether a step is available.
+A step shows the item and opens the panel on Selected. Where the window holds no other item
+of its kind, a step looks past the window over
+the frames that follow: one window after another where its row's counts say items start, 24 at
+most. The one found is selected and centred at the window's width. Where none turns up, the window
+goes back, the plot says so (&quot;No next transfer found past this one&quot;), and that way stays off for
+the item until another is selected. The reader moving the window, a window you set, or another
+item selected ends the look where it is, and a step while a look is under way does nothing.</p>
 <p>The decoder dialog (<code><span class="word">egui::Modal</span></code>) holds a decoder's ports and settings, for adding and for editing.
 It is at most 480 points wide, 16 points in from either side of a narrower screen, its top fixed so
 nothing in it moves as it grows or shrinks, and it scrolls inside itself where it is taller than the
@@ -462,6 +834,10 @@ stands. Taking one shows its form in the same dialog, a section for each decoder
 each port on the channel of its name, and the clock that no channel is named for on the channel with
 clearly the most edges; one added that is there already is refused, saying so. A track added later
 lies right under the one it reads.</p>
+<p>The filtered list is yours to use behind a button of your own, from <code><span class="word">panel::pick</span></code>: <code><span class="word">pick</span></code> draws
+the button a <code><span class="word">Pick</span></code> describes and, while it is open, the field and the <code><span class="word">Choice</span></code>s that match what is
+typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
+that frame.</p>
 <p>A track's name opens its analysis's form, which says the decoder and what it reads; what it takes
 from the decode record, in plain words with the worker's on hover, wrapped where the dialog is
 narrow; what it has decoded, or while it has decoded nothing, why where its channels tell: two
@@ -477,14 +853,18 @@ doesn't take is refused: the refusal names the setting by its label, the setting
 it takes, and the dialog stays open. A setting changed decodes that analysis's chain again, and the
 window on screen at once, provisional until the pass reaches it; changed back to what the record
 holds, the chain takes the record again.</p>
+<p>A change keeps the selection while its analysis decodes again. Once the decode has settled where
+the window holds the item, and the item isn't there, nothing is selected, and Selected says &quot;The
+change leaves no such item here.&quot; A change that binds the analyses afresh, one removed or a port
+moved, keeps the selection where an analysis of its id is still bound, at its place there.</p>
 <p>&quot;Use the recording's settings&quot;, in the host's menu, puts the recording's tables back in place of the
 reader's analyses, in their order. Then it reads &quot;Use my settings&quot; until taken again, which puts the
 reader's back, and any other change lets the reader's go. It is offered where the reader's analyses
 differ from the recording's tables, their order included, and not where the recording has no tables.</p>
 <p><code><span class="word">Decode::recipe</span></code> gives the recipe as the reader has changed it, so you can save it.</p>
 <h2 id="the-demo" tabindex="-1">The demo<a class="anchor" href="#the-demo" aria-label="Link to this section">#</a></h2>
-<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">web/fixtures/energy.tickwave</span>
-<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">--live</span> <span style="color:var(--code-number)">100000</span>
+<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode,face</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">web/fixtures/energy.tickwave</span>
+<span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode,face</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">--live</span> <span style="color:var(--code-number)">100000</span>
 </code></pre>
 <p>A recording opens as its stored view says (above), its trace in its stored colour, else ink. The
 probe reads the row under the pointer, a flagged sample with the word &quot;under range&quot;. <code><span class="word">--live</span> <span class="word">N</span></code>
@@ -501,10 +881,12 @@ demo logs its peak resident set where the system gives one.</p>
 beside the plot and the decoders' menu items (<code><span class="word">Decode::menu</span></code>) in the ⋯ menu of its top bar.
 <code><span class="word">--decode</span></code> opens it with nothing decoded yet, to add decoders from there.
 The decoders' recipes are in <code>crates/decoders/recipes/</code>:</p>
-<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">capture.tickwave</span> <span style="color:var(--code-string)">--recipe</span> <span style="color:var(--code-string)">crates/decoders/recipes/swd.toml</span>
+<pre><code class="language-sh"><span style="color:var(--code-function)">cargo</span> <span style="color:var(--code-string)">run</span> <span style="color:var(--code-string)">--release</span> <span style="color:var(--code-string)">-p</span> <span style="color:var(--code-string)">escapement-tickwave-egui</span> <span style="color:var(--code-string)">--features</span> <span style="color:var(--code-string)">decode,face</span> <span style="color:var(--code-string)">--example</span> <span style="color:var(--code-string)">demo</span> <span style="color:var(--code-string)">--</span> <span style="color:var(--code-string)">capture.tickwave</span> <span style="color:var(--code-string)">--recipe</span> <span style="color:var(--code-string)">crates/decoders/recipes/swd.toml</span>
 </code></pre>
 <p><code><span class="word">tests/shots.rs</span></code> renders the graph and the strip to PNG files through egui_kittest's wgpu
-renderer, in both faces: set <code><span class="word">TICKWAVE_SHOTS</span></code> to a folder and run it with <code><span class="word">--ignored</span></code>.
+renderer, in both faces: set <code><span class="word">TICKWAVE_SHOTS</span></code> to a folder and run it with <code><span class="word">--features</span> <span class="word">face</span></code> and
+<code><span class="word">--ignored</span></code>. It and <code><span class="word">tests/probe_shots.rs</span></code> build only with <code><span class="word">face</span></code>, and <code><span class="word">tests/track.rs</span></code> with
+<code><span class="word">decode</span></code> and <code><span class="word">face</span></code>.
 <code><span class="word">tests/probe_shots.rs</span></code> renders the probe's readings the same way, at the window sizes verge's
 tests use, over the 600 s recording the view core's <code><span class="word">synth</span></code> example writes at 100,000 samples a
 second, named by <code><span class="word">TICKWAVE_SYNTH</span></code>. <code><span class="word">tests/probe_frames.rs</span></code> prints the probe's frame times and

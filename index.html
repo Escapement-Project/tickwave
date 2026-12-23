@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="favicon-tickwave.ico">
 <link rel="stylesheet" href="tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="tickwave.css">
 <link rel="stylesheet" href="site.css">
@@ -77,7 +83,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
     </ul>
     <p class="after">Try them on this capture of an SWD bus, from a mixed-signal analyser's two analog inputs at a billion samples a second. The analyser read each sample as an integer code, and the recording stores those codes. One code step is about 2.5 mV, so a readout stops at the millivolt.</p>
     <noscript><p class="quiet">The view needs JavaScript. Its recording is <a href="fixtures/session50-cut.tickwave" download>session50-cut.tickwave</a>.</p></noscript>
-    <tickwave-view id="analog" src="fixtures/session50-cut.tickwave" channels="SWCLK SWDIO" window="0 ns 2 us" open></tickwave-view>
+    <tickwave-view id="analog" class="held" src="fixtures/session50-cut.tickwave" channels="SWCLK SWDIO" window="0 ns 2 us" open><span slot="title">session50-cut.tickwave</span><span slot="facts">50.0 µs; 2 of 3 channels: SWCLK, SWDIO; 121 KiB</span></tickwave-view>
     <p><a href="open.html?src=fixtures/session50-cut.tickwave">Open the capture in the viewer</a></p>
   </div>
 </section>
@@ -86,7 +92,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
   <div class="wrap">
     <div class="head"><h2><a href="docs/converter.html">Convert</a></h2><p class="kicker">From a Saleae Logic 2 export, a sigrok session or a VCD file</p></div>
     <ol class="steps">
-      <li><h3>Get the converter</h3><div class="console"><code><span aria-hidden="true">$</span>cargo build <i>--release</i> <i>-p escapement-tickwave-cli</i></code><p>From tickwave's repository, with a current Rust toolchain. Or convert on <a href="open.html">the Open page</a>, in your browser, on the same code.</p></div></li>
+      <li><h3>Get the converter</h3><p>Download it from <a href="https://github.com/Escapement-Project/tickwave/releases">tickwave's releases</a>, for Linux on x86_64, macOS on Apple silicon or Windows on x86_64. Or convert on <a href="open.html">the Open page</a>, in your browser, on the same code.</p></li>
       <li><h3>Convert</h3><div class="console"><code><span aria-hidden="true">$</span>tickwave convert <i>sigrok session.sr</i> <i>-o session.tickwave</i></code><p>A Saleae export and a VCD file convert the same way. It checks what it wrote against the capture, edge by edge.</p></div></li>
       <li><h3>Describe</h3><div class="console"><code><span aria-hidden="true">$</span>tickwave info <i>session.tickwave</i></code><p>The recording's length and resolution, its channels and their edges.</p></div></li>
     </ol>
@@ -146,7 +152,7 @@ measure <span style="color:var(--code-operator)">=</span> <span style="color:var
 <section id="docs">
   <div class="wrap">
     <div class="head"><h2><a href="docs/index.html">Docs</a></h2><p class="kicker">Written beside the code, in <a href="https://github.com/Escapement-Project/tickwave">tickwave's repository</a></p></div>
-    <dl class="doc-rows"><div><dt><a href="docs/index.html#using-it">Using it</a></dt><dd>Reading a recording in the viewer, and converting a capture into one, in the browser or on the command line.</dd></div><div><dt><a href="docs/index.html#in-your-page">In your page</a></dt><dd>The elements that put a capture in a page's text, and the charts that draw measurements.</dd></div><div><dt><a href="docs/index.html#the-files">The files</a></dt><dd>The recording format, and the sidecar of annotations that sits beside a recording.</dd></div><div><dt><a href="docs/index.html#for-authors">For program and decoder authors</a></dt><dd>How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program.</dd></div><div><dt><a href="docs/index.html#building-it">Building it yourself</a></dt><dd>Building tickwave from source, and running its checks.</dd></div></dl>
+    <dl class="doc-rows"><div><dt><a href="docs/index.html#using-it">Using it</a></dt><dd>Reading a recording in the browser or in the native viewer, converting a capture into one in the browser or on the command line, and drawing a window of one as a figure.</dd></div><div><dt><a href="docs/index.html#in-your-page">In your page</a></dt><dd>The elements that put a capture in a page's text, and the charts that draw measurements.</dd></div><div><dt><a href="docs/index.html#the-files">The files</a></dt><dd>The recording format, and the sidecar of annotations that sits beside a recording.</dd></div><div><dt><a href="docs/index.html#for-authors">For program and decoder authors</a></dt><dd>How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program.</dd></div><div><dt><a href="docs/index.html#building-it">Building it yourself</a></dt><dd>How tickwave's crates fit together, building tickwave from source, and running its checks.</dd></div></dl>
   </div>
 </section>
 <script id="tickwave-mark" type="application/json">{"wait":0.1,"zoom":0.46,"hold":0.6,"end":1.62,"ease":3,"edge":38,"scale":3,"thirds":[1.6,2.4],"wave":{"width":5.5,"run":[2.0,62.0],"hi":7.25,"lo":31.25,"edges":[14.0,26.0,38.0,50.0],"low_first":true},"ticks":{"first":2.0,"step":6.0,"width":2.5,"major":[44.0,12.0],"minor":[49.0,7.0]}}</script>

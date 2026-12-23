@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -54,7 +60,9 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <details class="group" open><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
 <li><a href="worked-example.html" aria-current="page">Worked example</a><ul class="toc"><li><a href="#what-you-need">What you need</a></li><li><a href="#write-its-sidecar">Write its sidecar</a></li><li><a href="#check-for-a-decode-record">Check for a decode record</a></li><li><a href="#where-the-record-is-missing-or-stale">Where the record is missing or stale</a></li><li><a href="#check-the-citations">Check the citations</a></li><li><a href="#read-one-item">Read one item</a></li><li><a href="#open-it-at-the-item">Open it at the item</a></li><li><a href="#change-a-setting-and-set-it-back">Change a setting, and set it back</a></li><li><a href="#where-next">Where next</a></li></ul></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -70,6 +78,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
 <li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
@@ -293,26 +302,29 @@ items cJTAG has decoded:</li>
 <li>Set Least TDO element to <code><span class="word">100</span> <span class="word">ns</span></code>, and press Save. That setting is the least time a TDO element
 runs, from fall to fall, for the target to have driven it, and the sidecar's table gives 50 ns.</li>
 </ol>
-<p>The line over the plot then reads &quot;cJTAG: decoding from the start, 0 %, as the decode record was
-made for other settings&quot;. The record holds cJTAG's chain with other settings, so the view decodes
-that chain again, from the recording's start, in the browser. The alias is pending until that pass
-reaches it, so its label goes pale and dashed. The window on screen decodes at once, ahead of the
-pass, from its own start. It has none of what came before it, and cJTAG frames nothing there, so
-its tracks draw empty and dashed. With no frame there, the selection goes, and the panel says &quot;The
-decoders' change leaves no such item here.&quot;:</p>
+<p>The tracks redraw at once with their final items. The frame row keeps its frames, the alias keeps
+its label over the TDO packet, and the panel keeps the selected frame. cJTAG outlines the OScan1
+packets in the attention ink, as each holds a value it couldn't know. That's who drove its TDO
+element, which runs shorter than 100 ns.</p>
+<p>Least TDO element only decides whether the target drove a TDO element, so cJTAG reads the same
+packets and frames whatever its value. The record's checkpoints still apply, and the browser
+decodes the window from the nearest one before it. The line over the plot says cJTAG is decoding
+from the start. That pass gives the counts and summaries of cJTAG and the decoders stacked on it,
+as the record's were made with 50 ns. Press the track's name again, and its dialog says &quot;Its items
+from the decode record, its counts from the pass&quot;.</p>
 <figure class="shot">
-<img class="face-day" src="img/worked-example/pending-day.webp" alt="The same 192 ns after the change: the line saying cJTAG is decoding from the start, as the decode record was made for other settings, over the plot; the alias's label pale and dashed; the tracks of cJTAG and the analyses on it empty and dashed, and TCKC clock's from the record; and the panel saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
-<img class="face-night" src="img/worked-example/pending-night.webp" alt="The same 192 ns after the change: the line saying cJTAG is decoding from the start, as the decode record was made for other settings, over the plot; the alias's label pale and dashed; the tracks of cJTAG and the analyses on it empty and dashed, and TCKC clock's from the record; and the panel saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
+<img class="face-day" src="img/worked-example/changed-day.webp" alt="The tracks after Save, drawn with their final items: the line over the plot says cJTAG is decoding from the start, the OScan1 packets are outlined in the attention ink, the frame row holds the selected frame, the alias's label is over the TDO packet, and the panel shows the selected frame." width="884" height="928" loading="lazy">
+<img class="face-night" src="img/worked-example/changed-night.webp" alt="The tracks after Save, drawn with their final items: the line over the plot says cJTAG is decoding from the start, the OScan1 packets are outlined in the attention ink, the frame row holds the selected frame, the alias's label is over the TDO packet, and the panel shows the selected frame." width="884" height="928" loading="lazy">
 </figure>
 <ol start="3">
 <li>Press ⋯ beside Panel and choose Use the recording's settings.</li>
 </ol>
-<p>The line goes, and the tracks and the alias draw from the record again at once, with no pass. The
-selection doesn't come back, so click the frame to select it again. The menu's entry then reads Use
-my settings, which puts your 100 ns back:</p>
+<p>The line goes away, and so do the packets' outlines. The tracks take everything from the record
+again, their counts included. The frame stays selected. Choose Use my settings to put your 100 ns
+back.</p>
 <figure class="shot">
-<img class="face-day" src="img/worked-example/restored-day.webp" alt="The ⋯ menu beside Panel after Use the recording's settings, its entry reading Use my settings, over the tracks drawn from the record again, the alias's label solid, and the panel still saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
-<img class="face-night" src="img/worked-example/restored-night.webp" alt="The ⋯ menu beside Panel after Use the recording's settings, its entry reading Use my settings, over the tracks drawn from the record again, the alias's label solid, and the panel still saying &quot;The decoders' change leaves no such item here.&quot;" width="884" height="870" loading="lazy">
+<img class="face-day" src="img/worked-example/restored-day.webp" alt="The restored tracks with the frame selected and Use my settings in the menu beside Panel." width="884" height="928" loading="lazy">
+<img class="face-night" src="img/worked-example/restored-night.webp" alt="The restored tracks with the frame selected and Use my settings in the menu beside Panel." width="884" height="928" loading="lazy">
 </figure>
 <h2 id="where-next" tabindex="-1">Where next<a class="anchor" href="#where-next" aria-label="Link to this section">#</a></h2>
 <ul>

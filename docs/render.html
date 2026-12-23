@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Render – tickwave – Escapement Project</title>
+<meta name="description" content="A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays, decoded tracks and persistence views.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/render.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="Render – tickwave – Escapement Project">
+<meta property="og:description" content="A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays, decoded tracks and persistence views.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/render.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">Rendering a figure</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group" open><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="render.html" aria-current="page">Render</a><ul class="toc"><li><a href="#the-window-and-the-channels">The window and the channels</a></li><li><a href="#svg-or-png">SVG or PNG</a></li><li><a href="#width-scale-and-busy-channels">Width, scale and busy channels</a></li><li><a href="#analog-rows-and-overlays">Analog rows and overlays</a></li><li><a href="#decoded-tracks">Decoded tracks</a></li><li><a href="#persistence-views">Persistence views</a></li><li><a href="#where-next">Where next</a></li></ul></li>
+<li><a href="worked-example.html">Worked example</a></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="format.html">Format</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Decoding</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
+<li><a href="building.html">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="rendering-a-figure" tabindex="-1">Rendering a figure</h1>
+<p><code><span class="word">tickwave</span> <span class="word">render</span></code> draws a window of a recording as an image, the way the viewer draws it: each
+channel in its row with its name, on one time axis, with the value marks, the overlaid rows, the
+decoded tracks and the annotations the viewer would show there. It writes an SVG or a PNG. Reach for
+it where a page can't run tickwave's elements, such as a README, a paper or a slide, or where a
+still figure says all the reader needs. Where the reader should move along the capture and read
+it, put the capture in the page instead
+(<a href="converter.html#publishing-a-recording">Publishing a recording</a>).</p>
+<figure class="shot">
+<img class="face-day" src="img/render/rails-day.webp" alt="tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the annotation &quot;The load is on&quot; over the rows from 10 ms to 25 ms; the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms" width="720" height="268" loading="lazy">
+<img class="face-night" src="img/render/rails-night.webp" alt="tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the annotation &quot;The load is on&quot; over the rows from 10 ms to 25 ms; the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms" width="720" height="268" loading="lazy">
+</figure>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">render</span> <span style="color:var(--code-string)">overlaid.tickwave</span> <span style="color:var(--code-string)">--sidecar</span> <span style="color:var(--code-string)">overlaid.annotations.toml</span> <span style="color:var(--code-string)">--width</span> <span style="color:var(--code-number)">720</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">rails.svg</span>
+</code></pre>
+<p>That's the repository's synthetic recording of three supply rails and a load,
+<code>web/fixtures/overlaid.tickwave</code>, drawn with the sidecar beside it. The figures on this page are
+<code><span class="word">tickwave</span> <span class="word">render</span></code>'s own PNGs, taken at the page's width by day and by night.</p>
+<p>It draws by the viewer's own rules, so a figure shows what a reader sees when they open the
+recording at that window. The rest of the viewer stays out: there's no pointer,
+toolbar or panel in a figure.</p>
+<h2 id="the-window-and-the-channels" tabindex="-1">The window and the channels<a class="anchor" href="#the-window-and-the-channels" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">--window</span></code> gives the window as <code><span class="word">START..END</span></code>, as <code><span class="word">tickwave</span> <span class="word">open</span> <span class="word">--window</span></code> takes it: each end a whole
+number of the recording's ticks, or a decimal with a unit.</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">render</span> <span style="color:var(--code-string)">overlaid.tickwave</span> <span style="color:var(--code-string)">--sidecar</span> <span style="color:var(--code-string)">overlaid.annotations.toml</span> <span style="color:var(--code-string)">--window</span> <span style="color:var(--code-string)">8ms..27ms</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">load.svg</span>
+</code></pre>
+<p><code><span class="word">--annotation</span></code> gives an annotation's id, or a decoded item's citation, and draws the window an
+inset shows it over: its span with 6 % of the span either side, or for a point, the larger of 1,000
+ticks and a two-thousandth of the recording either side. That's tighter than the window the
+viewer's <code><span class="word">--at</span></code> opens at, which leaves a quarter of the span either side. The lane of
+notes is the inset's too: one row, of the annotations that lie inside this one's span, and no lane
+where none does. A citation is found through the recording's decode record where it's current, and
+by decoding the recording where it isn't.</p>
+<p>With neither, the window is the span the recording's stored view opens at (its sidecar's
+<a href="annotations.html#the-stored-view"><code><span class="word">[view]</span></code></a>), else the whole recording.</p>
+<p><code><span class="word">--channel</span></code> names a channel to draw. Give it once for each, in the order they draw. Without it,
+render draws the channels the stored view shows, else every channel. That holds with
+<code><span class="word">--annotation</span></code> too: as with an inset, the annotation's own channels don't choose them.</p>
+<p><code><span class="word">--sidecar</span></code> draws the recording with a sidecar's hand-written file in place of the one it bundles,
+as the viewer takes one: its annotations, roles, overlays, decoders and stored view all apply, and
+<code><span class="word">--annotation</span></code> looks in it. Its includes are read from beside it. It's checked against the
+recording first, and a sidecar with problems stops the render, listing them. A bundled sidecar that
+doesn't read doesn't stop the render, which draws every channel in a row of its own.</p>
+<h2 id="svg-or-png" tabindex="-1">SVG or PNG<a class="anchor" href="#svg-or-png" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">--format</span></code> chooses <code><span class="word">svg</span></code> or <code><span class="word">png</span></code>. Without it, <code><span class="word">-o</span></code>'s extension does, <code><span class="word">.svg</span></code> or <code><span class="word">.png</span></code>, and any
+other is refused. Without either, the render is an SVG. Without <code><span class="word">-o</span></code> it goes to standard output.
+The file is written whole once it's drawn, so Ctrl-C during a render leaves nothing behind.</p>
+<p>An SVG stands alone and loads nothing. Its text stays text, set in subsets of the site's fonts,
+Hanken Grotesk and Martian Mono, that the file carries. Every colour is one of the design system's
+roles, written as the page's token with the design system's value after it, by day, and by night
+where the reader's system asks for dark. So an SVG shown as an image follows its reader's day or
+night, and one set inline in a page of the project takes that page's tokens. A trace's series
+colour, such as the load current's <code><span class="word">verge</span></code>, falls back the same way: the page's <code><span class="word">--series-verge</span></code>,
+else the design system's value of it. A series the design system doesn't name takes the trace's own
+colour instead.</p>
+<p>A PNG takes one face's colours, the ones the SVG falls back on: <code><span class="word">--face</span> <span class="word">day</span></code>, the default, or
+<code><span class="word">--face</span> <span class="word">night</span></code>. An SVG takes no <code><span class="word">--face</span></code>, as it carries both. A PNG has a pixel for each device
+pixel, and <code><span class="word">--scale</span></code> gives how many device pixels make a CSS px, 2 unless you give it. So
+<code><span class="word">--width</span> <span class="word">720</span> <span class="word">--scale</span> <span class="word">3</span></code> writes a PNG 2,160 pixels wide, sharp at 720 CSS px on a screen of three
+device pixels a CSS px. Both formats draw from one list of shapes, so a PNG shows what its SVG
+shows on that face.</p>
+<h2 id="width-scale-and-busy-channels" tabindex="-1">Width, scale and busy channels<a class="anchor" href="#width-scale-and-busy-channels" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">--width</span></code> is the width the image is shown at, in CSS px, 960 unless you give it. Names, axis labels
+and how crowded a channel reads are all decided at it, so give the width the figure will show at.
+The figures here are 720 px wide, this page's column.</p>
+<p>A trace is read and drawn a column for each device pixel, <code><span class="word">--scale</span></code> of them a CSS px. Where a
+digital channel's edges come closer together than a device pixel, its lane shades the band between
+its levels instead, as the viewer's does (<a href="viewer.html#where-edges-crowd">Where edges crowd</a>).</p>
+<p><code><span class="word">--oversample</span></code> sets how finely a channel is read for those shades: the larger the number, the
+finer, and 64 unless you give one. <code><span class="word">--oversample</span> <span class="word">1</span></code> reads as the viewer reads, the quickest.
+<code><span class="word">--oversample</span> <span class="word">exact</span></code> reads every edge or sample, however many, and shows a bar while it does.</p>
+<h2 id="analog-rows-and-overlays" tabindex="-1">Analog rows and overlays<a class="anchor" href="#analog-rows-and-overlays" aria-label="Link to this section">#</a></h2>
+<p>An analog row shows its channel's whole range, from its least to its greatest value out to round
+steps, with a mark at each end. <code><span class="word">--values</span> <span class="word">fit</span></code> shows the values the window holds instead, as a
+page's <code><span class="word">values=&quot;fit&quot;</span></code> does. Either way the names column keeps room for the widest marks each unit
+takes, as a view's does. A mark never carries a digit finer than the channel's resolution
+(<a href="viewer.html#how-the-scale-starts">How the scale starts</a>).</p>
+<p>A sidecar's <code><span class="word">[[overlay]]</span></code> tables draw several analog channels in one row
+(<a href="annotations.html#overlays">Overlays</a>), and render draws them as the viewer does. The row's
+names column holds its label, or its channels' names, and a key of each trace's line and name. In
+the figure at the top, the rails share one scale, marked once for all three, and the load's current
+and power each keep their own, their marks stacked beside each trace's line. <code><span class="word">--no-overlays</span></code> draws
+each channel in a row of its own instead.</p>
+<h2 id="decoded-tracks" tabindex="-1">Decoded tracks<a class="anchor" href="#decoded-tracks" aria-label="Link to this section">#</a></h2>
+<p>Where the recording's sidecar holds <code><span class="word">[[decode]]</span></code> tables (<a href="annotations.html#decoding">Decoding</a>),
+render runs them and draws each analysis as a track under the rows, as the viewer draws it
+(<a href="viewer.html#reading-the-tracks">Reading the tracks</a>). Here is one SWD transfer of the decoders'
+synthetic fixture, <code>testdata/decoders/swd-wait-runs.tickwave</code>, drawn by its citation, with a sidecar
+holding one SWD <code><span class="word">[[decode]]</span></code> table:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">render</span> <span style="color:var(--code-string)">swd-wait-runs.tickwave</span> <span style="color:var(--code-string)">--sidecar</span> <span style="color:var(--code-string)">swd.annotations.toml</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">--annotation</span> <span style="color:var(--code-string)">swd/transfer/23510</span> <span style="color:var(--code-string)">--width</span> <span style="color:var(--code-number)">720</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">transfer.svg</span>
+</code></pre>
+<figure class="shot">
+<img class="face-day" src="img/render/transfer-day.webp" alt="tickwave render's drawing of the SWD transfer swd/transfer/23510, SWCLK and SWDIO over the SWD track: the transfers row holds &quot;Read AP 0x0C: OK, 0x24770011&quot;, the parts row Request, OK and &quot;Data and parity&quot;, the WAIT runs row the end of the run before it, and the bits row the request as 0x9F, then the data's bits, each part filled by who drives it; the time axis from 25 µs to 70 µs" width="720" height="236" loading="lazy">
+<img class="face-night" src="img/render/transfer-night.webp" alt="tickwave render's drawing of the SWD transfer swd/transfer/23510, SWCLK and SWDIO over the SWD track: the transfers row holds &quot;Read AP 0x0C: OK, 0x24770011&quot;, the parts row Request, OK and &quot;Data and parity&quot;, the WAIT runs row the end of the run before it, and the bits row the request as 0x9F, then the data's bits, each part filled by who drives it; the time axis from 25 µs to 70 µs" width="720" height="236" loading="lazy">
+</figure>
+<p>Over a wider window, each box takes the fullest of its item's labels that fits, and one with room
+for none stays bare. Here is the whole fixture:</p>
+<figure class="shot">
+<img class="face-day" src="img/render/whole-day.webp" alt="tickwave render's drawing of the whole of swd-wait-runs.tickwave, 1.04 ms: SWCLK shaded as a busy lane, SWDIO's bursts, and the SWD track's rows, the transfers labelled AP or DP where those fit and bare where they don't, the WAIT runs row holding the run of 40 as &quot;Read AP 0x0C: 40 WAIT in 600 µs, then OK&quot;, and the bits row's parts filled by who drives them, too narrow to show their values; the time axis from 0.1 ms to 1.0 ms" width="720" height="236" loading="lazy">
+<img class="face-night" src="img/render/whole-night.webp" alt="tickwave render's drawing of the whole of swd-wait-runs.tickwave, 1.04 ms: SWCLK shaded as a busy lane, SWDIO's bursts, and the SWD track's rows, the transfers labelled AP or DP where those fit and bare where they don't, the WAIT runs row holding the run of 40 as &quot;Read AP 0x0C: 40 WAIT in 600 µs, then OK&quot;, and the bits row's parts filled by who drives them, too narrow to show their values; the time axis from 0.1 ms to 1.0 ms" width="720" height="236" loading="lazy">
+</figure>
+<p>Where a row's items crowd closer than its boxes can be drawn, it shades the columns where they start
+instead, as the viewer's does.</p>
+<p>An image has nothing provisional in it, so render runs the decode to the recording's end before it
+draws. Where the recording holds a decode record that's current for its tables, the record gives
+the tracks at once. Without one, render says so first: it names an analysis it decodes from the
+start, and the command that writes a record, <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">&lt;recording&gt;</span> <span class="word">--record</span></code>, with
+<code><span class="word">--sidecar</span></code> where you gave one. Then it decodes the whole recording from its start, which takes a
+while for a long capture. So write the record once
+(<a href="converter.html#writing-the-decode-into-the-recording">Writing the decode into the recording</a>), then
+render as many figures from it as you like.</p>
+<p>The sidecar's aliases of decoded items join the lane of notes at their anchors, as in the viewer.
+One whose item the decode doesn't hold draws dashed in the attention ink.</p>
+<h2 id="persistence-views" tabindex="-1">Persistence views<a class="anchor" href="#persistence-views" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">--persistence</span></code> draws one of the sidecar's persistence views in place of a window: every occurrence
+of its anchor laid over the others, each pixel shaded by the share of the occurrences that pass
+through it (<a href="viewer.html#persistence-views">Persistence views</a>). Here the sidecar holds the SWD
+example's decoder and one persistence view, of SWCLK and SWDIO at each rise of SWCLK where the
+target drives SWDIO. The two lines at its top name the file's format and the recording's content id,
+which every sidecar has to give:</p>
+<pre><code class="language-toml">format <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"tickwave-annotations/1.3"</span>
+recording_id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"</span>
+
+<span style="color:var(--ink-2)">[[</span>decode<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"swd"</span>
+decoder <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"swd"</span>
+version <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">1</span>
+inputs <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> SWCLK <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWCLK"</span><span style="color:var(--ink-2)">,</span> SWDIO <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWDIO"</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>persistence<span style="color:var(--ink-2)">]]</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"target"</span>
+label <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWDIO where the target drives it, at each SWCLK rise"</span>
+anchor <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWCLK:rise"</span>
+around <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"-200ns..800ns"</span>
+paint <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> channel <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWDIO"</span><span style="color:var(--ink-2)">,</span> role <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"target"</span> <span style="color:var(--ink-2)">}</span>
+traces <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">[{</span> channel <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWCLK"</span> <span style="color:var(--ink-2)">},</span> <span style="color:var(--ink-2)">{</span> channel <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWDIO"</span> <span style="color:var(--ink-2)">}]</span>
+</code></pre>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">render</span> <span style="color:var(--code-string)">identify-swd.tickwave</span> <span style="color:var(--code-string)">--sidecar</span> <span style="color:var(--code-string)">target.annotations.toml</span> <span style="color:var(--code-string)">--persistence</span> <span style="color:var(--code-string)">target</span> <span style="color:var(--code-escape)">\</span>
+    <span style="color:var(--code-string)">--width</span> <span style="color:var(--code-number)">720</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">target.svg</span>
+</code></pre>
+<figure class="shot">
+<img class="face-day" src="img/render/target-day.webp" alt="tickwave render's drawing of the persistence view &quot;target&quot; of identify-swd.tickwave, from −200 ns to 800 ns around each SWCLK rise the target drives SWDIO at: SWCLK rises at 0 and falls at about 500 ns, and SWDIO's two levels change in a narrow band of strokes just after 0. A rule across the rows marks 0. The key over the rows reads &quot;share of 4,716 occurrences&quot;, and the time axis runs from −100 ns to 700 ns" width="720" height="103" loading="lazy">
+<img class="face-night" src="img/render/target-night.webp" alt="tickwave render's drawing of the persistence view &quot;target&quot; of identify-swd.tickwave, from −200 ns to 800 ns around each SWCLK rise the target drives SWDIO at: SWCLK rises at 0 and falls at about 500 ns, and SWDIO's two levels change in a narrow band of strokes just after 0. A rule across the rows marks 0. The key over the rows reads &quot;share of 4,716 occurrences&quot;, and the time axis runs from −100 ns to 700 ns" width="720" height="103" loading="lazy">
+</figure>
+<p>Render lays out the rows and shades them as the viewer does, with the key over the rows and a rule
+across them at 0. In an SVG, the axis, the names and the key stay vectors. Each trace's shade is its
+colour under a mask, an image of its opacities at the PNG's pixels, so it follows the reader's day
+or night as the rest of the SVG does.</p>
+<p>Render folds every occurrence before it draws. Where the table needs decoded items, as this one's
+<code><span class="word">paint</span></code> does, it decodes the recording first, as it does for the tracks above: from the decode
+record where it's current, else from the start, saying so first. While it folds, it shows how many
+occurrences it has folded.</p>
+<p>A table the sidecar doesn't have, or leaves out with a problem, stops the render, and so does an
+anchor or a <code><span class="word">paint</span></code> role no decoder declares. <code><span class="word">--persistence</span></code> takes the place of <code><span class="word">--window</span></code>,
+<code><span class="word">--annotation</span></code>, <code><span class="word">--channel</span></code>, <code><span class="word">--no-overlays</span></code>, <code><span class="word">--values</span></code> and <code><span class="word">--oversample</span></code>, and refuses them.</p>
+<h2 id="where-next" tabindex="-1">Where next<a class="anchor" href="#where-next" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><a href="viewer.html">The viewer</a>: what each row, scale and track shows, which a figure shows the same way.</li>
+<li><a href="converter.html">The converter</a>: every other command of <code><span class="word">tickwave</span></code>.</li>
+<li><a href="annotations.html">Sidecar</a>: the stored view, overlays, decoders and persistence views a
+figure draws by.</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/site/docs/render.md">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>

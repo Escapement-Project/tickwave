@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="favicon-tickwave.ico">
 <link rel="stylesheet" href="tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="tickwave.css">
 <link rel="stylesheet" href="site.css">
@@ -100,6 +106,7 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
   <p id="found" class="quiet" hidden></p>
   <p class="editing"><button id="edit" type="button" class="button" aria-controls="editor" aria-expanded="false"><span class="swap"><span>Edit annotations</span><span class="off">Stop editing</span></span></button> <span id="edit-state" class="quiet" aria-live="polite"></span></p>
   <div id="view"></div>
+  <p id="tables" class="tables" hidden><label for="table">Persistence view</label> <select id="table"></select></p>
   <p id="adding" class="adding" hidden><span class="split"><label class="button">Add a capture or recording<input id="add-files" type="file" multiple></label><span id="add-more"></span></span><input id="add-folder" type="file" webkitdirectory hidden> <span class="quiet">to merge with this one, on one time axis. You can drop them on the recording too.</span></p>
   <form id="settings" class="settings" hidden>
     <h2 id="source"></h2>

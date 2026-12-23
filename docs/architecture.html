@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture – tickwave – Escapement Project</title>
+<meta name="description" content="tickwave's crates, what each owns and depends on, and how a recording reaches the screen.">
+<link rel="canonical" href="https://escapement-project.github.io/tickwave/docs/architecture.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Escapement Project">
+<meta property="og:title" content="Architecture – tickwave – Escapement Project">
+<meta property="og:description" content="tickwave's crates, what each owns and depends on, and how a recording reaches the screen.">
+<meta property="og:url" content="https://escapement-project.github.io/tickwave/docs/architecture.html">
+<meta property="og:image" content="https://escapement-project.github.io/tickwave/card-tickwave.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Escapement Project. tickwave. A web viewer for mixed-signal captures, built to sit inside a page.">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// .js, as on the project's other pages, for a shared rule that needs a script to run; and a face
+// chosen on an earlier visit, applied before the first paint. The project's sites share the key.
+document.documentElement.classList.add("js"); try { const f = localStorage.getItem("face"); if (f === "day" || f === "night") document.documentElement.dataset.face = f; } catch {}
+</script>
+<link rel="preload" href="../fonts/saira-expanded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="../favicon-tickwave.ico">
+<link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../tickwave.css">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../doc.css">
+<script type="module" src="../site.js"></script>
+</head>
+<body class="doc-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header data-published="https://escapement-project.github.io">
+  <div class="wrap">
+    <a class="brand" href="https://escapement-project.github.io/" data-page="landing"><svg aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32,3 A29,29 0 1,0 32.01,3 Z M32,9 A23,23 0 1,0 32.01,9 Z"/><path d="M9.796,38 H29 V20 H51.621 A23,23 0 0,1 54.204,26 H35 V44 H12.379 A23,23 0 0,1 9.796,38 Z"/></svg><span class="name">Escapement Project</span></a>
+    <nav id="places" aria-label="Escapement Project"><a href="https://escapement-project.github.io/verge/" data-page="verge">Verge</a><span class="product"><a href="../index.html" data-page="tickwave" aria-current="true">tickwave</a><a href="../open.html" data-page="tickwave/open">Open</a><a href="../docs/index.html" data-page="tickwave/docs" aria-label="tickwave docs" aria-current="true">Docs</a></span><a href="https://escapement-project.github.io/#source">Source</a></nav>
+    <button class="switch" id="faces" type="button" role="switch" aria-checked="false" aria-label="Night face"><span class="track"><span class="thumb"><svg class="wheel" viewBox="0 0 40 40" aria-hidden="true"><g transform="translate(14 3) scale(.75)"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></g><g transform="rotate(180 20 20) translate(14 3) scale(.75)"><path d="M10.8 1.8a6.3 6.3 0 1 0 3.4 10.6A5.2 5.2 0 0 1 10.8 1.8z" fill="currentColor"/></g></svg></span></span></button>
+  </div>
+</header>
+<main id="main" class="wrap">
+<div class="doc-wrap">
+<button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">How tickwave is put together</span></button>
+<div class="doc-rail" id="doc-rail">
+<search class="find" data-index="search.json">
+<input id="find" type="search" role="combobox" aria-label="Search tickwave's docs" aria-autocomplete="list" aria-expanded="false" aria-controls="found" placeholder="Search the docs" autocomplete="off" spellcheck="false" enterkeyhint="search">
+<kbd class="key" aria-hidden="true">/</kbd>
+<button class="clear" type="button" aria-label="Clear the search" hidden></button>
+<p class="count" role="status"></p>
+</search>
+<div class="doc-list"><nav class="doc-nav" aria-label="tickwave's docs">
+<details class="group"><summary>Using it</summary><ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
+<li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
+<li><a href="worked-example.html">Worked example</a></li>
+</ul></details>
+<details class="group"><summary>In your page</summary><ul>
+<li><a href="elements.html">Elements</a></li>
+<li><a href="charts.html">Charts</a></li>
+</ul></details>
+<details class="group"><summary>The files</summary><ul>
+<li><a href="format.html">Format</a></li>
+<li><a href="annotations.html">Sidecar</a></li>
+</ul></details>
+<details class="group"><summary>For program and decoder authors</summary><ul>
+<li><a href="decoding.html">Decoding</a></li>
+<li><a href="egui.html">egui crate</a></li>
+</ul></details>
+<details class="group" open><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html" aria-current="page">Architecture</a><ul class="toc"><li><a href="#the-crates">The crates</a></li><li><a href="#the-web">The web</a><ul><li><a href="#the-webs-own-copy-of-the-view-logic">The web's own copy of the view logic</a></li></ul></li><li><a href="#from-a-file-to-the-screen">From a file to the screen</a></li><li><a href="#where-to-start-for-a-change">Where to start for a change</a></li></ul></li>
+<li><a href="building.html">Building</a></li>
+</ul></details>
+</nav>
+<div class="found" id="found" role="listbox" aria-label="Sections found" hidden></div></div></div>
+<article class="doc"><h1 id="how-tickwave-is-put-together" tabindex="-1">How tickwave is put together</h1>
+<p>This is a map for finding your way in the code. It says what each part owns, which way the parts
+depend on each other, and how a recording gets from a file to the screen.</p>
+<p>tickwave has one file format and three things that draw it: the web elements, the native renderer
+and <code><span class="word">tickwave</span> <span class="word">render</span></code>. All of them read and write recordings through one Rust crate,
+<code><span class="word">crates/format</span></code>, natively or compiled to WebAssembly (WASM).</p>
+<h2 id="the-crates" tabindex="-1">The crates<a class="anchor" href="#the-crates" aria-label="Link to this section">#</a></h2>
+<p>An arrow points from a crate to one it depends on. The diagram leaves out <code><span class="word">bench</span></code>, which holds the
+benchmarks, and any dependency that the arrows already lead to by another way.</p>
+<p class="diagram"><a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/ARCHITECTURE.md">The diagram here is drawn on GitHub, in ARCHITECTURE.md.</a></p>
+<ul>
+<li><strong><code><span class="word">format</span></code></strong> owns the bytes. It has the writer, the readers, verifying, repairing and re-cutting,
+the decode record, and the sidecar's text. It opens no files: callers hand it bytes and take
+bytes from it. <a href="format.html"><code><span class="word">FORMAT.md</span></code></a> and <a href="annotations.html"><code><span class="word">ANNOTATIONS.md</span></code></a> specify what it
+reads and writes.</li>
+<li><strong><code><span class="word">import</span></code></strong> turns other tools' captures into recordings, and merges, moves and trims channels.</li>
+<li><strong><code><span class="word">view</span></code></strong> answers what a window of a recording shows: columns, samples, statistics, markers,
+readouts, the time axis, and persistence views. It draws nothing.</li>
+<li><strong><code><span class="word">decode</span></code></strong> is the contract a protocol decoder keeps, and the host that runs decoders. <code><span class="word">decoders</span></code>
+has the reference ones. <a href="decoding.html"><code><span class="word">DECODING.md</span></code></a> explains both.</li>
+<li><strong><code><span class="word">present</span></code></strong> decides what a view says of decoded items: labels, the side panel's rows and text,
+and how crowded a zoomed-out track looks. It draws nothing either.</li>
+<li><strong><code><span class="word">egui</span></code></strong>, <strong><code><span class="word">render</span></code></strong> and <strong><code><span class="word">viewer</span></code></strong> draw. <code><span class="word">egui</span></code> is a library that other programs embed.
+<code><span class="word">viewer</span></code> is the app around it, with files, the annotation editor and saving.</li>
+<li><strong><code><span class="word">wasm</span></code></strong>, <strong><code><span class="word">convert-wasm</span></code></strong> and <strong><code><span class="word">decode-wasm</span></code></strong> are thin layers that give the browser the
+crates beneath them.</li>
+</ul>
+<p>Lower crates know nothing of the ones above. A rule about what a recording says belongs in <code><span class="word">view</span></code> or
+<code><span class="word">present</span></code>, so that every renderer can use it. A rule about pixels belongs in the renderer.</p>
+<h2 id="the-web" tabindex="-1">The web<a class="anchor" href="#the-web" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">web/src</span></code> holds the elements, in TypeScript.</p>
+<ul>
+<li><code><span class="word">elements/</span></code> has the custom elements and their panels, dialogs and gestures.</li>
+<li><code><span class="word">render/</span></code> draws on a canvas: <code><span class="word">plot.ts</span></code> a view's rows, <code><span class="word">track.ts</span></code> the data each channel draws from.</li>
+<li><code><span class="word">wasm/</span></code>, <code><span class="word">decode/</span></code> and <code><span class="word">convert/</span></code> each have a worker and the page's side of it. A worker loads one
+WASM module and does its reading and decoding off the page's main thread.</li>
+<li><code><span class="word">chart/</span></code> is <code><span class="word">&lt;tickwave-chart&gt;</span></code>, a bundle of its own.</li>
+</ul>
+<p><code><span class="word">site/</span></code> holds the site's pages and docs. <code><span class="word">web/scripts/site.ts</span></code> builds them, and the CLI can carry
+the result for <code><span class="word">tickwave</span> <span class="word">open</span></code>.</p>
+<h3 id="the-webs-own-copy-of-the-view-logic" tabindex="-1">The web's own copy of the view logic<a class="anchor" href="#the-webs-own-copy-of-the-view-logic" aria-label="Link to this section">#</a></h3>
+<p>The web's drawing doesn't use <code><span class="word">crates/view</span></code>. It has its own TypeScript for columns, readouts,
+scales, probes and the rest, because it draws on the main thread and <code><span class="word">view</span></code> came later. The decode
+worker does use <code><span class="word">view</span></code>, through <code><span class="word">decode-wasm</span></code>.</p>
+<p><code><span class="word">testdata/view/</span></code> holds the two copies together. Each file there is a table of cases, and the
+TypeScript and the Rust tests both run it. If you change one of these rules, change the table first,
+then both sides. <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/testdata/view/README.md"><code>testdata/view/README.md</code></a> says which modules share which
+table.</p>
+<h2 id="from-a-file-to-the-screen" tabindex="-1">From a file to the screen<a class="anchor" href="#from-a-file-to-the-screen" aria-label="Link to this section">#</a></h2>
+<p>A recording is compressed blocks with an index at the end of the file. Every viewer reads the end
+first, and then only the blocks its window covers.</p>
+<p>In the browser:</p>
+<ol>
+<li>An element gives its recording's URL to the page's reading worker.</li>
+<li>The worker reads the file's last 32 KiB by HTTP Range, and <code><span class="word">wasm</span></code> parses the footer. The footer
+has a coarse overview of each channel, so the view draws from that at once.</li>
+<li>The view asks for each channel's data over its window. The worker picks an overview level, or
+the exact edges and samples once zoomed in, fetches those blocks and decodes them.</li>
+<li>The answer goes to the page as a tile. <code><span class="word">render/plot.ts</span></code> reduces tiles to pixel columns and draws
+them. A frame never waits for data: it draws the tiles it has, and draws again when more come.</li>
+<li>If the sidecar names decoders, the decoding worker runs them over the same recording and sends
+each window's items.</li>
+</ol>
+<p>In the native viewer:</p>
+<ol>
+<li>A <code><span class="word">Viewer</span></code> in <code><span class="word">crates/egui</span></code> opens the recording on a thread of its own, through any
+<code><span class="word">view::Bytes</span></code>: a file, memory, or HTTP ranges.</li>
+<li>Each frame, <code><span class="word">Graph</span></code> works out its window and sends the thread a query. The query asks for
+finished pixel columns, so the thread does the reducing too.</li>
+<li><code><span class="word">Graph</span></code> draws the latest answer, moved to where the window is by then, and repaints when a new
+one comes.</li>
+<li>Decoding runs on a thread of its own, through <code><span class="word">present::decoding</span></code>.</li>
+</ol>
+<p><code><span class="word">tickwave</span> <span class="word">render</span></code> asks <code><span class="word">view</span></code> for one window, waits for it, and writes the picture.</p>
+<h2 id="where-to-start-for-a-change" tabindex="-1">Where to start for a change<a class="anchor" href="#where-to-start-for-a-change" aria-label="Link to this section">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>To change</th>
+<th>Start in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the file format</td>
+<td><code><span class="word">FORMAT.md</span></code>, then <code>crates/format/src/writer.rs</code>, <code><span class="word">reader.rs</span></code> and <code><span class="word">decode.rs</span></code></td>
+</tr>
+<tr>
+<td>the sidecar</td>
+<td><code><span class="word">ANNOTATIONS.md</span></code>, then <code>crates/format/src/annotations.rs</code></td>
+</tr>
+<tr>
+<td>a capture format tickwave reads</td>
+<td><code>crates/import/src/capture.rs</code></td>
+</tr>
+<tr>
+<td>a protocol decoder</td>
+<td><code><span class="word">DECODING.md</span></code>, &quot;Writing a decoder&quot;, then <code><span class="word">crates/decoders</span></code></td>
+</tr>
+<tr>
+<td>what a readout says</td>
+<td><code>testdata/view/readouts.json</code>, then <code><span class="word">web/src/readouts.ts</span></code> and <code>crates/view/src/readouts.rs</code></td>
+</tr>
+<tr>
+<td>how a row draws</td>
+<td><code><span class="word">web/src/render/plot.ts</span></code>, <code>crates/egui/src/draw.rs</code> and <code>crates/render/src/plot.rs</code></td>
+</tr>
+<tr>
+<td>what the side panel says</td>
+<td><code><span class="word">crates/present</span></code>, then <code>web/src/elements/panel.ts</code> and <code>crates/egui/src/panel.rs</code></td>
+</tr>
+<tr>
+<td>a command of the converter</td>
+<td><code><span class="word">crates/cli/src/main.rs</span></code></td>
+</tr>
+</tbody>
+</table>
+<p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/ARCHITECTURE.md">tickwave</a>, where changes to this page go.</p></article>
+</div>
+</main>
+<footer><div class="wrap"><span>Escapement Project</span><span>The Escapement Project is not affiliated with NXP or any other probe vendor. MCU-Link and LinkServer are NXP's names for its products.</span><span class="licence">tickwave is free software under the MIT or Apache-2.0 licence.</span></div></footer>
+<script src="../face.js" defer></script>
+<script src="../header.js" defer></script>
+<script src="../copy.js" defer></script>
+<script src="../doc.js" defer></script>
+<script src="../search.js" defer></script>
+<script src="../mark.js" defer></script>
+</body>
+</html>

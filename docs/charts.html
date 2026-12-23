@@ -25,6 +25,12 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <link rel="preload" href="../fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="../favicon-tickwave.ico">
 <link rel="stylesheet" href="../tokens.css">
+<script>
+// Firefox never starts a fallback face while its web font loads, so until Martian Mono arrives code
+// would set in plain monospace and its paragraphs would re-wrap. The code face's fallback fits it
+// exactly. Hanken's and Saira's fit only on average, so starting them can re-wrap other lines.
+for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.stretch === "100%") f.load();
+</script>
 <link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../tickwave.css">
 <link rel="stylesheet" href="../site.css">
@@ -54,12 +60,14 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <details class="group"><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
+<li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
+<li><a href="render.html">Render</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group" open><summary>In your page</summary><ul>
 <li><a href="elements.html">Elements</a></li>
-<li><a href="charts.html" aria-current="page">Charts</a><ul class="toc"><li><a href="#what-a-chart-is">What a chart is</a></li><li><a href="#loading">Loading</a></li><li><a href="#drawing">Drawing</a></li><li><a href="#the-data-tickwave-chart1">The data: <code><span class="word">tickwave-chart/1</span></code></a><ul><li><a href="#the-axes">The axes</a></li><li><a href="#a-series">A series</a></li><li><a href="#a-point">A point</a></li><li><a href="#a-limit">A limit</a></li></ul></li><li><a href="#the-element">The element</a><ul><li><a href="#attributes">Attributes</a></li><li><a href="#properties-methods-and-events">Properties, methods and events</a></li><li><a href="#reading-a-chart">Reading a chart</a></li><li><a href="#the-table">The table</a></li><li><a href="#evidence">Evidence</a></li><li><a href="#references-to-points">References to points</a></li><li><a href="#motion">Motion</a></li><li><a href="#accessibility">Accessibility</a></li><li><a href="#styling">Styling</a></li></ul></li><li><a href="#where-a-charts-figures-come-from">Where a chart's figures come from</a></li></ul></li>
+<li><a href="charts.html" aria-current="page">Charts</a><ul class="toc"><li><a href="#what-a-chart-is">What a chart is</a></li><li><a href="#loading">Loading</a></li><li><a href="#drawing">Drawing</a></li><li><a href="#the-data-tickwave-chart1">The data: <code><span class="word">tickwave-chart/1</span></code></a><ul><li><a href="#the-axes">The axes</a></li><li><a href="#a-series">A series</a></li><li><a href="#a-point">A point</a></li><li><a href="#a-limit">A limit</a></li></ul></li><li><a href="#the-element">The element</a><ul><li><a href="#attributes">Attributes</a></li><li><a href="#properties-methods-and-events">Properties, methods and events</a></li><li><a href="#reading-a-chart">Reading a chart</a></li><li><a href="#the-table">The table</a></li><li><a href="#evidence">Evidence</a></li><li><a href="#references-to-points">References to points</a></li><li><a href="#motion">Motion</a></li><li><a href="#accessibility">Accessibility</a></li><li><a href="#styling">Styling</a></li></ul></li><li><a href="#charts-from-recordings">Charts from recordings</a><ul><li><a href="#points-from-annotations">Points from annotations</a></li><li><a href="#figures">Figures</a></li><li><a href="#series-in-a-recipe">Series in a recipe</a></li></ul></li></ul></li>
 </ul></details>
 <details class="group"><summary>The files</summary><ul>
 <li><a href="format.html">Format</a></li>
@@ -70,6 +78,7 @@ document.documentElement.classList.add("js"); try { const f = localStorage.getIt
 <li><a href="egui.html">egui crate</a></li>
 </ul></details>
 <details class="group"><summary>Building it yourself</summary><ul>
+<li><a href="architecture.html">Architecture</a></li>
 <li><a href="building.html">Building</a></li>
 </ul></details>
 </nav>
@@ -598,11 +607,132 @@ where the readout holds other lines than <code>--tickwave-chart-readout-lines</c
 tallest x takes more height than those lines, as a page's rule for the readout can make it. Later
 data, and the series a reader shows, change the readout without a warning, so a page script that
 sets new data can set the property beside it.</p>
-<h2 id="where-a-charts-figures-come-from" tabindex="-1">Where a chart's figures come from<a class="anchor" href="#where-a-charts-figures-come-from" aria-label="Link to this section">#</a></h2>
-<p>A chart only reads chart data. The wire-clock charts plot figures that the decoders write into their
-session annotations as <code><span class="word">values</span></code> (ANNOTATIONS.md): <code><span class="word">asked</span></code>, <code><span class="word">read_data</span></code>, <code><span class="word">write_data</span></code> and <code><span class="word">request</span></code>.
-mculink-bench's <code>tools/wire/wire_chart.py</code> reads the sidecars and writes the chart's data, with each
-point's evidence, so the page keeps the choice of what a point leads to.</p>
+<h2 id="charts-from-recordings" tabindex="-1">Charts from recordings<a class="anchor" href="#charts-from-recordings" aria-label="Link to this section">#</a></h2>
+<p>A chart only reads chart data. <code><span class="word">tickwave</span> <span class="word">chart</span></code> writes that data from recordings. Each point is an
+annotation in a recording's sidecar, and its figures are the annotation's values or its measure
+(ANNOTATIONS.md). A recipe, <code>tickwave-chart-recipe/1</code>, says which annotations are points and which
+of their figures go on the axes. It also holds what a recording can't say: each series' look, and
+the judgements on its points, such as a run that failed. Publish the recipe beside the charts and
+their recordings, and a reader who downloads them can write the same charts again.</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">chart</span> <span style="color:var(--code-string)">wire-clock.chart.toml</span>
+<span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">chart</span> <span style="color:var(--code-string)">wire-clock.chart.toml</span> <span style="color:var(--code-string)">--check</span>
+</code></pre>
+<p>The first writes each chart file the recipe names, beside the recipe. With <code><span class="word">--check</span></code> it writes
+nothing. It compares each file with what the recipe writes, byte for byte, lists each one that's
+stale or missing, and exits with status 3 if there's any. A problem with the recipe, a sidecar or a
+figure writes nothing, lists every problem found, and exits with status 1. Where the only problems
+are broken decode records (Points from annotations), the status is 4, as <code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code> gives. The same recipe and recordings always write the same bytes.</p>
+<p>The measurements page's wire-clock recipe, cut to one chart and one series:</p>
+<pre><code class="language-toml">format <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"tickwave-chart-recipe/1"</span>
+source <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"mculink-recordings 2026-11-04: SWD, 64 KiB flash reads of an MSPM0L1306"</span>
+reference <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"y=x"</span>
+
+<span style="color:var(--ink-2)">[</span>x<span style="color:var(--ink-2)">]</span>
+name <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"SWD clock asked for"</span>
+unit <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"MHz"</span>
+scale <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"log"</span>
+key <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"asked"</span>
+
+<span style="color:var(--ink-2)">[</span>pick<span style="color:var(--ink-2)">]</span>
+analysis <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"sessions"</span>
+kind <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"session"</span>
+
+<span style="color:var(--ink-2)">[[</span>chart<span style="color:var(--ink-2)">]]</span>
+file <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"wire-clock-request.chart.json"</span>
+y <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> name <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"Request clock"</span><span style="color:var(--ink-2)">,</span> unit <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"MHz"</span><span style="color:var(--ink-2)">,</span> scale <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"log"</span><span style="color:var(--ink-2)">,</span> key <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"request"</span> <span style="color:var(--ink-2)">}</span>
+
+<span style="color:var(--ink-2)">[[</span>series<span style="color:var(--ink-2)">]]</span>
+recording <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"stock-swd-reads.tickwave"</span>
+id <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"stock-v3174"</span>
+name <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"Stock V3.174"</span>
+short <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"Stock"</span>
+colour <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"nxp"</span>
+pattern <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"solid"</span>
+marker <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"circle"</span>
+fails <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"mark"</span>
+points<span style="color:var(--ink-2)">.</span>"20" <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> failed <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-number)">true</span> <span style="color:var(--ink-2)">}</span>
+points<span style="color:var(--ink-2)">.</span>"25" <span style="color:var(--code-operator)">=</span> <span style="color:var(--ink-2)">{</span> note <span style="color:var(--code-operator)">=</span> <span style="color:var(--code-string)">"the read failed partway"</span> <span style="color:var(--ink-2)">}</span>
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code><span class="word">format</span></code></td>
+<td><code>&quot;tickwave-chart-recipe/1&quot;</code></td>
+</tr>
+<tr>
+<td><code><span class="word">source</span></code>, <code><span class="word">reference</span></code></td>
+<td>as a chart's, written into each chart</td>
+</tr>
+<tr>
+<td><code><span class="word">x</span></code></td>
+<td>the x axis: <code><span class="word">name</span></code>, <code><span class="word">unit</span></code>, <code><span class="word">scale</span></code>, <code><span class="word">min</span></code> and <code><span class="word">max</span></code> as a chart's, and its figure. The figures give <code><span class="word">x.values</span></code></td>
+</tr>
+<tr>
+<td><code><span class="word">pick</span></code></td>
+<td>which annotations are points</td>
+</tr>
+<tr>
+<td><code><span class="word">chart</span></code></td>
+<td>a chart file to write: <code><span class="word">file</span></code>, its name, beside the recipe and ending in <code><span class="word">.chart.json</span></code>, and <code><span class="word">y</span></code>, the y axis: <code><span class="word">name</span></code>, <code><span class="word">unit</span></code>, <code><span class="word">scale</span></code>, <code><span class="word">max</span></code> and <code><span class="word">step</span></code> as a chart's, and its figure. One recipe writes several charts that differ only in y</td>
+</tr>
+<tr>
+<td><code><span class="word">series</span></code></td>
+<td>a series: its recording, its look, and its judgements</td>
+</tr>
+<tr>
+<td><code><span class="word">limits</span></code></td>
+<td>as a chart's, written into each chart</td>
+</tr>
+</tbody>
+</table>
+<p>Any key this section doesn't name is an error, anywhere in the recipe.</p>
+<h3 id="points-from-annotations" tabindex="-1">Points from annotations<a class="anchor" href="#points-from-annotations" aria-label="Link to this section">#</a></h3>
+<p>A series' points are annotations in its recording's sidecar. <code><span class="word">recording</span></code> is the recording's path,
+relative to the recipe. <code><span class="word">annotations</span></code> is the sidecar's, where it isn't the one beside the recording
+by the usual name, <code>&lt;name&gt;.annotations.toml</code>. The sidecar is resolved as <code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code> resolves it, so an alias of a decoded item takes the item's span, measure and values
+(ANNOTATIONS.md, &quot;Decoded items&quot;). A sidecar that doesn't check is an error. Where the recording's
+decode record is missing or stale, the command decodes the recording instead and says so in a line,
+and that isn't an error. A broken record, whose stamps match the sidecar's tables but a part of
+which doesn't read, is an error, as it is for <code><span class="word">annotations</span> <span class="word">check</span> <span class="word">--decode</span></code>.</p>
+<p><code><span class="word">pick</span></code> picks an annotation whose <code><span class="word">ref</span></code> names an item of analysis <code><span class="word">pick.analysis</span></code> and kind
+<code><span class="word">pick.kind</span></code>. In the recipe above, that's each alias of a session. A decoded item that no annotation
+names is never a point. Without <code><span class="word">analysis</span></code>, <code><span class="word">pick</span></code> picks each hand-written annotation that has no
+<code><span class="word">ref</span></code> and whose <code><span class="word">kind</span></code> is <code><span class="word">pick.kind</span></code>. A series that picks nothing is an error.</p>
+<h3 id="figures" tabindex="-1">Figures<a class="anchor" href="#figures" aria-label="Link to this section">#</a></h3>
+<p>An axis reads one figure from each picked annotation. With <code><span class="word">key</span></code>, it's the annotation's <code><span class="word">values</span></code>
+entry of that name. With <code><span class="word">measure</span> <span class="word">=</span> <span class="word">true</span></code>, it's the annotation's measure as an inset reads it,
+with the inset's digits (ANNOTATIONS.md, &quot;Measures&quot;). An axis gives exactly one of the two. A figure
+is a decimal, one space and a unit, or a decimal alone for a count.</p>
+<p>A picked annotation without its x figure is an error, which names its recording and its id. One
+without its y figure, or whose measure reads none, is a point with no <code><span class="word">value</span></code>, though its evidence
+still names the annotation.</p>
+<p>A figure in the axis' <code><span class="word">unit</span></code> is taken as written. A figure in another SI prefix of the same unit
+moves its decimal point and keeps every digit: &quot;4000 kHz&quot; on an axis in MHz is <code><span class="word">&quot;4.000&quot;</span></code>. The
+prefixes are those the readouts write: p, n, µ, m, k, M and G. A move that would need a digit the
+figure doesn't have is an error, as &quot;4.5 MHz&quot; would be on an axis in kHz. So is a figure in any
+other unit, a unit on an axis without one, and a figure without one on an axis with one. No figure
+passes through floating point.</p>
+<p>The x values are the series' x figures, each once, in ascending order by number. A series with no
+point at an x has <code><span class="word">null</span></code> there. One number written two ways, such as &quot;20&quot; and &quot;20.0&quot;, is an error,
+in one series or across two. So are two picked annotations of one series at one x.</p>
+<h3 id="series-in-a-recipe" tabindex="-1">Series in a recipe<a class="anchor" href="#series-in-a-recipe" aria-label="Link to this section">#</a></h3>
+<p>A series takes tickwave-chart/1's series keys, <code><span class="word">capture</span></code> and <code><span class="word">hidden</span></code> included, and each chart
+writes them as they are. It adds <code><span class="word">recording</span></code> and <code><span class="word">annotations</span></code>, above, and <code><span class="word">points</span></code>, its
+judgements. The chart's points come from the annotations, so the recipe's <code><span class="word">points</span></code> holds only what a
+recording can't say: <code><span class="word">failed</span></code>, <code><span class="word">partial</span></code>, <code><span class="word">verdict</span></code>, <code><span class="word">note</span></code>, <code><span class="word">ring</span></code> and <code><span class="word">range</span></code>, each as a chart's
+point takes it (A point). A failed or partial point has no <code><span class="word">value</span></code>.</p>
+<p>A key of <code><span class="word">points</span></code> is an x, matched by number, so <code><span class="word">points.&quot;20.0&quot;</span></code> judges the point at <code><span class="word">&quot;20&quot;</span></code>. Quote
+it: TOML reads <code><span class="word">points.37.5</span></code> as a key <code><span class="word">37</span></code> holding a key <code><span class="word">5</span></code>. A key that matches none of the series'
+picked annotations is an error. A limit's <code><span class="word">x</span></code> matches an x by number too, and each chart writes it
+as <code><span class="word">x.values</span></code> writes it. Its <code><span class="word">series</span></code> names a series by its <code><span class="word">id</span></code>.</p>
+<p>Each point's <code><span class="word">evidence</span></code> names its annotation: the recording, the sidecar and the annotation's id,
+as URLs relative to the chart file.</p>
 <p class="doc-source">From <a href="https://github.com/Escapement-Project/tickwave/blob/HEAD/CHARTS.md">tickwave</a>, where changes to this page go.</p></article>
 </div>
 </main>

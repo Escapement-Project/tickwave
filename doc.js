@@ -20,9 +20,18 @@
   pulse.setAttribute("aria-hidden", "true");
   if (toc) toc.append(pulse);
 
+  // Where the pulse sits beside a link, from the top of the contents.
+  const spot = (el) => el.getBoundingClientRect().top - toc.getBoundingClientRect().top + 4;
+  const place = (el) => {
+    pulse.style.top = `${spot(el)}px`;
+    pulse.style.height = `${el.getBoundingClientRect().height - 8}px`;
+  };
+  // The link the pulse last marked, and where it put the pulse.
+  let marked = null, placed = 0;
   // The section in view is the last one whose heading has passed a reading line: a little under
   // whatever stays at the top of the window (the header wide, the bar narrow).
   const mark = () => {
+    if (!spots.length) return;
     const top = narrow.matches ? bar.getBoundingClientRect().bottom
       : document.querySelector("header").getBoundingClientRect().bottom;
     const line = Math.max(0, top) + Math.min(120, innerHeight * 0.2);
@@ -31,6 +40,15 @@
       if (h.getBoundingClientRect().top <= line) here = a;
       else break;
     }
+    // A followed link lands its heading at the top, where the next heading can be within the line too.
+    // The followed section is the one in view while its heading shows and has reached the line. At the
+    // page's foot a short last section's heading never reaches the line, so there the followed section
+    // wins wherever its heading shows, or else the last. The landing stops on a whole pixel, which can
+    // leave the heading up to 1 px under the top.
+    const foot = scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+    const followed = spots.find(([a, h]) => a.hash === location.hash && h.getBoundingClientRect().top >= top - 1);
+    if (followed && (foot || followed[1].getBoundingClientRect().top <= line)) here = followed[0];
+    else if (foot) here = spots.at(-1)[0];
     for (const [a] of spots) {
       if (a === here) a.setAttribute("aria-current", "location");
       else a.removeAttribute("aria-current");
@@ -45,9 +63,18 @@
     const at = here || page;
     pulse.classList.toggle("on", Boolean(at) && at.offsetHeight > 0);
     if (at && at.offsetHeight > 0) {
-      const r = at.getBoundingClientRect();
-      pulse.style.top = `${r.top - toc.getBoundingClientRect().top + 4}px`;
-      pulse.style.height = `${r.height - 8}px`;
+      // Opening one section's list and closing another's moves the rail under the pulse. Where it
+      // moved what the pulse marked, the pulse first takes that one's new place, unanimated (or its
+      // section's, where its list closed), so it travels the way the reader went.
+      const from = marked && (marked.offsetHeight > 0 ? marked : marked.closest(".toc > li")?.querySelector(":scope > a"));
+      if (from && from !== at && from.offsetHeight > 0 && nav.classList.contains("moving") && Math.abs(spot(from) - placed) > 0.5) {
+        nav.classList.remove("moving");
+        place(from);
+        pulse.getBoundingClientRect();
+        nav.classList.add("moving");
+      }
+      place(at);
+      [marked, placed] = [at, spot(at)];
     }
     // Keep the mark in sight in a rail taller than the window, without moving the page.
     if (here && here.offsetHeight > 0 && !narrow.matches && list.scrollHeight > list.clientHeight) {
@@ -100,7 +127,7 @@
   };
   bar.addEventListener("click", () => set(!open()));
   rail.addEventListener("click", (e) => { if (open() && e.target.closest("a")) set(false); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open()) set(false, true); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && open()) set(false, true); });
   const inside = (el) => el instanceof Node && (bar.contains(el) || rail.contains(el));
   document.addEventListener("pointerdown", (e) => { if (open() && !inside(e.target)) set(false); });
   document.addEventListener("focusin", (e) => { if (open() && !inside(e.target)) set(false); });
