@@ -13,6 +13,9 @@ already read. `Recording::samples`, `Recording::overview` and `Recording::listed
 samples, its buckets at a level, and the gaps or breaks it needs of a list in pages.
 `Cache::another_file` lets recordings share one cache, and `Cache::resize` changes its size.
 
+`tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
+missing, where it called it no recording.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

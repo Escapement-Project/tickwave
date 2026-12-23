@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use escapement_tickwave_format::model::RateOrigin;
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{self, Settings};
@@ -93,7 +93,8 @@ pub fn capture_file(path: &Path) -> Result<(String, Arc<dyn Input>)> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok((name, map(path)?))
+    let input = map(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok((name, input))
 }
 
 /// Converts `channels` of `capture` and writes them to `output`. `rate` is a Saleae export's, as
