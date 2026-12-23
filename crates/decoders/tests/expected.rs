@@ -169,6 +169,13 @@ version = 1
 inputs = { line = "TX" }
 
 [[decode]]
+id = "tx-measured"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+settings = { measure = true }
+
+[[decode]]
 id = "rx"
 decoder = "uart"
 version = 1

@@ -265,8 +265,8 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
 }
 
 /// Each reference decoder writes its state, so the registry holds what makes one from it, and
-/// marks as summary kinds the sessions' and the clock's own: each session, each SWD group and each
-/// clock example.
+/// marks as summary kinds the sessions', the UART's and the clock's own: each session, each SWD
+/// group, each stretch's rate and each clock example.
 #[test]
 fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds() {
     let r = registry();
@@ -289,6 +289,7 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
         [
             "swd-sessions/session",
             "swd-sessions/group",
+            "uart/rate",
             "clock/session",
             "clock/clock"
         ]

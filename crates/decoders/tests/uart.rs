@@ -6,9 +6,9 @@ mod common;
 use common::uart_wire::{Format, N81, PARITIES, Sender, baud, from_tick};
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Binding, Cut, FieldId, Host, HostOptions, Id, InputSpec, Item, Keeping, KindId,
-    Observation, Reason, Setting, Source, SourceError, Span, Status, Tick, TickLength, Value,
-    Window, name,
+    AnalysisId, Binding, Cut, Decimal, FieldId, Host, HostOptions, Id, InputSpec, Item, Keeping,
+    KindId, Observation, Reason, Setting, Source, SourceError, Span, Status, Tick, TickLength,
+    Value, Window, name,
 };
 use escapement_tickwave_decoders::uart::{self, Uart};
 use std::sync::atomic::AtomicBool;
@@ -48,11 +48,19 @@ fn items_of(h: &Host, a: AnalysisId) -> Vec<Item> {
     items
 }
 
-fn run(source: impl Source + 'static, settings: &[(&str, Setting)]) -> Vec<Item> {
+/// Every item of a line.
+fn read(source: impl Source + 'static, settings: &[(&str, Setting)]) -> Vec<Item> {
     let (mut h, a) = host(HostOptions::default(), source, settings, 1 << 20);
     h.run_until(|_| false).unwrap();
     fits_its_rows(&h, a);
     items_of(&h, a)
+}
+
+/// The items of what a line holds, without those of the rate it's read at.
+fn run(source: impl Source + 'static, settings: &[(&str, Setting)]) -> Vec<Item> {
+    let mut items = read(source, settings);
+    items.retain(|i| i.id.kind != uart::RATE);
+    items
 }
 
 /// The line `s` sent, read at 10 ticks a bit: a bit's middle is 5 ticks after its border.
@@ -808,7 +816,7 @@ fn a_bytes_labels_give_its_character_its_hex_or_both() {
 
 /// Everything a line can hold, at 8.68 ticks a bit: bytes spaced, back to back and early; framing
 /// and parity errors; glitches; breaks, one from inside a byte; gaps in a byte, in a break and in
-/// an idle; and an end inside a byte.
+/// an idle; and an end inside a byte. Enough comes before the first gap to measure it.
 fn session() -> (Format, Wires) {
     let f = Format {
         parity: "even",
@@ -818,6 +826,7 @@ fn session() -> (Format, Wires) {
     s.text("doubtful");
     s.idle(14.0);
     s.text("known\n");
+    s.text(&words(&mut fastrand::Rng::with_seed(7), 30));
     s.idle(1.7);
     s.unstopped(0x63, true);
     s.idle(1.0);
@@ -850,10 +859,26 @@ fn session() -> (Format, Wires) {
     (f, w)
 }
 
+/// The settings a line of `f` is measured with.
+fn measuring(f: Format) -> Vec<(&'static str, Setting)> {
+    // A rate no line here runs at, as it isn't used.
+    let mut settings = f.settings(Setting::Int(9_600));
+    settings.push(("measure", Setting::Flag(true)));
+    settings
+}
+
+/// The settings the session is read with: its rate given, or measured.
+fn session_settings(f: Format, measured: bool) -> Vec<(&'static str, Setting)> {
+    match measured {
+        true => measuring(f),
+        false => f.settings(baud(8.68)),
+    }
+}
+
 /// Every item and loss of the session with these options, in windows of `window` ticks.
-fn session_read(options: HostOptions, window: Tick) -> (Vec<String>, Vec<Span>) {
+fn session_read(options: HostOptions, measured: bool, window: Tick) -> (Vec<String>, Vec<Span>) {
     let (f, w) = session();
-    let (mut h, a) = host(options, w, &f.settings(baud(8.68)), window);
+    let (mut h, a) = host(options, w, &session_settings(f, measured), window);
     h.run_until(|_| false).unwrap();
     fits_its_rows(&h, a);
     (full(&items_of(&h, a)), h.lost(a).to_vec())
@@ -861,29 +886,36 @@ fn session_read(options: HostOptions, window: Tick) -> (Vec<String>, Vec<Span>) 
 
 #[test]
 fn window_size_does_not_change_the_output() {
-    let want = session_read(HostOptions::default(), 1 << 20);
-    assert_eq!(want.1.len(), 3, "each gap is lost input");
-    for kind in 0..5 {
-        let of_kind = format!("kind: KindId({kind})");
-        assert!(want.0.iter().any(|i| i.contains(&of_kind)), "kind {kind}");
-    }
-    for window in [1, 2, 7, 40, 100, 900] {
-        let got = session_read(HostOptions::default(), window);
-        assert_eq!(got, want, "windows of {window}");
-    }
-    // Windows the host ends before or after where they were asked to.
-    for (ticks, fill, window) in [(1, 0, 900), (3, 0, 900), (1 << 17, 1, 7), (1 << 17, 20, 7)] {
-        let mut options = HostOptions::default();
-        (options.window_ticks, options.window_fill) = (ticks, fill);
-        let got = session_read(options, window);
-        assert_eq!(got, want, "{ticks} ticks a read, filled to {fill}");
+    for measured in [false, true] {
+        let read = |options, window| session_read(options, measured, window);
+        let want = read(HostOptions::default(), 1 << 20);
+        assert_eq!(want.1.len(), 3, "each gap is lost input");
+        for kind in 0..6 {
+            let of_kind = format!("kind: KindId({kind})");
+            assert!(want.0.iter().any(|i| i.contains(&of_kind)), "kind {kind}");
+        }
+        for window in [1, 2, 7, 40, 100, 900] {
+            let got = read(HostOptions::default(), window);
+            assert_eq!(got, want, "windows of {window}, measured {measured}");
+        }
+        // Windows the host ends before or after where they were asked to.
+        for (ticks, fill, window) in [(1, 0, 900), (3, 0, 900), (1 << 17, 1, 7), (1 << 17, 20, 7)] {
+            let mut options = HostOptions::default();
+            (options.window_ticks, options.window_fill) = (ticks, fill);
+            let got = read(options, window);
+            assert_eq!(got, want, "{ticks} ticks a read, filled to {fill}");
+        }
     }
 }
 
-/// The session in windows of `window` ticks, the decoder swapped every `every`th turn for one
-/// restored from its state; and the states it wrote.
-fn swapped(window: Tick, every: usize) -> (Host, AnalysisId, Written) {
-    let (f, w) = session();
+/// `w` in windows of `window` ticks, the decoder swapped every `every`th turn for one restored from
+/// its state; and the states it wrote.
+fn swapped(
+    w: Wires,
+    settings: &[(&str, Setting)],
+    window: Tick,
+    every: usize,
+) -> (Host, AnalysisId, Written) {
     let written = Written::default();
     let mut h = Host::default();
     let source = InputSpec::Wire {
@@ -896,13 +928,12 @@ fn swapped(window: Tick, every: usize) -> (Host, AnalysisId, Written) {
         every,
         &written,
     );
-    let settings = f.settings(baud(8.68));
     let a = (h.add(
         name("uart"),
         uart::definition(),
         source,
         factory,
-        &settings,
+        settings,
         vec![ALL],
     ))
     .unwrap();
@@ -912,23 +943,32 @@ fn swapped(window: Tick, every: usize) -> (Host, AnalysisId, Written) {
 
 #[test]
 fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
-    let (want, _) = session_read(HostOptions::default(), 1 << 20);
-    for (window, every) in [(1, 1), (3, 1), (40, 1), (40, 3), (1 << 20, 1)] {
-        let (h, a, written) = swapped(window, every);
-        let case = format!("windows of {window}, every {every}");
-        assert_eq!(full(&items_of(&h, a)), want, "{case}");
-        let most = written.lock().unwrap().iter().map(Vec::len).max();
-        assert!(most.is_some_and(|n| n < 50), "{case}: {most:?} bytes");
+    // While the line is measured, a state holds its edges.
+    for (measured, at_most) in [(false, 50), (true, 600)] {
+        let (want, _) = session_read(HostOptions::default(), measured, 1 << 20);
+        let (f, w) = session();
+        let settings = session_settings(f, measured);
+        for (window, every) in [(1, 1), (3, 1), (40, 1), (40, 3), (1 << 20, 1)] {
+            let (h, a, written) = swapped(w.clone(), &settings, window, every);
+            let case = format!("windows of {window}, every {every}, measured {measured}");
+            assert_eq!(full(&items_of(&h, a)), want, "{case}");
+            let most = written.lock().unwrap().iter().map(Vec::len).max();
+            assert!(most.is_some_and(|n| n < at_most), "{case}: {most:?} bytes");
+        }
     }
 }
 
 #[test]
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
-    let (h, a, written) = swapped(20, 1);
-    let written = written.lock().unwrap();
-    // Picks among them that hold a frame and a break as well as those at the ends.
-    for some in written.chunks(written.len() / 12) {
-        refuses_broken_states(&Uart::restorer(20), h.settings(a), some);
+    for measured in [false, true] {
+        let (f, w) = session();
+        let (h, a, written) = swapped(w, &session_settings(f, measured), 20, 1);
+        let written = written.lock().unwrap();
+        // Picks among them that hold a frame, a break and edges held to measure as well as those at
+        // the ends.
+        for some in written.chunks(written.len() / 12) {
+            refuses_broken_states(&Uart::restorer(20), h.settings(a), some);
+        }
     }
 }
 
@@ -964,9 +1004,14 @@ fn bare(i: &Item) -> String {
 #[test]
 fn an_exact_window_gives_the_items_the_pass_does() {
     let (_, w) = long_line();
-    let settings = N81.settings(baud(86.8));
-    let whole = run(w.clone(), &settings);
-    let (mut h, a) = host(HostOptions::default(), w.clone(), &settings, 5_000);
+    for settings in [N81.settings(baud(86.8)), measuring(N81)] {
+        exact_windows_are_the_passs(&w, &settings);
+    }
+}
+
+fn exact_windows_are_the_passs(w: &Wires, settings: &[(&str, Setting)]) {
+    let whole = read(w.clone(), settings);
+    let (mut h, a) = host(HostOptions::default(), w.clone(), settings, 5_000);
     h.keep_checkpoints(a, Keeping::new(60_000, 16 << 20))
         .unwrap();
     h.run_until(|_| false).unwrap();
@@ -1085,7 +1130,7 @@ fn a_provisional_window_reads_as_the_pass_does_from_its_first_known_start() {
 /// slow for them.
 #[test]
 fn random_wires_read_the_same_in_any_window() {
-    let mut kinds = [0; 5];
+    let mut kinds = [0; 6];
     for seed in 0..3_000 {
         let mut r = fastrand::Rng::with_seed(seed);
         let mut at = r.i64(1..60);
@@ -1129,7 +1174,8 @@ fn random_wires_read_the_same_in_any_window() {
             1 => Setting::Int(1_000_000_000),
             _ => baud([1.7, 3.33, 8.68, 20.0][r.usize(..4)]),
         };
-        let settings = f.settings(rate);
+        let mut settings = f.settings(rate);
+        settings.push(("measure", Setting::Flag(r.u8(0..4) == 0)));
         let read = |window| {
             let (mut h, a) = host(HostOptions::default(), w.clone(), &settings, window);
             if let Err(e) = h.run_until(|_| false) {
@@ -1148,4 +1194,525 @@ fn random_wires_read_the_same_in_any_window() {
             .for_each(|i| kinds[usize::from(i.id.kind.0)] += 1);
     }
     assert!(kinds.iter().all(|&n| n > 100), "{kinds:?}");
+}
+
+/// What each `rate` item reads as: its heading, and why its rate is unknown where it is.
+fn rates(items: &[Item]) -> Vec<(String, Option<String>)> {
+    let schema = uart::schema();
+    (of(items, uart::RATE).iter())
+        .map(|i| {
+            let why = why(i, uart::RATE_BAUD);
+            let why = why.map(|r| schema.reasons[usize::from(r.0)].to_string());
+            (schema.heading(i), why)
+        })
+        .collect()
+}
+
+const WORDS: [&str; 11] = [
+    "boot",
+    "ok",
+    "error:",
+    "adc=1234",
+    "temp 23.5",
+    "\r\n",
+    "AT+CGMI",
+    "[INFO]",
+    " ",
+    "0x00FF",
+    ", ",
+];
+
+/// `n` bytes of a console's words.
+fn words(r: &mut fastrand::Rng, n: usize) -> String {
+    let mut text = String::new();
+    while text.len() < n {
+        text += WORDS[r.usize(..WORDS.len())];
+        text.push(' ');
+    }
+    text.truncate(n);
+    text
+}
+
+/// `n` bytes of words sent in `f`, `bit` ticks a bit, after an idle.
+fn console(f: Format, bit: f64, n: usize) -> Sender {
+    let mut s = Sender::new(f, bit, 12.0);
+    s.text(&words(&mut fastrand::Rng::with_seed(1), n));
+    s
+}
+
+#[test]
+fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
+    let slow = 1e9 / 115_200.0;
+    let given = |rate: Setting| N81.settings(rate);
+    let say = |s: &Sender, settings: &[(&str, Setting)]| {
+        let said = rates(&read(s.wires(20.0), settings));
+        let [one] = &said[..] else { panic!("{said:?}") };
+        one.clone()
+    };
+    let known = |s: &Sender, settings: &[(&str, Setting)], want: &str| {
+        assert_eq!(say(s, settings), (want.to_owned(), None));
+    };
+    let console = |bit, n| console(N81, bit, n);
+    let whole = Setting::Int(115_200);
+    known(
+        &console(slow, 40),
+        &given(whole.clone()),
+        "115,200 baud, given",
+    );
+    // The line's own rate, 3% above and below the one given.
+    known(
+        &console(1e9 / 118_656.0, 40),
+        &given(whole.clone()),
+        "115,200 baud, given; line runs at 118,656",
+    );
+    known(
+        &console(1e9 / 111_744.0, 40),
+        &given(whole),
+        "115,200 baud, given; line runs at 111,744",
+    );
+    let teletype = Setting::Decimal(Decimal::parse("45.45").unwrap());
+    known(
+        &console(1e9 / 45.45, 40),
+        &given(teletype),
+        "45.45 baud, given",
+    );
+    known(
+        &console(slow, 60),
+        &measuring(N81),
+        "115,200 baud, measured",
+    );
+    // At 8.68 ticks a bit, a byte's falls say its rate to 2%.
+    known(
+        &console(8.68, 60),
+        &measuring(N81),
+        "116,000,000 baud, measured",
+    );
+
+    let unread = |s: &Sender, settings: &[(&str, Setting)], reason: &str| {
+        let want = "No usable baud rate: bytes not decoded".to_owned();
+        assert_eq!(say(s, settings), (want, Some(reason.to_owned())));
+        assert!(run(s.wires(20.0), settings).is_empty(), "{reason}");
+    };
+    unread(
+        &console(1.9, 40),
+        &given(baud(1.9)),
+        "the rate given leaves fewer than 2 ticks a bit, so capture faster",
+    );
+    // 30 Mbaud at 100 MS/s.
+    unread(
+        &console(10.0 / 3.0, 60),
+        &measuring(N81),
+        "the line has fewer than 4 ticks a bit, so capture faster or give the rate",
+    );
+    let mut same = Sender::new(N81, slow, 12.0);
+    (0..60).for_each(|_| same.byte(0x55));
+    unread(
+        &same,
+        &measuring(N81),
+        "no one rate fits the line in this format, so check the format or give the rate",
+    );
+    unread(
+        &console(slow, 7),
+        &measuring(N81),
+        "too little of the line comes before a gap or the recording's end to measure it, so give the \
+         rate",
+    );
+    for settings in [given(Setting::Int(115_200)), measuring(N81)] {
+        let items = read(Ticked(console(slow, 40).wires(20.0), None), &settings);
+        let why = "the recording doesn't say how long a tick is".to_owned();
+        assert_eq!(rates(&items)[0].1, Some(why));
+        assert_eq!(items.len(), 1, "and nothing is decoded");
+    }
+}
+
+/// A line sent on whole ticks at two ticks a bit reads at exactly that rate, and none does at any
+/// fewer.
+#[test]
+fn a_rate_is_read_at_two_ticks_a_bit_and_no_fewer() {
+    let s = console(N81, 2.0, 40);
+    let at = |rate| read(s.wires(20.0), &N81.settings(Setting::Int(rate)));
+    assert!(reads(
+        &run(s.wires(20.0), &N81.settings(Setting::Int(500_000_000))),
+        &s
+    ));
+    let too_fast = at(505_000_000);
+    assert_eq!(why(&too_fast[0], uart::RATE_BAUD), Some(uart::TOO_FAST));
+}
+
+#[test]
+fn a_rate_item_closes_after_32_bytes_breaks_and_glitches_and_one_comes_after_each_gap() {
+    let mut s = Sender::new(N81, 10.0, 12.0);
+    s.hold(false, 20.0);
+    s.idle(12.0);
+    s.hold(false, 0.3);
+    s.idle(12.0);
+    s.text(&"x".repeat(29));
+    let last = s.at as Tick;
+    s.byte(b'y'.into());
+    s.text(&"x".repeat(10));
+    s.idle(12.0);
+    let gap = s.at as Tick;
+    s.idle(12.0);
+    s.text("after");
+    let mut w = s.wires(20.0);
+    w.lines[0].gaps.push(Span {
+        start: gap,
+        end: gap + 30,
+    });
+    let after = s.sent[40].0;
+    let items = read(w.clone(), &N81.settings(baud(10.0)));
+    let spans: Vec<_> = (of(&items, uart::RATE).iter())
+        .map(|i| (i.id, i.end, i.cut))
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            // A break, a glitch and 30 bytes: to the end of the last of them.
+            (Id::new(uart::RATE, 120), Some(last + 100), None),
+            (
+                Id::new(uart::RATE, after),
+                Some(w.end),
+                Some(Cut::RecordingEnd)
+            ),
+        ]
+    );
+    // Where nothing is decoded, each covers all its stretch that has edges.
+    let items = read(w.clone(), &N81.settings(Setting::Int(1_000_000_000)));
+    let spans: Vec<_> = items.iter().map(|i| (i.id, i.end, i.cut)).collect();
+    assert_eq!(
+        spans,
+        [
+            (Id::new(uart::RATE, 120), Some(gap), Some(Cut::Gap)),
+            (
+                Id::new(uart::RATE, after),
+                Some(w.end),
+                Some(Cut::RecordingEnd)
+            ),
+        ]
+    );
+}
+
+/// A rate as an item says it, and the size of the last place it's given to: the largest of 1, 2, 5,
+/// 10 and so on it's a multiple of.
+fn said(i: &Item, f: FieldId) -> Option<(f64, f64)> {
+    let Some(Value::Text(t)) = value(i, f) else {
+        return None;
+    };
+    let rate: f64 = t.replace(',', "").parse().unwrap();
+    let hundredths = (rate * 100.0).round() as u64;
+    let steps = (0..14).flat_map(|k| [1, 2, 5].map(|n| n * 10u64.pow(k)));
+    let step = steps.filter(|&n| hundredths.is_multiple_of(n)).max()?;
+    Some((rate, step as f64 / 100.0))
+}
+
+/// The rate the bytes run at shows where they surely run at another than the one given, and it and a
+/// measured one are as far off as their last place at the most, and half as much again. Bytes sent on
+/// whole ticks have every edge rounded the same way.
+#[test]
+fn a_rate_said_is_right_to_its_last_place() {
+    let mut said_elsewhere = 0;
+    for bit in [
+        2.17,
+        10.0 / 3.0,
+        4.34,
+        8.68,
+        10.0,
+        26.04,
+        86.8,
+        868.05,
+        8680.56,
+        104_166.7,
+    ] {
+        for off in [0.0, 0.0001, 0.001, 0.01, -0.03] {
+            if f64::abs(off) >= tolerance(N81, bit) {
+                continue;
+            }
+            for (seed, on_ticks) in [(0, false), (1, false), (2, true), (3, true)] {
+                let mut r = fastrand::Rng::with_seed(seed);
+                let mut s = Sender::new(N81, bit * (1.0 + off), 12.0);
+                s.at += r.f64();
+                for b in words(&mut r, 60).bytes() {
+                    s.byte(b.into());
+                    if on_ticks {
+                        s.at = s.at.ceil();
+                    }
+                }
+                let real = 1e9 / s.bit;
+                let case = format!("{bit} ticks a bit, {off} off, on ticks {on_ticks}");
+                let right = |(rate, step): (f64, f64)| {
+                    assert!(
+                        (rate - real).abs() <= 1.5 * step,
+                        "{case}: {rate}, not {real}"
+                    );
+                };
+                let items = read(s.wires(20.0), &N81.settings(baud(bit)));
+                let elsewhere = said(of(&items, uart::RATE)[0], uart::RATE_RUNS_AT);
+                assert!(off != 0.0 || elsewhere.is_none(), "{case}: {elsewhere:?}");
+                if f64::abs(off) == 0.03 {
+                    assert!(elsewhere.is_some(), "{case}");
+                }
+                said_elsewhere += usize::from(elsewhere.is_some());
+                elsewhere.into_iter().for_each(right);
+                if s.bit >= 4.0 {
+                    let items = read(s.wires(20.0), &measuring(N81));
+                    right(said(of(&items, uart::RATE)[0], uart::RATE_BAUD).expect(&case));
+                }
+            }
+        }
+    }
+    assert!(said_elsewhere > 50, "{said_elsewhere}");
+}
+
+/// A frame that begins on a data bit runs on into the idle after its byte and the byte after that,
+/// whose falls lie at no whole number of bits: they say nothing of the rate.
+#[test]
+fn bytes_framed_on_a_data_bit_say_nothing_of_the_rate() {
+    let mut s = Sender::new(N81, 1000.0, 0.0);
+    for b in words(&mut fastrand::Rng::with_seed(8), 45).bytes() {
+        s.byte(b.into());
+        s.idle(0.4);
+    }
+    let line = s.wires(0.0);
+    let mut wrong = 0;
+    for from in (100..20_000).step_by(300) {
+        let line = from_tick(&line, from);
+        let items = read(line, &N81.settings(baud(1000.0)));
+        wrong += usize::from(bytes(&items)[0].0 + from != s.sent[(from / 10_400 + 1) as usize].0);
+        let rate = of(&items, uart::RATE)[0];
+        assert_eq!(value(rate, uart::RATE_RUNS_AT), None, "from {from}");
+    }
+    assert!(wrong > 30, "{wrong} begin on a data bit");
+}
+
+/// A line measured reads as at its rate given, from its first byte: those held to measure it too.
+#[test]
+fn a_measured_line_reads_as_it_does_at_its_rate_given() {
+    let mut formats = vec![N81];
+    for (data, parity, stop) in [
+        (7, "even", "1"),
+        (7, "odd", "2"),
+        (8, "even", "2"),
+        (9, "none", "1"),
+    ] {
+        formats.push(Format {
+            data,
+            parity,
+            stop,
+            ..N81
+        });
+    }
+    formats.push(Format {
+        parity: "mark",
+        msb_first: true,
+        inverted: true,
+        ..N81
+    });
+    for f in formats {
+        for bit in [1e9 / 115_200.0, 86.8, 8.68, 4.34] {
+            let s = console(f, bit, 80);
+            let measured = run(s.wires(20.0), &measuring(f));
+            assert!(reads(&measured, &s), "{f:?} at {bit} ticks a bit");
+            assert!(measured.iter().all(proven), "{f:?}");
+        }
+    }
+    // And one that starts inside a byte, a break and a glitch among its first bytes.
+    let mut s = Sender::new(N81, 1000.0, 0.0);
+    s.text("mid");
+    s.hold(false, 20.0);
+    s.idle(3.0);
+    s.hold(false, 0.3);
+    s.idle(9.0);
+    s.text(&words(&mut fastrand::Rng::with_seed(2), 90));
+    let w = from_tick(&s.wires(20.0), 3_500);
+    let given = run(w.clone(), &N81.settings(baud(1000.0)));
+    assert_eq!(of(&given, uart::BREAK).len(), 1);
+    assert_eq!(full(&run(w, &measuring(N81))), full(&given));
+}
+
+/// 0x55 over and over is a square wave, which 0x38 three times as fast is too. A whole line of it is
+/// tried several times, wherever its idles lie, and never comes out as the other.
+#[test]
+fn a_line_of_0x55_over_and_over_isnt_measured_as_another() {
+    let mut right = 0;
+    for seed in 0..100 {
+        let mut r = fastrand::Rng::with_seed(seed);
+        let mut s = Sender::new(N81, 26.04, 12.0);
+        s.at += r.f64();
+        for _ in 0..60 {
+            s.byte(0x55);
+            if r.u8(..) < 60 {
+                s.idle(r.f64() * 6.0);
+            }
+        }
+        let items = read(s.wires(20.0), &measuring(N81));
+        match said(of(&items, uart::RATE)[0], uart::RATE_BAUD) {
+            None => assert_eq!(items.len(), 1),
+            Some(_) => {
+                assert!(
+                    reads(&run(s.wires(20.0), &measuring(N81)), &s),
+                    "seed {seed}"
+                );
+                right += 1;
+            }
+        }
+    }
+    assert!((1..100).contains(&right), "{right} of 100 measured");
+}
+
+#[test]
+fn a_gap_before_a_line_is_measured_starts_measuring_again() {
+    // Too few bytes, then enough of them; and enough of them before the gap as well.
+    for before in [6, 80] {
+        let mut s = console(N81, 86.8, before);
+        s.idle(12.0);
+        let gap = s.at as Tick;
+        s.idle(12.0);
+        s.text(&words(&mut fastrand::Rng::with_seed(3), 80));
+        let mut w = s.wires(20.0);
+        w.lines[0].gaps.push(Span {
+            start: gap,
+            end: gap + 100,
+        });
+        let items = read(w, &measuring(N81));
+        let said = of(&items, uart::RATE);
+        assert_eq!(said.len(), 2, "{before} bytes");
+        let first = (before < 8).then_some(uart::TOO_LITTLE);
+        assert_eq!(why(said[0], uart::RATE_BAUD), first);
+        assert_eq!(why(said[1], uart::RATE_BAUD), None);
+        let read = if before < 8 { before } else { 0 };
+        assert_eq!(bytes(&items), sent(&s)[read..], "{before} bytes");
+    }
+}
+
+#[test]
+fn a_rate_that_changes_once_measured_isnt_measured_again() {
+    let mut s = console(N81, 86.8, 80);
+    let measured = s.sent.len();
+    s.bit = 40.0;
+    s.text(&words(&mut fastrand::Rng::with_seed(4), 80));
+    let items = read(s.wires(20.0), &measuring(N81));
+    assert_eq!(of(&items, uart::RATE).len(), 1);
+    assert_eq!(bytes(&items)[..measured], sent(&s)[..measured]);
+    let errors = of(&items, uart::FRAMING);
+    assert!(errors.len() > 5, "{} framing errors", errors.len());
+    assert!(errors.iter().all(|e| e.start >= s.sent[measured].0));
+}
+
+/// 7E1's frames are as long as 8N1's, so they measure right and read as the 8 bits on the line, the
+/// parity bit the highest. 8E1's are longer, and no rate frames them.
+#[test]
+fn a_line_of_another_format_measures_right_or_not_at_all() {
+    for bit in [86.8, 8.68] {
+        let s = console(
+            Format {
+                data: 7,
+                parity: "even",
+                ..N81
+            },
+            bit,
+            80,
+        );
+        let items = read(s.wires(20.0), &measuring(N81));
+        assert_eq!(why(of(&items, uart::RATE)[0], uart::RATE_BAUD), None);
+        let with_parity: Vec<_> = (s.sent.iter())
+            .map(|&(at, v)| (at, Some(v | (v.count_ones() as u16 % 2) << 7)))
+            .collect();
+        assert_eq!(bytes(&items), with_parity);
+        let s = console(
+            Format {
+                parity: "even",
+                ..N81
+            },
+            bit,
+            80,
+        );
+        let items = read(s.wires(20.0), &measuring(N81));
+        assert_eq!(why(&items[0], uart::RATE_BAUD), Some(uart::NO_FIT));
+        assert_eq!(items.len(), 1);
+    }
+}
+
+/// A line no rate fits, over 1,632 edges and more: the 16th try is the last, and bytes a rate would
+/// fit after it aren't read. The state is at its longest just before.
+#[test]
+fn measuring_gives_up_after_its_last_try_and_holds_no_more_than_its_edges() {
+    let odd = Format {
+        parity: "even",
+        ..N81
+    };
+    let edges = |n| console(odd, 8680.56, n).edges.len();
+    let fewest = (1..).find(|&n| edges(n) >= 1632).unwrap();
+    for (bytes_before, given_up) in [(fewest + 1, true), (fewest / 2, false)] {
+        let mut s = console(odd, 8680.56, bytes_before);
+        s.idle(20.0);
+        s.f = N81;
+        s.text(&words(&mut fastrand::Rng::with_seed(5), 300));
+        let (h, a, written) = swapped(s.wires(20.0), &measuring(N81), 40_000, 1);
+        let items = items_of(&h, a);
+        let most = written.lock().unwrap().iter().map(Vec::len).max().unwrap();
+        let rate = of(&items, uart::RATE)[0];
+        match given_up {
+            true => {
+                assert_eq!(why(rate, uart::RATE_BAUD), Some(uart::NO_FIT));
+                assert_eq!((items.len(), rate.cut), (1, Some(Cut::RecordingEnd)));
+                assert!((3_000..6_000).contains(&most), "{most} bytes");
+            }
+            false => {
+                assert_eq!(why(rate, uart::RATE_BAUD), None);
+                assert_eq!(bytes(&items)[bytes_before + 20..].len(), 280);
+            }
+        }
+    }
+}
+
+/// A window ahead of the pass can't measure what the recording's start would: it says so, and
+/// decodes nothing.
+#[test]
+fn a_window_ahead_of_the_pass_isnt_measured_yet() {
+    let (_, w) = long_line();
+    let (mut h, a) = host(HostOptions::default(), w, &measuring(N81), 5_000);
+    let window = Span {
+        start: 400_000,
+        end: 500_000,
+    };
+    let d = h.derive(a, window).unwrap();
+    assert!(d.provisional);
+    while !h.window_settled(d.window) {
+        h.step().unwrap();
+    }
+    let run = h.window_run(d.window, a).unwrap();
+    let items: Vec<Item> = run.store().items().values().cloned().collect();
+    assert_eq!(items.len(), 1);
+    assert_eq!(why(&items[0], uart::RATE_BAUD), Some(uart::NOT_YET));
+}
+
+/// A window at a given rate starts at no start of the line's, so only the gaps in it have an item.
+#[test]
+fn a_window_ahead_of_the_pass_has_the_passs_rate_items_alone() {
+    let (_, mut w) = long_line();
+    let gap = Span {
+        start: 450_000,
+        end: 450_500,
+    };
+    w.lines[0].gaps.push(gap);
+    let settings = N81.settings(baud(86.8));
+    let of_pass = read(w.clone(), &settings);
+    let (mut h, a) = host(HostOptions::default(), w, &settings, 5_000);
+    let window = Span {
+        start: 400_000,
+        end: 500_000,
+    };
+    let d = h.derive(a, window).unwrap();
+    while !h.window_settled(d.window) {
+        h.step().unwrap();
+    }
+    let run = h.window_run(d.window, a).unwrap();
+    let ids: Vec<Id> = (run.store().items().keys())
+        .filter(|id| id.kind == uart::RATE)
+        .copied()
+        .collect();
+    let [_, after] = of(&of_pass, uart::RATE)[..] else {
+        panic!("one from the start and one after the gap")
+    };
+    assert_eq!(ids, [after.id]);
 }

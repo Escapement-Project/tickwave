@@ -413,7 +413,7 @@ fn uart_never_panics_and_never_breaks_a_rule() {
             clocked(r, 0)
         } else {
             let mut s = Sender::new(f, bit, r.f64() * 12.0);
-            for _ in 0..r.usize(0..=12) {
+            for _ in 0..r.usize(0..=80) {
                 s.byte(r.u16(..1 << f.data));
                 s.idle((r.f64() * 20.0 - 10.0).max(0.0));
             }
@@ -424,8 +424,10 @@ fn uart_never_panics_and_never_breaks_a_rule() {
             _ if bit < 1.0 => Setting::Int(1_000_000_000),
             _ => baud(bit),
         };
+        let mut settings = f.settings(rate);
+        settings.push(("measure", Setting::Flag(r.u8(0..4) == 0)));
         let (window, local) = reading(r, &w);
-        let (h, u) = uart_host(w, window, local, &f.settings(rate));
+        let (h, u) = uart_host(w, window, local, &settings);
         (h, vec![u])
     });
     assert!(reached.items[0] > 0, "{reached:?}");
