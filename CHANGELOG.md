@@ -30,6 +30,13 @@ leaves no such item here" where the item was still there.
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
+`tickwave` and the native viewer keep a file's permissions when they write over it, follow a link to
+it, and leave the files beside it alone. If you ran `tickwave decode --record` on a recording only
+you could read, check its permissions: others may be able to read it. Runs that write one file at
+the same moment all succeed. Where a file can't be replaced because its folder takes no new file,
+the error says so. A `tickwave repair` that fails leaves a recording already at its output as it
+was. The native viewer saves a sidecar that is a link.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
