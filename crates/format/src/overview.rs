@@ -117,6 +117,36 @@ impl Column {
             }
         }
     }
+
+    /// Whether the stored bytes of the same buckets are alike: equal, but for a float's sums that
+    /// are NaN, as an infinity of each sign in one bucket gives. Which NaN a machine writes differs
+    /// (FORMAT.md, "Overview").
+    pub fn alike(self, a: &[u8], b: &[u8]) -> bool {
+        if a == b {
+            return true;
+        }
+        let Column::Analog {
+            stored: Stored::F32 | Stored::F64,
+            width,
+        } = self
+        else {
+            return false;
+        };
+        // The minimums and the maximums, then the f64 sums.
+        let extremes = 2 * usize::from(width);
+        let at = a.len() / (extremes + 8) * extremes;
+        let sums = |bytes: &[u8]| {
+            let (sums, _) = bytes[at..].as_chunks::<8>();
+            sums.iter()
+                .copied()
+                .map(f64::from_le_bytes)
+                .collect::<Vec<_>>()
+        };
+        a.len() == b.len()
+            && a[..at] == b[..at]
+            && (sums(a).iter().zip(&sums(b)))
+                .all(|(x, y)| x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan())
+    }
 }
 
 /// A number an analog bucket holds, and the sum it adds up to.

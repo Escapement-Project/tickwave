@@ -917,12 +917,12 @@ impl Repairer {
                 let want = (next.ok().flatten())
                     .filter(|w| (w.k, w.n) == (head.k, head.n))
                     .ok_or(RepairError::Overview)?;
+                let oc = &mut s.ochans[o];
                 if !inflate_limited(&frame, want.raw.len(), MAX_DECODED)
-                    .is_ok_and(|raw| raw == *want.raw)
+                    .is_ok_and(|raw| oc.column.alike(&raw, &want.raw))
                 {
                     return Err(RepairError::Overview);
                 }
-                let oc = &mut s.ochans[o];
                 let levels = &mut oc.levels;
                 if levels.len() <= want.li {
                     levels.resize_with(want.li + 1, || None);
