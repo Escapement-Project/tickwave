@@ -166,9 +166,7 @@ pub struct Http {
     agent: ureq::Agent,
     options: Options,
     size: u64,
-    /// `If-Range` for every request after the first: the first answer's strong ETag, else its
-    /// Last-Modified. A changed file then answers 200, which is refused.
-    validator: Option<String>,
+    versions: Mutex<Versions>,
     /// The whole file, where the server sent it so.
     whole: Option<NamedTempFile>,
     kept: Mutex<Kept>,
@@ -182,6 +180,17 @@ impl fmt::Debug for Http {
             .field("size", &self.size)
             .finish()
     }
+}
+
+/// The file's versions, each by its strong ETag, else its Last-Modified. The last of `known` is the
+/// `If-Range` of every request after the first, which a server that holds another version answers
+/// with a 200. That can still be the same file: GitHub Pages gives every file a new ETag and date
+/// each time a site is published.
+#[derive(Debug, Default)]
+struct Versions {
+    known: Vec<String>,
+    /// Those found to be another file.
+    others: Vec<String>,
 }
 
 /// What the reader holds of the file.
@@ -258,13 +267,13 @@ impl Http {
             agent: agent(&options),
             options,
             size: 0,
-            validator: None,
+            versions: Mutex::default(),
             whole: None,
             kept: Mutex::default(),
             landed: Condvar::new(),
         };
         let tail = http.options.tail;
-        let mut res = http.get(&format!("bytes=-{tail}"))?;
+        let mut res = http.get(&format!("bytes=-{tail}"), None)?;
         match res.status().as_u16() {
             200 => {
                 let (file, size) = http.spool(&mut res, stop, progress)?;
@@ -285,7 +294,7 @@ impl Http {
                         http.refused(&format!("asked for the last {tail} bytes, got {said}"))
                     );
                 }
-                http.validator = validator(&res);
+                http.versions().known.extend(validator(&res));
                 http.size = total;
                 let end = http.body(&mut res, last + 1 - first)?;
                 let kept = http.kept.get_mut().unwrap_or_else(|e| e.into_inner());
@@ -305,7 +314,7 @@ impl Http {
                 if total > 0 {
                     let from = total.saturating_sub(tail);
                     let (bytes, validator) = http.fetch(from, total)?;
-                    http.validator = validator;
+                    http.versions().known.extend(validator);
                     let kept = http.kept.get_mut().unwrap_or_else(|e| e.into_inner());
                     (kept.end, kept.end_from) = (bytes, from);
                 }
@@ -345,11 +354,21 @@ impl Http {
         }
     }
 
-    /// One request for `range`, with `If-Range` once there is a validator; refused where a
-    /// redirect took it from https to http.
-    fn get(&self, range: &str) -> Result<Response<Body>, HttpError> {
+    fn versions(&self) -> MutexGuard<'_, Versions> {
+        self.versions.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn changed(&self) -> HttpError {
+        HttpError::Changed {
+            name: self.name.clone(),
+        }
+    }
+
+    /// One request for `range`, with `validator` as its `If-Range`; refused where a redirect took
+    /// it from https to http.
+    fn get(&self, range: &str, validator: Option<&str>) -> Result<Response<Body>, HttpError> {
         let mut request = self.agent.get(&self.url).header(header::RANGE, range);
-        if let Some(validator) = &self.validator {
+        if let Some(validator) = validator {
             request = request.header(header::IF_RANGE, validator);
         }
         let res = request
@@ -403,17 +422,69 @@ impl Http {
         }
     }
 
-    /// Bytes `[from, to)`, by one request, checked: a 206 for exactly those bytes of a file of
-    /// the size the first answer said, uncompressed. With the validator the answer gave.
+    /// Bytes `[from, to)`, by one request, or by one more where the server holds another version
+    /// that is the same file. With the validator the answer gave.
     fn fetch(&self, from: u64, to: u64) -> Result<(Vec<u8>, Option<String>), HttpError> {
-        let mut res = self.get(&format!("bytes={from}-{}", to - 1))?;
+        let range = format!("bytes={from}-{}", to - 1);
+        let sent = self.versions().known.last().cloned();
+        let mut res = self.get(&range, sent.as_deref())?;
+        if res.status() == 200 && sent.is_some() {
+            let said = validator(&res);
+            drop(res);
+            let now = self.settle(said)?;
+            res = self.get(&range, Some(&now))?;
+            if res.status() == 200 {
+                return Err(self.changed());
+            }
+        }
+        self.part(res, from, to)
+    }
+
+    /// Settles whether the file is still the one read, once the server has answered an `If-Range`
+    /// with another version, `said`, and gives the `If-Range` to go on with. A version not met
+    /// before is this file where the end kept is still its end. The end holds the trailer and
+    /// the footer's check just before it, so the footer is the same too: the content id, the top
+    /// index and every length. The content id covers neither a decode record nor a bundled
+    /// sidecar. One of the same length with other bytes passes, unless the end kept reaches them.
+    ///
+    /// One read asks at a time, and those that meet the version meanwhile wait for the answer.
+    fn settle(&self, said: Option<String>) -> Result<String, HttpError> {
+        let mut versions = self.versions();
+        if let Some(said) = said {
+            if versions.others.contains(&said) {
+                return Err(self.changed());
+            }
+            if let Some(at) = versions.known.iter().position(|v| *v == said) {
+                versions.known.remove(at);
+                versions.known.push(said.clone());
+                return Ok(said);
+            }
+        }
+        let (from, end) = {
+            let kept = self.kept();
+            (kept.end_from, kept.end.clone())
+        };
+        let res = self.get(&format!("bytes={from}-{}", self.size - 1), None)?;
+        let (bytes, now) = self.part(res, from, self.size)?;
+        let now = now.ok_or_else(|| self.changed())?;
+        if bytes != end {
+            versions.others.push(now);
+            return Err(self.changed());
+        }
+        versions.known.push(now.clone());
+        Ok(now)
+    }
+
+    /// The bytes `[from, to)` that `res` brings, checked: a 206 for exactly those of a file of
+    /// the size the first answer said, uncompressed. With the validator it gave.
+    fn part(
+        &self,
+        mut res: Response<Body>,
+        from: u64,
+        to: u64,
+    ) -> Result<(Vec<u8>, Option<String>), HttpError> {
         match res.status().as_u16() {
             206 => {}
-            200 if self.validator.is_some() => {
-                return Err(HttpError::Changed {
-                    name: self.name.clone(),
-                });
-            }
             200 => {
                 return Err(self.refused("the server sent the whole file where it had sent a part"));
             }
@@ -427,9 +498,7 @@ impl Http {
         self.encoded(&res)?;
         match self.range(&res)? {
             ContentRange::Part { total, .. } if total != self.size => {
-                return Err(HttpError::Changed {
-                    name: self.name.clone(),
-                });
+                return Err(self.changed());
             }
             ContentRange::Part { first, last, .. } if first == from && last + 1 == to => {}
             _ => {
@@ -1828,7 +1897,7 @@ pub(crate) mod tests {
             })
         };
         let http = open(&by_size.url("/f.tickwave"), options(spools.path())).unwrap();
-        assert_eq!(http.validator, None);
+        assert!(http.versions().known.is_empty());
         let err = read(&http, 0, 8).unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -1848,6 +1917,106 @@ pub(crate) mod tests {
             "f.tickwave changed on the server while it was read: open it again"
         );
         assert_eq!(by_tag.asked()[1].if_range.as_deref(), Some(TAG));
+    }
+
+    /// A server that answers as RFC 9110 says with the file and the ETag `now` holds.
+    fn publishing(now: &Arc<Mutex<(Vec<u8>, &'static str)>>) -> Server {
+        let now = Arc::clone(now);
+        serve(move |asked| {
+            let (file, tag) = &*now.lock().unwrap();
+            ranged(file, asked, tag)
+        })
+    }
+
+    /// A site published again gives an unchanged file another ETag. The file's end is asked for
+    /// once, and either version is then read on.
+    #[test]
+    fn a_file_published_again_as_it_was_is_read_on() {
+        let file = noise(400_000);
+        let spools = tempfile::tempdir().unwrap();
+        let now = Arc::new(Mutex::new((file.clone(), TAG)));
+        let server = publishing(&now);
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        now.lock().unwrap().1 = "\"v2\"";
+        assert_eq!(read(&http, 0, 8).unwrap(), file[..8]);
+        assert_eq!(read(&http, 200_000, 8).unwrap(), file[200_000..200_008]);
+        now.lock().unwrap().1 = TAG;
+        assert_eq!(read(&http, 100_000, 8).unwrap(), file[100_000..100_008]);
+        let asked: Vec<_> = (server.asked().into_iter())
+            .map(|a| (a.range.unwrap(), a.if_range))
+            .collect();
+        let asked: Vec<_> = (asked.iter())
+            .map(|(range, tag)| (range.as_str(), tag.as_deref()))
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                ("bytes=-32768", None),
+                ("bytes=0-65535", Some(TAG)),
+                ("bytes=367232-399999", None),
+                ("bytes=0-65535", Some("\"v2\"")),
+                ("bytes=196608-262143", Some("\"v2\"")),
+                ("bytes=65536-131071", Some("\"v2\"")),
+                ("bytes=65536-131071", Some(TAG)),
+            ]
+        );
+    }
+
+    /// Reads that meet the new version at once ask for the file's end once between them.
+    #[test]
+    fn reads_at_once_of_a_file_published_again_ask_for_its_end_once() {
+        let file = noise(1_000_000);
+        let spools = tempfile::tempdir().unwrap();
+        let now = Arc::new(Mutex::new((file.clone(), TAG)));
+        let server = publishing(&now);
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        now.lock().unwrap().1 = "\"v2\"";
+        let start = std::sync::Barrier::new(6);
+        std::thread::scope(|scope| {
+            for n in 0..6 {
+                let (http, file, start) = (&http, &file, &start);
+                scope.spawn(move || {
+                    let from = n * 131_072;
+                    start.wait();
+                    assert_eq!(read(http, from, 8).unwrap(), file[from as usize..][..8]);
+                });
+            }
+        });
+        let ends = (ranges(&server).into_iter())
+            .filter(|r| r == "bytes=967232-999999")
+            .count();
+        assert_eq!(ends, 1);
+    }
+
+    /// Another file of the same size is refused, its end asked for once however often it is read,
+    /// and the first one read on once it is back.
+    #[test]
+    fn a_file_replaced_by_one_of_its_size_is_refused_by_its_end() {
+        let file = noise(400_000);
+        let mut other = file.clone();
+        other[399_990] ^= 1;
+        let spools = tempfile::tempdir().unwrap();
+        let now = Arc::new(Mutex::new((file.clone(), TAG)));
+        let server = publishing(&now);
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        *now.lock().unwrap() = (other, "\"v2\"");
+        for _ in 0..2 {
+            assert_eq!(
+                read(&http, 0, 8).unwrap_err().to_string(),
+                "f.tickwave changed on the server while it was read: open it again"
+            );
+        }
+        assert_eq!(
+            ranges(&server),
+            [
+                "bytes=-32768",
+                "bytes=0-65535",
+                "bytes=367232-399999",
+                "bytes=0-65535"
+            ]
+        );
+        *now.lock().unwrap() = (file.clone(), TAG);
+        assert_eq!(read(&http, 0, 8).unwrap(), file[..8]);
     }
 
     /// A redirect is followed, each request starting again from the address given, so a target
@@ -1927,7 +2096,7 @@ pub(crate) mod tests {
         assert_eq!(ranges(&server), ["bytes=-32768", "bytes=0-999"]);
         assert!(read(&http, 0, 1000).unwrap() == file);
         assert_eq!(server.counts().0, 2, "kept");
-        assert_eq!(http.validator.as_deref(), Some(TAG));
+        assert_eq!(http.versions().known, [TAG]);
         // A 416 that says the file is longer than the first request: its end, as asked.
         let longer = noise(100_000);
         let server = pages(longer.clone());
