@@ -772,7 +772,7 @@ export class TickwaveInset extends TickwaveElement {
         if (this.#decode !== decode || !bound) return;
         this.#cited = decode.aliases?.annotations[0]?.analysis ?? -1;
         const info = bound.analyses.analyses[this.#cited];
-        this.#plot.decoded = { ...this.#plot.decoded, specs: info ? [specOf(info)] : [], roles: info?.roles ?? [] };
+        this.#plot.decoded = { ...this.#plot.decoded, specs: info ? [specOf(info)] : [] };
         // A current alias has its item's span, and a missing one its anchor; a pending one's item
         // may be in a window decoded ahead of the pass.
         if (decode.aliases?.annotations[0]?.look === "pending") await this.#find(decode, alias);

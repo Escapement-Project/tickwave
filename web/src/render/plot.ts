@@ -1794,18 +1794,19 @@ export class Plot {
   /** The sidecar's roles, then each a decode's analyses declare that the sidecar doesn't, with no
    * look of its own: a page's tokens or its place give it one. */
   #rolesWithDecoded(): readonly Role[] {
-    const declared = this.annotations?.declared.roles ?? [];
-    if (this.decoded.roles.length === 0) return declared;
-    const key = `${declared.map((r) => r.name).join("\n")}\n\n${this.decoded.roles.join("\n")}`;
-    if (this.#roles?.key === key && this.#roles.declared === declared) return this.#roles.roles;
+    const annotations = this.annotations;
+    const { specs } = this.decoded;
+    if (this.#roles && this.#roles.annotations === annotations && this.#roles.specs === specs) return this.#roles.roles;
+    const declared = annotations?.declared.roles ?? [];
     const named = new Set(declared.map((r) => r.name));
-    const extra = this.decoded.roles.filter((n, i, all) => !named.has(n) && all.indexOf(n) === i);
-    const roles = [...declared, ...extra.map((name) => ({ name, label: name, colour: null, weight: 0, dash: null }))];
-    this.#roles = { key, declared, roles };
+    const extra = new Set(specs.flatMap((s) => s.roles).filter((name) => !named.has(name)));
+    const roles = [...declared, ...Array.from(extra, (name) => ({ name, label: name, colour: null, weight: 0, dash: null }))];
+    this.#roles = { annotations, specs, roles };
     return roles;
   }
 
-  #roles: { key: string; declared: readonly Role[]; roles: readonly Role[] } | null = null;
+  /** What `#rolesWithDecoded` last gave, and what it gave it for. */
+  #roles: { annotations: Resolved | null; specs: Decoded["specs"]; roles: readonly Role[] } | null = null;
 
   /** A decoded role's look, by its name. */
   #decodedLook(name: string): Look | null {

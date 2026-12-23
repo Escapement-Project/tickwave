@@ -110,11 +110,9 @@ export interface Decoded {
   /** The channels a decode paints by who drives them, each with each analysis's paint, in the
    * decode's order: a later analysis's drawn over an earlier one's where both paint. */
   readonly paint: ReadonlyMap<string, readonly DecodedPaint[]>;
-  /** The roles a decode's parts are painted by, beside the sidecar's: each analysis's, by name. */
-  readonly roles: readonly string[];
 }
 
-export const NOTHING_DECODED: Decoded = { specs: [], order: null, preview: null, answers: [], kept: null, paint: new Map(), roles: [] };
+export const NOTHING_DECODED: Decoded = { specs: [], order: null, preview: null, answers: [], kept: null, paint: new Map() };
 
 /** A box drawn this frame, for the pointer to find. */
 export interface Box {

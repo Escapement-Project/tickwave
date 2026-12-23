@@ -324,8 +324,7 @@ export class Decoding {
     void decode.ready.then((bound) => {
       if (this.#decode !== decode) return;
       if (bound) {
-        const roles = bound.analyses.analyses.flatMap((a) => a.roles);
-        plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers, roles };
+        plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers };
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
         this.#showRecordLine(decode.line);
       }
@@ -380,8 +379,7 @@ export class Decoding {
       const at = ids.indexOf(was[k] ?? "");
       return at < 0 ? null : at;
     };
-    const roles = (decode.analyses?.analyses ?? []).flatMap((a) => a.roles);
-    plot.decoded = { ...plot.decoded, specs, order: decode.order, answers: decode.answers, kept: decode.kept, paint: decode.paint, roles };
+    plot.decoded = { ...plot.decoded, specs, order: decode.order, answers: decode.answers, kept: decode.kept, paint: decode.paint };
     this.#trackIds = ids;
     const s = plot.selectedItem;
     const at = s ? place(s.analysis) : null;
