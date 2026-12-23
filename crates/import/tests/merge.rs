@@ -1990,17 +1990,24 @@ fn generated_annotations_before_the_merged_start_are_left_out_or_start_there() {
 }
 
 /// CLK at `rate` over 400,000 ticks, 300 pulses of 40 ticks, the first rising at 2,000 and each
-/// 997 after the one before it, converted with only its ticks from 1,234 kept: tick 0 of its
-/// source lies 1,234 before the recording's.
+/// 997 after the one before it, `trimmed`.
 fn trimmed_pulses(rate: u64) -> Vec<u8> {
+    let edges = (0..300).flat_map(|i| [2_000 + 997 * i, 2_040 + 997 * i]);
+    trimmed(rate, &[("CLK", edges.collect())])
+}
+
+/// Digital channels at `rate` over 400,000 ticks, converted with only their ticks from 1,234 kept:
+/// tick 0 of their source lies 1,234 before the recording's.
+fn trimmed(rate: u64, channels: &[(&str, Vec<i64>)]) -> Vec<u8> {
     use escapement_tickwave_import::convert::{self, Settings as ConvertSettings};
     let timebase = Ratio::integer(rate).unwrap();
     let open = || {
-        let edges = (0..300).flat_map(|i| [2_000 + 997 * i, 2_040 + 997 * i]);
         Ok(Recording {
             timebase,
             length: 400_000,
-            channels: vec![digital("CLK", false, edges.collect(), 400_000)],
+            channels: (channels.iter())
+                .map(|(name, edges)| digital(name, false, edges.clone(), 400_000))
+                .collect(),
             derived: Vec::new(),
             sources: vec![source("pulses", timebase)],
         })
@@ -2010,7 +2017,9 @@ fn trimmed_pulses(rate: u64) -> Vec<u8> {
         &open,
         &ConvertSettings {
             level: 3,
-            keeps: vec![("CLK".into(), Some("1234".into()), None)],
+            keeps: (channels.iter())
+                .map(|&(name, _)| (name.into(), Some("1234".into()), None))
+                .collect(),
             ..ConvertSettings::default()
         },
         &Quiet,
@@ -2165,13 +2174,191 @@ fn a_time_between_two_of_its_channels_ticks_stays_between_them() {
     assert_eq!((got[0].1, got[0].2), (50, Some(51)));
 }
 
+/// An annotation's start and end, and its measure's channel, in a merge.
+type Span = (i64, Option<i64>, Option<String>);
+
 #[test]
-fn an_annotation_anchor_on_one_channel_lands_the_edge_it_marks() {
+fn an_annotation_on_several_channels_or_none_goes_by_the_one_it_measures_or_a_move_they_share() {
+    use serde_json::json;
+    // CLK is high from 2,000 to 2,040 of its source's ticks and DIO from 2,010 to 2,050. On their
+    // recording's axis, 1,234 before that, the span from CLK's rise to one tick past DIO's fall.
+    let pair = || {
+        let edges = [("CLK", vec![2_000, 2_040]), ("DIO", vec![2_010, 2_050])];
+        trimmed(1_000_000, &edges)
+    };
+    let both = json!(["CLK", "DIO"]);
+    let line = |id: &str, more: serde_json::Value| {
+        let mut l = json!({"id": id, "start": 766, "end": 817});
+        l.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        l
+    };
+    let measure = |c: &str| json!({"channel": c, "what": "duration"});
+    let lines = [
+        line("both", json!({ "channels": both })),
+        line("none", json!({})),
+        line("empty", json!({"channels": []})),
+        line("clk", json!({"channels": both, "measure": measure("CLK")})),
+        line("dio", json!({"channels": both, "measure": measure("DIO")})),
+        line("unlisted", json!({"measure": measure("CLK")})),
+    ];
+    let of = |channels: &[&str], moved: &[&str]| -> Vec<Span> {
+        let s = Settings {
+            offsets: (moved.iter()).map(|&c| (c.into(), "40".into())).collect(),
+            ..settings(vec![InputSettings {
+                channels: channels.iter().map(|&c| (c.into(), None)).collect(),
+                ..stretched("+20ppm")
+            }])
+        };
+        let files = [
+            beside(pair(), "pair", &lines),
+            (mark(1_000_000), "mark", None),
+        ];
+        let (out, _) = run(&files, &s).unwrap();
+        let (h, _) = items(&out);
+        (resolved_in(&out, &h).into_iter())
+            .map(|(_, start, end, _, measure)| (start, end, measure))
+            .collect()
+    };
+    // DIO starts the merge, so the source's tick 0 lies at −1,234: 2,000 at 766 and 2,051 at 817.
+    // The merge moves CLK 40 later: only a span that measures it goes along.
+    let still = (766, Some(817));
+    let moved = (806, Some(857));
+    let span = |(start, end), measure: Option<&str>| (start, end, measure.map(str::to_owned));
+    assert_eq!(
+        of(&["CLK", "DIO"], &["CLK"]),
+        [
+            span(still, None),
+            span(still, None),
+            span(still, None),
+            span(moved, Some("CLK")),
+            span(still, Some("DIO")),
+            span(moved, Some("CLK")),
+        ]
+    );
+    // Both moved, every line goes along, and MARK starts the merge, a tick earlier.
+    let alone = (805, Some(856));
+    let along: Vec<_> = (of(&["CLK", "DIO"], &["CLK", "DIO"]).into_iter())
+        .map(|(start, end, _)| (start, end))
+        .collect();
+    assert_eq!(along, [alone; 6]);
+    // CLK alone taken, every line is on it.
+    assert_eq!(
+        of(&["CLK"], &["CLK"]),
+        [
+            span(alone, None),
+            span(alone, None),
+            span(alone, None),
+            span(alone, Some("CLK")),
+            span(alone, None),
+            span(alone, Some("CLK")),
+        ]
+    );
+}
+
+/// The merged input's two instruments land on a coarser axis each by its own floors: CLK's edges at
+/// 2,400 and 4,800 of the input's ticks at 199 and 399, and probe/CLK's at 2,375, 3,625 and 4,875
+/// at 197, 301 and 405.
+#[test]
+fn an_annotation_across_sources_holds_the_edges_it_held_of_each() {
+    use serde_json::json;
+    let both = json!(["CLK", "probe/CLK"]);
+    let lines = [
+        json!({"id": "from-the-probe", "start": 2_375, "end": 4_801, "channels": both}),
+        json!({"id": "to-the-probe", "start": 2_400, "end": 4_876, "channels": both}),
+        json!({"id": "last", "start": 4_875}),
+        json!({"id": "last-measured", "start": 4_875, "end": 4_900, "channels": both,
+               "measure": {"channel": "CLK", "what": "duration"}}),
+    ];
+    let files = [
+        beside(merged_input(), "m", &lines),
+        (mark(999_999_937), "mark", None),
+    ];
+    let (out, _) = run(&files, &settings(vec![])).unwrap();
+    let (h, (edges, _)) = items(&out);
+    assert_eq!(edges[0], [199, 399]);
+    assert_eq!(edges[1], [197, 301, 405]);
+    let got: Vec<_> = (resolved_in(&out, &h).into_iter())
+        .map(|(_, start, end, ..)| (start, end))
+        .collect();
+    // 2,375 lies 23 past CLK's source tick 98, at 195, and 4,801 one past its 200th. By CLK alone,
+    // 4,875 lies past its tick 203, at 405, and 4,900 past its 204, at 407.
+    assert_eq!(
+        got,
+        [
+            (196, Some(400)),
+            (199, Some(406)),
+            (405, None),
+            (406, Some(408)),
+        ]
+    );
+}
+
+#[test]
+fn an_annotation_anchor_lands_where_the_merge_carries_its_start() {
+    use serde_json::json;
+    // On the coarser axis, probe/CLK's edge at 4,875 lies at 405, and by CLK's ticks the same time
+    // at 406. MARK's rise, input 2's anchor, lands with it.
+    let both = ["CLK", "probe/CLK"];
+    let landed = |measure: Option<&str>, taken: &[&str]| {
+        let mut line = json!({"id": "at", "start": 4_875, "end": 4_876, "channels": both});
+        if let Some(m) = measure {
+            line["measure"] = json!({"channel": m, "what": "duration"});
+        }
+        let inputs = vec![
+            InputSettings {
+                channels: taken.iter().map(|&c| (c.into(), None)).collect(),
+                ..anchored(Anchor::Annotation {
+                    start: 4_875,
+                    channels: both.map(Into::into).to_vec(),
+                    measure: measure.map(Into::into),
+                })
+            },
+            anchored(edge("MARK", true, None)),
+        ];
+        let files = [
+            beside(merged_input(), "m", &[line]),
+            (mark(999_999_937), "mark", None),
+        ];
+        let (out, _) = run(&files, &settings(inputs)).unwrap();
+        let (h, (edges, _)) = items(&out);
+        (resolved_in(&out, &h)[0].1, edges[edges.len() - 1][0])
+    };
+    let every = ["CLK", "probe/CLK", "I"];
+    assert_eq!(landed(None, &every), (405, 405));
+    assert_eq!(landed(Some("CLK"), &every), (406, 406));
+    // The merge takes only CLK of the annotation's channels.
+    assert_eq!(landed(None, &["CLK", "I"]), (406, 406));
+    // It takes none of them: an annotation not carried still lies by its own channel, the probe's I.
+    let on_i = Anchor::Annotation {
+        start: 4_875,
+        channels: vec!["I".into()],
+        measure: None,
+    };
+    let inputs = vec![
+        InputSettings {
+            channels: vec![("CLK".into(), None), ("probe/CLK".into(), None)],
+            ..anchored(on_i)
+        },
+        anchored(edge("MARK", true, None)),
+    ];
+    let files = [
+        (merged_input(), "m", None),
+        (mark(999_999_937), "mark", None),
+    ];
+    let (out, _) = run(&files, &settings(inputs)).unwrap();
+    assert_eq!(items(&out).1.0[2], [405]);
+}
+
+#[test]
+fn an_annotation_anchor_lands_the_edge_it_marks() {
     // The pulses' first rise, at 766 on their input's axis: stretched, 765 before any move, where
     // floor(766 × 1.00002) is 766.
     let on = |start, channels: &[&str]| Anchor::Annotation {
         start,
         channels: channels.iter().map(|&c| c.into()).collect(),
+        measure: None,
     };
     let merged = |anchor| {
         let inputs = vec![
@@ -2190,8 +2377,7 @@ fn an_annotation_anchor_on_one_channel_lands_the_edge_it_marks() {
         edges[1][0] - edges[0][0]
     };
     assert_eq!(merged(on(766, &["CLK"])), 0);
-    // On no channel in particular, it lands as a time of its input's.
-    assert_eq!(merged(on(766, &[])), -1);
+    assert_eq!(merged(on(766, &[])), 0);
 }
 
 #[test]

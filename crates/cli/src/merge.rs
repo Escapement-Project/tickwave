@@ -197,6 +197,7 @@ fn annotation_anchor(
             Some(merge::Anchor::Annotation {
                 start: a["start"].as_i64()?,
                 channels: (channels.filter_map(|c| c.as_str()).map(str::to_owned)).collect(),
+                measure: a["measure"]["channel"].as_str().map(str::to_owned),
             })
         })
         .with_context(|| format!("{} has no annotation {id:?}", sidecar.display()))

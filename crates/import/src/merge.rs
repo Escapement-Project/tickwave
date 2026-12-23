@@ -304,9 +304,13 @@ pub struct InputSettings {
 /// Where an input's anchor lies, in the input's own time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Anchor {
-    /// An annotation's start, a tick of the input's axis, and its channels, by the input's own
-    /// names for them.
-    Annotation { start: i64, channels: Vec<String> },
+    /// An annotation's start, a tick of the input's axis, with its channels and the one it
+    /// measures, by the input's own names for them.
+    Annotation {
+        start: i64,
+        channels: Vec<String>,
+        measure: Option<String>,
+    },
     /// The first edge of a digital channel, by the input's own name for it, that rises, or falls,
     /// at or after a time in the input's own time, or from its start.
     Edge {
@@ -735,15 +739,9 @@ struct InputMap {
     moved: i64,
 }
 
-impl InputMap {
-    /// Input tick `x` on the merged axis, in i128: a time far outside is left out, not wrapped.
-    fn tick(&self, x: i64) -> i128 {
-        i128::from(self.moved) + scaled(x, self.q)
-    }
-}
-
-/// Where the times of an annotation on one channel go (ANNOTATIONS.md, "Merging"): by the
-/// channel's own source ticks, so the annotation stays on the edges it marks.
+/// A source of an input as the input's axis has it and as the merged one does: an annotation's
+/// times go by its ticks, so the annotation keeps the edges it marks (ANNOTATIONS.md, "Merging").
+#[derive(Clone, Copy)]
 struct Landing {
     own: Mapping,
     merged: Mapping,
@@ -751,25 +749,31 @@ struct Landing {
 }
 
 impl Landing {
-    /// For channel `channel` of `r`, placed by `map` on an axis at `timebase` and moved by `offset`
-    /// of its source's ticks. None where a tick of its source can't be placed there.
-    fn new(
-        r: &Recording,
-        channel: usize,
-        map: InputMap,
-        offset: i64,
-        timebase: Ratio,
-    ) -> Option<Self> {
-        let c = r.channels.get(channel)?;
-        let source = r.sources.get(c.source as usize)?;
+    /// `source` of an input at `own_rate`, placed by `map` on an axis at `timebase`. None where a
+    /// tick of it can't be placed there. A channel's offset in the input moves its ticks alike on
+    /// both axes, so it's left out.
+    fn new(source: &Source, own_rate: Ratio, map: InputMap, timebase: Ratio) -> Option<Self> {
+        let own = source.stretch.unwrap_or(Ratio::ONE);
         let m = compose(source.stretch, map.stretch)
             .and_then(|st| axis_ratio(st, timebase, source.timebase))?;
         let origin = i64::try_from(source_ticks(source, map).0).ok()?;
         Some(Self {
-            own: input_mapping(r, c)?,
-            merged: Mapping::new(origin, offset, m),
+            own: Mapping::new(
+                source.origin,
+                0,
+                axis_ratio(own, own_rate, source.timebase)?,
+            ),
+            merged: Mapping::new(origin, 0, m),
             q: map.q,
         })
+    }
+
+    /// For a channel the merge moves by `ticks` of its source's.
+    fn moved(self, ticks: i64) -> Self {
+        Self {
+            merged: Mapping::new(self.merged.origin(), ticks, self.merged.m()),
+            ..self
+        }
     }
 
     fn at(&self, k: i64) -> i128 {
@@ -800,6 +804,34 @@ impl Landing {
             tick
         }
     }
+}
+
+/// What an annotation on `channels` that measures `measure` goes by, each a source of its input and
+/// the ticks the merge moves it by, from the channels `taken`: the channel it measures, as the merge
+/// moves it, else its channels' source, moved where the merge moves them all alike. Else each of
+/// their sources, unmoved, since no span is right for two channels moved apart. No channel named is
+/// every one taken. Empty where the merge takes none of them.
+fn carriers<'a>(
+    taken: &BTreeMap<&str, (usize, i64)>,
+    channels: impl Iterator<Item = &'a str>,
+    measure: Option<&str>,
+) -> Vec<(usize, i64)> {
+    if let Some(&measured) = measure.and_then(|m| taken.get(m)) {
+        return vec![measured];
+    }
+    let named: BTreeSet<&str> = channels.collect();
+    let mut by: Vec<(usize, i64)> = if named.is_empty() {
+        taken.values().copied().collect()
+    } else {
+        named.iter().filter_map(|n| taken.get(n)).copied().collect()
+    };
+    by.sort_unstable();
+    by.dedup();
+    if by.len() > 1 {
+        by.iter_mut().for_each(|(_, moved)| *moved = 0);
+        by.dedup();
+    }
+    by
 }
 
 /// `floor(x × q)`.
@@ -935,28 +967,48 @@ struct Chosen {
 }
 
 /// An input's anchor, found.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Anchored {
-    /// A tick of the input's axis.
-    Axis(i64),
-    /// A tick of the input's axis where an annotation on `channel` alone starts.
-    Channel { channel: usize, start: i64 },
+    /// A tick of the input's axis where an annotation starts, and the input's sources it goes by;
+    /// none where the input has none of its channels.
+    Annotation { start: i64, sources: Vec<usize> },
     /// A tick of the input's source `source`, its channel's own offset added: where an edge lies.
     Source { source: usize, tick: i64 },
 }
 
-/// Where input `number`'s `anchor` lies: an edge is looked for through its channel's index.
-fn anchored(number: usize, input: &Input, anchor: &Anchor) -> Result<Anchored, Error> {
+/// Where input `number`'s `anchor` lies: an edge is looked for through its channel's index, and an
+/// annotation goes by the channels `taken`, or its own where the merge takes none of them.
+fn anchored(
+    number: usize,
+    input: &Input,
+    anchor: &Anchor,
+    taken: impl Fn(usize) -> bool,
+) -> Result<Anchored, Error> {
     let (channel, rise, from) = match anchor {
-        Anchor::Annotation { start, channels } => {
-            let place =
-                |name: &String| (input.recording.channels.iter()).position(|c| c.name == *name);
-            return Ok(match &channels[..] {
-                [only] => place(only).map_or(Anchored::Axis(*start), |channel| Anchored::Channel {
-                    channel,
-                    start: *start,
-                }),
-                _ => Anchored::Axis(*start),
+        Anchor::Annotation {
+            start,
+            channels,
+            measure,
+        } => {
+            // An anchor lies in its input, before any move of the merge's.
+            let by = |taken: &dyn Fn(usize) -> bool| {
+                let own = (input.recording.channels.iter().enumerate())
+                    .filter(|&(c, _)| taken(c))
+                    .map(|(_, c)| (c.name.as_str(), (c.source as usize, 0)))
+                    .collect();
+                carriers(
+                    &own,
+                    channels.iter().map(String::as_str),
+                    measure.as_deref(),
+                )
+            };
+            let mut found = by(&taken);
+            if found.is_empty() {
+                found = by(&|_| true);
+            }
+            return Ok(Anchored::Annotation {
+                start: *start,
+                sources: found.into_iter().map(|(source, _)| source).collect(),
             });
         }
         Anchor::Edge {
@@ -1124,11 +1176,6 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
         }
         stretches.push(stretch);
         aligns.push(align);
-        anchors.push(
-            (s.anchor.as_ref())
-                .map(|a| anchored(number, input, a))
-                .transpose()?,
-        );
         let wanted: Vec<(usize, Option<&str>)> = if s.channels.is_empty() {
             (0..r.channels.len()).map(|c| (c, None)).collect()
         } else {
@@ -1156,6 +1203,12 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
             }
             wanted
         };
+        let taken_here = |c| wanted.iter().any(|&(w, _)| w == c);
+        anchors.push(
+            (s.anchor.as_ref())
+                .map(|a| anchored(number, input, a, taken_here))
+                .transpose()?,
+        );
         let mut names_in: BTreeMap<&str, String> = BTreeMap::new();
         for (c, new) in wanted {
             let name = match new {
@@ -1526,8 +1579,8 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
         placements.push((stretch, q, align));
     }
     // An anchored input moves so its anchor lands on the tick where input 1's lies.
-    if let Some(first) = chosen.anchors[0] {
-        let at = |j: usize, a: Anchored, (stretch, q, _): (Ratio, Ratio, i64)| {
+    if let Some(first) = &chosen.anchors[0] {
+        let at = |j: usize, a: &Anchored, (stretch, q, _): (Ratio, Ratio, i64)| {
             anchor_at(&inputs[j].recording, a, stretch, q, timebase).ok_or_else(|| Error::Stretch {
                 input: j + 1,
                 stretch: stretched(stretch),
@@ -1535,7 +1588,7 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
         };
         let target = at(0, first, placements[0])?;
         for j in 1..inputs.len() {
-            if let Some(a) = chosen.anchors[j] {
+            if let Some(a) = &chosen.anchors[j] {
                 let moved = target - at(j, a, placements[j])?;
                 placements[j].2 = within(|| format!("input {}'s move", j + 1), moved)?;
             }
@@ -1729,22 +1782,26 @@ fn place(inputs: &[Input], chosen: &Chosen, timebase: Ratio) -> Result<Layout, E
 /// `place` puts an edge, and `carried` an annotation.
 fn anchor_at(
     r: &Recording,
-    anchor: Anchored,
+    anchor: &Anchored,
     stretch: Ratio,
     q: Ratio,
     timebase: Ratio,
 ) -> Option<i128> {
-    match anchor {
-        Anchored::Axis(t) => Some(scaled(t, q)),
-        Anchored::Channel { channel, start } => {
+    match *anchor {
+        Anchored::Annotation { start, ref sources } => {
             let map = InputMap {
                 q,
                 stretch,
                 align: 0,
                 moved: 0,
             };
-            let offset = (r.channels.get(channel)?.shaping.offset.as_ref()).map_or(0, |o| o.ticks);
-            Some(Landing::new(r, channel, map, offset, timebase)?.tick(start))
+            let ticks = (sources.iter())
+                .map(|&s| {
+                    let landing = Landing::new(r.sources.get(s)?, r.timebase, map, timebase)?;
+                    Some(landing.tick(start))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(ticks.into_iter().min().unwrap_or_else(|| scaled(start, q)))
         }
         Anchored::Source { source, tick } => {
             let s = r.sources.get(source)?;
@@ -2038,7 +2095,7 @@ fn carried(
     inputs: &[Input],
     layout: &Layout,
     notes: &mut Vec<Note>,
-) -> (Annotations, Roles, Heads) {
+) -> Result<(Annotations, Roles, Heads), Error> {
     let mut out = Vec::new();
     let mut roles = Vec::new();
     let mut heads = Vec::new();
@@ -2066,13 +2123,21 @@ fn carried(
                 )
             })
             .collect();
-        let landings: BTreeMap<&str, Landing> = (layout.channels.iter())
+        let r = &input.recording;
+        let landings = (r.sources.iter())
+            .map(|s| Landing::new(s, r.timebase, map, layout.timebase))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| Error::Stretch {
+                input: number,
+                stretch: stretched(map.stretch),
+            })?;
+        let taken: BTreeMap<&str, (usize, i64)> = (layout.channels.iter())
             .filter(|c| c.input == j)
-            .filter_map(|c| {
-                let r = &input.recording;
-                let offset = c.shaping.offset.as_ref().map_or(0, |o| o.ticks);
-                let landing = Landing::new(r, c.channel, map, offset, layout.timebase)?;
-                Some((r.channels[c.channel].name.as_str(), landing))
+            .map(|c| {
+                let own = &r.channels[c.channel];
+                let ticks = |s: &Shaping| s.offset.as_ref().map_or(0, |o| o.ticks);
+                let moved = ticks(&c.shaping) - ticks(&own.shaping);
+                (own.name.as_str(), (own.source as usize, moved))
             })
             .collect();
         let all: Vec<serde_json::Value> = layout
@@ -2143,20 +2208,20 @@ fn carried(
                         continue;
                     }
                 };
-                let landing = match a
-                    .get("channels")
-                    .and_then(|c| c.as_array())
-                    .map(Vec::as_slice)
-                {
-                    Some([only]) => only.as_str().and_then(|n| landings.get(n)),
-                    _ => None,
+                let channels = a.get("channels").and_then(|c| c.as_array());
+                let by: Vec<Landing> = carriers(
+                    &taken,
+                    channels.into_iter().flatten().filter_map(|c| c.as_str()),
+                    a.get("measure").and_then(|m| m["channel"].as_str()),
+                )
+                .into_iter()
+                .map(|(source, moved)| landings[source].moved(moved))
+                .collect();
+                let Some(mut start) = by.iter().map(|l| l.tick(own_start)).min() else {
+                    no_channel += 1;
+                    continue;
                 };
-                // In i128: a time far past the merged recording's end is left out below, not
-                // wrapped round into it.
-                let (mut start, end) = match landing {
-                    Some(l) => (l.tick(own_start), own_end.map(|e| l.end(own_start, e))),
-                    None => (map.tick(own_start), own_end.map(|e| map.tick(e))),
-                };
+                let end = own_end.and_then(|e| by.iter().map(|l| l.end(own_start, e)).max());
                 // Before the merged recording's start: a span that reaches into it starts at 0,
                 // as one that runs past its end ends there.
                 if start < 0 {
@@ -2257,7 +2322,7 @@ fn carried(
             }
         }
     }
-    (out, roles, heads)
+    Ok((out, roles, heads))
 }
 
 /// Merges what `open` gives into `out`, from its start. It decodes only the channels it takes.
@@ -2280,7 +2345,7 @@ pub fn merge<F: Write + Seek>(
         mut notes,
         overlays,
     } = plan(&inputs, settings)?;
-    let (annotations, roles, heads) = carried(&inputs, &layout, &mut notes);
+    let (annotations, roles, heads) = carried(&inputs, &layout, &mut notes)?;
     // One name declared differently by two inputs' generators would leave the merged sidecar
     // refused by every reader.
     let problems =
