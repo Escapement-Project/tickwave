@@ -154,7 +154,7 @@ struct Holds {
     edges: usize,
     off: u64,
     /// Its last fall after its start: how far after, and the bit that begins there.
-    fall: Option<(Tick, u8)>,
+    fall: Option<(Tick, usize)>,
 }
 
 /// The frame that begins at the first of `edges`, a fall, where it holds.
@@ -168,7 +168,7 @@ fn frame(edges: &[Tick], bit: Bit, plan: &Plan, f: &Format) -> Option<Holds> {
             off += bit.off_border(edge, k as u64)?;
             // One before the start bit's sample begins no bit.
             if n % 2 == 0 && k > 0 {
-                fall = Some((edge, k as u8));
+                fall = Some((edge, k));
             }
             n += 1;
         }

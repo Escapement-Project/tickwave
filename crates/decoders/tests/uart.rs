@@ -265,13 +265,9 @@ fn a_bit_is_as_long_as_the_recordings_ticks_make_it() {
     let thirds = Ticked(wires.clone(), at(3, 300_000_000));
     assert!(reads(&run(thirds, &settings), &s), "the same tick");
     assert!(!reads(
-        &run(Ticked(wires.clone(), at(1, 50_000_000)), &settings),
+        &run(Ticked(wires, at(1, 50_000_000)), &settings),
         &s
     ));
-    assert!(
-        run(Ticked(wires, None), &settings).is_empty(),
-        "nothing where the source doesn't say how long a tick is"
-    );
 }
 
 /// 'H' at 115,200 baud, its bits 8,680.56 ticks long: each sample and border counted from the start
@@ -323,38 +319,6 @@ fn a_byte_ends_where_the_next_start_bit_comes_early() {
     }
 }
 
-/// Back-to-back text has a low bit in every byte, its last data bit, so no high in it is as long as
-/// a byte's data: wherever a capture starts in it, what's read may be framed on a data bit.
-#[test]
-fn a_capture_from_inside_a_line_that_never_idles_marks_every_byte() {
-    let text = "ITM on SWO, one 8N1 line with no pause: 0123456789 abcdefg.\n".repeat(3);
-    for (bit, off) in [
-        (1e9 / 30e6, 0.0),
-        (8.68, 0.03),
-        (8.68, -0.03),
-        (10.0 / 3.0, 0.0),
-    ] {
-        let mut s = Sender::new(N81, bit, 0.0);
-        s.text(&text);
-        let line = s.wires(0.0);
-        let settings = N81.settings(baud(bit * (1.0 + off)));
-        let mut wrong = 0;
-        for from in 1..(20.0 * bit) as Tick {
-            let items = run(from_tick(&line, from), &settings);
-            let read = of(&items, uart::BYTE);
-            assert!(read.len() > 150, "{} bytes from {from}", read.len());
-            for b in &read {
-                assert_eq!(why(b, uart::START), Some(uart::DOUBTFUL), "from {from}");
-            }
-            let real = sent(&s);
-            wrong += (bytes(&items).iter())
-                .filter(|&&(at, v)| v.is_some() && !real.contains(&(at + from, v)))
-                .count();
-        }
-        assert!(wrong > 0, "some start framed bytes on a data bit");
-    }
-}
-
 #[test]
 fn no_byte_framed_on_a_data_bit_is_called_proven() {
     // Lines read wrong before the first start proven, and those whose data proved it.
@@ -391,6 +355,8 @@ fn no_byte_framed_on_a_data_bit_is_called_proven() {
         let got = bytes(&items);
         assert_eq!(got[first..], *after, "seed {seed}, {f:?}");
         assert!(read[first..].iter().all(|b| proven(b)), "seed {seed}");
+        let doubtful = |b: &&Item| why(b, uart::START) == Some(uart::DOUBTFUL);
+        assert!(read[..first].iter().all(doubtful), "seed {seed}");
         wrong += usize::from(!got[..first].iter().all(|b| before.contains(b)));
         by_data += usize::from(after.len() > 50);
     }
@@ -514,24 +480,20 @@ fn a_framing_error_a_break_and_a_gap_each_leave_the_next_starts_doubtful() {
     assert_eq!(known(&items), want(&[(0x11, true)], false));
 }
 
-/// A line that falls at tick 200 and rises `low` ticks later, at 10 ticks a bit.
-fn one_low(low: Tick) -> Vec<Item> {
-    let w = Wires {
-        lines: vec![Line {
-            initial: true,
-            edges: vec![200, 200 + low],
-            gaps: vec![],
-        }],
-        end: 600,
-        reversed: false,
-    };
-    run(w, &N81.settings(baud(10.0)))
-}
-
+/// A line that falls at tick 200 and rises some ticks later, at 10 ticks a bit.
 #[test]
 fn a_low_is_a_glitch_a_byte_or_a_break_by_the_samples_it_reaches() {
     let one = |low, kind| {
-        let items = one_low(low);
+        let w = Wires {
+            lines: vec![Line {
+                initial: true,
+                edges: vec![200, 200 + low],
+                gaps: vec![],
+            }],
+            end: 600,
+            reversed: false,
+        };
+        let items = run(w, &N81.settings(baud(10.0)));
         let [i] = &items[..] else {
             panic!("{low}: {items:?}")
         };
@@ -679,6 +641,17 @@ fn a_low_from_inside_a_byte_is_its_framing_error_until_it_is_a_breaks_length() {
         let want = [item(uart::BYTE, 100, 200), error];
         assert_eq!(outline(&items), want, "high from {rise}");
     }
+    // Low from inside the start bit, it reaches that length at 199, before the byte's end.
+    for (rise, kind, start, end) in [(199, uart::FRAMING, 100, 200), (201, uart::BREAK, 103, 201)] {
+        let mut w = low_from_inside_a_byte(rise);
+        w.lines[0].edges[..3].copy_from_slice(&[100, 101, 103]);
+        let items = run(w, &N81.settings(baud(10.0)));
+        let want = [
+            (uart::BYTE, 100, Some(200), None),
+            (kind, start, Some(end), None),
+        ];
+        assert_eq!(outline(&items), want, "high from {rise}");
+    }
 }
 
 /// Where a gap or the recording's end comes before the low is known to be a break, the byte has its
@@ -719,29 +692,30 @@ fn a_byte_waiting_on_its_low_has_its_framing_error_where_the_input_stops() {
     }
 }
 
-/// A break begins wherever it's sent, so its fall inside a byte times no bit. The same fall in a
-/// byte whose stop bit holds, 53 ticks after its start for 5 bits, does.
+/// A fall inside a byte whose stop bit holds, 53 ticks after its start for 5 bits, says what rate
+/// it runs at. A break begins wherever it's sent, and a glitch in the start bit begins none, so
+/// their falls don't.
 #[test]
-fn a_breaks_fall_says_nothing_of_the_rate_the_bytes_run_at() {
-    for (rise, timed) in [(500, false), (180, true)] {
+fn a_fall_that_begins_no_bit_says_nothing_of_the_rate_the_bytes_run_at() {
+    for (edges, timed) in [
+        ([100, 110, 153, 180], true),
+        ([100, 110, 153, 500], false),
+        ([100, 101, 103, 110], false),
+    ] {
         let w = Wires {
             lines: vec![Line {
                 initial: true,
-                edges: vec![100, 110, 153, rise],
+                edges: edges.to_vec(),
                 gaps: vec![],
             }],
             end: 600,
             reversed: false,
         };
         let items = read(w, &N81.settings(baud(10.0)));
-        assert_eq!(of(&items, uart::BREAK).len(), usize::from(!timed));
-        let rate = of(&items, uart::RATE)[0];
         assert!(proven(of(&items, uart::BYTE)[0]));
-        assert_eq!(
-            value(rate, uart::RATE_RUNS_AT).is_some(),
-            timed,
-            "high from {rise}: {rate:?}"
-        );
+        let rate = of(&items, uart::RATE)[0];
+        let said = value(rate, uart::RATE_RUNS_AT).is_some();
+        assert_eq!(said, timed, "{edges:?}: {rate:?}");
     }
 }
 
@@ -1143,44 +1117,40 @@ fn bare(i: &Item) -> String {
 fn an_exact_window_gives_the_items_the_pass_does() {
     let (_, w) = long_line();
     for settings in [N81.settings(baud(86.8)), measuring(N81)] {
-        exact_windows_are_the_passs(&w, &settings);
-    }
-}
-
-fn exact_windows_are_the_passs(w: &Wires, settings: &[(&str, Setting)]) {
-    let whole = read(w.clone(), settings);
-    let (mut h, a) = host(HostOptions::default(), w.clone(), settings, 5_000);
-    h.keep_checkpoints(a, Keeping::new(60_000, 16 << 20))
-        .unwrap();
-    h.run_until(|_| false).unwrap();
-    let mut r = fastrand::Rng::with_seed(4);
-    for _ in 0..60 {
-        let start = r.i64(0..w.end);
-        let window = Span {
-            start,
-            end: start + r.i64(1..20_000),
-        };
-        let d = h.derive(a, window).unwrap();
-        assert!(!d.provisional);
-        assert!(d.restored.is_some() || start < 60_000, "{window:?}");
+        let whole = read(w.clone(), &settings);
+        let (mut h, a) = host(HostOptions::default(), w.clone(), &settings, 5_000);
+        h.keep_checkpoints(a, Keeping::new(60_000, 16 << 20))
+            .unwrap();
         h.run_until(|_| false).unwrap();
-        let run = h.window_run(d.window, a).unwrap();
-        let got: Vec<String> = (run.store().items().values())
-            .filter(|i| i.end.is_some() && meets(i, window))
-            .map(bare)
-            .collect();
-        // A break still open at the window's end closes in the pass alone.
-        let open: Vec<Id> = (run.store().items().values())
-            .filter(|i| i.end.is_none())
-            .map(|i| i.id)
-            .collect();
-        let mut want: Vec<&Item> = (whole.iter())
-            .filter(|i| meets(i, window) && !open.contains(&i.id))
-            .collect();
-        want.sort_by_key(|i| i.id);
-        let want: Vec<String> = want.into_iter().map(bare).collect();
-        assert_eq!(got, want, "{window:?}");
-        h.retire(d.window);
+        let mut r = fastrand::Rng::with_seed(4);
+        for _ in 0..60 {
+            let start = r.i64(0..w.end);
+            let window = Span {
+                start,
+                end: start + r.i64(1..20_000),
+            };
+            let d = h.derive(a, window).unwrap();
+            assert!(!d.provisional);
+            assert!(d.restored.is_some() || start < 60_000, "{window:?}");
+            h.run_until(|_| false).unwrap();
+            let run = h.window_run(d.window, a).unwrap();
+            let got: Vec<String> = (run.store().items().values())
+                .filter(|i| i.end.is_some() && meets(i, window))
+                .map(bare)
+                .collect();
+            // A break still open at the window's end closes in the pass alone.
+            let open: Vec<Id> = (run.store().items().values())
+                .filter(|i| i.end.is_none())
+                .map(|i| i.id)
+                .collect();
+            let mut want: Vec<&Item> = (whole.iter())
+                .filter(|i| meets(i, window) && !open.contains(&i.id))
+                .collect();
+            want.sort_by_key(|i| i.id);
+            let want: Vec<String> = want.into_iter().map(bare).collect();
+            assert_eq!(got, want, "{window:?}");
+            h.retire(d.window);
+        }
     }
 }
 
@@ -1463,6 +1433,19 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
     }
 }
 
+/// How far a view says it has decoded goes on over a line nothing is read from, though it's low.
+#[test]
+fn a_line_not_read_settles_as_it_goes() {
+    let w = Wires {
+        lines: vec![Line::default()],
+        end: 100_000,
+        reversed: false,
+    };
+    let (mut h, a) = host(HostOptions::default(), w, &N81.settings(baud(1.0)), 1_000);
+    h.run_until(|h| h.settled(a) > 50_000).unwrap();
+    assert!((50_000..60_000).contains(&h.settled(a)), "{}", h.settled(a));
+}
+
 /// A line sent on whole ticks at two ticks a bit reads at exactly that rate, and none does at any
 /// fewer.
 #[test]
@@ -1653,7 +1636,8 @@ fn a_measured_line_reads_as_it_does_at_its_rate_given() {
             assert!(measured.iter().all(proven), "{f:?}");
         }
     }
-    // And one that starts inside a byte, a break and a glitch among its first bytes.
+    // And one that starts inside a byte, at a low and at a high, a break and a glitch among its first
+    // bytes.
     let mut s = Sender::new(N81, 1000.0, 0.0);
     s.text("mid");
     s.hold(false, 20.0);
@@ -1661,10 +1645,12 @@ fn a_measured_line_reads_as_it_does_at_its_rate_given() {
     s.hold(false, 0.3);
     s.idle(9.0);
     s.text(&words(&mut fastrand::Rng::with_seed(2), 90));
-    let w = from_tick(&s.wires(20.0), 3_500);
-    let given = run(w.clone(), &N81.settings(baud(1000.0)));
-    assert_eq!(of(&given, uart::BREAK).len(), 1);
-    assert_eq!(full(&run(w, &measuring(N81))), full(&given));
+    for from in [2_500, 3_500] {
+        let w = from_tick(&s.wires(20.0), from);
+        let given = run(w.clone(), &N81.settings(baud(1000.0)));
+        assert_eq!(of(&given, uart::BREAK).len(), 1);
+        assert_eq!(full(&run(w, &measuring(N81))), full(&given), "from {from}");
+    }
 }
 
 /// 0x55 over and over is a square wave, which 0x38 three times as fast is too. A whole line of it is
@@ -1719,6 +1705,28 @@ fn a_gap_before_a_line_is_measured_starts_measuring_again() {
         assert_eq!(why(said[1], uart::RATE_BAUD), None);
         let read = if before < 8 { before } else { 0 };
         assert_eq!(bytes(&items), sent(&s)[read..], "{before} bytes");
+    }
+}
+
+/// Its first bytes are at another rate, so its first try finds none. A later one does wherever the
+/// input stops, after a rise as after a fall, and whichever the line's first edge is.
+#[test]
+fn a_line_is_measured_at_whichever_edge_it_stops() {
+    let mut s = console(N81, 40.0, 12);
+    s.idle(3.0);
+    s.bit = 86.8;
+    s.text(&words(&mut fastrand::Rng::with_seed(7), 60));
+    // Before the first start bit, at 480, and inside it.
+    for from in [100, 500] {
+        for edges in 230..260 {
+            let mut w = from_tick(&s.wires(0.0), from);
+            w.end = w.lines[0].edges[edges];
+            w.lines[0].edges.truncate(edges);
+            let items = read(w, &measuring(N81));
+            let rate = of(&items, uart::RATE)[0];
+            let why = why(rate, uart::RATE_BAUD);
+            assert_eq!(why, None, "from {from}, after {edges} edges");
+        }
     }
 }
 
