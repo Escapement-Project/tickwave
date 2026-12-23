@@ -2583,6 +2583,203 @@ fn each_inputs_title_and_meta_go_with_its_sources_and_a_merged_inputs_keep_their
             Some("third".into())
         ]
     );
+    // A recording merged with no title or meta still has none, whatever the merge's own are.
+    let (m, _) = run(
+        &[
+            (file(analyser()), "analyser", None),
+            (titled(probe(), "energy", &[]), "probe", None),
+        ],
+        &Settings {
+            title: Some("both".into()),
+            meta: [("bench".into(), "2".into())].into(),
+            ..settings(Vec::new())
+        },
+    )
+    .unwrap();
+    let third = Recording {
+        timebase: tb,
+        length: 10,
+        channels: vec![digital("X", false, vec![1], 10)],
+        derived: Vec::new(),
+        sources: vec![source("third", tb)],
+    };
+    let (again, _) = run(
+        &[(m, "both", None), (file(third), "third", None)],
+        &settings(Vec::new()),
+    )
+    .unwrap();
+    assert_eq!(
+        of(&Footer::parse_file(&again).unwrap().header),
+        [
+            (None, vec![]),
+            (Some("energy".into()), vec![]),
+            (None, vec![])
+        ]
+    );
+}
+
+/// 10 s at 96,000,019 Hz beside 10 s at 50 MHz: at the least common multiple the merge would run
+/// past 2^53 ticks, so it ticks at the faster rate, and an alignment is held to those ticks alone.
+#[test]
+fn an_alignment_is_held_to_the_rate_the_merge_ticks_at() {
+    let long = |rate: u64, name: &str| {
+        let timebase = Ratio::integer(rate).unwrap();
+        let length = 10 * rate as i64;
+        file(Recording {
+            timebase,
+            length,
+            channels: vec![digital(name, false, vec![rate as i64], length)],
+            derived: Vec::new(),
+            sources: vec![source(name, timebase)],
+        })
+    };
+    let inputs = [
+        (long(96_000_019, "A"), "a", None),
+        (long(50_000_000, "B"), "b", None),
+    ];
+    let align = |to| {
+        run(
+            &inputs,
+            &settings(vec![InputSettings::default(), aligned(to)]),
+        )
+    };
+    // 1234.0034… ticks of 96,000,019 Hz.
+    let (_, merged) = align("12.8542us").unwrap();
+    let h = &merged.header;
+    assert_eq!(h.timebase, Ratio::integer(96_000_019).unwrap());
+    assert_eq!(origins(h), [(0, None), (1_234, Some(1_234))]);
+    // 1234.56 of them.
+    let err = align("12.86us").err().unwrap().to_string();
+    assert!(err.contains("is 1234.560 merged ticks"), "{err}");
+    // Where the multiple fits, its ticks are the grid.
+    let inputs = [
+        (file(analyser()), "analyser", None),
+        (file(probe()), "probe", None),
+    ];
+    let s = settings(vec![InputSettings::default(), aligned("0.05ns")]);
+    let err = run(&inputs, &s).err().unwrap().to_string();
+    assert!(err.contains("is 0.600 merged ticks"), "{err}");
+}
+
+/// A sample every 7/2 ticks, at 0 and 3.5, then one lost, from 7 to 10.5: the recording, 10 ticks
+/// long, holds it, since its end maps to 10.
+#[test]
+fn a_merge_keeps_a_loss_that_ends_a_fraction_past_an_input() {
+    let recording = |name: &str, rate: u64, lost_after: u64| {
+        let timebase = Ratio::integer(rate).unwrap();
+        file(Recording {
+            timebase,
+            length: 10,
+            channels: vec![Channel {
+                name: name.into(),
+                source_name: name.into(),
+                source: 0,
+                data: ChannelData::Analog(Analog {
+                    unit: "V".into(),
+                    first: 0,
+                    period: Ratio::new(7, 2).unwrap(),
+                    count: 2,
+                    breaks: Vec::new(),
+                    significant: None,
+                    samples: Samples::F32(Box::new([5.0f32, 6.0].into_iter())),
+                    lost_before: 0,
+                    lost_after,
+                    phase: None,
+                }),
+                shaping: Shaping::default(),
+            }],
+            derived: Vec::new(),
+            sources: vec![source(name, timebase)],
+        })
+    };
+    let lost = |h: &Header| match &h.channels[0].data {
+        ChannelKind::Analog { lost_after, .. } => *lost_after,
+        _ => panic!("A is analog"),
+    };
+    let with = |a: Vec<u8>, rate: u64, s: &Settings| {
+        let b = recording("B", rate, 0);
+        let (out, merged) = run(&[(a, "a", None), (b, "b", None)], s).unwrap();
+        (out, merged.header)
+    };
+    let (m, h) = with(recording("A", 1_000, 1), 1_000, &settings(Vec::new()));
+    assert_eq!((lost(&h), kepts(&h)[0], h.length), (1, (0, 10), 10));
+    // Merged again, at 3 kHz: three merged ticks to one, and the loss ends at 31.5.
+    let (_, h) = with(m, 3_000, &settings(Vec::new()));
+    assert_eq!((lost(&h), kepts(&h)[0], h.length), (1, (0, 10), 31));
+    // Cut inside it, the channel holds none whole.
+    let cut = Settings {
+        keeps: vec![("A".into(), None, Some("9".into()))],
+        ..settings(Vec::new())
+    };
+    let (_, h) = with(recording("A", 1_000, 1), 1_000, &cut);
+    assert_eq!((lost(&h), kepts(&h)[0], h.length), (0, (0, 9), 10));
+}
+
+/// Stretched by 999/1000, source ticks 2,000 and 2,001 share merged tick 1,998: the merge ends past
+/// it, so what lies at 2,000, the input's last tick, stays.
+#[test]
+fn a_shrunk_inputs_last_tick_lies_inside_the_merge() {
+    let tb = Ratio::integer(1_000).unwrap();
+    let ends = |edges: Vec<i64>, gaps: Vec<(i64, i64, bool)>| {
+        let mut a = digital("A", true, edges, 2_001);
+        if let ChannelData::Digital(d) = &mut a.data {
+            d.gaps = gaps.into_iter().map(Into::into).collect();
+        }
+        file(Recording {
+            timebase: tb,
+            length: 2_001,
+            channels: vec![a],
+            derived: Vec::new(),
+            sources: vec![source("a", tb)],
+        })
+    };
+    let shrunk = settings(vec![stretched("999/1000")]);
+    let inputs = |a: Vec<u8>| [(a, "a", None), (mark(1_000), "mark", None)];
+    let (out, merged) = run(&inputs(ends(vec![2_000], vec![])), &shrunk).unwrap();
+    assert_eq!(merged.header.length, 1_999);
+    assert_eq!(items(&out).1.0[0], [1_998]);
+    // A gap up to it is still a gap, not a level known to the end.
+    let gap = (900, 2_000, false);
+    let (_, merged) = run(&inputs(ends(vec![], vec![gap])), &shrunk).unwrap();
+    assert_eq!(merged.header.length, 1_999);
+    assert_eq!(digital_of(&merged.header, 0), (true, 2_001, vec![gap]));
+    // An analog channel's last sample can lie past its last whole tick: by 4/5, the one at 1,251.5
+    // lies at 1,001, where 1,252 does too, and the tick 1,251 at 1,000.
+    let v = file(Recording {
+        timebase: tb,
+        length: 1_252,
+        channels: vec![Channel {
+            name: "V".into(),
+            source_name: "v".into(),
+            source: 0,
+            data: ChannelData::Analog(Analog {
+                unit: "V".into(),
+                first: 0,
+                period: Ratio::ONE,
+                count: 1_252,
+                breaks: Vec::new(),
+                significant: None,
+                samples: Samples::F32(Box::new((0..1_252).map(|i| i as f32))),
+                lost_before: 0,
+                lost_after: 0,
+                phase: Ratio::new(1, 2),
+            }),
+            shaping: Shaping::default(),
+        }],
+        derived: Vec::new(),
+        sources: vec![source("v", tb)],
+    });
+    let (out, merged) = run(&inputs(v), &settings(vec![stretched("4/5")])).unwrap();
+    assert_eq!(merged.header.length, 1_002);
+    assert_eq!(items(&out).1.1[0].last().map(|&(t, _)| t), Some(1_001));
+    // A merge made before ended at 1,998, where nothing lay at 2,000. It still follows from its
+    // inputs.
+    let files = inputs(ends(vec![5], vec![]));
+    let (_, merged) = run(&files, &shrunk).unwrap();
+    let mut before = merged.header.clone();
+    before.length = 1_998;
+    let against = files.map(|(b, ..)| read(Arc::new(b)).unwrap().1).into();
+    assert_eq!(expected(&before, against).unwrap().length, 1_998);
 }
 
 fn stretched(stretch: &str) -> InputSettings {

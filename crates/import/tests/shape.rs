@@ -963,6 +963,19 @@ fn a_cut_whose_first_run_cannot_state_a_later_runs_phase_is_refused() {
     let breaks: Vec<(u64, i64, u32)> = breaks.iter().map(|b| (b.index, b.tick, b.phase)).collect();
     assert_eq!((*first, *phase), (2, Ratio::new(1, 2)));
     assert_eq!(breaks, [(1, 10, 0), (3, 20, 1)]);
+    // From 9 to 20: the run at 20.5 isn't kept, so the one at 10 has whole ticks to itself.
+    let out = run(&open, &settings(&[], &[("X", Some("9"), Some("20"))]));
+    let ChannelKind::Analog {
+        first,
+        phase,
+        breaks,
+        count,
+        ..
+    } = &out.header.channels[3].data
+    else {
+        panic!()
+    };
+    assert_eq!((*first, *phase, breaks.len(), *count), (10, None, 0, 2));
     // From 9: sample 2, at 10, starts the channel at phase 0, a grid of whole ticks, which the
     // run at 20.5 can't sit on.
     let err = match try_run(&open, &settings(&[], &[("X", Some("9"), None)])) {
