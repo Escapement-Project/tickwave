@@ -215,6 +215,14 @@ bench = false
 required-features = ["fuzz"]
 
 [[bin]]
+name = "decode_uart"
+path = "fuzz_targets/decode_uart.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
 name = "host"
 path = "fuzz_targets/host.rs"
 test = false

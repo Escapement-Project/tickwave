@@ -432,6 +432,7 @@ fn main() {
         "decode_swd",
         "decode_jtag",
         "decode_cjtag",
+        "decode_uart",
     ] {
         for (name, bytes) in &noise {
             c.put(target, name, bytes);
@@ -439,7 +440,7 @@ fn main() {
     }
     // The restore target's, from no fixture: states the decoders wrote on their targets' seeds,
     // and on a sample of their local corpora, where those are there.
-    for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag"]
+    for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag", "decode_uart"]
         .iter()
         .enumerate()
     {
