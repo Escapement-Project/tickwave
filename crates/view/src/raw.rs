@@ -1,5 +1,6 @@
-//! What a host that draws for itself reads of a recording, a span at a time: a channel's samples,
-//! and the gaps or breaks the span needs where the file keeps them in pages.
+//! What a host that draws for itself reads of a recording, a span at a time: a channel's samples, its
+//! buckets at a level of its overview, and the gaps or breaks the span needs where the file keeps
+//! them in pages.
 
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
@@ -7,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_format::decode::List;
 use escapement_tickwave_format::header::AnalogCoding;
 use escapement_tickwave_format::model::{Break, Gap};
+use escapement_tickwave_format::overview::buckets;
 use escapement_tickwave_format::samples::Values;
 
 use crate::cache::Reading;
@@ -35,7 +37,86 @@ pub enum Listed {
     },
 }
 
+/// A channel's buckets over a span at one level of its overview (`Recording::overview`), each of
+/// `bucket` ticks, the first starting at tick `start`, as the level stores them (FORMAT.md,
+/// "Overview").
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Overview {
+    #[non_exhaustive]
+    Digital {
+        bucket: i64,
+        start: i64,
+        /// Each bucket's density: 0 for no edge, one step up a quarter of a doubling of its edges.
+        density: Vec<u8>,
+        /// Each bucket's duty: 0 wholly low to 14 wholly high, 15 wholly outside the kept span.
+        duty: Vec<u8>,
+    },
+    /// An analog or derived channel's.
+    #[non_exhaustive]
+    Analog {
+        bucket: i64,
+        start: i64,
+        /// The smallest and largest value in each bucket; +∞ and −∞ in one with no sample.
+        min: Vec<f64>,
+        max: Vec<f64>,
+    },
+}
+
 impl Recording {
+    /// Channel `channel`'s buckets over axis ticks `span`, at the coarsest level of its overview
+    /// whose buckets hold no more than `at_most` ticks: from the one the span starts in to the one
+    /// it ends in, or the channel's data, as its header alone gives its end, if that is sooner. None
+    /// where its finest level's hold more. A finished file's coarsest level is in its footer, so an
+    /// infinite `at_most` reads nothing.
+    pub fn overview(
+        &self,
+        channel: usize,
+        span: Range<i64>,
+        at_most: f64,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Overview>, Error> {
+        let place = self.sketch_place(channel)?;
+        if let Place::Unavailable(why) = &*place {
+            return Err(Error::Unavailable {
+                channel,
+                why: why.clone(),
+            });
+        }
+        let Some(level) = self.level_for(channel, at_most) else {
+            return Ok(None);
+        };
+        let (span, d) = self.back(channel, span);
+        let shift = self.levels[channel][level].shift;
+        let bucket = 1i64 << shift;
+        let count = buckets(self.length, shift);
+        let first = (span.start.max(0) as u64 >> shift).min(count);
+        let end = span.end.min(place.known().end()).max(0) as u64;
+        let to = end.div_ceil(bucket as u64).clamp(first, count);
+        let start = (first as i64).saturating_mul(bucket).saturating_add(d);
+        let r = Reading::new(cancel);
+        Ok(Some(match &*place {
+            Place::Digital { .. } => {
+                let (density, duty) = self.digital_buckets(&r, channel, level, first, to)?;
+                Overview::Digital {
+                    bucket,
+                    start,
+                    density,
+                    duty,
+                }
+            }
+            _ => {
+                let read = self.analog_buckets(&r, channel, level, first, to)?;
+                Overview::Analog {
+                    bucket,
+                    start,
+                    min: read.min,
+                    max: read.max,
+                }
+            }
+        }))
+    }
+
     /// Analog or derived channel `channel`'s samples whose axis ticks lie in `span`: the index of
     /// the first, or of the one after where there are none, and their values. They are
     /// `Values::F32` where the channel stores those or `codes`, and `Values::F64` for any other, an

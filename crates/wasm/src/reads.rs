@@ -14,12 +14,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_format::header::ChannelKind;
+use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
 use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_view::columns::{SAMPLES_PER_RUN, fill_runs};
 use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
-use escapement_tickwave_view::{self as view, Cache, Error, Fetch, Held, Listed};
-use js_sys::{Float32Array, Float64Array, Object, Reflect};
+use escapement_tickwave_view::{self as view, Cache, Error, Fetch, Held, Listed, Overview};
+use js_sys::{Float32Array, Float64Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 use crate::Recording;
@@ -157,6 +157,11 @@ fn f64s(values: &[f64]) -> JsValue {
     Float64Array::from(values).into()
 }
 
+/// `values`, which came from 32 bits, in 32 bits again.
+fn narrowed(values: &[f64]) -> JsValue {
+    f32s(&values.iter().map(|&x| x as f32).collect::<Vec<_>>())
+}
+
 /// The smallest and largest of each whole run of `SAMPLES_PER_RUN` of `values`, NaN left out.
 fn runs<T: Copy + Into<f64>>(values: &[T]) -> (Vec<f64>, Vec<f64>) {
     let n = values.len() / SAMPLES_PER_RUN;
@@ -202,6 +207,8 @@ const TYPES: &str = r#"
  * the span doesn't reach it. */
 type ListedNumbers = Float64Array | undefined;
 type Floats = Float64Array | Float32Array;
+type DigitalBuckets = { kind: "digital"; bucket: number; start: number; density: Uint8Array; duty: Uint8Array; listed: ListedNumbers };
+type AnalogBuckets = { kind: "analog"; bucket: number; start: number; min: Floats; max: Floats; listed: ListedNumbers };
 "#;
 
 impl Recording {
@@ -285,8 +292,7 @@ impl Recording {
         let (values, (min, max)) = match &values {
             Values::F32(v) => {
                 let (min, max) = runs(v);
-                let narrow = |x: Vec<f64>| f32s(&x.iter().map(|&x| x as f32).collect::<Vec<_>>());
-                (f32s(v), (narrow(min), narrow(max)))
+                (f32s(v), (narrowed(&min), narrowed(&max)))
             }
             Values::F64(v) => {
                 let (min, max) = runs(v);
@@ -298,6 +304,72 @@ impl Recording {
             ("first", (first as f64).into()),
             ("values", values),
             ("runs", object([("min", min), ("max", max)])),
+            ("listed", numbers_of(listed)),
+        ]))
+    }
+
+    /// Channel `channel`'s buckets over `[start, end)` at the coarsest level of its overview whose
+    /// buckets are no larger than `max_bucket` ticks, an analog one's in 32 bits where it stores
+    /// those or codes; null where even its finest level's are larger. With no limit it is the first
+    /// draw's, the coarsest level, from what the footer holds alone: it carries nothing listed.
+    #[wasm_bindgen(unchecked_return_type = "DigitalBuckets | AnalogBuckets | null | undefined")]
+    pub fn overview(
+        &mut self,
+        channel: usize,
+        start: f64,
+        end: f64,
+        max_bucket: f64,
+    ) -> Result<JsValue, JsError> {
+        let span = whole(start, end);
+        let got = self.ask(|v| {
+            let read = v.overview(channel, span.clone(), max_bucket, &NEVER);
+            let listed = match read {
+                Ok(None) => Ok(None),
+                _ if max_bucket.is_infinite() => Ok(None),
+                _ => v.listed(channel, span),
+            };
+            both(read, listed)
+        })?;
+        let Some((read, listed)) = got else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let coding = (self.footer().header.channels.get(channel)).and_then(|c| c.coding());
+        let narrow = matches!(coding, Some(AnalogCoding::F32 | AnalogCoding::Codes { .. }));
+        let floats = |v: &[f64]| if narrow { narrowed(v) } else { f64s(v) };
+        let bytes = |v: &[u8]| -> JsValue { Uint8Array::from(v).into() };
+        let (kind, bucket, start, [a, b]) = match &read {
+            Some(Overview::Digital {
+                bucket,
+                start,
+                density,
+                duty,
+                ..
+            }) => (
+                "digital",
+                bucket,
+                start,
+                [("density", bytes(density)), ("duty", bytes(duty))],
+            ),
+            Some(Overview::Analog {
+                bucket,
+                start,
+                min,
+                max,
+                ..
+            }) => (
+                "analog",
+                bucket,
+                start,
+                [("min", floats(min)), ("max", floats(max))],
+            ),
+            _ => return Ok(JsValue::NULL),
+        };
+        Ok(object([
+            ("kind", kind.into()),
+            ("bucket", (*bucket as f64).into()),
+            ("start", (*start as f64).into()),
+            a,
+            b,
             ("listed", numbers_of(listed)),
         ]))
     }

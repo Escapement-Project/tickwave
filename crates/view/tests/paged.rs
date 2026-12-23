@@ -214,6 +214,21 @@ fn a_read_over_handed_bytes_names_all_it_lacks_at_once() {
     let want: Vec<f64> = (20_000..40_000).map(product).collect();
     assert_eq!((first, values), (20_000, want));
     assert_eq!(lens(&rounds), [2, 12, 40_000]);
+
+    // V's finest level, 2^4, over the whole recording: its pages, then all its overview blocks.
+    // Its coarsest reads nothing.
+    let level = |rec: &Recording, at_most| rec.overview(V, 0..LENGTH, at_most, &NEVER);
+    let (rec, held) = bare(&file);
+    let (got, rounds) = handed(&file, &held, || level(&rec, 16.0));
+    assert_eq!(got.unwrap(), level(&whole, 16.0).unwrap());
+    let rows = Footer::parse_file(&file).unwrap().channels[V].levels[0]
+        .1
+        .rows;
+    assert_eq!(lens(&rounds), [1, rows as usize]);
+    assert!(rows > 5, "{rows} rows");
+    let (got, rounds) = handed(&file, &held, || level(&rec, f64::INFINITY));
+    assert_eq!(got.unwrap(), level(&whole, f64::INFINITY).unwrap());
+    assert_eq!(lens(&rounds), [0; 0]);
 }
 
 fn query(window: Range<i64>, columns: u32) -> Query {

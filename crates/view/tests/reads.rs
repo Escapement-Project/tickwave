@@ -11,10 +11,11 @@ use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
-use escapement_tickwave_format::model::Ratio;
-use escapement_tickwave_format::samples::Values;
+use escapement_tickwave_format::model::{Ratio, Sample};
+use escapement_tickwave_format::overview::AnalogOverview;
+use escapement_tickwave_format::samples::{Values, value_f64};
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Bytes, Cache, Drawn, Error, Query, Recording};
+use escapement_tickwave_view::{Bytes, Cache, Drawn, Error, Overview, Query, Recording};
 
 mod common;
 
@@ -264,6 +265,159 @@ fn a_spans_samples_are_those_the_format_puts_there() {
     assert!(
         narrow > 20 && wide > 50 && empty > 20,
         "{narrow}, {wide}, {empty}"
+    );
+}
+
+/// A span's buckets are its channel's level's as the format crate decodes it whole, at the coarsest
+/// level that fits, from the bucket the span starts in to the one it ends in or the channel's data
+/// does; none for a span with no tick in the recording, or a limit finer than the finest level.
+#[test]
+fn a_spans_buckets_are_its_levels_as_the_format_decodes_it() {
+    let never = AtomicBool::new(false);
+    let (mut digital, mut analog, mut empty, mut finer) = (0, 0, 0, 0);
+    for name in common::FIXTURES {
+        let file = common::fixture(name);
+        let rec = common::open(&file);
+        let footer = Footer::parse_file(&file).unwrap();
+        for c in 0..rec.channels().len() {
+            if rec.channels()[c].unavailable.is_some() {
+                let read = rec.overview(c, 0..10, f64::INFINITY, &never);
+                assert!(
+                    matches!(read, Err(Error::Unavailable { .. })),
+                    "{name}: {c}"
+                );
+                continue;
+            }
+            let ends_at = rec.known(c).unwrap().end();
+            let levels = common::levels(&file, c);
+            let stored = footer.header.channels.get(c).and_then(|ch| ch.coding());
+            let product = (c.checked_sub(footer.header.channels.len()))
+                .and_then(|d| footer.products[d])
+                .map(|p| p.2);
+            // A stored number of the level as the channel's value.
+            let value = |s: Sample| match product {
+                Some(p) => p.value(s),
+                None => value_f64(s, stored.unwrap()),
+            };
+            let moved = rec.moved(&[(c, 7)]).unwrap();
+            let length = rec.length();
+            for (l, level) in levels.iter().enumerate() {
+                let bucket = 1i64 << level.shift;
+                let mid = (length / 2) / bucket * bucket;
+                for span in [
+                    0..length,
+                    mid..mid + 1,
+                    mid - 1..mid + 1,
+                    mid..mid + bucket,
+                    mid..mid + bucket + 1,
+                    ends_at - 1..length + 5,
+                    length..length + 9,
+                    0..0,
+                    -9..-2,
+                    -9..1,
+                ] {
+                    let at = format!("{name}, channel {c}, 2^{}, {span:?}", level.shift);
+                    let from = span
+                        .start
+                        .max(0)
+                        .div_euclid(bucket)
+                        .min(level.buckets as i64);
+                    let end = span.end.min(ends_at).max(0);
+                    let to = (from..level.buckets as i64)
+                        .find(|k| k * bucket >= end)
+                        .unwrap_or(level.buckets as i64);
+                    let kept = from as usize..to as usize;
+                    empty += usize::from(kept.is_empty());
+                    // At its own width, and at the widest that is still short of the next level's.
+                    let next = levels
+                        .get(l + 1)
+                        .map_or(f64::INFINITY, |n| (1u64 << n.shift) as f64);
+                    let most = next * 0.999;
+                    let got = rec
+                        .overview(c, span.clone(), bucket as f64, &never)
+                        .unwrap();
+                    let wide = rec.overview(c, span.clone(), most, &never).unwrap();
+                    assert_eq!(got, wide, "{at}: up to {most}");
+                    let (first, by) = (from * bucket, 7);
+                    let later = span.start + by..span.end + by;
+                    let later = moved.overview(c, later, bucket as f64, &never).unwrap();
+                    match (got.unwrap(), later.unwrap()) {
+                        (
+                            Overview::Digital {
+                                bucket: b,
+                                start,
+                                density,
+                                duty,
+                                ..
+                            },
+                            Overview::Digital {
+                                start: s,
+                                density: d,
+                                duty: u,
+                                ..
+                            },
+                        ) => {
+                            digital += 1;
+                            assert_eq!((b, start, s), (bucket, first, first + by), "{at}");
+                            let want: Vec<_> = kept.map(|k| level.data.digital(k as u64)).collect();
+                            let want: Vec<_> = want.iter().map(|b| b.unwrap()).collect();
+                            assert!(
+                                density.iter().copied().eq(want.iter().map(|b| b.density)),
+                                "{at}"
+                            );
+                            assert!(duty.iter().copied().eq(want.iter().map(|b| b.duty)), "{at}");
+                            assert_eq!((d, u), (density, duty), "{at}: moved");
+                        }
+                        (
+                            Overview::Analog {
+                                bucket: b,
+                                start,
+                                min,
+                                max,
+                                ..
+                            },
+                            Overview::Analog {
+                                start: s,
+                                min: lo,
+                                max: hi,
+                                ..
+                            },
+                        ) => {
+                            analog += 1;
+                            assert_eq!((b, start, s), (bucket, first, first + by), "{at}");
+                            let all = level.data.analog().unwrap();
+                            // A code's place in order turns over through a negative scale, which no
+                            // fixture has, and a bucket with no sample holds none of its codes.
+                            let want: Vec<(f64, f64)> = kept
+                                .map(|k| match all {
+                                    AnalogOverview::F32(o) => (o.min[k].into(), o.max[k].into()),
+                                    AnalogOverview::F64(o) => (o.min[k], o.max[k]),
+                                    AnalogOverview::U64(o) if o.min[k] <= o.max[k] => {
+                                        (value(Sample::U64(o.min[k])), value(Sample::U64(o.max[k])))
+                                    }
+                                    AnalogOverview::I64(o) if o.min[k] <= o.max[k] => {
+                                        (value(Sample::I64(o.min[k])), value(Sample::I64(o.max[k])))
+                                    }
+                                    _ => (f64::INFINITY, f64::NEG_INFINITY),
+                                })
+                                .collect();
+                            assert!(min.iter().copied().eq(want.iter().map(|w| w.0)), "{at}");
+                            assert!(max.iter().copied().eq(want.iter().map(|w| w.1)), "{at}");
+                            assert_eq!((lo, hi), (min, max), "{at}: moved");
+                        }
+                        got => panic!("{at}: {got:?}"),
+                    }
+                }
+                finer += usize::from(l > 0);
+            }
+            let finest = (1u64 << levels[0].shift) as f64;
+            let none = rec.overview(c, 0..length, finest * 0.999, &never).unwrap();
+            assert_eq!(none, None, "{name}, channel {c}: finer than its finest");
+        }
+    }
+    assert!(
+        digital > 200 && analog > 200 && empty > 100 && finer > 10,
+        "{digital}, {analog}, {empty}, {finer}"
     );
 }
 

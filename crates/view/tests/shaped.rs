@@ -470,6 +470,11 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
     q.channels = vec![c];
     is_trimmed(r.known(c), c, &no("known"));
     is_trimmed(r.listed(c, span.clone()), c, &no("listed"));
+    is_trimmed(
+        r.overview(c, span.clone(), 1e300, &NEVER),
+        c,
+        &no("overview"),
+    );
     is_trimmed(r.query(&q, &NEVER), c, &no("query"));
     is_trimmed(r.sketch(&q, &NEVER), c, &no("sketch"));
     let render = r.render_columns(c, span.clone(), 9, Oversample::Exact, &NEVER, &|_, _| {});
@@ -710,7 +715,7 @@ fn a_live_recording_refuses_a_trim() {
 /// The public reads the tests above hold to a trim, and those `refused` asks.
 const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline_map mapping length \
                       edge_total visit_frames block_ranges trim shaped moved";
-const REFUSE: &str = "known listed query sketch render_columns gaps lost lost_before lost_after edges \
+const REFUSE: &str = "known listed overview query sketch render_columns gaps lost lost_before lost_after edges \
                       edge_count periods gap_ends pulse_at find_edge complete_pulse runs index_at \
                       each_sample samples value_at statistics extent";
 /// Reads that give nothing a trim leaves out: what the file or its sidecar states, its bytes, and

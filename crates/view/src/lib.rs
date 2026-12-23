@@ -42,7 +42,7 @@ pub use query::{
     AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, NoteLane, Point, Query,
     SpanEdges, StripAnswer,
 };
-pub use raw::Listed;
+pub use raw::{Listed, Overview};
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
 pub use render::Oversample;
 pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
