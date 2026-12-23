@@ -1008,6 +1008,13 @@ fn the_add_list_offers_what_can_be_added_and_the_order_follows_the_stack() {
     assert!(!fits(&s).contains(&(0, "adiv5".into())), "{:?}", fits(&s));
     assert!(fits(&s).contains(&(1, "mem-ap".into())));
     assert!(presets(&s).contains(&"SWD, ADIv5, MEM-AP".to_owned()));
+    let a = s.analyses();
+    let hint = |name| {
+        let mut all = a["add"]["presets"].as_array().unwrap().iter();
+        all.find(|p| p["name"] == name).unwrap()["hint"].clone()
+    };
+    assert_eq!(hint("SWD, ADIv5, MEM-AP"), "a stack");
+    assert_eq!(hint("UART, both directions"), "2 decoders");
     add(&mut s, "mem", "mem-ap", "accesses", "adi");
     assert!(!fits(&s).contains(&(1, "mem-ap".into())));
     assert!(

@@ -4048,7 +4048,7 @@ fn the_add_list_shows_a_form_in_the_same_dialog() {
         "Cancel, taller than the list, in reach, and the dialog closed"
     );
     // A stack's form: a section a decoder, by its name.
-    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP");
+    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
     h.get_by_label("Add SWD, ADIv5, MEM-AP");
     for section in ["SWD", "ADIv5", "MEM-AP"] {
         assert!(
@@ -4695,7 +4695,7 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
-    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP");
+    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
     let title = h.get_by_label("Add SWD, ADIv5, MEM-AP").rect();
     assert!(title.left() >= 16.0 && title.top() >= 16.0, "{title:?}");
     let field = (h.get_all_by_role(Role::TextInput)).map(|n| n.rect().right());
@@ -4786,7 +4786,7 @@ fn decoders_are_added_stacked_and_removed_from_the_dialog() {
     });
 
     // Each of the preset's decoders is here on its channels.
-    assert!(!offered(&mut h, "SWD, ADIv5, MEM-AP"));
+    assert!(!offered(&mut h, "SWD, ADIv5, MEM-AP, a stack"));
     // ADIv5 removed from its track's ⋯, with MEM-AP, which reads it.
     super::from_track_menu(&mut h, "ADIv5", "Remove");
     stepped(&mut h, "bound again", |d| {
@@ -4794,7 +4794,10 @@ fn decoders_are_added_stacked_and_removed_from_the_dialog() {
     });
     assert_eq!(ids(&h.state().decode), ["swd"]);
     h.run_steps(2);
-    assert!(offered(&mut h, "SWD, ADIv5, MEM-AP"), "offered again");
+    assert!(
+        offered(&mut h, "SWD, ADIv5, MEM-AP, a stack"),
+        "offered again"
+    );
 }
 
 /// A recipe that differs from the running one only in its tables' order takes moves, never

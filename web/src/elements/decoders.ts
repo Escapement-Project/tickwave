@@ -322,7 +322,7 @@ export class DecoderDialog {
   // Adding ---------------------------------------------------------------------------------------
 
   /** What can be added: each wire decoder, each decoder that reads an analysis here, and each
-   * preset stack, with its tables on the recording's channels as a form starts them. */
+   * preset, with its tables on the recording's channels as a form starts them. */
   #addable(a: Analyses): Addable[] {
     const wire = a.add.wire.map((w) => ({ id: `wire ${a.decoders[w.decoder]?.name ?? w.label}`, label: w.label, title: `Add ${w.label}`, tables: w.tables, settings: w.settings }));
     const fits = a.add.fits.map((f) => {
@@ -330,7 +330,7 @@ export class DecoderDialog {
       const on = a.analyses[f.analysis];
       return { id: `fit ${f.table.decoder} ${on?.id ?? ""}`, label: `${decoder} on ${on?.label ?? ""}`, title: `Add ${decoder} on ${on?.label ?? ""}`, tables: [f.table], settings: [f.settings] };
     });
-    const presets = a.add.presets.map((p) => ({ id: `preset ${p.name}`, label: p.name, hint: "a stack", title: `Add ${p.name}`, tables: p.tables, settings: p.settings }));
+    const presets = a.add.presets.map((p) => ({ id: `preset ${p.name}`, label: p.name, hint: p.hint, title: `Add ${p.name}`, tables: p.tables, settings: p.settings }));
     return [...wire, ...fits, ...presets];
   }
 

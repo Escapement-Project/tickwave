@@ -14,8 +14,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
-    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, pass_says, settings,
-    tab_added, text_empty,
+    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, pass_says,
+    preset_says, settings, tab_added, text_empty,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -284,13 +284,14 @@ impl Session {
                 })
             })
             .collect();
-        // A stack while it holds a decoder not here already, on the channels a form starts it on.
-        let stacks: Vec<Json> = (self.registry.presets.iter())
+        // A preset while it holds a decoder not here already, on the channels a form starts it on.
+        let addable: Vec<Json> = (self.registry.presets.iter())
             .filter(|p| not_bound(&self.recipe, &started(&p.recipe), &self.registry).is_ok())
             .map(|p| {
                 let tables = started(&p.recipe);
                 json!({
                     "name": p.name,
+                    "hint": preset_says(&p.recipe),
                     "tables": tables.analyses.iter().map(table_json).collect::<Vec<_>>(),
                     "settings": self.forms(&tables.analyses),
                 })
@@ -335,7 +336,7 @@ impl Session {
             "edges": r.channels.iter().map(|c| r.edges_of(c)).collect::<Vec<_>>(),
             "decoders": decoders,
             "presets": presets,
-            "add": {"wire": wire, "presets": stacks, "fits": fits},
+            "add": {"wire": wire, "presets": addable, "fits": fits},
             "order": r.stack_order(),
             "tables": self.tables(),
         })
