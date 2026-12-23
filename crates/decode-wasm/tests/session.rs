@@ -739,6 +739,7 @@ fn mem_aps_text_is_its_reads_words() {
         0x20..=0x7e => char::from(b).to_string(),
         b'\n' => "\\n".to_owned(),
         b'\r' => "\\r".to_owned(),
+        b'\t' => "\\t".to_owned(),
         _ => format!("\\x{b:02x}"),
     };
     let words: String = (0u32..3)
