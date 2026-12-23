@@ -410,18 +410,19 @@ reaches it.
 ## Measures
 
 `measure` takes the channel's edges at ticks in `[start, end)`, so an edge at `end` is outside. It
-shows no more digits than its ticks carry. A span meant to measure from one edge to another starts
-at the first edge's tick and ends one tick past the last.
+counts the time between them in the ticks of the channel's source (FORMAT.md, "Sources"), and shows
+no more digits than those carry. A span meant to measure from one edge to another starts at the
+first edge's tick and ends one tick past the last.
 
 - `rate` and `period`: the running clock. Its periods run from one rising edge to the next, so a
   span needs at least two rising edges. A period that runs across a gap, where the level wasn't
   known, isn't counted. Sort the span's n periods as p[0..n). Take
-  Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], and IQR = Q3 − Q1, but at least one tick. Keep the
-  periods within [Q1 − 1.5 IQR, Q3 + 1.5 IQR]: Tukey's fences. The measure is the mean of the
-  kept periods, as a rate or a period, and the inset says how many it kept ("mean of 31 of 32
-  periods"). The fences keep a clock's edge jitter and its quantisation, such as 26 and 27 ns for
-  a 26.67 ns clock. They drop pauses, and a long period that occurs in fewer than a quarter of
-  the periods, such as a slow acknowledge check or a stretched cycle.
+  Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], and IQR = Q3 − Q1, but at least one tick of the
+  channel's source. Keep the periods within [Q1 − 1.5 IQR, Q3 + 1.5 IQR]: Tukey's fences. The
+  measure is the mean of the kept periods, as a rate or a period, and the inset says how many it
+  kept ("mean of 31 of 32 periods"). The fences keep a clock's edge jitter and its quantisation,
+  such as 26 and 27 ns for a 26.67 ns clock. They drop pauses, and a long period that occurs in
+  fewer than a quarter of the periods, such as a slow acknowledge check or a stretched cycle.
 - `duration`: the time from the channel's first edge in the span to its last, of either
   polarity. A span needs at least two edges.
 
