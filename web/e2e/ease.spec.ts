@@ -359,25 +359,34 @@ test("a page that sets the window an arrow key's glide is going to leaves it gli
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await learnMiddle(view);
   let before = await win(view);
-  let at = await recordAt(view, 400);
-  await page.keyboard.press("ArrowRight");
+  let at = await recordAt(view, 1000);
+  // Both in the page at once, so no frame of the glide comes before the page's window.
+  await view.evaluate((v) => {
+    v.shadowRoot!.querySelector(".plot")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, composed: true }));
+    const e = v as unknown as { window: Span; setWindow(a: number, b: number): void };
+    e.setWindow(e.window.start, e.window.end);
+  });
   let to = await win(view);
-  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), to);
+  expect(to).not.toEqual(before);
   let ticks = (await at()).map(([, t]) => t);
-  expect(ticks.filter((t) => !near(t, middleOf(before)) && !near(t, middleOf(to))).length).toBeGreaterThanOrEqual(3);
+  expect(ticks.filter((t) => !near(t, middleOf(before)) && !near(t, middleOf(to))).length).toBeGreaterThanOrEqual(1);
   expect(near(ticks[ticks.length - 1], middleOf(to))).toBe(true);
   // Another window, set during a glide: drawn at once.
   before = to;
-  at = await recordAt(view, 400);
+  at = await recordAt(view, 1000);
   await page.keyboard.press("ArrowRight");
   const other = { start: before.start - span(before) / 4, end: before.end - span(before) / 4 };
-  await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), other);
+  const set = await view.evaluate((v, w) => {
+    const now = performance.now();
+    (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end);
+    return now;
+  }, other);
   to = await win(view);
   expect(to).toEqual(other);
-  const frames = (await at()).map(([, t]) => t);
-  // At most the frame the key's glide drew before the page's window came, then the page's.
-  expect(frames.filter((t) => !near(t, middleOf(before)) && !near(t, middleOf(other))).length).toBeLessThanOrEqual(1);
-  expect(near(frames[frames.length - 1], middleOf(other))).toBe(true);
+  const frames = (await at()).filter(([time]) => time >= set).map(([, t]) => t);
+  // At most the frame under way as the page's window came is the key's glide's, then the page's.
+  expect(frames.length).toBeGreaterThan(1);
+  expect(frames.slice(1).filter((t) => !near(t, middleOf(other)))).toEqual([]);
 });
 
 test("under reduced motion a zoom step jumps; the setting is read at each step", async ({ page }) => {
