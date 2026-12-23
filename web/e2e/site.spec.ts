@@ -1036,6 +1036,8 @@ test.describe("screenshots", () => {
           const file = `screenshots/site-${info.project.name}-${name}-${face}-${width}`;
           if (height <= part) await page.screenshot({ path: `${file}.png`, fullPage: true });
           else {
+            // Each part lays the whole page out again.
+            test.slow();
             for (let k = 0; k * part < height; k++) {
               const clip = { x: 0, y: k * part, width, height: Math.min(part, height - k * part) };
               await page.screenshot({ path: `${file}-${k + 1}.png`, fullPage: true, clip });
