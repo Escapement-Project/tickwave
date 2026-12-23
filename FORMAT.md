@@ -480,12 +480,19 @@ be a whole number of the new grid's units. A converter refuses a cut where it is
 run whose phase has a finer denominator than the period's and the cut's first phase can meet.
 
 A cut states the samples lost before the first or after the last (see Gaps) whose whole time lies in
-the span, so a recording can start or end at the cut. It states none where it keeps no sample.
+the span, so a recording can start or end at the cut. An end it leaves where the source had it is no
+cut: the last sample lost there can end a fraction of a tick past `to`, as it does in the source. A
+cut states no loss where it keeps no sample.
 
 When no channel is moved or cut, and there is one source with no stretch, the recording starts at
 the source's tick `−origin`: where the source does, for a capture converted whole. Otherwise it
 starts at the earliest of the channels' starts on the axis, each after its move and its source's
 alignment and stretch: a channel starts at the tick its kept span's `from` maps to.
+
+A merged recording's `length` is the least that holds every channel's kept span, with a digital
+channel's last source tick there and an analog one's last sample, and the samples a channel states
+as lost after its last. Where a source tick isn't a whole number of axis ticks, the last tick or
+sample can share an axis tick with `to`, so `to` alone doesn't give the length.
 
 ### Gaps
 

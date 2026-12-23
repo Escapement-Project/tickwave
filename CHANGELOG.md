@@ -81,13 +81,14 @@ name holds one. A new name can't hold one any more. `tickwave open --native` pas
 that starts before 0.
 
 A merge keeps two things it could drop without a word: a sample the instrument lost at the very end
-of a recording, and a gap that ends on the last tick of a recording stretched by less than 1, whose
-level then read as known. `tickwave verify --against` refuses a merge that lacks one, so merge those
-recordings again.
+of a recording, also where you trim only its start, and a gap that ends on the last tick of a
+recording stretched by less than 1, whose level then read as known. `tickwave verify --against`
+refuses a merge that lacks one, so merge those recordings again.
 
 A merge, and Save on one, takes more of what it's given:
 
-- an alignment given as a time, where the merge ticks at its fastest recording's rate
+- an alignment given as a time, where the merge ticks at its fastest recording's rate, or over 100
+  times as fast
 - a recording with an analog channel trimmed to no sample
 - a recording stretched by less than 1 whose last edge or sample met the merge's end
 - a channel cut before a stretch of samples on a finer grid than the part it keeps, in a conversion
