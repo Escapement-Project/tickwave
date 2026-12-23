@@ -1775,6 +1775,7 @@ name = "escapement-tickwave-wasm"
 version = "0.3.0"
 dependencies = [
  "escapement-tickwave-format",
+ "escapement-tickwave-view",
  "js-sys",
  "serde",
  "serde_json",

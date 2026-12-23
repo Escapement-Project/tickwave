@@ -1,0 +1,427 @@
+//! What a page reads of a recording, a span at a time, from the view core. JavaScript asks; where
+//! the bytes an answer needs aren't here, the answer is undefined and `missing` names every range
+//! it could tell it lacks. JavaScript reads those, hands them in through `hand`, and asks again.
+//!
+//! One bound (`setCacheBytes`) holds for every recording on the page: most of it for what they
+//! decoded, least recently used let go first whichever recording it is of, and the rest for the
+//! bytes read, an even share each.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::io;
+use std::ops::{ControlFlow, Range};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Weak};
+
+use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::header::ChannelKind;
+use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
+use escapement_tickwave_view::{self as view, Cache, Error, Fetch, Held, Listed};
+use js_sys::{Float64Array, Object, Reflect};
+use wasm_bindgen::prelude::*;
+
+use crate::Recording;
+
+/// The part of the page's bound kept for bytes read: an eighth. They are what a request let go of
+/// before its answer had read, and decode again what the rest let go.
+const BYTES_PART: usize = 8;
+
+/// Nothing raises it: a page aborts a request between its reads.
+static NEVER: AtomicBool = AtomicBool::new(false);
+
+/// What the page's recordings share.
+struct Page {
+    /// The most they keep between them, 0 until `setCacheBytes`.
+    bound: Cell<usize>,
+    decoded: Cache,
+    /// Each open recording's bytes.
+    held: RefCell<Vec<Weak<Held>>>,
+}
+
+thread_local! {
+    static PAGE: Page = Page {
+        bound: Cell::new(0),
+        decoded: Cache::new(0),
+        held: RefCell::new(Vec::new()),
+    };
+}
+
+impl Page {
+    /// Splits the bound between what is decoded and the open recordings' bytes.
+    fn share(&self) {
+        let bytes = self.bound.get() / BYTES_PART;
+        self.decoded.resize(self.bound.get() - bytes);
+        let mut held = self.held.borrow_mut();
+        held.retain(|h| h.strong_count() > 0);
+        let each = bytes / held.len().max(1);
+        for h in held.iter().filter_map(Weak::upgrade) {
+            h.keep_at_most(each);
+        }
+    }
+}
+
+/// Keeps `bytes` at most of what the page's recordings decoded and read, whichever was used last.
+#[wasm_bindgen(js_name = setCacheBytes)]
+pub fn set_cache_bytes(bytes: f64) {
+    PAGE.with(|p| {
+        p.bound.set(bytes as usize);
+        p.share();
+    });
+}
+
+/// A read of bytes not handed in, which no read here makes outside a plan.
+struct HandedIn;
+
+impl Fetch for HandedIn {
+    fn fetch(&self, offset: u64, _: usize) -> io::Result<Vec<u8>> {
+        Err(io::Error::other(format!(
+            "the bytes at {offset} were not handed in"
+        )))
+    }
+}
+
+/// The view of a file of `len` bytes that `footer` ends, over the bytes handed in for it.
+pub(crate) fn open(footer: Footer, len: u64, max_decoded: usize) -> (view::Recording, Arc<Held>) {
+    let held = Arc::new(Held::new(len, Box::new(HandedIn), 0));
+    let cache = PAGE.with(|p| {
+        p.held.borrow_mut().push(Arc::downgrade(&held));
+        p.share();
+        p.decoded.another_file()
+    });
+    let bytes = Arc::clone(&held) as Arc<dyn view::Bytes>;
+    let rec = view::Recording::from_footer(footer, bytes, cache, max_decoded);
+    (rec, held)
+}
+
+fn not_here(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
+}
+
+/// What two reads gave, or why one failed, a refusal before bytes that aren't here. Both were made
+/// by then, so `missing` names what either lacks.
+fn both<A, B>(a: Result<A, Error>, b: Result<B, Error>) -> Result<(A, B), Error> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(a), Err(b)) if not_here(&a) => Err(b),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
+/// `[start, end)` widened to whole ticks.
+fn whole(start: f64, end: f64) -> Range<i64> {
+    start.floor() as i64..end.ceil() as i64
+}
+
+/// Digital channel `c`'s level at `start` and its edges in `[start, end)`, ends that need not be
+/// whole ticks nor inside the recording.
+fn edges(v: &view::Recording, c: usize, start: f64, end: f64) -> Result<(bool, Vec<i64>), Error> {
+    let Range { start: at, end: to } = whole(start, end);
+    let from = at.clamp(0, (v.length() - 1).max(0));
+    let read = v.edges(c, from, to.min(v.length()).max(from + 1), &NEVER);
+    // Past the recording's last tick, a gap that ends with it has set the level.
+    let after = from.saturating_add(1)..at.saturating_add(1);
+    let ((mut level, mut ticks), ends) = both(read, v.gap_ends(c, after, &NEVER))?;
+    ticks.truncate(ticks.partition_point(|&t| (t as f64) < end));
+    let before = ticks.partition_point(|&t| (t as f64) < start);
+    let mut since = 0;
+    if let Some(&(gap, set)) = ends.last() {
+        (level, since) = (set, ticks.partition_point(|&t| t < gap));
+    }
+    level ^= before.saturating_sub(since) % 2 == 1;
+    ticks.drain(..before);
+    Ok((level, ticks))
+}
+
+/// A plain object of `fields`.
+fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
+    let o = Object::new();
+    for (key, value) in fields {
+        // Setting a property of a plain object doesn't fail.
+        let _ = Reflect::set(&o, &key.into(), &value);
+    }
+    o.into()
+}
+
+/// Ticks as JavaScript's numbers: they stay below 2^53, so a double holds each one exactly.
+fn ticks_of(ticks: Vec<i64>) -> JsValue {
+    let ticks: Vec<f64> = ticks.into_iter().map(|t| t as f64).collect();
+    Float64Array::from(&ticks[..]).into()
+}
+
+/// `Listed` in numbers, four an entry, a gap's `from`, `to`, level and 0 or a break's index, tick,
+/// samples lost and phase, and after them the channel's known start or end; undefined for none.
+fn numbers_of(listed: Option<Listed>) -> JsValue {
+    let or_none = |t: Option<i64>| t.map_or(f64::NAN, |t| t as f64);
+    let mut out: Vec<f64> = Vec::new();
+    match listed {
+        Some(Listed::Gaps { gaps, start, .. }) => {
+            for g in &gaps {
+                out.extend([
+                    g.from as f64,
+                    g.to as f64,
+                    f64::from(u8::from(g.level)),
+                    0.0,
+                ]);
+            }
+            out.push(or_none(start));
+        }
+        Some(Listed::Breaks { breaks, end, .. }) => {
+            for b in &breaks {
+                let (index, lost) = (b.index as f64, b.lost as f64);
+                out.extend([index, b.tick as f64, lost, f64::from(b.phase)]);
+            }
+            out.push(or_none(end));
+        }
+        _ => return JsValue::UNDEFINED,
+    }
+    Float64Array::from(&out[..]).into()
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const TYPES: &str = r#"
+/** The gaps or breaks a span needs of a channel whose list is in pages: four numbers an entry, a
+ * gap's from, to, level and 0, on the axis, or a break's index, tick, samples lost and phase, in
+ * its source's ticks; then where the channel's level is first known or its data ends, NaN where
+ * the span doesn't reach it. */
+type ListedNumbers = Float64Array | undefined;
+"#;
+
+impl Recording {
+    /// What `read` gives of the view, or None where it needs bytes that aren't here, which `missing`
+    /// then names.
+    fn ask<T>(
+        &mut self,
+        read: impl FnOnce(&view::Recording) -> Result<T, Error>,
+    ) -> Result<Option<T>, JsError> {
+        self.held.planning();
+        let got = read(&self.view);
+        self.missing = self.held.planned();
+        self.missing.sort_unstable();
+        self.missing.dedup();
+        match got {
+            Ok(got) => Ok(Some(got)),
+            Err(e) if not_here(&e) => Ok(None),
+            Err(e) => Err(JsError::new(&e.to_string())),
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl Recording {
+    /// Keeps the file's bytes from `offset`, as a read gave them, while they fit the recording's
+    /// share of the page's bound.
+    pub fn keep(&self, offset: f64, bytes: &[u8]) {
+        self.held.add(offset as u64, bytes.to_vec());
+    }
+
+    /// Hands in the file's bytes from `offset` for the next call that reads: it finds them whatever
+    /// the bound, which holds again once it returns.
+    pub fn hand(&self, offset: f64, bytes: &[u8]) {
+        self.held.planning();
+        self.held.add(offset as u64, bytes.to_vec());
+    }
+
+    /// Whether bytes `[from, to)` are here.
+    pub fn holds(&self, from: f64, to: f64) -> bool {
+        self.held.holds(from as u64, (to - from) as u64)
+    }
+
+    /// Digital channel `channel`'s level at `start`, and its edges in `[start, end)`.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ level: 0 | 1; ticks: Float64Array; listed: ListedNumbers } | undefined"
+    )]
+    pub fn edges(&mut self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
+        let got = self.ask(|v| {
+            both(
+                edges(v, channel, start, end),
+                v.listed(channel, whole(start, end)),
+            )
+        })?;
+        Ok(got.map_or(JsValue::UNDEFINED, |((level, ticks), listed)| {
+            object([
+                ("level", u8::from(level).into()),
+                ("ticks", ticks_of(ticks)),
+                ("listed", numbers_of(listed)),
+            ])
+        }))
+    }
+
+    /// How many edges digital channel `channel` has in `[start, end)`, from its index and the
+    /// blocks that hold the span's ends.
+    #[wasm_bindgen(js_name = edgeCount)]
+    pub fn edge_count(
+        &mut self,
+        channel: usize,
+        start: f64,
+        end: f64,
+    ) -> Result<Option<f64>, JsError> {
+        let (from, to) = (start.ceil() as i64, end.ceil() as i64);
+        let got = self.ask(|v| v.edge_count(channel, from, to, &NEVER))?;
+        Ok(got.map(|n| n as f64))
+    }
+
+    /// Starts working out digital channel `channel`'s periods in `[start, end)`: its blocks, in
+    /// groups of at most `group_edges` edges by their first edges' places (a block alone may hold
+    /// more), and the ends of its gaps. Past `distinct_at_most` distinct periods it keeps no counts.
+    pub fn periods(
+        &mut self,
+        channel: usize,
+        start: f64,
+        end: f64,
+        group_edges: f64,
+        distinct_at_most: usize,
+    ) -> Result<Option<Periods>, JsError> {
+        let edges = match self.footer().header.channels.get(channel).map(|c| &c.data) {
+            Some(ChannelKind::Digital { edges, .. }) => *edges,
+            _ => 0,
+        };
+        let got = self.ask(|v| {
+            let last = (v.length() - 1).max(0);
+            let from = whole(start, end).start.clamp(0, last);
+            let to = whole(start, end).end.min(v.length()).max(from + 1);
+            let ends = v.gap_ends(channel, start.ceil() as i64..end.ceil() as i64, &NEVER);
+            // The index pages are asked for together, then walked.
+            let (_, ends) = both(v.block_ranges(channel, from, to), ends)?;
+            let mut blocks = Vec::new();
+            v.visit_frames(channel, from..to, |b| {
+                blocks.push((b.start..b.end, b.first_index));
+                ControlFlow::Continue(())
+            })?;
+            Ok((blocks, ends))
+        })?;
+        Ok(got.map(|(blocks, ends)| {
+            let mut groups: Vec<Range<f64>> = Vec::new();
+            // The place of the group's first edge.
+            let mut first = 0;
+            for (k, (ticks, index)) in blocks.iter().enumerate() {
+                let after = blocks.get(k + 1).map_or(edges, |b| b.1);
+                let ticks = ticks.start as f64..ticks.end as f64;
+                match groups.last_mut() {
+                    Some(g) if after.saturating_sub(first) as f64 <= group_edges => {
+                        g.end = ticks.end;
+                    }
+                    _ => {
+                        first = *index;
+                        groups.push(ticks);
+                    }
+                }
+            }
+            if let Some(g) = groups.first_mut() {
+                g.start = start;
+            }
+            if let Some(g) = groups.last_mut() {
+                g.end = end;
+            }
+            Periods {
+                channel,
+                groups,
+                ends,
+                distinct_at_most,
+                ready: VecDeque::new(),
+                counter: None,
+                ended: 0,
+                again: false,
+            }
+        }))
+    }
+
+    /// Reads group `group` of `periods`' blocks, for `count` to take after those read before it.
+    #[wasm_bindgen(js_name = readPeriods)]
+    pub fn read_periods(
+        &mut self,
+        periods: &mut Periods,
+        group: usize,
+    ) -> Result<Option<bool>, JsError> {
+        let Range { start, end } = (periods.groups.get(group).cloned())
+            .ok_or_else(|| JsError::new(&format!("no group {group}")))?;
+        let got = self.ask(|v| edges(v, periods.channel, start, end))?;
+        Ok(got.map(|read| {
+            periods.ready.push_back(read);
+            true
+        }))
+    }
+}
+
+/// A digital channel's periods over a span as they are worked out, its edges never joined: each
+/// group read (`Recording.readPeriods`), then counted, in order; `passed` once every one is; and
+/// where that asks for it, each again.
+#[wasm_bindgen]
+pub struct Periods {
+    channel: usize,
+    groups: Vec<Range<f64>>,
+    ends: Vec<(i64, bool)>,
+    distinct_at_most: usize,
+    /// The groups read and not counted yet: the level each starts at, and its edges.
+    ready: VecDeque<(bool, Vec<i64>)>,
+    counter: Option<PeriodCounter>,
+    /// How many of `ends` this pass has counted.
+    ended: usize,
+    again: bool,
+}
+
+#[wasm_bindgen]
+impl Periods {
+    #[wasm_bindgen(getter)]
+    pub fn groups(&self) -> usize {
+        self.groups.len()
+    }
+
+    /// Counts the first group read and not counted.
+    pub fn count(&mut self) {
+        let Some((level, ticks)) = self.ready.pop_front() else {
+            return;
+        };
+        let distinct = self.distinct_at_most;
+        let counter = (self.counter).get_or_insert_with(|| PeriodCounter::new(level, distinct));
+        let pass = match self.again {
+            true => PeriodCounter::again,
+            false => PeriodCounter::edge,
+        };
+        let mut rest = &ticks[..];
+        while let Some(&last) = rest.last() {
+            // The edges up to the next gap's end, then that end.
+            let gap = self.ends.get(self.ended).filter(|g| g.0 <= last);
+            let (before, after) =
+                rest.split_at(gap.map_or(rest.len(), |g| rest.partition_point(|&t| t < g.0)));
+            before.iter().for_each(|&t| pass(counter, t));
+            if let Some(&(_, level)) = gap {
+                counter.gap(level);
+                self.ended += 1;
+            }
+            rest = after;
+        }
+    }
+
+    /// Ends a pass over the groups. Whether another over them is wanted.
+    pub fn passed(&mut self) -> bool {
+        let Some(counter) = &mut self.counter else {
+            return false;
+        };
+        for &(_, level) in &self.ends[self.ended..] {
+            counter.gap(level);
+        }
+        self.ended = 0;
+        self.again = !self.again && counter.fences();
+        self.again
+    }
+
+    /// The figures, once `passed` wants no more; null where the span holds no period.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ count: number; median: number | null; min: number; max: number; used: number; runs: number; span: number } | null"
+    )]
+    pub fn stats(&self) -> JsValue {
+        let stats = self.counter.as_ref().and_then(PeriodCounter::stats);
+        stats.map_or(JsValue::NULL, |s: PeriodStats| {
+            let median = s.median.map_or(JsValue::NULL, |m| (m as f64).into());
+            object([
+                ("count", (s.count as f64).into()),
+                ("median", median),
+                ("min", (s.min as f64).into()),
+                ("max", (s.max as f64).into()),
+                ("used", (s.used as f64).into()),
+                ("runs", (s.runs as f64).into()),
+                ("span", (s.span as f64).into()),
+            ])
+        })
+    }
+}

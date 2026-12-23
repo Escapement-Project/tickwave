@@ -8,8 +8,11 @@
 //! the frames they place. A script that reads everything hands in the whole index through
 //! `indexRanges` and `addIndexPage` and asks by block and row number.
 
+mod reads;
+
 use std::collections::HashMap;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 #[cfg(feature = "annotations")]
 use escapement_tickwave_format::annotations::{
@@ -28,6 +31,7 @@ use escapement_tickwave_format::overview::{AnalogOverview, ChannelOverview, Leve
 use escapement_tickwave_format::parts;
 use escapement_tickwave_format::parts::PartRow;
 use escapement_tickwave_format::samples::{self, Product, Values};
+use escapement_tickwave_view as view;
 use js_sys::{BigInt64Array, Float32Array, Float64Array, Uint8Array};
 #[cfg(feature = "annotations")]
 use serde::{Deserialize, Serialize};
@@ -95,13 +99,16 @@ pub fn footer_start(tail: &[u8], file_len: f64) -> Result<f64, JsError> {
 /// index pages `indexRanges` asks for, each channel's blocks and overview rows.
 #[wasm_bindgen]
 pub struct Recording {
+    /// The recording as a page reads it a span at a time (`reads`), over the bytes handed in.
+    view: view::Recording,
+    held: Arc<view::Held>,
     read: Read,
     /// The index pages handed in, by offset, until the index is read.
     pages: HashMap<u64, Vec<u8>>,
     /// The directory pages handed in through `addDirectory`, by offset: one for every 16 M
     /// entries of a table, so they are kept.
     dirs: HashMap<u64, Vec<u8>>,
-    /// The directory pages the last look-up lacked.
+    /// The bytes the last read or look-up lacked.
     missing: Vec<(u64, u32)>,
     header: String,
     /// The most it decodes from one frame.
@@ -144,13 +151,17 @@ impl Recording {
             (footer.trailer.footer_offset - (file_len as u64 - tail.len() as u64)) as usize + 5;
         let header_len = u32::from_le_bytes(tail[at..at + 4].try_into().unwrap()) as usize;
         let stored = &tail[at + 8..at + 8 + header_len];
+        let max = limit(max_decoded);
+        let (view, held) = reads::open(footer.clone(), file_len as u64, max);
         Ok(Self {
             header: String::from_utf8_lossy(stored).into_owned(),
+            view,
+            held,
             read: Read::Footer(footer),
             pages: HashMap::new(),
             dirs: HashMap::new(),
             missing: Vec::new(),
-            max: limit(max_decoded),
+            max,
         })
     }
 
@@ -605,8 +616,8 @@ impl Recording {
         self.dirs.insert(offset as u64, bytes.to_vec());
     }
 
-    /// The directory pages the last `blockPages`, `levelPages` or `listPages` lacked, as byte
-    /// ranges `[offset, end, offset, end, ...]`.
+    /// The bytes the last call that answered undefined lacked, as ranges
+    /// `[offset, end, offset, end, ...]`.
     pub fn missing(&self) -> Vec<f64> {
         self.missing
             .iter()
