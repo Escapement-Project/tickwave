@@ -686,7 +686,8 @@ SWD's is the shortest. A decoder should:
 
 - declare everything it emits in its schema, with a sentence for each port, setting and input;
 - ask for windows of the size its factory is given, and take the reply it asked for before it waits
-  for input again;
+  for input again. A window may end before or after where it was asked to: a host reads on where few
+  edges come, so a slow or silent line takes few turns;
 - keep its start frontier moving, so the items before it settle and views can draw them as final;
 - say what it cannot know, with the schema's reasons, rather than guess;
 - declare a measure on a kind whose figure a reader wants, rather than compute it;

@@ -301,14 +301,25 @@ fn reads_of(ticks: usize) -> HostOptions {
     o
 }
 
+/// Host options that fill each window to `n` observations.
+fn filled(n: usize) -> HostOptions {
+    let mut o = HostOptions::default();
+    o.window_fill = n;
+    o
+}
+
 #[test]
-fn reads_bounded_to_a_few_ticks_do_not_change_the_output() {
+fn reads_bounded_to_a_few_ticks_or_filled_do_not_change_the_output() {
     for w in [synth(), gapped().0] {
         let (h, a) = run(w.clone(), 1 << 40);
         let want = everything(&h, a);
         for ticks in [1, 2, 5, 64] {
             let (h, a) = run_with(reads_of(ticks), w.clone(), 1 << 40);
             assert_eq!(everything(&h, a), want, "reads of {ticks} ticks");
+        }
+        for n in [1, 5, 256] {
+            let (h, a) = run_with(filled(n), w.clone(), 7);
+            assert_eq!(everything(&h, a), want, "windows filled to {n}");
         }
     }
 }
