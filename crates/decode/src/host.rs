@@ -1265,6 +1265,27 @@ enum Input {
     Upstream { index: usize, sub: Resolution },
 }
 
+/// Reads `w` on, where it holds fewer than `most` observations, until it holds about that many or
+/// reaches `far`.
+fn fill(source: &mut dyn Source, w: &mut Window, far: Tick, most: usize, interrupt: &AtomicBool) {
+    let seen = |e: &Observed| !matches!(e, Observed::Start { .. });
+    let have = w.events.iter().filter(|e| seen(e)).take(most).count();
+    if have >= most || far <= w.upto || w.end.is_some() {
+        return;
+    }
+    match source.window(w.upto, far, most - have, interrupt) {
+        Ok(Some(on)) => {
+            w.events.extend(on.events.into_iter().filter(seen));
+            w.upto = on.end.map_or(on.upto, |e| e.saturating_add(1));
+            w.end = on.end;
+        }
+        // The window stands as it was asked for. A read that fails does so again for the
+        // decoder's next request.
+        Ok(None) => interrupt.store(false, Relaxed),
+        Err(_) => {}
+    }
+}
+
 /// The most operations of its batch a piece keeps alive: fan-out shares a batch in chunks this
 /// long.
 pub const PIECE_CHUNK: usize = 256;
@@ -1291,6 +1312,11 @@ pub struct HostOptions {
     /// The most ticks with observations one read gives a decoder, whatever window it asked for:
     /// the source ends the window early where they stop.
     pub window_ticks: usize,
+    /// The observations a window is filled to: one with fewer reads on past what its decoder asked
+    /// for, so a slow line takes few turns and a silent one a single turn, however long. A window
+    /// chain's reads on no further than one window past the chain's end. 0, the default, reads what
+    /// was asked for alone: where a decode record's checkpoints go depends on it.
+    pub window_fill: usize,
     /// The most operations and losses one batch holds: each is a delivery to every analysis
     /// stacked on it.
     pub batch_ops: usize,
@@ -1306,7 +1332,18 @@ impl Default for HostOptions {
             open_at_most: 1 << 16,
             window_turns: 4,
             window_ticks: 1 << 17,
+            window_fill: 0,
             batch_ops: 1 << 20,
+        }
+    }
+}
+
+impl HostOptions {
+    /// The defaults, with windows filled: for a host that decodes for a reader.
+    pub fn filling() -> Self {
+        Self {
+            window_fill: 256,
+            ..Self::default()
         }
     }
 }
@@ -2465,6 +2502,13 @@ impl Host {
             Some(_) => self.run_of(id.run).map(|r| r.interrupt.clone()),
             None => Some(self.analyses[a].run.interrupt.clone()),
         };
+        let Request::Window { from, upto } = req;
+        let far = match chain {
+            // As far past its end as the decoder's own windows may take it, so an item that ends
+            // just past it closes.
+            Some(k) => (self.chains[k].window.end).saturating_add(upto.saturating_sub(from)),
+            None => Tick::MAX,
+        };
         let source = match (chain, &mut self.analyses[a].input) {
             (Some(k), _) => &mut self.chains[k].source,
             (None, Input::Wire(source)) => source,
@@ -2474,10 +2518,13 @@ impl Host {
         let Some(interrupt) = interrupt else {
             return Ok(None);
         };
-        let Request::Window { from, upto } = req;
         let most = self.options.window_ticks;
         match source.window(from, upto, most, &interrupt) {
-            Ok(Some(window)) => Ok(Some(Reply { id, window })),
+            Ok(Some(mut window)) => {
+                let fill_to = self.options.window_fill.min(most);
+                fill(&mut **source, &mut window, far, fill_to, &interrupt);
+                Ok(Some(Reply { id, window }))
+            }
             Ok(None) => {
                 interrupt.store(false, Relaxed);
                 self.io.push_front((a, id, req));

@@ -499,7 +499,7 @@ impl Decoder for Pairs {
 
 /// A host with pulses on `line` read in windows of `step`, and pairs stacked on them.
 pub fn pulses_host(
-    line: Line,
+    line: impl Source + 'static,
     step: Tick,
     local: Option<Tick>,
     options: HostOptions,
@@ -509,7 +509,7 @@ pub fn pulses_host(
 
 /// As `pulses_host`, each pulse ending `tail` past its fall.
 pub fn pulses_host_tail(
-    line: Line,
+    line: impl Source + 'static,
     step: Tick,
     local: Option<Tick>,
     options: HostOptions,

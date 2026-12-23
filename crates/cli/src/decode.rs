@@ -263,7 +263,7 @@ fn pass(
     out: &mut dyn Write,
 ) -> Result<Vec<Run>> {
     let window = recipe::window(rec);
-    let mut bound = recipe.bind(registry, rec, window, &[], HostOptions::default())?;
+    let mut bound = recipe.bind(registry, rec, window, &[], HostOptions::filling())?;
     let host = &mut bound.host;
     let (collect, mut closed) = match mode {
         Pass::Linked => (true, HashMap::new()),

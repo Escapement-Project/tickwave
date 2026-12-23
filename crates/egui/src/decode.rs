@@ -2136,6 +2136,9 @@ fn dialog(
     // A change of the reader's own lets go of what "Use the recording's settings" kept.
     if made {
         *mine = None;
+        // Until the worker takes the window again, the pass alone says how far a lane has decoded,
+        // and holds none of its items.
+        g.shown = None;
     }
     drop(g);
     match rebound {

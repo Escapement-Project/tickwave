@@ -2037,6 +2037,147 @@ fn a_read_past_the_hosts_bound_ends_early_and_the_output_is_the_same() {
     }
 }
 
+/// Two bursts of pulses with a long silence between them and a long gap in it, and a silence to the
+/// end.
+fn quiet_line() -> Line {
+    let burst = |at: Tick| (0..10).flat_map(move |k| [at + k * 20, at + k * 20 + 3]);
+    Line {
+        initial: false,
+        edges: burst(10).chain(burst(300_000)).collect(),
+        gaps: vec![Span {
+            start: 150_000,
+            end: 250_000,
+        }],
+        end: 500_000,
+    }
+}
+
+/// A line that notes each read's `from..upto`, and answers one longer than `.2` ticks with an
+/// error and an interruption by turns.
+struct Noted(Line, Arc<Mutex<Vec<(Tick, Tick)>>>, Tick);
+
+impl Source for Noted {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Option<Window>, SourceError> {
+        let mut reads = self.1.lock().unwrap();
+        reads.push((from, upto));
+        if upto.saturating_sub(from) <= self.2 {
+            return self.0.window(from, upto, most, cancel);
+        }
+        match reads.len() % 2 {
+            0 => {
+                cancel.store(true, Relaxed);
+                Ok(None)
+            }
+            _ => Err(SourceError::new(std::io::Error::other("cut off"))),
+        }
+    }
+
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.0.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
+    }
+
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(Self(self.0.clone(), Arc::clone(&self.1), self.2)))
+    }
+}
+
+#[test]
+fn filled_windows_take_fewer_reads_and_decode_the_same() {
+    let decoded = |step: Tick, fill: usize, longest: Tick| {
+        let reads = Arc::default();
+        let source = Noted(quiet_line(), Arc::clone(&reads), longest);
+        let o = options(|o| o.window_fill = fill);
+        let (mut h, [p, q]) = pulses_host(source, step, None, o);
+        run_all(&mut h);
+        let items = |a| format!("{:?}", h.store(a).items());
+        assert_eq!(h.store(p).items().len(), 20);
+        let n = reads.lock().unwrap().len();
+        (
+            (items(p), items(q), h.lost(p).to_vec(), h.lost(q).to_vec()),
+            n,
+        )
+    };
+    let (want, asked) = decoded(15, 0, Tick::MAX);
+    assert!(asked > 500_000 / 15);
+    for step in [15, 1000] {
+        for fill in [1, 3, 256] {
+            let (got, reads) = decoded(step, fill, Tick::MAX);
+            assert_eq!(got, want, "windows of {step} filled to {fill}");
+            assert!(
+                reads <= 90,
+                "{reads} reads, windows of {step} filled to {fill}"
+            );
+        }
+        // Where a read on fails or is interrupted, the window stands as its decoder asked for it.
+        let (got, _) = decoded(step, 256, step);
+        assert_eq!(got, want, "windows of {step}, no read on answered");
+    }
+}
+
+#[test]
+fn a_filled_window_is_what_one_read_of_its_stretch_gives() {
+    let reply = |longest: Tick, o: HostOptions| {
+        let source = Noted(quiet_line(), Arc::default(), longest);
+        let (mut h, [p, _]) = pulses_host(source, 15, None, o);
+        h.turn(p).unwrap();
+        let w = h.take_io().unwrap().unwrap().window;
+        assert!(!h.interrupt(p).load(Relaxed), "lowered once acted on");
+        w
+    };
+    let whole = |upto: Tick| {
+        let read = quiet_line().window(0, upto, usize::MAX, &false.into());
+        read.unwrap().unwrap().events
+    };
+    let w = reply(Tick::MAX, options(|o| o.window_fill = 30));
+    assert!(
+        w.upto > 100_000,
+        "past the first burst and the silence: {}",
+        w.upto
+    );
+    assert_eq!(w.events, whole(w.upto));
+    // Interrupted as it reads on, it is as its decoder asked for it.
+    let w = reply(15, options(|o| o.window_fill = 30));
+    assert_eq!((w.upto, w.events), (15, whole(15)));
+    // It holds no more than one read may.
+    let bounded = |o: &mut HostOptions| (o.window_fill, o.window_ticks) = (30, 2);
+    assert_eq!(reply(Tick::MAX, options(bounded)).events, whole(30));
+}
+
+#[test]
+fn a_window_chain_fills_its_windows_no_further_than_its_own_end() {
+    let reads = Arc::default();
+    let source = Noted(quiet_line(), Arc::clone(&reads), Tick::MAX);
+    let (mut h, [p, _]) = pulses_host(source, 15, None, HostOptions::filling());
+    run_all(&mut h);
+    reads.lock().unwrap().clear();
+    h.derive(
+        p,
+        Span {
+            start: 100,
+            end: 100_000,
+        },
+    )
+    .unwrap();
+    run_all(&mut h);
+    let reads = reads.lock().unwrap();
+    assert!(
+        reads.len() < 20,
+        "it reads on through the silence: {reads:?}"
+    );
+    let furthest = reads.iter().map(|r| r.1).max();
+    assert!(furthest <= Some(100_000 + 2 * 15), "{reads:?}");
+}
+
 #[test]
 fn two_live_window_chains_each_read_their_own_window() {
     let (mut all, [ap, aq]) =

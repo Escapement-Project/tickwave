@@ -180,6 +180,13 @@ fn reads_of(ticks: usize) -> HostOptions {
     o
 }
 
+/// Host options that fill each window to `n` observations.
+fn filled(n: usize) -> HostOptions {
+    let mut o = HostOptions::default();
+    o.window_fill = n;
+    o
+}
+
 fn decoded_with(options: HostOptions, w: Wires, window: Tick) -> Counts {
     let (mut h, j) = host_with(options, w, window, None, true);
     h.run_until(|_| false).unwrap();
@@ -324,6 +331,10 @@ fn window_size_does_not_change_the_output() {
     for ticks in [1, 2, 5, 64] {
         let got = decoded_with(reads_of(ticks), s.wires(), 1 << 40);
         assert_eq!(got, want, "reads of {ticks} ticks");
+    }
+    for n in [1, 5, 256] {
+        let got = decoded_with(filled(n), s.wires(), 7);
+        assert_eq!(got, want, "windows filled to {n}");
     }
     let (s, _) = session(FULL);
     let want = decoded(s.wires(), 1 << 40);
