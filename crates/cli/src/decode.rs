@@ -2,7 +2,7 @@
 //! out as it closes.
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -22,6 +22,9 @@ use std::collections::HashMap;
 use tracing::info_span;
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
+use crate::recording::read_footer;
+use crate::{DecodeArgs, record};
+
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
 /// Host steps between moves of the progress bar.
@@ -38,6 +41,55 @@ pub struct Asked {
     pub to: Option<String>,
     /// One JSON object a line for each item, rather than counts.
     pub json: bool,
+}
+
+/// Decodes the recording `args` names, or writes or checks its decode record, as its flags say.
+pub fn run(args: DecodeArgs) -> Result<()> {
+    let DecodeArgs {
+        recording,
+        recipe,
+        sidecar,
+        kinds,
+        from,
+        to,
+        json,
+        record,
+        output,
+        check,
+        full,
+    } = args;
+    let tables = match (&recipe, &sidecar) {
+        (Some(r), _) => record::Tables::Recipe(r),
+        (None, Some(s)) => record::Tables::Sidecar(s),
+        (None, None) => record::Tables::Bundled,
+    };
+    let registry = escapement_tickwave_decoders::recipe::registry();
+    let options = escapement_tickwave_decode::record::Options::default();
+    if record {
+        return record::write(&registry, &recording, output.as_deref(), tables, options);
+    }
+    if check {
+        return record::check(&registry, &recording, tables, full, options);
+    }
+    let (mut file, _, footer) = read_footer(&recording)?;
+    let recipe = record::recipe_of(&recording, &mut file, &footer, tables)?;
+    drop(file);
+    let asked = Asked {
+        kinds,
+        from,
+        to,
+        json,
+    };
+    // Through the bars' writer only on a terminal, where they share the screen.
+    if std::io::stdout().is_terminal()
+        && let Some(w) = tracing_indicatif::writer::get_indicatif_stdout_writer()
+    {
+        let mut out = std::io::BufWriter::with_capacity(1 << 16, w);
+        decode(&registry, &recording, recipe, &asked, &mut out)
+    } else {
+        let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
+        decode(&registry, &recording, recipe, &asked, &mut out)
+    }
 }
 
 /// An analysis as the pass reads it.

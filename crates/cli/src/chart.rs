@@ -194,7 +194,7 @@ pub fn run(registry: &Registry, recipe: &Path, check: bool) -> Result<()> {
     let charts = charts(registry, recipe)?;
     if !check {
         for (path, text) in &charts {
-            crate::write_atomically(path, |f| {
+            crate::output::write_atomically(path, |f| {
                 f.write_all(text.as_bytes())
                     .with_context(|| format!("writing {}", path.display()))
             })?;
@@ -609,8 +609,8 @@ fn pick(
 ) -> Result<Picked> {
     let recording = dir.join(&s.recording);
     let sidecar = dir.join(&s.annotations);
-    let (_, _, footer) = crate::read_footer(&recording)?;
-    let (checked, files) = crate::load_sidecar(&footer.header, &recording, &sidecar)?;
+    let (_, _, footer) = crate::recording::read_footer(&recording)?;
+    let (checked, files) = crate::sidecar::load_sidecar(&footer.header, &recording, &sidecar)?;
     let (resolved, broken) =
         check::resolved(registry, &recording, &footer, &sidecar, &files, &checked)?;
     let aliases: HashSet<&str> = (checked.pending.iter())
@@ -1002,7 +1002,7 @@ mod tests {
         let recording = dir.path().join("clock.tickwave");
         let sidecar = record::Tables::Sidecar(&dir.path().join("clock.annotations.toml"));
         let registry = escapement_tickwave_decoders::recipe::registry();
-        let (mut file, _, footer) = crate::read_footer(&recording).unwrap();
+        let (mut file, _, footer) = crate::recording::read_footer(&recording).unwrap();
         let recipe = record::recipe_of(&recording, &mut file, &footer, sidecar).unwrap();
         let open = Recording::open(Arc::new(file), Cache::new(CACHE)).unwrap();
         let options = record::tests::options();

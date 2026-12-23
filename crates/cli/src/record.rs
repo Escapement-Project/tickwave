@@ -20,7 +20,8 @@ use escapement_tickwave_view::{Cache, Recording};
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::{Exit, SidecarFiles};
+use crate::Exit;
+use crate::sidecar::SidecarFiles;
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -66,7 +67,7 @@ pub fn recipe_of(
             let text = fs::read_to_string(r).with_context(|| format!("reading {}", r.display()))?;
             return Recipe::parse(&text).with_context(|| format!("reading {}", r.display()));
         }
-        Tables::Sidecar(s) => (s.to_owned(), crate::read_sidecar(s)?),
+        Tables::Sidecar(s) => (s.to_owned(), crate::sidecar::read_sidecar(s)?),
         Tables::Bundled => match bundled(path, file, footer)? {
             Some(sidecar) => sidecar,
             None => bail!(
@@ -77,11 +78,11 @@ pub fn recipe_of(
         },
     };
     let checked = match tables {
-        Tables::Bundled => crate::resolve_bundled(&footer.header, &files),
-        _ => crate::resolve_files(&footer.header, path, &files),
+        Tables::Bundled => crate::sidecar::resolve_bundled(&footer.header, &files),
+        _ => crate::sidecar::resolve_files(&footer.header, path, &files),
     };
-    crate::reported(&name, checked)?;
-    let included = crate::included(&files);
+    crate::sidecar::reported(&name, checked)?;
+    let included = crate::sidecar::included(&files);
     let (tables, problems) = annotations::analyses(&files[0].1, &included, &footer.header);
     if let Some(p) = problems.first() {
         bail!("{}: {p}", name.display());
@@ -169,7 +170,7 @@ pub fn write(
     options: record::Options,
 ) -> Result<()> {
     let started = Instant::now();
-    let (mut file, _, footer) = crate::read_footer(path)?;
+    let (mut file, _, footer) = crate::recording::read_footer(path)?;
     let recipe = recipe_of(path, &mut file, &footer, tables)?;
     if recipe.analyses.is_empty() {
         bail!("{}: no [[decode]] table to decode with", path.display());
@@ -193,7 +194,7 @@ pub fn write(
     };
     if held.as_ref() == Some(&result) {
         if dest != path {
-            crate::write_atomically(dest, |out| {
+            crate::output::write_atomically(dest, |out| {
                 file.seek(SeekFrom::Start(0))?;
                 std::io::copy(&mut file, out)?;
                 Ok(())
@@ -205,10 +206,10 @@ pub fn write(
         );
         return Ok(());
     }
-    crate::write_atomically(dest, |out| {
-        crate::copy_then(&mut file, placed_tail.keep, &placed_tail.tail, out)
+    crate::output::write_atomically(dest, |out| {
+        crate::output::copy_then(&mut file, placed_tail.keep, &placed_tail.tail, out)
     })?;
-    let (mut back, _, check) = crate::read_footer(dest)?;
+    let (mut back, _, check) = crate::recording::read_footer(dest)?;
     if check.header.content_id != footer.header.content_id {
         bail!("writing the decode record changed the content id");
     }
@@ -304,7 +305,7 @@ pub fn check(
     full: bool,
     options: record::Options,
 ) -> Result<()> {
-    let (mut file, _, footer) = crate::read_footer(path)?;
+    let (mut file, _, footer) = crate::recording::read_footer(path)?;
     let recipe = recipe_of(path, &mut file, &footer, tables)?;
     if recipe.analyses.is_empty() {
         bail!("{}: no [[decode]] table to check against", path.display());
@@ -513,7 +514,7 @@ inputs = { transfers = { analysis = "swd" } }
 
     /// A 1.1 sidecar beside `rec` holding `body`.
     pub(crate) fn sidecar(rec: &Path, body: &str) -> PathBuf {
-        let (_, _, f) = crate::read_footer(rec).unwrap();
+        let (_, _, f) = crate::recording::read_footer(rec).unwrap();
         let path = rec.with_extension("annotations.toml");
         let text = format!(
             "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{}\"\n{body}",
@@ -576,7 +577,7 @@ inputs = { transfers = { analysis = "swd" } }
 
     /// The record the file at `path` places, opened.
     fn opened(path: &Path) -> (Place, Vec<u8>, rec::Opened) {
-        let (mut file, _, f) = crate::read_footer(path).unwrap();
+        let (mut file, _, f) = crate::recording::read_footer(path).unwrap();
         placed(&mut file, &f).unwrap().unwrap().unwrap()
     }
 
@@ -584,7 +585,7 @@ inputs = { transfers = { analysis = "swd" } }
     fn a_record_goes_just_before_the_bundle_and_the_rest_of_the_file_stays_as_it_was() {
         let case = Case::new();
         let bundled = case.at("s.bundle.tickwave");
-        crate::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
+        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
         let before = fs::read(&bundled).unwrap();
         let f0 = Footer::parse(&before, before.len() as u64).unwrap();
         let (bundle_at, bundle_len) = f0.bundle.unwrap();
@@ -615,7 +616,7 @@ inputs = { transfers = { analysis = "swd" } }
             !opened.head.frames.is_empty(),
             "a recording with checkpoints"
         );
-        crate::verify_file(&bundled, &[], 64 << 20).unwrap();
+        crate::verify::verify_file(&bundled, &[], 64 << 20).unwrap();
     }
 
     #[test]
@@ -677,7 +678,7 @@ inputs = { transfers = { analysis = "swd" } }
         write(&registry(), &case.rec, None, tables, options()).unwrap();
         let (place, _, _) = opened(&case.rec);
         let bundled = case.at("s.bundle.tickwave");
-        crate::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
+        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
         let (decoded, copy) = (fs::read(&case.rec).unwrap(), fs::read(&bundled).unwrap());
         let at = place.offset as usize;
         assert_eq!(copy[..at], decoded[..at]);
@@ -788,7 +789,7 @@ inputs = { transfers = { analysis = "swd" } }
         let (place, record, _) = opened(&case.rec);
         assert_eq!(check(), None);
         with_head(&case.rec, place.head - 1);
-        let (mut file, _, f) = crate::read_footer(&case.rec).unwrap();
+        let (mut file, _, f) = crate::recording::read_footer(&case.rec).unwrap();
         let why = placed(&mut file, &f).unwrap().unwrap().unwrap_err();
         assert_eq!(why, "a head that doesn't end at its density frame's end");
         assert_eq!(check(), Some(STALE_EXIT), "ignored");
@@ -826,7 +827,7 @@ inputs = { transfers = { analysis = "swd" } }
         assert_eq!((check(false), check(true)), (None, None));
         // A density overview another decode doesn't give, at the same versions.
         let rec = open(&case.rec).unwrap();
-        let (mut file, _, footer) = crate::read_footer(&case.rec).unwrap();
+        let (mut file, _, footer) = crate::recording::read_footer(&case.rec).unwrap();
         let recipe = recipe_of(&case.rec, &mut file, &footer, tables).unwrap();
         let w = record::write_with(&rec, &recipe, &registry(), options()).unwrap();
         let stamped = |head: &rec::Head, density: &[rec::Density]| {
@@ -954,7 +955,7 @@ inputs = { transfers = { analysis = "swd" } }
         let mut often = options();
         often.spacing = 1 << 8;
         let rec = open(&path).unwrap();
-        let (mut file, _, footer) = crate::read_footer(&path).unwrap();
+        let (mut file, _, footer) = crate::recording::read_footer(&path).unwrap();
         let recipe = recipe_of(&path, &mut file, &footer, tables).unwrap();
         let w = record::write_with(&rec, &recipe, &registry(), often).unwrap();
         let (payload, head) = rec::payload(&w.head, &w.density, &w.chains).unwrap();

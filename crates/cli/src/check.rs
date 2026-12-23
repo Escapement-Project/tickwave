@@ -1203,7 +1203,7 @@ pub fn resolved(
         record: true,
         parts: false,
     };
-    let included = crate::included(files);
+    let included = crate::sidecar::included(files);
     let d = decode(
         registry,
         recording,
@@ -1216,7 +1216,7 @@ pub fn resolved(
     )?;
     let mut broken = 0;
     if d.problems.iter().any(|p| record_exit(p).is_none()) {
-        crate::reported(sidecar, Err(d.problems))?;
+        crate::sidecar::reported(sidecar, Err(d.problems))?;
     } else {
         for problem in &d.problems {
             // A missing or stale record only costs the decode. A broken one is a problem, as it
@@ -1562,7 +1562,7 @@ mod tests {
         let by = crate::record::Tables::Sidecar(&case.sidecar);
         let decoded = case.rec.with_file_name("d.tickwave");
         crate::record::write(&registry(), &case.rec, Some(&decoded), by, options).unwrap();
-        let (mut file, _, footer) = crate::read_footer(&decoded).unwrap();
+        let (mut file, _, footer) = crate::recording::read_footer(&decoded).unwrap();
         let (_, _, opened) = crate::record::placed(&mut file, &footer)
             .unwrap()
             .unwrap()
@@ -1645,7 +1645,7 @@ inputs = { line = "other" }
             let dir = tempfile::tempdir().unwrap();
             let rec = dir.path().join("g.tickwave");
             recording(&rec, 1000);
-            let (_, _, head) = crate::read_footer(&rec).unwrap();
+            let (_, _, head) = crate::recording::read_footer(&rec).unwrap();
             let sidecar = dir.path().join("g.annotations.toml");
             let id = head.header.content_id;
             let text = format!("format = \"{format}\"\nrecording_id = \"{id}\"\n{body}");
@@ -1658,9 +1658,9 @@ inputs = { line = "other" }
         }
 
         fn decoded(&self, cite: &[&str]) -> Decoded {
-            let (_, _, head) = crate::read_footer(&self.rec).unwrap();
+            let (_, _, head) = crate::recording::read_footer(&self.rec).unwrap();
             let (checked, files) =
-                crate::load_sidecar(&head.header, &self.rec, &self.sidecar).unwrap();
+                crate::sidecar::load_sidecar(&head.header, &self.rec, &self.sidecar).unwrap();
             let cite: Vec<String> = cite.iter().map(|&c| c.to_owned()).collect();
             decode(
                 &registry(),
@@ -1677,12 +1677,12 @@ inputs = { line = "other" }
 
         /// What `check --json --decode` prints, and how it ends.
         fn printed(&self, cite: &[&str]) -> (Result<()>, serde_json::Value) {
-            let (_, _, head) = crate::read_footer(&self.rec).unwrap();
+            let (_, _, head) = crate::recording::read_footer(&self.rec).unwrap();
             let (checked, files) =
-                crate::load_sidecar(&head.header, &self.rec, &self.sidecar).unwrap();
+                crate::sidecar::load_sidecar(&head.header, &self.rec, &self.sidecar).unwrap();
             let cite: Vec<String> = cite.iter().map(|&c| c.to_owned()).collect();
             let mut out = vec![];
-            let ended = crate::check_decoded(
+            let ended = crate::annotations::check_decoded(
                 &registry(),
                 &self.rec,
                 &self.sidecar,
@@ -1691,7 +1691,7 @@ inputs = { line = "other" }
                 &checked,
                 true,
                 false,
-                &crate::Asked {
+                &crate::annotations::Asked {
                     items: true,
                     cite: &cite,
                     persistence: &[],
@@ -1975,7 +1975,7 @@ ref = "groups/group/100"
             let case = Case::new(format, body);
             let check = |decode| {
                 let mut out = vec![];
-                crate::check_annotations(
+                crate::annotations::check_annotations(
                     &case.rec,
                     &case.sidecar,
                     true,
@@ -1997,7 +1997,7 @@ ref = "groups/group/100"
                    inputs = { SWCLK = \"other\", SWDIO = \"other\" }\n";
         let case = Case::new("tickwave-annotations/1.1", &format!("{swd}{body}"));
         let check = |decode| {
-            crate::check_annotations(
+            crate::annotations::check_annotations(
                 &case.rec,
                 &case.sidecar,
                 true,
@@ -2080,8 +2080,8 @@ ref = "groups/group/100"
     }
 
     fn swd_decoded(rec: &Path, sidecar: &Path, cite: &[String]) -> Decoded {
-        let (_, _, head) = crate::read_footer(rec).unwrap();
-        let (checked, files) = crate::load_sidecar(&head.header, rec, sidecar).unwrap();
+        let (_, _, head) = crate::recording::read_footer(rec).unwrap();
+        let (checked, files) = crate::sidecar::load_sidecar(&head.header, rec, sidecar).unwrap();
         decode(
             &swd_registry(),
             rec,
@@ -2129,7 +2129,7 @@ ref = "groups/group/100"
         let options = crate::record::tests::options();
         let by = crate::record::Tables::Recipe(&recipe);
         crate::record::write(&swd_registry(), &rec, Some(&decoded), by, options).unwrap();
-        let (mut file, _, footer) = crate::read_footer(&decoded).unwrap();
+        let (mut file, _, footer) = crate::recording::read_footer(&decoded).unwrap();
         let (_, _, opened) = crate::record::placed(&mut file, &footer)
             .unwrap()
             .unwrap()
@@ -2262,9 +2262,9 @@ ref = "groups/group/100"
         );
         assert_eq!(record_exit(only), Some(BROKEN_RECORD_EXIT));
         assert_eq!(d.cited.len(), 1);
-        let (_, _, head) = crate::read_footer(&rec).unwrap();
-        let (checked, files) = crate::load_sidecar(&head.header, &rec, &sidecar).unwrap();
-        let ended = crate::check_decoded(
+        let (_, _, head) = crate::recording::read_footer(&rec).unwrap();
+        let (checked, files) = crate::sidecar::load_sidecar(&head.header, &rec, &sidecar).unwrap();
+        let ended = crate::annotations::check_decoded(
             &swd_registry(),
             &rec,
             &sidecar,
@@ -2273,7 +2273,7 @@ ref = "groups/group/100"
             &checked,
             false,
             false,
-            &crate::Asked {
+            &crate::annotations::Asked {
                 items: true,
                 cite: &cite,
                 persistence: &[],
@@ -2379,8 +2379,8 @@ ref = "groups/group/100"
         cite: &[String],
         how: How,
     ) -> Decoded {
-        let (_, _, head) = crate::read_footer(rec).unwrap();
-        let (checked, files) = crate::load_sidecar(&head.header, rec, sidecar).unwrap();
+        let (_, _, head) = crate::recording::read_footer(rec).unwrap();
+        let (checked, files) = crate::sidecar::load_sidecar(&head.header, rec, sidecar).unwrap();
         let hand = &files[0].1;
         decode(registry, rec, &head, hand, &[], &checked, cite, how).unwrap()
     }
@@ -2399,10 +2399,10 @@ ref = "groups/group/100"
         cite: &[String],
         json: bool,
     ) -> (u8, Vec<u8>) {
-        let (_, _, head) = crate::read_footer(rec).unwrap();
-        let (checked, files) = crate::load_sidecar(&head.header, rec, sidecar).unwrap();
+        let (_, _, head) = crate::recording::read_footer(rec).unwrap();
+        let (checked, files) = crate::sidecar::load_sidecar(&head.header, rec, sidecar).unwrap();
         let mut out = vec![];
-        let ended = crate::check_decoded(
+        let ended = crate::annotations::check_decoded(
             registry,
             rec,
             sidecar,
@@ -2411,7 +2411,7 @@ ref = "groups/group/100"
             &checked,
             json,
             true,
-            &crate::Asked {
+            &crate::annotations::Asked {
                 items: true,
                 cite,
                 persistence: &[],
@@ -2493,7 +2493,7 @@ ref = "groups/group/100"
         let by = crate::record::Tables::Sidecar(&sidecar);
         let options = crate::record::tests::options();
         crate::record::write(&swd_registry(), &rec, None, by, options).unwrap();
-        let (mut file, _, footer) = crate::read_footer(&rec).unwrap();
+        let (mut file, _, footer) = crate::recording::read_footer(&rec).unwrap();
         let (_, _, opened) = crate::record::placed(&mut file, &footer)
             .unwrap()
             .unwrap()

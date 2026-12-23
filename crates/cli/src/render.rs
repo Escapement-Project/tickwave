@@ -24,7 +24,8 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::{SidecarFiles, record};
+use crate::sidecar::SidecarFiles;
+use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -48,27 +49,6 @@ pub enum Face {
 pub enum Values {
     Whole,
     Fit,
-}
-
-/// What `tickwave render` was asked.
-pub struct Asked {
-    pub recording: PathBuf,
-    pub window: Option<(String, String)>,
-    pub annotation: Option<String>,
-    pub sidecar: Option<PathBuf>,
-    pub channels: Vec<String>,
-    pub width: f64,
-    /// Whether the overlays the recording declares share rows.
-    pub overlays: bool,
-    pub values: Values,
-    pub scale: f64,
-    pub oversample: Oversample,
-    pub format: Option<Format>,
-    /// The face a PNG's colours are, day where not asked; an SVG carries both.
-    pub face: Option<Face>,
-    pub output: Option<PathBuf>,
-    /// The id of the `[[persistence]]` table to draw in place of a window.
-    pub persistence: Option<String>,
 }
 
 /// `--oversample`'s value: a whole number from 1, or `exact`.
@@ -143,10 +123,10 @@ fn annotation_of(
         },
     };
     let checked = match sidecar {
-        Some(_) => crate::resolve_files(&footer.header, path, &files),
-        None => crate::resolve_bundled(&footer.header, &files),
+        Some(_) => crate::sidecar::resolve_files(&footer.header, path, &files),
+        None => crate::sidecar::resolve_bundled(&footer.header, &files),
     };
-    let checked = crate::reported(&name, checked)?;
+    let checked = crate::sidecar::reported(&name, checked)?;
     let span = (checked.annotations.iter().find(|a| a.id == id)).map(|a| Span {
         start: a.start,
         end: a.end,
@@ -260,7 +240,7 @@ fn table_of(
         },
     };
     let named = format!("({id:?}): ");
-    if let Err(problems) = crate::resolve_bundled(&footer.header, &files) {
+    if let Err(problems) = crate::sidecar::resolve_bundled(&footer.header, &files) {
         let own: Vec<&String> = problems.iter().filter(|p| p.contains(&named)).collect();
         for problem in &own {
             eprintln!("{}: {problem}", name.display());
@@ -276,7 +256,7 @@ fn table_of(
 /// table needs decoded items.
 fn fold(
     registry: &Registry,
-    asked: &Asked,
+    asked: &RenderArgs,
     rec: &Arc<Recording>,
     table: Persistence,
     format: Format,
@@ -315,7 +295,7 @@ fn fold(
     };
     match &asked.output {
         Some(o) => {
-            crate::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
+            crate::output::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
             info!(
                 "{}: [[persistence]] {id:?}, {} bytes",
                 o.display(),
@@ -328,7 +308,7 @@ fn fold(
 }
 
 /// Runs `tickwave render`.
-pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
+pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     let format = format_of(asked.format, asked.output.as_deref())?;
     let colours = match (format, asked.face) {
         (Format::Svg, Some(_)) => {
@@ -344,11 +324,14 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         bail!("--scale {}: device px a CSS px, at least 0.25", asked.scale);
     }
     let path = &asked.recording;
-    let (mut file, _, footer) = crate::read_footer(path)?;
+    let (mut file, _, footer) = crate::recording::read_footer(path)?;
     let sidecar = match &asked.sidecar {
         Some(s) => {
-            let files = crate::read_sidecar(s)?;
-            crate::reported(s, crate::resolve_files(&footer.header, path, &files))?;
+            let files = crate::sidecar::read_sidecar(s)?;
+            crate::sidecar::reported(
+                s,
+                crate::sidecar::resolve_files(&footer.header, path, &files),
+            )?;
             Some((s.as_path(), files))
         }
         None => None,
@@ -357,7 +340,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         .with_context(|| format!("reading {}", path.display()))?;
     let rec = match &sidecar {
         Some((s, files)) => rec
-            .with_sidecar(&files[0].1, &crate::included(files))
+            .with_sidecar(&files[0].1, &crate::sidecar::included(files))
             .with_context(|| format!("reading {}", s.display()))?,
         None => rec,
     };
@@ -453,7 +436,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
         .width(asked.width)
         .scale(asked.scale)
         .oversample(asked.oversample)
-        .overlays((!asked.overlays).then(Vec::new))
+        .overlays(asked.no_overlays.then(Vec::new))
         .values(match asked.values {
             Values::Whole => escapement_tickwave_render::Values::Whole,
             Values::Fit => escapement_tickwave_render::Values::Fit,
@@ -474,7 +457,7 @@ pub fn run(registry: &Registry, asked: Asked) -> Result<()> {
     };
     match &asked.output {
         Some(o) => {
-            crate::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
+            crate::output::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
             info!(
                 "{}: {} to {} ticks, {} channels, {} bytes",
                 o.display(),
