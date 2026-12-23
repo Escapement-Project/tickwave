@@ -615,26 +615,134 @@ fn a_wrong_parity_bit_is_its_own_error_unless_the_stop_bit_is_low_too() {
     }
 }
 
-/// A line held low from inside a byte: the byte with its framing error, and once the low has
-/// lasted through a frame's last sample, a break from the byte's last fall.
+/// Each item's kind, start, end and cut.
+fn outline(items: &[Item]) -> Vec<(KindId, Tick, Option<Tick>, Option<Cut>)> {
+    (items.iter())
+        .map(|i| (i.id.kind, i.start, i.end, i.cut))
+        .collect()
+}
+
+/// A line held low from inside a byte: the byte, its stop bit wrong, and a break from its last fall
+/// in place of its error, whether its parity bit held or not.
 #[test]
-fn a_break_that_begins_inside_a_byte_starts_at_its_last_fall() {
-    let mut s = Sender::new(N81, 10.0, 12.0);
-    s.unstopped(0x0F, false);
-    s.hold(false, 20.0);
-    s.idle(12.0);
-    let items = run_at_ten(&s, 0.0);
-    let kinds: Vec<_> = items.iter().map(|i| (i.id.kind, i.start, i.end)).collect();
-    // From the end of the fourth data bit, for the other four and 20 more.
-    assert_eq!(
-        kinds,
-        [
-            (uart::BYTE, 120, Some(220)),
-            (uart::FRAMING, 120, Some(220)),
-            (uart::BREAK, 170, Some(410)),
-        ]
-    );
-    assert_eq!(data(&items[0]), Some(0x0F));
+fn a_break_that_begins_inside_a_byte_stands_for_the_bytes_error() {
+    for (parity, end) in [("none", 220), ("even", 230), ("odd", 230)] {
+        let mut s = Sender::new(Format { parity, ..N81 }, 10.0, 12.0);
+        // Four ones, then low: the parity bit too, which is even's own and odd's flipped.
+        s.unstopped(0x0F, parity == "odd");
+        s.hold(false, 20.0);
+        s.idle(12.0);
+        let items = run_at_ten(&s, 0.0);
+        assert_eq!(
+            outline(&items),
+            [
+                (uart::BYTE, 120, Some(end), None),
+                (uart::BREAK, 170, Some(end + 190), None),
+            ],
+            "{parity}"
+        );
+        let b = &items[0];
+        assert_eq!(data(b), Some(0x0F));
+        assert_eq!(value(b, uart::STOP), Some(&Value::Name(uart::STOP_BAD)));
+        let held = (parity != "none").then_some(match parity {
+            "odd" => uart::PARITY_BAD,
+            _ => uart::PARITY_OK,
+        });
+        assert_eq!(value(b, uart::PARITY), held.map(Value::Name).as_ref());
+    }
+}
+
+/// A byte from tick 100 to 200, at 10 ticks a bit, low from its fall at 150 until tick `rise`. The
+/// low reaches a frame's last sample, 95 ticks on, where it goes past tick 245.
+fn low_from_inside_a_byte(rise: Tick) -> Wires {
+    Wires {
+        lines: vec![Line {
+            initial: true,
+            edges: vec![100, 110, 150, rise],
+            gaps: vec![],
+        }],
+        end: 600,
+        reversed: false,
+    }
+}
+
+#[test]
+fn a_low_from_inside_a_byte_is_its_framing_error_until_it_is_a_breaks_length() {
+    for rise in [199, 200, 201, 245, 246] {
+        let w = low_from_inside_a_byte(rise);
+        let items = run(w, &N81.settings(baud(10.0)));
+        let item = |kind, start, end| (kind, start, Some(end), None);
+        let error = match rise > 245 {
+            false => item(uart::FRAMING, 100, 200),
+            true => item(uart::BREAK, 150, rise),
+        };
+        let want = [item(uart::BYTE, 100, 200), error];
+        assert_eq!(outline(&items), want, "high from {rise}");
+    }
+}
+
+/// Where a gap or the recording's end comes before the low is known to be a break, the byte has its
+/// framing error: cut with it where the byte hasn't ended, and else whole.
+#[test]
+fn a_byte_waiting_on_its_low_has_its_framing_error_where_the_input_stops() {
+    for gap in [false, true] {
+        for at in [196, 199, 200, 201, 245, 246] {
+            let mut w = low_from_inside_a_byte(500);
+            match gap {
+                true => w.lines[0].gaps.push(Span {
+                    start: at,
+                    end: 560,
+                }),
+                false => {
+                    w.lines[0].edges.pop();
+                    w.end = at;
+                }
+            }
+            let items = run(w, &N81.settings(baud(10.0)));
+            let stopped = Some(if gap { Cut::Gap } else { Cut::RecordingEnd });
+            let (end, cut) = match at < 200 {
+                true => (Some(at), stopped),
+                false => (Some(200), None),
+            };
+            let error = match at > 245 {
+                false => (uart::FRAMING, 100, end, cut),
+                true => (uart::BREAK, 150, Some(at), stopped),
+            };
+            let case = format!("gap {gap}, at {at}");
+            assert_eq!(
+                outline(&items),
+                [(uart::BYTE, 100, end, cut), error],
+                "{case}"
+            );
+            assert_eq!(items[0].status, Some(Status::Complete), "{case}");
+        }
+    }
+}
+
+/// A break begins wherever it's sent, so its fall inside a byte times no bit. The same fall in a
+/// byte whose stop bit holds, 53 ticks after its start for 5 bits, does.
+#[test]
+fn a_breaks_fall_says_nothing_of_the_rate_the_bytes_run_at() {
+    for (rise, timed) in [(500, false), (180, true)] {
+        let w = Wires {
+            lines: vec![Line {
+                initial: true,
+                edges: vec![100, 110, 153, rise],
+                gaps: vec![],
+            }],
+            end: 600,
+            reversed: false,
+        };
+        let items = read(w, &N81.settings(baud(10.0)));
+        assert_eq!(of(&items, uart::BREAK).len(), usize::from(!timed));
+        let rate = of(&items, uart::RATE)[0];
+        assert!(proven(of(&items, uart::BYTE)[0]));
+        assert_eq!(
+            value(rate, uart::RATE_RUNS_AT).is_some(),
+            timed,
+            "high from {rise}: {rate:?}"
+        );
+    }
 }
 
 #[test]
@@ -802,21 +910,51 @@ fn a_bytes_labels_give_its_character_its_hex_or_both() {
             .map(|l| schema.label_text(l, i))
             .collect()
     };
-    assert_eq!(labels(N81, 0x68), ["0x68 'h'", "'h'", "h", "0x68"]);
-    assert_eq!(labels(N81, 0x0A)[1..3], ["'\\n'", "\\n"]);
-    assert_eq!(labels(N81, 0x0D)[2], "\\r");
-    assert_eq!(labels(N81, 0x09)[2], "\\t");
-    assert_eq!(labels(N81, 0x1B)[2], "\\x1b");
-    assert_eq!(labels(N81, 0x7F)[2], "\\x7f");
+    assert_eq!(labels(N81, 0x68), ["0x68 'h'", "h", "0x68"]);
+    assert_eq!(labels(N81, 0x0A)[..2], ["0x0A '\\n'", "\\n"]);
+    assert_eq!(labels(N81, 0x0D)[1], "\\r");
+    assert_eq!(labels(N81, 0x09)[1], "\\t");
+    assert_eq!(labels(N81, 0x1B)[1], "\\x1b");
+    assert_eq!(labels(N81, 0x7F)[1], "\\x7f");
     assert_eq!(labels(N81, 0xE9), ["0xE9"], "past ASCII");
     let nine = Format { data: 9, ..N81 };
     assert_eq!(labels(nine, 0x068)[0], "0x68 'h'");
     assert_eq!(labels(nine, 0x168), ["0x68"], "its ninth bit set");
 }
 
+/// A byte is often too narrow for an error's two words.
+#[test]
+fn an_error_has_a_one_word_label_too() {
+    let schema = uart::schema();
+    let f = Format {
+        parity: "even",
+        ..N81
+    };
+    let mut s = Sender::new(f, 10.0, 12.0);
+    s.unstopped(0x63, true);
+    s.idle(12.0);
+    s.unstopped(0x63, false);
+    s.hold(false, 1.0);
+    s.idle(12.0);
+    let items = run_at_ten(&s, 20.0);
+    for (kind, want) in [
+        (uart::PARITY_WRONG, ["Parity wrong", "Parity"]),
+        (uart::FRAMING, ["Framing error", "Framing"]),
+    ] {
+        let [e] = of(&items, kind)[..] else {
+            panic!("{:#?}", full(&items));
+        };
+        let labels: Vec<String> = (schema.labels(kind).iter())
+            .map(|l| schema.label_text(l, e))
+            .collect();
+        assert_eq!(labels, want);
+    }
+}
+
 /// Everything a line can hold, at 8.68 ticks a bit: bytes spaced, back to back and early; framing
-/// and parity errors; glitches; breaks, one from inside a byte; gaps in a byte, in a break and in
-/// an idle; and an end inside a byte. Enough comes before the first gap to measure it.
+/// and parity errors, one framing error with the line low past its byte's end; glitches; breaks, one
+/// from inside a byte; gaps in a byte, in a break and in an idle; and an end inside a byte. Enough
+/// comes before the first gap to measure it.
 fn session() -> (Format, Wires) {
     let f = Format {
         parity: "even",
@@ -846,7 +984,7 @@ fn session() -> (Format, Wires) {
     s.idle(30.0);
     let in_idle = s.at as Tick - 60;
     s.unstopped(0x81, false);
-    s.hold(false, 1.0);
+    s.hold(false, 3.0);
     s.idle(9.0);
     s.text("end");
     let mut w = s.wires(-3.0);

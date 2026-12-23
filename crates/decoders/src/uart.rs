@@ -15,6 +15,10 @@
 //! the next frame begins at the next fall. A line low from a fall through the last stop bit's sample
 //! is a break, until it rises, in place of the byte that would begin there.
 //!
+//! Where a break begins inside a byte, a reader sees the byte whole, its `stop` wrong, and the break
+//! from that fall on, which stands for the byte's framing error. So a byte that ends with the line
+//! low isn't given until the line rises or the low is a break.
+//!
 //! The fall a frame begins at may be a data bit's, where input begins inside a byte. It is surely a
 //! start bit's where the line was high before it for half a bit longer than any high that a fall
 //! ends inside a frame, or where the frame before it surely began at one and its stop bits held. Any
@@ -126,11 +130,12 @@ const TICKS: u64 = 2;
 const COVERED: u8 = 32;
 
 pub fn schema() -> Schema {
-    let error = |kind: &'static str, label: &'static str| {
+    // The shorter label fits over a byte where its hex and character do.
+    let error = |kind: &'static str, label: &'static str, short: &'static str| {
         KindDecl::new(kind)
             .with_parents(["byte"])
             .with_row(2)
-            .with_labels(vec![Label::default().text(label)])
+            .with_labels([label, short].map(|t| Label::default().text(t)).to_vec())
     };
     let rate = || (Label::default().field(RATE_BAUD).text(" baud, ")).field(RATE_FROM);
     Schema::new(vec![
@@ -164,17 +169,14 @@ pub fn schema() -> Schema {
                 (Label::default().field(DATA).text(" '"))
                     .field(CHAR)
                     .text("'"),
-                Label::default().text("'").field(CHAR).text("'"),
                 Label::default().field(CHAR),
                 Label::default().field(DATA),
             ])
             .with_text(DATA),
-        error("framing", "Framing error"),
-        error("parity", "Parity wrong"),
-        // A break can begin inside a byte whose stop bit is low, beside its framing error.
+        error("framing", "Framing error", "Framing"),
+        error("parity", "Parity wrong", "Parity"),
         KindDecl::new("break")
             .with_row(2)
-            .with_lanes(2)
             .with_fields(vec![field("lasted", FieldType::Text { max: 32 })])
             .with_labels(vec![
                 Label::default().text("Break, ").field(LASTED),
@@ -458,6 +460,16 @@ struct Frame {
     fall: Option<(Tick, u8)>,
 }
 
+/// What ends a frame's byte.
+#[derive(Clone, Copy, Debug)]
+enum Ends {
+    /// Its last bit's end, or the next frame's start.
+    Itself,
+    /// Its last bit's end, in a low that is a break.
+    InBreak,
+    Cut(Cause, Cut),
+}
+
 /// Where measuring the line's bit has come to.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum Measuring {
@@ -679,12 +691,27 @@ impl Uart {
             l.level.is_some() && f.start <= l.since,
             "a frame on a line that isn't known",
         )?;
-        // It has sampled what its input reaches, and its start bit low.
+        // It has sampled what its input reaches, its start bit low, and the line's level since that
+        // turned.
         let upto = l.eof.unwrap_or(l.next);
+        let high = l.level == Some(true);
         let reached = (plan.samples).partition_point(|&at| f.start + at < upto);
+        let turned = (plan.samples).partition_point(|&at| f.start + at < l.since);
         state::check(
             usize::from(f.sampled) == reached && f.bits >> reached == 0 && f.bits & 1 == 0,
             "a frame's bits other than those its input reaches",
+        )?;
+        state::check(
+            (turned..reached).all(|k| (f.bits >> k & 1 == 1) == high),
+            "a frame's bits other than the line's level",
+        )?;
+        // Past its end it waits only on a low that may yet be a break, and one low from its start is
+        // no frame once it's sampled.
+        let ended = f.start + plan.end() <= upto;
+        let may_break = !high && l.since + plan.last_sample() >= upto;
+        state::check(
+            reached < plan.samples.len() || ((high || f.start < l.since) && (!ended || may_break)),
+            "a frame kept past its end",
         )?;
         state::check(
             f.fall.is_none_or(|(after, bit)| {
@@ -755,13 +782,15 @@ impl Uart {
     }
 
     /// Carries the line on at its level to `upto`: takes the samples before there, closes the frame
-    /// once it ends or proves none, and opens a break once the line has been low for long enough.
+    /// once it ends or proves none, and opens a break once the line has been low for long enough. A
+    /// frame that ends with the line low waits until it's known whether that is a break.
     fn advance(&mut self, upto: Tick, out: &mut Out) {
         let l = &mut self.line;
         let (Reading::By(plan), Some(high)) = (&self.reading, l.level) else {
             return;
         };
-        let (last, end) = (plan.last_sample(), plan.end());
+        let end = plan.end();
+        let breaks = !high && l.since + plan.last_sample() < upto;
         if let Some(f) = &mut l.frame {
             while let Some(at) = plan.samples.get(usize::from(f.sampled))
                 && f.start + at < upto
@@ -779,13 +808,14 @@ impl Uart {
             } else if usize::from(f.sampled) == plan.samples.len() {
                 if !high && l.since == f.start {
                     l.frame = None;
-                } else if f.start + end <= upto {
-                    self.byte(f, f.start + end, None, out);
+                } else if f.start + end <= upto && (high || breaks) {
+                    let by = if breaks { Ends::InBreak } else { Ends::Itself };
+                    self.byte(f, f.start + end, by, out);
                 }
             }
         }
         let l = &mut self.line;
-        if !high && !l.broken && l.frame.is_none() && l.since + last < upto {
+        if breaks && !l.broken && l.frame.is_none() {
             l.broken = true;
             l.proven = false;
             out.open(Id::new(BREAK, l.since), None, l.since);
@@ -836,7 +866,7 @@ impl Uart {
                 return;
             }
             let f = *f;
-            self.byte(f, at, None, out);
+            self.byte(f, at, Ends::Itself, out);
         }
         self.open_rate(at, None, out);
         // Asked only where a frame begins: inside one, a high this long shows that the frame began at
@@ -915,9 +945,8 @@ impl Uart {
         out.close_with(id, end, Status::Complete, cut);
     }
 
-    /// Emits frame `f` as the byte it holds, ending at `end`, where `cut` is what ends it before
-    /// its last bit does.
-    fn byte(&mut self, f: Frame, end: Tick, cut: Option<(Cause, Cut)>, out: &mut Out) {
+    /// Emits frame `f` as the byte it holds, which `by` ends at `end`.
+    fn byte(&mut self, f: Frame, end: Tick, by: Ends, out: &mut Out) {
         self.line.frame = None;
         let Reading::By(plan) = &self.reading else {
             return;
@@ -990,8 +1019,13 @@ impl Uart {
         };
         out.part(id, STOP, stop, span(stop_at, plan.samples.len()), None);
 
+        let cut = match by {
+            Ends::Cut(cause, c) => Some((cause, c)),
+            Ends::Itself | Ends::InBreak => None,
+        };
         let boundary = cut.map(|(_, c)| c);
         let error = match (low, wrong) {
+            (true, _) if matches!(by, Ends::InBreak) => None,
             (true, _) => Some(FRAMING),
             (false, true) => Some(PARITY_WRONG),
             (false, false) => None,
@@ -1010,7 +1044,8 @@ impl Uart {
         if let (RateItem::Open { falls, .. }, Some((after, bits))) = (&mut self.line.rate, f.fall)
             && self.line.proven
             && whole
-            && error.is_none()
+            && !low
+            && !wrong
         {
             falls.add(after, bits);
         }
@@ -1102,8 +1137,12 @@ impl Uart {
     fn cut(&mut self, at: Tick, cause: Cause, cut: Cut, out: &mut Out) {
         self.measure_last(at, out);
         self.advance(at, out);
-        if let Some(f) = self.line.frame {
-            self.byte(f, at, Some((cause, cut)), out);
+        if let (Some(f), Reading::By(plan)) = (self.line.frame, &self.reading) {
+            // One past its end was waiting on its low, and nothing of it is cut.
+            match f.start + plan.end() {
+                end if end <= at => self.byte(f, end, Ends::Itself, out),
+                _ => self.byte(f, at, Ends::Cut(cause, cut), out),
+            }
         }
         if std::mem::take(&mut self.line.broken) {
             out.cut(Id::new(BREAK, self.line.since), at, Status::Complete, cut);
@@ -1456,6 +1495,43 @@ mod tests {
                 },
                 "a tick past its bound",
             ),
+        ] {
+            refused(&l, why);
+        }
+    }
+
+    /// A frame from `start` with every bit sampled by tick 1000, the line at `high` since `since`. It
+    /// ends 100 ticks on, and a low is a break where it goes on for more than 95.
+    #[test]
+    fn a_whole_frame_in_a_state_waits_for_its_end_or_on_a_low_that_may_be_a_break() {
+        let whole = |start, high, since, bits| Line {
+            level: Some(high),
+            since,
+            frame: Some(Frame {
+                start,
+                sampled: 10,
+                bits,
+                fall: None,
+            }),
+            ..idle()
+        };
+        for l in [
+            whole(903, true, 910, 0b11_1111_1110),
+            whole(903, false, 940, 0b1110),
+            whole(890, false, 930, 0b1110),
+            whole(890, false, 905, 0),
+        ] {
+            restored(&l).unwrap();
+        }
+        let past = "a frame kept past its end";
+        let level = "a frame's bits other than the line's level";
+        for (l, why) in [
+            (whole(900, true, 910, 0b11_1111_1110), past),
+            (whole(890, true, 987, 0b1110), past),
+            (whole(890, false, 904, 0), past),
+            (whole(903, false, 903, 0), past),
+            (whole(890, false, 930, 0b10_0000_1110), level),
+            (whole(903, true, 910, 0b1110), level),
         ] {
             refused(&l, why);
         }
