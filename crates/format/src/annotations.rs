@@ -792,6 +792,35 @@ pub fn hand_written_count(hand: &str) -> Option<usize> {
     }
 }
 
+/// What a hand-written file holds of its own, for a tool that leaves the file out to name: each
+/// annotation's id, then its tables, as `[view]` or `[[decode]]`. None of either where the file only
+/// names its recording and what it includes, or where its TOML doesn't read.
+#[cfg(feature = "toml")]
+pub fn hand_written_holds(hand: &str) -> Vec<String> {
+    use toml_edit::Item;
+    let Ok(doc) = toml_edit::Document::parse(hand) else {
+        return Vec::new();
+    };
+    let (mut ids, mut tables) = (Vec::new(), Vec::new());
+    for (key, item) in doc.as_table() {
+        match (key, item) {
+            ("format" | "recording" | "recording_id" | "include", _) => {}
+            ("annotation", Item::ArrayOfTables(list)) => {
+                ids.extend(
+                    list.iter()
+                        .map(|a| match a.get("id").and_then(Item::as_str) {
+                            Some(id) => id.to_owned(),
+                            None => "one with no id".to_owned(),
+                        }),
+                );
+            }
+            (key, Item::ArrayOfTables(_)) => tables.push(format!("[[{key}]]")),
+            (key, _) => tables.push(format!("[{key}]")),
+        }
+    }
+    ids.into_iter().chain(tables).collect()
+}
+
 /// The roles a sidecar declares (ANNOTATIONS.md, "Roles"), `hand` its hand-written file's TOML and
 /// `included` the files it includes, each whole or its first line alone: the first declaration
 /// of each name, in sidecar order, and every problem with them, as `resolve` reports them.

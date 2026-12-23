@@ -75,13 +75,25 @@ pub fn describe_drift(h: &Header, d: &drift::Drift) -> String {
     )
 }
 
+/// `names` as a line lists them: the first few, and how many more.
+pub fn listed(names: &[String]) -> String {
+    const SHOWN: usize = 8;
+    let shown = names[..names.len().min(SHOWN)].join(", ");
+    match names.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// What repair or a re-cut says of what it wrote again: each annotation line it left out, as it
-/// would not resolve, what it carried that this version doesn't know, by generator, and the
-/// samples it left out of a derived channel's operand, as the other holds none beside them.
+/// would not resolve, what it carried that this version doesn't know, by generator, the samples it
+/// left out of a derived channel's operand, as the other holds none beside them, and what the
+/// hand-written file of a cut-off recording's bundle held, which the copy doesn't.
 pub struct Rewritten {
     pub left_out: Vec<String>,
     pub carried: Vec<String>,
     pub trimmed: Vec<String>,
+    pub hand_written: Vec<String>,
 }
 
 impl Rewritten {
@@ -94,6 +106,13 @@ impl Rewritten {
         }
         for what in &self.trimmed {
             warn!(target: TARGET, "{what}");
+        }
+        if !self.hand_written.is_empty() {
+            warn!(
+                target: TARGET,
+                "left out what the bundled hand-written file holds: {}",
+                listed(&self.hand_written)
+            );
         }
     }
 }

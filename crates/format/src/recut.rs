@@ -14,7 +14,8 @@ use crate::model::{Break, Gap};
 use crate::reader::{Ending, Event, ReadBlock, Reader};
 use crate::record::Rewrite;
 use crate::repair::{
-    HOLD, Hold, Tail, kept_ends, latest_start, repaired_length, trimmed_notes, values_size,
+    HOLD, Hold, Tail, held_by_hand, kept_ends, latest_start, repaired_length, trimmed_notes,
+    values_size,
 };
 use crate::samples::Values;
 use crate::writer::{Bundle, Finish, Finished, WriteError, WriteOptions, Writer, groups};
@@ -196,6 +197,16 @@ impl Recutter {
             Some(w) if self.known_through.is_none() => {
                 trimmed_notes(w.declaration(), &self.samples, &self.partners)
             }
+            _ => Vec::new(),
+        }
+    }
+
+    /// What the hand-written file of the input's bundle holds of its own, where the copy doesn't
+    /// carry it, as `Repaired::hand_written` gives it: once the input is fed, for one cut off after
+    /// its bundle.
+    pub fn hand_written(&self) -> Vec<String> {
+        match &self.bundled {
+            Some(files) if self.footer.is_none() => held_by_hand(files),
             _ => Vec::new(),
         }
     }

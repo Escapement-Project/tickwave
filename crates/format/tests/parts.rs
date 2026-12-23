@@ -1770,3 +1770,164 @@ fn a_recut_hands_an_edgeless_channels_gaps_on_as_its_blocks_pass() {
     };
     assert_eq!(*gap_count, Some(n as u64));
 }
+
+/// V, I and P, their product, with a generator's line on P in the bytes kept and another after the
+/// cut: a writer takes both, and repair and a re-cut keep both.
+#[test]
+fn a_generators_lines_on_a_derived_channel_are_written_repaired_and_re_cut() {
+    use escapement_tickwave_format::header::{AnalogCoding, Derived, IntCoding};
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let analog = |name: &str| {
+        let coding = AnalogCoding::Int(IntCoding::new(16, false));
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), Ratio::ONE, coding),
+        )
+    };
+    let d = Declaration::new(
+        timebase,
+        vec![analog("V"), analog("I")],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_derived(vec![Derived::multiply("P", "W", "V", "I")])
+    .with_overview_shift(4);
+    let on_p = |id: &str, start: i64| {
+        let mut m = mark(id, start, None);
+        m.insert("channels".into(), serde_json::json!(["P"]));
+        m
+    };
+    let mut w = Writer::new(d, options()).unwrap();
+    for c in 0..2 {
+        w.run(c, 0, 0).unwrap();
+        for i in 0..50u64 {
+            w.sample(c, i).unwrap();
+        }
+    }
+    w.annotation("a", on_p("before", 5)).unwrap();
+    w.flush(50).unwrap();
+    w.annotation("a", on_p("after", 60)).unwrap();
+    let cut = w.take_output();
+    let ids = |file: &[u8]| -> Vec<Vec<String>> {
+        let lines = |p: (String, String, u64)| {
+            let ids = p.1.lines().map(|l| {
+                let line: serde_json::Value = serde_json::from_str(l).unwrap();
+                assert_eq!(line["channels"], serde_json::json!(["P"]));
+                line["id"].as_str().unwrap().to_owned()
+            });
+            ids.collect()
+        };
+        let (events, _) = read_in_order(file).unwrap();
+        parts_of(&events).into_iter().map(lines).collect()
+    };
+    let both = [["before".to_owned(), "after".to_owned()]];
+    let finish = Finish::default().with_bundle(stem());
+    let whole = [&cut[..], &w.finish(100, &[], finish).unwrap().tail].concat();
+    assert_eq!(ids(&whole), both);
+    let mut r = Repairer::new(3);
+    r.feed(&cut).unwrap();
+    let r = r.finish().unwrap();
+    assert_eq!(r.left_out, [""; 0]);
+    let copy = [&cut[..r.keep as usize], &r.tail].concat();
+    assert_eq!(ids(&copy), both);
+    let mut r = Recutter::new(options());
+    r.feed(&copy).unwrap();
+    assert_eq!(r.left_out(), [""; 0]);
+    assert_eq!(ids(&recut(&copy, options())), both);
+}
+
+/// A file cut inside its footer leaves its bundle whole, with a hand-written file repair writes
+/// over with one of its own: repair and a re-cut name what that held. A finished input's is
+/// carried, and one that only names its recording and includes holds nothing to name.
+#[test]
+fn repair_and_a_re_cut_name_what_a_bundles_hand_written_file_held() {
+    let mut w = Writer::new(declaration(), options()).unwrap();
+    w.edge(0, 5).unwrap();
+    let plain = finished(w, 100);
+    let footer = Footer::parse_file(&plain).unwrap();
+    let hand = |rest: &str| {
+        let id = footer.header.content_id;
+        format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n{rest}")
+    };
+    let holds = hand(
+        "[view]\nchannels = [\"D\"]\n[[annotation]]\nid = \"a\"\nstart = 1\n\
+         [[annotation]]\nid = \"b\"\nstart = 2\n[[decode]]\nid = \"x\"\ndecoder = \"uart\"\n\
+         version = 1\ninputs = { rx = \"D\" }\n",
+    );
+    for (hand, held) in [
+        (holds, vec!["a", "b", "[view]", "[[decode]]"]),
+        (hand(""), vec![]),
+    ] {
+        let files = BTreeMap::from([("rec.annotations.toml".to_owned(), hand)]);
+        let whole = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+        let cut = &whole[..whole.len() - 30];
+        let mut r = Repairer::new(3);
+        r.feed(cut).unwrap();
+        assert_eq!(r.finish().unwrap().hand_written, held);
+        for (input, held) in [(cut, held), (&whole[..], vec![])] {
+            let mut r = Recutter::new(options());
+            r.feed(input).unwrap();
+            assert_eq!(r.hand_written(), held);
+        }
+    }
+}
+
+/// FORMAT.md, "Writing": a writer refuses what a reader would, past the limits: a declaration, a
+/// footer's header, a footer, a sidecar's files together, and too many generators.
+#[test]
+fn a_writer_refuses_what_passes_a_readers_limits() {
+    use escapement_tickwave_format::record::{
+        FRAMING, FooterTooLarge, MAX_BUNDLE, MAX_DECLARATION, MAX_FOOTER, footer_bytes,
+    };
+    let text = |n: usize| "x".repeat(n);
+    let mut d = declaration();
+    d.title = Some(text(MAX_DECLARATION));
+    let err = Writer::new(d, options()).err().unwrap().to_string();
+    assert!(
+        err.starts_with("the declaration: ") && err.ends_with("more than the 67108864 one holds"),
+        "{err}"
+    );
+    let spaces = vec![b' '; MAX_DECLARATION + 1];
+    assert!(footer_bytes(&spaces[1..], &[], &[]).is_ok());
+    assert_eq!(
+        footer_bytes(&spaces, &[], &[]),
+        Err(FooterTooLarge::Header(MAX_DECLARATION + 1))
+    );
+    let strips = vec![0; MAX_FOOTER - FRAMING - 8 + 1];
+    assert_eq!(
+        footer_bytes(&[], &[], &strips),
+        Err(FooterTooLarge::Footer(MAX_FOOTER + 1))
+    );
+
+    let mut w = Writer::new(declaration(), options()).unwrap();
+    w.edge(0, 5).unwrap();
+    let file = finished(w, 100);
+    let footer = Footer::parse_file(&file).unwrap();
+    let bundled = |files| escapement_tickwave_format::bundle::bundle(&file, &footer, files, 1);
+    let refused = |files| bundled(files).unwrap_err().to_string();
+    // A map of one file, `{"a.toml":"..."}`, takes 13 bytes besides its text.
+    let one = |n: usize| BTreeMap::from([("a.toml".to_owned(), text(n))]);
+    let payload = |n| escapement_tickwave_format::bundle::bundle_payload(&one(n), 1);
+    assert!(payload(MAX_BUNDLE - 13).is_ok());
+    assert_eq!(
+        payload(MAX_BUNDLE - 12).unwrap_err().to_string(),
+        "the sidecar's files take 67108865 bytes, more than the 67108864 an annotation bundle holds"
+    );
+    let id = footer.header.content_id;
+    let generators = |n: usize| -> BTreeMap<String, String> {
+        let names: Vec<String> = (0..n).map(|i| format!("g{i}.jsonl")).collect();
+        let hand = format!("format = \"tickwave-annotations/1\"\ninclude = {names:?}\n");
+        let own = |(i, name): (usize, String)| {
+            let line = format!(r#"{{"id":"m","start":{i}}}"#);
+            (name, generator_file(&format!("g{i}"), None, id, &[line]))
+        };
+        let hand = ("a.toml".to_owned(), hand);
+        std::iter::once(hand)
+            .chain(names.into_iter().enumerate().map(own))
+            .collect()
+    };
+    read_in_order(&bundled(generators(256)).unwrap()).unwrap();
+    assert!(
+        refused(generators(257))
+            .contains("257 generators' files, more than the 256 a recording has")
+    );
+}
