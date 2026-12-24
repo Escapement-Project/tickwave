@@ -197,7 +197,8 @@ struct MergeArgs {
     #[arg(long = "channel", value_name = "N:NAME[=NEW]", value_parser = taken)]
     channels: Vec<(usize, String, Option<String>)>,
     /// Move an input's channels together, as `<input>=<time>`, at the merged rate: a whole
-    /// number of merged ticks, or a decimal with a unit, within 0.01 of a merged tick.
+    /// number of merged ticks, or a decimal with a unit, within 0.01 of a merged tick. Where a
+    /// merged tick is under 1/100 of the fastest input's, it goes to the nearest instead.
     /// Positive moves it later. Or place it by two marks, `<input>=<x>@<y>,<x>@<y>`: each
     /// an event's time in the input's own time and the merged time it takes, both with a unit,
     /// such as 1.5ms@2.25ms, which give the input's move and its stretch.
