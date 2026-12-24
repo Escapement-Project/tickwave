@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{BITS, CHILD, FRAME, N, P, V, all, frame, pulses_host, stacked, toy_schema};
+use common::{BITS, CHILD, FRAME, N, P, V, all, frame, stacked, toy_schema};
 use escapement_tickwave_decode::contract::{
     self, Cut, Edge, EdgeDecoder, Got, LINES_AT_MOST, Out, StackedDecoder, Stop, Val, Why, Wire,
     WireDecoder, run,
@@ -820,10 +820,10 @@ fn a_frame_of_too_many_edges_is_cut_and_a_tick_of_as_many_is_lost() {
     }
 
     // Where it was cut, the frames it gave, and what it lost.
-    let dense = |edges: Vec<Tick>| {
+    let dense = |edges: Vec<Tick>, gaps: &[(Tick, Tick)]| {
         let mut h = Host::default();
         let end = edges[edges.len() - 1] + 10;
-        let lines = vec![line(edges, &[], end), line([5], &[], end)];
+        let lines = vec![line(edges, gaps, end), line([5], &[], end)];
         let marks = run::frames::<Marks>();
         let a = wire(&mut h, Marks::definition(), marks, lines, 1 << 20, 0).unwrap();
         run_all(&mut h);
@@ -833,17 +833,19 @@ fn a_frame_of_too_many_edges_is_cut_and_a_tick_of_as_many_is_lost() {
     };
     // As many as fit, the mark's own among them, and one more.
     let most = 65_536;
-    let fit = dense((0..most - 1).map(|k| 10 + k).collect());
+    let fit = dense((0..most - 1).map(|k| 10 + k).collect(), &[]);
     assert_eq!(fit, (vec![], most + 18, vec![]));
-    let one_more = dense((0..most).map(|k| 10 + k).collect());
+    let one_more = dense((0..most).map(|k| 10 + k).collect(), &[]);
     assert_eq!(one_more, (vec![most + 9], most + 9, vec![]));
-    let one_tick = dense(
-        [10].into_iter()
-            .chain((0..=most).map(|_| 20))
-            .chain([30])
-            .collect(),
-    );
-    assert_eq!(one_tick, (vec![20], 20, vec![over(20, 21)]));
+    let one_tick = || {
+        let there = (0..=most).map(|_| 20);
+        [10].into_iter().chain(there).chain([30]).collect()
+    };
+    let alone = dense(one_tick(), &[]);
+    assert_eq!(alone, (vec![20], 20, vec![over(20, 21)]));
+    // A gap right after it is one loss with it.
+    let joined = dense(one_tick(), &[(21, 25)]);
+    assert_eq!(joined, (vec![20], 20, vec![over(20, 25)]));
 }
 
 // ---- What a stacked decoder gets -----------------------------------------------------------------
@@ -1038,8 +1040,33 @@ impl WireDecoder for Spans {
     fn cut(&self, _: &mut Self::State, _: Cut, _: &mut Out<'_>) {}
 }
 
+/// Follows its upstream's items as they come, and gives nothing.
+struct Follows;
+
+impl StackedDecoder for Follows {
+    type State = ();
+
+    fn definition() -> Definition {
+        let up = UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]);
+        Definition::new("follows", 1, toy_schema())
+            .with_versions(1, 1)
+            .with_inputs([up])
+            .with_settings(vec![does()])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn take(&self, (): &mut (), _: &Got<'_>, _: &mut Out<'_>) {}
+
+    fn cut(&self, (): &mut (), _: Cut, _: Tick, _: &mut Out<'_>) {}
+}
+
 /// One that reads items whole gives nothing of an item until it closes, which may be far past a
-/// window's end, and what it gives then may start in the window.
+/// window's end, and what it gives then may start in the window. One that follows them waits for none.
 #[test]
 fn a_window_goes_on_until_what_is_stacked_has_the_items_it_waits_for() {
     for most in READS {
@@ -1049,6 +1076,8 @@ fn a_window_goes_on_until_what_is_stacked_has_the_items_it_waits_for() {
         let w = wire(&mut h, Spans::definition(), spans, lines, most, 0).unwrap();
         let counts = || run::items::<Counts>();
         let c = on(&mut h, w, "counts", Counts::definition(), counts(), 0).unwrap();
+        let follows = run::items::<Follows>();
+        let f = on(&mut h, w, "follows", Follows::definition(), follows, 0).unwrap();
         // Its frontier stays behind the item it waits for.
         h.run_until(|h| h.consumed(w) >= 200).unwrap();
         if h.consumed(w) < 300 {
@@ -1058,6 +1087,8 @@ fn a_window_goes_on_until_what_is_stacked_has_the_items_it_waits_for() {
                 "{most} at a time"
             );
         }
+        assert_eq!(h.start_frontier(f), h.start_frontier(w));
+        assert!(h.start_frontier(f) > 100, "{most} at a time");
         run_all(&mut h);
         let window = over(50, 100);
         let d = h.derive(w, window).unwrap();
@@ -1602,13 +1633,18 @@ fn what_a_decoder_is_bound_to_is_what_it_reads() {
     );
     assert_eq!(e, Err(BindError::WrongInput), "a stacked one on the wire");
 
-    let (turns, [pulses, _]) = &mut pulses_host(clock(4, &[]), 10, None, HostOptions::default());
-    let reads = UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"]);
-    let def = Counts::definition().with_inputs([reads]);
-    let e = on(turns, *pulses, "c", def, run::items::<Counts>(), 0);
-    assert_eq!(e, Err(BindError::OnTurns(name("pulses"))));
-    run_all(turns);
-    assert_eq!(turns.finished(*pulses), Some(50), "it's left as it was");
+    let (turns, _) = records(&mut h, w, "turns", Mode::Completed);
+    let e = on(
+        &mut h,
+        turns,
+        "c",
+        Counts::definition(),
+        run::items::<Counts>(),
+        0,
+    );
+    assert_eq!(e, Err(BindError::OnTurns(name("turns"))));
+    run_all(&mut h);
+    assert_eq!(h.finished(turns), Some(50), "it's left as it was");
 
     let lines = |n: usize| vec![clock(4, &[]); n];
     let wide = |n: usize| {

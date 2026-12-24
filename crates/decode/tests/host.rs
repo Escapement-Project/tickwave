@@ -1,39 +1,25 @@
-//! The host's rules, on synthetic analyses.
+//! The host's rules, on synthetic analyses: what it binds and refuses, the passes, checkpoints and
+//! windows it runs, and what it hands over of them.
 
 mod common;
 
 use common::*;
+use escapement_tickwave_decode::contract::{EdgeDecoder, run};
 use escapement_tickwave_decode::{
-    AnalysisId, Batch, BindError, Bound, CONTRACT, Cause, CheckpointError, Contract, Decoder,
-    Definition, Delivery, Element, ElementType, Exchange, FieldDecl, FieldId, FieldType, Host,
-    HostOptions, Id, InputDecl, InputId, InputSpec, Keeping, KindDecl, KindId, LinkDecl, LinkId,
-    LinkTo, LogEntry, MAX_PHRASE, Measure, Mismatch, Mode, Name, Need, Notation, Observation, Op,
-    Pause, PortDecl, Reason, Ref, Refusal, Refused, Reply, Request, Role, RunView, Schema,
-    SchemaError, Seek, SeqId, Setting, SettingDecl, SettingId, Source, SourceError, Span, Status,
-    Tick, TickLength, Time, UpstreamDecl, Value, Window, WindowId, field, name, seq,
+    AnalysisId, BindError, Bound, CONTRACT, CheckpointError, Contract, Definition, ElementType,
+    FieldDecl, FieldId, FieldType, Host, HostOptions, Id, InputDecl, InputId, InputSpec, Item,
+    Keeping, KindDecl, LinkDecl, LinkId, LinkTo, MAX_PHRASE, Measure, Mode, Name, Notation,
+    PortDecl, Ref, RunView, Schema, SchemaError, Seek, Setting, SettingDecl, SettingId, Source,
+    SourceError, Span, Status, Store, Tick, TickLength, Time, UpstreamDecl, Value, Window,
+    WindowId, field, name, seq,
 };
-use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
-fn toy_host(turns: Vec<Vec<Act>>, options: HostOptions) -> (Host, AnalysisId) {
-    let mut h = Host::new(options);
-    let a = h
-        .add(
-            name("toy"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(move |_, _| Box::new(script(turns.clone()))),
-            &[],
-            all(),
-        )
-        .unwrap();
-    (h, a)
-}
-
-fn batch(h: &Host, a: AnalysisId, seq: u64, ops: Vec<Op>) -> Batch {
-    Batch::new(h.run_id(a), seq, ops)
+/// A decoder of `def` that gives nothing, on a wire with nothing on it, added to a host of its own.
+fn alone(def: Definition) -> Result<AnalysisId, BindError> {
+    let input = on_wire(Nothing::default());
+    swallow(&mut Host::default(), "alone", Arc::new(def), input, &[])
 }
 
 fn options(f: impl FnOnce(&mut HostOptions)) -> HostOptions {
@@ -47,45 +33,35 @@ fn win(h: &Host, w: WindowId, a: AnalysisId) -> RunView<'_> {
     h.window_run(w, a).unwrap()
 }
 
+/// Those of `items` that meet `w`, each with its end and how many fields it has.
+fn meeting(items: &BTreeMap<Id, Item>, w: Span) -> Vec<(Id, Option<Tick>, usize)> {
+    let meets = |i: &&Item| i.start < w.end && i.end.is_none_or(|e| e > w.start);
+    let there = items.values().filter(meets);
+    there.map(|i| (i.id, i.end, i.fields.len())).collect()
+}
+
 #[test]
 fn a_decoder_for_a_contract_the_host_does_not_run_is_refused_when_added() {
-    let mut h = Host::default();
-    let with = |contract| Arc::new((*toy()).clone().with_contract(contract));
-    let add = |h: &mut Host, n: &'static str, def| {
-        h.add(
-            name(n),
-            def,
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(script(vec![]))),
-            &[],
-            all(),
-        )
-    };
+    let with = |contract| alone((*toy()).clone().with_contract(contract));
     let newer = Contract {
         minor: CONTRACT.minor + 1,
         ..CONTRACT
     };
     assert_eq!(
-        add(&mut h, "a", with(newer)).unwrap_err(),
-        BindError::Contract {
+        with(newer),
+        Err(BindError::Contract {
             decoder: name("toy"),
             wants: newer,
             runs: CONTRACT,
-        }
+        })
     );
     let other = Contract {
         major: CONTRACT.major + 1,
         minor: 0,
     };
-    assert!(matches!(
-        add(&mut h, "b", with(other)),
-        Err(BindError::Contract { .. })
-    ));
+    assert!(matches!(with(other), Err(BindError::Contract { .. })));
     assert!(
-        add(&mut h, "c", with(CONTRACT)).is_ok(),
+        with(CONTRACT).is_ok(),
         "a decoder of the host's own contract is added"
     );
 }
@@ -265,42 +241,20 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
         ),
     ];
     for (k, (s, why)) in refused.into_iter().enumerate() {
-        let mut h = Host::default();
         let mut def = (*toy()).clone();
         def.schema = s;
-        let def = Arc::new(def);
-        let got = h.add(
-            name("toy"),
-            def,
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(script(vec![]))),
-            &[],
-            all(),
-        );
+        let got = alone(def);
         assert_eq!(got.err(), Some(BindError::Schema(why)), "schema {k}");
     }
 
-    let (mut h, [p, _]) = pulses_host(line(1, 2, 10, vec![]), 100, None, HostOptions::default());
-    let mut sub =
-        |kinds: Vec<&'static str>, mode, sequences: Vec<&'static str>, n: &'static str| {
-            h.add(
-                name(n),
-                stacked(
-                    "pairs",
-                    pairs_schema(),
-                    UpstreamDecl::new("in", mode)
-                        .with_kinds(kinds)
-                        .with_sequences(sequences),
-                ),
-                InputSpec::Upstream(p),
-                Box::new(|_, _| Box::new(Pairs::default())),
-                &[],
-                all(),
-            )
-        };
+    let (mut h, [p, _]) = pulses_host(line(1, 2, 10, vec![]), HostOptions::default());
+    let mut sub = |kinds: Vec<&'static str>, mode, sequences: Vec<&'static str>, n| {
+        let input = UpstreamDecl::new("in", mode)
+            .with_kinds(kinds)
+            .with_sequences(sequences);
+        let def = stacked("pairs", pairs_schema(), input);
+        swallow(&mut h, n, def, InputSpec::Upstream(p), &[])
+    };
     assert!(matches!(
         sub(vec!["frame"], Mode::Pieces, vec![], "x"),
         Err(BindError::UnknownKind { .. })
@@ -320,890 +274,99 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
     assert!(sub(vec!["pulse"], Mode::Pieces, vec!["levels"], "x").is_ok());
     // An id from a host with more analyses than this one.
     let mut other = Host::default();
-    let ids: Vec<AnalysisId> = (0..10)
-        .map(|k| {
-            let n = format!("t{k}");
-            let source = Box::new(Nothing::default());
-            let input = InputSpec::Wire {
-                source,
-                local: None,
-            };
-            other.add(
-                n.into(),
-                toy(),
-                input,
-                Box::new(|_, _| Box::new(Swallow)),
-                &[],
-                all(),
-            )
-        })
-        .collect::<Result<_, _>>()
-        .unwrap();
-    let foreign = ids[9];
-    let missing = h.add(
-        name("y"),
-        stacked(
-            "pairs",
-            pairs_schema(),
-            UpstreamDecl::new("in", Mode::Completed),
-        ),
-        InputSpec::Upstream(foreign),
-        Box::new(|_, _| Box::new(Pairs::default())),
-        &[],
-        all(),
-    );
-    assert_eq!(missing.unwrap_err(), BindError::NoAnalysis(foreign));
+    let ids = (0..10).map(|k| {
+        let on = on_wire(Nothing::default());
+        swallow(&mut other, &format!("t{k}"), toy(), on, &[])
+    });
+    let foreign = ids.last().unwrap().unwrap();
+    let input = UpstreamDecl::new("in", Mode::Completed);
+    let def = stacked("pairs", pairs_schema(), input);
+    let missing = swallow(&mut h, "y", def, InputSpec::Upstream(foreign), &[]);
+    assert_eq!(missing, Err(BindError::NoAnalysis(foreign)));
 }
 
 #[test]
-fn every_operation_is_checked_and_a_batch_commits_whole() {
-    let (mut h, a) = toy_host(vec![], HostOptions::default());
-    let f = frame(10);
-    h.submit(batch(&h, a, 0, vec![open(f, 10)])).unwrap();
-    let el = |value| Element::new(value, Observation::Wire(12), Span { start: 11, end: 13 });
-    let span = Some(Span { start: 10, end: 12 });
-    let word = |value, bits| Value::Word { value, bits };
-    let refused = [
-        (
-            set(f, FieldId(7), Value::Bool(true)),
-            Mismatch::Field {
-                kind: FRAME,
-                field: 7,
-            },
-        ),
-        (
-            set(f, V, word(1, 16)),
-            Mismatch::Type {
-                kind: FRAME,
-                field: 0,
-            },
-        ),
-        (
-            set(f, V, word(256, 8)),
-            Mismatch::Type {
-                kind: FRAME,
-                field: 0,
-            },
-        ),
-        (
-            set(f, N, Value::Name(2)),
-            Mismatch::Type {
-                kind: FRAME,
-                field: 1,
-            },
-        ),
-        (
-            set(f, N, Value::Bool(true)),
-            Mismatch::Type {
-                kind: FRAME,
-                field: 1,
-            },
-        ),
-        (
-            set(f, P, Value::Phase),
-            Mismatch::Unspanned {
-                kind: FRAME,
-                field: 2,
-            },
-        ),
-        (
-            Op::Set {
-                id: f,
-                field: P,
-                value: Value::Phase,
-                span,
-                driver: Some(Role(1)),
-            },
-            Mismatch::Role(1),
-        ),
-        (
-            set(
-                f,
-                V,
-                Value::Unknown {
-                    reason: Reason(1),
-                    needs: None,
-                },
-            ),
-            Mismatch::Reason(1),
-        ),
-        (
-            set(
-                f,
-                V,
-                Value::Unknown {
-                    reason: Reason(0),
-                    needs: Some(Need(3)),
-                },
-            ),
-            Mismatch::Need(3),
-        ),
-        (
-            Op::Extend {
-                id: f,
-                seq: BITS,
-                offset: 0,
-                elements: vec![el(2)],
-            },
-            Mismatch::Element {
-                kind: FRAME,
-                seq: 0,
-                value: 2,
-            },
-        ),
-        (
-            Op::Extend {
-                id: f,
-                seq: SeqId(1),
-                offset: 0,
-                elements: vec![el(1)],
-            },
-            Mismatch::Sequence {
-                kind: FRAME,
-                seq: 1,
-            },
-        ),
-        (
-            Op::Link {
-                id: f,
-                link: LinkId(1),
-                other: Ref::Own(f),
-            },
-            Mismatch::Link {
-                kind: FRAME,
-                link: 1,
-            },
-        ),
-        (
-            Op::Link {
-                id: f,
-                link: LinkId(0),
-                other: Ref::Own(Id::new(CHILD, 11)),
-            },
-            Mismatch::LinkTarget {
-                kind: FRAME,
-                link: 0,
-                to: Ref::Own(Id::new(CHILD, 11)),
-            },
-        ),
-        (
-            Op::Link {
-                id: f,
-                link: LinkId(0),
-                other: Ref::Upstream(f),
-            },
-            Mismatch::LinkTarget {
-                kind: FRAME,
-                link: 0,
-                to: Ref::Upstream(f),
-            },
-        ),
-        (
-            Op::Open {
-                id: Id::new(FRAME, 11),
-                parent: Some(f),
-                start: 11,
-            },
-            Mismatch::Parent {
-                kind: FRAME,
-                parent: FRAME,
-            },
-        ),
-        (
-            Op::Close {
-                cut: None,
-                id: f,
-                end: 20,
-                status: Status::Incomplete(Cause(4)),
-            },
-            Mismatch::Cause(4),
-        ),
-        (open(Id::new(KindId(9), 11), 11), Mismatch::Kind(KindId(9))),
-    ];
-    for (k, (op, why)) in refused.into_iter().enumerate() {
-        let good = set(f, V, word(1, 8));
-        let got = h.submit(batch(&h, a, 1, vec![good, op]));
-        assert_eq!(got, Err(Refusal::Schema { op: 1, why }), "case {k}");
-    }
-    assert!(
-        h.store(a).items()[&f].fields.is_empty(),
-        "a refused batch commits nothing"
-    );
-
-    let lifecycle = [
-        (vec![open(f, 10)], Refused::Reopened),
-        (vec![set(frame(30), V, word(1, 8))], Refused::NotOpen),
-        (
-            vec![set(f, V, word(1, 8)), set(f, V, word(2, 8))],
-            Refused::FieldTwice,
-        ),
-        (
-            vec![Op::Set {
-                id: f,
-                field: P,
-                value: Value::Phase,
-                span: Some(Span { start: 9, end: 12 }),
-                driver: None,
-            }],
-            Refused::BeforeStart,
-        ),
-        (
-            vec![Op::Extend {
-                id: f,
-                seq: BITS,
-                offset: 1,
-                elements: vec![el(1)],
-            }],
-            Refused::OffsetGap {
-                expected: 0,
-                got: 1,
-            },
-        ),
-        (
-            vec![Op::Extend {
-                id: f,
-                seq: BITS,
-                offset: 0,
-                elements: vec![el(1); 65],
-            }],
-            Refused::ChunkTooLong,
-        ),
-        (
-            vec![
-                Op::Extend {
-                    id: f,
-                    seq: BITS,
-                    offset: 0,
-                    elements: vec![el(1)],
-                },
-                close(f, 12),
-            ],
-            Refused::PastEnd,
-        ),
-        (vec![close(f, 9)], Refused::EndBeforeStart),
-        (
-            vec![Op::Open {
-                id: Id::new(CHILD, 12),
-                parent: Some(frame(40)),
-                start: 12,
-            }],
-            Refused::ParentNotOpen,
-        ),
-        (
-            vec![Op::Open {
-                id: Id::new(CHILD, 9),
-                parent: Some(f),
-                start: 9,
-            }],
-            Refused::OutsideParent,
-        ),
-        (
-            vec![
-                Op::Open {
-                    id: Id::new(CHILD, 12),
-                    parent: Some(f),
-                    start: 12,
-                },
-                close(f, 20),
-            ],
-            Refused::ChildOpen,
-        ),
-        (
-            vec![set(
-                f,
-                B,
-                Value::Bits {
-                    bytes: vec![0; 2].into(),
-                    bits: 4,
-                },
-            )],
-            Refused::ValueTooLong,
-        ),
-    ];
-    for (k, (ops, why)) in lifecycle.into_iter().enumerate() {
-        let n = ops.len() - 1;
-        let got = h.submit(batch(&h, a, 1, ops));
-        assert_eq!(got, Err(Refusal::Lifecycle { op: n, why }), "case {k}");
-    }
-    let counts = h.store(a).counts;
-    assert_eq!(
-        (counts.ops, counts.opens),
-        (1, 1),
-        "refused batches count nothing"
-    );
-
-    assert_eq!(
-        h.submit(batch(&h, a, 3, vec![])),
-        Err(Refusal::BatchOrder {
-            expected: 1,
-            got: 3
-        })
-    );
-    let child = Id::new(CHILD, 12);
-    let ops = vec![
-        Op::Open {
-            id: child,
-            parent: Some(f),
-            start: 12,
-        },
-        close(child, 18),
-        Op::Link {
-            id: f,
-            link: LinkId(0),
-            other: Ref::Own(frame(3)),
-        },
-        Op::Extend {
-            id: f,
-            seq: BITS,
-            offset: 0,
-            elements: vec![el(1), el(0)],
-        },
-        close(f, 19),
-    ];
-    h.submit(batch(&h, a, 1, ops)).unwrap();
-    let item = &h.store(a).items()[&f];
-    assert_eq!((item.end, item.seq(BITS).len()), (Some(19), 2));
-    assert_eq!(h.id_text(a, &f), "toy/frame/10");
-    assert_eq!(h.id_text(a, &Id { disc: 2, ..child }), "toy/child/12.2");
-}
-
-#[test]
-fn a_batch_past_the_declared_open_bound_is_refused_where_it_passes_it() {
-    let (mut h, a) = toy_host(vec![], HostOptions::default());
-    let ops: Vec<Op> = (0..5).map(|k| open(frame(k), k)).collect();
-    assert_eq!(
-        h.submit(batch(&h, a, 0, ops.clone())),
-        Err(Refusal::Lifecycle {
-            op: 4,
-            why: Refused::TooManyOpen {
-                open: 5,
-                at_most: 4
-            },
-        })
-    );
-    assert_eq!(h.store(a).open_count(), 0);
-    let mut ops = ops;
-    ops.insert(4, close(frame(0), 4));
-    h.submit(batch(&h, a, 0, ops)).unwrap();
-    assert_eq!(h.store(a).counts.peak_open, 4);
-}
-
-#[test]
-fn frontiers_bound_new_starts_and_retire_closed_ids() {
-    let options = options(|o| o.recent_at_most = 3);
-    let (mut h, a) = toy_host(vec![], options);
-    let at = |h: &Host, seq, ops, frontier| {
-        let mut b = batch(h, a, seq, ops);
-        b.frontier = Some(frontier);
-        b
-    };
-    assert_eq!(
-        h.submit(at(&h, 0, vec![], 5)),
-        Err(Refusal::FrontierAhead {
-            got: 5,
-            input: Tick::MIN
-        }),
-        "nothing taken yet"
-    );
-    // Take input to 100 through a turn.
-    let mut h = {
-        let turns = vec![vec![Act::Request(0, 100)], vec![Act::TakeReply]];
-        toy_host(turns, options).0
-    };
-    h.step().unwrap();
-    h.step().unwrap();
-    assert_eq!(h.consumed(a), 100);
-    let ids: Vec<Id> = (0..4).map(|k| frame(10 + k)).collect();
-    let mut ops = vec![];
-    for &id in &ids[..3] {
-        ops.push(open(id, id.anchor));
-        ops.push(close(id, id.anchor + 1));
-    }
-    h.submit(at(&h, 0, ops, 10)).unwrap();
-    assert_eq!(h.peak_recent(a), 3);
-    assert_eq!(
-        h.submit(at(&h, 1, vec![open(ids[3], 13), close(ids[3], 14)], 10)),
-        Err(Refusal::TooManyRecent {
-            held: 4,
-            at_most: 3
-        }),
-        "a run whose frontier holds still cannot hold every closed id"
-    );
-    assert_eq!(
-        h.submit(at(&h, 1, vec![open(ids[0], 10)], 10)),
-        Err(Refusal::Lifecycle {
-            op: 0,
-            why: Refused::Reopened
-        }),
-        "a closed id ahead of the frontier is held"
-    );
-    assert_eq!(
-        h.submit(at(&h, 1, vec![], 9)),
-        Err(Refusal::FrontierBack { was: 10, got: 9 })
-    );
-    h.submit(at(&h, 1, vec![open(ids[3], 13), close(ids[3], 14)], 13))
-        .unwrap();
-    assert_eq!(
-        h.peak_recent(a),
-        3,
-        "the frontier retired the ids behind it"
-    );
-    assert_eq!(
-        h.submit(at(&h, 2, vec![open(frame(12), 12)], 13)),
-        Err(Refusal::LateStart {
-            op: 0,
-            at: 12,
-            frontier: 13
-        })
-    );
-    assert_eq!(
-        h.submit(at(&h, 2, vec![open(frame(13), 14)], 13)),
-        Err(Refusal::AnchorBeforeStart { op: 0 })
-    );
-    assert_eq!(h.settled(a), 13);
-}
-
-#[test]
-fn replies_carry_their_run_and_are_taken_once() {
-    let turns = vec![
-        vec![Act::Request(0, 10)],
-        vec![Act::TakeReply, Act::Request(10, 20)],
-    ];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    h.step().unwrap();
-    let first = h.outstanding(a).unwrap();
-    let reply = h.take_io().unwrap().unwrap();
-    h.replace(a, None).unwrap();
-    assert_eq!(
-        h.reply(reply),
-        Err(Refusal::StaleReply {
-            got: first,
-            outstanding: None
-        }),
-        "a reply to a retired run is refused"
-    );
-    h.step().unwrap();
-    let id = h.outstanding(a).unwrap();
-    assert_ne!(id.run, first.run);
-    let reply = h.take_io().unwrap().unwrap();
-    h.reply(reply).unwrap();
-    let again = Reply::new(id, Default::default());
-    assert!(
-        matches!(h.reply(again), Err(Refusal::StaleReply { .. })),
-        "a reply is consumed once"
-    );
-    h.step().unwrap();
-    assert_eq!(h.consumed(a), 10);
-}
-
-#[test]
-fn a_decoder_that_breaks_the_rules_is_refused_never_a_panic() {
-    let twice = vec![vec![Act::Request(0, 10), Act::Request(10, 20)]];
-    let (mut h, a) = toy_host(twice, HostOptions::default());
-    assert_eq!(h.turn(a), Err(Refusal::RequestTwice(h.run_id(a))));
-
-    let left_open = vec![vec![Act::Emit(open(frame(0), 0)), Act::Finish(5)]];
-    let (mut h, a) = toy_host(left_open, HostOptions::default());
-    assert_eq!(
-        h.turn(a),
-        Err(Refusal::LeftOpen {
-            run: h.run_id(a),
-            open: 1
-        })
-    );
-
-    let (mut h, a) = toy_host(vec![vec![]], HostOptions::default());
-    let t = h.begin_turn(a).unwrap();
-    assert_eq!(
-        h.begin_turn(a).err(),
-        Some(Refusal::TurnUnderWay(h.run_id(a)))
-    );
-    assert!(!h.runnable(a), "a run whose turn is out does not run again");
-    assert!(h.checkpoint(a).is_err(), "nor is it checkpointed");
-    assert_eq!(h.end_turn(t), Ok(Pause::Input), "a turn handed back unrun");
-    assert!(h.begin_turn(a).is_ok());
-}
-
-/// Every frame open and closed in turn, one at each tick of `at`.
-fn frames(at: &[Tick]) -> Vec<Op> {
-    (at.iter())
-        .flat_map(|&t| [open(frame(t), t), close(frame(t), t + 1)])
-        .collect()
-}
-
-/// The toy decoder on a wire, and a sink on its frames' pieces that records each piece's op.
-fn toy_and_sink(options: HostOptions) -> (Host, AnalysisId, AnalysisId, Arc<Mutex<Vec<Op>>>) {
-    struct Record(Arc<Mutex<Vec<Op>>>);
-    impl Decoder for Record {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            while let Some(d) = ex.receive() {
-                if let Delivery::Piece { piece, .. } = d {
-                    self.0.lock().unwrap().push(piece.op().clone());
-                }
-            }
-            if ex.more() { Pause::Work } else { Pause::Input }
-        }
-    }
-    let mut h = Host::new(options);
-    let a = h
-        .add(
-            name("toy"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(script(vec![]))),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let got = Arc::new(Mutex::new(vec![]));
-    let g = got.clone();
-    let sink = h
-        .add(
-            name("sink"),
-            stacked(
-                "sink",
-                toy_schema(),
-                UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]),
-            ),
-            InputSpec::Upstream(a),
-            Box::new(move |_, _| Box::new(Record(g.clone()))),
-            &[],
-            all(),
-        )
-        .unwrap();
-    (h, a, sink, got)
-}
-
-#[test]
-fn a_batch_past_the_bound_is_refused() {
-    let (mut h, a, _, _) = toy_and_sink(options(|o| o.batch_ops = 4));
-    assert_eq!(
-        h.submit(batch(&h, a, 0, frames(&[10, 20, 30]))),
-        Err(Refusal::TooManyOps { got: 6, at_most: 4 })
-    );
-    assert!(h.submit(batch(&h, a, 0, frames(&[10, 20]))).is_ok());
-}
-
-#[test]
-fn a_batch_counts_its_losses_against_the_bound() {
-    // Each loss is a delivery to every analysis stacked on it.
-    let turn = |n: Tick| {
-        let losses: Vec<Act> = (0..n).map(|t| Act::Lost(2 * t, 2 * t + 1)).collect();
-        let turns = vec![
-            vec![Act::Request(0, 1000)],
-            [vec![Act::TakeReply], losses].concat(),
-        ];
-        let mut h = Host::new(options(|o| o.batch_ops = 4));
-        let a = h
-            .add(
-                name("toy"),
-                toy(),
-                InputSpec::Wire {
-                    source: Box::new(Nothing::default()),
-                    local: None,
-                },
-                Box::new(move |_, _| Box::new(script(turns.clone()))),
-                &[],
-                all(),
-            )
-            .unwrap();
-        h.turn(a).unwrap();
-        let reply = h.take_io().unwrap().unwrap();
-        h.reply(reply).unwrap();
-        h.turn(a)
-    };
-    assert!(turn(4).is_ok());
-    assert_eq!(turn(5), Err(Refusal::TooManyOps { got: 5, at_most: 4 }));
-}
-
-#[test]
-fn a_run_whose_frontier_stays_holds_no_more_losses_than_the_bound() {
-    let mut turns = vec![vec![Act::Request(0, 1000)], vec![Act::TakeReply]];
-    turns.extend((0..10).map(|t| vec![Act::Lost(2 * t, 2 * t + 1)]));
-    let mut h = Host::new(options(|o| o.recent_at_most = 5));
-    let a = h
-        .add(
-            name("toy"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(move |_, _| Box::new(script(turns.clone()))),
-            &[],
-            vec![],
-        )
-        .unwrap();
-    h.turn(a).unwrap();
-    let reply = h.take_io().unwrap().unwrap();
-    h.reply(reply).unwrap();
-    let got: Vec<_> = (0..7).map(|_| h.turn(a)).collect();
-    assert!(got[..6].iter().all(Result::is_ok), "{got:?}");
-    assert_eq!(
-        got[6],
-        Err(Refusal::TooManyLost {
-            held: 6,
-            at_most: 5
-        })
-    );
-}
-
-#[test]
-fn pieces_of_a_batch_longer_than_a_chunk_arrive_whole_and_in_order() {
-    let (mut h, a, sink, got) = toy_and_sink(HostOptions::default());
-    let at: Vec<Tick> = (0..400).map(|k| 10 * k).collect();
-    let ops = frames(&at);
-    assert!(ops.len() > 3 * escapement_tickwave_decode::PIECE_CHUNK);
-    h.submit(batch(&h, a, 0, ops.clone())).unwrap();
-    while h.runnable(sink) {
-        h.turn(sink).unwrap();
-    }
-    assert_eq!(*got.lock().unwrap(), ops);
-}
-
-#[test]
-fn lost_input_is_checked_joined_and_delivered_at_its_place() {
-    let turns = vec![
-        vec![Act::Request(0, 100)],
-        vec![Act::TakeReply],
-        vec![
-            Act::Lost(10, 20),
-            Act::Emit(open(frame(30), 30)),
-            Act::Lost(20, 25),
-        ],
-        vec![Act::Emit(close(frame(30), 31)), Act::Frontier(40)],
-    ];
-    let mut h = Host::new(options(|o| o.log = Some(1 << 10)));
-    let a = h
-        .add(
-            name("toy"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(move |_, _| Box::new(script(turns.clone()))),
-            &[],
-            vec![Span { start: 0, end: 15 }],
-        )
-        .unwrap();
-    let sink = h
-        .add(
-            name("sink"),
-            stacked(
-                "sink",
-                toy_schema(),
-                UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]),
-            ),
-            InputSpec::Upstream(a),
-            Box::new(|_, _| Box::new(script(vec![]))),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let lost = |h: &Host, seq, lost: Vec<(usize, Span)>| {
-        let mut b = batch(h, a, seq, vec![]);
-        b.lost = lost;
-        b
-    };
-    assert_eq!(
-        h.submit(lost(&h, 0, vec![(0, Span { start: 0, end: 5 })])),
-        Err(Refusal::LossAhead {
-            got: 5,
-            input: Tick::MIN
-        }),
-        "nothing taken yet"
-    );
-    h.turn(a).unwrap();
-    let reply = h.take_io().unwrap().unwrap();
-    h.reply(reply).unwrap();
-    h.turn(a).unwrap();
-    assert_eq!(h.consumed(a), 100);
-    let bad = [
-        vec![(0, Span { start: 5, end: 5 })],
-        vec![
-            (0, Span { start: 5, end: 9 }),
-            (0, Span { start: 7, end: 9 }),
-        ],
-        vec![(1, Span { start: 5, end: 9 })],
-    ];
-    for (k, l) in bad.into_iter().enumerate() {
-        assert!(
-            matches!(h.submit(lost(&h, 0, l)), Err(Refusal::LossOrder { .. })),
-            "case {k}"
-        );
-    }
-    h.turn(a).unwrap();
-    assert_eq!(
-        h.lost(a),
-        &[Span { start: 10, end: 25 }],
-        "adjacent losses join"
-    );
-    assert_eq!(h.lost_total(a), 2);
-    let to_sink: Vec<char> = h
-        .log()
-        .filter_map(|e| match e {
-            LogEntry::Delivered { to, what, .. } if *to == h.run_id(sink) => Some(what.0),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        to_sink,
-        ['G', 'O', 'G'],
-        "each loss in its place among the output"
-    );
-    h.turn(a).unwrap();
-    assert_eq!(h.settled(a), 40);
-    assert_eq!(
-        h.lost(a),
-        &[Span { start: 10, end: 25 }],
-        "a settled loss that meets a kept span stays"
-    );
-
-    // A settled loss nothing keeps is let go; the count stays.
-    let turns = vec![
-        vec![Act::Request(0, 100)],
-        vec![Act::TakeReply, Act::Lost(10, 20), Act::Frontier(5)],
-        vec![Act::Frontier(30)],
-    ];
+fn an_item_is_named_by_its_analysis_kind_and_anchor() {
     let mut h = Host::default();
-    let a = h
-        .add(
-            name("toy"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(move |_, _| Box::new(script(turns.clone()))),
-            &[],
-            vec![],
-        )
-        .unwrap();
-    run_all(&mut h);
-    assert_eq!((h.lost(a), h.lost_total(a)), (&[][..], 1));
+    let a = swallow(&mut h, "toy", toy(), on_wire(Nothing::default()), &[]).unwrap();
+    assert_eq!(h.id_text(a, &frame(10)), "toy/frame/10");
+    let second = Id {
+        disc: 2,
+        ..Id::new(CHILD, 12)
+    };
+    assert_eq!(h.id_text(a, &second), "toy/child/12.2");
 }
 
 #[test]
-fn a_stacked_analysis_receives_each_loss_in_its_place_and_must_declare_it() {
-    let gap = Span {
-        start: 95,
-        end: 130,
-    };
-    let (mut h, [p, q]) = pulses_host(line(20, 3, 20, vec![gap]), 50, None, HostOptions::default());
-    run_all(&mut h);
-    assert_eq!(h.lost(p), &[gap]);
-    assert_eq!(h.lost(q), &[gap], "the stacked analysis declared it again");
-    let pairs = &h.store(q).items();
-    assert!(
-        pairs
-            .values()
-            .all(|i| i.start >= gap.end || i.end.unwrap() <= gap.start),
-        "no pair spans the gap"
-    );
-
-    // One that takes a loss and does not declare it again is refused.
-    let mut h = Host::default();
-    let p = h
-        .add(
-            name("pulses"),
-            definition("pulses", pulses_schema()),
-            InputSpec::Wire {
-                source: Box::new(line(20, 3, 20, vec![gap])),
-                local: None,
-            },
-            Box::new(|_, local| Box::new(Pulses::new(local, 50))),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let q = h
-        .add(
-            name("pairs"),
-            stacked(
-                "pairs",
-                pairs_schema(),
-                UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"]),
-            ),
-            InputSpec::Upstream(p),
-            Box::new(|_, _| Box::new(Swallow)),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let got = h.run_until(|_| false);
-    assert_eq!(
-        got,
-        Err(Refusal::LossNotDeclared {
-            run: h.run_id(q),
-            span: gap
-        })
-    );
-}
-
-#[test]
-fn completed_items_and_pieces_reach_stacked_analyses_as_subscribed() {
-    let options = options(|o| o.log = Some(1 << 12));
-    let (mut h, [p, q]) = pulses_host(line(6, 3, 20, vec![]), 35, None, options);
-    let subscribe = |h: &mut Host, n: &'static str, sequences: Vec<&'static str>| {
-        h.add(
-            name(n),
-            stacked(
-                n,
-                toy_schema(),
-                UpstreamDecl::new("in", Mode::Pieces)
-                    .with_kinds(["pulse"])
-                    .with_sequences(sequences),
-            ),
-            InputSpec::Upstream(p),
-            Box::new(|_, _| Box::new(Swallow)),
-            &[],
-            all(),
-        )
-        .unwrap()
-    };
-    let bare = subscribe(&mut h, "bare", vec![]);
-    let levels = subscribe(&mut h, "levels", vec!["levels"]);
+fn a_stacked_analysis_reads_each_item_once_it_closes() {
+    let (mut h, [p, q]) = pulses_host(line(6, 3, 20, vec![]), HostOptions::default());
     run_all(&mut h);
     assert_eq!(h.store(p).counts.closes, 6);
     assert_eq!(h.store(q).counts.closes, 3, "three pairs");
     let pair = h.store(q).items().values().next().unwrap();
     assert_eq!(pair.links, vec![(FIRST, Ref::Upstream(Id::new(PULSE, 10)))]);
-    assert_eq!(
-        pair.field(WIDTH).unwrap().value,
-        Value::Word { value: 6, bits: 32 }
-    );
-    assert_eq!(h.finished(q), Some(130));
-    let got = |a: AnalysisId| -> String {
-        let run = h.run_id(a);
-        h.log()
-            .filter_map(|e| match e {
-                LogEntry::Delivered { to, what, .. } if *to == run && what.0 != 'F' => Some(what.0),
-                _ => None,
-            })
-            .collect()
-    };
-    assert_eq!(
-        got(bare),
-        "OSC".repeat(6) + "E",
-        "no sequence named, no extends"
-    );
-    assert_eq!(got(levels), "OXSC".repeat(6) + "E");
-    assert_eq!(got(q), "I".repeat(6) + "E");
+    assert_eq!(widths(h.store(q))[0].1, 6);
+    assert_eq!((h.finished(p), h.finished(q)), (Some(130), Some(130)));
 }
 
 #[test]
-fn a_checkpoint_needs_a_root_and_decoders_that_save_and_restores_as_new_generations() {
+fn an_item_a_gap_cuts_has_no_recorded_end() {
+    let mut cut = line(3, 6, 20, vec![]);
+    cut.gaps = vec![Span { start: 33, end: 45 }];
+    let (mut h, [p, _]) = pulses_host(cut, HostOptions::default());
+    h.tally(p);
+    run_all(&mut h);
+    let of = |anchor| &h.store(p).items()[&Id::new(PULSE, anchor)];
+    assert_eq!((of(10).end, of(10).recorded_end()), (Some(16), Some(16)));
+    assert_eq!((of(30).end, of(30).recorded_end()), (Some(33), None));
+    let cuts: Vec<_> = (h.closed(p).iter())
+        .map(|c| (c.end, c.cut.map(|c| c.code())))
+        .collect();
+    assert_eq!(cuts, [(16, None), (33, Some("gap")), (56, None)]);
+}
+
+#[test]
+fn a_stacked_analysis_loses_what_the_one_it_reads_does() {
+    let gap = Span {
+        start: 95,
+        end: 130,
+    };
+    let (mut h, [p, q]) = pulses_host(line(20, 3, 20, vec![gap]), HostOptions::default());
+    run_all(&mut h);
+    assert_eq!((h.lost(p), h.lost(q)), (&[gap][..], &[gap][..]));
+    let pairs = h.store(q).items();
+    assert!(
+        (pairs.values()).all(|i| i.start >= gap.end || i.end.unwrap() <= gap.start),
+        "no pair spans the gap"
+    );
+}
+
+/// A loss is let go once nothing before it can change, but where a view keeps a span that it meets.
+/// The count of them stays.
+#[test]
+fn a_loss_is_held_until_it_settles_and_where_a_view_looks() {
+    let gaps = [(95, 130), (215, 230), (335, 350)].map(|(start, end)| Span { start, end });
+    let source = || Few(line(20, 3, 20, gaps.to_vec()), 1);
+    let (mut h, p) = pulses_alone(source(), HostOptions::default());
+    let over = |start, end| vec![Span { start, end }];
+    h.set_keep(p, over(100, 105));
+    run_all(&mut h);
+    assert_eq!((h.lost(p), h.lost_total(p)), (&gaps[..1], 3));
+    let (mut h, p) = pulses_alone(source(), HostOptions::default());
+    h.set_keep(p, vec![]);
+    run_all(&mut h);
+    assert_eq!((h.lost(p), h.lost_total(p)), (&[][..], 3));
+}
+
+#[test]
+fn a_checkpoint_needs_a_root_and_restores_as_new_generations() {
+    let host = || pulses_host(Few(line(30, 3, 20, vec![]), 1), HostOptions::default());
     let full = {
-        let (mut h, [p, q]) =
-            pulses_host(line(30, 3, 20, vec![]), 45, None, HostOptions::default());
+        let (mut h, [p, q]) = host();
         run_all(&mut h);
         (h.store(p).counts, h.store(q).counts)
     };
-    let (mut h, [p, q]) = pulses_host(line(30, 3, 20, vec![]), 45, None, HostOptions::default());
+    let (mut h, [p, q]) = host();
     assert!(matches!(h.checkpoint(q), Err(CheckpointError::NotARoot(_))));
     while h.consumed(p) < 200 {
         h.step().unwrap();
@@ -1211,317 +374,23 @@ fn a_checkpoint_needs_a_root_and_decoders_that_save_and_restores_as_new_generati
     let cut = h.checkpoint(p).unwrap();
     run_all(&mut h);
     assert_eq!((h.store(p).counts, h.store(q).counts), full);
-    let retired = h.restore(&cut).unwrap();
-    assert_eq!(retired.len(), 2);
-    assert_ne!(h.run_id(p), cut.runs[0], "a restore is a new generation");
-    run_all(&mut h);
-    assert_eq!(
-        (h.store(p).counts, h.store(q).counts),
-        full,
-        "a restored chain ends where the whole run did"
-    );
-    h.restore(&cut).unwrap();
-    run_all(&mut h);
-    assert_eq!(
-        (h.store(p).counts, h.store(q).counts),
-        full,
-        "restored twice"
-    );
-
-    struct Plain;
-    impl Decoder for Plain {
-        fn turn(&mut self, _: &mut Exchange<'_>) -> Pause {
-            Pause::Input
-        }
-    }
-    let mut h = Host::default();
-    let a = h
-        .add(
-            name("plain"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(Plain)),
-            &[],
-            all(),
-        )
-        .unwrap();
-    assert!(matches!(
-        h.checkpoint(a),
-        Err(CheckpointError::Unsupported(_))
-    ));
-}
-
-#[test]
-fn an_interrupted_read_stays_outstanding_with_its_source_unmoved() {
-    let reads = Nothing::default();
-    let count = reads.0.clone();
-    let mut h = Host::default();
-    let a = h
-        .add(
-            name("toy"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(reads),
-                local: None,
-            },
-            Box::new(|_, _| {
-                Box::new(script(vec![
-                    vec![Act::Request(0, 10)],
-                    vec![Act::TakeReply],
-                ]))
-            }),
-            &[],
-            all(),
-        )
-        .unwrap();
-    h.step().unwrap();
-    let id = h.outstanding(a).unwrap();
-    h.interrupt(a).store(true, Relaxed);
-    assert!(h.take_io().unwrap().is_none());
-    assert_eq!(h.stats().cancelled_reads, 1);
-    assert!(
-        !h.interrupt(a).load(Relaxed),
-        "the host lowers it once acted on"
-    );
-    assert_eq!(h.outstanding(a), Some(id), "still outstanding");
-    assert_eq!(count.load(Relaxed), 0, "the source did not read");
-    h.step().unwrap();
-    assert_eq!(count.load(Relaxed), 1);
-    h.step().unwrap();
-    assert_eq!(h.consumed(a), 10);
-}
-
-#[test]
-fn a_reply_a_turn_leaves_waits_for_the_decoders_next_turn() {
-    // It asks, then works on what it holds for a turn while the reply waits, then takes it.
-    let turns = vec![vec![Act::Request(0, 10)], vec![], vec![Act::TakeReply]];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    for _ in 0..3 {
-        h.step().unwrap();
-    }
-    assert_eq!(h.consumed(a), 10);
-}
-
-/// Returns `Finished` without saying where its input ended.
-struct Quits;
-
-impl Decoder for Quits {
-    fn turn(&mut self, _: &mut Exchange<'_>) -> Pause {
-        Pause::Finished
-    }
-}
-
-#[test]
-fn a_turn_that_would_leave_its_run_waiting_on_nothing_is_refused() {
-    let mut h = Host::new(HostOptions::default());
-    let input = InputSpec::Wire {
-        source: Box::new(Nothing::default()),
-        local: None,
-    };
-    let quits = Box::new(|_: &Bound, _| Box::new(Quits) as Box<dyn Decoder>);
-    let a = h.add(name("q"), toy(), input, quits, &[], all()).unwrap();
-    assert_eq!(h.step(), Err(Refusal::FinishedWithoutEnd(h.run_id(a))));
-
-    // Waiting for input with the reply it was offered untaken.
-    let turns = vec![vec![Act::Request(0, 10)], vec![]];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    h.step().unwrap();
-    assert_eq!(h.step(), Err(Refusal::ReplyLeft(h.run_id(a))));
-}
-
-#[test]
-fn a_turn_handed_back_unrun_leaves_its_run_as_it_was() {
-    let turns = vec![vec![Act::Request(0, 10)], vec![Act::TakeReply]];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    // A first turn, taken out and handed back, as a worker stopped before it ran it would.
-    let t = h.begin_turn(a).unwrap();
-    h.end_turn(t).unwrap();
-    assert!(h.runnable(a));
-    for _ in 0..3 {
-        h.step().unwrap();
-    }
-    assert_eq!(h.consumed(a), 10);
-
-    // One whose reply is ready, for a decoder that waits for it.
-    let mut h = Host::new(HostOptions::default());
-    let input = InputSpec::Wire {
-        source: Box::new(Nothing::default()),
-        local: None,
-    };
-    let asks = Box::new(|_: &Bound, _| Box::new(AsksOnce(false)) as Box<dyn Decoder>);
-    let a = h.add(name("a"), toy(), input, asks, &[], all()).unwrap();
-    h.step().unwrap();
-    let reply = h.take_io().unwrap().unwrap();
-    h.reply(reply).unwrap();
-    let t = h.begin_turn(a).unwrap();
-    h.end_turn(t).unwrap();
-    assert!(h.runnable(a));
-    h.step().unwrap();
-    assert_eq!(h.consumed(a), 10);
-}
-
-/// Asks for one window and waits for it.
-struct AsksOnce(bool);
-
-impl Decoder for AsksOnce {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        if ex.reply().is_none() && !self.0 {
-            self.0 = true;
-            ex.request(Request::Window { from: 0, upto: 10 });
-        }
-        Pause::Input
-    }
-}
-
-#[test]
-fn a_turn_runs_once() {
-    let turns = vec![
-        vec![Act::Emit(open(frame(0), 0)), Act::Emit(close(frame(0), 1))],
-        vec![],
-    ];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    let mut t = h.begin_turn(a).unwrap();
-    t.run();
-    t.run();
-    assert_eq!(t.emitted(), 2);
-    h.end_turn(t).unwrap();
-    assert!(h.store(a).items().contains_key(&frame(0)));
-}
-
-#[test]
-fn reading_earlier_input_again_does_not_move_the_input_taken_back() {
-    let turns = vec![
-        vec![Act::Request(0, 1000)],
-        vec![Act::TakeReply, Act::Request(0, 10)],
-        vec![Act::TakeReply, Act::Frontier(1000)],
-    ];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    for _ in 0..3 {
-        h.step().unwrap();
-    }
-    assert_eq!(h.consumed(a), 1000);
-    assert_eq!(h.start_frontier(a), 1000);
-}
-
-#[test]
-fn a_run_whose_turn_is_refused_runs_no_more() {
-    // A close of an item never opened, with more to do after it.
-    let turns = vec![
-        vec![Act::Emit(close(frame(0), 1))],
-        vec![Act::Request(0, 10)],
-    ];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    assert!(h.step().is_err());
-    assert!(!h.runnable(a));
-    assert_eq!(h.step(), Ok(false));
-}
-
-/// A turn refused for what it asks or how it ends leaves none of its output admitted.
-#[test]
-fn a_turn_refused_after_its_output_leaves_none_of_it() {
-    // A second request while the first is out.
-    let turns = vec![
-        vec![Act::Request(0, 10)],
-        vec![
-            Act::Emit(open(frame(0), 0)),
-            Act::Emit(close(frame(0), 1)),
-            Act::Request(10, 20),
-        ],
-    ];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    h.turn(a).unwrap();
-    assert!(matches!(h.turn(a), Err(Refusal::RequestOutstanding { .. })));
-    assert!(h.store(a).items().is_empty());
-    // Finished with an item still open.
-    let turns = vec![vec![Act::Emit(open(frame(0), 0)), Act::Finish(10)]];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    assert_eq!(
-        h.turn(a),
-        Err(Refusal::LeftOpen {
-            run: h.run_id(a),
-            open: 1
-        })
-    );
-    assert!(h.store(a).items().is_empty());
-}
-
-#[test]
-fn a_turn_whose_run_is_replaced_meanwhile_is_refused_whole() {
-    let turns = vec![vec![
-        Act::Emit(open(frame(0), 0)),
-        Act::Emit(close(frame(0), 1)),
-    ]];
-    let (mut h, a) = toy_host(turns, HostOptions::default());
-    let mut t = h.begin_turn(a).unwrap();
-    t.run();
-    assert_eq!(t.emitted(), 2);
-    let old = h.run_id(a);
-    h.replace(a, None).unwrap();
-    assert_eq!(
-        h.end_turn(t),
-        Err(Refusal::StaleRun {
-            got: old,
-            current: h.run_id(a)
-        })
-    );
-    assert_eq!(h.store(a).counts.ops, 0);
-    assert_eq!(h.stats().stale, 1);
-}
-
-#[test]
-fn deliveries_that_arrive_during_a_turn_queue_behind_those_it_left() {
-    let full = {
-        let (mut h, [_, q]) = pulses_host(line(8, 3, 20, vec![]), 30, None, HostOptions::default());
+    for time in ["once", "twice"] {
+        let retired = h.restore(&cut).unwrap();
+        assert_eq!(retired.len(), 2);
+        assert_ne!(h.run_id(p), cut.runs[0], "a restore is a new generation");
         run_all(&mut h);
-        h.store(q).counts
-    };
-    let options = options(|o| o.turn_deliveries = 1);
-    let (mut h, [p, q]) = pulses_host(line(8, 3, 20, vec![]), 30, None, options);
-    let pump = |h: &mut Host| {
-        if let Some(r) = h.take_io().unwrap() {
-            h.reply(r).unwrap();
-        }
-        h.turn(p).unwrap();
-    };
-    while h.store(p).counts.closes < 2 {
-        pump(&mut h);
+        assert_eq!(
+            (h.store(p).counts, h.store(q).counts),
+            full,
+            "restored {time}, a chain ends where the whole run did"
+        );
     }
-    // The turn takes one delivery of those queued; the upstream finishes while it is out.
-    let mut t = h.begin_turn(q).unwrap();
-    while h.finished(p).is_none() {
-        pump(&mut h);
-    }
-    t.run();
-    h.end_turn(t).unwrap();
-    run_all(&mut h);
-    assert_eq!(h.store(q).counts, full);
-    assert_eq!(h.finished(q), h.finished(p));
-}
-
-#[test]
-fn the_log_is_off_by_default_and_bounded_when_on() {
-    let quiet = {
-        let (mut h, _) = pulses_host(line(40, 3, 20, vec![]), 30, None, HostOptions::default());
-        run_all(&mut h);
-        assert_eq!(h.log().count(), 0);
-        h.stats().admitted
-    };
-    let options = options(|o| o.log = Some(16));
-    let (mut h, _) = pulses_host(line(40, 3, 20, vec![]), 30, None, options);
-    run_all(&mut h);
-    assert_eq!(h.stats().admitted, quiet);
-    assert_eq!(h.log().count(), 16);
-    assert!(h.stats().log_dropped > 0);
 }
 
 #[test]
 fn kept_checkpoints_spread_within_their_budget_and_a_seek_replays_from_the_nearest() {
     let run = || {
-        let (mut h, [p, q]) =
-            pulses_host(line(60, 3, 20, vec![]), 15, None, HostOptions::default());
+        let (mut h, [p, q]) = pulses_host(Few(line(60, 3, 20, vec![]), 1), HostOptions::default());
         (
             h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap(),
             (h, p, q),
@@ -1577,23 +446,16 @@ fn kept_checkpoints_spread_within_their_budget_and_a_seek_replays_from_the_neare
         start: at - 1,
         end: at + 100,
     };
-    let meets = |i: &escapement_tickwave_decode::Item| {
-        i.start < window.end && i.end.is_none_or(|e| e > window.start)
-    };
     h.set_keep(q, vec![window]);
     let Seek::Restored(before) = h.seek(p, window.start).unwrap() else {
         panic!("a checkpoint before {at} is held");
     };
     assert!(before < at);
     run_all(&mut h);
-    let got: Vec<_> = (h.store(q).items().iter())
-        .filter(|(_, i)| meets(i))
-        .map(|(id, i)| (*id, i.end))
-        .collect();
-    let want: Vec<_> = (forward.iter())
-        .filter(|(_, i)| meets(i))
-        .map(|(id, i)| (*id, i.end))
-        .collect();
+    let (got, want) = (
+        meeting(h.store(q).items(), window),
+        meeting(&forward, window),
+    );
     assert!(!want.is_empty());
     assert_eq!(got, want, "the window's items are the forward pass's");
     h.set_keep(q, common::all());
@@ -1626,7 +488,15 @@ fn kept_checkpoints_spread_within_their_budget_and_a_seek_replays_from_the_neare
 
     // A checkpoint restores only onto the decoders it was taken of.
     let cut = h.checkpoint(p).unwrap();
-    let (mut other, _) = toy_host(vec![], HostOptions::default());
+    let mut other = Host::default();
+    swallow(
+        &mut other,
+        "pulses",
+        toy(),
+        on_wire(Nothing::default()),
+        &[],
+    )
+    .unwrap();
     assert!(matches!(
         other.restore(&cut),
         Err(CheckpointError::Incompatible)
@@ -1636,8 +506,7 @@ fn kept_checkpoints_spread_within_their_budget_and_a_seek_replays_from_the_neare
 #[test]
 fn kept_checkpoints_can_be_spaced_by_the_observations_taken() {
     let kept = |keeping: Keeping| {
-        let (mut h, [p, _]) =
-            pulses_host(line(60, 3, 20, vec![]), 15, None, HostOptions::default());
+        let (mut h, [p, _]) = pulses_host(Few(line(60, 3, 20, vec![]), 1), HostOptions::default());
         h.keep_checkpoints(p, keeping).unwrap();
         run_all(&mut h);
         (h.kept(p).unwrap().count as u64, h.observed(p))
@@ -1668,7 +537,7 @@ fn checkpoints_spaced_by_observations_are_evicted_by_observations() {
             gaps: vec![],
             end: at,
         };
-        let (mut h, [p, _]) = pulses_host(line, 15, None, HostOptions::default());
+        let (mut h, [p, _]) = pulses_host(Few(line, 1), HostOptions::default());
         h.keep_checkpoints(p, keeping).unwrap();
         run_all(&mut h);
         (h.kept(p).unwrap(), h.observed(p))
@@ -1697,7 +566,7 @@ fn checkpoints_spaced_by_observations_are_evicted_by_observations() {
 #[test]
 fn a_tallied_pass_hands_over_each_item_once_as_it_closes() {
     let input = || line(80, 3, 20, vec![]);
-    let (mut all, [ap, aq]) = pulses_host(input(), 15, None, HostOptions::default());
+    let (mut all, [ap, aq]) = pulses_host(Few(input(), 1), HostOptions::default());
     run_all(&mut all);
     let want = |a| -> Vec<_> {
         (all.store(a).items().values())
@@ -1705,7 +574,7 @@ fn a_tallied_pass_hands_over_each_item_once_as_it_closes() {
             .collect()
     };
     let (want_p, want_q) = (want(ap), want(aq));
-    let (mut h, [p, q]) = pulses_host(input(), 15, None, HostOptions::default());
+    let (mut h, [p, q]) = pulses_host(Few(input(), 1), HostOptions::default());
     for a in [p, q] {
         h.set_keep(a, vec![]);
     }
@@ -1751,7 +620,7 @@ fn a_tallied_pass_hands_over_each_item_once_as_it_closes() {
     assert_eq!(h.seek(p, Tick::MIN).unwrap(), Seek::FromStart);
     run_all(&mut h);
     assert_eq!(seen(&h.closed(q)), want_q, "from the start, all again");
-    let (mut off, [o, _]) = pulses_host(input(), 15, None, HostOptions::default());
+    let (mut off, [o, _]) = pulses_host(Few(input(), 1), HostOptions::default());
     run_all(&mut off);
     assert!(off.closed(o).is_empty(), "nothing where it does not tally");
 }
@@ -1760,7 +629,7 @@ fn a_tallied_pass_hands_over_each_item_once_as_it_closes() {
 /// readable until it is retired.
 #[test]
 fn a_window_chain_decodes_its_window_whole_and_stops_short_of_the_end() {
-    let (mut h, [p, q]) = pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     run_all(&mut h);
     let end = h.consumed(p);
@@ -1778,19 +647,10 @@ fn a_window_chain_decodes_its_window_whole_and_stops_short_of_the_end() {
         wp.consumed()
     );
     assert!(!wp.runnable() && !wq.runnable());
-    let meets = |i: &escapement_tickwave_decode::Item| {
-        i.start < window.end && i.end.is_none_or(|e| e > window.start)
-    };
-    let ids = |items: &std::collections::BTreeMap<Id, escapement_tickwave_decode::Item>| {
-        (items.iter())
-            .filter(|(_, i)| meets(i))
-            .map(|(id, i)| (*id, i.end))
-            .collect::<Vec<_>>()
-    };
-    let want = ids(h.store(q).items());
+    let want = meeting(h.store(q).items(), window);
     assert!(!want.is_empty());
     assert_eq!(
-        ids(wq.store().items()),
+        meeting(wq.store().items(), window),
         want,
         "the window's items, complete"
     );
@@ -1802,12 +662,7 @@ fn a_window_chain_decodes_its_window_whole_and_stops_short_of_the_end() {
 /// the recording's end.
 #[test]
 fn a_window_chain_stops_once_nothing_more_starts_in_its_window() {
-    let (mut h, [p, q]) = pulses_host(
-        line(3, 2000, 3000, vec![]),
-        15,
-        None,
-        HostOptions::default(),
-    );
+    let (mut h, [p, q]) = pulses_host(Few(line(3, 2000, 3000, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     run_all(&mut h);
     let window = Span {
@@ -1824,20 +679,14 @@ fn a_window_chain_stops_once_nothing_more_starts_in_its_window() {
         "past the pair's close at 5010, short of the end at 9010: {}",
         wp.consumed()
     );
-    let meets = |i: &&escapement_tickwave_decode::Item| {
-        i.start < window.end && i.end.is_none_or(|e| e > window.start)
-    };
     for (a, w) in [(p, wp), (q, wq)] {
-        let ids = |items: &std::collections::BTreeMap<Id, escapement_tickwave_decode::Item>| {
-            items
-                .values()
-                .filter(meets)
-                .map(|i| (i.id, i.end))
-                .collect::<Vec<_>>()
-        };
-        let want = ids(h.store(a).items());
+        let want = meeting(h.store(a).items(), window);
         assert!(!want.is_empty());
-        assert_eq!(ids(w.store().items()), want, "the window's items, complete");
+        assert_eq!(
+            meeting(w.store().items(), window),
+            want,
+            "the window's items, complete"
+        );
     }
 }
 
@@ -1845,8 +694,7 @@ fn a_window_chain_stops_once_nothing_more_starts_in_its_window() {
 fn a_window_chain_beside_the_forward_pass_re_derives_its_span_and_leaves_the_pass_unchanged() {
     let keeping = Keeping::new(50, usize::MAX);
     let alone = {
-        let (mut h, [p, q]) =
-            pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+        let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
         h.keep_checkpoints(p, keeping).unwrap();
         run_all(&mut h);
         (
@@ -1856,7 +704,7 @@ fn a_window_chain_beside_the_forward_pass_re_derives_its_span_and_leaves_the_pas
             h.kept(p).unwrap(),
         )
     };
-    let (mut h, [p, q]) = pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, keeping).unwrap();
     while h.consumed(p) < 1200 {
         h.step().unwrap();
@@ -1881,20 +729,10 @@ fn a_window_chain_beside_the_forward_pass_re_derives_its_span_and_leaves_the_pas
         h.finished(p).is_none(),
         "the forward pass waits behind the window"
     );
-    let meets = |i: &escapement_tickwave_decode::Item| {
-        i.start < window.end && i.end.is_none_or(|e| e > window.start)
-    };
-    let span =
-        |items: &std::collections::BTreeMap<Id, escapement_tickwave_decode::Item>| -> Vec<_> {
-            (items.iter())
-                .filter(|(_, i)| meets(i))
-                .map(|(id, i)| (*id, i.end))
-                .collect()
-        };
-    let want = span(&alone.2);
+    let want = meeting(&alone.2, window);
     assert!(!want.is_empty());
     assert_eq!(
-        span(win(&h, id, q).store().items()),
+        meeting(win(&h, id, q).store().items(), window),
         want,
         "the window's items are the forward pass's"
     );
@@ -1915,12 +753,11 @@ fn a_window_chain_beside_the_forward_pass_re_derives_its_span_and_leaves_the_pas
 
 #[test]
 fn a_window_keeps_an_item_open_across_its_checkpoint_when_the_forward_pass_kept_nothing() {
-    let (mut all, [ap, aq]) =
-        pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut all, [ap, aq]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     run_all(&mut all);
     // A checkpoint every tick, so that the nearest one falls inside a pulse, open from its rise to
     // its fall.
-    let (mut h, [p, q]) = pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     h.set_keep(p, vec![]);
     h.set_keep(q, vec![]);
     h.keep_checkpoints(p, Keeping::new(1, usize::MAX)).unwrap();
@@ -1934,26 +771,16 @@ fn a_window_keeps_an_item_open_across_its_checkpoint_when_the_forward_pass_kept_
             start,
             end: start + 60,
         };
-        let meets = |i: &escapement_tickwave_decode::Item| {
-            i.start < window.end && i.end.is_none_or(|e| e > window.start)
-        };
-        let span =
-            |items: &std::collections::BTreeMap<Id, escapement_tickwave_decode::Item>| -> Vec<_> {
-                (items.iter())
-                    .filter(|(_, i)| meets(i))
-                    .map(|(id, i)| (*id, i.end, i.fields.len()))
-                    .collect()
-            };
         let w = h.derive(p, window).unwrap().window;
         h.run_until(|h| h.window_run(w, q).unwrap().settled() >= window.end)
             .unwrap();
         for (a, x) in [(ap, p), (aq, q)] {
-            let want = span(all.store(a).items());
-            let got = span(h.window_run(w, x).unwrap().store().items());
+            let want = meeting(all.store(a).items(), window);
+            let got = meeting(h.window_run(w, x).unwrap().store().items(), window);
             assert_eq!(got, want, "the window at {start}");
         }
         if start == 711 {
-            let pulses = span(all.store(ap).items());
+            let pulses = meeting(all.store(ap).items(), window);
             assert!(
                 pulses.iter().any(|(id, ..)| id.anchor < start),
                 "a pulse open at {start}"
@@ -1963,11 +790,27 @@ fn a_window_keeps_an_item_open_across_its_checkpoint_when_the_forward_pass_kept_
     }
 }
 
+/// What an analysis gave is final up to the earliest item still open, however far past it the next
+/// one would start.
+#[test]
+fn nothing_past_an_open_item_is_settled() {
+    let source = Few(line(40, 3, 20, vec![]), 1);
+    let (mut h, p) = pulses_alone(source, HostOptions::default());
+    let open = |h: &Host| {
+        let mut items = h.store(p).items().values();
+        items.find(|i| i.end.is_none()).map(|i| i.start)
+    };
+    h.run_until(|h| open(h).is_some_and(|t| t > 100)).unwrap();
+    let start = open(&h).unwrap();
+    assert!(h.start_frontier(p) > start);
+    assert_eq!(h.settled(p), start);
+}
+
 #[test]
 fn an_item_ending_past_a_checkpoints_input_is_kept_by_a_window_restored_from_it() {
-    // Pulses fall at 13 past every 20 and end 5 later: the one falling at 73, read up to 75,
-    // ends at 78, past the input the checkpoint at 75 had taken.
-    let host = || pulses_host_tail(line(80, 3, 20, vec![]), 15, None, HostOptions::default(), 5);
+    // Pulses fall at 13 past every 20 and end 20 later: the one falling at 73 ends at 93, past the
+    // input up to 90 that the checkpoint after it had taken.
+    let host = || pulses_host_tail(Few(line(80, 3, 20, vec![]), 1), 20, HostOptions::default());
     let (mut all, [ap, aq]) = host();
     run_all(&mut all);
     let (mut h, [p, q]) = host();
@@ -1975,30 +818,22 @@ fn an_item_ending_past_a_checkpoints_input_is_kept_by_a_window_restored_from_it(
     h.set_keep(q, vec![]);
     h.keep_checkpoints(p, Keeping::new(1, usize::MAX)).unwrap();
     run_all(&mut h);
-    let span = |items: &std::collections::BTreeMap<Id, escapement_tickwave_decode::Item>,
-                w: Span|
-     -> Vec<_> {
-        (items.iter())
-            .filter(|(_, i)| i.start < w.end && i.end.is_none_or(|e| e > w.start))
-            .map(|(id, i)| (*id, i.end, i.fields.len()))
-            .collect()
-    };
     for start in 60..100 {
         let window = Span {
             start,
             end: start + 40,
         };
         let w = h.derive(p, window).unwrap();
-        if start == 76 {
-            assert_eq!(w.restored, Some(75));
+        if start == 91 {
+            assert_eq!(w.restored, Some(90));
         }
         let w = w.window;
         h.run_until(|h| win(h, w, q).settled() >= window.end)
             .unwrap();
         for (f, x) in [(ap, p), (aq, q)] {
-            let want = span(all.store(f).items(), window);
+            let want = meeting(all.store(f).items(), window);
             assert_eq!(
-                span(win(&h, w, x).store().items(), window),
+                meeting(win(&h, w, x).store().items(), window),
                 want,
                 "the window at {start}"
             );
@@ -2009,32 +844,6 @@ fn an_item_ending_past_a_checkpoints_input_is_kept_by_a_window_restored_from_it(
         h.store(p).items().is_empty() && h.store(q).items().is_empty(),
         "finished, the forward pass holds nothing past its spans"
     );
-}
-
-#[test]
-fn a_read_past_the_hosts_bound_ends_early_and_the_output_is_the_same() {
-    let gaps = vec![Span {
-        start: 300,
-        end: 420,
-    }];
-    let decoded = |options: HostOptions| {
-        let (mut h, [p, q]) = pulses_host(line(80, 3, 20, gaps.clone()), 1 << 20, None, options);
-        run_all(&mut h);
-        (
-            h.store(p).counts,
-            h.store(q).counts,
-            h.lost(p).to_vec(),
-            h.lost(q).to_vec(),
-        )
-    };
-    let want = decoded(HostOptions::default());
-    for ticks in [1, 2, 3, 50] {
-        assert_eq!(
-            decoded(options(|o| o.window_ticks = ticks)),
-            want,
-            "reads of {ticks} ticks"
-        );
-    }
 }
 
 /// Two bursts of pulses with a long silence between them and a long gap in it, and a silence to the
@@ -2052,9 +861,8 @@ fn quiet_line() -> Line {
     }
 }
 
-/// A line that notes each read's `from..upto`, and answers one longer than `.2` ticks with an
-/// error and an interruption by turns.
-struct Noted(Line, Arc<Mutex<Vec<(Tick, Tick)>>>, Tick);
+/// A line that notes each read's `from..upto`, its ticks `.2` long where it says.
+struct Noted(Line, Arc<Mutex<Vec<(Tick, Tick)>>>, Option<TickLength>);
 
 impl Source for Noted {
     fn window(
@@ -2062,20 +870,10 @@ impl Source for Noted {
         from: Tick,
         upto: Tick,
         most: usize,
-        cancel: &std::sync::atomic::AtomicBool,
+        cancel: &AtomicBool,
     ) -> Result<Option<Window>, SourceError> {
-        let mut reads = self.1.lock().unwrap();
-        reads.push((from, upto));
-        if upto.saturating_sub(from) <= self.2 {
-            return self.0.window(from, upto, most, cancel);
-        }
-        match reads.len() % 2 {
-            0 => {
-                cancel.store(true, Relaxed);
-                Ok(None)
-            }
-            _ => Err(SourceError::new(std::io::Error::other("cut off"))),
-        }
+        self.1.lock().unwrap().push((from, upto));
+        self.0.window(from, upto, most, cancel)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -2089,112 +887,84 @@ impl Source for Noted {
     fn fork(&self) -> Option<Box<dyn Source>> {
         Some(Box::new(Self(self.0.clone(), Arc::clone(&self.1), self.2)))
     }
-}
 
-#[test]
-fn filled_windows_take_fewer_reads_and_decode_the_same() {
-    let decoded = |step: Tick, fill: usize, longest: Tick| {
-        let reads = Arc::default();
-        let source = Noted(quiet_line(), Arc::clone(&reads), longest);
-        let o = options(|o| o.window_fill = fill);
-        let (mut h, [p, q]) = pulses_host(source, step, None, o);
-        run_all(&mut h);
-        let items = |a| format!("{:?}", h.store(a).items());
-        assert_eq!(h.store(p).items().len(), 20);
-        let n = reads.lock().unwrap().len();
-        (
-            (items(p), items(q), h.lost(p).to_vec(), h.lost(q).to_vec()),
-            n,
-        )
-    };
-    let (want, asked) = decoded(15, 0, Tick::MAX);
-    assert!(asked > 500_000 / 15);
-    for step in [15, 1000] {
-        for fill in [1, 3, 256] {
-            let (got, reads) = decoded(step, fill, Tick::MAX);
-            assert_eq!(got, want, "windows of {step} filled to {fill}");
-            assert!(
-                reads <= 90,
-                "{reads} reads, windows of {step} filled to {fill}"
-            );
-        }
-        // Where a read on fails or is interrupted, the window stands as its decoder asked for it.
-        let (got, _) = decoded(step, 256, step);
-        assert_eq!(got, want, "windows of {step}, no read on answered");
+    fn tick(&self) -> Option<TickLength> {
+        self.2
     }
 }
 
 #[test]
-fn a_filled_window_is_what_one_read_of_its_stretch_gives() {
-    let reply = |longest: Tick, o: HostOptions| {
-        let source = Noted(quiet_line(), Arc::default(), longest);
-        let (mut h, [p, _]) = pulses_host(source, 15, None, o);
-        h.turn(p).unwrap();
-        let w = h.take_io().unwrap().unwrap().window;
-        assert!(!h.interrupt(p).load(Relaxed), "lowered once acted on");
-        w
+fn a_silence_takes_one_read_however_long() {
+    let reads = Arc::default();
+    let source = Noted(quiet_line(), Arc::clone(&reads), None);
+    let (mut h, [p, _]) = pulses_host(source, HostOptions::default());
+    run_all(&mut h);
+    assert_eq!(h.store(p).items().len(), 20);
+    let reads = reads.lock().unwrap();
+    assert!(reads.len() <= 3, "{reads:?}");
+}
+
+/// A window chain reads on past its window for an item that ends there: 100 us, and twice as far
+/// each time that isn't enough.
+#[test]
+fn a_window_chain_reads_little_past_its_own_end() {
+    let us = TickLength {
+        num: 1,
+        den: 1_000_000,
     };
-    let whole = |upto: Tick| {
-        let read = quiet_line().window(0, upto, usize::MAX, &false.into());
-        read.unwrap().unwrap().events
-    };
-    let w = reply(Tick::MAX, options(|o| o.window_fill = 30));
-    assert!(
-        w.upto > 100_000,
-        "past the first burst and the silence: {}",
-        w.upto
-    );
-    assert_eq!(w.events, whole(w.upto));
-    // Interrupted as it reads on, it is as its decoder asked for it.
-    let w = reply(15, options(|o| o.window_fill = 30));
-    assert_eq!((w.upto, w.events), (15, whole(15)));
-    // It holds no more than one read may.
-    let bounded = |o: &mut HostOptions| (o.window_fill, o.window_ticks) = (30, 2);
-    assert_eq!(reply(Tick::MAX, options(bounded)).events, whole(30));
+    for (tick, past) in [(Some(us), 100), (None, 1 << 16)] {
+        let reads = Arc::default();
+        let source = Noted(quiet_line(), Arc::clone(&reads), tick);
+        let (mut h, [p, _]) = pulses_host(source, HostOptions::default());
+        run_all(&mut h);
+        reads.lock().unwrap().clear();
+        let window = Span {
+            start: 100,
+            end: 100_000,
+        };
+        h.derive(p, window).unwrap();
+        run_all(&mut h);
+        let reads = reads.lock().unwrap();
+        let furthest = reads.iter().map(|r| r.1).max().unwrap();
+        assert_eq!(furthest, window.end + past, "{reads:?}");
+    }
 }
 
 #[test]
-fn a_window_chain_fills_its_windows_no_further_than_its_own_end() {
+fn a_window_chain_reads_twice_as_far_past_its_end_each_time() {
+    // A pulse rises in the window and falls long after it, and a pair waits for its fall.
+    let line = Line {
+        initial: false,
+        edges: vec![500, 10_000_000],
+        gaps: vec![],
+        end: 10_000_100,
+    };
     let reads = Arc::default();
-    let source = Noted(quiet_line(), Arc::clone(&reads), Tick::MAX);
-    let (mut h, [p, _]) = pulses_host(source, 15, None, HostOptions::filling());
+    let source = Noted(line, Arc::clone(&reads), None);
+    let (mut h, [p, _]) = pulses_host(source, HostOptions::default());
     run_all(&mut h);
     reads.lock().unwrap().clear();
-    h.derive(
-        p,
-        Span {
-            start: 100,
-            end: 100_000,
-        },
-    )
-    .unwrap();
+    let window = Span {
+        start: 100,
+        end: 1_000,
+    };
+    h.derive(p, window).unwrap();
     run_all(&mut h);
     let reads = reads.lock().unwrap();
-    assert!(
-        reads.len() < 20,
-        "it reads on through the silence: {reads:?}"
-    );
-    let furthest = reads.iter().map(|r| r.1).max();
-    assert!(furthest <= Some(100_000 + 2 * 15), "{reads:?}");
+    let past: Vec<Tick> = reads.iter().map(|r| r.1 - window.end).collect();
+    let twice: Vec<Tick> = (16..).map(|k| 1 << k).take(past.len()).collect();
+    assert_eq!(past, twice);
+    assert!(past.len() > 5, "{past:?}");
 }
 
 #[test]
 fn two_live_window_chains_each_read_their_own_window() {
-    let (mut all, [ap, aq]) =
-        pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut all, [ap, aq]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     run_all(&mut all);
-    let (mut h, [p, q]) = pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     run_all(&mut h);
     let windows = [(300, 360), (900, 960)].map(|(start, end)| Span { start, end });
-    let span = |items: &std::collections::BTreeMap<Id, escapement_tickwave_decode::Item>,
-                w: Span|
-     -> Vec<_> {
-        (items.iter())
-            .filter(|(_, i)| i.start < w.end && i.end.is_none_or(|e| e > w.start))
-            .map(|(id, i)| (*id, i.end, i.fields.len()))
-            .collect()
-    };
     let [a, b] = windows.map(|w| h.derive(p, w).unwrap().window);
     h.run_until(|h| {
         win(h, a, q).settled() >= windows[0].end && win(h, b, q).settled() >= windows[1].end
@@ -2202,9 +972,9 @@ fn two_live_window_chains_each_read_their_own_window() {
     .unwrap();
     for (w, window) in [(a, windows[0]), (b, windows[1])] {
         for (f, x) in [(ap, p), (aq, q)] {
-            let want = span(all.store(f).items(), window);
+            let want = meeting(all.store(f).items(), window);
             assert!(!want.is_empty());
-            assert_eq!(span(win(&h, w, x).store().items(), window), want);
+            assert_eq!(meeting(win(&h, w, x).store().items(), window), want);
         }
     }
     h.retire(a);
@@ -2213,8 +983,8 @@ fn two_live_window_chains_each_read_their_own_window() {
         "the retired chain reads nothing"
     );
     assert_eq!(
-        span(win(&h, b, q).store().items(), windows[1]),
-        span(all.store(aq).items(), windows[1]),
+        meeting(win(&h, b, q).store().items(), windows[1]),
+        meeting(all.store(aq).items(), windows[1]),
         "the other chain is untouched"
     );
     // A third chain while the second is live: neither handle reads the other's runs.
@@ -2224,14 +994,14 @@ fn two_live_window_chains_each_read_their_own_window() {
     assert!(h.window_run(a, q).is_none());
     assert_ne!(win(&h, b, q).id(), win(&h, c, q).id());
     assert_eq!(
-        span(win(&h, c, q).store().items(), windows[0]),
-        span(all.store(aq).items(), windows[0])
+        meeting(win(&h, c, q).store().items(), windows[0]),
+        meeting(all.store(aq).items(), windows[0])
     );
 }
 
 #[test]
 fn retired_window_chains_leave_nothing_behind() {
-    let (mut h, [p, q]) = pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     run_all(&mut h);
     let first = h
@@ -2278,14 +1048,13 @@ fn retired_window_chains_leave_nothing_behind() {
 #[test]
 fn the_forward_pass_takes_a_turn_after_a_run_of_window_turns() {
     let alone = {
-        let (mut h, [p, q]) =
-            pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+        let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
         run_all(&mut h);
         (h.store(p).counts, h.store(q).counts)
     };
     let run = |window_turns| {
         let opts = options(|o| o.window_turns = window_turns);
-        let (mut h, [p, q]) = pulses_host(line(80, 3, 20, vec![]), 15, None, opts);
+        let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), opts);
         h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
         while h.consumed(p) < 1200 {
             h.step().unwrap();
@@ -2324,9 +1093,9 @@ fn the_forward_pass_takes_a_turn_after_a_run_of_window_turns() {
 
 #[test]
 fn a_window_ahead_of_the_forward_pass_is_provisional_until_the_pass_reaches_it() {
-    let (mut all, [_, aq]) = pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut all, [_, aq]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     run_all(&mut all);
-    let (mut h, [p, q]) = pulses_host(line(80, 3, 20, vec![]), 15, None, HostOptions::default());
+    let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     while h.consumed(p) < 300 {
         h.step().unwrap();
@@ -2335,13 +1104,6 @@ fn a_window_ahead_of_the_forward_pass_is_provisional_until_the_pass_reaches_it()
         start: 1000,
         end: 1100,
     };
-    let span =
-        |items: &std::collections::BTreeMap<Id, escapement_tickwave_decode::Item>| -> Vec<_> {
-            (items.iter())
-                .filter(|(_, i)| i.start < window.end && i.end.is_none_or(|e| e > window.start))
-                .map(|(id, i)| (*id, i.end, i.fields.len()))
-                .collect()
-        };
     let ahead = h.derive(p, window).unwrap();
     assert!(ahead.provisional && ahead.restored.is_none());
     let w = ahead.window;
@@ -2365,8 +1127,8 @@ fn a_window_ahead_of_the_forward_pass_is_provisional_until_the_pass_reaches_it()
     h.run_until(|h| win(h, w, q).settled() >= window.end)
         .unwrap();
     assert_eq!(
-        span(win(&h, w, q).store().items()),
-        span(all.store(aq).items()),
+        meeting(win(&h, w, q).store().items(), window),
+        meeting(all.store(aq).items(), window),
         "exact once the pass is past"
     );
 }
@@ -2376,100 +1138,33 @@ fn a_kind_declares_between_one_and_eight_lanes() {
     let add = |lanes| {
         let mut schema = toy_schema();
         schema.kinds[0] = schema.kinds[0].clone().with_lanes(lanes);
-        let mut h = Host::default();
-        h.add(
-            name("toy"),
-            definition("toy", schema),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(Swallow)),
-            &[],
-            all(),
-        )
-        .map(|_| ())
+        alone((*definition("toy", schema)).clone())
     };
     assert!(add(1).is_ok() && add(escapement_tickwave_decode::MAX_LANES).is_ok());
     for lanes in [0, escapement_tickwave_decode::MAX_LANES + 1] {
+        let refused = add(lanes);
         assert!(
-            matches!(
-                add(lanes),
-                Err(BindError::Schema(SchemaError::Lanes { .. }))
-            ),
+            matches!(refused, Err(BindError::Schema(SchemaError::Lanes { .. }))),
             "{lanes} lanes"
         );
     }
 }
 
 #[test]
-fn window_size_does_not_change_the_output() {
-    let gaps = vec![
-        Span {
-            start: 101,
-            end: 130,
-        },
-        Span {
-            start: 300,
-            end: 301,
-        },
-    ];
-    let digest = |step| {
-        let (mut h, [p, q]) = pulses_host(
-            line(30, 3, 20, gaps.clone()),
-            step,
-            None,
-            HostOptions::default(),
-        );
+fn the_size_of_a_read_does_not_change_the_output() {
+    let gaps = [(101, 130), (300, 301), (900, 1020)].map(|(start, end)| Span { start, end });
+    let decoded = |most| {
+        let source = Few(line(80, 3, 20, gaps.to_vec()), most);
+        let (mut h, [p, q]) = pulses_host(source, HostOptions::default());
         run_all(&mut h);
-        (h.store(p).counts, h.store(q).counts, h.lost(p).to_vec())
+        let items = |a| format!("{:?}", h.store(a).items());
+        let of = |a| (items(a), h.store(a).counts, h.lost(a).to_vec());
+        (of(p), of(q))
     };
-    let want = digest(1000);
-    for step in [1, 7, 20, 64] {
-        assert_eq!(digest(step), want, "windows of {step}");
+    let want = decoded(1 << 20);
+    for most in [1, 2, 3, 50] {
+        assert_eq!(decoded(most), want, "reads of {most} ticks");
     }
-}
-
-#[test]
-fn a_decoder_that_leaves_its_deliveries_waits_for_new_input_instead_of_spinning() {
-    struct Idle(Arc<std::sync::atomic::AtomicUsize>);
-    impl Decoder for Idle {
-        fn turn(&mut self, _: &mut Exchange<'_>) -> Pause {
-            self.0.fetch_add(1, Relaxed);
-            Pause::Input
-        }
-    }
-    let (mut h, [p, _]) = pulses_host(line(6, 3, 20, vec![]), 35, None, HostOptions::default());
-    let turns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = turns.clone();
-    h.add(
-        name("idle"),
-        stacked(
-            "idle",
-            toy_schema(),
-            UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"]),
-        ),
-        InputSpec::Upstream(p),
-        Box::new(move |_, _| Box::new(Idle(count.clone()))),
-        &[],
-        all(),
-    )
-    .unwrap();
-    let mut steps = 0;
-    while h.step().unwrap() {
-        steps += 1;
-        assert!(
-            steps < 1000,
-            "the host keeps running a decoder that took nothing"
-        );
-    }
-    assert_eq!(h.finished(p), Some(130));
-    let upstream = h.store(p).counts;
-    assert!(
-        turns.load(Relaxed) as u64 <= upstream.closes + 8,
-        "one turn per arrival, not per step: {} turns",
-        turns.load(Relaxed)
-    );
 }
 
 #[test]
@@ -2477,19 +1172,7 @@ fn names_and_phrases_have_bounds_of_their_own() {
     let add = |schema: Schema| {
         let mut def = (*toy()).clone();
         def.schema = schema;
-        Host::default()
-            .add(
-                name("toy"),
-                Arc::new(def),
-                InputSpec::Wire {
-                    source: Box::new(Nothing::default()),
-                    local: None,
-                },
-                Box::new(|_, _| Box::new(script(vec![]))),
-                &[],
-                all(),
-            )
-            .err()
+        alone(def).err()
     };
     let long = |n: usize| "x".repeat(n);
     let mut s = toy_schema();
@@ -2548,34 +1231,6 @@ fn a_source_error_keeps_the_recordings_error_as_its_source() {
     );
 }
 
-/// A source with nothing on it and `.0` its ports, true where one has a channel, its ticks `.1`
-/// long where it says.
-struct Ports(Vec<bool>, Option<TickLength>);
-
-impl Source for Ports {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        _: usize,
-        _: &std::sync::atomic::AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        Ok(Some(Window::new(from, upto)))
-    }
-
-    fn binding(&self) -> escapement_tickwave_decode::Binding {
-        escapement_tickwave_decode::Binding::new([])
-    }
-
-    fn ports(&self) -> Vec<bool> {
-        self.0.clone()
-    }
-
-    fn tick(&self) -> Option<TickLength> {
-        self.1
-    }
-}
-
 fn configured(settings: Vec<SettingDecl>) -> Arc<Definition> {
     Arc::new(
         Definition::new("set", 1, pulses_schema())
@@ -2594,7 +1249,7 @@ fn three() -> Vec<SettingDecl> {
     ]
 }
 
-/// The bound a decoder of `def` is made with, given `settings` on a source of `ports`.
+/// What a decoder of `def` is bound with, given `settings` on a source of `ports`.
 fn bound(
     def: Arc<Definition>,
     ports: Vec<bool>,
@@ -2610,27 +1265,13 @@ fn bound_at(
     settings: &[(&str, Setting)],
     tick: Option<TickLength>,
 ) -> Result<Bound, BindError> {
-    let seen = Arc::new(Mutex::new(None));
-    let s = seen.clone();
-    Host::default().add(
-        name("set"),
-        def,
-        InputSpec::Wire {
-            source: Box::new(Ports(ports, tick)),
-            local: None,
-        },
-        Box::new(move |b, _| {
-            *s.lock().unwrap() = Some(b.clone());
-            Box::new(Swallow)
-        }),
-        settings,
-        all(),
-    )?;
-    Ok(seen.lock().unwrap().take().expect("the decoder was made"))
+    let mut h = Host::default();
+    let a = swallow(&mut h, "set", def, on_wire(Nothing(ports, tick)), settings)?;
+    Ok(h.settings(a).clone())
 }
 
 #[test]
-fn a_decoder_is_made_with_the_settings_given_by_name_and_the_rest_at_their_defaults() {
+fn a_decoder_is_bound_with_the_settings_given_by_name_and_the_rest_at_their_defaults() {
     let (cycles, edge, assume) = (SettingId(0), SettingId(1), SettingId(2));
     let given = [
         ("edge", Setting::Name(name("fall"))),
@@ -2695,6 +1336,7 @@ const NS: TickLength = TickLength {
     num: 1,
     den: 1_000_000_000,
 };
+
 const MHZ_150: TickLength = TickLength {
     num: 1,
     den: 150_000_000,
@@ -2965,56 +1607,31 @@ fn a_decimal_setting_binds_in_units_of_its_places() {
     }
 }
 
+/// `root` on a source of `ports` whose ticks are `tick` long, `mid` stacked on it, and `top`,
+/// defined as `def`, on `mid`.
+fn three_deep(
+    ports: Vec<bool>,
+    tick: Option<TickLength>,
+    def: Definition,
+    settings: &[(&str, Setting)],
+) -> Result<(Host, AnalysisId), BindError> {
+    let mut h = Host::default();
+    let source = on_wire(Nothing(ports, tick));
+    let root = swallow(&mut h, "root", configured(vec![]), source, &[])?;
+    let any = || UpstreamDecl::new("in", Mode::Completed);
+    let mid = stacked("mid", pulses_schema(), any());
+    let mid = swallow(&mut h, "mid", mid, InputSpec::Upstream(root), &[])?;
+    let def = Arc::new(def.with_inputs([any()]));
+    let top = swallow(&mut h, "top", def, InputSpec::Upstream(mid), settings)?;
+    Ok((h, top))
+}
+
 #[test]
 fn a_stacked_analysis_binds_times_in_its_chains_ticks_and_so_does_a_rebinding() {
-    let mut h = Host::default();
-    let swallow = || -> escapement_tickwave_decode::Factory { Box::new(|_, _| Box::new(Swallow)) };
-    let source = InputSpec::Wire {
-        source: Box::new(Ports(vec![true, true], Some(MHZ_150))),
-        local: None,
-    };
-    let root = h
-        .add(
-            name("root"),
-            configured(vec![]),
-            source,
-            swallow(),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let seen = Arc::new(Mutex::new(None));
-    let s = seen.clone();
-    let input = || UpstreamDecl::new("in", Mode::Completed);
-    let mid = stacked("mid", pulses_schema(), input());
-    let mid = h
-        .add(
-            name("mid"),
-            mid,
-            InputSpec::Upstream(root),
-            swallow(),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let def = Definition::new("top", 1, pulses_schema())
-        .with_inputs([input()])
-        .with_settings(timed());
-    let factory: escapement_tickwave_decode::Factory = Box::new(move |b, _| {
-        *s.lock().unwrap() = Some(b.clone());
-        Box::new(Swallow)
-    });
+    let def = Definition::new("top", 1, pulses_schema()).with_settings(timed());
     let given = [("gap", Setting::Time(Time::ns(50)))];
-    let top = h.add(
-        name("top"),
-        Arc::new(def),
-        InputSpec::Upstream(mid),
-        factory,
-        &given,
-        all(),
-    );
-    let top = top.unwrap();
-    let b = seen.lock().unwrap().take().expect("the decoder was made");
+    let (mut h, top) = three_deep(vec![true, true], Some(MHZ_150), def, &given).unwrap();
+    let b = h.settings(top);
     assert_eq!(
         (b.time(SettingId(0)), b.time(SettingId(1))),
         (Some(3_000_000), Some(8))
@@ -3022,13 +1639,7 @@ fn a_stacked_analysis_binds_times_in_its_chains_ticks_and_so_does_a_rebinding() 
     assert_eq!(b.tick(), Some(MHZ_150));
     h.rebind(top, &[("gap", Setting::Name(name("40 ns")))])
         .unwrap();
-    run_all(&mut h);
-    let b = seen
-        .lock()
-        .unwrap()
-        .take()
-        .expect("the decoder was made again");
-    assert_eq!(b.time(SettingId(1)), Some(6));
+    assert_eq!(h.settings(top).time(SettingId(1)), Some(6));
 }
 
 #[test]
@@ -3164,23 +1775,11 @@ fn a_definition_whose_settings_or_ports_clash_is_refused() {
 
 #[test]
 fn an_upstream_binds_to_the_input_naming_its_definition_and_the_decoder_is_told_which() {
-    let (mut h, [p, _]) = pulses_host(line(1, 2, 10, vec![]), 100, None, HostOptions::default());
-    let picked = Arc::new(Mutex::new(vec![]));
+    let (mut h, [p, _]) = pulses_host(line(1, 2, 10, vec![]), HostOptions::default());
     let mut add = |n: &'static str, inputs: Vec<InputDecl>| {
         let def = Definition::new("pairs", 1, pairs_schema()).with_inputs(inputs);
-        let got = picked.clone();
-        let factory: escapement_tickwave_decode::Factory = Box::new(move |b: &Bound, _| {
-            got.lock().unwrap().push(b.input());
-            Box::new(Swallow)
-        });
-        h.add(
-            name(n),
-            Arc::new(def),
-            InputSpec::Upstream(p),
-            factory,
-            &[],
-            all(),
-        )
+        let a = swallow(&mut h, n, Arc::new(def), InputSpec::Upstream(p), &[])?;
+        Ok(h.settings(a).input())
     };
     let named = |port: &'static str, from: &'static str| {
         InputDecl::Upstream(
@@ -3192,70 +1791,46 @@ fn an_upstream_binds_to_the_input_naming_its_definition_and_the_decoder_is_told_
     let any =
         || InputDecl::Upstream(UpstreamDecl::new("any", Mode::Completed).with_kinds(["pulse"]));
     // The input naming "pulses" wins over one taking any, wherever each sits.
-    add(
-        "a",
-        vec![
-            InputDecl::Wire,
-            any(),
-            named("other", "jtag"),
-            named("in", "pulses"),
-        ],
-    )
-    .unwrap();
+    let inputs = vec![
+        InputDecl::Wire,
+        any(),
+        named("other", "jtag"),
+        named("in", "pulses"),
+    ];
+    assert_eq!(add("a", inputs), Ok(InputId(3)));
     // With none naming it, the first taking any.
-    add("b", vec![named("other", "jtag"), any()]).unwrap();
-    assert_eq!(*picked.lock().unwrap(), vec![InputId(3), InputId(1)]);
+    let inputs = vec![named("other", "jtag"), any()];
+    assert_eq!(add("b", inputs), Ok(InputId(1)));
     assert_eq!(
-        add("c", vec![InputDecl::Wire, named("other", "jtag")]).unwrap_err(),
-        BindError::NotAnInput {
+        add("c", vec![InputDecl::Wire, named("other", "jtag")]),
+        Err(BindError::NotAnInput {
             upstream: name("pulses"),
             definition: name("pulses")
-        }
+        })
     );
     // A wire binding of a decoder that only stacks.
     let stacked_only = Definition::new("pairs", 1, pairs_schema()).with_inputs([any()]);
-    let wire = h.add(
-        name("d"),
-        Arc::new(stacked_only),
-        InputSpec::Wire {
-            source: Box::new(Nothing::default()),
-            local: None,
-        },
-        Box::new(|_, _| Box::new(Swallow)),
-        &[],
-        all(),
-    );
-    assert_eq!(wire.unwrap_err(), BindError::NoWireInput);
+    assert_eq!(alone(stacked_only), Err(BindError::NoWireInput));
 }
 
 /// A stacked binding refused for its settings leaves the host as it was, and the host runs on.
 #[test]
 fn a_refused_stacked_binding_leaves_its_upstream_as_it_was() {
-    let (mut h, [p, q]) = pulses_host(line(1, 2, 10, vec![]), 100, None, HostOptions::default());
-    let def = Definition::new("set", 1, pulses_schema()).with_inputs([UpstreamDecl::new(
-        "in",
-        Mode::Completed,
-    )
-    .with_kinds(["pulse"])]);
-    let refused = h.add(
-        name("stacked"),
-        Arc::new(def),
-        InputSpec::Upstream(p),
-        Box::new(|_, _| Box::new(Swallow)),
-        &[("none", Setting::Flag(true))],
-        all(),
-    );
+    let (mut h, [p, q]) = pulses_host(line(1, 2, 10, vec![]), HostOptions::default());
+    let input = UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"]);
+    let def = stacked("set", pulses_schema(), input);
+    let given = [("none", Setting::Flag(true))];
     assert_eq!(
-        refused.unwrap_err(),
-        BindError::UnknownSetting(name("none"))
+        swallow(&mut h, "stacked", def, InputSpec::Upstream(p), &given),
+        Err(BindError::UnknownSetting(name("none")))
     );
-    h.run_until(|_| false).unwrap();
+    run_all(&mut h);
     assert!(h.finished(p).is_some() && h.finished(q).is_some());
 }
 
 #[test]
 fn a_setting_for_some_inputs_is_refused_on_the_others() {
-    let (mut h, [p, _]) = pulses_host(line(1, 2, 10, vec![]), 100, None, HostOptions::default());
+    let (mut h, [p, _]) = pulses_host(line(1, 2, 10, vec![]), HostOptions::default());
     let def = Arc::new(
         Definition::new("set", 1, pulses_schema())
             .with_inputs([
@@ -3268,15 +1843,8 @@ fn a_setting_for_some_inputs_is_refused_on_the_others() {
                 SettingDecl::flag("edge", false).for_inputs([InputId(0)]),
             ]),
     );
-    let mut add = |n: &'static str, settings: &[(&str, Setting)]| {
-        h.add(
-            name(n),
-            def.clone(),
-            InputSpec::Upstream(p),
-            Box::new(|_, _| Box::new(Swallow)),
-            settings,
-            all(),
-        )
+    let mut add = |n, settings: &[(&str, Setting)]| {
+        swallow(&mut h, n, def.clone(), InputSpec::Upstream(p), settings)
     };
     let edge = [("edge", Setting::Flag(true))];
     assert_eq!(
@@ -3294,29 +1862,11 @@ fn a_setting_for_some_inputs_is_refused_on_the_others() {
 
 #[test]
 fn a_checkpoint_restores_only_where_the_settings_are_the_same() {
-    let host = |cycles: i64| {
-        let def = Arc::new(
-            Definition::new("pulses", 1, pulses_schema())
-                .with_ports(["line"])
-                .with_settings(vec![SettingDecl::int("cycles", 1..=4, 1)]),
-        );
-        let mut h = Host::default();
-        let p = h
-            .add(
-                name("pulses"),
-                def,
-                InputSpec::Wire {
-                    source: Box::new(line(20, 3, 20, vec![])),
-                    local: None,
-                },
-                Box::new(|_, local| Box::new(Pulses::new(local, 15))),
-                &[("cycles", Setting::Int(cycles))],
-                all(),
-            )
-            .unwrap();
-        (h, p)
+    let host = |tail| {
+        let source = Few(line(20, 3, 20, vec![]), 1);
+        pulses_host_tail(source, tail, HostOptions::default())
     };
-    let (mut h, p) = host(2);
+    let (mut h, [p, _]) = host(2);
     h.run_until(|h| h.consumed(p) >= 100).unwrap();
     let cut = h.checkpoint(p).unwrap();
     assert!(host(2).0.restore(&cut).is_ok());
@@ -3337,19 +1887,7 @@ fn a_label_that_shows_a_field_its_kind_does_not_declare_is_refused() {
                 .with_labels(labels),
         ])
     };
-    let add = |schema: Schema| {
-        Host::default().add(
-            name("a"),
-            Arc::new(Definition::new("a", 1, schema).with_ports(["line"])),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(Swallow)),
-            &[],
-            all(),
-        )
-    };
+    let add = |schema| alone((*definition("a", schema)).clone());
     let label = escapement_tickwave_decode::Label::default;
     assert!(add(schema(vec![label().text("n ").field(FieldId(0))])).is_ok());
     assert!(matches!(
@@ -3381,19 +1919,7 @@ fn a_label_that_shows_a_linked_items_field_names_one_own_kind_and_a_field_of_it(
             ]),
         ])
     };
-    let add = |schema: Schema| {
-        Host::default().add(
-            name("a"),
-            Arc::new(Definition::new("a", 1, schema).with_ports(["line"])),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(Swallow)),
-            &[],
-            all(),
-        )
-    };
+    let add = |schema| alone((*definition("a", schema)).clone());
     let to = |kinds: &[&'static str]| {
         let to = kinds.iter().map(|k| LinkTo::Own(name(k))).collect();
         vec![LinkDecl::new("group", to)]
@@ -3423,19 +1949,7 @@ fn a_kind_reads_as_text_from_a_field_of_bytes_it_declares() {
                 .with_text(FieldId(text)),
         ])
     };
-    let add = |schema: Schema| {
-        Host::default().add(
-            name("a"),
-            Arc::new(Definition::new("a", 1, schema).with_ports(["line"])),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(Swallow)),
-            &[],
-            all(),
-        )
-    };
+    let add = |schema| alone((*definition("a", schema)).clone());
     assert!(add(schema(FieldType::Word { bits: 8 }, 0)).is_ok());
     assert!(add(schema(FieldType::Bits { max: 64 }, 0)).is_ok());
     for (ty, at) in [
@@ -3450,60 +1964,11 @@ fn a_kind_reads_as_text_from_a_field_of_bytes_it_declares() {
     }
 }
 
-/// Pulses on `line`, and pairs stacked on them (`pairs_on`).
-fn offset_host(line: Line) -> (Host, [AnalysisId; 2]) {
-    let (mut h, p) = pulses_alone(line);
-    let q = pairs_on(&mut h, p);
-    (h, [p, q])
-}
-
-/// Pairs stacked on `p`, their widths grown by their `add` setting.
-fn pairs_on(h: &mut Host, p: AnalysisId) -> AnalysisId {
-    let def = Arc::new(
-        Definition::new("pairs", 1, pairs_schema())
-            .with_inputs([UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"])])
-            .with_settings(vec![SettingDecl::int("add", 0..=100, 0)]),
-    );
-    h.add(
-        name("pairs"),
-        def,
-        InputSpec::Upstream(p),
-        Box::new(|b, _| {
-            let add = b.int(SettingId(0)).and_then(|a| u64::try_from(a).ok());
-            Box::new(Pairs {
-                add: add.unwrap_or(0),
-                ..Pairs::default()
-            })
-        }),
-        &[],
-        all(),
-    )
-    .unwrap()
-}
-
-fn pulses_alone(line: Line) -> (Host, AnalysisId) {
-    let mut h = Host::default();
-    let p = h
-        .add(
-            name("pulses"),
-            definition("pulses", pulses_schema()),
-            InputSpec::Wire {
-                source: Box::new(line),
-                local: None,
-            },
-            Box::new(|_, local| Box::new(Pulses::new(local, 15))),
-            &[],
-            all(),
-        )
-        .unwrap();
-    (h, p)
-}
-
 /// A stacked run takes its upstream's output as it comes, so only a wire analysis's chain is
 /// sought or replaced; with no checkpoint, it starts again where its forward run did.
 #[test]
 fn only_a_wire_analysis_is_sought_or_replaced() {
-    let (mut h, [p, q]) = offset_host(line(40, 3, 20, vec![]));
+    let (mut h, [p, q]) = pulses_host(line(40, 3, 20, vec![]), HostOptions::default());
     run_all(&mut h);
     assert!(matches!(h.seek(q, 100), Err(CheckpointError::NotARoot(_))));
     assert!(matches!(
@@ -3517,69 +1982,37 @@ fn only_a_wire_analysis_is_sought_or_replaced() {
         source: Box::new(line(40, 3, 20, vec![])),
         local: Some(500),
     };
-    let pulses = Box::new(|_: &Bound, local| Box::new(Pulses::new(local, 15)) as Box<dyn Decoder>);
-    let p = h
-        .add(
-            name("pulses"),
-            definition("pulses", pulses_schema()),
-            input,
-            pulses,
-            &[],
-            all(),
-        )
-        .unwrap();
+    let def = Arc::new(Pulses::definition());
+    let pulses = run::edges::<Pulses>().factory;
+    let p = h.add(name("pulses"), def, input, pulses, &[], all());
+    let p = p.unwrap();
     run_all(&mut h);
     assert_eq!(h.seek(p, 0), Ok(Seek::FromStart));
     assert_eq!(h.consumed(p), 500);
 }
 
-#[test]
-fn a_turn_takes_a_delivery_whatever_its_budget_says() {
-    let mut h = Host::new(options(|o| o.turn_deliveries = 0));
-    let input = InputSpec::Wire {
-        source: Box::new(line(40, 3, 20, vec![])),
-        local: None,
-    };
-    let pulses = Box::new(|_: &Bound, local| Box::new(Pulses::new(local, 15)) as Box<dyn Decoder>);
-    let p = h
-        .add(
-            name("pulses"),
-            definition("pulses", pulses_schema()),
-            input,
-            pulses,
-            &[],
-            all(),
-        )
-        .unwrap();
-    let q = pairs_on(&mut h, p);
-    for _ in 0..100_000 {
-        if !h.step().unwrap() {
-            break;
-        }
-    }
-    assert!(!h.runnable(q));
-    assert!(widths(h.store(q)).len() > 10);
-}
-
 /// A checkpoint restores only onto a chain reading the same input as the one it was taken of.
 #[test]
 fn a_checkpoint_restores_only_onto_a_chain_reading_the_same_input() {
-    let (mut h, [p, _]) = offset_host(line(40, 3, 20, vec![]));
+    let (mut h, [p, _]) = pulses_host(Few(line(40, 3, 20, vec![]), 1), HostOptions::default());
     for _ in 0..20 {
         h.step().unwrap();
     }
     let cut = h.checkpoint(p).unwrap();
-    let (mut same, _) = offset_host(line(40, 3, 20, vec![]));
+    let (mut same, _) = pulses_host(Few(line(40, 3, 20, vec![]), 1), HostOptions::default());
     assert!(same.restore(&cut).is_ok());
-    let (mut other, _) = offset_host(line(40, 3, 21, vec![]));
-    assert_eq!(
-        other.restore(&cut).err(),
-        Some(CheckpointError::Incompatible)
-    );
+    let (mut other, [p, _]) = pulses_host(line(40, 3, 21, vec![]), HostOptions::default());
+    let refused = Some(CheckpointError::Incompatible);
+    assert_eq!(other.restore(&cut).err(), refused);
+    let window = Span {
+        start: 300,
+        end: 400,
+    };
+    assert_eq!(other.derive_from(p, window, &cut).err(), refused);
 }
 
 /// Each item's id and width, in id order.
-fn widths(store: &escapement_tickwave_decode::Store) -> Vec<(Id, u64)> {
+fn widths(store: &Store) -> Vec<(Id, u64)> {
     (store.items().values())
         .map(|i| match i.field(WIDTH).map(|f| &f.value) {
             Some(&Value::Word { value, .. }) => (i.id, value),
@@ -3593,7 +2026,7 @@ fn widths(store: &escapement_tickwave_decode::Store) -> Vec<(Id, u64)> {
 /// kept or derived under the old settings goes.
 #[test]
 fn a_rebound_analysis_decodes_its_chain_again_with_its_new_settings() {
-    let (mut h, [p, q]) = offset_host(line(40, 3, 20, vec![]));
+    let (mut h, [p, q]) = pulses_host(Few(line(40, 3, 20, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     run_all(&mut h);
     let before = widths(h.store(q));
@@ -3631,7 +2064,7 @@ fn a_rebound_analysis_decodes_its_chain_again_with_its_new_settings() {
 
 #[test]
 fn a_refused_rebinding_changes_nothing() {
-    let (mut h, [p, q]) = offset_host(line(40, 3, 20, vec![]));
+    let (mut h, [p, q]) = pulses_host(Few(line(40, 3, 20, vec![]), 1), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     run_all(&mut h);
     let w = h
@@ -3667,12 +2100,12 @@ fn a_refused_rebinding_changes_nothing() {
 /// decoding again; on one that has not run, nothing restarts.
 #[test]
 fn an_analysis_added_on_a_chain_under_way_decodes_it_from_the_start() {
-    let line = || line(40, 3, 20, vec![]);
-    let (mut whole, [_, wq]) = offset_host(line());
+    let line = || Few(common::line(40, 3, 20, vec![]), 1);
+    let (mut whole, [_, wq]) = pulses_host(line(), HostOptions::default());
     run_all(&mut whole);
     let want = widths(whole.store(wq));
 
-    let (mut h, p) = pulses_alone(line());
+    let (mut h, p) = pulses_alone(line(), HostOptions::default());
     h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
     run_all(&mut h);
     let window = Span {
@@ -3699,7 +2132,7 @@ fn an_analysis_added_on_a_chain_under_way_decodes_it_from_the_start() {
             .is_empty()
     );
 
-    let (mut h, p) = pulses_alone(line());
+    let (mut h, p) = pulses_alone(line(), HostOptions::default());
     let rp = h.run_id(p);
     pairs_on(&mut h, p);
     assert_eq!(h.run_id(p), rp, "nothing had run");
@@ -3756,43 +2189,10 @@ fn a_measure_reads_a_wire_port_of_its_decoder_under_the_contract_that_adds_it() 
     );
 }
 
-/// `root` on a source of `ports`, `mid` stacked on it, and `top` on `mid` with its pulse
-/// measuring `port`.
+/// A decoder on two others above a source of `ports`, its pulse measuring `port`.
 fn measured_chain(ports: Vec<bool>, port: &'static str) -> Result<(), BindError> {
-    let mut h = Host::default();
-    let swallow = || -> escapement_tickwave_decode::Factory { Box::new(|_, _| Box::new(Swallow)) };
-    let source = InputSpec::Wire {
-        source: Box::new(Ports(ports, None)),
-        local: None,
-    };
-    let root = h.add(
-        name("root"),
-        configured(vec![]),
-        source,
-        swallow(),
-        &[],
-        all(),
-    )?;
-    let input = || UpstreamDecl::new("in", Mode::Completed);
-    let mid = stacked("mid", pulses_schema(), input());
-    let mid = h.add(
-        name("mid"),
-        mid,
-        InputSpec::Upstream(root),
-        swallow(),
-        &[],
-        all(),
-    )?;
-    let top = Arc::new(Definition::new("top", 1, measuring(port)).with_inputs([input()]));
-    h.add(
-        name("top"),
-        top,
-        InputSpec::Upstream(mid),
-        swallow(),
-        &[],
-        all(),
-    )?;
-    Ok(())
+    let def = Definition::new("top", 1, measuring(port));
+    three_deep(ports, None, def, &[]).map(drop)
 }
 
 #[test]
@@ -3931,7 +2331,7 @@ fn a_binding_that_leaves_out_a_port_a_kind_measures_is_refused() {
 }
 
 /// What an item holds besides its elements, to compare items handed over with items kept.
-fn whole(i: &escapement_tickwave_decode::Item) -> String {
+fn whole(i: &Item) -> String {
     format!(
         "{:?}",
         (
@@ -3955,7 +2355,7 @@ fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
         l
     };
     // Each pulse ends 5 past its fall, so some end past the input a checkpoint has taken.
-    let host = || pulses_host_tail(input(), 15, None, HostOptions::default(), 5);
+    let host = || pulses_host_tail(Few(input(), 1), 5, HostOptions::default());
     let (mut all, [ap, aq]) = host();
     run_all(&mut all);
     let want = |a| -> Vec<String> { all.store(a).items().values().map(whole).collect() };
@@ -3981,7 +2381,7 @@ fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
             got_p.extend(h.handed(p));
             got_q.extend(h.handed(q));
         }
-        let sorted = |mut v: Vec<escapement_tickwave_decode::Item>| {
+        let sorted = |mut v: Vec<Item>| {
             assert!(v.iter().all(|i| i.end.is_some() && i.status.is_some()));
             v.sort_by_key(|i| i.id);
             v.iter().map(whole).collect::<Vec<_>>()
@@ -4035,256 +2435,19 @@ fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
     assert!(off.handed(o).is_empty(), "nothing where it is not asked");
 }
 
-fn child_deliveries(provisional: bool) -> Vec<(char, Tick)> {
-    struct Log(Arc<Mutex<Vec<(char, Tick)>>>);
-    impl Decoder for Log {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            let mut log = self.0.lock().unwrap();
-            while let Some(d) = ex.receive() {
-                match d {
-                    Delivery::Item { item, .. } => log.push(('I', item.start)),
-                    Delivery::Frontier { settled, .. } => log.push(('F', settled)),
-                    _ => {}
-                }
-            }
-            Pause::Input
-        }
-    }
-
-    let mut h = Host::default();
-    let child = Id::new(CHILD, 20);
-    let a = h
-        .add(
-            name("toy"),
-            toy(),
-            InputSpec::Wire {
-                source: Box::new(line(10, 3, 20, vec![])),
-                local: None,
-            },
-            Box::new(move |_, _| {
-                Box::new(script(vec![
-                    vec![Act::Request(1, 100)],
-                    vec![
-                        Act::TakeReply,
-                        Act::Emit(open(frame(10), 10)),
-                        Act::Emit(Op::Open {
-                            id: child,
-                            parent: Some(frame(10)),
-                            start: 20,
-                        }),
-                        Act::Frontier(50),
-                    ],
-                    vec![Act::Emit(close(child, 40))],
-                    vec![Act::Emit(close(frame(10), 60)), Act::Frontier(70)],
-                ]))
-            }),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let log = Arc::new(Mutex::new(Vec::new()));
-    for kind in ["frame", "child"] {
-        let events = if kind == "child" {
-            log.clone()
-        } else {
-            Arc::default()
-        };
-        h.add(
-            name(kind),
-            stacked(
-                kind,
-                toy_schema(),
-                UpstreamDecl::new("in", Mode::Completed).with_kinds([kind]),
-            ),
-            InputSpec::Upstream(a),
-            Box::new(move |_, _| Box::new(Log(events.clone()))),
-            &[],
-            all(),
-        )
-        .unwrap();
-    }
-    if provisional {
-        h.hold(a, true).unwrap();
-        assert!(h.derive(a, Span { start: 1, end: 65 }).unwrap().provisional);
-    }
-    run_all(&mut h);
-    log.lock().unwrap().clone()
-}
-
-#[test]
-fn provisional_settlement_follows_each_subscribers_own_items_in_order() {
-    assert_eq!(
-        child_deliveries(true),
-        [('F', 20), ('I', 20), ('F', 50), ('F', 70)]
-    );
-}
-
-#[test]
-fn forward_settlement_still_waits_for_the_open_parent() {
-    assert_eq!(child_deliveries(false), [('F', 10), ('I', 20), ('F', 70)]);
-}
-
-/// What a stacked analysis received: each piece's op, and each completed item.
-#[derive(Default)]
-struct Received {
-    ops: Vec<Op>,
-    items: Vec<escapement_tickwave_decode::Completed>,
-}
-
-struct Receives(Arc<Mutex<Received>>);
-
-impl Decoder for Receives {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        while let Some(d) = ex.receive() {
-            let mut got = self.0.lock().unwrap();
-            match d {
-                Delivery::Piece { piece, .. } => got.ops.push(piece.op().clone()),
-                Delivery::Item { item, .. } => got.items.push(*item),
-                _ => {}
-            }
-        }
-        if ex.more() { Pause::Work } else { Pause::Input }
-    }
-}
-
 const BEFORE_READS: Contract = Contract { major: 1, minor: 1 };
-
-/// A frame with a word, a name and a phase field the probe drives, one batch.
-fn driven_frame() -> Vec<Op> {
-    let f = frame(10);
-    vec![
-        open(f, 10),
-        set(f, V, Value::Word { value: 7, bits: 8 }),
-        set(f, N, Value::Name(1)),
-        Op::Set {
-            id: f,
-            field: P,
-            value: Value::Phase,
-            span: Some(Span { start: 10, end: 20 }),
-            driver: Some(Role(0)),
-        },
-        close(f, 20),
-    ]
-}
-
-/// An input of contract 1.2 receives no driver, and one that names the fields it reads of a kind
-/// receives only those: as pieces and as completed items, and whether or not another input of
-/// the same analysis takes drivers. The analysis's own items keep theirs.
-#[test]
-fn an_input_receives_the_fields_it_reads_and_from_contract_1_2_no_drivers() {
-    let p_driven = |driver| Op::Set {
-        id: frame(10),
-        field: P,
-        value: Value::Phase,
-        span: Some(Span { start: 10, end: 20 }),
-        driver,
-    };
-    let undriven = |ops: Vec<Op>| -> Vec<Op> {
-        (ops.into_iter())
-            .map(|op| match op {
-                Op::Set {
-                    driver: Some(_), ..
-                } => p_driven(None),
-                op => op,
-            })
-            .collect()
-    };
-    let fields = |c: &escapement_tickwave_decode::Completed| -> Vec<(FieldId, Option<Role>)> {
-        c.fields.iter().map(|f| (f.field, f.driver)).collect()
-    };
-    // Every input together, some taking drivers; then those of 1.2 alone.
-    for mixed in [true, false] {
-        let (mut h, a) = toy_host(vec![], HostOptions::default());
-        let mut add = |n: &'static str, input: UpstreamDecl, contract: Contract| {
-            let got = Arc::new(Mutex::new(Received::default()));
-            let g = got.clone();
-            let def = Definition::new(n, 1, toy_schema())
-                .with_inputs([input])
-                .with_contract(contract);
-            h.add(
-                name(n),
-                Arc::new(def),
-                InputSpec::Upstream(a),
-                Box::new(move |_, _| Box::new(Receives(g.clone()))),
-                &[],
-                all(),
-            )
-            .unwrap();
-            got
-        };
-        let pieces = || UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]);
-        let completed = || UpstreamDecl::new("in", Mode::Completed).with_kinds(["frame"]);
-        let every = add("every", pieces(), CONTRACT);
-        let word = add("word", pieces().with_fields("frame", ["v"]), CONTRACT);
-        let named = add(
-            "named",
-            completed().with_fields("frame", ["n", "p"]),
-            CONTRACT,
-        );
-        let older = mixed.then(|| {
-            (
-                add("older", pieces(), BEFORE_READS),
-                add("older items", completed(), BEFORE_READS),
-            )
-        });
-        h.submit(batch(&h, a, 0, driven_frame())).unwrap();
-        while h.step().unwrap() {}
-        assert_eq!(
-            every.lock().unwrap().ops,
-            undriven(driven_frame()),
-            "{mixed}"
-        );
-        let f = frame(10);
-        assert_eq!(
-            word.lock().unwrap().ops,
-            vec![
-                open(f, 10),
-                set(f, V, Value::Word { value: 7, bits: 8 }),
-                close(f, 20)
-            ],
-            "{mixed}: the word alone"
-        );
-        let items = &named.lock().unwrap().items;
-        assert_eq!(items.len(), 1);
-        assert_eq!(fields(&items[0]), [(N, None), (P, None)], "{mixed}");
-        if let Some((older, older_items)) = older {
-            assert_eq!(
-                older.lock().unwrap().ops,
-                driven_frame(),
-                "before 1.2, drivers"
-            );
-            let items = &older_items.lock().unwrap().items;
-            assert_eq!(
-                fields(&items[0]),
-                [(V, None), (N, None), (P, Some(Role(0)))]
-            );
-        }
-        let own = h.store(a).items().values().next().unwrap().clone();
-        assert_eq!(
-            own.field(P).unwrap().driver,
-            Some(Role(0)),
-            "its own item's"
-        );
-    }
-}
 
 /// The fields an input reads and an output-only setting are checked when the decoder is added:
 /// each names what there is, contract 1.2 adds both, and binding finds the fields upstream.
 #[test]
 fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
-    let (mut h, a) = toy_host(vec![], HostOptions::default());
+    let mut h = Host::default();
+    let a = swallow(&mut h, "toy", toy(), on_wire(Nothing::default()), &[]).unwrap();
     let mut stack = |n: &'static str, input: UpstreamDecl, contract: Contract| {
         let def = Definition::new(n, 1, toy_schema())
             .with_inputs([input])
             .with_contract(contract);
-        h.add(
-            name(n),
-            Arc::new(def),
-            InputSpec::Upstream(a),
-            Box::new(|_, _| Box::new(Swallow)),
-            &[],
-            all(),
-        )
+        swallow(&mut h, n, Arc::new(def), InputSpec::Upstream(a), &[])
     };
     let pieces = || UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]);
     assert_eq!(
@@ -4319,20 +2482,11 @@ fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
     );
     assert!(stack("e", pieces().with_fields("frame", ["v", "p"]), CONTRACT).is_ok());
     let wired = |settings: Vec<SettingDecl>, contract: Contract| {
-        let def = (*toy())
-            .clone()
-            .with_settings(settings)
-            .with_contract(contract);
-        Host::default().add(
-            name("wired"),
-            Arc::new(def),
-            InputSpec::Wire {
-                source: Box::new(Nothing::default()),
-                local: None,
-            },
-            Box::new(|_, _| Box::new(script(vec![]))),
-            &[],
-            all(),
+        alone(
+            (*toy())
+                .clone()
+                .with_settings(settings)
+                .with_contract(contract),
         )
     };
     let marked = |fields: Vec<&'static str>| SettingDecl::flag("f", false).output_only(fields);
@@ -4352,92 +2506,4 @@ fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
         wired(vec![marked(vec!["v"])], BEFORE_READS),
         Err(BindError::Schema(SchemaError::Later { .. }))
     ));
-}
-
-#[test]
-fn a_cut_requires_contract_1_2_and_changes_only_the_close_digest_and_observed_end() {
-    use escapement_tickwave_decode::Cut::*;
-    let id = frame(10);
-    let mut digests = std::collections::BTreeSet::new();
-    for cut in [None, Some(Gap), Some(RecordingEnd)] {
-        let ops = vec![
-            open(id, 10),
-            Op::Close {
-                id,
-                end: 20,
-                status: Status::Complete,
-                cut,
-            },
-        ];
-        let (mut h, a) = toy_host(vec![], HostOptions::default());
-        h.submit(batch(&h, a, 0, ops.clone())).unwrap();
-        let item = &h.store(a).items()[&id];
-        assert_eq!(item.end, Some(20));
-        assert_eq!(item.recorded_end(), cut.is_none().then_some(20));
-        assert_eq!(
-            escapement_tickwave_decode::Closed::of(item).unwrap().cut,
-            cut
-        );
-        assert!(digests.insert(h.store(a).counts.digest));
-        let mut old = Host::default();
-        let mut def = toy();
-        Arc::make_mut(&mut def).contract = Contract { major: 1, minor: 1 };
-        let a = old
-            .add(
-                name("toy"),
-                def,
-                InputSpec::Wire {
-                    source: Box::new(Nothing::default()),
-                    local: None,
-                },
-                Box::new(|_, _| Box::new(script(vec![]))),
-                &[],
-                all(),
-            )
-            .unwrap();
-        let result = old.submit(batch(&old, a, 0, ops));
-        if cut.is_some() {
-            assert_eq!(
-                result,
-                Err(Refusal::Schema {
-                    op: 1,
-                    why: Mismatch::Cut
-                })
-            );
-            assert!(old.store(a).items().is_empty());
-        } else {
-            result.unwrap();
-        }
-    }
-}
-
-#[test]
-fn unfinished_input_cannot_begin_after_the_loss_or_end() {
-    struct Late(bool);
-    impl Decoder for Late {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            if self.0 {
-                ex.lost_with(5, 10, Some(6));
-            }
-            ex.finish_with(10, (!self.0).then_some(11));
-            Pause::Finished
-        }
-    }
-    for gap in [true, false] {
-        let mut h = Host::default();
-        let input = InputSpec::Wire {
-            source: Box::new(Nothing::default()),
-            local: None,
-        };
-        h.add(
-            name("late"),
-            toy(),
-            input,
-            Box::new(move |_, _| Box::new(Late(gap))),
-            &[],
-            all(),
-        )
-        .unwrap();
-        assert_eq!(h.step(), Err(Refusal::UnfinishedPastBoundary));
-    }
 }
