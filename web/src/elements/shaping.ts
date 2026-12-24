@@ -519,7 +519,14 @@ export class ShapingEditor {
     const placed = [...this.#host.plotBox.querySelectorAll(".grip, .trim")];
     if (order.some((el, k) => placed[k] !== el)) {
       const focused = this.#host.root.activeElement as HTMLElement | null;
-      this.#host.plotBox.append(...order);
+      // The browser lets go of the pointer where the grip that holds it leaves the page, if only to
+      // come back elsewhere in it: the others go round it.
+      const held = order.findIndex((el) => el.classList.contains("dragging"));
+      if (held < 0) this.#host.plotBox.append(...order);
+      else {
+        order[held].before(...order.slice(0, held));
+        order[held].after(...order.slice(held + 1));
+      }
       focused?.focus({ preventScroll: true });
     }
     this.placeTrims();

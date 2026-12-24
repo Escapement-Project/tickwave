@@ -193,6 +193,8 @@ just made.
 Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
 scrolled the window for as long as you held the grip there, and the recording went with it.
 
+On the Open page, a row dragged by its grip goes as far as you drag it. It stopped after one place.
+
 Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it

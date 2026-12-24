@@ -280,6 +280,29 @@ test("Escape or Clear takes back the trim just made, by a drag let go of or stil
   await expect(readout.getByRole("button")).toHaveCount(0);
 });
 
+test("a grip dragged slowly over seven rows takes its row to the last place, and the Tab order follows", async ({ page }) => {
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
+  const view = page.locator("#stage tickwave-view");
+  await settled(view);
+  const names = () => view.evaluate((v) => [...v.shadowRoot!.querySelectorAll(".grip")].map((g) => /D\d/.exec(g.getAttribute("aria-label")!)![0]));
+  expect(await names()).toEqual(["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]);
+  // Every row on screen: Firefox sends no moves from past the window's edge.
+  await view.locator(".grip").nth(4).evaluate((g) => g.scrollIntoView({ block: "center" }));
+  const [first, last] = [(await view.locator(".grip").first().boundingBox())!, (await view.locator(".grip").last().boundingBox())!];
+  const x = first.x + first.width / 2;
+  await page.mouse.move(x, first.y + first.height / 2);
+  await page.mouse.down();
+  for (let k = 1; k <= 40; k++) {
+    await page.mouse.move(x, first.y + first.height / 2 + ((last.y - first.y) * k) / 40);
+    await page.waitForTimeout(8);
+  }
+  await page.mouse.up();
+  await expect.poll(names).toEqual(["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D0"]);
+  expect((await shape(view))["libsigrok.D0"].offset).toBe(0);
+});
+
 test("a shape's kept span is held inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
   const view = await ready(page);
   await settled(view);
