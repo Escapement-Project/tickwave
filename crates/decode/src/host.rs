@@ -688,7 +688,7 @@ enum Held {
 impl Bound {
     /// Binds `given` to `def`'s settings by name, each one left out at its default; a time in
     /// ticks `tick` long.
-    fn new(
+    pub(crate) fn new(
         def: &Definition,
         given: &[(&str, Setting)],
         ports: Vec<bool>,
