@@ -590,6 +590,24 @@ B at the middle of the view, or A where none is placed, on any view. A click's c
 edge within 6 pixels on the row clicked. A click on the annotation lane, between its notes, places a
 cursor too, on no row's edges.
 
+A drag that starts within 4 pixels of a cursor's rule, or on its flag in the axis band, moves the
+cursor. It snaps as a click does, to the edges of the row the pointer is on, and on the axis band to
+those of any row. Escape puts it back. A finger takes only the flag, within 14 pixels, as it pans
+over the rows. `tickwave-cursor` fires as the cursor goes, and the readout follows, read out only once
+it's let go. The panel's List of what lies between the cursors waits for that too.
+
+With the view focused, `.` and `,` take cursor A to the next edge and the one before, and `>` and `<`
+cursor B. They go along the digital channel a cursor was last placed or dragged on, or the first one
+shown, and with the focus on a row's lower edge, along that row. The plot names the channel as it
+changes. A step starts from the cursor, or from A where B isn't placed, and from the middle of the
+view where that isn't in it. The view pans to an edge outside it. The search reads the overview
+first, so a long quiet stretch downloads little.
+
+A cursor's time in the readout is a button (`::part(cursor-time)`) that turns into a box in the same
+place. Enter takes a time such as `12.4 ms`, or a number alone in the unit the time had, moves the
+cursor there and pans to it. The box stays, with `aria-invalid`, for what isn't a time or lies
+outside the capture.
+
 The readout gives both cursors' times, the interval between them, and each analog channel's value
 at each. That value is the sample whose time holds the cursor, to the digit one code step carries.
 Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
@@ -601,7 +619,8 @@ Clear and a tap's words. The lines a cursor or a selection adds under it grow th
 time they come, and it keeps the most it has been, so after that no readout, and no Clear, moves
 anything under the view. In a view the page gives a height, that first line comes out of the plot's.
 
-A drag along the time axis, or a Shift-drag anywhere on the plot, selects a span, and a plain drag
+A drag along the time axis that doesn't start on a cursor's flag, or a Shift-drag anywhere on the
+plot, selects a span, and a plain drag
 on the plot moves along the capture. A Shift-press that moves less than a drag's few pixels is a
 click, and places a cursor. As the pointer comes onto the axis, the plot says that a drag there
 selects, until the reader has selected there once on the page. A plain drag that can't move, with
@@ -966,7 +985,7 @@ and again as it ends, not each count between, and the keys.
 | `tickwave-open` | the view opens: `{src}` |
 | `tickwave-window` | the span shown changes: `{start, end}` |
 | `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole |
-| `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
+| `tickwave-cursor` | a cursor is placed, moved or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
 | `tickwave-persistences` | the view has read its sidecar, and again whenever its persistence views change: `{persistences}`, each `{id, label}` in the sidecar's order. The `persistences` property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells "no tables" from "not read yet". A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then |
