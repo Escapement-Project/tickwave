@@ -6,9 +6,9 @@
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Binding, Bound, Cut, Definition, Edge, EdgeDecoder, Element,
     ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, KindDecl,
-    KindId, LinkDecl, LinkTo, Mode, Observed, Out, Ref, Schema, SeqId, Setting, SettingDecl,
-    SettingId, Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl,
-    Val, Window, field, name, seq,
+    KindId, LinkDecl, LinkTo, Mode, Out, Ref, Schema, SeqId, Setting, SettingDecl, SettingId,
+    Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl, Val, Window,
+    field, name, seq,
 };
 use std::sync::Arc;
 
@@ -70,8 +70,8 @@ impl Default for Nothing {
 }
 
 impl Source for Nothing {
-    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
-        Ok(Window::new(from, upto))
+    fn window(&mut self, _: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
+        Ok(Window::new(upto, self.0.iter().map(|_| None)))
     }
 
     fn binding(&self) -> Binding {
@@ -245,21 +245,13 @@ impl Line {
 /// A tick, what a line does there (0 is lost, 1 changes, 2 is found), and its level after that.
 pub type Point = (Tick, u8, Option<bool>);
 
-/// A window over `from..upto` whose ports are at `starts` before it.
-pub fn starts(from: Tick, upto: Tick, starts: impl IntoIterator<Item = Option<bool>>) -> Window {
-    let mut w = Window::new(from, upto);
-    let starts = (0..).zip(starts);
-    (w.events).extend(starts.map(|(port, level)| Observed::Start { port, level }));
-    w
-}
-
 /// Tells `w` what `port` does.
 pub fn tell(w: &mut Window, port: u8, (at, what, level): Point) {
-    w.events.push(match (what, level) {
-        (1, Some(level)) => Observed::Edge { at, port, level },
-        (2, Some(level)) => Observed::Known { at, port, level },
-        _ => Observed::Unknown { at, port },
-    });
+    match (what, level) {
+        (1, Some(level)) => w.change(at, port, level),
+        (2, Some(level)) => w.found(at, port, level),
+        _ => w.lost(at, port),
+    }
 }
 
 impl Source for Line {
@@ -269,7 +261,7 @@ impl Source for Line {
             points.retain(|p| p.0 < t);
             upto = t;
         }
-        let mut w = starts(from, upto, [self.level_at(from.saturating_sub(1))]);
+        let mut w = Window::new(upto, [self.level_at(from.saturating_sub(1))]);
         for point in points {
             tell(&mut w, 0, point);
         }

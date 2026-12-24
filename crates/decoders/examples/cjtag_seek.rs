@@ -146,11 +146,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let read = Instant::now();
                 let n = cold
                     .window(w.start, w.start + ticks(1e-3), usize::MAX)?
-                    .events
+                    .edges()
                     .len();
                 let read = read.elapsed().as_secs_f64() * 1e3;
                 println!(
-                    "  window {at:5.1} s: restored {:.2} ms of input before it in {restore:.2} ms; replayed to its start by {replay:.1} ms; drawn by {drawn:.1} ms; settled by {settled:.1} ms; a new source reads 1 ms there ({n} events) in {read:.2} ms",
+                    "  window {at:5.1} s: restored {:.2} ms of input before it in {restore:.2} ms; replayed to its start by {replay:.1} ms; drawn by {drawn:.1} ms; settled by {settled:.1} ms; a new source reads 1 ms there ({n} edges) in {read:.2} ms",
                     (w.start - from) as f64 / per_s * 1e3
                 );
                 times.push((drawn, at));

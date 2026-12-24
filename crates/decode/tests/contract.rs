@@ -36,7 +36,7 @@ impl Source for Lines {
         }
         points.sort_by_key(|&(_, (at, ..))| at);
         let before = |l: &common::Line| l.level_at(from - 1).filter(|_| from > 0);
-        let mut w = common::starts(from, upto, self.lines.iter().map(before));
+        let mut w = Window::new(upto, self.lines.iter().map(before));
         for (port, point) in points {
             common::tell(&mut w, port, point);
         }
@@ -1612,8 +1612,8 @@ impl Script {
 }
 
 impl Source for Script {
-    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
-        let mut w = common::starts(from, upto, self.starts);
+    fn window(&mut self, _: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
+        let mut w = Window::new(upto, self.starts);
         for &(port, point) in &self.points {
             common::tell(&mut w, port, point);
         }
@@ -1647,6 +1647,22 @@ fn a_line_lost_and_found_at_one_tick_cuts_the_input_there() {
         "cut 40",
     ];
     assert_eq!(Script::low(points, 40).told::<Tells>(), want);
+}
+
+#[test]
+fn what_a_source_tells_of_the_recordings_end_and_after_is_not_read() {
+    let after = [
+        (0, (20, 1, Some(false))),
+        (1, (21, 0, None)),
+        (1, (22, 2, Some(true))),
+        (0, (23, 1, Some(true))),
+    ];
+    for skip in 0..after.len() {
+        let mut points = vec![(0, (10, 1, Some(true)))];
+        points.extend(&after[skip..]);
+        let told = Script::low(points, 20).told::<Tells>();
+        assert_eq!(told, ["begins 0", "edge 10: 17", "cut 20"]);
+    }
 }
 
 #[test]

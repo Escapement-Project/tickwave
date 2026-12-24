@@ -12,7 +12,7 @@ use std::hint::black_box;
 
 use escapement_tickwave_bench::{swd_wires, uart_text};
 use escapement_tickwave_decode::{
-    Bound, Cut, CutBy, Definition, Element, Host, HostOptions, InputSpec, Observed, Out, Source,
+    Bound, Cut, CutBy, Definition, Edge, Element, Host, HostOptions, InputSpec, Out, Source,
     SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, name,
     run::{Batch, Feed, OnFrames, Step},
 };
@@ -97,10 +97,8 @@ impl WireDecoder for Uart {
 struct Unread;
 
 impl Source for Unread {
-    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
-        let mut w = Window::new(from, upto);
-        w.events.push(Observed::Unknown { at: from, port: 0 });
-        Ok(w)
+    fn window(&mut self, _: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
+        Ok(Window::new(upto, [None]))
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -132,18 +130,20 @@ fn bound() -> Bound {
 
 struct Pass {
     feed: Feed,
-    edges: Vec<Tick>,
+    edges: Vec<Edge>,
     end: Tick,
     batch: Batch,
 }
 
 fn pass(bytes: usize) -> Pass {
     let (edges, end) = uart_text(bytes);
+    let mut line = Lines::new(&[edges], true, end);
+    let edges = line.window(0, Tick::MAX, usize::MAX).unwrap();
     let mut feed = Feed::new(Box::new(OnFrames::<Uart>::new(&bound(), None)), 1);
     feed.begin(0, 1);
     Pass {
         feed,
-        edges,
+        edges: edges.edges().to_vec(),
         end,
         batch: Batch::default(),
     }
@@ -162,11 +162,10 @@ fn uart_pass(mut p: Pass) -> Pass {
         }
         let (_, most) = p.feed.wants();
         let to = p.edges.len().min(given + most);
-        let edges = p.edges[given..to].iter().zip(given..);
-        p.feed.changes(edges.map(|(&at, k)| (at, LINE, k % 2 == 1)));
+        p.feed.edges(&p.edges[given..to]);
         given = to;
         match p.edges.get(given) {
-            Some(&next) => p.feed.known(next),
+            Some(next) => p.feed.known(next.at),
             None => {
                 p.feed.known(p.end);
                 p.feed.end(CutBy::RecordingEnd);
@@ -204,24 +203,21 @@ impl Source for Lines {
     fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let before = self.changes.partition_point(|c| c.0 < from);
         let full = self.changes.get(before.saturating_add(most));
-        let mut w = Window::new(from, full.map_or(upto, |c| c.0.min(upto)));
-        for (port, &first) in (0..).zip(&self.levels) {
+        let level = |(port, &first)| {
             let last = self.changes[..before].iter().rev().find(|c| c.1 == port);
-            let level = last.map_or(first, |c| c.2);
-            let level = (from > 0).then_some(level);
-            w.events.push(Observed::Start { port, level });
-        }
+            (from > 0).then_some(last.map_or(first, |c| c.2))
+        };
+        let upto = full.map_or(upto, |c| c.0.min(upto));
+        let mut w = Window::new(upto, (0..).zip(&self.levels).map(level));
         if from <= 0 {
-            let known = (0..)
-                .zip(&self.levels)
-                .map(|(port, &level)| Observed::Known { at: 0, port, level });
-            w.events.extend(known);
+            for (port, &level) in (0..).zip(&self.levels) {
+                w.found(0, port, level);
+            }
         }
-        let upto = w.upto.min(self.end);
-        let there = self.changes[before..].partition_point(|c| c.0 < upto);
-        let edge = |&(at, port, level): &_| Observed::Edge { at, port, level };
-        w.events
-            .extend(self.changes[before..][..there].iter().map(edge));
+        let after = self.changes.partition_point(|c| c.0 < upto.min(self.end));
+        for &(at, port, level) in &self.changes[before..after] {
+            w.change(at, port, level);
+        }
         w.end = (self.end < w.upto).then_some(self.end);
         Ok(w)
     }

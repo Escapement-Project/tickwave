@@ -18,12 +18,14 @@ mod carried;
 #[cfg(feature = "record")]
 mod data;
 mod lines;
+mod window;
 
 use carried::Hand;
 #[cfg(feature = "record")]
 pub(crate) use data::item_data;
 
 pub use carried::{Factory, LeftOpen, StopReason, StoppedAt};
+pub use window::Window;
 
 /// An analysis of a host, as `Host::add` or `Host::index` gives it. A host's methods panic on one
 /// another host gave that it does not hold.
@@ -45,70 +47,11 @@ pub struct RunId {
     pub generation: u64,
 }
 
-/// A wire observation. A window holds its ports' observations in exact order on the analysis's
-/// timeline; observations of different ports at one tick are adjacent, in no order a decoder may
-/// rely on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Observed {
-    /// Port `port`'s level just before the window's first tick, before anything at that tick;
-    /// None where it is not known. Each port's comes first in the window, whether or not the
-    /// source read from before it.
-    Start { port: u8, level: Option<bool> },
-    /// Port `port` changed to `level` at `at`.
-    Edge { at: Tick, port: u8, level: bool },
-    /// Port `port`'s level is known from `at`: its channel starts, or a gap ends there.
-    Known { at: Tick, port: u8, level: bool },
-    /// Port `port`'s level is not known from `at`: a gap starts, or its channel ends there.
-    Unknown { at: Tick, port: u8 },
-}
-
-impl Observed {
-    /// Where it lies; None for a window's start levels.
-    pub fn at(&self) -> Option<Tick> {
-        match *self {
-            Observed::Start { .. } => None,
-            Observed::Edge { at, .. }
-            | Observed::Known { at, .. }
-            | Observed::Unknown { at, .. } => Some(at),
-        }
-    }
-}
-
-/// The observations in `from..upto`. `end` is set where the recording ends inside the window, or
-/// before it: the host makes an end before `from` the window's start, since that is where the
-/// input of a run that starts there ends.
-///
-/// `events` has each port's start first, and then what lies at each tick in turn. The edges at one
-/// tick come port by port, the lowest first, each port's in the order it made them. The host makes
-/// [`Edge`](crate::Edge)s of them in that order, each taking changes until a line would change
-/// twice.
-#[derive(Clone, Debug, Default)]
-#[non_exhaustive]
-pub struct Window {
-    pub from: Tick,
-    pub upto: Tick,
-    pub events: Vec<Observed>,
-    pub end: Option<Tick>,
-}
-
-impl Window {
-    /// An empty window over `from..upto`.
-    pub fn new(from: Tick, upto: Tick) -> Self {
-        Self {
-            from,
-            upto,
-            events: vec![],
-            end: None,
-        }
-    }
-}
-
 /// Where a wire analysis's input comes from.
 pub trait Source: Send {
-    /// The observations in `from..upto`, or up to where a live recording is settled, at most
-    /// `most` ticks of them besides each port's start: past that, the window ends at the next
-    /// tick with observations, holding at least one tick's.
+    /// What its ports do in `from..upto`, or up to where a live recording is settled, over at most
+    /// `most` ticks at which a port changes, is found or is lost. Past that, the window ends at the
+    /// next such tick, and holds at least one.
     fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError>;
 
     /// What the source reads, its recording and channels, which checkpoints are keyed by: a
