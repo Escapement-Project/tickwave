@@ -230,12 +230,13 @@ another annotation, the editor asks whether to apply them, discard them or keep 
 New annotation takes the span you selected on the waveform, or a point at cursor A, so select a span
 or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use Reference
 to name a generated annotation or a decoded citation. An alias takes its span and channels from what
-it names, so those fields are off. Channels lists the recording's channels, filtered as you type,
-and says "Every channel", the channel's name or how many. Kind offers the kinds the sidecar already
-uses that match what you type. Each edit you apply shows at once in the plot, the stepper and the
-Annotations panel, before any save. While the editor is open the lane stays over the first row, and
-where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
-the channels shown".
+it names, so those fields are off. If the file gives an alias channels of its own, the form shows
+those. Channels lists the recording's channels, filtered as you type, and says "Every channel", the
+channel's name or how many. Kind offers the kinds the sidecar already uses that match what you type.
+An edit changes only the fields you change, and the rest stay as the file has them. Each edit you
+apply shows at once in the plot, the stepper and the Annotations panel, before any save. While the
+editor is open the lane stays over the first row, and where no annotation lies on the channels shown
+anywhere in the recording it says "No annotations on the channels shown".
 
 ### Saving the sidecar
 
