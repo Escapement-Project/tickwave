@@ -59,7 +59,7 @@ pub trait Source: Send {
     fn binding(&self) -> Binding;
 
     /// Which of the decoder's ports it has a channel for, one entry for each port the definition
-    /// declares.
+    /// declares. The decoder sees nothing of what a window tells of any other.
     fn ports(&self) -> Vec<bool>;
 
     /// A second source over the same input, reading on its own, for a window re-derived beside

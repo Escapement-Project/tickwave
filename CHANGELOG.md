@@ -126,6 +126,8 @@ For Rust hosts that run decoders:
 - A source of your own makes its `Window` with each port's level before it, and tells it of what
   comes after with `change`, `found` and `lost`. `Observed`, `Window::events` and `Window::from` are
   gone.
+- A decoder sees nothing of a port that `Source::ports` says the source has no channel for, whatever
+  the source tells of it.
 - `Host::observed` is `edges_taken`, and counts edges. `Keeping::with_events` and `events` are
   `with_edges` and `edges`, `Checkpoint::observed` is `edges`, and `Kept::widest_observed` is
   `widest_edges`. `Host::stats` and `Stats` are gone.

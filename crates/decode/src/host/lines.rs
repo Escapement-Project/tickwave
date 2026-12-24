@@ -98,7 +98,8 @@ impl Lines {
     }
 
     /// Takes in `w`, which begins where `wants` said, for `step` to give the decoder.
-    pub fn read(&mut self, w: Window) {
+    pub fn read(&mut self, mut w: Window) {
+        w.only(self.bound);
         if self.place == Place::Ended {
             // The host reads no run past its end but one from a state that no run left. It ends
             // again where the input does.

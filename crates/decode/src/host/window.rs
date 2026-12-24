@@ -157,6 +157,51 @@ impl Window {
         &self.edges
     }
 
+    /// Leaves in it only what it tells of the ports in `read`.
+    pub(super) fn only(&mut self, read: Levels) {
+        let told = |all, s: &Seam| all | s.lost | s.found.ports;
+        // No other port has changed: it's known first.
+        if self.seams.iter().fold(self.starts.ports, told) & !read != 0 {
+            self.tell_again(read);
+        }
+    }
+
+    /// Makes it again of what it tells of the ports in `read`: with another's changes gone, a
+    /// tick's edges may be fewer, or join.
+    #[cold]
+    fn tell_again(&mut self, read: Levels) {
+        let Self {
+            upto,
+            end,
+            starts: Known { ports, levels },
+            edges,
+            seams,
+            ..
+        } = std::mem::take(self);
+        let starts = Known {
+            ports: ports & read,
+            levels: levels & read,
+        };
+        (self.upto, self.end, self.starts, self.now) = (upto, end, starts, starts);
+        let bits = |of: Levels| {
+            let bits = (0..Levels::BITS).map(|port| 1 << port);
+            bits.filter(move |bit| of & read & bit != 0)
+        };
+        let mut edges = edges.into_iter().peekable();
+        for s in seams {
+            while let Some(e) = edges.next_if(|e| e.at < s.at) {
+                bits(e.changed).for_each(|bit| self.turn(e.at, bit));
+            }
+            bits(s.lost).for_each(|bit| self.seam(s.at, bit, None));
+            for bit in bits(s.found.ports) {
+                self.seam(s.at, bit, Some(s.found.levels & bit != 0));
+            }
+        }
+        for e in edges {
+            bits(e.changed).for_each(|bit| self.turn(e.at, bit));
+        }
+    }
+
     /// Clips it to where the recording ends, which is no earlier than `from`, its first tick.
     pub(super) fn clip(&mut self, from: Tick) {
         let Some(end) = self.end.map(|e| e.max(from)) else {
