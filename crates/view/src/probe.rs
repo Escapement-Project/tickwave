@@ -3,6 +3,7 @@
 //! share of time high; and an analog channel's value or range at a pixel. A port of
 //! web/src/probe.ts; `find_edge` and `complete_pulse` search a `Recording`.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
@@ -16,7 +17,7 @@ use crate::readouts::{
     format_count, format_part_interval, format_source_interval, format_source_rate,
 };
 use crate::recording::{Error, Place, Recording};
-use crate::runs::{Runs, sample_at_or_before};
+use crate::runs::{Runs, sample_at_or_before, sample_holding};
 use crate::shade::{counts, duty_share};
 use crate::spans::{ChannelPlace, Tick};
 
@@ -269,8 +270,8 @@ fn reading(min: f64, max: f64) -> AnalogAt {
 }
 
 /// An analog channel over the ticks [t0, t1) a pixel covers, from samples read over the span:
-/// the one sample at or before `tick` where the pixel holds at most one, else the smallest and
-/// largest in it, as the trace draws them. `end` is the end of the channel's data.
+/// the one sample whose time holds `tick` where the pixel holds at most one, else the smallest and
+/// largest whose time meets it, as the trace draws them. `end` is the end of the channel's data.
 pub fn analog_from_samples<T: Copy + Into<f64>>(
     c: &Runs,
     end: i64,
@@ -279,11 +280,13 @@ pub fn analog_from_samples<T: Copy + Into<f64>>(
     t1: f64,
     tick: f64,
 ) -> AnalogAt {
-    let first = sample_at_or_before(c, end, js::max(c.start() as f64, t0.ceil()));
-    let at = sample_at_or_before(c, end, tick.floor());
-    let (Some(first), Some(at)) = (first, at) else {
+    let from = js::max(c.start() as f64, t0.ceil());
+    let before = sample_at_or_before(c, end, from);
+    let (Some(before), true) = (before, (c.start()..end).contains(&(tick.floor() as i64))) else {
         return AnalogAt::None;
     };
+    // A sample before a loss or a pause that `t0` lies in ended there.
+    let first = sample_holding(c, end, from).unwrap_or(before + 1);
     let mut last = first;
     while last + 1 < c.count && (c.tick(last + 1) as f64) < t1 {
         last += 1;
@@ -294,11 +297,10 @@ pub fn analog_from_samples<T: Copy + Into<f64>>(
             .map_or(f64::NAN, |&v| v.into())
     };
     if last <= first || c.tick(first + 1) as f64 >= t1 {
-        let v = value(at);
-        return if v.is_finite() {
-            AnalogAt::Value(v)
-        } else {
-            AnalogAt::None
+        let v = sample_holding(c, end, tick.floor()).map(value);
+        return match v.filter(|v| v.is_finite()) {
+            Some(v) => AnalogAt::Value(v),
+            None => AnalogAt::None,
         };
     }
     let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -354,7 +356,8 @@ pub struct Dense {
     pub ticks: f64,
     /// From edges: its ticks high, of those known.
     pub exact: Option<(f64, f64)>,
-    /// From an overview: the least and the most share of its known time high, 0 to 1.
+    /// From an overview: the least and the most share of its time high, 0 to 1, where the channel
+    /// is known throughout it.
     pub share: Option<(f64, f64)>,
 }
 
@@ -406,11 +409,18 @@ pub fn dense_from_edges(e: &Edges, source: SourceTicks, t0: f64, t1: f64, known:
 
 /// Ticks [t0, t1) from an overview: the buckets they meet, whole, held to the recording's
 /// `length`. A bucket outside the channel's kept span, or past the duties, adds its edges and
-/// none of its time.
-pub fn dense_from_overview(o: &DigitalOverview, t0: f64, t1: f64, length: i64) -> Dense {
+/// none of its time. No share where the ticks or their buckets reach out of `known`: a duty counts
+/// a gap, and the time past the channel's end, at the level from before (FORMAT.md, "Overview").
+pub fn dense_from_overview(
+    o: &DigitalOverview,
+    t0: f64,
+    t1: f64,
+    known: Known,
+    length: i64,
+) -> Dense {
     let mut b = Bounds::default();
     b.add(o, t0, t1, length);
-    b.dense()
+    b.dense(t0, t1, known.start.axis..known.end.axis, length)
 }
 
 /// Each density's least and most edges, and each duty's least and most share high, worked once: a
@@ -420,8 +430,8 @@ static EDGES: LazyLock<[Option<(u64, u64)>; 256]> =
 static SHARES: LazyLock<[Option<(f64, f64)>; 256]> =
     LazyLock::new(|| std::array::from_fn(|d| duty_share(d as u8).map(|(_, a, b)| (a, b))));
 
-/// `dense_from_overview`'s sums, over one overview or several: a column whose ticks two levels
-/// read takes both, over the span of the buckets either meets.
+/// `dense_from_overview`'s sums, over one overview or several in the order of their ticks: a column
+/// whose ticks two levels read takes both, over the span of the buckets either meets.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Bounds {
     edges: (u64, u64),
@@ -433,7 +443,8 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
-    /// Adds the buckets of `o` that [t0, t1) meets, at least one.
+    /// Adds the buckets of `o` that [t0, t1) meets, at least one, but for those already in: a
+    /// column's ticks either side of a gap can share a bucket.
     pub(crate) fn add(&mut self, o: &DigitalOverview, t0: f64, t1: f64, length: i64) {
         let (start, bucket, n) = (o.start as f64, o.bucket as f64, o.density.len());
         let k0 = js::max(0.0, ((t0 - start) / bucket).floor()) as usize;
@@ -442,14 +453,18 @@ impl Bounds {
             js::max(k0 as f64 + 1.0, ((t1 - start) / bucket).ceil()),
         ) as usize;
         let (edges, shares) = (&*EDGES, &*SHARES);
+        let counted = self.span.map_or(i64::MIN, |(_, end)| end);
         for k in k0..k1 {
+            let b0 = o.start + k as i64 * o.bucket;
+            if b0 < counted {
+                continue;
+            }
             if let Some((a, b)) = edges[usize::from(o.density[k])] {
                 self.edges = (
                     self.edges.0.saturating_add(a),
                     self.edges.1.saturating_add(b),
                 );
             }
-            let b0 = o.start + k as i64 * o.bucket;
             let ticks = ((b0 + o.bucket).min(length) - b0).max(0) as f64;
             // A bucket past the duties reads as outside the kept span, as the columns read it.
             let duty = o.duty.get(k).copied().unwrap_or(15);
@@ -468,12 +483,19 @@ impl Bounds {
         });
     }
 
-    pub(crate) fn dense(&self) -> Dense {
+    /// The figures for ticks [t0, t1), with a share only where `known`, a known span of the
+    /// channel's, holds them and their buckets.
+    pub(crate) fn dense(&self, t0: f64, t1: f64, known: Range<i64>, length: i64) -> Dense {
+        let (start, end) = self.span.unwrap_or_default();
+        let from = start.min((t0.floor() as i64).max(0));
+        let to = end.max((t1.ceil() as i64).min(length));
+        let whole = known.start <= from && to <= known.end;
         Dense {
             edges: self.edges,
-            ticks: self.span.map_or(0.0, |(a, b)| (b - a) as f64),
+            ticks: (end - start) as f64,
             exact: None,
-            share: (self.known > 0.0).then(|| (self.least / self.known, self.most / self.known)),
+            share: (whole && self.known > 0.0)
+                .then_some((self.least / self.known, self.most / self.known)),
         }
     }
 }
@@ -485,7 +507,7 @@ pub(crate) fn percent(x: f64) -> String {
 }
 
 /// A crowded pixel's figures as the label's lines: its edges over its time, then its share of
-/// that time high, where any of it is known. `step` as `pulse_figures` takes it, for the time.
+/// that time high, where it has one. `step` as `pulse_figures` takes it, for the time.
 pub fn dense_figures(d: &Dense, timebase: Ratio, step: Ratio) -> Vec<String> {
     let (lo, hi) = d.edges;
     let n = |x: u64| format_count(i64::try_from(x).unwrap_or(i64::MAX));

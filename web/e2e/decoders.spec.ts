@@ -1130,6 +1130,8 @@ const watchTop = (view: Locator, label: string) =>
     frame();
   }, label);
 const tops = (page: Page) => page.evaluate(() => (window as unknown as { tops: number[] }).tops);
+const topOf = (view: Locator, label: string) =>
+  view.locator(".track-name").filter({ has: view.page().getByRole("button", { name: label, exact: true }) }).evaluate((e) => parseFloat((e as HTMLElement).style.top));
 
 /** Presses track `label`'s grip and moves the pointer, held, to `y`. */
 async function dragGrip(page: Page, view: Locator, label: string, y: number): Promise<void> {
@@ -1223,29 +1225,37 @@ test("a grip the browser gives no focus when pressed, as Safari doesn't a button
 
 test("tracks slide to a new order over a few frames, quick at first; at once where the reader asks for less motion", async ({ page }) => {
   const view = await openThree(page);
+  // The page's clock goes 16 ms a frame, so that the slide takes as many frames on any machine, and
+  // no draw counts as slow, which would make it jump.
+  await page.evaluate(() => {
+    let now = performance.now();
+    performance.now = () => now;
+    const frame = () => {
+      now += 16;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  const first = await topOf(view, "SWD");
   await watchTop(view, "Clock");
   await row(view, "Clock").focus();
   await page.keyboard.press("Tab");
   await expect(grip(view, "Clock")).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect.poll(() => trackOrder(view)).toEqual(["Clock", "SWD", "SWD sessions"]);
-  await settled(view);
+  await expect.poll(() => topOf(view, "Clock")).toBe(first);
   const slid = await tops(page);
   expect(slid.length, JSON.stringify(slid)).toBeGreaterThan(3);
   for (let i = 1; i < slid.length; i++) expect(slid[i], JSON.stringify(slid)).toBeLessThan(slid[i - 1]);
   // Quick at first: the first half of the way in fewer steps than the second.
-  const half = (slid[0] + slid.at(-1)!) / 2;
+  const half = (slid[0] + first) / 2;
   expect(slid.findIndex((t) => t <= half), JSON.stringify(slid)).toBeLessThan(slid.length / 2);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await watchTop(view, "Clock");
   await page.keyboard.press("ArrowDown");
   await expect.poll(() => trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
   await settled(view);
-  // The sampler may read the slide's last frame, a fraction of a pixel short, before the one after.
-  const jumped = await tops(page);
-  expect(jumped, JSON.stringify([slid, jumped])).toHaveLength(2);
-  expect(Math.abs(jumped[0] - slid.at(-1)!)).toBeLessThan(1);
-  expect(jumped[1]).toBe(slid[0]);
+  expect(await tops(page), JSON.stringify(slid)).toEqual([first, slid[0]]);
 });
 
 /** SWD and its sessions, as Escapement's SWD view shows them. */

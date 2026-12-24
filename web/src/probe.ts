@@ -9,9 +9,11 @@ import { lowerBound } from "./search.ts";
 import {
   channelSampleTick,
   channelStart,
+  inChannel,
   mapOf,
   partPast,
   sampleAtOrBefore,
+  sampleHolding,
   tickOf,
   type AnalogChannel,
   type AnalogOverview,
@@ -202,18 +204,21 @@ export type AnalogAt =
 
 /**
  * An analog channel over the ticks [t0, t1) a pixel covers, from samples read over the span: the
- * one sample at or before `tick` where the pixel holds at most one, else the smallest and largest
- * in it, as the trace draws them.
+ * one sample whose time holds `tick` where the pixel holds at most one, else the smallest and
+ * largest whose time meets it, as the trace draws them.
  */
 export function analogFromSamples(c: AnalogChannel, s: Samples, t0: number, t1: number, tick: number): AnalogAt {
-  const first = sampleAtOrBefore(c, Math.max(channelStart(c), Math.ceil(t0)));
-  const at = sampleAtOrBefore(c, Math.floor(tick));
-  if (at === null || first === null) return { kind: "none" };
+  const from = Math.max(channelStart(c), Math.ceil(t0));
+  const before = sampleAtOrBefore(c, from);
+  if (before === null || !inChannel(c, Math.floor(tick))) return { kind: "none" };
+  // A sample before a loss or a pause that `t0` lies in ended there.
+  const first = sampleHolding(c, from) ?? before + 1;
   let last = first;
   while (last + 1 < c.count && channelSampleTick(c, last + 1) < t1) last++;
   const value = (i: number) => (i >= s.first && i < s.first + s.values.length ? s.values[i - s.first] : NaN);
   if (last <= first || channelSampleTick(c, first + 1) >= t1) {
-    const v = value(at);
+    const at = sampleHolding(c, Math.floor(tick));
+    const v = at === null ? NaN : value(at);
     return Number.isFinite(v) ? { kind: "value", value: v } : { kind: "none" };
   }
   let min = Infinity;
@@ -254,7 +259,8 @@ export interface Dense {
   readonly ticks: number;
   /** From edges: its ticks high, of those known. */
   readonly exact?: { readonly high: number; readonly known: number };
-  /** From an overview: the least and the most share of its known time high, 0 to 1. */
+  /** From an overview: the least and the most share of its time high, 0 to 1, where the channel is
+   * known throughout it. */
   readonly share?: readonly [number, number];
 }
 
@@ -288,29 +294,35 @@ export function denseFromEdges(e: Edges, c: DigitalChannel, t0: number, t1: numb
 }
 
 /** Ticks `[t0, t1)` from an overview: the buckets they meet, whole, held to the recording's
- * `length`. A bucket outside the channel's kept span adds its edges and none of its time. */
-export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, length: number): Dense {
+ * `length`. A bucket outside the channel's kept span adds its edges and none of its time. No share
+ * where the ticks or their buckets reach out of `known`: a duty counts a gap, and the time past the
+ * channel's end, at the level from before (FORMAT.md, "Overview"). */
+export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, known: Known, length: number): Dense {
   const k0 = Math.max(0, Math.floor((t0 - o.start) / o.bucket));
   const k1 = Math.min(o.density.length, Math.max(k0 + 1, Math.ceil((t1 - o.start) / o.bucket)));
   let [lo, hi] = [0n, 0n];
-  let [known, least, most] = [0, 0, 0];
+  let [ticks, least, most] = [0, 0, 0];
   for (let k = k0; k < k1; k++) {
     const c = counts(o.density[k]);
     if (c) [lo, hi] = [lo + c[0], hi + c[1]];
     const b0 = o.start + k * o.bucket;
-    const ticks = Math.max(0, Math.min(b0 + o.bucket, length) - b0);
+    const held = Math.max(0, Math.min(b0 + o.bucket, length) - b0);
     // A bucket past the duties reads as outside the kept span, as the columns read it.
     const s = dutyShare(o.duty[k] ?? 15);
     if (!s) continue;
-    known += ticks;
-    least += ticks * s[1];
-    most += ticks * s[2];
+    ticks += held;
+    least += held * s[1];
+    most += held * s[2];
   }
   const start = o.start + k0 * o.bucket;
+  const end = Math.max(start, Math.min(o.start + k1 * o.bucket, length));
+  const from = Math.min(start, Math.max(0, Math.floor(t0)));
+  const to = Math.max(end, Math.min(Math.ceil(t1), length));
+  const whole = known.start.axis <= from && to <= known.end.axis;
   return {
     edges: [Number(lo), Number(hi)],
-    ticks: Math.max(0, Math.min(o.start + k1 * o.bucket, length) - start),
-    ...(known > 0 && { share: [least / known, most / known] as const }),
+    ticks: end - start,
+    ...(whole && ticks > 0 && { share: [least / ticks, most / ticks] as const }),
   };
 }
 
@@ -319,7 +331,7 @@ export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, le
 export const percent = (x: number) => `${(100 * x).toFixed(1)} %`;
 
 /** A crowded pixel's figures as the label's lines: its edges over its time, then its share of
- * that time high, where any of it is known. `step` as `pulseFigures` takes it, for the time. */
+ * that time high, where it has one. `step` as `pulseFigures` takes it, for the time. */
 export function denseFigures(d: Dense, timebase: Ratio, step: Ratio = ONE): string[] {
   const [lo, hi] = d.edges;
   const count = lo === hi ? formatCount(lo) : `${formatCount(lo)} to ${formatCount(hi)}`;

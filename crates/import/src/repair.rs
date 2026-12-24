@@ -1,6 +1,6 @@
 //! A repaired copy of a recording cut off before its footer, as `tickwave repair` writes one: the
-//! format's Repairer keeps the records before the cut and writes a footer for them, or, where a
-//! record before the cut can't stay in a copy, its Recutter writes the recording again. Each
+//! format's Repairer keeps the records before the cut and writes a footer for them, or, where
+//! those can't be finished as they lie, its Recutter writes the recording again. Each
 //! annotation generator's file goes beside the copy. The file repaired is only read.
 
 use std::fs;
@@ -28,6 +28,9 @@ pub struct Repaired {
     pub left_out: Vec<String>,
     /// By generator, what was carried that this version doesn't know.
     pub carried: Vec<String>,
+    /// Each derived channel's operand that lost samples, as its partner holds none beside them,
+    /// and how many.
+    pub trimmed: Vec<String>,
     /// Each generator's file written beside the copy.
     pub generated: Vec<Generated>,
 }
@@ -42,6 +45,9 @@ pub struct Recut {
     pub left_out: Vec<String>,
     /// By generator, what was carried that this version doesn't know.
     pub carried: Vec<String>,
+    /// Each derived channel's operand that lost samples, as its partner holds none beside them,
+    /// and how many.
+    pub trimmed: Vec<String>,
 }
 
 /// How the copy was made.
@@ -50,7 +56,7 @@ pub struct Recut {
 pub enum Made {
     /// The file's first `bytes` bytes, as they were, then a footer for them.
     Kept { bytes: u64 },
-    /// Written again, since a record before the cut can't stay in a copy: why.
+    /// Written again, since the file's first bytes can't be finished as they lie: why.
     Recut { why: String },
 }
 
@@ -98,7 +104,7 @@ const CHUNK: usize = 1 << 20;
 
 /// Writes a repaired copy of the cut-off recording `file` to `output`, as `tickwave repair` does:
 /// the records before the cut and a footer for them, each annotation generator's file beside the
-/// copy as `<stem>.<source>.jsonl`, or a re-cut where a record before the cut can't stay. `level`
+/// copy as `<stem>.<source>.jsonl`, or a re-cut where those records can't be finished. `level`
 /// is the zstd level for what it writes. `progress` gets the bytes of `file` read so far in the
 /// pass under way, a re-cut reading it again from its start, and stops the run with `Break`.
 /// `file` is only read. On an error `output` is as it was, and so is each generator's file but one
@@ -139,8 +145,6 @@ pub fn repair_file(
             let Some(why) = recut_instead(&e) else {
                 return Err(Error::Repair(e));
             };
-            // Repair keeps the bytes before the cut; a re-cut writes them again without the
-            // record.
             let options = WriteOptions::default()
                 .with_level(level)
                 .with_compression(Compression::Offload);
@@ -152,6 +156,7 @@ pub fn repair_file(
                 made: Made::Recut { why },
                 left_out: recut.left_out,
                 carried: recut.carried,
+                trimmed: recut.trimmed,
                 generated,
             });
         }
@@ -166,6 +171,7 @@ pub fn repair_file(
         },
         left_out: repaired.left_out,
         carried: repaired.carried,
+        trimmed: repaired.trimmed,
         generated,
     })
 }
@@ -188,21 +194,37 @@ fn stem_of(path: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
-/// Why repair can't keep the bytes before the cut, which a re-cut writes again: a record there
-/// that a copy can't hold. None for any other refusal.
+/// Why repair can't finish the bytes before the cut as they lie, where a re-cut can write what they
+/// hold again. None for any other refusal.
 fn recut_instead(e: &RepairError) -> Option<String> {
-    match e {
+    Some(match e {
         RepairError::GapRecordKept {
             channel, from, to, ..
-        } => Some(format!(
+        } => format!(
             "the record of channel {channel}'s gap from {from} to {to} lies before the cut and \
              the header can't leave the gap out"
-        )),
-        RepairError::AuxiliaryKept { kind, .. } => Some(format!(
-            "an auxiliary record, of kind {kind}, lies before the cut, and a copy holds none"
-        )),
-        _ => None,
-    }
+        ),
+        RepairError::AuxiliaryKept { kind, .. } => {
+            format!(
+                "an auxiliary record, of kind {kind}, lies before the cut, and a copy holds none"
+            )
+        }
+        RepairError::Overview => {
+            "an overview block in the file isn't the one its content gives there".into()
+        }
+        RepairError::OperandsApart { at } => format!(
+            "blocks to keep lie past byte {at}, the last where every derived channel's operands \
+             hold as many samples"
+        ),
+        RepairError::Uncovered { generator } => format!(
+            "generator {generator:?} has more annotation records since its last part than a part \
+             can cover"
+        ),
+        RepairError::HeldBack(_) => {
+            "its derived channels' operands lie too far apart to find a cut".into()
+        }
+        _ => return None,
+    })
 }
 
 /// The footer of the recording open as `file`, read from its end. A failure names it `path`.
@@ -287,6 +309,7 @@ fn recut_into(
     // What the last `consume` compressed waits in the output, and the finish's tail holds it.
     let left_out = recutter.left_out().to_vec();
     let carried = recutter.carried();
+    let trimmed = recutter.trimmed();
     let finished = match recutter.finish() {
         Ok(finished) => finished,
         Err(RecutError::Shaped(_)) => return Err(Error::Shaped),
@@ -306,6 +329,7 @@ fn recut_into(
         header: finished.header,
         left_out,
         carried,
+        trimmed,
     })
 }
 

@@ -9,6 +9,9 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+`settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
+decoder had started.
+
 A page reads a recording and its bundled annotations through the view crate, as the native viewer
 does, in place of TypeScript of its own. What a view shows is the same, except that a page refuses
 to read a recording's annotations past 256 MiB of them. Where a channel's gaps or breaks are in
@@ -18,6 +21,13 @@ smaller.
 
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
+
+The Open page's editor changes only the fields you change. Applying a change to an annotation could
+delete or rewrite its other fields. An annotation that names a generated one lost its own channels
+and an empty text. A measure from a later version was deleted, and so was one of a channel the page
+can't read. Channels were put in the recording's order, a label's lines were joined, and spaces
+around a text were dropped. If you've saved a sidecar from that page, check the annotations you
+changed.
 
 A rate, a period, a pulse's width or duty, a decoded item's length or a duration can change on a
 merged or stretched recording. Each now counts the ticks the channel's source recorded. Before, it
@@ -52,6 +62,16 @@ analysis's own keep theirs.
 A decoder takes at most 65,536 edges as one frame. A longer frame is cut there, and the decoder starts
 again. An item cut so says "end not decoded (too many edges)" in the viewers, and `too-dense` as its
 `cut` in `tickwave decode --json`.
+
+Around lost data, several readings change. In the native viewer, a pixel that holds many edges and
+several gaps no longer counts the same edges once for each gap. In both viewers, a pixel read from
+the overview leaves out its time high where it meets a gap, or where the channel's data starts or
+ends, since the time lost was counted in it. On a page, a cursor where samples were lost or the
+instrument paused shows a dash, as in the native viewer, where it gave the last sample before. The
+label at the pointer gives no value in a pause either.
+
+For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel, and
+`runs::sample_holding` gives the sample whose time holds a tick.
 
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
@@ -123,6 +143,21 @@ where it could download the whole recording.
 A recording longer than 32 KiB opens from a server that takes a read of the file's end for one of
 its start, as sirv does.
 
+A sidecar with thousands of problems could freeze a page for most of a minute, and with more of them
+the view showed none of its annotations. The problems now cost a moment, and the annotations without
+one show. The Open page lists the first 100 problems and says how many more there are.
+
+On a page, a recording with thousands of gaps or breaks took seconds to draw each frame. It draws in
+a small part of that. Losses less than a pixel apart shade as one, as in the native viewer.
+
+A recording whose overview is too coarse for its samples could use up a browser tab's memory. An
+analog row on a page now reads at most 2,097,152 samples, and a view's rows hold at most 33,554,432
+edges and samples between them. Past that a row draws its overview until you zoom in.
+
+A view of more rows than a browser's canvas holds was blank. It now draws at a lower resolution. If
+they still don't fit, it draws the first that do, some 800 analog rows or 2,300 digital ones, and
+says how many it shows.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
@@ -136,6 +171,29 @@ as it was.
 a stream such as `/dev/stdout`. `tickwave render` writes to standard output without `-o`. The native
 viewer's Save refuses the capture or recording it's saving from. Where a file can't be replaced
 because its folder takes no new file, the error says so.
+
+`tickwave repair` finishes more of the recordings a crash cuts off: with stray bytes after the
+crash, with a mark after the last data, and with overview blocks written as soon as FORMAT.md
+allows. Where it can't keep the file's bytes, it writes the recording again and says why. If you
+repaired a recording that held more than 64 KiB of one generator's annotations after its last flush,
+check the copy with `tickwave verify`. Where that refuses it, repair the cut-off file again.
+`tickwave recut` takes stray bytes after a crash too.
+
+A cut-off recording with a derived channel and no known-through records keeps everything but the
+samples one operand holds past the other. `tickwave repair` and `tickwave recut` say how many they
+leave out, and keep a loss the recorder had reported.
+
+`tickwave verify` takes each overview block from the moment FORMAT.md says it settles, whatever
+order the channels come in. A long recording that tickwave writes can hold some overview blocks a
+little earlier than before.
+
+FORMAT.md asks a live recorder that knows a loss is running to report it at each flush. Without that,
+a recording cut off during the loss says the level was known. It also asks one that writes no
+known-through records to close the blocks of a derived channel's operands together.
+
+For Rust hosts, `Repairer::finish` rather than `feed` gives an error that a re-cut mends, and
+`RepairError::recuts` tells it from the others. `Repaired::trimmed` and `Recutter::trimmed` say what
+a derived channel's operands lost.
 
 If another recording takes a recording's name while `tickwave decode --record` runs on it, the
 command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
@@ -157,6 +215,24 @@ Save in the native viewer and on the Open page cuts a capture, and places its no
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
 held.
+
+`tickwave info --drift` and `tickwave verify` name each recording by its file, and give the
+`--stretch` to merge again with where it's certain which recording that is. They counted instruments
+from 0 where `--stretch` counts recordings from 1, so on a merge of three or more the option typed
+from them could stretch the wrong recording. If you merged with a `--stretch` taken from them, check
+which recording it went to.
+
+Some arguments that read as another time than meant are refused:
+
+- `--align` with two marks takes a unit on each number, as its guide says. One without was seconds,
+  where a number without a unit is ticks everywhere else.
+- `--window` and `--keep` take a unit on both ends or on neither, 0 aside. `1..2ms` was tick 1 to
+  2 ms.
+- `--keep` refuses three dots. `0...5ms` kept 0 to 0.5 ms.
+
+`--channel`, `--offset`, `--keep` and `--unit` split at the last `=`, so they take a channel whose
+name holds one. A new name can't hold one any more. `tickwave open --native` passes on a `--window`
+that starts before 0.
 
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is

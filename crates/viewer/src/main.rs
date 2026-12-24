@@ -100,7 +100,7 @@ struct Args {
     /// Open at an annotation ID or decoded citation.
     #[arg(long, requires = "capture", value_name = "ID")]
     at: Option<String>,
-    /// Open at START..END in ticks or with time units.
+    /// Open at START..END, both in ticks or both with time units.
     #[arg(long, requires = "capture", value_parser = parse_window, value_name = "START..END")]
     window: Option<Range<TimeSpec>>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in

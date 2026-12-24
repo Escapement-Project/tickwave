@@ -12,7 +12,7 @@ use escapement_tickwave_import::drift;
 use escapement_tickwave_import::input::map;
 
 use crate::recording::read_footer;
-use crate::words::{describe_drift, seconds};
+use crate::words::{describe_drift, origins, seconds};
 
 /// Describes the recording at `file` on standard output.
 pub fn run(file: &Path, json: bool, drift: bool) -> Result<()> {
@@ -376,8 +376,9 @@ fn write_info(
     }
     match (&drifts, candidates) {
         (Some(drifts), _) => {
+            let origins = origins(h);
             for d in drifts {
-                writeln!(out, "{}", describe_drift(h, d))?;
+                writeln!(out, "{}", describe_drift(h, d, &origins))?;
             }
         }
         (None, Some(c)) => writeln!(
@@ -551,7 +552,7 @@ mod tests {
         let out = String::from_utf8(out).unwrap();
         assert!(read_a_block());
         assert!(
-            out.contains("drift: M (source 0) against b/M (source 1): +1000.0 ± "),
+            out.contains("drift: M (marker, source 0) against b/M (marker, source 1): +1000.0 ± "),
             "{out}"
         );
         assert!(!out.contains("--drift"), "{out}");
@@ -582,6 +583,94 @@ mod tests {
             let out = String::from_utf8(out).unwrap();
             assert!(!out.contains("drift"), "{out}");
         }
+    }
+
+    /// Three recordings of one marker, the third's clock 1,000 ppm fast, and a merge of the first and
+    /// the third: each drift names its recordings by their files, and gives the `--stretch` to merge
+    /// with only where the recording's number is certain, and it's `merge`'s number, from 1.
+    #[test]
+    fn a_drift_names_its_recordings_and_gives_the_stretch_only_where_their_order_is_certain() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let vcd = |name: &str, period: i64| {
+            let mut text = String::from(
+                "$timescale 1 us $end\n$var wire 1 ! MARK $end\n$enddefinitions $end\n#0\n0!\n",
+            );
+            for k in 1..=200 {
+                let rise = k * period;
+                text += &format!("#{rise}\n1!\n#{}\n0!\n", rise + 2_000);
+            }
+            fs::write(path(name), text).unwrap();
+            let to = path(name).with_extension("tickwave");
+            let args = ["convert", "vcd"].map(std::ffi::OsStr::new);
+            let (from, to) = (path(name), to);
+            let all = [&args[..], &[from.as_ref(), "-o".as_ref(), to.as_ref()]].concat();
+            crate::tests::cli(&all).unwrap();
+            to
+        };
+        let files = [("x.vcd", 10_000), ("y.vcd", 10_000), ("z.vcd", 10_010)];
+        let [x, y, z] = files.map(|(name, period)| vcd(name, period));
+        // The drift's lines up to the periods, of a merge of `inputs`, input `n` stretched by `s`.
+        let drifts =
+            |inputs: &[&std::path::PathBuf], stretch: Option<(usize, &str)>| -> Vec<String> {
+                let m = path("m.tickwave");
+                let mut settings = merge::Settings {
+                    inputs: vec![merge::InputSettings::default(); inputs.len()],
+                    level: 3,
+                    ..merge::Settings::default()
+                };
+                if let Some((n, s)) = stretch {
+                    settings.inputs[n - 1].stretch = Some(s.into());
+                }
+                let inputs: Vec<_> = inputs.iter().map(|&p| p.clone()).collect();
+                merge_files(&inputs, &m, &settings).unwrap();
+                let bytes = fs::read(&m).unwrap();
+                let head = Footer::parse_file(&bytes).unwrap();
+                let len = bytes.len() as u64;
+                let mut out = Vec::new();
+                write_info(&mut out, head, len, false, &bytes, true).unwrap();
+                (String::from_utf8(out).unwrap().lines())
+                    .filter_map(|l| l.strip_prefix("drift: "))
+                    .map(|l| l.split(';').next().unwrap().to_owned())
+                    .collect()
+            };
+        let would = "the stretch that would make the first tick as the second does";
+        assert_eq!(
+            drifts(&[&x, &z], None),
+            [format!(
+                "MARK (x.vcd) against z/MARK (z.vcd): +1000.0 ± 0.0 ppm, {would}, \
+                 `--stretch 1=+1000.0ppm` in the merge"
+            )]
+        );
+        // Given so, the drift is gone, and there's no stretch to add.
+        assert_eq!(
+            drifts(&[&x, &z], Some((1, "+1000.0ppm"))),
+            [format!(
+                "MARK (x.vcd) against z/MARK (z.vcd): +0.0 ± 0.0 ppm, {would}"
+            )]
+        );
+        // One stated already would be lost to the option, so it isn't given.
+        assert_eq!(
+            drifts(&[&x, &z], Some((1, "+500ppm"))),
+            [format!(
+                "MARK (x.vcd) against z/MARK (z.vcd): +499.8 ± 0.0 ppm, {would}"
+            )]
+        );
+        // Three sources can be a merge of merges: which recording is which isn't in the file.
+        assert_eq!(
+            drifts(&[&x, &y, &z], None),
+            [
+                format!("MARK (x.vcd) against y/MARK (y.vcd): +0.0 ± 0.0 ppm, {would}"),
+                format!("MARK (x.vcd) against z/MARK (z.vcd): +1000.0 ± 0.0 ppm, {would}"),
+                format!("y/MARK (y.vcd) against z/MARK (z.vcd): +1000.0 ± 0.0 ppm, {would}"),
+            ]
+        );
+        // One file's name twice: told apart by the source's number, as the lines above the drift
+        // give it.
+        assert_eq!(
+            drifts(&[&x, &x, &z], None)[2],
+            format!("x/MARK (x.vcd, source 1) against z/MARK (z.vcd): +1000.0 ± 0.0 ppm, {would}")
+        );
     }
 
     /// The median, least and greatest of lengths below and above the counted ones, against the

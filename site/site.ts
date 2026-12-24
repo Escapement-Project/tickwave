@@ -20,7 +20,11 @@ import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type Merge
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** Says what went wrong in `box`: a lead sentence, and a list under it. */
+/** The most lines a list of problems shows. */
+const LISTED = 100;
+
+/** Says what went wrong in `box`: a lead sentence, and a list under it, with how many more there are
+ * past `LISTED`. */
 function problems(box: HTMLElement): { say: (lead: string, items?: string[]) => void; clear: () => void } {
   return {
     say(lead, items = []) {
@@ -28,8 +32,10 @@ function problems(box: HTMLElement): { say: (lead: string, items?: string[]) => 
       box.append(Object.assign(document.createElement("p"), { textContent: lead }));
       if (items.length > 0) {
         const ul = document.createElement("ul");
-        for (const item of items) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
+        for (const item of items.slice(0, LISTED)) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
         box.append(ul);
+        const more = items.length - LISTED;
+        if (more > 0) box.append(Object.assign(document.createElement("p"), { textContent: `And ${more} more.` }));
       }
       box.hidden = false;
     },
@@ -271,11 +277,18 @@ function openPage(): void {
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
     const sidecar: string[] = [];
+    let saying = false;
     view.addEventListener("tickwave-error", (e) => {
       const error = (e as CustomEvent<{ error: unknown; message: string }>).detail.error;
       if (error instanceof Error && error.name === "TickwaveSidecarError") {
-        sidecar.push(...error.message.split("\n"));
-        say("The sidecar has problems, so the recording shows without its annotations:", sidecar);
+        for (const line of error.message.split("\n")) sidecar.push(line);
+        // They come one after another, in one task: said together, after the last.
+        if (saying) return;
+        saying = true;
+        queueMicrotask(() => {
+          saying = false;
+          if (token === opened) say("The sidecar has problems, so the recording shows without its annotations:", sidecar);
+        });
       } else say(explain(error, src, name));
     });
     here.append(view);

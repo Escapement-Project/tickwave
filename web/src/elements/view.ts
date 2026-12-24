@@ -329,9 +329,6 @@ export class TickwaveView extends TickwaveElement {
   #keyRoom = new ResizeObserver(() => this.#fitKey());
   /** Counts the texts handed in: one handed in later makes an earlier one's annotations stale. */
   #textSeq = 0;
-  /** The sidecar's problems and notes last reported, forgotten when another sidecar replaces it. */
-  #sidecarProblems: string[] = [];
-  #sidecarNotes: string[] = [];
   /** The rows last drawn, by channel index: a change of order alone keeps the view's place. */
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
@@ -784,17 +781,8 @@ export class TickwaveView extends TickwaveElement {
     if (annotations.partial) this.#readSpans.push(span);
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
     this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
-    this.#reportSidecar(annotations);
+    this.reportSidecar(annotations);
     this.#apply();
-  }
-
-  #reportSidecar({ errors, notes }: Resolved): void {
-    for (const m of this.#sidecarProblems) this.forgetProblem(m);
-    for (const m of this.#sidecarNotes) this.forgetNote(m);
-    this.#sidecarProblems = [...errors];
-    this.#sidecarNotes = [...notes];
-    for (const e of errors) this.fail(named("TickwaveSidecarError", e));
-    for (const n of notes) this.note(n);
   }
 
   protected override get storedColour(): Colour | null {
@@ -905,7 +893,7 @@ export class TickwaveView extends TickwaveElement {
             this.#editor.annotate(list);
             this.#apply();
           }
-          this.#reportSidecar(list);
+          this.reportSidecar(list);
           if (this.#annotationsText !== text) void this.#reannotate();
           // The view may have moved past the span read while it was read.
           else this.#readMore();
@@ -1278,7 +1266,10 @@ export class TickwaveView extends TickwaveElement {
     // Before the plot box is measured: the readout's room is taken from it.
     this.#readout.keepRoom();
     if (!this.#loaded || !this.palette || this.#size.width <= 0) return;
-    if (!force && this.#plot.layout) return;
+    if (!force && this.#plot.layout) {
+      this.rowsDrawn(this.#plot.layout);
+      return;
+    }
     // The plot box's height with the canvas collapsed: the page's, when it gives the element one,
     // else nothing, as the box only wraps the canvas. Neither the box with the canvas in it nor the
     // last layout tells the two apart: a readout appearing shrinks a given box below the canvas.
@@ -1294,7 +1285,7 @@ export class TickwaveView extends TickwaveElement {
     canvas.style.height = height;
     if (page && page.scrollTop !== at) page.scrollTop = at;
     const given = box > 1 ? box : null;
-    this.#plot.resize(this.#size.width, given);
+    this.rowsDrawn(this.#plot.resize(this.#size.width, given));
     this.#describeLane();
     this.#placeHandles();
     this.#decoding.placeTrackNames();
@@ -1812,7 +1803,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
     this.#loaded = { ...now, annotations };
     this.#editor.annotate(annotations);
-    this.#reportSidecar(annotations);
+    this.reportSidecar(annotations);
     this.#apply();
     this.#plot.focus = focus !== null && this.#decoding.annotationsOf(this.#loaded).byId.has(focus) ? focus : null;
     this.#stepIndex = at === undefined ? -1 : this.#ofKind().findIndex((a) => a.id === at);

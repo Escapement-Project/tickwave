@@ -436,7 +436,19 @@ test("a converted capture takes notes and decoders, and Save carries them into t
   // where it was.
   await expect(page.locator("#note-start")).toHaveValue(t(4990));
   await expect(page.locator("#note-end")).toHaveValue(t(5990));
+  // With only its label changed, its times stay as they were typed.
+  const file = () => view.evaluate((v) => (v as unknown as { annotationsText: string }).annotationsText);
+  await page.locator("#note-label").fill("On D1 alone");
   await page.locator("#note-apply").click();
+  await expect.poll(file).toContain('id = "on-d1"\nstart = 5000\nend = 6000\nchannels = ["libsigrok.D1"]\nlabel = "On D1 alone"\n');
+  // On D3 as well it has no move, so it stays where it was drawn, and on D1 alone again it's back.
+  await pickFrom(page.locator("body"), "note-channels", "D3", "libsigrok.D3");
+  await page.locator("#note-apply").click();
+  await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(4990)}"\nend = "${t(5990)}"\nchannels = ["libsigrok.D1", "libsigrok.D3"]\n`);
+  await pickFrom(page.locator("body"), "note-channels", "D3", "libsigrok.D3");
+  await page.locator("#note-label").fill("On D1");
+  await page.locator("#note-apply").click();
+  await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(5000)}"\nend = "${t(6000)}"\nchannels = ["libsigrok.D1"]\nlabel = "On D1"\n`);
   await expect(pick("on-d1").locator(".when")).toHaveText(`${t(4990)} to ${t(5990)}`);
   await expect(pick("on-none").locator(".when")).toHaveText(t(5000));
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("on-d1"));
