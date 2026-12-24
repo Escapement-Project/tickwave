@@ -35,6 +35,8 @@ pub struct Feed {
     stands: Stands,
     known: Tick,
     end: Option<Why>,
+    /// Whether the stretch about to begin has what its first tick changed in its levels.
+    changed: bool,
     /// Where the frame under way is cut, needing more edges than it may hold.
     dense: Option<Tick>,
     /// Edges to come that frames took before the checkpoint this was restored from.
@@ -105,6 +107,7 @@ impl Feed {
             },
             known: 0,
             end: None,
+            changed: false,
             dense: None,
             again: 0,
             floor: Tick::MIN,
@@ -130,6 +133,12 @@ impl Feed {
         self.known = at;
         self.stand(at, levels);
         self.last = levels;
+    }
+
+    /// As `begin`, with the levels after what changes at `at`, none of which is given.
+    pub fn begin_changed(&mut self, at: Tick, levels: u64) {
+        self.begin(at, levels);
+        self.changed = true;
     }
 
     /// The run begins at `at` in a gap, or at the input's end: it's told of that before any stretch
@@ -162,7 +171,7 @@ impl Feed {
             origin: None,
         };
         (self.stage, self.again, self.full) = (Stage::Begins, 0, 0);
-        self.want = self.fill;
+        (self.want, self.changed) = (self.fill, false);
     }
 
     /// Each change is a tick, a line and its level from there. A tick's come line by line, the
@@ -245,6 +254,11 @@ impl Feed {
         let at = self.stands.at;
         self.run.begin(at, out)?;
         self.floor = self.floor.max(at);
+        if std::mem::take(&mut self.changed) {
+            // So a checkpoint here doesn't read the tick again.
+            self.stands.at = at + 1;
+            self.known = self.known.max(at + 1);
+        }
         self.stage = Stage::Reads;
         Ok(Step::Begins { at })
     }

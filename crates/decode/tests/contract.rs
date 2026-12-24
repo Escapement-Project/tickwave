@@ -1357,6 +1357,40 @@ impl EdgeDecoder for Tells {
     }
 }
 
+/// `Tells`, by frames: one for each edge.
+struct TellsFrames;
+
+impl WireDecoder for TellsFrames {
+    type State = ();
+    type Frame<'a> = Edge;
+
+    fn definition() -> Definition {
+        Tells::definition()
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn read(&self, (): &(), wire: &mut Wire<'_>) -> Result<Edge, Stop> {
+        wire.next()
+    }
+
+    fn take(&self, (): &mut (), e: Edge, out: &mut Out<'_>) {
+        Tells.edge(&mut (), &e, out);
+    }
+
+    fn begin(&self, (): &mut (), at: Tick, out: &mut Out<'_>) {
+        Tells.begin(&mut (), at, out);
+    }
+
+    fn cut(&self, (): &mut (), cut: Cut, out: &mut Out<'_>) {
+        Tells.cut(&mut (), cut, out);
+    }
+}
+
 /// What a decoder of `lines` is told, worked out a tick at a time.
 fn told(lines: &[common::Line]) -> Vec<String> {
     let end = lines[0].end;
@@ -1378,7 +1412,9 @@ fn told(lines: &[common::Line]) -> Vec<String> {
             u64::from(f(&lines[0])) | u64::from(f(&lines[1])) << 1
         };
         let changed = of(&|l| l.edges.contains(&t));
-        if known(t) && changed != 0 {
+        // A line found at `t` isn't known just before, so another's edge there is no edge: the
+        // stretch begins at the level after it.
+        if known(t - 1) && known(t) && changed != 0 {
             said.push(format!("edge {t}: {}", of(&|l| level(l, t)) << 4 | changed));
         }
     }
@@ -1412,11 +1448,27 @@ fn a_decoder_is_given_its_lines_where_all_are_known() {
             .collect();
         // One line's gap may end where the other's edge is.
         let want = told(&lines);
-        for most in READS {
+        let ways = READS
+            .into_iter()
+            .flat_map(|n| (0..4).map(move |how| (n, how)));
+        for (most, how) in ways {
+            let (frames, restored) = (how & 1 != 0, how & 2 != 0);
             let mut h = Host::default();
-            let tells = run::edges::<Tells>();
+            let tells = match frames {
+                true => run::frames::<TellsFrames>(),
+                false => run::edges::<Tells>(),
+            };
             let a = wire(&mut h, Tells::definition(), tells, lines.clone(), most, 0).unwrap();
-            run_all(&mut h);
+            // It's told the same where it goes on from a checkpoint after every step.
+            let mut steps = 0;
+            while h.step().unwrap() {
+                steps += 1;
+                assert!(steps < 1_000, "case {case}: it goes nowhere");
+                if restored {
+                    let cut = h.checkpoint(a).unwrap();
+                    h.restore(&cut).unwrap();
+                }
+            }
             let mut said: Vec<(Tick, u8, String)> = (h.store(a).items().values())
                 .map(|i| {
                     let word = match i.field(V).map(|f| &f.value) {
@@ -1435,7 +1487,7 @@ fn a_decoder_is_given_its_lines_where_all_are_known() {
             assert_eq!(
                 said,
                 want,
-                "case {case}, {most} at a time: {:?}",
+                "case {case}, {most} at a time, by frames {frames}, restored {restored}: {:?}",
                 lines_text(&lines)
             );
             assert_eq!((h.stopped(a), h.finished(a)), (None, Some(end)));

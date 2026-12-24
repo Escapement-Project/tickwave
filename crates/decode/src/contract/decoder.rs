@@ -59,7 +59,8 @@ pub trait WireDecoder: Send + Sync + Sized + 'static {
     /// What a frame means: items, and the state after it.
     fn take(&self, state: &mut Self::State, frame: Self::Frame<'_>, out: &mut Out<'_>);
 
-    /// Known input begins at `at`: the run's start, or a gap's end.
+    /// Known input begins at `at`: the run's start, or a gap's end. At a gap's end a line's level just
+    /// before isn't known, so an edge at that very tick is given as part of the levels there.
     fn begin(&self, _state: &mut Self::State, _at: Tick, _out: &mut Out<'_>) {}
 
     /// The input ends, after every frame before there was taken. Closes what is open, and forgets
