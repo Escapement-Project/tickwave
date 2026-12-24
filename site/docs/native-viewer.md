@@ -97,8 +97,8 @@ recording's title, or its file's name where it has none.
 
 ## Moving and reading
 
-Use Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
-axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
+Use Channels to show or hide analog traces, derived traces and digital lanes. While any are hidden,
+the line over the plot says how many. The rows share a time axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
 to pan. Where the rows run past the window, the wheel over the lanes' and tracks' names scrolls
 them. Each trace's value scale sits beside it. Turn the wheel over the scale to zoom the trace's
 values, drag it to move them, and double-click it to fit them to the visible values. Once you've

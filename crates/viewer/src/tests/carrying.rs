@@ -370,6 +370,10 @@ fn a_channel_left_out_is_none_of_those_a_recording_opens_with() {
     list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
     super::shaping::tick(&mut app, &ctx, &["I"]);
     assert_eq!(view(&mut app).0, ["analog_0", "digital_4_0"]);
+    assert!(
+        says(&mut app, &ctx, "1 channel hidden"),
+        "of those Save writes"
+    );
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     assert_eq!(view(&mut app).0, ["analog_0"]);

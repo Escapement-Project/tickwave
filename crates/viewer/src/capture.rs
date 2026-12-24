@@ -1411,7 +1411,13 @@ impl Capture {
             self.cursor_readout(ui, palette, readout_height, most);
             return;
         }
-        self.decoding.record_line(ui, palette);
+        let hidden = match self.folding.persistence {
+            Some(_) => 0,
+            None => (0..self.channels.len())
+                .filter(|&c| self.saves(c) && !self.shows(c))
+                .count(),
+        };
+        self.decoding.record_line(ui, palette, hidden);
         let has_trace = !self.traces.is_empty();
         let strip_space = if has_trace {
             STRIP_HEIGHT + ui.spacing().item_spacing.y

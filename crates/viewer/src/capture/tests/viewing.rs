@@ -163,6 +163,7 @@ channels = ["P", "DIO0", "I", "under_range"]
         ["DIO0", "under_range"]
     );
     let nodes = capture.drawn(vec![]);
+    at(&nodes, "2 channels hidden");
     capture.click_drawn(at(&nodes, "Channels").center());
     let nodes = capture.drawn(vec![]);
     let from_top = [
@@ -177,6 +178,38 @@ channels = ["P", "DIO0", "I", "under_range"]
     ];
     let tops: Vec<f32> = from_top.iter().map(|l| at(&nodes, l).top()).collect();
     assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
+}
+
+/// The line over the plot says how many channels are hidden, beside what it says of the decode
+/// record; once they show again it says nothing and keeps its row, so the plot stays where it is.
+#[test]
+fn the_line_over_the_plot_counts_the_channels_hidden() {
+    let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
+    let said = |nodes: &[(String, egui::Rect)]| {
+        let mut said = nodes
+            .iter()
+            .map(|(l, _)| l)
+            .filter(|l| l.ends_with(" hidden"));
+        said.next().cloned()
+    };
+    let plot = |nodes: &[(String, egui::Rect)]| at(nodes, "Height of I").top();
+    let nodes = capture.drawn(vec![]);
+    assert_eq!(said(&nodes), None);
+    let (traces, lanes) = (capture.traces.clone(), capture.lanes.clone());
+    capture.lanes.remove(0);
+    let one = capture.drawn(vec![]);
+    assert_eq!(said(&one).as_deref(), Some("1 channel hidden"));
+    let i = (capture.channels.iter())
+        .position(|c| c.name == "I")
+        .unwrap();
+    capture.traces.retain(|t| t.channel == i);
+    let more = capture.drawn(vec![]);
+    let hidden = traces.len();
+    assert_eq!(said(&more), Some(format!("{hidden} channels hidden")));
+    (capture.traces, capture.lanes) = (traces, lanes);
+    let shown = capture.drawn(vec![]);
+    assert_eq!(said(&shown), None);
+    assert!(plot(&shown) > plot(&nodes), "the line keeps its row");
 }
 
 /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
