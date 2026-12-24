@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fromPageMenu, openTimes } from "./menus.ts";
+import { fromPageMenu, menuItems, openTimes } from "./menus.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const FIXTURES = join(REPO, "web/fixtures");
@@ -119,6 +119,26 @@ test("Save takes an alignment and a move that are no round time: 7 merged ticks,
   const flags = [...["SWCLK", "SWDIO"].flatMap((c) => ["--channel", `1:${c}=${c}`]), ...["V", "I", "range", "under_range", "DIO0"].flatMap((c) => ["--channel", `2:${c}=${c}`]), "--align", "2=7", "--offset", "I=1"];
   tickwave(["merge", join(FIXTURES, "identify-swd.tickwave"), join(FIXTURES, "energy.tickwave"), ...flags, "-o", out]);
   expect(saved.equals(readFileSync(out)), `the saved recording is tickwave merge's with ${flags.join(" ")}`).toBe(true);
+});
+
+test("a merge says that it decodes once saved, and the recording saved takes a decoder", async ({ page }) => {
+  const view = await merging(page);
+  const more = view.locator(".toolbar button.menu-button");
+  const add = menuItems(view, "toolbar").filter({ hasText: "Add decoder…" });
+  await more.click();
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+  await expect(add).toContainText("save the merge first");
+  await page.keyboard.press("Escape");
+  await view.locator(".toolbar button.panel-open").click();
+  await expect(view.locator(".panel .body")).toContainText("A merge decodes once it's saved. Save it, then add a decoder.");
+  await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+  await expect(view).not.toHaveAttribute("shaping", "");
+  await drawn(view);
+  // Room under the button for the menu.
+  await more.evaluate((b) => b.scrollIntoView({ block: "center" }));
+  await more.click();
+  await add.click();
+  await expect(view.locator("dialog.decoder-dialog")).toBeVisible();
 });
 
 test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put right, \"false\"", async ({ page }) => {

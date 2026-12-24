@@ -402,6 +402,7 @@ export class TickwaveView extends TickwaveElement {
       listing: () => this.#decoding.decode?.listing ?? null,
       rank: (typed, choices) => rank(typed, choices),
       decodes: () => (this.#decoding.decode?.analyses?.analyses.length ?? 0) > 0,
+      cannotDecode: () => this.#decoding.cannot?.panel ?? null,
     });
     this.root.querySelector(".readout")!.before(this.#panel.el);
     this.#dialog = new DecoderDialog({
@@ -561,6 +562,7 @@ export class TickwaveView extends TickwaveElement {
       "More for the view",
       () => {
         const a = this.#decoding.decode?.analyses ?? null;
+        const cannot = this.#decoding.cannot;
         return [
           // A persistence view showing takes them, as it takes the keys.
           {
@@ -570,7 +572,7 @@ export class TickwaveView extends TickwaveElement {
           },
           { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#persistence.zoom(1 / 1.6) || this.#zoomBy(1 / 1.6, null) },
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
-          { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#decoding.addDecoder(() => more.button) },
+          { label: "Add decoder…", disabled: !this.#loaded || cannot !== null, why: cannot?.menu, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
             label: a?.mine ? "Use my settings" : "Use the recording's settings",
             // A recording without tables has no settings of its own to go back to.
