@@ -6,7 +6,7 @@ import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
-import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "../source.ts";
+import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "../source.ts";
 import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
@@ -160,6 +160,11 @@ export class WasmSource implements Source {
   async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
     await this.#open();
     return call<PeriodStats | null>({ op: "periods", key: this.#key, channel, start, end }, signal);
+  }
+
+  async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    await this.#open();
+    return call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
   }
 
   async samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples> {

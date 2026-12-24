@@ -17,6 +17,11 @@ cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph
 the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
 and `Graph::say` shows a line over the plot.
 
+A selection on a page gives each analog channel's least, mean and greatest value, and its charge,
+energy or integral, as the native viewer does. A span that needs more than 4,000,000 samples read
+says so and fetches none of them. `tickwave-select` carries the figures as `statistics`, and fires
+once they're in.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

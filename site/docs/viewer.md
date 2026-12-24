@@ -318,7 +318,10 @@ a selection gives them for one channel.
 
 For a span, the readout gives its length and counts each channel's edges in it. For one channel it
 measures the clock: how many periods there are, their least, median and greatest, and the running
-clock, which is the clock's rate and period with the pauses left out.
+clock, which is the clock's rate and period with the pauses left out. Each analog channel gets its
+least, mean and greatest value in the span, and its integral over time: the charge of a current, the
+energy of a power. Lost time counts in none of them. A channel converted from Logic 2 takes every
+sample of the span, so past 4,000,000 of them the readout asks you to select fewer.
 
 The panel's List can list a decoder's items in the selection, or between cursors A and B
 ([The panel](#the-panel)).

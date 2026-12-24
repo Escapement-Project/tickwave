@@ -639,6 +639,17 @@ is the mean of every period, the pauses included, and the note says so. `tickwav
 ticks, and need not be whole: a period is a whole number of its source's ticks, and in a merged or
 stretched recording one of those may not last a whole number of the recording's.
 
+Each analog channel has a line of its own: how many samples the span holds, their minimum, mean and
+maximum, and their integral over time, which is the charge of a channel in A and the energy of one in
+W. A sample counts for as long as it lasts inside the span, and time the recording lost or the
+instrument paused counts in neither the mean nor the integral. A channel stored as whole numbers, or
+a product of two, keeps sums in its overview, so a span of any length takes few reads. Any other,
+which is what most captures convert to, takes every sample of the span. The view reads at most
+4,000,000 of them for a selection, shared evenly between the analog channels shown. Past that the
+line gives how many samples the span holds, and says how many to select at most, and nothing is
+fetched for it. In a preview of a merge, each end of the span is taken to the tick of the channel's
+own recording.
+
 The stepper at the toolbar's end, a dropdown of kinds, ‹, a count and ›, steps through one kind of
 annotation, as "3 of 16". It starts with the kind of the annotation the view opened at, or else the
 kind of the sidecar's first annotation. From no place among them, › goes to the first that starts
@@ -984,7 +995,7 @@ and again as it ends, not each count between, and the keys.
 |---|---|
 | `tickwave-open` | the view opens: `{src}` |
 | `tickwave-window` | the span shown changes: `{start, end}` |
-| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole |
+| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole, and `statistics` by analog channel: `samples`, `min`, `mean`, `max` and `integral`, in the channel's unit, the integral times seconds. The last four are null where the span holds too many samples to read, and the three before the integral where it holds none. It fires once they are all read |
 | `tickwave-cursor` | a cursor is placed, moved or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
@@ -1352,12 +1363,13 @@ breaks anywhere it must. To change that, or the facts' colour, a page styles its
 Nothing moves under the reader. A readout's figures are tabular, and an inset's reading sets a
 pulse's level as wide as "high" either way, so what follows it holds still as the pointer crosses
 edges. A line of a readout, or of an inset's foot, is as tall from the first as once its figures
-come, so a selection's counts and periods show "…" in the figures' font, and so does the periods'
-menu, while they're worked out. The label at a view's pointer keeps off the row it reads, and stays
-beside it, on screen. An inset takes its final height once its footer and sidecar are in, so the
-data arriving moves nothing below it. A control stays where the reader pressed it. One that opens
-or switches something undoes it when pressed again, so a view's Open button reads Close while the
-view is open, and it's as wide either way.
+come, so a selection's counts, periods and analog figures show "…" in the figures' font, and so does
+the periods' menu, while they're worked out. The analog figures keep their places too. The label at
+a view's pointer keeps off the row it reads, and stays beside it, on screen. An inset takes its
+final height once its footer and sidecar are in, so the data arriving moves nothing below it. A
+control stays where the reader pressed it. One that opens or switches something undoes it when
+pressed again, so a view's Open button reads Close while the view is open, and it's as wide either
+way.
 
 ### From the module
 

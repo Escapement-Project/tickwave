@@ -25,6 +25,7 @@ import {
   type RecordingInfo,
   type Samples,
   type SourceHeader,
+  type SpanStatistics,
 } from "../source.ts";
 import type { Analysis, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
@@ -454,6 +455,7 @@ export class Opened {
         count: c.count,
         resolution: resolution(c.coding),
         ...(c.significant !== undefined && { significant: c.significant }),
+        statistics: rec.statisticsNames(i),
       };
     });
     // A derived channel reads as an analog one after the stored channels, placed as its first
@@ -480,6 +482,7 @@ export class Opened {
         derived: { op: dc.op, operands: [...dc.operands] },
         resolution: rec.derivedStep(d) ?? null,
         ...(dc.significant !== undefined ? { significant: dc.significant } : { significant: undefined }),
+        statistics: rec.statisticsNames(o),
       });
     }
     this.info = {
@@ -632,6 +635,10 @@ export class Opened {
     const stats = periods.stats();
     periods.free();
     return stats;
+  }
+
+  statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    return this.#ask(() => this.#rec.statistics(channel, start, end, atMost), signal);
   }
 
   /** How many of digital channel `channel`'s edges lie in `[start, end)`, from the index: each

@@ -4,7 +4,7 @@
 // else moves with it. Nothing is resampled: every edge and sample keeps its tick, plus the offset.
 
 import { periodStats, type PeriodStats } from "./readouts.ts";
-import { listedOnAxis, mapOf, sourceEdges, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "./source.ts";
+import { listedOnAxis, mapOf, sourceEdges, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "./source.ts";
 
 export class ShapedSource implements Source {
   readonly #inner: Source;
@@ -76,6 +76,12 @@ export class ShapedSource implements Source {
     const [s, e] = this.#span(channel, start, end);
     if (this.#inner.periods) return this.#inner.periods(channel, s, e, signal);
     return periodStats(await sourceEdges(this.#inner, channel, this.#base.channels[channel], s, e, signal));
+  }
+
+  /** The capture's over the same time. Only a channel whose info gives `statistics` is asked. */
+  statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    const [s, e] = this.#span(channel, start, end);
+    return this.#inner.statistics!(channel, s, e, atMost, signal);
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {

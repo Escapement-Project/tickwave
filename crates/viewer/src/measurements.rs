@@ -10,6 +10,7 @@ use escapement_tickwave_egui::view::readouts::{format_count, format_interval, fo
 use escapement_tickwave_egui::view::spans::ChannelPlace;
 use escapement_tickwave_egui::view::{
     ChannelInfo, ChannelKind, ChannelStatistics, Error, Periods, Recording, Resolution,
+    statistics_names,
 };
 use escapement_tickwave_egui::{Palette, Viewer};
 
@@ -450,19 +451,14 @@ fn periods_parts(read: Option<&Result<Periods, Error>>, timebase: Ratio, step: R
 }
 
 /// An analog or derived row's statistics over the selection: how many samples, the least, the
-/// mean, the greatest, and the integral over time, charge from a current and energy from a power.
+/// mean, the greatest, and the integral over time.
 /// `None` until the viewer's answer holds the selection's; a channel it holds none for reads "–".
 fn statistics_line(
     channel: &ChannelInfo,
     statistics: Option<Option<&ChannelStatistics>>,
     timebase: Ratio,
 ) -> Line {
-    let (integral, unit) = match channel.unit.as_str() {
-        "A" => ("charge", "C".to_owned()),
-        "W" => ("energy", "J".to_owned()),
-        "" => ("integral", "s".to_owned()),
-        u => ("integral", format!("{u}·s")),
-    };
+    let (names, unit) = statistics_names(&channel.unit);
     let significant = channel.significant.map(u32::from);
     let value = |v: Option<f64>, resolution: Option<f64>, unit: &str| {
         (v.and_then(|v| format_value(v, resolution, unit, significant)))
@@ -482,7 +478,6 @@ fn statistics_line(
         ],
     };
     let mut parts = vec![words(channel.name.clone())];
-    let names = ["samples", "min", "mean", "max", integral];
     for (name, figure) in names.into_iter().zip(figures) {
         parts.extend(item(name, figure));
     }

@@ -19,9 +19,9 @@ use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_view::columns::{SAMPLES_PER_RUN, fill_runs};
 use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
 use escapement_tickwave_view::{
-    self as view, Cache, ChannelKind, Error, Fetch, Held, Listed, Overview,
+    self as view, Cache, ChannelKind, ChannelStatistics, Error, Fetch, Held, Listed, Overview,
 };
-use js_sys::{Float32Array, Float64Array, Object, Reflect, Uint8Array};
+use js_sys::{Array, Float32Array, Float64Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 use crate::Recording;
@@ -465,6 +465,66 @@ impl Recording {
         let (from, to) = (start.ceil() as i64, end.ceil() as i64);
         let got = self.ask(|v| v.edge_count(channel, from, to, &NEVER))?;
         Ok(got.map(|n| n as f64))
+    }
+
+    /// What a readout's line calls analog or derived channel `channel`'s statistics, in the line's
+    /// order, and its integral's unit; undefined for any other channel.
+    #[wasm_bindgen(
+        js_name = statisticsNames,
+        unchecked_return_type = "{ names: string[]; unit: string } | undefined"
+    )]
+    pub fn statistics_names(&self, channel: usize) -> JsValue {
+        let channels = self.view.channels();
+        let Some(c) = channels
+            .get(channel)
+            .filter(|c| matches!(c.kind, ChannelKind::Analog | ChannelKind::Derived { .. }))
+        else {
+            return JsValue::UNDEFINED;
+        };
+        let (names, unit) = view::statistics_names(&c.unit);
+        let names: Array = names.into_iter().map(JsValue::from).collect();
+        object([("names", names.into()), ("unit", unit.into())])
+    }
+
+    /// Analog or derived channel `channel`'s statistics over `[start, end)`, widened to whole
+    /// ticks: how many samples count, their least, mean and greatest, null where none does, and
+    /// their integral over time, in the unit times seconds. Where that takes more than `at_most`
+    /// samples read one by one it reads none, and gives how many samples the span holds, and null
+    /// for the rest.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ samples: number; min: number | null; mean: number | null; max: number | null; integral: number | null } | undefined"
+    )]
+    pub fn statistics(
+        &self,
+        channel: usize,
+        start: f64,
+        end: f64,
+        at_most: f64,
+    ) -> Result<JsValue, JsError> {
+        let span = whole(start, end);
+        let got = self.ask(|v| {
+            let cost = v.statistics_cost(channel, span.clone())?;
+            if cost.read as f64 > at_most {
+                return Ok((cost.held, None));
+            }
+            let s = v.channel_statistics(channel, span, &NEVER)?;
+            Ok((s.samples, Some(s)))
+        })?;
+        let Some((samples, s)) = got else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let or_null = |x: Option<f64>| x.map_or(JsValue::NULL, JsValue::from);
+        let s = s.as_ref();
+        Ok(object([
+            ("samples", (samples as f64).into()),
+            ("min", or_null(s.and_then(|s| s.min))),
+            ("mean", or_null(s.and_then(ChannelStatistics::mean))),
+            ("max", or_null(s.and_then(|s| s.max))),
+            (
+                "integral",
+                or_null(s.map(|s| s.integral(self.view.timebase()))),
+            ),
+        ]))
     }
 
     /// Starts working out digital channel `channel`'s periods in `[start, end)`: its blocks, in
