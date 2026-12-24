@@ -357,8 +357,9 @@ const words = (line: Locator) => line.evaluate((l) => (l as HTMLElement).innerTe
 const places = (view: Locator) =>
   view.locator(".readout .line", { hasText: "samples" }).evaluateAll((lines) =>
     lines.map((l) => {
+      const px = (x: number) => Math.round(x * 100) / 100;
       const { left, height } = l.getBoundingClientRect();
-      return { height, at: [...l.querySelectorAll(".held")].map((h) => Math.round((h.getBoundingClientRect().left - left) * 100) / 100) };
+      return { height: px(height), at: [...l.querySelectorAll(".held")].map((h) => px(h.getBoundingClientRect().left - left)) };
     }),
   );
 
