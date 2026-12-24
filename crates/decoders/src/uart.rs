@@ -161,8 +161,11 @@ pub fn schema() -> Schema {
                 field("data", FieldType::Word { bits: 8 }),
                 field("char", FieldType::Text { max: 4 }),
                 field("bit 9", FieldType::Bool),
-                field("parity", FieldType::Name(vec![name("ok"), name("wrong")])).with_short("P"),
-                field("stop", FieldType::Name(vec![name("ok"), name("wrong")])),
+                field("parity", FieldType::Name(vec![name("ok"), name("wrong")]))
+                    .with_short("P")
+                    .with_wrong(PARITY_BAD),
+                field("stop", FieldType::Name(vec![name("ok"), name("wrong")]))
+                    .with_wrong(STOP_BAD),
             ])
             .with_sequences(vec![seq("data", ElementType::Bit)])
             .with_labels(vec![

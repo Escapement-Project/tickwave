@@ -9,6 +9,14 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
+place that says so in the whole capture, or in the span it lists, while the decoder reads on.
+`0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes
+that spell it. A click on a row goes there, and zooms in where the view only counted its items. A row
+you click in a find or a span stays where it is, where the native viewer moved it to the middle of
+the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks through a
+decode with it.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 
@@ -75,6 +83,42 @@ For Rust hosts, `probe::dense_from_overview` takes the channel's known span arou
 
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
+
+On a page, Enter in the list of decoders to add, or in the panel's Kinds list, takes the first choice
+for what you typed. Typed quickly, it could take one from the list as it stood before.
+
+In the native viewer, an input's list of channels could open behind the decoder dialog when the dialog
+was opened a second time.
+
+A decoder's inputs start on the channels you see under their names. That is the name you gave a
+channel in a capture's list, or the one a page's `names` gives it, and the last part of a longer name
+counts: `top.SDA` is SDA. Where one input still needs a channel and one channel is left, it starts
+there. For Rust hosts, `Recipe::on_channels` takes the name each channel shows under.
+
+In the native viewer, the panel's List and Text stay inside the panel. A label too long for its row
+ends in "…", and a long line of text goes on in the rows under it. Beside the plot, the panel takes a
+third of the window, from 360 to 480 points, as a page's does. For Rust hosts, `Panel::width_beside`
+gives that width.
+
+The panel's Text tab underlines text you shouldn't trust, and marks its row with !, in both viewers.
+That is a byte with wrong parity or a framing error, and any other its track marks. The text you copy
+or download has the ! too. For Rust hosts, `FieldDecl::with_wrong` says which of a field's names
+means something is wrong.
+
+Over "the window", the panel's List lists the items on screen, in both viewers. It could list others
+to either side, as far as the decode had read.
+
+An item you selected stays in the panel's Selected tab when you move the view away from it, in the
+native viewer as in a page, where it said the item wasn't decoded. In both, previous and next go on
+from the item, not from the view, and a link brings the item it names into view, however far away.
+
+The Text tab reads the stretch on screen when you are zoomed out too, in both viewers, where it said
+"No text decoded here yet." until you zoomed in. The decoder decodes that stretch for the tab once
+the view stands still, up to 150,000 items. An item you choose there, or in the List of a span, shows
+in Selected without zooming in.
+
+In a page, a span too long for the panel's List to decode kept a core busy while it was chosen, and
+clicks on items did nothing until you chose another.
 
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".

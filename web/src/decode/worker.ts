@@ -25,6 +25,8 @@ import {
   type DecodeReply,
   type DecodeRequest,
   type Fetched,
+  type Finding,
+  type FoundPage,
   type LaneAnswer,
   type PersistState,
   type ListPage,
@@ -220,9 +222,11 @@ interface Open extends Fetching {
   readonly key: string;
   /** Its store, which it leaves when it closes. */
   readonly shared: Shared;
-  /** The highest window generation asked for, and what stops its request. */
+  /** The highest window generation asked for, and what stops its request while it is out. */
   gen: number;
   window: AbortController | null;
+  /** Stops the fetch of the find's next piece while it is out. */
+  feeding: AbortController | null;
   /** The generation last answered, whose changes are pushed. */
   answered: number;
   refresh: boolean;
@@ -238,7 +242,7 @@ interface Open extends Fetching {
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
-  pushed: { progress: string; line: string; listing: string; analyses: string };
+  pushed: { progress: string; line: string; listing: string; finding: string; analyses: string };
   /** The List's spans asked for so far: a later one lets an earlier one's wait go. */
   listed: number;
   last: Fetched["lastWindow"];
@@ -471,6 +475,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     shared,
     gen: -Infinity,
     window: null,
+    feeding: null,
     answered: -Infinity,
     refresh: false,
     asked: -Infinity,
@@ -481,7 +486,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
-    pushed: { progress: "", line: "", listing: "null", analyses: "" },
+    pushed: { progress: "", line: "", listing: "null", finding: "null", analyses: "" },
     listed: 0,
     last: null,
   };
@@ -491,6 +496,7 @@ function close(o: Open): void {
   if (o.closed) return;
   o.closed = true;
   o.window?.abort();
+  o.feeding?.abort();
   for (const w of o.waiters) w.reject(named("TickwaveClosed", `${o.name} is closed`));
   o.waiters.clear();
   o.session.free();
@@ -536,22 +542,26 @@ function pushAliases(o: Open): void {
   post({ push: "aliases", key: o.key, changed: JSON.parse(changed) as AliasChange[] });
 }
 
-/** Pushes the passes' progress, the line on the decode record and where the List's span stands,
- * where any changed since last pushed; whether it pushed. */
+/** Pushes the passes' progress, the line on the decode record and where the List's span and its
+ * find stand, where any changed since last pushed; whether what a window draws may have changed
+ * with it, as it hasn't where only the find went on. */
 function pushProgress(o: Open): boolean {
   const progress = o.session.progress();
   const line = o.session.recordLine();
   const listing = o.session.listing();
-  if (progress === o.pushed.progress && line === o.pushed.line && listing === o.pushed.listing) return false;
-  [o.pushed.progress, o.pushed.line, o.pushed.listing] = [progress, line, listing];
+  const finding = o.session.finding();
+  const moved = progress !== o.pushed.progress || line !== o.pushed.line || listing !== o.pushed.listing;
+  if (!moved && finding === o.pushed.finding) return false;
+  [o.pushed.progress, o.pushed.line, o.pushed.listing, o.pushed.finding] = [progress, line, listing, finding];
   post({
     push: "progress",
     key: o.key,
     progress: JSON.parse(progress) as Progress[],
     line: JSON.parse(line) as RecordLine | null,
     listing: JSON.parse(listing) as SpanListed | null,
+    finding: JSON.parse(finding) as Finding | null,
   });
-  return true;
+  return moved;
 }
 
 /** Steps `o`'s host a slice at a time while it has work or the panel's indexes are reading,
@@ -571,21 +581,54 @@ function step(o: Open): void {
           o.waiters.delete(w);
           w.resolve();
         }
+        void feed(o);
         if (!more) break;
         await turn();
         if (o.closed || o.failed) break;
       }
     } catch (e) {
-      if (o.closed) return;
-      o.failed = true;
-      const err = failure(e);
-      for (const w of o.waiters) w.reject(err);
-      o.waiters.clear();
-      post({ push: "failed", key: o.key, name: err.name, message: err.message });
+      fail(o, e);
     } finally {
       o.stepping = false;
     }
   })();
+}
+
+/** A step of `o`, or a read for one, failed: nothing steps until the next request. */
+function fail(o: Open, e: unknown): void {
+  if (o.closed) return;
+  o.failed = true;
+  const err = failure(e);
+  for (const w of o.waiters) w.reject(err);
+  o.waiters.clear();
+  post({ push: "failed", key: o.key, name: err.name, message: err.message });
+}
+
+/** Fetches what `o`'s find reads next, and has it read that. A window goes first: it stops this
+ * fetch, and nothing is fetched or read for the find until it is answered. */
+async function feed(o: Open): Promise<void> {
+  if (o.feeding || o.window || o.failed || o.closed || !o.session.findWaits()) return;
+  const stop = (o.feeding = new AbortController());
+  try {
+    for (let round = 0; round < ROUNDS; round++) {
+      const { n } = JSON.parse(o.session.finding()) as Finding;
+      const plan = JSON.parse(o.session.findPlan()) as { ready: boolean; to: number | null; ranges: [number, number][] };
+      await fetchAhead(o, plan.ranges, stop.signal);
+      if (o.closed || o.window) return;
+      // Another find since, or this one started over: it reads elsewhere.
+      if ((JSON.parse(o.session.finding()) as Finding | null)?.n !== n) return;
+      if (!plan.ready) continue;
+      if (plan.to === null) return;
+      o.session.findOn(plan.to);
+      step(o);
+      return;
+    }
+  } catch (e) {
+    if (!stop.signal.aborted) fail(o, e);
+  } finally {
+    o.feeding = null;
+    void feed(o);
+  }
 }
 
 /** Waits until `test` holds or nothing is left to step, stepping `o` meanwhile. */
@@ -760,6 +803,8 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       // A newer window stops this one's fetches and its wait.
       o.window?.abort();
       const stop = (o.window = new AbortController());
+      // And a find's: it asks again for what didn't come once this is answered.
+      o.feeding?.abort();
       const both = AbortSignal.any([signal, stop.signal]);
       const window = JSON.stringify(m.window);
       const t0 = performance.now();
@@ -777,6 +822,11 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         await until(o, () => !o.session.deriving(), both);
       } catch (e) {
         throw stop.signal.aborted ? superseded(m.gen) : e;
+      } finally {
+        if (o.window === stop) {
+          o.window = null;
+          void feed(o);
+        }
       }
       o.refresh = false;
       o.answered = m.gen;
@@ -813,7 +863,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const mine = ++o.listed;
       const dropped: SpanListed = { state: "dropped", done: null, items: null, atMost: null };
       if (!m.span) {
-        o.session.listSpan(m.analysis, undefined);
+        o.session.listSpan(m.text, m.analysis, undefined);
         return dropped;
       }
       const span = JSON.stringify(m.span);
@@ -825,11 +875,23 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         if (plan.ready) break;
       }
       if (mine !== o.listed) return dropped;
-      o.session.listSpan(m.analysis, span);
+      o.session.listSpan(m.text, m.analysis, span);
       const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
       const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
       await until(o, () => mine !== o.listed || settled(state()), signal);
       return mine !== o.listed ? dropped : (state() ?? dropped);
+    }
+    case "find": {
+      const o = await opened(m.key);
+      const looks = o.session.find(m.analysis, m.span ? JSON.stringify(m.span) : undefined, m.typed);
+      if (!looks) o.feeding?.abort();
+      o.failed = false;
+      step(o);
+      return looks;
+    }
+    case "found": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.found(Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
     }
     case "rank": {
       await load();
@@ -885,6 +947,11 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         setTimeout(() => step(o), 0);
       }
       return JSON.parse(analyses) as Analyses;
+    }
+    case "names": {
+      const o = await opened(m.key);
+      o.session.setNames(JSON.stringify(m.names));
+      return JSON.parse((o.pushed.analyses = o.session.analyses())) as Analyses;
     }
     case "fetched": {
       const o = await opened(m.key);

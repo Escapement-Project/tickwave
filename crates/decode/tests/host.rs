@@ -1949,6 +1949,22 @@ fn a_kind_reads_as_text_from_a_field_of_bytes_it_declares() {
     }
 }
 
+#[test]
+fn what_a_field_calls_wrong_is_a_name_it_takes() {
+    let add = |ty: FieldType, wrong: u16| {
+        let kind = KindDecl::new("a").with_fields(vec![field("p", ty).with_wrong(wrong)]);
+        alone((*definition("a", Schema::new(vec![kind]))).clone())
+    };
+    let names = || FieldType::Name(vec![name("ok"), name("bad")]);
+    assert!(add(names(), 1).is_ok());
+    for (ty, wrong) in [(names(), 2), (FieldType::Bool, 1)] {
+        assert!(matches!(
+            add(ty, wrong),
+            Err(BindError::Schema(SchemaError::Wrong { kind, field })) if kind == "a" && field == "p"
+        ));
+    }
+}
+
 /// A stacked run takes its upstream's output as it comes, so only a wire analysis's chain is
 /// sought or replaced; with no checkpoint, it starts again where its forward run did.
 #[test]
