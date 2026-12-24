@@ -279,8 +279,9 @@ decoder gives one: `swd/transfer/412093311`. The anchor is a tick on the analysi
 source's ticks. Those are the axis's ticks where the recording has one source starting at the axis's
 tick 0, and the anchor doesn't move when a merge moves the source on the axis. The anchor is the
 clock edge the decoder reads the item's first bit on, such as the rise that samples an SWD
-transfer's start bit. An item with no bits of its own, such as one clock period, is anchored at the
-edge it starts at. A span's padding never moves an anchor.
+transfer's start bit. A UART has no clock, so its byte is anchored at the edge its start bit begins
+at. An item with no bits of its own, such as one clock period, is anchored at the edge it starts at.
+A span's padding never moves an anchor.
 
 A decoder gives a discriminator only where two items of one kind can share an anchor, and takes it
 from the wire too, such as a TAP's place in the chain. A decoder keeps both across its versions, so
@@ -608,10 +609,27 @@ tables are in the bundle, so a reader has them before it reads any part.
 `tickwave merge` carries each input's generated annotations into the merged recording. It takes the
 generator files the input holds, joined from its annotation bundle and annotation parts, or, where
 it has none, those its sidecar beside it includes. They're bundled again under the merged
-recording's id. Each time moves with its input as its input's sources do (FORMAT.md, "Sources"): a
-time `x` of the input's lies at the input's move plus `floor(x × s × R / R_input)` on the merged
-recording's axis, with `s` the input's stretch and `R / R_input` the merged rate over the input's,
-and is written in its ticks.
+recording's id, each time in the merged recording's ticks.
+
+An annotation keeps the edges it marks: a time where a source tick lies in the input goes where that
+tick lies in the merged recording (FORMAT.md, "Times"). With a `measure`, the source ticks are those
+of the channel it measures, as the merge moves that channel. Otherwise they're those of its
+channels' source, moved where the merge moves all its channels alike. Where it moves them apart, the
+annotation goes with none of the moves, and where they have several sources, it goes by each of
+those, unmoved: a span runs from the earliest start they give to the latest end, and a point goes to
+the earliest. An annotation on no channel is on every one the merge takes from the input, and a
+channel the merge leaves out doesn't count.
+
+Where two source ticks share a tick of the input, a time there goes with the first. A time `d` ticks
+past a source tick, and before the next, goes `floor(d × s × R / R_input)` ticks past it, but at
+least one, and no further than the next. Here `s` is the input's stretch and `R / R_input` the
+merged rate over the input's. A span's end lies at least one tick past the last source tick the span
+held.
+
+So a span holds every edge it held of the channels it goes by. An edge just outside can come in
+where two source ticks share a merged one, or where the span goes by several sources, each with
+floors of its own. A span's other channels, and a channel the merge moves by itself beside others,
+can gain or lose edges in it.
 
 Inputs go in the order given. A generator whose name an earlier input's generator took is renamed
 `<stem>-<name>`, where `<stem>` is the input's file name without its extension, with any whitespace

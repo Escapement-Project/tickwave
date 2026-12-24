@@ -14,7 +14,7 @@ use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_import::sigrok::Skipped;
 use tracing::{info, warn};
 
-use crate::output::write_atomically;
+use crate::output::{check, write_atomically};
 use crate::progress::Bars;
 use crate::words::blocks;
 use crate::{Common, Source, TARGET};
@@ -31,7 +31,9 @@ pub fn run(from: Source) -> Result<()> {
             and_open,
         } => {
             let viewer = and_open.viewer()?;
-            let capture = Capture::Saleae(saleae::export_files(&dir)?);
+            let files = saleae::export_files(&dir)?;
+            check(&output, files.iter().map(|(path, _)| path.as_path()))?;
+            let capture = Capture::Saleae(files);
             convert(&capture, &channels, rate, &output, &common)?;
             and_open.serve(viewer, &output)
         }
@@ -43,6 +45,7 @@ pub fn run(from: Source) -> Result<()> {
             and_open,
         } => {
             let viewer = and_open.viewer()?;
+            check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Sigrok { name, input };
             report_skipped(&capture.describe()?.skipped);
@@ -57,6 +60,7 @@ pub fn run(from: Source) -> Result<()> {
             and_open,
         } => {
             let viewer = and_open.viewer()?;
+            check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Vcd { name, input };
             report_skipped(&capture.describe()?.skipped);
@@ -82,6 +86,7 @@ impl Common {
             units: self.units.clone(),
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
+            keeps_begin_s: None,
         }
     }
 }

@@ -11,6 +11,12 @@ use escapement_tickwave_format::header::MAGIC;
 /// The recording at `path`, open, its length, and its footer, read from its end.
 pub fn read_footer(path: &Path) -> Result<(fs::File, u64, Footer)> {
     let mut file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let (len, footer) = footer_of(&mut file, path)?;
+    Ok((file, len, footer))
+}
+
+/// The length of the recording open as `file`, and its footer. A failure names it `path`.
+pub fn footer_of(file: &mut fs::File, path: &Path) -> Result<(u64, Footer)> {
     let len = file.metadata()?.len();
     let mut from = len.saturating_sub(FIRST_READ as u64);
     loop {
@@ -18,7 +24,7 @@ pub fn read_footer(path: &Path) -> Result<(fs::File, u64, Footer)> {
         let mut tail = Vec::new();
         file.read_to_end(&mut tail)?;
         match Footer::parse(&tail, len) {
-            Ok(footer) => return Ok((file, len, footer)),
+            Ok(footer) => return Ok((len, footer)),
             Err(DecodeError::NeedFrom(at)) if at < from => from = at,
             Err(DecodeError::Unfinished) => bail!(
                 "{}: {}; `tickwave repair` finishes a recording cut off before its end",

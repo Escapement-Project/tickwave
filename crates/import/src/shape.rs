@@ -85,15 +85,19 @@ pub fn check_time(text: &str) -> Result<(), String> {
     exact(text, Ratio::ONE).map(drop)
 }
 
+/// The ticks a time counts, where it's a whole number with no unit.
+pub fn bare_ticks(text: &str) -> Option<i64> {
+    text.trim().parse().ok()
+}
+
 pub(crate) fn exact(text: &str, timebase: Ratio) -> Result<ExactTicks, String> {
-    let text = text.trim();
-    match text.parse::<i64>() {
-        Ok(ticks) => Ok(ExactTicks {
+    match bare_ticks(text) {
+        Some(ticks) => Ok(ExactTicks {
             negative: ticks < 0,
             numerator: i128::from(ticks.unsigned_abs()),
             denominator: 1,
         }),
-        Err(_) => annotations::exact_ticks(text, timebase),
+        None => annotations::exact_ticks(text.trim(), timebase),
     }
 }
 
@@ -111,6 +115,25 @@ pub(crate) fn off_grid(exact: &ExactTicks, tick: i64) -> bool {
         .and_then(|at| exact.numerator.checked_sub(at))
         .and_then(|off| off.unsigned_abs().checked_mul(100))
         .is_none_or(|off| off > exact.denominator.unsigned_abs())
+}
+
+/// The first tick at or past a time `exact` ticks after another axis's start, which lies `later`
+/// ticks after this one's: a cut between two ticks keeps what the other axis shows past it.
+fn first_past(exact: &ExactTicks, later: f64) -> Option<i64> {
+    // A time this little past a tick is on it: one is written to within 0.01 of a tick, and `later`
+    // is a difference of two f64 times.
+    const ERROR: f64 = 0.02;
+    let n = if exact.negative {
+        -exact.numerator
+    } else {
+        exact.numerator
+    };
+    let whole = i64::try_from(n.div_euclid(exact.denominator)).ok()?;
+    let part = n.rem_euclid(exact.denominator) as f64 / exact.denominator as f64;
+    let past = (part + (later - later.floor()) - ERROR).ceil();
+    whole
+        .checked_add(later.floor() as i64)?
+        .checked_add(past as i64)
 }
 
 /// Each channel's move and cut, and where the recording starts: everything a pass needs to shape
@@ -140,13 +163,21 @@ struct ChannelPlan {
 
 impl Plan {
     /// Resolves `offsets` and `keeps` against `recording`: its channels' names and the sample
-    /// rate its timebase gives the times.
+    /// rate its timebase gives the times. `keeps_begin_s` is where the keeps' times count from, as
+    /// `convert::Settings` has it.
     pub fn new(
         recording: &Recording,
         offsets: &[(String, String)],
         keeps: &[Keep],
+        keeps_begin_s: Option<f64>,
     ) -> Result<Self, Error> {
         let timebase = recording.timebase;
+        // How many ticks past this recording's tick 0 the keeps' times count from.
+        let keeps_later = keeps_begin_s.map(|from| {
+            let begin = recording.sources.first().and_then(|s| s.begin_s);
+            let rate = timebase.num() as f64 / timebase.den() as f64;
+            (from - begin.unwrap_or(from)) * rate
+        });
         let length = recording.length;
         let has = || recording.channels.iter().map(|c| c.name.clone()).collect();
         let find = |what, name: &str| {
@@ -214,8 +245,16 @@ impl Plan {
                 });
             }
             let tick = |time: &Option<String>| {
+                let ticks = |t: &str| {
+                    let e = exact(t, timebase)?;
+                    match keeps_later {
+                        None => rounded(t, &e),
+                        Some(later) => first_past(&e, later)
+                            .ok_or_else(|| format!("{:?}: out of range", t.trim())),
+                    }
+                };
                 time.as_deref()
-                    .map(|t| exact(t, timebase).and_then(|e| rounded(t, &e)))
+                    .map(ticks)
                     .transpose()
                     .map_err(time_error(name))
             };
@@ -303,7 +342,7 @@ impl Plan {
                 ));
             }
         }
-        let plan = Self::new(source, &offsets, &keeps)?;
+        let plan = Self::new(source, &offsets, &keeps, None)?;
         if plan.base != -origin {
             return Err(Error::Origin {
                 origin,

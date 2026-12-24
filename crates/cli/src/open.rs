@@ -31,6 +31,7 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use escapement_tickwave_files::Staged;
 use escapement_tickwave_format::header::Header;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -131,21 +132,25 @@ pub struct At {
 /// `annotations`, a file or an address, at `at`: the options, then `--` and the recording, so
 /// a recording named like an option stays a recording.
 pub fn native_args(recording: &OsStr, annotations: Option<&OsStr>, at: &At) -> Vec<OsString> {
-    let mut args = Vec::new();
-    if let Some(annotations) = annotations {
-        args.extend(["--annotations".into(), annotations.to_owned()]);
-    }
-    if let Some(id) = &at.persistence {
-        args.extend(["--persistence".into(), id.into()]);
-    }
-    if let Some(annotation) = &at.annotation {
-        args.extend(["--at".into(), annotation.into()]);
-    }
-    if let Some((start, end)) = &at.window {
-        args.extend(["--window".into(), format!("{start}..{end}").into()]);
-    }
-    args.extend(["--".into(), recording.to_owned()]);
-    args
+    // Each value in its option's own argument: one that starts with `-`, as `-5us..5us` does, would
+    // read as an option.
+    let option = |name: &str, value: &OsStr| {
+        let mut arg = OsString::from(name);
+        arg.push(value);
+        arg
+    };
+    let window = (at.window.as_ref()).map(|(start, end)| format!("{start}..{end}"));
+    [
+        annotations.map(|a| option("--annotations=", a)),
+        (at.persistence.as_ref()).map(|id| option("--persistence=", id.as_ref())),
+        (at.annotation.as_ref()).map(|id| option("--at=", id.as_ref())),
+        window.map(|w| option("--window=", w.as_ref())),
+        Some("--".into()),
+        Some(recording.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Starts tickwave-viewer, from beside this program or else from PATH, with `args`.
@@ -555,12 +560,44 @@ async fn put(served: &Served, req: Request) -> Response {
 }
 
 impl Save {
+    /// The ETag of the file there now; None where there's none.
+    fn current(&self) -> io::Result<Option<String>> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok(Some(etag(&bytes))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Writes `new` over the file whose ETag is `expected`, or where there's none, as a new one.
+    /// False, and the file as it is, where an editor has saved another meanwhile.
+    fn write(&self, new: &str, expected: Option<&str>) -> io::Result<bool> {
+        // A link to a file that isn't there yet is something there to `creating`.
+        let staged = match expected.is_none() && !self.path.is_symlink() {
+            true => Staged::creating(&self.path),
+            false => Staged::replacing(&self.path),
+        };
+        let written = staged.and_then(|mut staged| {
+            staged.write_all(new.as_bytes())?;
+            staged.place_if(|| Ok(self.current()?.as_deref() == expected))
+        });
+        match written {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            written => written,
+        }
+    }
+
     fn put(&self, new: &str, if_match: Option<&str>, if_none_match: Option<&str>) -> Response {
         let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let current = match fs::read(&self.path) {
-            Ok(bytes) => Some(etag(&bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        let current = match self.current() {
+            Ok(tag) => tag,
             Err(e) => return text(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        };
+        let changed = || {
+            text(
+                StatusCode::PRECONDITION_FAILED,
+                "the sidecar on disk is not the one the page read",
+            )
         };
         // Strong comparison: no `*` and no weak tag matches, so a save always names the bytes it
         // replaces.
@@ -571,20 +608,21 @@ impl Save {
         });
         let absent = if_none_match.is_none_or(|v| v.trim() == "*" && current.is_none());
         if !(matched && absent) {
-            return text(
-                StatusCode::PRECONDITION_FAILED,
-                "the sidecar on disk is not the one the page read",
-            );
+            return changed();
         }
         if let Err(problems) = (self.check)(new) {
             return (StatusCode::BAD_REQUEST, problems.join("\n") + "\n").into_response();
         }
-        if let Err(e) = replace(&self.path, new) {
-            warn!("saving {}: {e}", self.path.display());
-            return text(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("saving the sidecar: {e}"),
-            );
+        match self.write(new, current.as_deref()) {
+            Ok(true) => {}
+            Ok(false) => return changed(),
+            Err(e) => {
+                warn!("saving {}: {e}", self.path.display());
+                return text(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("saving the sidecar: {e}"),
+                );
+            }
         }
         info!("saved {}", self.path.display());
         let status = match current {
@@ -593,80 +631,6 @@ impl Save {
         };
         (status, [(header::ETAG, etag(new.as_bytes()))]).into_response()
     }
-}
-
-/// The file `path` names, following symlinks, whether or not it exists.
-fn link_target(path: &Path) -> io::Result<PathBuf> {
-    let mut path = path.to_owned();
-    for _ in 0..40 {
-        match fs::symlink_metadata(&path) {
-            Ok(m) if m.file_type().is_symlink() => {
-                let to = fs::read_link(&path)?;
-                path = path.parent().unwrap_or(Path::new("")).join(to);
-            }
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => return Ok(path),
-        }
-    }
-    Err(io::Error::other(format!(
-        "{}: too many symlinks",
-        path.display()
-    )))
-}
-
-/// Puts `text` in place of the file at `path`, whole or not at all: written and synced beside the
-/// file, so a symlink at `path` stays one, with the old file's permissions, then renamed over it.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
-    let target = link_target(path)?;
-    let dir = match target.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::other(format!("{} names no file", target.display())))?;
-    let old = match fs::metadata(&target) {
-        Ok(m) => Some(m.permissions()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    let tmp = dir.join(format!(
-        ".{}.{}.tmp",
-        name.to_string_lossy(),
-        random().map_err(io::Error::other)?
-    ));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    // Readable by no one else until it takes the old file's permissions.
-    #[cfg(unix)]
-    if old.is_some() {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    let mut file = options.open(&tmp)?;
-    let written = (|| {
-        if let Some(permissions) = old {
-            file.set_permissions(permissions)?;
-        }
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&tmp, &target)?;
-        sync_dir(dir)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written
-}
-
-/// Makes a rename in `dir` durable.
-#[cfg(unix)]
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    fs::File::open(dir)?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn sync_dir(_: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 fn router(served: Served) -> Router {
@@ -1189,7 +1153,7 @@ mod tests {
         );
         let at = At {
             annotation: Some("first-wait".into()),
-            window: Some(("1ms".into(), "2ms".into())),
+            window: Some(("-5us".into(), "5us".into())),
             persistence: Some("rails".into()),
         };
         assert_eq!(
@@ -1199,14 +1163,10 @@ mod tests {
                 &at,
             ),
             [
-                os("--annotations"),
-                os("https://e.org/r.annotations.toml"),
-                os("--persistence"),
-                os("rails"),
-                os("--at"),
-                os("first-wait"),
-                os("--window"),
-                os("1ms..2ms"),
+                os("--annotations=https://e.org/r.annotations.toml"),
+                os("--persistence=rails"),
+                os("--at=first-wait"),
+                os("--window=-5us..5us"),
                 os("--"),
                 os("https://e.org/r.tickwave"),
             ]
@@ -1709,6 +1669,51 @@ mod tests {
                 .map(|e| e.unwrap().file_name())
                 .collect();
             assert_eq!(left, ["real.toml"]);
+        });
+    }
+
+    /// An editor's save that lands after the page's is taken and before it is written, as the check
+    /// between them runs: the page's is refused and the editor's stays, over a file and as the
+    /// first there.
+    #[test]
+    fn an_editors_save_during_the_pages_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.toml");
+        let editor = path.clone();
+        let save = Save {
+            name: "a.toml".into(),
+            path: path.clone(),
+            check: Box::new(move |_| {
+                fs::write(&editor, "the editor's").unwrap();
+                Ok(())
+            }),
+            lock: Mutex::new(()),
+        };
+        let first = save.put("the page's", None, Some("*"));
+        assert_eq!(first.status(), StatusCode::PRECONDITION_FAILED);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "the editor's");
+        fs::write(&path, "both have").unwrap();
+        let next = save.put("the page's", Some(&etag(b"both have")), None);
+        assert_eq!(next.status(), StatusCode::PRECONDITION_FAILED);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "the editor's");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// The first save through a link to a file that isn't there makes the file and keeps the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_first_save_through_a_link_makes_the_file_it_leads_to() {
+        let (dir, router) = writable(false);
+        let link = dir.path().join("rec 1.annotations.toml");
+        std::os::unix::fs::symlink("real.toml", &link).unwrap();
+        run(async {
+            let new = hand("", "id = \"first\"\nstart = 12");
+            let headers = page_headers(&[("if-none-match", "*")]);
+            let (status, _, body) = put(&router, HAND_AT, &headers, new.clone()).await;
+            assert_eq!(status, StatusCode::CREATED, "{body:?}");
+            assert!(link.is_symlink());
+            let real = dir.path().join("real.toml");
+            assert_eq!(fs::read_to_string(real).unwrap(), new);
         });
     }
 

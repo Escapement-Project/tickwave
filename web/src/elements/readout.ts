@@ -148,7 +148,7 @@ export class Readout {
 
   /** The periods are the first digital row's, as a recording's rows are first laid out. */
   measureFirstDigital(): void {
-    this.#periodChannel = this.#host.plot.tracks.findIndex((t) => t.channel.kind === "digital");
+    this.#periodChannel = this.#host.plot.drawn.findIndex((t) => t.channel.kind === "digital");
   }
 
   /** Empties it, and stops any readout under way. */
@@ -263,7 +263,7 @@ export class Readout {
     } else if (this.tapped) parts.push(TAP_AGAIN);
     line(...parts);
     // Each analog channel's value at the cursors, to the digit of one code step.
-    for (const t of this.#host.plot.tracks) {
+    for (const t of this.#host.plot.drawn) {
       const c = t.channel;
       if (c.kind !== "analog") continue;
       const at = (tick: number) => valueAt(l, t.index, tick);
@@ -289,7 +289,7 @@ export class Readout {
       line(...parts);
     }
     // Each digital channel's pulse at cursor A, as the label at the pointer gives it.
-    for (const t of this.#host.plot.tracks) {
+    for (const t of this.#host.plot.drawn) {
       let c = t.channel;
       if (c.kind !== "digital" || (!c.paged && !inChannel(c, a))) continue;
       let f: PulseFigures;
@@ -313,7 +313,7 @@ export class Readout {
     if (b === null) return true;
     // Each digital channel's periods between the cursors, as the selection's readout gives one's, but
     // for a period that ends on the later cursor, which a selection's end leaves out.
-    const digital = this.#host.plot.tracks.filter((t) => t.channel.kind === "digital");
+    const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital");
     const [from, to] = a <= b ? [a, b] : [b, a];
     let stats: (PeriodStats | null)[];
     let gaps: number[];
@@ -346,8 +346,8 @@ export class Readout {
     // The selection is tied to no channel: the finest source's tick.
     const free = readingStep(l.info);
     line(item("Selection", `${formatInterval(sel.start, tb, free)} to ${formatInterval(sel.end, tb, free)}`), item("Δt", formatInterval(sel.end - sel.start, tb, free)));
-    const digital = this.#host.plot.tracks.filter((t) => t.channel.kind === "digital");
-    const chosen = Math.max(0, digital.indexOf(this.#host.plot.tracks[this.#periodChannel]));
+    const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital");
+    const chosen = Math.max(0, digital.indexOf(this.#host.plot.drawn[this.#periodChannel]));
     // Each line as it will be, a "…" in the figures' font where a figure goes, so neither grows
     // as the figures come: the counts by channel, and the periods with their menu.
     const counts = digital.length > 0 ? line(...digital.map((t) => item(this.#host.plot.shownName(t.channel), "…"))) : null;
@@ -356,7 +356,7 @@ export class Readout {
     for (const t of digital) select.append(new Option(this.#host.plot.shownName(t.channel), String(t.index)));
     select.selectedIndex = chosen;
     select.addEventListener("change", () => {
-      this.#periodChannel = this.#host.plot.tracks.findIndex((t) => t.index === Number(select.value));
+      this.#periodChannel = this.#host.plot.drawn.findIndex((t) => t.index === Number(select.value));
       void this.render();
     });
     const label = document.createElement("label");

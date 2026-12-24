@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use escapement_tickwave_files::{Original, same_file};
 use escapement_tickwave_format::bundle::Tail;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::TRAILER_LEN;
@@ -15,7 +16,7 @@ use escapement_tickwave_import::convert::Settings;
 use tracing::info;
 
 use crate::output::{copy_then, write_atomically};
-use crate::recording::read_footer;
+use crate::recording::{footer_of, read_footer};
 use crate::sidecar::{SidecarFiles, load_sidecar, read_sidecar, reported, resolve_bundled};
 use crate::words::annotations;
 use crate::{Exit, TARGET, record};
@@ -121,22 +122,44 @@ fn recut_with_sidecar(
     Ok(())
 }
 
+/// Bundles `sidecar` into `recording` at `output`, which can be `recording` itself. Then it is an
+/// error, and stays, where another recording took its place meanwhile.
 pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
-    let (mut file, _, head) = read_footer(recording)?;
-    let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
-    match bundled_tail(&mut file, &head, files)? {
-        Tail::Append { keep, tail } => {
-            write_atomically(output, |out| copy_then(&mut file, keep, &tail, out))?
+    crate::output::check(output, [sidecar])?;
+    let in_place = same_file(output, recording);
+    let mut id = None;
+    let mut tries = 0..crate::output::TRIES;
+    let resolved = loop {
+        if tries.next().is_none() {
+            return Err(crate::output::changing(recording));
         }
-        // A recorder's file: its annotations are written again in parts with the copy.
-        Tail::Recut(files) => write_atomically(output, |out| {
-            recut_with_sidecar(recording, &mut file, files, out)
-        })?,
-    }
-    let (_, _, check) = read_footer(output)?;
-    if check.header.content_id != head.header.content_id {
-        bail!("bundling changed the content id");
-    }
+        let (mut file, _, head) = read_footer(recording)?;
+        let original = Original::of(&file)?;
+        if *id.get_or_insert(head.header.content_id) != head.header.content_id {
+            return Err(crate::output::replaced(recording));
+        }
+        let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
+        let tail = bundled_tail(&mut file, &head, files)?;
+        let bundle = |out: &mut fs::File| {
+            match tail {
+                Tail::Append { keep, tail } => copy_then(&mut file, keep, &tail, out)?,
+                // A recorder's file: its annotations are written again in parts with the copy.
+                Tail::Recut(files) => recut_with_sidecar(recording, &mut file, files, out)?,
+            }
+            let (_, check) = footer_of(out, output)?;
+            if check.header.content_id != head.header.content_id {
+                bail!("bundling changed the content id");
+            }
+            Ok(())
+        };
+        if !in_place {
+            write_atomically(output, bundle)?;
+            break resolved;
+        }
+        if crate::output::update(output, &original, bundle)? {
+            break resolved;
+        }
+    };
     info!(
         target: TARGET,
         "{}: {} with {}",

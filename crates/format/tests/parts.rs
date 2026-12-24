@@ -17,7 +17,7 @@ use escapement_tickwave_format::parts::{Part, PartRow};
 use escapement_tickwave_format::reader::{Ending, Event, Reader};
 use escapement_tickwave_format::record::{self, Kind};
 use escapement_tickwave_format::recut::Recutter;
-use escapement_tickwave_format::repair::Repairer;
+use escapement_tickwave_format::repair::{RepairError, Repairer};
 use escapement_tickwave_format::writer::{
     Bundle, Finish, WriteError, WriteOptions, Writer, generator_file,
 };
@@ -1181,6 +1181,89 @@ fn repair_keeps_records_and_standalone_parts_past_the_cut_and_drops_covering_par
         generator_file("b", None, id, &[b1.into()])
     );
     assert!(side.left_out.is_empty());
+}
+
+/// FORMAT.md, "Repairing a cut-off file", step 7: a part covers every record of its generator since
+/// the part before it, so where the records after the cut fill one, repair writes it among them, as
+/// the writer would have: the copy is the file the writer finishes.
+#[test]
+fn repair_writes_each_part_among_the_records_once_they_fill_it() {
+    let mut w = Writer::new(declaration(), options()).unwrap();
+    w.edge(0, 5).unwrap();
+    w.flush(5000).unwrap();
+    let mut cut = w.take_output();
+    let mut file = cut.clone();
+    let label = "x".repeat(40);
+    for i in 0..4000i64 {
+        let source = ["a", "b"][i as usize % 2];
+        let mut m = mark(&format!("m/{i}"), 5000 + i, None);
+        m.insert("label".into(), label.clone().into());
+        cut.extend(annotation_record(
+            source,
+            &serde_json::to_string(&m).unwrap(),
+        ));
+        w.annotation(source, m).unwrap();
+    }
+    file.extend(w.take_output());
+    let finish = Finish::default().with_bundle(stem());
+    file.extend(w.finish(9000, &[5000], finish).unwrap().tail);
+    let whole = repaired(&cut);
+    let (events, _) = read_in_order(&whole).unwrap();
+    assert!(parts_of(&events).len() > 4, "each generator fills parts");
+    assert!(whole == file, "the copy differs from the writer's file");
+}
+
+/// A recorder can pick a larger part than tickwave's: records before the cut that would fill
+/// several of repair's go in the one part that covers them, up to what a part holds. Past that no
+/// part can cover them, and the file is left to a re-cut, which writes parts of its own.
+#[test]
+fn repair_covers_the_records_before_the_cut_in_one_part_or_leaves_them_to_a_re_cut() {
+    let line = |i: i64, bytes: usize| {
+        format!(
+            r#"{{"id":"m/{i}","start":{i},"label":"{}"}}"#,
+            "x".repeat(bytes)
+        )
+    };
+    let file = |kept: i64, after: i64, bytes: usize| {
+        let mut cut = opening();
+        for i in 0..kept {
+            cut.extend(annotation_record("a", &line(i, bytes)));
+        }
+        record::write(
+            &mut cut,
+            Kind::KnownThrough,
+            &[&record::known_through_bytes(100)],
+        );
+        for i in kept..kept + after {
+            cut.extend(annotation_record("a", &line(i, bytes)));
+        }
+        cut
+    };
+    let covers = |cut: &[u8]| -> Vec<u64> {
+        let (events, _) = read_in_order(&repaired(cut)).unwrap();
+        parts_of(&events).into_iter().map(|p| p.2).collect()
+    };
+    // 200 KiB of lines in a part of their own, with none after them and with one.
+    assert_eq!(covers(&file(200, 0, 1000)), [200]);
+    assert_eq!(covers(&file(200, 1, 1000)), [201]);
+    // Three lines of 1 MiB, and one more; then a fourth and a fifth, which one part can't take.
+    assert_eq!(covers(&file(3, 1, 1 << 20)), [3, 1]);
+    let cut = file(5, 0, 1 << 20);
+    let mut r = Repairer::new(3);
+    r.feed(&cut).unwrap();
+    let Err(err) = r.finish() else {
+        panic!("repaired")
+    };
+    assert!(
+        matches!(&err, RepairError::Uncovered { generator } if generator == "a") && err.recuts(),
+        "{err}"
+    );
+    let (events, ending) = read_in_order(&recut(&cut, options())).unwrap();
+    assert_eq!(ending, Ending::Complete);
+    let lines: usize = (parts_of(&events).iter())
+        .map(|p| p.1.lines().count())
+        .sum();
+    assert_eq!(lines, 5);
 }
 
 /// A cut-off file whose only content before its known-through record is a part standing alone:

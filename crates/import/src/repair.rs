@@ -1,6 +1,6 @@
 //! A repaired copy of a recording cut off before its footer, as `tickwave repair` writes one: the
-//! format's Repairer keeps the records before the cut and writes a footer for them, or, where a
-//! record before the cut can't stay in a copy, its Recutter writes the recording again. Each
+//! format's Repairer keeps the records before the cut and writes a footer for them, or, where
+//! those can't be finished as they lie, its Recutter writes the recording again. Each
 //! annotation generator's file goes beside the copy. The file repaired is only read.
 
 use std::fs;
@@ -8,6 +8,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
+use escapement_tickwave_files::Staged;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::recut::{RecutError, Recutter};
@@ -27,6 +28,9 @@ pub struct Repaired {
     pub left_out: Vec<String>,
     /// By generator, what was carried that this version doesn't know.
     pub carried: Vec<String>,
+    /// Each derived channel's operand that lost samples, as its partner holds none beside them,
+    /// and how many.
+    pub trimmed: Vec<String>,
     /// Each generator's file written beside the copy.
     pub generated: Vec<Generated>,
 }
@@ -41,6 +45,9 @@ pub struct Recut {
     pub left_out: Vec<String>,
     /// By generator, what was carried that this version doesn't know.
     pub carried: Vec<String>,
+    /// Each derived channel's operand that lost samples, as its partner holds none beside them,
+    /// and how many.
+    pub trimmed: Vec<String>,
 }
 
 /// How the copy was made.
@@ -49,7 +56,7 @@ pub struct Recut {
 pub enum Made {
     /// The file's first `bytes` bytes, as they were, then a footer for them.
     Kept { bytes: u64 },
-    /// Written again, since a record before the cut can't stay in a copy: why.
+    /// Written again, since the file's first bytes can't be finished as they lie: why.
     Recut { why: String },
 }
 
@@ -97,11 +104,11 @@ const CHUNK: usize = 1 << 20;
 
 /// Writes a repaired copy of the cut-off recording `file` to `output`, as `tickwave repair` does:
 /// the records before the cut and a footer for them, each annotation generator's file beside the
-/// copy as `<stem>.<source>.jsonl`, or a re-cut where a record before the cut can't stay. `level`
+/// copy as `<stem>.<source>.jsonl`, or a re-cut where those records can't be finished. `level`
 /// is the zstd level for what it writes. `progress` gets the bytes of `file` read so far in the
 /// pass under way, a re-cut reading it again from its start, and stops the run with `Break`.
-/// `file` is only read. Nothing is left at `output` on an error, and no generator file but one
-/// renamed before a failed rename.
+/// `file` is only read. On an error `output` is as it was, and so is each generator's file but one
+/// put in place before another couldn't be.
 pub fn repair_file(
     file: &Path,
     output: &Path,
@@ -128,7 +135,7 @@ pub fn repair_file(
         Ok(repaired) => repaired,
         Err(RepairError::Shaped(_)) => return Err(Error::Shaped),
         Err(RepairError::Damaged { at }) => {
-            let reads_at_random = read_footer(file).is_ok();
+            let reads_at_random = footer_of(&mut opened, file).is_ok();
             return Err(Error::Damaged {
                 at,
                 reads_at_random,
@@ -138,26 +145,25 @@ pub fn repair_file(
             let Some(why) = recut_instead(&e) else {
                 return Err(Error::Repair(e));
             };
-            // Repair keeps the bytes before the cut; a re-cut writes them again without the
-            // record.
             let options = WriteOptions::default()
                 .with_level(level)
                 .with_compression(Compression::Offload);
-            let recut = recut_file(file, output, options, progress)?;
-            let generated = generated_beside(output)?;
+            let mut copy = staged(output)?;
+            let recut = recut_into(file, copy.file(), output, options, progress)?;
+            let generated = place_with_generated(copy, output)?;
             return Ok(Repaired {
                 header: recut.header,
                 made: Made::Recut { why },
                 left_out: recut.left_out,
                 carried: recut.carried,
+                trimmed: recut.trimmed,
                 generated,
             });
         }
     };
-    write_atomically(output, |out| {
-        copy_then(&mut opened, repaired.keep, &repaired.tail, out)
-    })?;
-    let generated = generated_beside(output)?;
+    let mut copy = staged(output)?;
+    copy_then(&mut opened, repaired.keep, &repaired.tail, copy.file())?;
+    let generated = place_with_generated(copy, output)?;
     Ok(Repaired {
         header: repaired.header,
         made: Made::Kept {
@@ -165,6 +171,7 @@ pub fn repair_file(
         },
         left_out: repaired.left_out,
         carried: repaired.carried,
+        trimmed: repaired.trimmed,
         generated,
     })
 }
@@ -187,26 +194,41 @@ fn stem_of(path: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
-/// Why repair can't keep the bytes before the cut, which a re-cut writes again: a record there
-/// that a copy can't hold. None for any other refusal.
+/// Why repair can't finish the bytes before the cut as they lie, where a re-cut can write what they
+/// hold again. None for any other refusal.
 fn recut_instead(e: &RepairError) -> Option<String> {
-    match e {
+    Some(match e {
         RepairError::GapRecordKept {
             channel, from, to, ..
-        } => Some(format!(
+        } => format!(
             "the record of channel {channel}'s gap from {from} to {to} lies before the cut and \
              the header can't leave the gap out"
-        )),
-        RepairError::AuxiliaryKept { kind, .. } => Some(format!(
-            "an auxiliary record, of kind {kind}, lies before the cut, and a copy holds none"
-        )),
-        _ => None,
-    }
+        ),
+        RepairError::AuxiliaryKept { kind, .. } => {
+            format!(
+                "an auxiliary record, of kind {kind}, lies before the cut, and a copy holds none"
+            )
+        }
+        RepairError::Overview => {
+            "an overview block in the file isn't the one its content gives there".into()
+        }
+        RepairError::OperandsApart { at } => format!(
+            "blocks to keep lie past byte {at}, the last where every derived channel's operands \
+             hold as many samples"
+        ),
+        RepairError::Uncovered { generator } => format!(
+            "generator {generator:?} has more annotation records since its last part than a part \
+             can cover"
+        ),
+        RepairError::HeldBack(_) => {
+            "its derived channels' operands lie too far apart to find a cut".into()
+        }
+        _ => return None,
+    })
 }
 
-/// The recording at `path`, open, and its footer, read from its end.
-fn read_footer(path: &Path) -> io::Result<(fs::File, Footer)> {
-    let mut file = fs::File::open(path).map_err(|e| about(e, "reading", path))?;
+/// The footer of the recording open as `file`, read from its end. A failure names it `path`.
+fn footer_of(file: &mut fs::File, path: &Path) -> io::Result<Footer> {
     let len = file.metadata()?.len();
     let mut from = len.saturating_sub(FIRST_READ as u64);
     loop {
@@ -214,43 +236,19 @@ fn read_footer(path: &Path) -> io::Result<(fs::File, Footer)> {
         let mut tail = Vec::new();
         file.read_to_end(&mut tail)?;
         match Footer::parse(&tail, len) {
-            Ok(footer) => return Ok((file, footer)),
+            Ok(footer) => return Ok(footer),
             Err(DecodeError::NeedFrom(at)) if at < from => from = at,
             Err(e) => return Err(unreadable(e, path)),
         }
     }
 }
 
-/// Writes `path` through `write` into `<path>.partial`, synced, then renamed over it; the partial
-/// file is removed on an error.
-fn write_atomically<T>(
-    path: &Path,
-    write: impl FnOnce(&mut fs::File) -> Result<T, Error>,
-) -> Result<T, Error> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".partial");
-    let tmp = PathBuf::from(tmp);
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)
-        .map_err(|e| about(e, "creating", &tmp))?;
-    let written = write(&mut file).and_then(|t| {
-        file.sync_all().map_err(|e| about(e, "writing", &tmp))?;
-        Ok(t)
-    });
-    match written {
-        Ok(t) => {
-            fs::rename(&tmp, path).map_err(|e| about(e, "renaming to", path))?;
-            Ok(t)
-        }
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+fn staged(path: &Path) -> io::Result<Staged> {
+    Staged::replacing(path).map_err(|e| about(e, "writing", path))
+}
+
+fn place(staged: Staged, path: &Path) -> io::Result<()> {
+    staged.place().map_err(|e| about(e, "writing", path))
 }
 
 /// Copies the first `keep` bytes of `from` into `to`, then `tail`.
@@ -267,11 +265,24 @@ fn copy_then(from: &mut fs::File, keep: u64, tail: &[u8], to: &mut fs::File) -> 
 /// Writes the recording `input` again into `output` with blocks of the usual size, as `tickwave
 /// recut` does, cut off or finished, then reads the copy back and checks its content id. Each
 /// channel keeps the overview shift `input` declares. `progress` gets the bytes of `input` read
-/// so far, and stops the run with `Break`. `input` is only read, and nothing is left at `output`
-/// on an error. Its `Error::Shaped` says "isn't repaired": a caller re-cutting has words of its
-/// own.
+/// so far, and stops the run with `Break`. `input` is only read, and on an error `output` is as it
+/// was. Its `Error::Shaped` says "isn't repaired": a caller re-cutting has words of its own.
 pub fn recut_file(
     input: &Path,
+    output: &Path,
+    options: WriteOptions,
+    progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
+) -> Result<Recut, Error> {
+    let mut copy = staged(output)?;
+    let recut = recut_into(input, copy.file(), output, options, progress)?;
+    place(copy, output)?;
+    Ok(recut)
+}
+
+/// `recut_file`'s copy written into `out`, for `output`, and read back.
+fn recut_into(
+    input: &Path,
+    out: &mut fs::File,
     output: &Path,
     options: WriteOptions,
     progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
@@ -279,64 +290,57 @@ pub fn recut_file(
     let mut opened = fs::File::open(input).map_err(|e| about(e, "reading", input))?;
     let mut recutter = Recutter::new(options);
     recutter.bundle(Bundle::generated(stem_of(output)));
-    let recut = write_atomically(output, |out| {
-        let mut chunk = vec![0; CHUNK];
-        let mut read = 0u64;
-        loop {
-            let n = opened.read(&mut chunk)?;
-            if n == 0 {
-                break;
-            }
-            recutter.feed(&chunk[..n]).map_err(Error::Recut)?;
-            out.write_all(recutter.output())?;
-            let written = recutter.output().len();
-            recutter.consume(written);
-            read += n as u64;
-            if progress(read).is_break() {
-                return Err(Error::Stopped);
-            }
+    let mut chunk = vec![0; CHUNK];
+    let mut read = 0u64;
+    loop {
+        let n = opened.read(&mut chunk)?;
+        if n == 0 {
+            break;
         }
-        // What the last `consume` compressed waits in the output, and the finish's tail holds it.
-        let left_out = recutter.left_out().to_vec();
-        let carried = recutter.carried();
-        let finished = match recutter.finish() {
-            Ok(finished) => finished,
-            Err(RecutError::Shaped(_)) => return Err(Error::Shaped),
-            Err(e) => return Err(Error::Recut(e)),
-        };
-        out.write_all(&finished.tail)?;
-        Ok(Recut {
-            header: finished.header,
-            left_out,
-            carried,
-        })
-    })?;
-    let check = match read_footer(output) {
-        Ok((_, check)) => check,
-        Err(e) => {
-            let _ = fs::remove_file(output);
-            return Err(
-                io::Error::new(e.kind(), format!("the copy does not read back: {e}")).into(),
-            );
+        recutter.feed(&chunk[..n]).map_err(Error::Recut)?;
+        out.write_all(recutter.output())?;
+        let written = recutter.output().len();
+        recutter.consume(written);
+        read += n as u64;
+        if progress(read).is_break() {
+            return Err(Error::Stopped);
         }
+    }
+    // What the last `consume` compressed waits in the output, and the finish's tail holds it.
+    let left_out = recutter.left_out().to_vec();
+    let carried = recutter.carried();
+    let trimmed = recutter.trimmed();
+    let finished = match recutter.finish() {
+        Ok(finished) => finished,
+        Err(RecutError::Shaped(_)) => return Err(Error::Shaped),
+        Err(e) => return Err(Error::Recut(e)),
     };
-    if check.header.content_id != recut.header.content_id {
-        let _ = fs::remove_file(output);
+    out.write_all(&finished.tail)?;
+    let check = footer_of(out, output)
+        .map_err(|e| io::Error::new(e.kind(), format!("the copy does not read back: {e}")))?;
+    if check.header.content_id != finished.header.content_id {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "the copy does not read back with its content id",
         )
         .into());
     }
-    Ok(recut)
+    Ok(Recut {
+        header: finished.header,
+        left_out,
+        carried,
+        trimmed,
+    })
 }
 
-/// The generator files beside the copy at `output`, as `write_generated` writes them; where that
-/// fails, the copy goes too, so nothing is left at `output`.
-fn generated_beside(output: &Path) -> Result<Vec<Generated>, Error> {
-    write_generated(output).inspect_err(|_| {
-        let _ = fs::remove_file(output);
-    })
+/// Puts `copy` at `output`, after the generator files beside it, so that where one of those fails
+/// `output` is as it was.
+fn place_with_generated(mut copy: Staged, output: &Path) -> Result<Vec<Generated>, Error> {
+    // Synced before any file is in place, as a full disk may only show then.
+    copy.file().sync_all()?;
+    let generated = write_generated(copy.file(), output)?;
+    place(copy, output)?;
+    Ok(generated)
 }
 
 /// A failure while the generator files are written: the copy's parts not reading, or a write.
@@ -358,26 +362,24 @@ impl From<DecodeError> for Failed {
 struct Writing {
     source: String,
     path: PathBuf,
-    partial: PathBuf,
-    out: io::BufWriter<fs::File>,
+    out: io::BufWriter<Staged>,
     lines: u64,
 }
 
 /// Each annotation generator's file beside `output`, as `<stem>.<source>.jsonl`, from the parts
-/// of the recording there, a part at a time. Each is written as `<name>.partial` and renamed once
-/// every file has every line. An error leaves no `.partial` file; a failed rename leaves the files
-/// renamed before it.
-fn write_generated(output: &Path) -> Result<Vec<Generated>, Error> {
-    let (mut file, footer) = read_footer(output)?;
+/// of `copy`, the recording to go there, a part at a time. They are put in place once every file
+/// has every line, so an error before that leaves none.
+fn write_generated(copy: &mut fs::File, output: &Path) -> Result<Vec<Generated>, Error> {
+    let footer = footer_of(copy, output)?;
     let stem = stem_of(output);
     let dir = output.parent().unwrap_or(Path::new(""));
     let mut files: Vec<Writing> = Vec::new();
-    let written = footer
+    footer
         .each_generated_line(
             |offset, len| -> Result<Vec<u8>, Failed> {
                 let mut bytes = vec![0; len as usize];
-                file.seek(SeekFrom::Start(offset))?;
-                file.read_exact(&mut bytes)?;
+                copy.seek(SeekFrom::Start(offset))?;
+                copy.read_exact(&mut bytes)?;
                 Ok(bytes)
             },
             |source, line| {
@@ -385,16 +387,10 @@ fn write_generated(output: &Path) -> Result<Vec<Generated>, Error> {
                     Some(g) => g,
                     None => {
                         let path = dir.join(generator_file_name(&stem, source));
-                        let mut partial = path.as_os_str().to_owned();
-                        partial.push(".partial");
-                        let partial = PathBuf::from(partial);
-                        let out = fs::File::create(&partial)
-                            .map_err(|e| about(e, "creating", &partial))?;
                         files.push(Writing {
                             source: source.to_owned(),
+                            out: io::BufWriter::new(staged(&path)?),
                             path,
-                            partial,
-                            out: io::BufWriter::new(out),
                             lines: 0,
                         });
                         let g = files.len() - 1;
@@ -411,7 +407,7 @@ fn write_generated(output: &Path) -> Result<Vec<Generated>, Error> {
         .and_then(|()| {
             for g in &mut files {
                 g.out.flush()?;
-                g.out.get_ref().sync_all()?;
+                g.out.get_mut().file().sync_all()?;
             }
             Ok(())
         })
@@ -423,23 +419,13 @@ fn write_generated(output: &Path) -> Result<Vec<Generated>, Error> {
                     output.display()
                 ),
             )
-        });
-    if let Err(e) = written {
-        for g in &files {
-            let _ = fs::remove_file(&g.partial);
-        }
-        return Err(e.into());
-    }
+        })?;
     let mut generated = Vec::with_capacity(files.len());
-    for (i, g) in files.iter().enumerate() {
-        if let Err(e) = fs::rename(&g.partial, &g.path) {
-            for g in &files[i..] {
-                let _ = fs::remove_file(&g.partial);
-            }
-            return Err(about(e, "renaming to", &g.path).into());
-        }
+    for g in files {
+        let staged = g.out.into_inner().map_err(io::Error::from)?;
+        place(staged, &g.path)?;
         generated.push(Generated {
-            path: g.path.clone(),
+            path: g.path,
             lines: g.lines,
         });
     }

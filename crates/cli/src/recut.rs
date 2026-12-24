@@ -11,12 +11,13 @@ use escapement_tickwave_import::repair;
 use tracing::info;
 
 use crate::TARGET;
-use crate::words::{Lines, blocks};
+use crate::words::{Rewritten, blocks};
 
 pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> {
     let len = fs::metadata(input)
         .with_context(|| format!("reading {}", input.display()))?
         .len();
+    crate::output::check(output, [input])?;
     let started = Instant::now();
     let recut = match repair::recut_file(input, output, options, &mut |_| ControlFlow::Continue(()))
     {
@@ -31,9 +32,10 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
         }
         Err(e) => return Err(e.into()),
     };
-    Lines {
+    Rewritten {
         left_out: recut.left_out,
         carried: recut.carried,
+        trimmed: recut.trimmed,
     }
     .report();
     info!(

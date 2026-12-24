@@ -1134,7 +1134,9 @@ impl Viewer {
     #[cfg(test)]
     pub(crate) fn idle(&self) -> bool {
         let slot = self.shared.slot();
-        slot.idle && slot.replace.is_none()
+        // Still set while the thread wakes for what was asked since.
+        let asked = slot.moving.is_some() || slot.pending.is_some() || slot.fold.due();
+        slot.idle && slot.replace.is_none() && (slot.released || !asked)
     }
 
     /// The query thread has taken a snapshot and puts it in place, once no read of the recording

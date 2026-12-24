@@ -8,6 +8,7 @@ mod rows;
 
 pub mod cjtag_wire;
 pub mod jtag_wire;
+pub mod uart_wire;
 
 use escapement_tickwave_decode::{
     Bound, Decoder, Exchange, Factory, Host, Observed, Pause, Restorer, Source, SourceError, Span,
@@ -534,13 +535,13 @@ pub fn tickwave_file(w: &Wires, names: &[&str]) -> Vec<u8> {
     };
 
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let digital = |n: &str| {
-        DeclaredChannel::new(n.into(), DeclaredKind::digital(false))
+    let digital = |(n, l): (&&str, &Line)| {
+        DeclaredChannel::new((*n).into(), DeclaredKind::digital(l.initial))
             .with_source_name(n.to_lowercase())
     };
     let d = Declaration::new(
         timebase,
-        names.iter().map(|n| digital(n)).collect(),
+        names.iter().zip(&w.lines).map(digital).collect(),
         vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
     )
     .with_overview_shift(6);

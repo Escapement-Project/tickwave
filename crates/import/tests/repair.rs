@@ -7,7 +7,14 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_format::writer::WriteOptions;
+use escapement_tickwave_format::header::{
+    AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Derived, IntCoding,
+    PREAMBLE_LEN, SourceFormat, SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::reader::{Ending, Reader};
+use escapement_tickwave_format::record::{self, Kind};
+use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_import::repair::{Error, Made, recut_file, repair_file};
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -78,11 +85,13 @@ fn a_cut_off_recording_repairs_to_the_formats_own_copy() {
         assert_eq!(seen.last().copied(), Some(at as u64), "{name}: {seen:?}");
         assert!(seen.windows(2).all(|w| w[0] < w[1]), "{name}: {seen:?}");
     }
-    assert!(
-        !names(&dir).iter().any(|n| n.ends_with(".partial")),
-        "{:?}",
-        names(&dir)
-    );
+    let written = [
+        "cut-session50-cut.tickwave",
+        "cut-swd50-cut.tickwave",
+        "repaired-session50-cut.tickwave",
+        "repaired-swd50-cut.tickwave",
+    ];
+    assert_eq!(names(&dir), written);
 }
 
 /// The energy fixture cut halfway: DIO0's loss record lies before the cut, and an annotation
@@ -119,6 +128,173 @@ fn a_record_that_cant_stay_is_written_again() {
     assert_eq!(std::fs::read(&input).unwrap(), &energy[..at]);
 }
 
+fn declaration(channels: Vec<(&str, DeclaredKind)>, shift: u8) -> Declaration {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    Declaration::new(
+        timebase,
+        (channels.into_iter())
+            .map(|(name, kind)| DeclaredChannel::new(name.into(), kind))
+            .collect(),
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(shift)
+}
+
+/// Where each record of `file` starts, and its kind, the end of the last one after them.
+fn starts(file: &[u8]) -> Vec<(usize, u8)> {
+    let mut out = vec![(PREAMBLE_LEN, 0)];
+    while let Some(&(at, _)) = out.last()
+        && let record::Next::Record { kind, len, .. } = record::next(&file[at..], usize::MAX)
+    {
+        out.last_mut().unwrap().1 = kind;
+        out.push((at + len, 0));
+    }
+    out
+}
+
+/// A finish that left no known-through record, cut off after its overview blocks, with a mark past
+/// the length it closed at: repair's copy is longer, and those blocks are another recording's.
+fn marked_past_its_finish() -> Vec<u8> {
+    let d = declaration(vec![("D", DeclaredKind::digital(false))], 0);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    for t in [100, 850, 2900] {
+        w.edge(0, t).unwrap();
+    }
+    let mark = serde_json::json!({"id": "stopped", "start": 3005});
+    let serde_json::Value::Object(mark) = mark else {
+        unreachable!()
+    };
+    w.annotation("rec", mark).unwrap();
+    let mut file = w.take_output();
+    file.extend(w.finish(3000, &[3000], Finish::default()).unwrap().tail);
+    let at = starts(&file);
+    let last = at.iter().rposition(|r| r.1 == Kind::OverviewBlock as u8);
+    file.truncate(at[last.unwrap() + 1].0);
+    file
+}
+
+/// A live file cut off after its fifth flush, whose first overview block comes before the block
+/// that ends its run.
+fn overview_too_soon() -> Vec<u8> {
+    let d = declaration(vec![("D", DeclaredKind::digital(false))], 0);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    for k in 0..5 {
+        w.edge(0, 4096 * k + 7 * (k + 1)).unwrap();
+        w.flush(4096 * (k + 1)).unwrap();
+    }
+    let file = w.take_output();
+    let at = starts(&file);
+    let o = (at.iter().position(|r| r.1 == Kind::OverviewBlock as u8)).unwrap();
+    let (block, overview, end) = (at[o - 1].0, at[o].0, at[o + 1].0);
+    assert_eq!(at[o - 1].1, Kind::Block as u8);
+    [
+        &file[..block],
+        &file[overview..end],
+        &file[block..overview],
+        &file[end..],
+    ]
+    .concat()
+}
+
+/// V's blocks of 100 samples and I's of 75, never as many at once but before the first, with no
+/// known-through record; P is their product.
+fn operands_apart() -> Vec<u8> {
+    let analog = || {
+        let period = Ratio::integer(10).unwrap();
+        DeclaredKind::analog(
+            String::new(),
+            period,
+            AnalogCoding::Int(IntCoding::new(8, false)),
+        )
+    };
+    let d = declaration(vec![("V", analog()), ("I", analog())], 4);
+    // The writer closes a derived channel's operands together, so it is told of none.
+    let options = WriteOptions::default().with_block_bytes(1);
+    let mut w = Writer::new(d.clone(), options.clone()).unwrap();
+    w.run(0, 0, 0).unwrap();
+    w.run(1, 0, 0).unwrap();
+    for i in 1..=290i64 {
+        for c in 0..2 {
+            w.sample(c, i as u64 % 200).unwrap();
+        }
+        for (c, n) in [(0, 100), (1, 75)] {
+            if i % n == 0 {
+                w.promise_channel(c, i * 10).unwrap();
+            }
+        }
+    }
+    let file = w.take_output();
+    let derived = d.with_derived(vec![Derived::multiply("P", "W", "V", "I")]);
+    let mut out = Writer::new(derived, options).unwrap().take_output();
+    out.extend(&file[starts(&file)[1].0..]);
+    out
+}
+
+/// Five annotation records of 1 MiB with no part, which a finished file couldn't cover.
+fn records_past_a_part() -> Vec<u8> {
+    let d = declaration(vec![("D", DeclaredKind::digital(false))], 4);
+    let mut file = (Writer::new(d, WriteOptions::default()).unwrap()).take_output();
+    for i in 0..5 {
+        let label = "x".repeat(1 << 20);
+        let a = record::Annotation {
+            source: "rec".into(),
+            line: format!(r#"{{"id":"m/{i}","start":{i},"label":"{label}"}}"#),
+        };
+        record::write(&mut file, Kind::Annotation, &[&a.to_payload()]);
+    }
+    file
+}
+
+/// Where repair can't finish the bytes before its cut as they lie, the copy is a re-cut, which says
+/// why, reads whole in order, and says what it left out.
+#[test]
+fn a_file_that_cant_be_finished_in_place_is_re_cut() {
+    let dir = folder("recuts");
+    let overview = "an overview block in the file isn't the one its content gives there";
+    let cases = [
+        ("marked", marked_past_its_finish(), overview, 3006, vec![]),
+        ("too-soon", overview_too_soon(), overview, 5 * 4096, vec![]),
+        (
+            "apart",
+            operands_apart(),
+            "every derived channel's operands hold as many samples",
+            2000,
+            vec!["channel I: 25 samples left out, past the last that channel V holds"],
+        ),
+        (
+            "records",
+            records_past_a_part(),
+            r#"generator "rec" has more annotation records since its last part than a part can cover"#,
+            5,
+            vec![],
+        ),
+    ];
+    for (name, cut, says, length, trimmed) in cases {
+        let refused = escapement_tickwave_format::repair::repair(&cut, 3);
+        assert!(refused.err().is_some_and(|e| e.recuts()), "{name}");
+        let input = dir.join(format!("{name}-cut.tickwave"));
+        std::fs::write(&input, &cut).unwrap();
+        let output = dir.join(format!("{name}.tickwave"));
+        let go = &mut |_| ControlFlow::Continue(());
+        let repaired = repair_file(&input, &output, 3, go).unwrap();
+        let Made::Recut { why } = &repaired.made else {
+            panic!("{name}: {:?}", repaired.made);
+        };
+        assert!(why.contains(says), "{name}: {why}");
+        assert_eq!(repaired.header.length, length, "{name}");
+        assert_eq!(repaired.trimmed, trimmed, "{name}");
+        let mut r = Reader::default();
+        r.feed(&std::fs::read(&output).unwrap());
+        while r.next_event().unwrap().is_some() {}
+        assert_eq!(r.end().unwrap(), Ending::Complete, "{name}");
+        if name == "apart" {
+            for c in &repaired.header.channels {
+                assert!(matches!(c.data, ChannelKind::Analog { count: 200, .. }));
+            }
+        }
+    }
+}
+
 /// A finished file whose records stop part way, a block's bytes overwritten, is damaged, not cut
 /// off: refused, and since its footer and index still read, said to read at random. Nothing is
 /// written.
@@ -150,11 +326,11 @@ fn a_damaged_file_is_refused_and_said_to_read_at_random() {
     assert_eq!(names(&dir), ["damaged.tickwave"]);
 }
 
-/// A copy whose generator file can't be written, a folder standing at its name, is removed: the
-/// run fails and leaves nothing at the output, whether the copy kept the file's bytes or was
-/// written again.
+/// Where a generator file can't be written, a folder standing at its name, the run fails and leaves
+/// the output as it was, a file there before included, whether the copy kept the file's bytes or
+/// was written again.
 #[test]
-fn a_copy_whose_generator_file_fails_is_removed() {
+fn a_copy_whose_generator_file_fails_leaves_the_output_as_it_was() {
     use escapement_tickwave_format::record::{self, Kind};
     let energy = fixture("energy.tickwave");
     let at = Footer::parse_file(&energy).unwrap().trailer.footer_offset as usize / 2;
@@ -185,7 +361,7 @@ fn a_copy_whose_generator_file_fails_is_removed() {
         );
         let generated = dir.join(format!("rec.{source}.jsonl"));
         assert!(generated.is_file(), "{case}");
-        std::fs::remove_file(&output).unwrap();
+        std::fs::write(&output, "old").unwrap();
         std::fs::remove_file(&generated).unwrap();
         std::fs::create_dir(&generated).unwrap();
         let got = repair_file(&input, &output, 3, &mut |_| ControlFlow::Continue(()));
@@ -198,14 +374,22 @@ fn a_copy_whose_generator_file_fails_is_removed() {
         );
         assert_eq!(
             names(&dir),
-            ["cut.tickwave".to_owned(), format!("rec.{source}.jsonl")],
-            "{case}: no copy, no partial file"
+            [
+                "cut.tickwave".to_owned(),
+                "rec.tickwave".to_owned(),
+                format!("rec.{source}.jsonl")
+            ],
+            "{case}"
+        );
+        assert!(
+            std::fs::read(&output).unwrap() == b"old",
+            "{case}: replaced"
         );
         assert_eq!(std::fs::read(&input).unwrap(), cut, "{case}");
     }
 }
 
-/// A run `progress` stops leaves nothing at the output: no copy, no partial file.
+/// A run `progress` stops leaves nothing.
 #[test]
 fn a_stopped_run_leaves_nothing() {
     let dir = folder("stopped");
@@ -240,9 +424,10 @@ fn a_recut_keeps_a_finished_files_content_and_a_stopped_one_leaves_nothing() {
     assert_eq!(id(&std::fs::read(&copy).unwrap()), recut.header.content_id);
 
     let stopped = dir.join("stopped.tickwave");
+    let before = names(&dir);
     let got = recut_file(&cut, &stopped, WriteOptions::default(), &mut |_| {
         ControlFlow::Break(())
     });
     assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
-    assert!(!stopped.exists() && !dir.join("stopped.tickwave.partial").exists());
+    assert_eq!(names(&dir), before);
 }

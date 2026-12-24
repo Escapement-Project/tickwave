@@ -239,7 +239,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
             found: (first.codes.clone(), 0, 0.0),
             origin: Arc::new(crate::save::Origin {
                 captured,
-                _files: Vec::new(),
+                files: Vec::new(),
             }),
         });
         let mut shown = app_with(opened);
@@ -796,6 +796,23 @@ fn every_capture_lists_what_import_describes() {
             expect["rateMissing"] == true,
             "{name}: the rate's field"
         );
+    }
+}
+
+/// `--window` as `tickwave open --native` hands it over, one that starts before 0 too; and refused
+/// where one end alone has a unit.
+#[test]
+fn the_window_flag_takes_a_span_from_before_0() {
+    let window = |value: &str| {
+        let args = ["tickwave-viewer", value, "--", "capture.tickwave"];
+        crate::Args::try_parse_from(args).map(|mut args| args.target().window.unwrap())
+    };
+    let rate = escapement_tickwave_format::model::Ratio::integer(1_000_000_000).unwrap();
+    let ticks = |value| crate::navigation::window_ticks(window(value).unwrap(), rate);
+    assert_eq!(ticks("--window=-5us..5us"), Ok(-5_000..5_000));
+    assert_eq!(ticks("--window=0..5us"), Ok(0..5_000));
+    for refused in ["--window=1..2ms", "--window=1ms...5ms"] {
+        assert!(window(refused).is_err(), "{refused}");
     }
 }
 

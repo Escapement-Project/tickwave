@@ -12,7 +12,8 @@
         {"fn":"to_ticks","args":{"text":"0.0001245 ms","timebase":[1000000000,1]},"expect":125,"note":"124.5 ticks rounds half away from zero to 125. In floating point 0.0001245 * 1e6 is 124.49999999999999, which rounds to 124."},
         {"fn":"to_ticks","args":{"text":"-2.5 ns","timebase":[1000000000,1]},"expect":-3,"note":"Half away from zero below zero too; Math.round(-2.5) is -2."},
         {"fn":"parse_time","args":{"text":"12 parsecs"},"expect":null},
-        {"fn":"parse_time","args":{"text":"ms"},"expect":null}
+        {"fn":"parse_time","args":{"text":"ms"},"expect":null},
+        {"fn":"parse_time","args":{"text":"5 constructor"},"expect":null,"note":"A name every JavaScript object has, and no unit."}
       ]
     }
   ]

@@ -156,10 +156,26 @@ opened once, in one worker that holds the WASM module.
   samples, the row is shaded and the trace breaks: between runs, before the first sample and after
   the last. A pause only breaks it. A view spans the samples lost at either end. A derived channel,
   such as power from current and voltage, reads as an analog channel after the stored ones.
-- A server that answers 200 instead of 206 has sent the whole file. It's kept, and every later
-  read is served from it.
+- An answer of 200 instead of 206 has the whole file. Chromium can bring one about by itself, where
+  its cache holds part of an older version. So the worker stops one longer than 32 KiB and asks
+  again, past the browser's cache. A file sent whole again is kept, and every later read is served
+  from it.
 - A 206 with a `Content-Encoding` is refused, because its ranges count bytes of the compressed
   stream.
+- An answer from another file than the one read is refused (`TickwaveChanged`). What tells the two
+  apart is the file's size and its end, whose footer names the content. An `ETag` or a
+  `Last-Modified` only says that the file may have changed: GitHub Pages gives every file new ones
+  with each publish, and copies on several servers behind one address each have their own. So where
+  an answer comes under a version the worker hasn't met, it reads the file's end again. The same
+  bytes make the version they came under a known one. If that isn't the answer's, the worker asks
+  for both again. After twelve such tries it takes it that no version comes twice there, and accepts
+  an answer if the end read after it is the same. The native viewer follows the same rule
+  (`crates/viewer/src/http.rs`).
+- After a refusal the worker renews the browser's cache, so that reloading the page reads the new
+  file alone. A sidecar is asked for anew at each open, since the browser's copy can belong to the
+  recording that was replaced.
+- A recording that doesn't open though the server answered, as one that seems cut off, is opened
+  again, once, past the browser's cache, which can hold part of an older file.
 - A local file reads through `File.slice`.
 - The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
   and index pages, in one cache that lets go of the least recently used first, whichever
@@ -194,14 +210,15 @@ since each finds the parts another has read.
 
 An element's `annotations` attribute names a sidecar's TOML file. The worker fetches it and the
 files it includes, relative to its URL, while the recording's footer comes, and resolves them with
-the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses
-that, read from the file when a view first asks for it. A view draws before its annotations come,
-with room kept for their lane, and once they've come, a lane with none on the channels shown says
-so. A sidecar's problems go to the console and to a short notice in the element, and the recording
-still draws. A sidecar of a later minor version than this reader knows (ANNOTATIONS.md,
-"Versions") reads as far as this reader can, and what it leaves out goes to the console and to the
-notice too, without a `tickwave-error`. A notice shows a problem before a note. A notice goes with
-its cause, so a new recording or sidecar starts without the last one's.
+the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses that,
+read from the file when a view first asks for it. A view draws before its annotations come, with
+room kept for their lane, and once they've come, a lane with none on the channels shown says so. A
+sidecar's problems go to the console and to a short notice in the element, and the recording still
+draws. Past 100 of them, the console gets the rest in one message. A sidecar of a later minor
+version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this reader can, and
+what it leaves out goes to the console and to the notice too, without a `tickwave-error`. A notice
+shows a problem before a note. A notice goes with its cause, so a new recording or sidecar starts
+without the last one's.
 
 Resolved annotations keep the sidecar's order: the hand-written file's, then each included file's.
 That order says which kind a view steps through first, while the lane and the stepping sort by time
@@ -236,13 +253,14 @@ the SWD decoder's annotations of `identify-swd.tickwave` with its `recording_id`
 files include. Where the converter is built, it writes `identify-swd.bundle.tickwave` and
 `roles.bundle.tickwave`, the recording with each sidecar bundled. It also writes, where the
 converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a VCD in blocks of
-4 KiB, 381 KB, so that its blocks lie past an open's first read. And it writes decode records into
-recordings with `tickwave decode --record`: `decoding.record.tickwave` with
-`decoding.bundle.tickwave`'s own table, `swd-long.record.tickwave` with SWD, and
-`jtag-dap.record.tickwave` and `cjtag.record.tickwave` with the recipes above. For persistence
-views it writes `persistence.bundle.tickwave`, `swd-long.tickwave` with an SWD table and three
-views bundled, and `persistence-analog.bundle.tickwave`, the overlaid rails of `overlaid.tickwave`
-with two.
+4 KiB, 381 KB, so that its blocks lie past an open's first read. From another VCD it writes
+`uart.tickwave`, a UART's two directions at 115,200 baud: two lines of text on TX, and an answer on
+RX with one framing error in it. And it writes decode records into recordings with
+`tickwave decode --record`: `decoding.record.tickwave` with `decoding.bundle.tickwave`'s own table,
+`swd-long.record.tickwave` with SWD, and `jtag-dap.record.tickwave` and `cjtag.record.tickwave` with
+the recipes above. For persistence views it writes `persistence.bundle.tickwave`,
+`swd-long.tickwave` with an SWD table and three views bundled, and
+`persistence-analog.bundle.tickwave`, the overlaid rails of `overlaid.tickwave` with two.
 
 `scripts/swd-annotations.ts` decodes SWD in a `.tickwave` (through the same WASM code, in Node) or a
 `.tickwavefx`: line resets, the JTAG-to-SWD select, and each transfer with its request, acknowledge
@@ -361,6 +379,15 @@ shows. A server that ignores ranges still works, as long as it sends the whole f
 another site needs that site to send `Access-Control-Allow-Origin`, as GitHub Pages does. The
 decoder then asks for the whole file, and stops the read once the answer gives the file's size, so
 a recording larger than the first read, 32 KiB by default, takes one more request to open.
+
+When a recording is replaced on its server while a page shows it, the page stops reading it, and the
+element's notice says to reload the page. The page looks into it where an answer shows another size,
+`ETag` or `Last-Modified` than before. For a recording on another site, a browser shows the page
+only `Last-Modified`, unless that site also sends
+`Access-Control-Expose-Headers: Content-Range, ETag`. If it sends no date and exposes neither, a
+recording of any size can take another's place there without the page noticing, and the view can
+draw the new one's samples beside the old one's. A recording published again as it was stays
+readable, and so does one with copies on several servers, each with an `ETag` and a date of its own.
 
 A page that shows a closed view can write the view's title and facts into it. The view then lays
 out before `tickwave.js` has loaded, and keeps its height once it has:
@@ -717,11 +744,13 @@ analysis's items, zoomed out, the List says to zoom in to list them.
 
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
 dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
-string or a log read from the target reads as it is. A line longer than the panel is wide goes on
-in the rows under it, which give no time. Text's ⋯ menu copies the text whole, a line a line, its
-start's time then its text, tab-separated, or downloads the same as `mem.txt`, named after the
-analysis's id. What the tabs say of the items comes from the decode, as the native renderer's panel
-has it.
+string or a log read from the target reads as it is. So do a UART's bytes, in the order its line
+sent them. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
+other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
+than the panel is wide goes on in the rows under it, which give no time. Text's ⋯ menu copies the
+text whole, a line a line, its start's time then its text, tab-separated, or downloads the same as
+`mem.txt`, named after the analysis's id. What the tabs say of the items comes from the decode, as
+the native renderer's panel has it.
 
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
 Add decoder…, after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.
@@ -734,23 +763,25 @@ dialog, as Cancel does.
 
 Add decoder… opens the dialog on a list of what can be added, filtered as the reader types: a
 decoder reading the recording's channels, a decoder that reads an analysis already there, and a
-preset stack. The decode ranks what's typed, as the native renderer's lists rank it, and marks the
-letters that matched, and with nothing typed, the picks made on the page come first. A decoder on an
-analysis is offered while it doesn't read that analysis already, and a stack while not all of it is
-there. Under the list are the sidecar's aliases of items whose analysis the view doesn't decode,
-with where each stands.
+preset, which adds several decoders at once. Beside a preset's name, the list says what it is: "a
+stack" where one of its decoders reads another, and otherwise how many it adds side by side, as "2
+decoders" for a UART's two directions. The decode ranks what's typed, as the native renderer's lists
+rank it, and marks the letters that matched, and with nothing typed, the picks made on the page come
+first. A decoder on an analysis is offered while it doesn't read that analysis already, and a preset
+while not all of it is there. Under the list are the sidecar's aliases of items whose analysis the
+view doesn't decode, with where each stands.
 
 Picking one shows its form in the same dialog, as "Add SWD". Each port is a dropdown of the
-recording's channels, each named with its edges in all. Each setting is one control under its
-label, as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a
-choice a dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each
-with its default and what it does beside it. A stack's form has a section for each decoder. A form
-starts each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC or clock) that no
-channel is named for starts on the channel with clearly the most edges, at least twice any other's.
-Save adds it, and so does Enter in a field, but Save waits for every port that needs a channel.
-Cancel or Escape closes the dialog, and Reset puts every setting at its default. One added that's
-there already, the same decoder on the same inputs, is refused, saying so, and the analyses of a
-stack that are there already are the ones the rest of it reads.
+recording's channels, each named with its edges in all. Each setting is one control under its label,
+as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a choice a
+dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each with its
+default and what it does beside it. A preset's form has a section for each decoder. A form starts
+each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC or clock) that no channel
+is named for starts on the channel with clearly the most edges, at least twice any other's. Save
+adds it, and so does Enter in a field, but Save waits for every port that needs a channel. Cancel or
+Escape closes the dialog, and Reset puts every setting at its default. One added that's there
+already, the same decoder on the same inputs, is refused, saying so. A preset adds those of its
+analyses that aren't there yet, and in a stack they read the ones that are.
 
 A track's name opens the dialog on its analysis's form. The form also says the decoder and what it
 reads, and what the analysis takes from the decode record, in plain words with the worker's on
@@ -1212,10 +1243,22 @@ and fall back to system colours on a page without them:
 | `--tickwave-panel-lines` | the most lines a view's panel takes under its tabs while it is under the rows, its content's own height under that: a whole number, 24 where it is unset or not one. Read again each time the view resizes, so a media or container query that changes it takes effect then |
 | `--tickwave-panel-beside` | the view's width from which its panel opens beside the rows rather than under them: any CSS length, `1200px` where it is unset. `none`, or a length past any view's width, keeps the panel under the rows. Compared with the view's own width, never the window's, and read again each time the view resizes |
 
-A digital row reads at most 2,097,152 edges for a view: the view's, and a view's width either side.
-Where the overview it holds can't rule more out, it counts them from the recording's index first.
-Where those hold more, as a burst far busier than the rest of a long capture can, the row draws its
-finest overview level, each bucket across the columns it spans, until the view narrows enough.
+A digital row reads at most 2,097,152 edges for a view, and an analog row as many samples: the
+view's, and a view's width either side. Where the overview a digital row holds can't rule more out,
+it counts them from the recording's index first. Where those hold more, as a burst far busier than
+the rest of a long capture can, or an analog channel whose finest overview level is coarse, the row
+draws its finest overview level, each bucket across the columns it spans, until the view narrows
+enough. Between them, a plot's rows hold at most 33,554,432 edges and samples, those kept from the
+views before included. Where they want more, the rows that want the most draw their finest level too,
+and rows that want alike draw alike. A row draws what it held until its new read lands, so for that
+long the plot can hold the last view's as well.
+
+A plot is one canvas, and browsers draw one only up to a size: Chromium's limits are 65,535 pixels a
+side and 268,435,456 in all. Where the rows don't fit at the screen's pixel ratio, the plot draws at
+1. Where they don't fit at 1 either, it draws the first that do: some 800 analog rows, or 2,300
+digital ones, at their usual heights. The element's notice then says "This view shows the first 2,339
+of 4,096 rows." The rows left out read nothing, and the readouts leave them out too. `channels` picks
+others.
 
 While a zoom's finer data loads, a row draws the coarser data it has, and where that data shows a
 change it can't place yet, the row draws it in the trace's colour, faded. A read still going after

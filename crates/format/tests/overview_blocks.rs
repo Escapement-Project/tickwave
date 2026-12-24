@@ -551,3 +551,139 @@ fn a_header_listing_other_overview_levels_is_refused() {
     let err = Footer::parse_file(&common::with_header(&file, &h)).expect_err("refused");
     assert!(err.to_string().contains("the overview levels"), "{err}");
 }
+
+/// One digital channel D with an edge every `spacing` ticks from tick 7, its finest level at 2^4,
+/// flushed at each of `flushes` and finished at `length`.
+fn flushed(spacing: i64, flushes: &[i64], length: i64) -> (Vec<u8>, Recording) {
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let edges = (0..)
+        .map(move |k| 7 + k * spacing)
+        .take_while(move |&t| t < length);
+    let d = Declaration::new(
+        timebase,
+        vec![DeclaredChannel::new(
+            "D".into(),
+            DeclaredKind::digital(false),
+        )],
+        vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
+    )
+    .with_overview_shift(4);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let mut at = flushes.iter().copied().peekable();
+    for t in edges.clone() {
+        while let Some(f) = at.next_if(|&f| f <= t) {
+            w.flush(f).unwrap();
+        }
+        w.edge(0, t).unwrap();
+    }
+    let mut file = w.take_output();
+    file.extend(w.finish(length, &[length], Finish::default()).unwrap().tail);
+    let source = Recording {
+        timebase,
+        length,
+        channels: vec![Channel {
+            name: "D".into(),
+            source_name: "D".into(),
+            source: 0,
+            data: ChannelData::Digital(Digital {
+                initial: false,
+                end: length,
+                count: edges.clone().count() as u64,
+                edges: Box::new(edges),
+                gaps: Vec::new(),
+            }),
+            shaping: Default::default(),
+        }],
+        derived: Vec::new(),
+        sources: vec![Source::new(SourceFormat::Other("t".into()), timebase)],
+    };
+    (file, source)
+}
+
+/// The place, among `file`'s records, of the overview block record at `k` of the level at 2^`shift`.
+fn place_of(file: &[u8], shift: u8, k: u64) -> usize {
+    (common::whole_records(file).iter())
+        .position(|(kind, r)| {
+            *kind == Kind::OverviewBlock as u8
+                && record::OverviewHead::parse(common::payload(r))
+                    .is_some_and(|(h, _)| (h.shift, h.k) == (shift, k))
+        })
+        .unwrap()
+}
+
+/// FORMAT.md, "Writing": a block settles once the channel is known to its end, at every level, and
+/// that ends the run before it where the two differ. Block 1 of the level at 2^8 ends at 2^21: a
+/// flush there brings block 0's record, and one a tick sooner doesn't. A full check takes the file,
+/// and repair keeps the record where it lies.
+#[test]
+fn a_coarse_block_settles_once_the_channel_is_known_to_its_end() {
+    const END: i64 = 2 << 20;
+    for past in [-1, 0, 1, 15, 16] {
+        let flushes = [1_000_000, END + past, END + 200_000];
+        let (file, source) = flushed(3_001, &flushes, END + 300_000);
+        let records = common::whole_records(&file);
+        let at = place_of(&file, 8, 0);
+        // Each flush closes a block, and what that settles follows it.
+        let blocks = (records[..at].iter())
+            .filter(|(kind, _)| *kind == Kind::Block as u8)
+            .count();
+        assert_eq!(
+            blocks,
+            if past < 0 { 3 } else { 2 },
+            "a flush at the end {past:+}"
+        );
+        verify(&file[..], source).unwrap();
+        // Cut after the third flush, which leaves the record, where it came before it, in place.
+        let third = (records.iter().enumerate())
+            .filter(|(_, (kind, _))| *kind == Kind::KnownThrough as u8)
+            .nth(2)
+            .unwrap()
+            .0;
+        let kept: usize = records[..=third].iter().map(|(_, r)| r.len()).sum();
+        let kept = kept + escapement_tickwave_format::header::PREAMBLE_LEN;
+        let repaired = escapement_tickwave_format::repair::repair(&file[..kept], 3).unwrap();
+        assert_eq!(repaired.keep, kept as u64, "a flush at the end {past:+}");
+    }
+}
+
+/// FORMAT.md, "Overview": a run's record waits for the run to end. One moved to before the block
+/// that ends it is refused by a full check, and by repair, which leaves the file to a re-cut.
+#[test]
+fn an_overview_block_written_before_its_run_ends_is_refused() {
+    use escapement_tickwave_format::recut::Recutter;
+    use escapement_tickwave_format::repair::{RepairError, repair};
+    // Each block of the finest level holds 2^16 ticks, and no two are alike.
+    let flushes: Vec<i64> = (1..6).map(|k| k << 16).collect();
+    let (file, source) = flushed(3_001, &flushes, (5 << 16) + 100);
+    verify(&file[..], source).unwrap();
+    let at = place_of(&file, 4, 1);
+    // The block that settles block 2, and so ends block 1's run, comes just before its record.
+    let records = common::whole_records(&file);
+    assert_eq!(records[at - 1].0, Kind::Block as u8);
+    let mut order: Vec<usize> = (0..records.len()).collect();
+    order.swap(at - 1, at);
+    let early = common::permuted(&file, &order);
+    let (_, source) = flushed(3_001, &flushes, (5 << 16) + 100);
+    let err = verify(&early[..], source).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("overview block 1 of level 2^4 is out of place"),
+        "{err}"
+    );
+    // Finished, it is refused as that: only a file cut off is finished again.
+    assert!(matches!(repair(&early, 3), Err(RepairError::Finished)));
+    let cut = &early[..Footer::parse_file(&early).unwrap().trailer.footer_offset as usize];
+    let Err(err) = repair(cut, 3) else {
+        panic!("repaired")
+    };
+    assert!(
+        matches!(err, RepairError::Overview) && err.recuts(),
+        "{err}"
+    );
+    let mut recut = Recutter::new(WriteOptions::default());
+    recut.feed(cut).unwrap();
+    assert_eq!(
+        recut.finish().unwrap().header.content_id,
+        Footer::parse_file(&file).unwrap().header.content_id
+    );
+}

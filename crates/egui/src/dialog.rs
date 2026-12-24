@@ -22,7 +22,7 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Reg
 use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{
-    Change, Running, held, not_bound, on_channels, pass_says,
+    Change, Running, held, not_bound, on_channels, pass_says, preset_says,
 };
 
 use crate::decode::shown_as;
@@ -248,9 +248,11 @@ fn first(first: &mut bool, r: &Response) {
     }
 }
 
-/// What the list offers: its words, and the tables its form starts with.
+/// What the list offers: its words, what a preset is beside them, and the tables its form starts
+/// with.
 struct Offer {
     words: String,
+    hint: Option<String>,
     tables: Recipe,
 }
 
@@ -405,6 +407,7 @@ impl<'a> Dialog<'a> {
                 });
                 offers.push(Offer {
                     words: entry.label.clone(),
+                    hint: None,
                     tables,
                 });
             }
@@ -419,15 +422,17 @@ impl<'a> Dialog<'a> {
             };
             offers.push(Offer {
                 words: format!("{} on {}", entry.label, a.label),
+                hint: None,
                 tables,
             });
         }
-        // A stack while it holds a decoder not here already, on the channels its form starts on.
+        // A preset while it holds a decoder not here already, on the channels its form starts on.
         for preset in &registry.presets {
             let tables = started(&preset.recipe);
             if not_bound(stack.recipe, &tables, registry).is_ok() {
                 offers.push(Offer {
                     words: preset.name.clone(),
+                    hint: Some(preset_says(&preset.recipe)),
                     tables,
                 });
             }
@@ -436,7 +441,7 @@ impl<'a> Dialog<'a> {
             .map(|o| Choice {
                 label: &o.words,
                 ticked: None,
-                hint: None,
+                hint: o.hint.as_deref(),
             })
             .collect();
         let first: Vec<usize> = (self.state.recent.iter())
@@ -450,7 +455,7 @@ impl<'a> Dialog<'a> {
                 id,
                 text: self.text("Add decoder"),
                 width: 0.0,
-                name: "Find a decoder or a stack",
+                name: "Find a decoder or a preset",
                 choices: &choices,
                 first: &first,
                 multi: false,

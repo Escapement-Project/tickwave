@@ -1157,7 +1157,9 @@ impl Document {
     /// text, so the plot shows it without a save, and the list is built again.
     fn apply(&mut self, ctx: &egui::Context, op: Op) {
         let after = match op {
-            Op::Insert { index, .. } | Op::Replace { index, .. } => After::Show(index),
+            Op::Insert { index, .. } | Op::Replace { index, .. } | Op::Change { index, .. } => {
+                After::Show(index)
+            }
             Op::Move { from, to } => After::Moved { from, to },
             Op::Remove { .. } => After::Removed,
             Op::Decode { .. } => After::Decoders,
@@ -1249,11 +1251,10 @@ impl Document {
                     } else {
                         baseline.copy_to(&path, &hand, over)?;
                     }
-                    // Read back as the next save reads the disk to check it: its includes in the
-                    // file's order, which a bundle's need not be.
-                    let saved = Sidecar::load(path.clone(), true)?
-                        .ok_or_else(|| format!("{} isn't there after the save", path.display()))?;
-                    Ok(Outcome::Saved(saved))
+                    // As the next save reads the disk to check it: its includes in the file's
+                    // order, which a bundle's need not be. The file itself isn't read back, as what
+                    // an editor has saved there since isn't what this wrote.
+                    Ok(Outcome::Saved(Sidecar::including(path, hand)?))
                 }
                 Output::Export => {
                     baseline.copy_to(&path, &hand, over)?;
