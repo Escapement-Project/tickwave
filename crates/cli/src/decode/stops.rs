@@ -396,3 +396,36 @@ fn a_current_record_and_a_stop_are_tickwaves_fault() {
     let status = checked(&path, &sidecar, &["w/beat/100"], true).1;
     assert_eq!(status, check::BROKEN_RECORD_EXIT);
 }
+
+/// The picture shades each track from the stop to the window's edge, and says nothing of a stop the
+/// window ends before.
+#[test]
+fn a_render_shades_what_comes_after_a_stop() {
+    use escapement_tickwave_render::{Ask, Decode, render_with};
+    let (_dir, path) = recording(0);
+    let files = crate::sidecar::read_sidecar(&sidecar(&path, "")).unwrap();
+    let rec = annotations::with_files(&path, &files).unwrap();
+    let washes = |registry: &Registry, window: std::ops::Range<i64>| {
+        let mut d = Decode::bind(&rec, registry, Some(&window), None)
+            .unwrap()
+            .unwrap();
+        let never = std::sync::atomic::AtomicBool::new(false);
+        d.run(&never).unwrap();
+        let stops: Vec<String> = d.stops(window.end).iter().map(|s| s.to_string()).collect();
+        let ask = Ask::new(window, vec![0]).width(1000.0);
+        let scene = render_with(&rec, &ask, Some(d), &never, &|_, _, _| {}).unwrap();
+        // Each over a track's whole height, from this x at two device pixels to a CSS one.
+        let wash = |l: &str| {
+            let of_x = l.strip_prefix("<rect x=\"")?.split('"').next()?;
+            let washed = l.contains("class=\"f-ink\" fill-opacity=\"0.12\"");
+            washed.then(|| of_x.parse::<f64>().unwrap())
+        };
+        let washes: Vec<f64> = scene.svg().unwrap().lines().filter_map(wash).collect();
+        (stops.len(), washes)
+    };
+    // The plot is 944 px wide, from 46.
+    let from = 2.0 * (46.0 + 944.0 * (STOP - 2000) as f64 / 2000.0);
+    assert_eq!(washes(&registry::<true>(), 2000..4000), (1, vec![from; 2]));
+    assert_eq!(washes(&registry::<true>(), 1000..2000), (0, vec![]));
+    assert_eq!(washes(&registry::<false>(), 2000..4000), (0, vec![]));
+}
