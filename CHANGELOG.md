@@ -256,6 +256,20 @@ A merge, and Save on one, takes more of what it's given:
 
 A merge of a merge leaves its title and metadata off the recordings in it that had none.
 
+A merge leaves out a sidecar made for another recording, and says so with both ids. If you converted
+a capture again and left its old sidecar beside it, a merge carried the annotations at their old
+times, and the merged recording passed its check. Check the annotations of a merge you made that
+way.
+
+A merge carries the roles that a hand-written sidecar declares where a generated annotation paints
+with one, and keeps the order the sidecar includes its files in. It leaves out a generated
+annotation that breaks a rule in its own recording, and names it with the reason, where it dropped a
+channel that doesn't exist or carried an annotation from past the recording's end. Two recordings
+whose sidecars declare such a role differently stop a merge, which names the role and both files.
+
+For Rust hosts, the import crate's `merge::Note` gains `LinesLeftOut` and `OtherRecording`, which a
+full match has to take, and `recording::Opened` has a `left_out` field.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.

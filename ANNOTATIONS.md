@@ -611,6 +611,10 @@ generator files the input holds, joined from its annotation bundle and annotatio
 it has none, those its sidecar beside it includes. They're bundled again under the merged
 recording's id, each time in the merged recording's ticks.
 
+A sidecar goes only with the recording it was made for. A merge leaves out one whose hand-written
+file gives another `recording_id` than the input's, and a generator's file whose first line does. It
+names each with both ids, and merges the recordings all the same.
+
 An annotation keeps the edges it marks: a time where a source tick lies in the input goes where that
 tick lies in the merged recording (FORMAT.md, "Times"). With a `measure`, the source ticks are those
 of the channel it measures, as the merge moves that channel. Otherwise they're those of its
@@ -631,16 +635,22 @@ where two source ticks share a merged one, or where the span goes by several sou
 floors of its own. A span's other channels, and a channel the merge moves by itself beside others,
 can gain or lose edges in it.
 
-Inputs go in the order given. A generator whose name an earlier input's generator took is renamed
-`<stem>-<name>`, where `<stem>` is the input's file name without its extension, with any whitespace
-written as `_`. A second clash takes `<stem>-2-<name>`, and so on. The full ids of its annotations
-change with it, and so does the `source` its file's first line names. So a tool that looks for its
-own generator's file by name finds only the first input's.
+Inputs go in the order given, and an input's generators in the order its hand-written file includes
+them. A generator whose name an earlier input's generator took is renamed `<stem>-<name>`, where
+`<stem>` is the input's file name without its extension, with any whitespace, `/` or `\` written as
+`_`. A second clash takes `<stem>-2-<name>`, and so on. The full ids of its annotations change with
+it, and so does the `source` its file's first line names. So a tool that looks for its own
+generator's file by name finds only the first input's.
 
 An annotation whose times move outside the merged recording is left out: a span that ends at or
-before its start, or anything that starts at or past its end. A span that reaches over either end
-is cut there. A line that doesn't read is left out too, and so is one that breaks a rule above for a
-generator's line. The merge counts each of these.
+before its start, or anything that starts at or past its end. A span that reaches over either end is
+cut there. The merge counts these.
+
+Each line is held to the rules above in its own input, as that recording's readers hold it, before
+anything about it changes. One that doesn't read, breaks a rule, starts at or past its recording's
+end or gives an id again is left out, and a span that runs past that end is cut there. So a merge
+takes the same from a sidecar beside a recording as from one bundled in it. It counts the lines it
+leaves out and names the first few, each with why.
 
 Channel names in `channels` and `measure` follow the names the merge gives. A channel the merge
 leaves out is dropped from `channels`, and an annotation left with none is left out. A `measure` on
@@ -649,12 +659,19 @@ channel of its recording, so it names that input's channels.
 
 Each carried generator's file keeps its first line as it was: its version, `version`, the roles it
 declares and any other key, except `source`, renamed as above, and `recording_id`, which becomes the
-merged recording's. Two inputs whose generators declare one name differently, or a declaration that
-breaks a rule above, stop the merge, because the merged sidecar would fail its check.
+merged recording's.
+
+A role that a carried line paints with comes along from whichever file of its sidecar declares it,
+the hand-written one included. Where the carried files don't declare them all, or not in the
+sidecar's order, the first of that input's files declares every role that comes along, in that
+order. Its first line then names the later minor version where a role comes from a file of one. Two
+inputs that declare a role differently, or a declaration that breaks a rule above, stop the merge,
+because the merged sidecar would fail its check.
 
 A hand-written file's annotations aren't carried, since their times are the input's. The merge says
-how many it left out. Its roles, its stored view and its `[[decode]]`, `[[overlay]]` and
-`[[persistence]]` tables aren't carried either. `tickwave merge --overlay` puts the merged
-recording's sidecar beside it, not in a bundle: a new hand-written file of version 1.2, with an
-`[[overlay]]` table for each name two or more inputs give an analog or derived channel, and the
-carried generator files it includes.
+how many it left out. Its stored view and its `[[decode]]`, `[[overlay]]` and `[[persistence]]`
+tables aren't carried either.
+
+`tickwave merge --overlay` puts the merged recording's sidecar beside it, not in a bundle: a new
+hand-written file of version 1.2, with an `[[overlay]]` table for each name two or more inputs give
+an analog or derived channel, and the carried generator files it includes.

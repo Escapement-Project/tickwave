@@ -1696,6 +1696,7 @@ dependencies = [
  "csv",
  "escapement-tickwave-files",
  "escapement-tickwave-format",
+ "fastrand",
  "indicatif",
  "memmap2",
  "rc-zip",
