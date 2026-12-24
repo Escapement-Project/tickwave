@@ -452,7 +452,7 @@ List shows an analysis's items as rows in time order: each item's start, its kin
 with ! where its track marks it. Where the view runs more than one analysis, the first dropdown
 chooses the analysis. The next chooses what it lists:
 
-- the window: the items the decode holds where the view is;
+- the window: the items on screen, those the view's edges cut included;
 - the selection, or the span from cursor A to cursor B, while one is placed;
 - the selected session, or another item of a summary kind, while one is selected.
 

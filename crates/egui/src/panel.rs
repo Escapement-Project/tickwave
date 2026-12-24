@@ -176,6 +176,8 @@ pub(crate) struct Spanned {
 /// What the List can list besides the window, and where the span it lists stands: what a decode
 /// view gives the panel for the List's "Items over" dropdown (`Panel::spans`).
 pub(crate) struct Spans<'a> {
+    /// The window the graph draws, on the axis: the List lists the items that meet it.
+    pub window: Range<i64>,
     /// The graph's selection, on the axis.
     pub selection: Option<Range<i64>>,
     /// From the host's cursor A to its B, on the axis, where it has both apart.
@@ -666,7 +668,11 @@ impl<'a> Panel<'a> {
             }
             return;
         }
-        let shown = index.shown(&hidden, self.state.conditions);
+        let mut shown = index.shown(&hidden, self.state.conditions);
+        if let (None, Some(spans)) = (&self.state.span, &spans) {
+            let map = &self.analyses[listed].map;
+            shown = shown.within(index.meeting(store, map, &spans.window));
+        }
         let total = shown.len();
         let kinds = schema.kinds.len().saturating_sub(hidden.len()) > 1;
         if let Some(output) = output {

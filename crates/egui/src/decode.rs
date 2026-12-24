@@ -1943,6 +1943,7 @@ fn panel(
         .and_then(|at| Some(beyond(r, state, at, held(r, &window, at)?.start)))
         .unwrap_or_default();
     let spans = Spans {
+        window: window.clone(),
         selection: marks.selection,
         cursors: marks.cursors,
         item,

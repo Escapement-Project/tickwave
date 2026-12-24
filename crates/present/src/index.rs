@@ -4,13 +4,14 @@
 //! says changed. A store it has not read, or one whose log no longer reaches back to where it
 //! read, it reads `READ_AT_MOST` ids a frame, so no frame's work grows with the store.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::ops::Range;
 
 use escapement_tickwave_decode::{
     FieldId, Id, Item, KindId, LinkId, Ref, Revision, Schema, Store, Tick, Value,
 };
+use escapement_tickwave_view::format::mapping::Mapping;
 use indexset::BTreeSet as Ranked;
 
 use crate::{condition, doubted};
@@ -91,6 +92,11 @@ pub struct Index {
     kinds: Vec<Ranked<Id>>,
     marked: Ranked<Id>,
     marked_kinds: Vec<Ranked<Id>>,
+    /// How far each kind's closed items reach from their anchors: the most one ends after its
+    /// anchor, and the most one starts before it. They only grow.
+    reach: Vec<(i128, i128)>,
+    /// The items taken in open.
+    open: BTreeSet<Id>,
     /// The links its items hold upstream, by the item read: (read, reader, link).
     reads: Ranked<(Id, Id, LinkId)>,
     /// The same by reader, to drop a reader's links when it changes: (reader, link, read).
@@ -181,9 +187,22 @@ impl Index {
         if self.kinds.len() <= k {
             self.kinds.resize_with(k + 1, Ranked::new);
             self.marked_kinds.resize_with(k + 1, Ranked::new);
+            self.reach.resize(k + 1, (0, 0));
         }
         self.all.insert(id);
         self.kinds[k].insert(id);
+        let anchor = i128::from(id.anchor);
+        let (back, lead) = &mut self.reach[k];
+        *lead = (*lead).max(anchor - i128::from(item.start));
+        match item.end {
+            Some(end) => {
+                *back = (*back).max(i128::from(end) - anchor);
+                self.open.remove(&id);
+            }
+            None => {
+                self.open.insert(id);
+            }
+        }
         if condition(item) {
             self.marked.insert(id);
             self.marked_kinds[k].insert(id);
@@ -209,6 +228,7 @@ impl Index {
         let k = usize::from(id.kind.0);
         self.all.remove(&id);
         self.marked.remove(&id);
+        self.open.remove(&id);
         if let Some(set) = self.kinds.get_mut(k) {
             set.remove(&id);
         }
@@ -261,6 +281,39 @@ impl Index {
             index: self,
             hidden,
             marked,
+            met: None,
+        }
+    }
+
+    /// The items of `store`, as it was last read, that meet `window`, axis ticks `map` places them
+    /// on: each that starts before its end and ends after its start, an open one as though it
+    /// never ended.
+    pub fn meeting(&self, store: &Store, map: &Mapping, window: &Range<i64>) -> Meeting {
+        let least = |t: i128| {
+            let t = t.clamp(i128::from(Tick::MIN), i128::from(Tick::MAX));
+            Id::new(KindId(0), t as Tick)
+        };
+        let (from, to) = (map.first_at(window.start), map.first_at(window.end));
+        let ended = map.first_at(window.start.saturating_add(1));
+        let anchors = least(from.into())..least(to.into());
+        let mut before: Vec<Id> = self.open.range(..anchors.start).copied().collect();
+        let mut after = vec![];
+        for (ids, &(back, lead)) in self.kinds.iter().zip(&self.reach) {
+            let met = |id: &&Id, meets: fn(&Item, Tick) -> bool, at| {
+                store.items().get(id).is_some_and(|i| meets(i, at))
+            };
+            let ends = |i: &Item, at| i.end.is_some_and(|e| e >= at);
+            let near = ids.range(least(i128::from(from) - back)..anchors.start);
+            before.extend(near.filter(|id| met(id, ends, ended)));
+            let near = ids.range(anchors.end..least(i128::from(to) + lead));
+            after.extend(near.filter(|id| met(id, |i, at| i.start < at, to)));
+        }
+        before.sort_unstable();
+        after.sort_unstable();
+        Meeting {
+            before,
+            anchors,
+            after,
         }
     }
 
@@ -325,6 +378,16 @@ fn texts(schema: &Schema) -> Vec<(KindId, FieldId)> {
     (schema.kinds.iter().enumerate())
         .filter_map(|(k, d)| Some((KindId(k as u16), d.text?)))
         .collect()
+}
+
+/// The items that meet a window (`Index::meeting`), in id order: those anchored before it that
+/// reach into it, the ids it holds the anchors of, and those anchored past its end that start in
+/// it.
+#[derive(Clone, Debug)]
+pub struct Meeting {
+    before: Vec<Id>,
+    anchors: Range<Id>,
+    after: Vec<Id>,
 }
 
 /// Joins items' text into lines: a newline ends a line, shown as `\n` with a carriage return
@@ -446,15 +509,46 @@ impl Joiner<'_> {
 }
 
 /// The rows of a list over an index: its ids in order, but for kinds left out, all of them or
-/// only those holding a condition. Rows are found by rank, so a list of any length shows any row
-/// in a few lookups.
+/// only those holding a condition; or those of them that meet a window. Rows are found by rank, so
+/// a list of any length shows any row in a few lookups.
 pub struct Shown<'a> {
     index: &'a Index,
     hidden: &'a [KindId],
     marked: bool,
+    /// The window's items among them (`within`).
+    met: Option<Meeting>,
 }
 
 impl Shown<'_> {
+    /// Only those of its items that `window` holds, which `Index::meeting` gave of the same index.
+    pub fn within(mut self, mut window: Meeting) -> Self {
+        window.before.retain(|&id| self.holds(id));
+        window.after.retain(|&id| self.holds(id));
+        self.met = Some(window);
+        self
+    }
+
+    fn holds(&self, id: Id) -> bool {
+        !self.hidden.contains(&id.kind) && self.base().contains(&id)
+    }
+
+    /// How many of its items come before `id`, wherever they lie.
+    fn place(&self, id: &Id) -> usize {
+        self.base().rank(id) - self.hidden_before(id)
+    }
+
+    /// The items anchored in the window, by their places wherever they lie, after how many it
+    /// lists before them and before how many after.
+    fn runs(&self) -> (&[Id], Range<usize>, &[Id]) {
+        match &self.met {
+            Some(m) => {
+                let anchored = self.place(&m.anchors.start)..self.place(&m.anchors.end);
+                (&m.before, anchored, &m.after)
+            }
+            None => (&[], 0..self.every(), &[]),
+        }
+    }
+
     fn base(&self) -> &Ranked<Id> {
         if self.marked {
             &self.index.marked
@@ -481,6 +575,11 @@ impl Shown<'_> {
     }
 
     pub fn len(&self) -> usize {
+        let (before, anchored, after) = self.runs();
+        before.len() + anchored.len() + after.len()
+    }
+
+    fn every(&self) -> usize {
         let hidden: usize = (self.hidden.iter())
             .filter_map(|&k| self.kind(k))
             .map(|s| s.len())
@@ -494,16 +593,38 @@ impl Shown<'_> {
 
     /// The row `id` is shown in, if it is.
     pub fn row(&self, id: Id) -> Option<usize> {
-        if self.hidden.contains(&id.kind) || !self.base().contains(&id) {
+        if !self.holds(id) {
             return None;
         }
-        Some(self.base().rank(&id) - self.hidden_before(&id))
+        let (before, anchored, after) = self.runs();
+        let place = self.place(&id);
+        if anchored.contains(&place) {
+            return Some(before.len() + place - anchored.start);
+        }
+        let past = before.len() + anchored.len();
+        (before.binary_search(&id).ok()).or_else(|| Some(past + after.binary_search(&id).ok()?))
     }
 
     /// The ids in `rows`.
     pub fn rows(&self, rows: Range<usize>) -> Vec<Id> {
+        let (before, anchored, after) = self.runs();
+        let past = before.len() + anchored.len();
+        // `rows` of the `len` rows from `at` on, counted from there.
+        let part = |at: usize, len: usize| {
+            let from = |row: usize| row.saturating_sub(at).min(len);
+            from(rows.start)..from(rows.end).max(from(rows.start))
+        };
+        let mut out = before[part(0, before.len())].to_vec();
+        let middle = part(before.len(), anchored.len());
+        out.extend(self.of_every(anchored.start + middle.start..anchored.start + middle.end));
+        out.extend(&after[part(past, after.len())]);
+        out
+    }
+
+    /// The ids in `rows` of them all, wherever they lie.
+    fn of_every(&self, rows: Range<usize>) -> Vec<Id> {
         let base = self.base();
-        let want = rows.end.min(self.len()).saturating_sub(rows.start);
+        let want = rows.end.min(self.every()).saturating_sub(rows.start);
         if self.hidden.is_empty() {
             return base
                 .range_idx(rows.start..rows.start + want)
@@ -516,7 +637,7 @@ impl Shown<'_> {
         // The least place in the base past which `rows.start` ids are shown: the first row's.
         let shown_before = |p: usize| match base.get_index(p) {
             Some(id) => p - self.hidden_before(id),
-            None => self.len(),
+            None => self.every(),
         };
         let (mut lo, mut hi) = (0, base.len());
         while lo < hi {
@@ -820,6 +941,31 @@ mod tests {
         }
         if let Some(&id) = all.iter().find(|i| !want.contains(i)) {
             assert_eq!(shown.row(id), None);
+        }
+        // The same over a window, each tick 3 of the axis's.
+        let three = escapement_tickwave_view::format::model::Ratio::integer(3).unwrap();
+        let map = Mapping::new(0, 0, three);
+        let last = all.last().map_or(0, |i| i.anchor);
+        let from = rng.below(3 * last.max(0) as u64 + 9) as i64 - 4;
+        let window = from..from + 1 + rng.below(90) as i64;
+        let met: Vec<Id> = (want.iter().copied())
+            .filter(|id| {
+                let i = &items[id];
+                let ends = i.end.map_or(i64::MAX, |e| 3 * e);
+                let within = window.contains(&(3 * id.anchor));
+                within || (3 * i.start < window.end && ends > window.start)
+            })
+            .collect();
+        let shown = shown.within(index.meeting(store, &map, &window));
+        assert_eq!(shown.rows(0..shown.len()), met, "over {window:?}");
+        assert_eq!(shown.len(), met.len());
+        for &id in &all {
+            assert_eq!(shown.row(id), met.iter().position(|m| *m == id));
+        }
+        for a in [0, 1, met.len() / 2, met.len() + 1] {
+            let b = a + rng.below(9) as usize;
+            let end = b.min(met.len());
+            assert_eq!(shown.rows(a..b), met.get(a.min(end)..end).unwrap_or(&[]));
         }
         assert_eq!(
             index

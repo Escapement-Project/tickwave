@@ -97,6 +97,9 @@ That is a byte with wrong parity or a framing error, and any other its track mar
 or download has the ! too. For Rust hosts, `FieldDecl::with_wrong` says which of a field's names
 means something is wrong.
 
+Over "the window", the panel's List lists the items on screen, in both viewers. It could list others
+to either side, as far as the decode had read.
+
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 

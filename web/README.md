@@ -726,9 +726,9 @@ where the decode only counts the window, it shows the item as it was. Selected s
 marks an item that is one, in the ink it marks it with.
 
 List shows one analysis's items as rows, the analysis chosen from a dropdown where the view has
-several, and a second dropdown says what it lists. The window lists those the decode holds where
-the window is: zoomed in, the window's own decode, and zoomed out, the summaries the decode record
-holds or the pass keeps. The selection, A to B, and the selected session, or another item of a
+several, and a second dropdown says what it lists. The window lists those that meet the
+window: zoomed in, from the window's own decode, and zoomed out, from the summaries the decode
+record holds or the pass keeps. The selection, A to B, and the selected session, or another item of a
 summary kind, are each offered while they exist, and list their span instead. The decode then
 decodes that span for the List alone, exactly, wherever the window is. The List says how far it has
 come, or, where the pass hasn't reached the span's end and nothing counts its items yet, that it

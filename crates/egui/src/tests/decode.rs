@@ -5905,3 +5905,51 @@ settings = {{ {settings} }}
         assert_eq!(marked, doubted, "{settings}");
     }
 }
+
+/// What `f` gives of analysis `k`'s items as the decode holds them for `window`.
+fn decoded_over<T>(
+    h: &Harness<'static, Stepped>,
+    k: usize,
+    window: &Range<i64>,
+    f: impl FnOnce(
+        &std::collections::BTreeMap<
+            escapement_tickwave_decode::Id,
+            escapement_tickwave_decode::Item,
+        >,
+    ) -> T,
+) -> T {
+    let g = h.state().decode.lock();
+    let Phase::Running(r) = &g.phase else {
+        unreachable!("bound");
+    };
+    f(r.source(k, window).items)
+}
+
+/// The List over the window lists the items that meet it, the one the window cuts too, and not
+/// those its decode holds past its ends.
+#[test]
+fn the_list_over_the_window_leaves_out_what_lies_outside_it() {
+    use crate::panel::Tab;
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    // From the middle of one to past the end of the sixth after it.
+    let middle = i64::midpoint(transfers[10].1.start, transfers[10].1.end);
+    let window = middle..transfers[16].1.end + 1_000;
+    let mut h = stepping(&rec, window.clone());
+    let past = |i: usize| decoded_over(&h, 0, &window, |d| d.contains_key(&transfers[i].0));
+    assert!(past(9) || past(17), "decoded, though out of the window");
+    let map = escapement_tickwave_view::format::mapping::Mapping::new(
+        0,
+        0,
+        escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+    );
+    h.state_mut().decoded.panel.tab = Tab::List;
+    h.run_steps(3);
+    let listed = |i: &usize| {
+        let at = escapement_tickwave_present::time(&map, rec.timebase(), transfers[*i].1.start);
+        let row = format!("{at}  transfer  ");
+        h.query_by_label_contains(&row).is_some()
+    };
+    let rows: Vec<usize> = (0..transfers.len()).filter(listed).collect();
+    assert_eq!(rows, (10..=16).collect::<Vec<_>>());
+}

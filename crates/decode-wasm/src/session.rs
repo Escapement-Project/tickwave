@@ -1317,7 +1317,12 @@ impl Session {
             .iter()
             .map(|&k| escapement_tickwave_decode::KindId(k))
             .collect();
-        let shown = index.shown(&hidden, conditions);
+        let mut shown = index.shown(&hidden, conditions);
+        if !span {
+            let window = self.window_asked();
+            let store = r.source(a, &window).store;
+            shown = shown.within(index.meeting(store, &lane.map, &window));
+        }
         let kinds = lane.schema.kinds.len().saturating_sub(hidden.len()) > 1;
         let tb = r.recording.timebase();
         let out: Vec<Json> = (shown.rows(rows).into_iter())

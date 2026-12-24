@@ -792,8 +792,8 @@ The side panel holds the decode's results, in three tabs:
   the window to the item with a quarter of its length either side, no closer than the closest zoom
   and inside the recording, eased as a zoom step is.
 - **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
-  there are several: those the decode holds where the window is, the window's own decode zoomed in,
-  and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
+  there are several: those that meet the window, from the window's own decode zoomed in, and zoomed
+  out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
   over, says what it lists: the window, or the graph's selection, the span from the host's cursor A
   to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
   offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
