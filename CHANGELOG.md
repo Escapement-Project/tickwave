@@ -9,6 +9,18 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+tickwave decodes I2C, in both viewers and in `tickwave decode`. It gives each transfer with its
+address, of 7 or 10 bits, its direction and its bytes, each with its acknowledge. Notes mark an
+address nobody answers, a written byte the device refuses and a clock held low for 50 µs. Pulses
+under 50 ns don't count, and a note says where they were. Two settings change those times. The Text
+tab shows the data bytes as text.
+
+In a decoder's form, a time left at its default reads as that default. It could read as the ticks it
+rounds to, such as "52083 ps" for 50 ns.
+
+For Rust hosts, a decoder's time setting declared with `SettingDecl::at_least` binds to the fewest
+ticks that last as long as the time.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 
