@@ -1,19 +1,22 @@
-//! What `jtag_check` and `cjtag_check` share: a checker stacked on JTAG's completed items, and
+//! What `jtag_check` and `cjtag_check` share: a checker that reads JTAG's items as they close, and
 //! the report.
 
 #![allow(dead_code)]
 
 pub mod rows;
 
-use escapement_tickwave_decode::contract::run as makes;
+use escapement_tickwave_decode::contract::{Cut, Got, Out, StackedDecoder, run as makes};
 use escapement_tickwave_decode::{
-    AnalysisId, Decoder, Definition, Delivery, Exchange, Host, InputSpec, Item, KindId, Mode, Op,
-    Pause, Schema, Status, Tick, UpstreamDecl, Value, name,
+    AnalysisId, Bound, Definition, Host, InputSpec, Item, KindDecl, KindId, Mode, Schema, Status,
+    Tick, UpstreamDecl, Value, name,
 };
 use escapement_tickwave_decoders::jtag;
 use escapement_tickwave_view::Recording;
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Default, Debug)]
 pub struct Seen {
@@ -180,112 +183,73 @@ pub fn run(
     }
 }
 
-/// Stacks the checker on JTAG analysis `j`, counting into `seen`.
-pub fn stack(
-    h: &mut Host,
-    j: AnalysisId,
-    seen: &Arc<Mutex<Seen>>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let s = seen.clone();
-    h.add(
-        name("check"),
-        Arc::new(
-            Definition::new("check", 1, Schema::new(vec![])).with_inputs([UpstreamDecl::new(
-                "items",
-                Mode::Completed,
-            )
-            .with_kinds(["state", "path", "ir-scan", "dr-scan", "instruction", "data"])]),
-        ),
-        InputSpec::Upstream(j),
-        Box::new(move |_, _| Box::new(Checker(s.clone()))),
-        &[],
-        vec![],
-    )?;
-    Ok(())
-}
-
-/// Stacks the watcher of zero-bit scans on JTAG analysis `j`, so `seen` counts the IR scans of
+/// Stacks the watcher of zero-bit scans on JTAG analysis `j`, for `seen` to count the IR scans of
 /// the switch from cJTAG to JTAG apart.
-pub fn watch_switch(
+pub fn watch_switch<'a>(
     h: &mut Host,
     j: AnalysisId,
-    seen: &Arc<Mutex<Seen>>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    seen.lock().unwrap().switch_watched = true;
-    let s = seen.clone();
-    h.add(
-        name("zero-bit"),
-        Arc::new(
-            Definition::new("zero-bit", 1, Schema::new(vec![])).with_inputs([UpstreamDecl::new(
-                "paths",
-                Mode::Pieces,
-            )
-            .with_kinds(["path"])
-            .with_sequences(["via"])]),
-        ),
-        InputSpec::Upstream(j),
-        Box::new(move |_, _| {
-            Box::new(ZeroBits {
-                seen: s.clone(),
-                last: None,
-                to: None,
-            })
-        }),
-        &[],
-        vec![],
-    )?;
-    Ok(())
+    seen: &'a RefCell<Seen>,
+) -> Result<(AnalysisId, Reader<'a>), Box<dyn std::error::Error>> {
+    seen.borrow_mut().switch_watched = true;
+    let def = Arc::new(ZeroBits::definition());
+    let factory = makes::items::<ZeroBits>().factory;
+    let on = InputSpec::Upstream(j);
+    let a = h.add(name("zero-bit"), def, on, factory, &[], vec![])?;
+    let read = |i: &Item| seen.borrow_mut().zero_bit.push(i.start);
+    Ok((a, Box::new(read)))
 }
 
-/// Finds the zero-bit scans, Capture-DR straight to Exit1-DR, in JTAG's paths piece by piece: a
-/// completed path carries no states. A path ends where its `to`, a held state or, for one cut at
-/// its length, the next, takes over.
-pub struct ZeroBits {
-    seen: Arc<Mutex<Seen>>,
+/// Finds the zero-bit scans, Capture-DR straight to Exit1-DR, in JTAG's paths as their states come:
+/// a path read once it closes carries none. A path ends where its `to`, a held state or, for one
+/// cut at its length, the next, takes over.
+struct ZeroBits;
+
+#[derive(Serialize, Deserialize)]
+struct Passed {
     last: Option<u8>,
     to: Option<u8>,
 }
 
-impl Decoder for ZeroBits {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        let mut s = self.seen.lock().unwrap();
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Piece { piece, .. } => match piece.op() {
-                    Op::Set { field, value, .. } if *field == jtag::TO => {
-                        self.to = match value {
-                            Value::Name(n) => u8::try_from(*n).ok(),
-                            _ => None,
-                        };
-                    }
-                    Op::Extend { elements, .. } => {
-                        for e in elements {
-                            if self.last == Some(CAPTURE_DR) && e.value == EXIT1_DR {
-                                s.zero_bit.push(e.cell.start);
-                            }
-                            self.last = Some(e.value);
-                        }
-                    }
-                    Op::Close { .. } => self.last = self.to.take(),
-                    _ => {}
-                },
-                Delivery::Lost { span, .. } => {
-                    self.last = None;
-                    ex.lost(span.start, span.end);
-                }
-                Delivery::Frontier { start, .. } => ex.frontier(start),
-                Delivery::End { end, .. } => {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                _ => {}
-            }
+impl StackedDecoder for ZeroBits {
+    type State = Passed;
+
+    fn definition() -> Definition {
+        let paths = UpstreamDecl::new("paths", Mode::Pieces)
+            .with_kinds(["path"])
+            .with_fields("path", ["to"])
+            .with_sequences(["via"]);
+        Definition::new("zero-bit", 1, Schema::new(vec![KindDecl::new("scan")]))
+            .with_inputs([paths])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) -> Passed {
+        Passed {
+            last: None,
+            to: None,
         }
-        if ex.more() { Pause::Work } else { Pause::Input }
+    }
+
+    fn take(&self, s: &mut Passed, path: &Got<'_>, out: &mut Out<'_>) {
+        for e in path.elements(0) {
+            if s.last == Some(CAPTURE_DR) && e.value == EXIT1_DR {
+                out.item(KindId(0), e.cell.start).close(e.cell.end);
+            }
+            s.last = Some(e.value);
+        }
+        s.to = path.name(0).and_then(|n| u8::try_from(n).ok()).or(s.to);
+        if path.end().is_some() {
+            s.last = s.to.take();
+        }
+    }
+
+    fn cut(&self, s: &mut Passed, _: Cut, _: Tick, _: &mut Out<'_>) {
+        s.last = None;
     }
 }
-
-pub struct Checker(pub Arc<Mutex<Seen>>);
 
 /// The first `n` bits of `bytes`, first shifted first.
 fn unpacked(bytes: &[u8], n: u32) -> Vec<bool> {
@@ -301,117 +265,99 @@ fn bits(v: &Value) -> Option<(&[u8], u32)> {
     }
 }
 
-impl Decoder for Checker {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        let mut s = self.0.lock().unwrap();
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Item { item, .. } => {
-                    if let Some(spans) = &mut s.spans {
-                        spans.push((item.id.kind, item.start, item.end));
-                    }
-                    let length = match item.field(jtag::LENGTH).map(|f| &f.value) {
-                        Some(Value::Word { value, .. }) => *value,
-                        _ => 0,
-                    };
-                    let tdo = item.field(jtag::TDO_VALUE).and_then(|f| bits(&f.value));
-                    if item.status != Status::Complete && item.id.kind != jtag::STATE {
-                        s.incomplete += 1;
-                    }
-                    if let Some(Value::Unknown { reason, .. }) =
-                        item.field(jtag::SPLIT).map(|f| &f.value)
-                    {
-                        *s.unsplit.entry(reason.0).or_default() += 1;
-                    }
-                    match item.id.kind {
-                        jtag::INSTRUCTION | jtag::DATA => {
-                            let tap = match item.field(jtag::TAP_INDEX).map(|f| &f.value) {
-                                Some(Value::Word { value, .. }) => *value,
-                                _ => u64::MAX,
-                            };
-                            let kind = if item.id.kind == jtag::DATA {
-                                "DR"
-                            } else {
-                                "IR"
-                            };
-                            *s.parts.entry((kind, tap)).or_default() += 1;
-                        }
-                        jtag::STATE => {
-                            s.states += 1;
-                            let v = item.field(jtag::TAP_STATE).map(|f| &f.value);
-                            if v == Some(&Value::Name(0)) {
-                                s.after_reset = true;
-                            }
-                        }
-                        jtag::PATH => {
-                            s.paths += 1;
-                            if item.field(jtag::TO).map(|f| &f.value) == Some(&Value::Name(0)) {
-                                s.after_reset = true;
-                            }
-                        }
-                        jtag::IR_SCAN => {
-                            s.ir += 1;
-                            *s.lengths.entry((true, length)).or_default() += 1;
-                            s.after_reset = false;
-                            let tdi = item.field(jtag::TDI_VALUE).and_then(|f| bits(&f.value));
-                            s.last_ir = tdi.filter(|&(_, n)| n <= 64).map(|(b, n)| {
-                                (unpacked(b, n).iter().enumerate())
-                                    .fold(0u64, |v, (k, &x)| v | u64::from(x) << k)
-                            });
-                            let ir = IrSeen {
-                                index: s.ir - 1,
-                                start: item.start,
-                                end: item.end,
-                                length,
-                                captured: tdo.filter(|&(_, n)| n >= 2).map(|(b, n)| unpacked(b, n)),
-                                first_dr: None,
-                            };
-                            s.irs.push(ir);
-                        }
-                        jtag::DR_SCAN => {
-                            s.dr += 1;
-                            if let Some(ir) = s.irs.last_mut() {
-                                ir.first_dr.get_or_insert(item.start);
-                            }
-                            *s.lengths.entry((false, length)).or_default() += 1;
-                            if let (32, Some((b, 32))) = (length, tdo) {
-                                let mut w = [0u8; 4];
-                                w.copy_from_slice(&b[..4]);
-                                let w = u32::from_le_bytes(w);
-                                *s.dr32.entry(w).or_default() += 1;
-                                let ir = s.last_ir;
-                                *s.dr32_by_ir.entry((ir, w)).or_default() += 1;
-                            }
-                            if std::mem::take(&mut s.after_reset)
-                                && let Some((b, n)) = tdo
-                            {
-                                match (b.first().map(|x| x & 1), n) {
-                                    (Some(1), 32..) => {
-                                        let mut w = [0u8; 4];
-                                        w.copy_from_slice(&b[..4]);
-                                        *s.idcodes.entry(u32::from_le_bytes(w)).or_default() += 1;
-                                    }
-                                    (Some(0), _) => s.bypass += 1,
-                                    _ => {}
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Delivery::Lost { span, .. } => {
-                    s.after_reset = false;
-                    ex.lost(span.start, span.end);
-                }
-                Delivery::Frontier { start, .. } => ex.frontier(start),
-                Delivery::End { end, .. } => {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                _ => {}
+/// Counts `item`, one of JTAG's, into `s`.
+pub fn check(s: &mut Seen, item: &Item) {
+    let end = item.end.unwrap_or(item.start);
+    if let Some(spans) = &mut s.spans {
+        spans.push((item.id.kind, item.start, end));
+    }
+    let length = match item.field(jtag::LENGTH).map(|f| &f.value) {
+        Some(Value::Word { value, .. }) => *value,
+        _ => 0,
+    };
+    let tdo = item.field(jtag::TDO_VALUE).and_then(|f| bits(&f.value));
+    if item.status != Some(Status::Complete) && item.id.kind != jtag::STATE {
+        s.incomplete += 1;
+    }
+    if let Some(Value::Unknown { reason, .. }) = item.field(jtag::SPLIT).map(|f| &f.value) {
+        *s.unsplit.entry(reason.0).or_default() += 1;
+    }
+    match item.id.kind {
+        jtag::INSTRUCTION | jtag::DATA => {
+            let tap = match item.field(jtag::TAP_INDEX).map(|f| &f.value) {
+                Some(Value::Word { value, .. }) => *value,
+                _ => u64::MAX,
+            };
+            let kind = if item.id.kind == jtag::DATA {
+                "DR"
+            } else {
+                "IR"
+            };
+            *s.parts.entry((kind, tap)).or_default() += 1;
+        }
+        jtag::STATE => {
+            s.states += 1;
+            if item.field(jtag::TAP_STATE).map(|f| &f.value) == Some(&Value::Name(0)) {
+                s.after_reset = true;
             }
         }
-        if ex.more() { Pause::Work } else { Pause::Input }
+        jtag::PATH => {
+            s.paths += 1;
+            if item.field(jtag::TO).map(|f| &f.value) == Some(&Value::Name(0)) {
+                s.after_reset = true;
+            }
+        }
+        jtag::IR_SCAN => {
+            s.ir += 1;
+            *s.lengths.entry((true, length)).or_default() += 1;
+            s.after_reset = false;
+            let tdi = item.field(jtag::TDI_VALUE).and_then(|f| bits(&f.value));
+            s.last_ir = tdi.filter(|&(_, n)| n <= 64).map(|(b, n)| {
+                (unpacked(b, n).iter().enumerate()).fold(0u64, |v, (k, &x)| v | u64::from(x) << k)
+            });
+            let ir = IrSeen {
+                index: s.ir - 1,
+                start: item.start,
+                end,
+                length,
+                captured: tdo.filter(|&(_, n)| n >= 2).map(|(b, n)| unpacked(b, n)),
+                first_dr: None,
+            };
+            s.irs.push(ir);
+        }
+        jtag::DR_SCAN => {
+            s.dr += 1;
+            if let Some(ir) = s.irs.last_mut() {
+                ir.first_dr.get_or_insert(item.start);
+            }
+            *s.lengths.entry((false, length)).or_default() += 1;
+            if let (32, Some((b, 32))) = (length, tdo) {
+                let mut w = [0u8; 4];
+                w.copy_from_slice(&b[..4]);
+                let w = u32::from_le_bytes(w);
+                *s.dr32.entry(w).or_default() += 1;
+                let ir = s.last_ir;
+                *s.dr32_by_ir.entry((ir, w)).or_default() += 1;
+            }
+            if std::mem::take(&mut s.after_reset)
+                && let Some((b, n)) = tdo
+            {
+                match (b.first().map(|x| x & 1), n) {
+                    (Some(1), 32..) => {
+                        let mut w = [0u8; 4];
+                        w.copy_from_slice(&b[..4]);
+                        *s.idcodes.entry(u32::from_le_bytes(w)).or_default() += 1;
+                    }
+                    (Some(0), _) => s.bypass += 1,
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    // A state or a path is open wherever a gap begins, and is cut there.
+    if item.cut.is_some() {
+        s.after_reset = false;
     }
 }
 
@@ -461,7 +407,7 @@ fn periods(rec: &Recording, tck: usize, spans: impl Iterator<Item = (Tick, Tick)
 pub fn report(
     h: &Host,
     j: AnalysisId,
-    seen: &Mutex<Seen>,
+    s: &mut Seen,
     rec: &Recording,
     tck: Option<usize>,
     label: &str,
@@ -469,7 +415,6 @@ pub fn report(
 ) {
     let tb = rec.timebase();
     let capture = rec.length() as f64 * tb.den() as f64 / tb.num() as f64;
-    let mut s = seen.lock().unwrap();
     s.settle();
     let c = h.store(j).counts;
     println!(
@@ -593,79 +538,35 @@ pub fn report(
         capture / seconds,
         peak_rss_kb() / 1024
     );
-    println!("largest batch: {} operations", h.stats().peak_batch);
+    println!("largest batch: {} items", h.stats().peak_batch);
 }
 
-/// Completed items counted by a key made of each, and the statuses they closed with.
-pub type Keyed = Arc<Mutex<BTreeMap<String, u64>>>;
+/// Items counted by a key made of each and how it closed.
+pub type Keyed = Rc<RefCell<BTreeMap<String, u64>>>;
 
-/// Counts each completed item of its input under the key `key` makes of it.
-pub struct Tally {
-    pub counts: Keyed,
-    pub key: fn(&escapement_tickwave_decode::Completed) -> String,
-}
-
-impl Decoder for Tally {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        let mut c = self.counts.lock().unwrap();
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Item { item, .. } => {
-                    let status = match item.status {
-                        Status::Complete => "",
-                        _ => " (incomplete)",
-                    };
-                    *c.entry(format!("{}{status}", (self.key)(&item)))
-                        .or_default() += 1;
-                }
-                Delivery::Lost { span, .. } => ex.lost(span.start, span.end),
-                Delivery::Frontier { start, .. } => ex.frontier(start),
-                Delivery::End { end, .. } => {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                _ => {}
-            }
-        }
-        if ex.more() { Pause::Work } else { Pause::Input }
-    }
-}
-
-/// Stacks a tally of `kinds` of analysis `a`, keyed by `key`.
-pub fn tally(
-    h: &mut Host,
-    a: AnalysisId,
-    label: &'static str,
-    kinds: &[&'static str],
-    key: fn(&escapement_tickwave_decode::Completed) -> String,
-) -> Result<Keyed, Box<dyn std::error::Error>> {
-    let counts: Keyed = Arc::default();
+/// A count of an analysis's items of `kinds`, by the key `key` makes of each, and what counts them.
+fn tally(
+    kinds: &'static [KindId],
+    key: impl Fn(&Item) -> String + 'static,
+) -> (Keyed, Reader<'static>) {
+    let counts = Keyed::default();
     let c = counts.clone();
-    h.add(
-        name(label),
-        Arc::new(
-            Definition::new(label, 1, Schema::new(vec![])).with_inputs([UpstreamDecl::new(
-                "items",
-                Mode::Completed,
-            )
-            .with_kinds(kinds.to_vec())]),
-        ),
-        InputSpec::Upstream(a),
-        Box::new(move |_, _| {
-            Box::new(Tally {
-                counts: c.clone(),
-                key,
-            })
-        }),
-        &[],
-        vec![],
-    )?;
-    Ok(counts)
+    let read = move |i: &Item| {
+        if kinds.contains(&i.id.kind) {
+            let status = match i.status {
+                Some(Status::Complete) => "",
+                _ => " (incomplete)",
+            };
+            let key = format!("{}{status}", key(i));
+            *c.borrow_mut().entry(key).or_default() += 1;
+        }
+    };
+    (counts, Box::new(read))
 }
 
 /// A tally's lines, most first, `most` of them.
 pub fn tally_lines(counts: &Keyed, most: usize) -> Vec<String> {
-    let c = counts.lock().unwrap();
+    let c = counts.borrow();
     let mut v: Vec<_> = c.iter().collect();
     v.sort_by_key(|(k, n)| (std::cmp::Reverse(**n), (*k).clone()));
     v.into_iter()
@@ -685,14 +586,15 @@ pub struct Taps {
     pub dp: Option<i64>,
 }
 
-/// JTAG-DP on TAP `tap` of JTAG analysis `j`'s chain and ADIv5 on it, each tallied.
+/// JTAG-DP on TAP `tap` of JTAG analysis `j`'s chain and ADIv5 on it, each tallied by what it adds
+/// to `readers`.
 pub fn stack_dp(
     h: &mut Host,
     j: AnalysisId,
     tap: i64,
+    readers: &mut Vec<(AnalysisId, Reader<'_>)>,
 ) -> Result<Vec<(&'static str, Keyed)>, Box<dyn std::error::Error>> {
-    let mut tallies = vec![];
-    use escapement_tickwave_decode::{Completed, Setting, Value};
+    use escapement_tickwave_decode::{Setting, Value};
     use escapement_tickwave_decoders::{adiv5, jtagdp, swd};
     let dp = h.add(
         name("jtag-dp"),
@@ -710,14 +612,14 @@ pub fn stack_dp(
         &[],
         vec![],
     )?;
-    fn n(i: &Completed, f: escapement_tickwave_decode::FieldId) -> Option<u64> {
+    fn n(i: &Item, f: escapement_tickwave_decode::FieldId) -> Option<u64> {
         match i.field(f).map(|f| &f.value) {
             Some(Value::Word { value, .. }) => Some(*value),
             Some(Value::Name(n)) => Some(u64::from(*n)),
             _ => None,
         }
     }
-    let transfer = |i: &Completed| -> String {
+    let transfer = |i: &Item| -> String {
         if i.id.kind == jtagdp::IDCODE {
             return format!("IDCODE 0x{:08X}", n(i, jtagdp::IDCODE_VALUE).unwrap_or(0));
         }
@@ -734,7 +636,7 @@ pub fn stack_dp(
             pick(n(i, swd::ACK), &swd::ACKS)
         )
     };
-    let access = |i: &Completed| -> String {
+    let access = |i: &Item| -> String {
         match i.id.kind {
             adiv5::DP_READ | adiv5::DP_WRITE => {
                 let reg = n(i, adiv5::DP_REG)
@@ -771,19 +673,15 @@ pub fn stack_dp(
             }
         }
     };
-    tallies.push((
-        "JTAG-DP",
-        tally(h, dp, "dp-tally", &["transfer", "idcode"], transfer)?,
-    ));
-    tallies.push((
-        "ADIv5",
-        tally(
-            h,
-            adi,
-            "adi-tally",
-            &["dp-read", "dp-write", "ap-read", "ap-write"],
-            access,
-        )?,
-    ));
-    Ok(tallies)
+    let (transfers, read) = tally(&[jtagdp::TRANSFER, jtagdp::IDCODE], transfer);
+    readers.push((dp, read));
+    let kinds = &[
+        adiv5::DP_READ,
+        adiv5::DP_WRITE,
+        adiv5::AP_READ,
+        adiv5::AP_WRITE,
+    ];
+    let (accesses, read) = tally(kinds, access);
+    readers.push((adi, read));
+    Ok(vec![("JTAG-DP", transfers), ("ADIv5", accesses)])
 }

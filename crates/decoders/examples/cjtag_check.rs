@@ -19,7 +19,7 @@ use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Parser)]
 struct Args {
@@ -144,16 +144,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     )?;
     let schema = h.definition(c).schema.clone();
-    let seen = Arc::new(Mutex::new(Seen {
+    let mut seen = Seen {
         spans: rows.then(Vec::new),
         ..Seen::default()
-    }));
-    check::stack(&mut h, j, &seen)?;
-    let tallies = match dp_tap {
-        Some(tap) => check::stack_dp(&mut h, j, tap)?,
-        None => vec![],
     };
-    let start = std::time::Instant::now();
     let mut k: Tally = (
         BTreeMap::new(),
         BTreeMap::new(),
@@ -162,7 +156,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         BTreeMap::new(),
         BTreeMap::new(),
     );
-    check::run(&mut h, vec![(c, Box::new(|i| count(&mut k, &schema, i)))])?;
+    let mut readers: Vec<(_, check::Reader<'_>)> = vec![];
+    let tallies = match dp_tap {
+        Some(tap) => check::stack_dp(&mut h, j, tap, &mut readers)?,
+        None => vec![],
+    };
+    readers.push((c, Box::new(|i| count(&mut k, &schema, i))));
+    readers.push((j, Box::new(|i| check::check(&mut seen, i))));
+    let start = std::time::Instant::now();
+    check::run(&mut h, readers)?;
     let seconds = start.elapsed().as_secs_f64();
     for (x, name) in [(c, "cjtag"), (j, "jtag")] {
         let k = h.store(x).counts;
@@ -211,18 +213,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let drivers: Vec<String> = (k.5.iter()).map(|(d, n)| format!("{d} x{n}")).collect();
     println!("cjtag TDO drivers: {}", drivers.join(", "));
-    check::report(&h, j, &seen, &rec, None, "JTAG on cJTAG", seconds);
+    check::report(&h, j, &mut seen, &rec, None, "JTAG on cJTAG", seconds);
     for (what, t) in &tallies {
         println!("{what}: {}", check::tally_lines(t, 20).join(", "));
     }
     // Each IR scan with no TDO value, against the JScan stretches: where a session runs in the
     // Standard Protocol, before a command activates OScan, TDO is not on the wire.
-    let s = seen.lock().unwrap();
     let inside = |&(a, b): &(Tick, Tick)| k.3.iter().any(|&(c, d)| c <= a && b <= d);
-    let n = s.unread.iter().filter(|x| inside(x)).count();
+    let n = seen.unread.iter().filter(|x| inside(x)).count();
     println!(
         "IR scans with no TDO value inside a JScan stretch: {n} of {}",
-        s.unread.len()
+        seen.unread.len()
     );
     Ok(())
 }

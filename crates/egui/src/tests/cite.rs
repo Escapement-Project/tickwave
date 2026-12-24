@@ -11,8 +11,11 @@ use crate::Window;
 use crate::decode::cite::Cited;
 use crate::decode::{DecodeOptions, Phase, Running};
 use egui_kittest::Harness;
+use escapement_tickwave_decode::contract::{Cut, Out, Stop, Wire, WireDecoder, run};
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_decode::{Item, Setting, Tick, citation};
+use escapement_tickwave_decode::{
+    Bound, Definition, Id, Item, KindDecl, KindId, Schema, Setting, Tick, citation,
+};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::annotations::Annotation;
 use std::sync::Arc;
@@ -542,63 +545,70 @@ fn the_pointer_resting_on_a_cited_note_says_where_it_stands() {
     );
 }
 
-/// Reads its clock a millisecond a turn and writes where it is. Every 100 ms, two summaries lie
-/// over the first 10 ms: a tick, anchored at its start, and a mark, anchored 20 ms in, past its
-/// end, which the host allows. And a span, no summary, lies from 50 ms to 55 ms, anchored at its
-/// start: fifty times as long as a view's derive window.
-struct Marks {
-    at: Tick,
-}
+/// Looks at its clock each millisecond. Every 100 ms, two summaries lie over the first 10 ms: a
+/// tick, anchored at its start, and a mark, anchored 20 ms in, past its end, which the host allows.
+/// And a span, no summary, lies from 50 ms to 55 ms, anchored at its start: fifty times as long as
+/// a view's derive window.
+struct Marks;
 
-impl escapement_tickwave_decode::Decoder for Marks {
-    fn turn(
-        &mut self,
-        ex: &mut escapement_tickwave_decode::Exchange<'_>,
-    ) -> escapement_tickwave_decode::Pause {
-        use escapement_tickwave_decode::{Id, KindId, Pause, Request, Status};
-        if let Some(w) = ex.reply() {
-            let upto = w.end.map_or(w.upto, |e| e.min(w.upto));
-            let first = w.from.div_euclid(MS) * MS;
-            for t in (first..upto).step_by(MS as usize).filter(|&t| t >= w.from) {
-                let at = t - t % (100 * MS);
-                let (tick, mark) = (Id::new(KindId(0), at), Id::new(KindId(1), at + 20 * MS));
-                let span = Id::new(KindId(2), at + 50 * MS);
-                match t % (100 * MS) {
-                    0 => {
-                        ex.out.open(tick, None, t);
-                        ex.out.open(mark, None, t);
-                    }
-                    x if x == 10 * MS => {
-                        ex.out.close(tick, t, Status::Complete);
-                        ex.out.close(mark, t, Status::Complete);
-                    }
-                    x if x == 50 * MS => ex.out.open(span, None, t),
-                    x if x == 55 * MS => ex.out.close(span, t, Status::Complete),
-                    _ => {}
-                }
-            }
-            self.at = w.upto;
-            ex.frontier(w.upto);
-            if let Some(end) = w.end {
-                ex.finish(end);
-                return Pause::Finished;
-            }
+impl WireDecoder for Marks {
+    /// The next millisecond.
+    type State = Tick;
+    type Frame<'a> = ();
+
+    fn definition() -> Definition {
+        let schema = Schema::new(vec![
+            KindDecl::new("tick").as_summary(),
+            KindDecl::new("mark").as_summary(),
+            KindDecl::new("span"),
+        ])
+        .with_open_at_most(2);
+        Definition::new("marks", 1, schema)
+            .with_versions(1, 1)
+            .with_ports(["clock"])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, from: Option<Tick>) -> Tick {
+        from.unwrap_or(0)
+    }
+
+    fn begin(&self, next: &mut Tick, at: Tick, _: &mut Out<'_>) {
+        *next = at.max(*next).div_euclid(MS) * MS;
+        if *next < at {
+            *next += MS;
         }
-        ex.request(Request::Window {
-            from: self.at,
-            upto: self.at + MS,
-        });
-        Pause::Input
     }
 
-    fn save(&self) -> Option<Box<dyn escapement_tickwave_decode::Decoder>> {
-        Some(Box::new(Marks { at: self.at }))
+    fn read(&self, &next: &Tick, wire: &mut Wire<'_>) -> Result<(), Stop> {
+        wire.level_at(0, next).map(drop)
     }
 
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        out.extend(self.at.to_le_bytes());
-        true
+    fn take(&self, next: &mut Tick, (): (), out: &mut Out<'_>) {
+        let t = *next;
+        *next += MS;
+        let at = t - t % (100 * MS);
+        let (tick, mark) = (Id::new(KindId(0), at), Id::new(KindId(1), at + 20 * MS));
+        let span = Id::new(KindId(2), at + 50 * MS);
+        match t % (100 * MS) {
+            0 => {
+                out.item(tick.kind, t);
+                out.anchored(mark.kind, t, mark.anchor);
+            }
+            x if x == 10 * MS => {
+                out.again(tick).close(t);
+                out.again(mark).close(t);
+            }
+            x if x == 50 * MS => drop(out.item(span.kind, t)),
+            x if x == 55 * MS => drop(out.again(span).close(t)),
+            _ => {}
+        }
     }
+
+    fn cut(&self, _: &mut Tick, _: Cut, _: &mut Out<'_>) {}
 }
 
 /// `Marks` on SWCLK.
@@ -612,31 +622,9 @@ inputs = { clock = "SWCLK" }
 
 fn marks_registry() -> escapement_tickwave_decode::recipe::Registry {
     use escapement_tickwave_decode::recipe::{Entry, Registry};
-    use escapement_tickwave_decode::{Decoder, Definition, KindDecl, Schema, StateError};
-    let schema = Schema::new(vec![
-        KindDecl::new("tick").as_summary(),
-        KindDecl::new("mark").as_summary(),
-        KindDecl::new("span"),
-    ])
-    .with_open_at_most(2);
-    let def = Definition::new("marks", 1, schema)
-        .with_versions(1, 1)
-        .with_ports(["clock"]);
-    let entry = Entry::new(Arc::new(def), "Marks", |_| {
-        Box::new(|_, local| {
-            Box::new(Marks {
-                at: local.unwrap_or(0),
-            })
-        })
-    })
-    .with_restorer(|_| {
-        Box::new(|_, bytes: &[u8]| match <[u8; 8]>::try_from(bytes) {
-            Ok(b) => Ok(Box::new(Marks {
-                at: Tick::from_le_bytes(b),
-            }) as Box<dyn Decoder>),
-            Err(_) => Err(StateError::new("not a marks state")),
-        })
-    });
+    let definition = Arc::new(Marks::definition());
+    let entry = Entry::new(definition, "Marks", |_| run::frames::<Marks>().factory)
+        .with_restorer(|_| run::frames::<Marks>().restorer);
     Registry {
         decoders: vec![entry],
         presets: vec![],
@@ -653,9 +641,9 @@ fn a_cited_item_longer_than_the_derive_window_is_current_from_the_record() {
     let swd = fixture("identify-swd.tickwave");
     let open_rec = open(swd.clone());
     let registry = marks_registry();
-    let cite = format!("marks/span/{}", 350 * MS);
+    let cite = format!("marks/span/{}", 450 * MS);
     let hand = sidecar(&swd, MARKS, &[("span", &cite, "a span")]);
-    // Marks does little work a turn: a checkpoint every few units puts several before it.
+    // A checkpoint every few units puts several before it.
     let with = decoded_by(&swd, MARKS, 16, &registry);
     let open: Opening = opening_with(Arc::new(with), Some(hand));
     let recipe = Recipe::parse(MARKS).unwrap();
@@ -665,7 +653,7 @@ fn a_cited_item_longer_than_the_derive_window_is_current_from_the_record() {
         panic!("the record read")
     };
     let at = reading
-        .latest_at(root, 350 * MS - 1)
+        .latest_at(root, 450 * MS - 1)
         .expect("a checkpoint before it");
     assert!(at.index >= 2, "past several checkpoints: {}", at.index);
     let window = escapement_tickwave_decode::recipe::window(&open_rec);
@@ -675,7 +663,7 @@ fn a_cited_item_longer_than_the_derive_window_is_current_from_the_record() {
     let Some((marker, true)) = current(&s[0]) else {
         panic!("{:?}", s[0])
     };
-    assert_eq!((marker.start, marker.end), (350 * MS, Some(355 * MS)));
+    assert_eq!((marker.start, marker.end), (450 * MS, Some(455 * MS)));
     assert!(
         r.held(0) && r.host.consumed(root) == Tick::MIN,
         "no pass ran"
