@@ -1078,7 +1078,8 @@ impl Capture {
     }
 
     /// How the view stands, by the names and on the axis of what Save writes: the first recording
-    /// of a merge where its alignment puts it.
+    /// of a merge where its alignment puts it. A view of all the data as captured has no window,
+    /// though a channel moved ends past it.
     fn opens(&self) -> Opens {
         let shaping = self.stage.shaping();
         let typed = shaping.map(Shaping::names).unwrap_or_default();
@@ -1086,7 +1087,9 @@ impl Capture {
             let typed = typed.iter().find(|(t, _)| *t == c);
             typed.map_or(&self.channels[c].name, |(_, name)| name)
         };
+        let end = shaping.map_or_else(|| self.viewer.recording(|r| r.length()), Shaping::end);
         let window = match &self.state.window {
+            Window::At(window) if window.start <= 0 && window.end >= end => None,
             Window::At(window) => {
                 let mut axis = (self.viewer).recording(|r| Axis::of(r.timebase(), r.sources()));
                 if self.stage.merging().is_some() {

@@ -356,6 +356,29 @@ fn a_saved_capture_opens_as_the_view_stood() {
     assert_eq!(view(&mut app).0, ["VTREF", "I", "CLK"]);
 }
 
+/// A window over all of the capture is no window, though a channel moved later ends past it: the
+/// recording opens on all of it, with nothing stored.
+#[test]
+fn a_channel_moved_past_the_end_makes_no_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("moved.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    let length = capture(&mut app).viewer().recording(|r| r.length());
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    let (last, _) = (["analog_0", "analog_1", "digital_4_0"].iter())
+        .map(|c| list.channel_named(c).unwrap())
+        .max_by_key(|(_, span)| span.end)
+        .unwrap();
+    list.shape.set_offset(last, 500);
+    capture(&mut app).set_window(0..length);
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    let (longer, none) = (capture(&mut app).viewer())
+        .recording(|r| (r.length(), r.bundled_sidecar(1 << 20).unwrap().is_none()));
+    assert!(longer > length, "{longer} over {length}");
+    assert!(none, "nothing to store");
+}
+
 /// A channel the list leaves out, ticked in the Channels menu, has no part in how the recording
 /// opens, though one Save writes has its name.
 #[test]

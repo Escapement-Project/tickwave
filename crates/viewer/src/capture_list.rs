@@ -692,6 +692,12 @@ impl Shaping {
             .collect()
     }
 
+    /// Where the last channel's data ends, none moved.
+    pub fn end(&self) -> i64 {
+        let ends = self.spans.iter().flatten().map(|s| s.end);
+        ends.max().unwrap_or(0)
+    }
+
     /// What the view changed of the shape: the Time fields show it, and the rows follow `order`,
     /// the recording's channels as the view orders them.
     pub fn follow(&mut self, change: ShapeChange, order: &[usize]) {
