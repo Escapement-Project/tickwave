@@ -1894,3 +1894,26 @@ fn a_checkpoint_kept_as_data_says_where_its_input_stands_once() {
     let e = h.checkpoint_from_data(a, consumed, observed, &twice);
     assert!(matches!(e.err(), Some(CheckpointError::Broken(_))));
 }
+
+/// A run's state never says that its input ended while the run goes on, but a file may hold one that
+/// does. It ends, and doesn't leave the host stepping for ever.
+#[cfg(feature = "record")]
+#[test]
+fn a_state_whose_input_had_ended_ends() {
+    let mut h = Host::default();
+    let (def, makes) = (Wrongs::definition(), run::frames::<Wrongs>());
+    let a = wire(&mut h, def, makes, vec![clock(100, &[])], 3, 99).unwrap();
+    let (consumed, observed, mut data) = h.checkpoint_data(a).unwrap();
+    // It stands at the start, from tick 0, having taken nothing. Then as ended at tick 2,000, which
+    // is past where the input does.
+    let bytes = &mut data.analyses[0].decoder;
+    assert_eq!(bytes[..4], [0; 4]);
+    bytes.splice(..3, [3, 0xA0, 0x1F]);
+    let cut = h
+        .checkpoint_from_data(a, consumed, observed, &data)
+        .unwrap();
+    h.restore(&cut).unwrap();
+    let steps = (0..1_000).take_while(|_| h.step().unwrap()).count();
+    assert!(steps < 1_000);
+    assert_eq!((h.finished(a), h.stopped(a)), (Some(2_000), None));
+}

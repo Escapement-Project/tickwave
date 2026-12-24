@@ -128,6 +128,12 @@ impl Lines {
 
     /// Takes in `w`, which begins where `wants` said, for `step` to give the decoder.
     pub fn read(&mut self, w: Window) {
+        if self.place == Place::Ended {
+            // The host reads no run past its end but one from a state that no run left. It ends
+            // again where the input does.
+            let from = self.reached;
+            self.place = Place::Lost { from, clear: from };
+        }
         self.reached = w.end.unwrap_or(w.upto);
         let started = |e: &Observed| matches!(e, Observed::Start { .. });
         self.next = w.events.partition_point(started);
