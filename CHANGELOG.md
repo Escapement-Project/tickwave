@@ -181,6 +181,11 @@ trimmed as it's converted reads as finely as the whole one, where a few kept sam
 coarser or as 0 V. The values stored were right, and content ids don't change. Convert the capture
 again to correct its recording.
 
+Save on a capture, in both viewers, writes one file with everything you made on it: the notes and
+decoders are in the recording. Save left them in a sidecar you had to save too. On the Open page,
+Save on a recording you've just saved takes in what you've added since. Save with its sidecar is
+gone from Save's menu, as Save does it.
+
 Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it

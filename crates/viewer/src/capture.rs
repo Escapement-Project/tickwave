@@ -408,7 +408,6 @@ impl Capture {
                 }
             }
             Some(Landed::Discarded { aliases, tables }) => {
-                self.annotating.carried_in = None;
                 self.navigating
                     .navigation
                     .reload(ui.ctx(), Arc::clone(&self.viewer));
@@ -423,7 +422,6 @@ impl Capture {
                 );
             }
             Some(Landed::Saved(sidecar)) => {
-                self.annotating.carried_in = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = true;
                 *self.annotating.viewed() = self.annotating.read_sidecar();
@@ -485,7 +483,6 @@ impl Capture {
                 annotation_edit::Mode {
                     placed: self.annotating.placed,
                     held: self.stage.shaping().is_some(),
-                    carried: self.annotating.carried_in.clone(),
                 },
             );
         }
@@ -504,29 +501,12 @@ impl Capture {
     }
 
     /// The annotation document has changes not saved: on a capture shaped, there are notes or
-    /// decoders on it; on a recording, a sidecar carried into it isn't saved yet.
+    /// decoders on it.
     pub fn editing_changed(&self) -> bool {
         match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
-            None => self.annotating.carried_in.is_some(),
-        }
-    }
-
-    /// This recording opens with `text`, a sidecar Save carried into it from the capture it was
-    /// written from: shown from the first frame, beside the recording once saved, and not saved
-    /// yet.
-    pub fn carry_in(&mut self, text: String) {
-        self.annotating.sidecar = None;
-        self.annotating.placed = true;
-        self.annotating.carried_in = Some(text);
-    }
-
-    /// Reads a sidecar carried into the recording into the editor at once, so it counts as not
-    /// saved from the first frame on.
-    pub fn read_carried(&mut self, ctx: &egui::Context) {
-        if self.annotating.carried_in.is_some() {
-            self.open_document(ctx, None);
+            None => false,
         }
     }
 
@@ -985,11 +965,8 @@ impl Capture {
     /// was pressed on it.
     pub fn capture_bar(&mut self, ui: &mut egui::Ui) -> Option<Pressed> {
         let selection = self.state.selection.clone();
-        let carries = self.carried().is_some();
         match &mut self.stage {
-            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => {
-                shaping.bar(ui, selection, carries)
-            }
+            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => shaping.bar(ui, selection),
             Stage::Saved(saved) => saved.bar(ui),
             Stage::Recording => None,
         }
@@ -1025,15 +1002,14 @@ impl Capture {
     }
 
     /// Saves the shaped capture to `destination` on a worker, `progress` counting its passes, with
-    /// the sidecar it carries bundled in it where `bundle`: the list's settings, or, where they
-    /// are what the first conversion took, a copy of its recording. A merge's recordings are
+    /// the notes and decoders on it: the list's settings, or, where they are what the first
+    /// conversion took, a copy of its recording. A merge's recordings are
     /// merged with the list's settings, the generator files it bundles named after
     /// `destination`, as `tickwave merge` names them after its output.
     pub fn start_save(
         &mut self,
         ctx: &egui::Context,
         destination: PathBuf,
-        bundle: bool,
         progress: Arc<Progress>,
     ) {
         if let Stage::Merge { merging, shaping } = &mut self.stage {
@@ -1064,7 +1040,6 @@ impl Capture {
                 let carry = carried.map(|carrying| Carry {
                     carrying,
                     kept: shaping.kept(&chosen),
-                    bundle,
                 });
                 shaping.save(ctx, chosen, carry, first, destination, progress)
             }

@@ -329,15 +329,12 @@ Notes and decoders you add to a shaped capture go into the recording Save writes
 where it would name its sidecar file, and has no save of its own. A capture takes no sidecar: Open
 annotations… is off while it is shaped, and a sidecar dropped on it is refused. A note on one
 channel moves with that channel, in the plot and in the editor's list and form, while the capture
-keeps it where it was written. Save carries the notes and decoders into a new sidecar for the saved
-recording, each channel under its new name, and the bar says what it carried and what it left out:
-notes outside the recording or on channels you didn't take, names of decoded items, and decoders
-reading a channel you didn't take. The new sidecar opens with the recording, not saved yet, and the
-editor's Save writes it beside the recording, asking first where a file is already there. Save with
-its sidecar, in Save's ▾ once there are notes or decoders to carry, writes the recording with the
-sidecar bundled in it instead, the recording opens with it as its own, and the bar says the sidecar
-saved in it holds what it carried. Shape again asks before it drops notes on the saved recording
-that aren't saved.
+keeps it where it was written. Save puts the notes and decoders in the recording it writes, each
+channel under its new name, so one file opens with them anywhere. The bar says what the recording
+holds and what was left out: notes outside it or on channels you didn't take, names of decoded
+items, and decoders reading a channel you didn't take. On the recording saved, the editor's Save
+writes a sidecar beside it, asking first where a file is already there. Shape again asks before it
+drops notes made on the saved recording since.
 
 Decoders on a shaped capture read its channels moved, as they do [in a
 browser](converter.md#converting-in-a-browser).
@@ -373,8 +370,7 @@ channels, names, units, title, metadata and encoding, and the plot's moves, trim
 Each recording's generated annotations go into the merged recording, and those written by hand stay
 out, as their times are their own recording's. While it merges, Cancel stands in Save's place. The
 merged recording then opens, and the bar says its size, how long the merge took, and what the merge
-carried, left out or renamed. Save with its sidecar is off on a merge. Shape again goes back to the
-merge as you left it.
+carried, left out or renamed. Shape again goes back to the merge as you left it.
 
 ## The command line
 

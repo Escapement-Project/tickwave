@@ -67,9 +67,6 @@ const MERGE_NOTE: &str = "Each recording heads its own rows. Drag its grip, by i
                           recording's rows. Times here are each recording's own, such as -40 ns. \
                           A recording's generated annotations come with it; annotations written \
                           by hand don't, as their times are the recording's own.";
-/// Save with its sidecar's reason for being off on a merge being made.
-pub const MERGE_BUNDLES: &str = "Save puts the recordings' generated annotations in the merge's \
-                                 recording itself, and says what it leaves out.";
 
 /// A channel the capture offers, and what the list says to do with it.
 struct Row {
@@ -206,12 +203,11 @@ struct Saving {
     result: Pending<Result<Written, String>>,
 }
 
-/// What was pressed on the capture bar: Save and Save with its sidecar ask where; Shape again
-/// puts the saved recording away for the capture. The bar acts on the rest itself.
+/// What was pressed on the capture bar: Save asks where; Shape again puts the saved recording away
+/// for the capture. The bar acts on the rest itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pressed {
     Save,
-    SaveWithSidecar,
     Cancel,
     Trim,
     ShapeAgain,
@@ -890,17 +886,11 @@ impl Shaping {
         self.write_times();
     }
 
-    /// The bar under the toolbar: Save, Cancel in its place while it runs; its ▾, which holds
-    /// Save with its sidecar, enabled where Save `carries` a sidecar to bundle; Trim to the
-    /// selection, which trims to the view's `selection`; then what the conversion found, the
-    /// recording's size and how long it took, and how each analog channel is stored, or while
-    /// Save runs, how far it has got. What was pressed.
-    pub fn bar(
-        &mut self,
-        ui: &mut egui::Ui,
-        selection: Option<Range<i64>>,
-        carries: bool,
-    ) -> Option<Pressed> {
+    /// The bar under the toolbar: Save, Cancel in its place while it runs; Trim to the selection,
+    /// which trims to the view's `selection`; then what the conversion found, the recording's size
+    /// and how long it took, and how each analog channel is stored, or while Save runs, how far it
+    /// has got. What was pressed.
+    pub fn bar(&mut self, ui: &mut egui::Ui, selection: Option<Range<i64>>) -> Option<Pressed> {
         let idle = self.saving.is_none();
         let place = match idle {
             true => Place::Save(&self.recording),
@@ -913,12 +903,7 @@ impl Shaping {
             }
             Some(saving) => Line::Saving(saving.converting.0.line()),
         };
-        // A merge's Save bundles what it carries itself.
-        let bundle = match self.of {
-            Of::Capture { .. } => Ok(idle && carries),
-            Of::Merge { .. } => Err(MERGE_BUNDLES),
-        };
-        let pressed = bar(ui, &self.recording, place, bundle, idle, line);
+        let pressed = bar(ui, &self.recording, place, idle, line);
         match pressed {
             Some(Pressed::Cancel) => self.saving = None,
             Some(Pressed::Trim) => self.trim_to(selection),
@@ -1199,23 +1184,22 @@ impl Shaping {
 
 impl Saved {
     /// The bar under the toolbar once Save has written the recording, laid out as the shaped
-    /// capture's: Shape again in Save's place, the ▾ and Trim to the selection held there
-    /// disabled, then what the Save's conversion found. Whether Shape again was pressed.
+    /// capture's: Shape again in Save's place, Trim to the selection held there disabled, then what
+    /// the Save's conversion found. Whether Shape again was pressed.
     pub fn bar(&self, ui: &mut egui::Ui) -> Option<Pressed> {
         let recording = (self.again.stage.shaping()).map_or("", |s| s.recording.as_str());
         let line = Line::Facts(&self.took, &self.stored, self.carried.as_deref());
-        bar(ui, recording, Place::ShapeAgain, Ok(false), false, line)
+        bar(ui, recording, Place::ShapeAgain, false, line)
     }
 }
 
 /// The capture bar under the toolbar, as wide a place for Save as its widest words, Save
-/// `recording`, Cancel and Shape again need, so each stands where the others did; Save with its
-/// sidecar enabled where `bundle` is, or off saying why; and Trim to the selection where `trim`.
+/// `recording`, Cancel and Shape again need, so each stands where the others did; and Trim to the
+/// selection where `trim`.
 fn bar(
     ui: &mut egui::Ui,
     recording: &str,
     place: Place,
-    bundle: Result<bool, &str>,
     trim: bool,
     line: Line,
 ) -> Option<Pressed> {
@@ -1243,22 +1227,6 @@ fn bar(
                 if ui.add(button).clicked() {
                     pressed = Some(says);
                 }
-                // Beside Save, as the toolbar's ▾ stands beside Open….
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.x = ui.spacing().button_padding.x;
-                    ui.menu_button("▾", |ui| {
-                        let item = egui::Button::new("Save with its sidecar");
-                        let mut item = ui.add_enabled(bundle == Ok(true), item);
-                        if let Err(why) = bundle {
-                            item = item.on_disabled_hover_text(why);
-                        }
-                        if item.clicked() {
-                            pressed = Some(Pressed::SaveWithSidecar);
-                        }
-                    })
-                    .response
-                    .on_hover_text("More ways to save");
-                });
                 let button = egui::Button::new("Trim to the selection");
                 if ui.add_enabled(trim, button).clicked() {
                     pressed = Some(Pressed::Trim);

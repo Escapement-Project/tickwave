@@ -86,8 +86,7 @@ fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
 /// The merge's list: its heading and facts, each recording's head row over its channels' rows,
 /// their Aligned by fields and Removes standing under each other, In its recording, no row for
 /// the energy fixture's derived P, the page's merge note; the view's groups, a recording's
-/// channels, derived ones among them; and Save on, Save with its sidecar off saying why. A
-/// recording whose channels' names clash is
+/// channels, derived ones among them; and Save on. A recording whose channels' names clash is
 /// named apart in the merge, its rows by those names, In its recording by its own; and each
 /// recording's rows stay under one head where the merged file lists a derived channel later.
 #[test]
@@ -141,33 +140,6 @@ fn the_list_heads_each_recordings_rows() {
     let note = note.replace("<code>", "").replace("</code>", "");
     assert!(all.iter().any(|n| n.value == note), "{note}");
     assert!(!node(&all, "Save identify-swd+energy.tickwave").off);
-    let more = (all.iter().filter(|n| n.label == "▾"))
-        .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
-        .unwrap()
-        .rect;
-    click(&mut app, &ctx, more.center());
-    ctx.global_style_mut(|s| {
-        s.interaction.tooltip_delay = 0.0;
-        s.interaction.show_tooltips_only_when_still = false;
-    });
-    let menu = nodes(&mut app, &ctx);
-    let item = node(&menu, "Save with its sidecar");
-    assert!(item.off, "off on a merge being made");
-    let hover = egui::Event::PointerMoved(item.rect.center());
-    frame(&mut app, &ctx, vec![hover], false, None).drop_without_applying_deltas();
-    // A menu's item shows its hover a few frames after the pointer comes to rest on it.
-    let says = |said: &[(String, egui::Rect)]| {
-        (said.iter()).any(|(l, _)| l == crate::capture_list::MERGE_BUNDLES)
-    };
-    let mut said = quiet(&mut app, &ctx);
-    for _ in 0..20 {
-        if says(&said) {
-            break;
-        }
-        said = quiet(&mut app, &ctx);
-    }
-    assert!(says(&said), "{said:?}");
-    frame(&mut app, &ctx, vec![key(egui::Key::Escape)], false, None).drop_without_applying_deltas();
     let groups: Vec<(String, Vec<usize>)> = shape(&app).groups().to_vec();
     let of = |names: &[&str]| names.iter().map(|n| channel(&app, n)).collect::<Vec<_>>();
     assert_eq!(

@@ -729,8 +729,8 @@ window, cursors and selection are as you left them.
 
 On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
 beside the recording, or the one the recording carries in it. A recording without a sidecar starts
-one. On a capture you've just converted, the notes go into the sidecar of the recording that Save
-writes ([Converting in a browser](converter.md#converting-in-a-browser)).
+one. On a capture you've just converted, the notes go into the recording that Save writes
+([Converting in a browser](converter.md#converting-in-a-browser)).
 
 To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
 press New annotation. It covers the selection, or it's a point at cursor A. Give it a label, and
@@ -765,7 +765,7 @@ On this site, Download the sidecar saves the file to your downloads. When
 it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
 and the file's name, until the next change. For a recording you opened from this computer, the menu
 beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, both are in Save's menu.
+and its sidecar. For a capture you converted here, Save does that.
 
 ## Keys
 

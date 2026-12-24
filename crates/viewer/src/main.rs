@@ -220,11 +220,8 @@ enum Dialog {
         from: PathBuf,
         picked: Pending<Option<PathBuf>>,
     },
-    /// Where Save writes the shaped capture, with the sidecar it carries where `bundle`.
-    Save {
-        bundle: bool,
-        picked: Pending<Option<PathBuf>>,
-    },
+    /// Where Save writes the shaped capture.
+    Save(Pending<Option<PathBuf>>),
     /// Files to add to merge with the recording shown.
     Add(Pending<Option<Vec<PathBuf>>>),
     /// A folder whose own files to add.
@@ -293,7 +290,7 @@ impl Dialog {
             | Dialog::Annotations { picked, .. }
             | Dialog::Export { picked, .. }
             | Dialog::Repair { picked, .. }
-            | Dialog::Save { picked, .. } => one(picked),
+            | Dialog::Save(picked) => one(picked),
         }
     }
 }
@@ -961,14 +958,14 @@ impl App {
             }
             Dialog::Export { export, .. } => self.export(ctx, path, export),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
-            Dialog::Save { bundle, .. } => self.start_save(ctx, path, bundle),
+            Dialog::Save(_) => self.start_save(ctx, path),
         }
     }
 
-    /// Save on the capture bar, or Save with its sidecar where `bundle`: where the list can be
-    /// saved, asks where, offering where the last Save wrote, `<stem>.tickwave` beside the
-    /// capture or a merge's name beside its first recording; where it can't, the toolbar says why.
-    fn save_capture(&mut self, ctx: &Context, frame: &eframe::Frame, bundle: bool) {
+    /// Save on the capture bar: where the list can be saved, asks where, offering where the last
+    /// Save wrote, `<stem>.tickwave` beside the capture or a merge's name beside its first
+    /// recording; where it can't, the toolbar says why.
+    fn save_capture(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let Some(capture) = &mut self.capture else {
             return;
         };
@@ -977,7 +974,7 @@ impl App {
         }
         #[cfg(test)]
         if let Some(to) = testing::save_to(ctx) {
-            return self.start_save(ctx, to, bundle);
+            return self.start_save(ctx, to);
         }
         let destination = capture.save_destination();
         let title = match capture.stage {
@@ -993,15 +990,15 @@ impl App {
             dialog = dialog.set_directory(folder);
         }
         let picked = picker::save_file(ctx, dialog);
-        self.ask(picked.map(|picked| Dialog::Save { bundle, picked }));
+        self.ask(picked.map(Dialog::Save));
     }
 
-    /// Saves the shaped capture or merge to `destination`, with the sidecar it carries where
-    /// `bundle`, the toolbar's line saying why where it can't.
-    fn start_save(&mut self, ctx: &Context, destination: PathBuf, bundle: bool) {
+    /// Saves the shaped capture or merge to `destination`, the toolbar's line saying why where it
+    /// can't.
+    fn start_save(&mut self, ctx: &Context, destination: PathBuf) {
         let progress = convert::Progress::new(ctx);
         if let Some(capture) = &mut self.capture {
-            capture.start_save(ctx, destination, bundle, progress);
+            capture.start_save(ctx, destination, progress);
         }
     }
 
@@ -1025,7 +1022,6 @@ impl App {
             stored: written.stored,
             carried: written.carried,
         });
-        saved.read_carried(ctx);
         self.capture = Some(saved);
     }
 
@@ -1830,12 +1826,7 @@ impl eframe::App for App {
             self.address = Some(AddressForm::default());
         }
         match bar {
-            Some(BarPressed::Save) if self.dialog.is_none() => {
-                self.save_capture(&ctx, frame, false)
-            }
-            Some(BarPressed::SaveWithSidecar) if self.dialog.is_none() => {
-                self.save_capture(&ctx, frame, true)
-            }
+            Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
             Some(BarPressed::ShapeAgain) => match unsaved {
                 true => self.leaving = Some(Leave::Open(Next::ShapeAgain)),
                 false => self.shape_again(&ctx),
