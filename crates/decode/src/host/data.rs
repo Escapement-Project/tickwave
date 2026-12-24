@@ -276,25 +276,13 @@ impl Host {
                 .collect();
             // One still open is among the items.
             let closed = (r.seen.ids().into_iter()).filter(|id| r.store.open_state(id).is_none());
-            // What a stacked run was told as its upstream gave it: how far that had come, and where
-            // the last loss they share ends.
-            let told = match &an.input {
-                Input::Wire(_) => (None, None),
-                Input::Upstream { index, .. } => {
-                    let frontier = self.analyses[*index].run.frontier;
-                    (none_below(frontier), none_below(r.lost_end))
-                }
-            };
             states.push(rec::State {
                 run: rec::Run {
                     frontier: none_below(r.frontier),
                     settled: none_below(r.settled),
-                    input: told.0,
                     finished: r.finished,
                     lost: r.lost.iter().map(|s| (s.start, s.end)).collect(),
-                    lost_end: none_below(r.lost_end),
                     lost_total: r.lost_total,
-                    lost_input: told.1,
                 },
                 items,
                 recent: closed.map(|id| id_data(&id)).collect(),
@@ -384,7 +372,6 @@ impl Host {
                 lost: (s.run.lost.iter())
                     .map(|&(start, end)| Span { start, end })
                     .collect(),
-                lost_end: s.run.lost_end.unwrap_or(Tick::MIN),
                 lost_total: s.run.lost_total,
             });
         }

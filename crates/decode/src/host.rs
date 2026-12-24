@@ -434,7 +434,6 @@ struct Snapshot {
     observed: u64,
     finished: Option<Tick>,
     lost: Vec<Span>,
-    lost_end: Tick,
     lost_total: u64,
     seen: Seen,
     stopped: Option<StoppedAt>,
@@ -768,9 +767,8 @@ struct Run {
     /// refused here, and every older one would start too late.
     seen: Seen,
     /// The input lost, adjacent stretches joined: those not yet settled or meeting a kept span.
-    /// `lost_end` is where the last ends, and `lost_total` counts every one.
+    /// `lost_total` counts every one.
     lost: Vec<Span>,
-    lost_end: Tick,
     lost_total: u64,
 }
 
@@ -1363,7 +1361,6 @@ impl Host {
                 observed: r.observed,
                 finished: r.finished,
                 lost: r.lost.clone(),
-                lost_end: r.lost_end,
                 lost_total: r.lost_total,
                 seen: r.seen.clone(),
                 stopped: r.stopped.clone(),
@@ -1887,7 +1884,6 @@ impl Run {
             settled: snap.settled,
             seen: snap.seen.clone(),
             lost: snap.lost.clone(),
-            lost_end: snap.lost_end,
             lost_total: snap.lost_total,
             ..Self::new(id, snap.local, decoder, store, bound)
         }
@@ -1920,7 +1916,6 @@ impl Run {
             settled: Tick::MIN,
             seen: Seen::default(),
             lost: vec![],
-            lost_end: Tick::MIN,
             lost_total: 0,
         }
     }

@@ -484,7 +484,6 @@ impl Run {
 
     pub(super) fn lose(&mut self, span: Span) {
         self.lost_total += 1;
-        self.lost_end = span.end;
         match self.lost.last_mut() {
             Some(last) if last.end == span.start => last.end = span.end,
             _ => self.lost.push(span),

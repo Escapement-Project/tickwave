@@ -282,13 +282,10 @@ pub struct State {
 pub struct Run {
     pub frontier: Option<i64>,
     pub settled: Option<i64>,
-    pub input: Option<i64>,
     pub finished: Option<i64>,
     /// Its losses not yet settled, each its start and end.
     pub lost: Vec<(i64, i64)>,
-    pub lost_end: Option<i64>,
     pub lost_total: u64,
-    pub lost_input: Option<i64>,
 }
 
 /// A chain's checkpoint, each analysis's state in the chain's order.
@@ -427,12 +424,9 @@ struct WAnalysisState {
 struct WRun {
     frontier: Option<i64>,
     settled: Option<i64>,
-    input: Option<i64>,
     finished: Option<i64>,
     lost: Vec<(i64, u64)>,
-    lost_end: Option<i64>,
     lost_total: u64,
-    lost_input: Option<i64>,
 }
 
 fn to_bytes<T: Serialize>(v: &T) -> Result<Vec<u8>, RecordError> {
@@ -825,12 +819,9 @@ fn read_run(w: WRun, consumed: i64) -> Result<Run, RecordError> {
     Ok(Run {
         frontier: maybe_tick(consumed, w.frontier)?,
         settled: maybe_tick(consumed, w.settled)?,
-        input: maybe_tick(consumed, w.input)?,
         finished: maybe_tick(consumed, w.finished)?,
         lost,
-        lost_end: maybe_tick(consumed, w.lost_end)?,
         lost_total: w.lost_total,
-        lost_input: maybe_tick(consumed, w.lost_input)?,
     })
 }
 
@@ -844,12 +835,9 @@ fn write_run(r: &Run, consumed: i64) -> Result<WRun, RecordError> {
     Ok(WRun {
         frontier: maybe_delta(consumed, r.frontier)?,
         settled: maybe_delta(consumed, r.settled)?,
-        input: maybe_delta(consumed, r.input)?,
         finished: maybe_delta(consumed, r.finished)?,
         lost,
-        lost_end: maybe_delta(consumed, r.lost_end)?,
         lost_total: r.lost_total,
-        lost_input: maybe_delta(consumed, r.lost_input)?,
     })
 }
 

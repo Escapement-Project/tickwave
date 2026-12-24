@@ -1087,15 +1087,11 @@ one it reads had given. A frame still under way isn't in it: its input lies from
 host reads it again. A checkpoint is a list of one entry for each analysis of its chain, in the
 order of the analyses, each:
 
-1. Its run, every tick against `consumed`: maybe ticks for its start frontier, its settled frontier,
-   the start frontier of the analysis it reads, and where it finished; its losses not yet settled, a
-   list, each a tick for its start and u64 for its length, at least 1; a maybe tick, where its last
-   loss ends; u64, how many losses it has had; and a maybe tick, where the last loss of the analysis
-   it reads ends. The wire analysis, which reads none, has none for the third and the last. Those
-   two repeat what the entries before it say, and a host restores its runs without them. A host
-   restores the wire analysis's run as having taken its input up to `consumed`, with the edges the
-   head gives its chain's checkpoints up to this one, summed. A stacked analysis's run has taken
-   none.
+1. Its run, every tick against `consumed`: maybe ticks for its start frontier, its settled frontier
+   and where it finished; its losses not yet settled, a list, each a tick for its start and u64 for
+   its length, at least 1; and u64, how many losses it has had. A host restores the wire analysis's
+   run as having taken its input up to `consumed`, with the edges the head gives its chain's
+   checkpoints up to this one, summed. A stacked analysis's run has taken none.
 2. Its items: a list of each item open at the checkpoint and each closed item that ends past
    `consumed`, each item's start against `consumed`.
 3. Its recent ids: a list of the id of each closed item whose anchor is at or past its start
