@@ -88,9 +88,6 @@ pub(super) struct Annotating {
     /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
     /// recording: a decode bound again in place takes the document's text as it is then.
     pub(super) viewed: Viewed,
-    /// The sidecar Save carried into this recording from the capture it was written from, saved
-    /// nowhere yet: the document opens with it over a new sidecar's text.
-    pub(super) carried_in: Option<String>,
 }
 
 impl Annotating {
@@ -109,7 +106,6 @@ impl Annotating {
             editor_open: false,
             editing: Editing::Idle,
             viewed: Arc::new(Mutex::new(sidecar)),
-            carried_in: None,
         }
     }
 

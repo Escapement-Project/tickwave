@@ -258,6 +258,35 @@ trimmed as it's converted reads as finely as the whole one, where a few kept sam
 coarser or as 0 V. The values stored were right, and content ids don't change. Convert the capture
 again to correct its recording.
 
+Save on a capture, in both viewers, writes one file with everything you made on it: the notes and
+decoders are in the recording. Save left them in a sidecar you had to save too. On the Open page,
+Save on a recording you've just saved takes in what you've added since. Save with its sidecar is
+gone from Save's menu, as Save does it.
+
+A drag that starts at the very end of a row no longer trims the channel, and a click there places a
+cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
+just made.
+
+Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
+scrolled the window for as long as you held the grip there, and the recording went with it.
+
+On the Open page, a row dragged by its grip goes as far as you drag it. It stopped after one place.
+
+In a view of a few rows, the label at the pointer goes over the time axis when its lines don't fit
+beside the row. It went on one line over the next row, where the edge you want next can be.
+
+Three refusals say what to do. A Logic 2 `.sal` file gets the steps to export one tickwave reads. A
+sidecar opened with a capture is listed as left out, where it was ignored. And a sidecar's TOML that
+doesn't read gives the reason on one line: the native viewer's list ended before it.
+
+The native viewer's Channels menu lists a capture's channels under the names you gave them, stays
+open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
+room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
+pointer from reading the row under it.
+
+While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
+menu's entry did nothing.
+
 Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
