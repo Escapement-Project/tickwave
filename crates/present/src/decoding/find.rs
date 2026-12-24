@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::walk::Pieces;
-use super::{Lane, Listing, NO_SUCH_ANALYSIS, Running, has_summaries};
+use super::{Lane, Listing, NO_SUCH_ANALYSIS, Running, has_summaries, planned};
 use crate::Labels;
 use crate::find::{FOUND_AT_MOST, Finder, Match, Query};
-use escapement_tickwave_decode::{Id, Item, KindId, StoppedAt, grouped};
+use escapement_tickwave_decode::{Id, Item, KindId, Span, StoppedAt, grouped};
 use escapement_tickwave_view::readouts::format_interval;
 
 /// A find under way, or done.
@@ -21,6 +21,9 @@ pub struct Finding {
     labels: Labels,
     finder: Finder,
     from: From,
+    /// Where on the axis its pieces stop until its host has fetched what the next one reads
+    /// (`find_on`); None where the host fetches nothing ahead.
+    fetched: Option<i64>,
     /// Where the item that filled it starts, once it is full.
     filled: Option<i64>,
     failed: Option<String>,
@@ -79,6 +82,12 @@ impl Finding {
         self.failed.is_some() || self.full() || self.through() >= self.axis.end
     }
 
+    /// Whether it reads no further until its host has fetched what the next piece reads
+    /// (`plan_find`).
+    pub fn waits(&self) -> bool {
+        !self.over() && self.fetched.is_some_and(|to| self.through() >= to)
+    }
+
     /// The matches the List shows, a row each in order of time: those whose first item is of none
     /// of the kinds `hidden`, and with `marked`, those marked alone.
     pub fn rows(&self, hidden: &[KindId], marked: bool) -> Vec<&Match> {
@@ -122,6 +131,31 @@ impl Running {
         query: Query,
         labels: Labels,
     ) -> Result<(), String> {
+        self.look(k, axis, query, labels, None)
+    }
+
+    /// `find_matches` for a host that fetches the recording's bytes: it reads nothing until the
+    /// host has fetched what the next piece reads (`plan_find`) and says so (`find_on`), and then
+    /// that piece alone.
+    pub fn find_matches_fetched(
+        &mut self,
+        k: usize,
+        axis: Range<i64>,
+        query: Query,
+        labels: Labels,
+    ) -> Result<(), String> {
+        let from = axis.start;
+        self.look(k, axis, query, labels, Some(from))
+    }
+
+    fn look(
+        &mut self,
+        k: usize,
+        axis: Range<i64>,
+        query: Query,
+        labels: Labels,
+        fetched: Option<i64>,
+    ) -> Result<(), String> {
         self.drop_find();
         let root = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?.root;
         self.finding = Some(Finding {
@@ -131,6 +165,7 @@ impl Running {
             finder: Finder::new(query.clone()),
             query,
             labels,
+            fetched,
             filled: None,
             failed: None,
         });
@@ -142,6 +177,75 @@ impl Running {
             }
             None => Ok(()),
         }
+    }
+
+    /// The bytes the next piece of a find that waits for them reads, as `plan` gives a window's,
+    /// and where on the axis that piece ends, for `find_on`; None where no find waits. The piece
+    /// reads at most `bytes` that aren't `held`, or the least a piece can where that is more. Where
+    /// the pass is less than a piece ahead, there are none, to the find's end: it reads right behind
+    /// the pass what that has just read.
+    #[expect(clippy::type_complexity, reason = "a piece's end and its ranges")]
+    pub fn plan_find(
+        &self,
+        bytes: u64,
+        held: impl Fn(u64, u32) -> bool,
+    ) -> Result<Option<(i64, Vec<(u64, u32)>)>, String> {
+        let Some(f) = self.finding.as_ref().filter(|f| f.waits()) else {
+            return Ok(None);
+        };
+        let (from, end) = (f.through(), f.axis.end);
+        let rest = Ok(Some((end, vec![])));
+        if let From::Summaries(_) = f.from {
+            return rest;
+        }
+        let root = self.lanes[f.lane].root;
+        let map = self.lanes[root].map;
+        let recorded = self.checkpoints(root).is_some();
+        let (mut to, mut uncounted) = (end, false);
+        // The last piece that read too much, and how much.
+        let mut past: Option<(u64, (i64, Vec<(u64, u32)>))> = None;
+        loop {
+            let span = Span {
+                start: map.first_at(from),
+                end: map.first_at(to),
+            };
+            let least = to.saturating_sub(from) <= 1;
+            match self.list_items(root, &(from..to), span) {
+                None if least => return rest,
+                None => uncounted = true,
+                Some(n) if n <= self.list_at_most || least => {
+                    if uncounted {
+                        return rest;
+                    }
+                    let (mut out, mut failed) = (vec![], None);
+                    self.plan_derive(root, span, recorded, &mut out, &mut failed);
+                    let ranges = planned(out, failed)?;
+                    let reads: u64 = (ranges.iter())
+                        .filter(|&&(o, l)| !held(o, l))
+                        .map(|&(_, l)| u64::from(l))
+                        .sum();
+                    // A shorter piece in the same blocks saves nothing.
+                    if let Some((_, piece)) = past.take_if(|(read, _)| *read == reads) {
+                        return Ok(Some(piece));
+                    }
+                    if least || reads <= bytes {
+                        return Ok(Some((to, ranges)));
+                    }
+                    past = Some((reads, (to, ranges)));
+                }
+                Some(_) => uncounted = false,
+            }
+            to = from.midpoint(to);
+        }
+    }
+
+    /// The host has fetched what the find reads up to `to` on the axis (`plan_find`): it goes on
+    /// to there.
+    pub fn find_on(&mut self, to: i64) {
+        if let Some(f) = &mut self.finding {
+            f.fetched = Some(to);
+        }
+        self.find_step();
     }
 
     /// The find under way or done; None where none was asked for.
@@ -219,6 +323,7 @@ impl Running {
         self.retire_piece(&f);
         f.finder = Finder::new(f.query.clone());
         f.from = From::start(summaries, root, &f.axis);
+        f.fetched = f.fetched.map(|_| f.axis.start);
         (f.filled, f.failed) = (None, None);
         self.finding = Some(f);
     }
@@ -258,7 +363,8 @@ impl Running {
                 let busy = self.chains.iter().any(|c| c.pending.is_some())
                     || matches!(self.listed(), Some(Listing::Decoding(_)));
                 if !waits && !busy && !f.full() {
-                    f.failed = self.piece_next(&mut p, f.axis.end).err();
+                    let to = f.fetched.map_or(f.axis.end, |to| to.min(f.axis.end));
+                    f.failed = self.piece_next(&mut p, to).err();
                 }
                 f.from = From::Pieces(p);
             }
@@ -339,6 +445,66 @@ mod tests {
         let reads = run(&mut pieces, "read ap");
         assert_eq!(reads, run(&mut whole, "read ap"));
         assert_eq!(reads.len(), (4..2_000).filter(read).count());
+    }
+
+    /// A find whose host fetches the bytes waits for each piece's, and finds what one over the
+    /// whole does. A chain decoded again has it wait from its start.
+    #[test]
+    fn a_find_waits_for_the_bytes_of_each_piece() {
+        let rec = opened(swd(2_000), None);
+        let all = 0..rec.length();
+        let typed = "read ok write ok";
+        let mut whole = bound(&rec, &DecodeOptions::default());
+        whole
+            .find_matches(0, all.clone(), query(typed), Labels::default())
+            .unwrap();
+        let expected = found(&mut whole, |_| ());
+        let mut r = bound(&rec, &pieces_of(50));
+        while r.host.step().unwrap() | r.after_step() {}
+        r.find_matches_fetched(0, all.clone(), query(typed), Labels::default())
+            .unwrap();
+        let mut pieces = 0;
+        while !r.finding().unwrap().over() {
+            assert!(r.finding().unwrap().waits());
+            let from = r.finding().unwrap().through();
+            let (to, ranges) = r.plan_find(1 << 20, |_, _| false).unwrap().unwrap();
+            assert!(from < to && !ranges.is_empty());
+            while r.host.step().unwrap() | r.after_step() {}
+            assert_eq!(
+                r.finding().unwrap().through(),
+                from,
+                "read before it's fetched"
+            );
+            r.find_on(to);
+            assert_eq!(r.plan_find(1 << 20, |_, _| false).unwrap(), None);
+            while r.host.step().unwrap() | r.after_step() {}
+            assert_eq!(r.finding().unwrap().through(), to);
+            pieces += 1;
+        }
+        assert!(pieces > 4, "{pieces} pieces");
+        assert_eq!(r.finding().unwrap().found(), expected);
+        r.rebind(0, &[("turnaround".to_owned(), Setting::Int(2))])
+            .unwrap();
+        while r.host.step().unwrap() | r.after_step() {}
+        let f = r.finding().unwrap();
+        assert!(f.waits() && f.through() == all.start);
+    }
+
+    /// Asked for before the pass has counted a piece, a find waits for no bytes: it reads behind
+    /// the pass what that has read.
+    #[test]
+    fn a_find_right_behind_the_pass_waits_for_no_bytes() {
+        let rec = opened(swd(2_000), None);
+        let mut r = bound(&rec, &pieces_of(50));
+        r.find_matches_fetched(0, 0..rec.length(), query("read"), Labels::default())
+            .unwrap();
+        let plan = r.plan_find(4 << 10, |_, _| false).unwrap();
+        assert_eq!(plan, Some((rec.length(), vec![])));
+        r.find_on(rec.length());
+        assert_eq!(
+            found(&mut r, |r| assert!(!r.finding().unwrap().waits())).len(),
+            666
+        );
     }
 
     /// A session and its groups run on over many pieces' ends. Each is taken once, with the figures
