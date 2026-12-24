@@ -5668,11 +5668,20 @@ fn uart() -> (Harness<'static, Configuring>, tempfile::TempDir) {
 
 /// `uart`, its TX sending `tx`, its recording ending at `end`.
 fn uart_sending(tx: &str, end: i64) -> (Harness<'static, Configuring>, tempfile::TempDir) {
+    uart_decoding(tx, end, "")
+}
+
+/// `uart_sending`, opened with `recipe`'s tables.
+fn uart_decoding(
+    tx: &str,
+    end: i64,
+    recipe: &str,
+) -> (Harness<'static, Configuring>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("uart.tickwave");
     std::fs::write(&path, uart_lines(tx, end)).unwrap();
     let options = DecodeOptions::default();
-    let mut h = configured_on(path, vec![0, 1], "", 0..end, options, 1.0 / 4.0);
+    let mut h = configured_on(path, vec![0, 1], recipe, 0..end, options, 1.0 / 4.0);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
@@ -5856,4 +5865,43 @@ fn a_long_line_of_text_goes_on_in_the_rows_under_it() {
     let lit = h.state().decoded.panel.lit.expect("a byte lit");
     let byte = rows[0].0.chars().count() as i64;
     assert_eq!(lit.start, 100_000 + byte * 10 * 1_000_000_000 / 115_200);
+}
+
+/// A character whose parity or stop bit is wrong is underlined in the Text tab, in the ink of a
+/// track's marks, and its row is marked. Each here is sent with 8 data bits, the last low. Read as 7
+/// and even parity, one with an odd number of ones has its parity wrong. Read as 7 and no parity,
+/// every one has its stop bit low.
+#[test]
+fn a_character_read_with_an_error_is_marked_in_the_text() {
+    for (settings, doubted, others) in [
+        ("data = 7, parity = \"even\"", &["h"][..], "  ee\\n"),
+        ("data = 7", &["hello\\n"], "  ee\\n  !"),
+    ] {
+        let recipe = format!(
+            r#"
+[[decode]]
+id = "uart"
+decoder = "uart"
+version = 1
+inputs = {{ line = "TX" }}
+settings = {{ {settings} }}
+"#
+        );
+        let (mut h, _dir) = uart_decoding("hello\nee\n", UART_END, &recipe);
+        stepped(&mut h, "decoded", finished);
+        reads_as(&mut h, &["  hello\\n  !", others]);
+        let ink = super::palette().attention_ink;
+        let marked: Vec<String> = (h.output().shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().contains("ell") => Some(&t.galley.job),
+                _ => None,
+            })
+            .flat_map(|job| {
+                (job.sections.iter())
+                    .filter(|s| s.format.color == ink && s.format.underline.width > 0.0)
+                    .map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_owned())
+            })
+            .collect();
+        assert_eq!(marked, doubted, "{settings}");
+    }
 }

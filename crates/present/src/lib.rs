@@ -21,7 +21,7 @@
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
 //! window is too crowded to draw items apart, the width is in points.
 
-use escapement_tickwave_decode::{Closed, Item, Status, Value};
+use escapement_tickwave_decode::{Closed, Item, Schema, Status, Value};
 
 // What a view calls for each item or column of a frame is `#[inline]`, with what it calls in turn:
 // a frame drawn in egui would otherwise call each out of line, across the crate boundary.
@@ -49,6 +49,17 @@ pub use text::{
 pub fn condition(item: &Item) -> bool {
     matches!(item.status, Some(Status::Incomplete(_)))
         || (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. }))
+}
+
+/// Whether an item's text is in doubt: it's a condition, or one of its fields holds the name its
+/// schema calls wrong (`FieldDecl::wrong`).
+pub fn doubted(schema: &Schema, item: &Item) -> bool {
+    let fields = schema.kind(item.id.kind).map_or(&[][..], |k| &k.fields);
+    condition(item)
+        || (item.fields.iter()).any(|f| match f.value {
+            Value::Name(n) => fields.get(usize::from(f.field.0)).and_then(|d| d.wrong) == Some(n),
+            _ => false,
+        })
 }
 
 /// `condition`, of an item as it closed.

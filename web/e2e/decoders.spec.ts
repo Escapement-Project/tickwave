@@ -1890,6 +1890,34 @@ test("the Text tab reads as the text a UART sent, a line at each newline", async
   await expect(await textLines(view)).toHaveText(SENT.TX);
 });
 
+test("a character whose parity is wrong is underlined in the Text tab, its row marked, and the copied text says so", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { copied: string[] };
+    w.copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void w.copied.push(t) } });
+  });
+  const view = await open(page, `src=${UART}&style=${encodeURIComponent("--attention-ink: rgb(230, 0, 0)")}`);
+  const form = await pickToAdd(view, "uart", "UART");
+  await form.getByRole("combobox", { name: "UART: line", exact: true }).selectOption("TX");
+  await form.getByRole("combobox", { name: "Parity bit", exact: true }).selectOption("even");
+  await edit(view, "UART", { "Data bits": "7" });
+  await settled(view);
+  // Each byte sent has 8 data bits, the last low, which reads as the parity bit here. A return in
+  // doubt shows, where one before a newline is dropped.
+  await expect(await textLines(view)).toHaveText(["hello from TX\\r\\n", "\\tand a tab\\r\\n"]);
+  const odd = (c: string) => [...c.charCodeAt(0).toString(2)].filter((b) => b === "1").length % 2 === 1;
+  const rows = view.locator(".panel .rows.text .row");
+  await expect(rows.first().locator(".char.doubted")).toHaveText([...[..."hello from TX"].filter(odd), "\\", "r"]);
+  await expect(rows.first().locator(".mark")).toHaveText("!");
+  const attention = "rgb(230, 0, 0)";
+  await expect(rows.first().locator(".char.doubted").first()).toHaveCSS("color", attention);
+  await expect(rows.first().locator(".mark")).toHaveCSS("color", attention);
+  await expect(rows.first().locator(".char:not(.doubted)").first()).not.toHaveCSS("color", attention);
+  await fromMenu(view, "text", "Copy the text");
+  const copied = () => page.evaluate(() => (window as unknown as { copied: string[] }).copied.at(-1) ?? "");
+  await expect.poll(copied).toMatch(/\thello from TX\\r\\n\t!\n/);
+});
+
 test("the preset of a UART's two directions adds a track for each, TX and RX, each reading the channel of its name", async ({ page }) => {
   const view = await open(page, `src=${UART}`);
   const form = await pickToAdd(view, "uart", "UART, both directions");

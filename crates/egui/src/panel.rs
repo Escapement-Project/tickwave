@@ -58,7 +58,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use egui::text::{LayoutJob, TextWrapping};
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Layout, Modifiers,
     Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
@@ -1047,7 +1047,10 @@ impl<'a> Panel<'a> {
             && index.read()
         {
             let text: String = (index.lines().iter())
-                .map(|l| format!("{}\t{}\n", self.time(chosen, l.start), l.text))
+                .map(|l| {
+                    let mark = if l.doubted.is_empty() { "" } else { "\t!" };
+                    format!("{}\t{}{mark}\n", self.time(chosen, l.start), l.text)
+                })
                 .collect();
             let name = export_name(self.analyses[chosen].id, ".txt", "text.txt");
             output.write(ui.ctx(), &mut self.state.export, name, text);
@@ -1059,8 +1062,10 @@ impl<'a> Panel<'a> {
             return;
         }
         let label_at = self.label_at(ui, chosen);
-        // A line longer than the panel goes on in the rows under it.
-        let room = ui.available_width() - label_at - ui.spacing().scroll.allocated_width() - 4.0;
+        // A line longer than the panel goes on in the rows under it, each with room for its mark.
+        let mark = self.width(ui, "!".into()) + 12.0;
+        let scroll_bar = ui.spacing().scroll.allocated_width();
+        let room = ui.available_width() - label_at - scroll_bar - 4.0 - mark;
         let columns = (room * 32.0 / self.wide(ui, "\\xff".repeat(8))).max(8.0) as usize;
         let lines = index.lines();
         let rows = wrapped(lines, columns);
@@ -1123,8 +1128,9 @@ impl<'a> Panel<'a> {
     }
 
     /// The characters `part` of a line of text, the first after the line's start: the character
-    /// under the pointer lights its item's span, and a click selects that item. It takes clicks,
-    /// not the focus; whether it was clicked.
+    /// under the pointer lights its item's span, and a click selects that item. A character whose
+    /// item's text is in doubt is underlined in the ink of a track's marks, and its row marked as a
+    /// List's is. It takes clicks, not the focus; whether it was clicked.
     #[expect(clippy::too_many_arguments, reason = "each is the row's own")]
     fn text_row(
         &self,
@@ -1146,10 +1152,12 @@ impl<'a> Panel<'a> {
             .take(part.len())
             .collect();
         let time = (part.start == 0).then(|| self.time(a, line.start));
-        let named = match &time {
+        let marked = line.doubts(part.clone());
+        let said = match &time {
             Some(time) => format!("{time}  {text}"),
             None => text.clone(),
         };
+        let named = if marked { said + "  !" } else { said };
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let painter = ui.painter_at(rect);
         let y = rect.center().y;
@@ -1160,7 +1168,31 @@ impl<'a> Panel<'a> {
             p.figures.clone(),
             p.ink_2,
         );
-        let galley = painter.layout_no_wrap(text, p.figures.clone(), p.ink);
+        if marked {
+            let at = pos2(rect.right() - 4.0, y);
+            let font = p.labels.clone();
+            painter.text(at, Align2::RIGHT_CENTER, "!", font, p.attention_ink);
+        }
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+        let from = &line.from[part.start.min(line.from.len())..];
+        let mut runs: Vec<(bool, String)> = vec![];
+        for (c, id) in text.chars().zip(from) {
+            let doubted = marked && line.doubted.contains(id);
+            match runs.last_mut() {
+                Some((was, run)) if *was == doubted => run.push(c),
+                _ => runs.push((doubted, c.into())),
+            }
+        }
+        for (doubted, run) in &runs {
+            let ink = if *doubted { p.attention_ink } else { p.ink };
+            let mut format = TextFormat::simple(p.figures.clone(), ink);
+            if *doubted {
+                format.underline = Stroke::new(1.0, ink);
+            }
+            job.append(run, 0.0, format);
+        }
+        let galley = painter.layout_job(job);
         let origin = pos2(rect.left() + label_at, y - galley.size().y / 2.0);
         let under = response.hover_pos().and_then(|q| {
             let placed = galley.rows.first()?;

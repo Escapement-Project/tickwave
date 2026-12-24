@@ -92,6 +92,11 @@ ends in "…", and a long line of text goes on in the rows under it. Beside the 
 third of the window, from 360 to 480 points, as a page's does. For Rust hosts, `Panel::width_beside`
 gives that width.
 
+The panel's Text tab underlines text you shouldn't trust, and marks its row with !, in both viewers.
+That is a byte with wrong parity or a framing error, and any other its track marks. The text you copy
+or download has the ! too. For Rust hosts, `FieldDecl::with_wrong` says which of a field's names
+means something is wrong.
+
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 

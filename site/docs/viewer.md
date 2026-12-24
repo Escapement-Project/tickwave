@@ -480,10 +480,11 @@ bytes in memory order, so a string or a log read from the target reads as it is.
 bytes its line carried, so a console reads as text. If the view has several such analyses, a
 dropdown chooses one. A line ends at a newline, shown as `\n`, and one longer than the panel goes on
 in the rows under it. Any other byte that doesn't print shows as an escape, such as `\t` for a tab
-or `\x1b`, and one the decoder couldn't know as ·. The tab holds the text around the stretch on
+or `\x1b`, and one the decoder couldn't know as ·. Text you shouldn't trust, such as a byte with
+wrong parity, is underlined, and its row ends in !. The tab holds the text around the stretch on
 screen. Zoomed out, where the track counts its items, it says "No text decoded here yet." until you
-zoom in. Text's ⋯ menu copies the text, each line with its start's time and then its text,
-tab-separated, or downloads the same as `mem.txt`, named after the analysis.
+zoom in. Text's ⋯ menu copies the text, each line with its start's time, its text, and ! where any
+of it is underlined, tab-separated, or downloads the same as `mem.txt`, named after the analysis.
 
 ### Stepping through items
 
@@ -643,9 +644,10 @@ To find the rate by hand, point at the shortest pulse on the line. If that's a s
 
 The panel's Text tab joins the bytes into lines of text, each with the time it starts at. It shows
 one direction at a time, so choose UART TX or UART RX from its dropdown. Click a character to select
-its byte. The marks don't show there, so check the track before you trust the first line of a
-capture. If the tab says "No text decoded here yet.", zoom in until the track draws the bytes one by
-one.
+its byte. Bytes marked on the track are underlined here, and so are those with a framing error or
+wrong parity. A carriage return that is underlined shows as `\r`, where one before a newline is
+otherwise left out. If the tab says "No text decoded here yet.", zoom in until the track draws the
+bytes one by one.
 
 ### How a view decodes
 

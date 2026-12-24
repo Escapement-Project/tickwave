@@ -811,8 +811,10 @@ The side panel holds the decode's results, in three tabs:
   its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
-  bytes in memory order, and so do a UART's bytes, in the order its line sent them. Its ⋯ menu
-  copies the lines, each after its start.
+  bytes in memory order, and so do a UART's bytes, in the order its line sent them. The
+  characters of an item whose track marks it, or with a field at the name its declaration calls
+  wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
+  "!". Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 

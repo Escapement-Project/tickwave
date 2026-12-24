@@ -83,6 +83,7 @@ export const PANEL_CSS = `
 .panel .row .mark { flex: none; color: var(--attention-ink, CanvasText); font-weight: 600; }
 .panel .rows.text .row .time { min-width: var(--time-width, auto); }
 .panel .row .char:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.panel .row .char.doubted { color: var(--attention-ink, CanvasText); text-decoration: underline; }
 /* The selected item's characters, outlined in ink as its box is on the track. */
 .panel .row .char.picked { outline: 1px solid var(--ink, CanvasText); outline-offset: -1px; border-radius: 2px; }
 `;
@@ -166,6 +167,9 @@ const paged = <T>(version: number): Paged<T> => ({ version, answered: false, tot
 
 type ListRow = ListPage["rows"][number];
 type TextLine = TextPage["lines"][number];
+
+/** Whether any of a row's characters comes from an item whose text is in doubt. */
+const doubts = (l: TextLine): boolean => l.from.some((k) => l.items[k].doubted);
 
 /** `s` with each analysis it names at `place` of its place: none where its own is left out, and
  * no target where a link's is. */
@@ -1161,12 +1165,14 @@ export class DecodePanel {
     const char = probe("label figures", "\\xff".repeat(8)) / 32;
     const time = Math.ceil(probe("time figures", this.#host.widestTime() ?? "000.000000\u00a0ms"));
     rows.style.setProperty("--time-width", `${time}px`);
-    const room = rows.clientWidth - time - TEXT_GAP - 2 * TEXT_PAD;
+    // Each row keeps room for its mark.
+    const room = rows.clientWidth - time - probe("mark", "!") - 2 * TEXT_GAP - 2 * TEXT_PAD;
     return char > 0 && room > 0 ? Math.max(8, Math.floor(room / char)) : 0;
   }
 
   /** The analysis's text whole, a line a line: its start's time, then its text as the tab shows
-   * it, tab-separated. Null while the decode is still being read. */
+   * it, then "!" where any of it is in doubt, tab-separated. Null while the decode is still being
+   * read. */
   async #textText(): Promise<string | null> {
     const a = this.#textAnalysis();
     if (a === null) return null;
@@ -1174,7 +1180,7 @@ export class DecodePanel {
     if (!first || first.reading) return null;
     const all = await this.#host.text(a, [0, first.total], 0);
     if (!all || all.reading) return null;
-    return all.lines.map((l) => `${l.time}\t${l.text}\n`).join("");
+    return all.lines.map((l) => `${l.time}\t${l.text}${doubts(l) ? "\t!" : ""}\n`).join("");
   }
 
   async #copyText(): Promise<void> {
@@ -1237,12 +1243,18 @@ export class DecodePanel {
         const item = line.items[line.from[k]];
         const span = el("span", "char", c);
         if (item) {
+          span.classList.toggle("doubted", item.doubted);
           if (s && s.analysis === a && sameKey(item.key, s.key)) span.classList.add("picked");
           span.addEventListener("click", () => this.#host.go({ analysis: a, key: item.key, start: item.start, end: item.end, frameEnd: item.frameEnd }));
         }
         chars.append(span);
       });
       e.append(chars);
+      if (doubts(line)) {
+        const mark = el("span", "mark", "!");
+        mark.title = "The underlined text is in doubt: its track says why";
+        e.append(mark);
+      }
       shown.push(e);
     }
     spacer.replaceChildren(...shown);

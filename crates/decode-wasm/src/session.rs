@@ -1395,7 +1395,13 @@ impl Session {
                 let items: Vec<Json> = (items.into_iter())
                     .map(|id| {
                         let (start, end, frame_end) = self.position(a, id, &window);
-                        json!({"key": Key::from(id), "start": start, "end": end, "frameEnd": frame_end})
+                        json!({
+                            "key": Key::from(id),
+                            "start": start,
+                            "end": end,
+                            "frameEnd": frame_end,
+                            "doubted": l.doubted.contains(&id),
+                        })
                     })
                     .collect();
                 // A line's later rows carry no time: they go on from the row above.

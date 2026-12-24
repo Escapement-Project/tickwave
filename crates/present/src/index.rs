@@ -13,7 +13,7 @@ use escapement_tickwave_decode::{
 };
 use indexset::BTreeSet as Ranked;
 
-use crate::condition;
+use crate::{condition, doubted};
 
 /// The most ids the panel reads from its stores in a frame, taking in changes or reading a store
 /// in full, shared between its analyses: a millisecond's work or less where an id costs 100 to
@@ -30,13 +30,14 @@ const READERS_AT_MOST: usize = 32;
 const FIRST: Id = Id::new(KindId(0), Tick::MIN);
 
 /// A line of text: where it starts, the item and the byte in it its first character came from,
-/// and each character with its item.
+/// each character with its item, and which of those items' text is in doubt (`doubted`), in order.
 #[derive(Clone, Debug)]
 pub struct Line {
     pub start: Tick,
     pub at: (Id, usize),
     pub text: String,
     pub from: Vec<Id>,
+    pub doubted: Vec<Id>,
 }
 
 /// `lines` as rows of at most `columns` characters, as a panel that wide shows them: each row's
@@ -52,6 +53,12 @@ pub fn wrapped(lines: &[Line], columns: usize) -> Vec<(usize, usize)> {
 }
 
 impl Line {
+    /// Whether the text of any item its characters `part` came from is in doubt.
+    pub fn doubts(&self, part: Range<usize>) -> bool {
+        let part = part.start.min(self.from.len())..part.end.min(self.from.len());
+        !self.doubted.is_empty() && self.from[part].iter().any(|id| self.doubted.contains(id))
+    }
+
     /// The items its characters came from, each once in the order they first come, and each
     /// character's item by its place among them.
     pub fn items(&self) -> (Vec<Id>, Vec<usize>) {
@@ -162,7 +169,7 @@ impl Index {
             self.read = store.items().range((from, Unbounded)).next().is_none();
         }
         if let Some((first, last)) = joined {
-            self.join(store, &text, first, last);
+            self.join(store, schema, &text, first, last);
         }
         budget - left
     }
@@ -260,7 +267,14 @@ impl Index {
     /// Joins the text again from the last line starting before `first`, which holds the byte
     /// before `first`'s and so a carriage return that may wait on them, until a line starts past
     /// `last` where one started before: from there the lines are as they were.
-    fn join(&mut self, store: &Store, text: &[(KindId, FieldId)], first: Id, last: Id) {
+    fn join(
+        &mut self,
+        store: &Store,
+        schema: &Schema,
+        text: &[(KindId, FieldId)],
+        first: Id,
+        last: Id,
+    ) {
         let from = self
             .lines
             .partition_point(|l| l.at.0 < first)
@@ -273,6 +287,7 @@ impl Index {
         let aligned =
             |at: (Id, usize)| at.0 > last && after.binary_search_by(|l| l.at.cmp(&at)).is_ok();
         let mut j = Joiner {
+            schema,
             text,
             lines: Vec::new(),
             line: None,
@@ -315,11 +330,23 @@ fn texts(schema: &Schema) -> Vec<(KindId, FieldId)> {
 /// Joins items' text into lines: a newline ends a line, shown as `\n` with a carriage return
 /// before it dropped, and a line wraps at `LINE_AT_MOST` characters.
 struct Joiner<'a> {
+    schema: &'a Schema,
     text: &'a [(KindId, FieldId)],
     lines: Vec<Line>,
     line: Option<Line>,
-    /// A carriage return waiting on the next byte: dropped before a newline, else shown.
-    cr: Option<(Id, usize, Tick)>,
+    /// A carriage return waiting on the next byte: dropped before a newline, unless its item's
+    /// text is in doubt, else shown.
+    cr: Option<Byte>,
+}
+
+/// Where a byte of text came from: its item, its place in it, the item's start, and whether the
+/// item's text is in doubt.
+#[derive(Clone, Copy)]
+struct Byte {
+    id: Id,
+    n: usize,
+    start: Tick,
+    doubted: bool,
 }
 
 impl Joiner<'_> {
@@ -332,17 +359,22 @@ impl Joiner<'_> {
         aligned: &impl Fn((Id, usize)) -> bool,
     ) -> Option<(Id, usize)> {
         let &(_, f) = self.text.iter().find(|(k, _)| *k == item.id.kind)?;
-        let (id, start) = (item.id, item.start);
+        let from = Byte {
+            id: item.id,
+            n: 0,
+            start: item.start,
+            doubted: doubted(self.schema, item),
+        };
         match item.field(f).map(|x| &x.value) {
             Some(&Value::Word { value, .. }) if skip == 0 => {
-                self.byte(Some(value as u8), id, 0, start, aligned)
+                self.byte(Some(value as u8), from, aligned)
             }
             Some(Value::Bits { bytes, bits }) => {
                 let whole = (*bits as usize / 8).min(bytes.len());
                 (bytes[..whole].iter().enumerate().skip(skip))
-                    .find_map(|(n, &b)| self.byte(Some(b), id, n, start, aligned))
+                    .find_map(|(n, &b)| self.byte(Some(b), Byte { n, ..from }, aligned))
             }
-            Some(Value::Unknown { .. }) if skip == 0 => self.byte(None, id, 0, start, aligned),
+            Some(Value::Unknown { .. }) if skip == 0 => self.byte(None, from, aligned),
             _ => None,
         }
     }
@@ -350,20 +382,18 @@ impl Joiner<'_> {
     fn byte(
         &mut self,
         b: Option<u8>,
-        id: Id,
-        n: usize,
-        start: Tick,
+        from: Byte,
         aligned: &impl Fn((Id, usize)) -> bool,
     ) -> Option<(Id, usize)> {
-        if let Some((cid, cn, cstart)) = self.cr.take()
-            && b != Some(b'\n')
-            && let Some(at) = self.put("\\r", false, (cid, cn), cstart, aligned)
+        if let Some(cr) = self.cr.take()
+            && (b != Some(b'\n') || cr.doubted)
+            && let Some(at) = self.put("\\r", false, cr, aligned)
         {
             return Some(at);
         }
         let shown = match b {
             Some(b'\r') => {
-                self.cr = Some((id, n, start));
+                self.cr = Some(from);
                 return None;
             }
             Some(b'\n') => "\\n".to_owned(),
@@ -372,29 +402,33 @@ impl Joiner<'_> {
             Some(c) => format!("\\x{c:02x}"),
             None => "\u{b7}".to_owned(),
         };
-        self.put(&shown, b == Some(b'\n'), (id, n), start, aligned)
+        self.put(&shown, b == Some(b'\n'), from, aligned)
     }
 
     fn put(
         &mut self,
         shown: &str,
         ends: bool,
-        at: (Id, usize),
-        start: Tick,
+        from: Byte,
         aligned: &impl Fn((Id, usize)) -> bool,
     ) -> Option<(Id, usize)> {
+        let at = (from.id, from.n);
         if self.line.is_none() && aligned(at) {
             return Some(at);
         }
         let l = self.line.get_or_insert_with(|| Line {
-            start,
+            start: from.start,
             at,
             text: String::new(),
             from: Vec::new(),
+            doubted: Vec::new(),
         });
         for c in shown.chars() {
             l.text.push(c);
             l.from.push(at.0);
+        }
+        if from.doubted && l.doubted.last() != Some(&at.0) {
+            l.doubted.push(at.0);
         }
         if ends || l.from.len() >= LINE_AT_MOST {
             self.lines.extend(self.line.take());
@@ -404,8 +438,8 @@ impl Joiner<'_> {
 
     /// Shows a carriage return still waiting, and ends the last line.
     fn finish(&mut self) {
-        if let Some((id, n, start)) = self.cr.take() {
-            self.put("\\r", false, (id, n), start, &|_| false);
+        if let Some(cr) = self.cr.take() {
+            self.put("\\r", false, cr, &|_| false);
         }
         self.lines.extend(self.line.take());
     }
@@ -706,9 +740,12 @@ mod tests {
         }
     }
 
-    fn joined(store: &Store, schema: &Schema) -> Vec<(Tick, (Id, usize), String)> {
+    type Joined = (Tick, (Id, usize), String, Vec<Id>);
+
+    fn joined(store: &Store, schema: &Schema) -> Vec<Joined> {
         let text = texts(schema);
         let mut j = Joiner {
+            schema,
             text: &text,
             lines: Vec::new(),
             line: None,
@@ -719,7 +756,9 @@ mod tests {
         }
         j.finish();
         let lines = j.lines;
-        lines.into_iter().map(|l| (l.start, l.at, l.text)).collect()
+        (lines.into_iter())
+            .map(|l| (l.start, l.at, l.text, l.doubted))
+            .collect()
     }
 
     /// The index against the store read afresh.
@@ -786,7 +825,7 @@ mod tests {
             index
                 .lines
                 .iter()
-                .map(|l| (l.start, l.at, l.text.clone()))
+                .map(|l| (l.start, l.at, l.text.clone(), l.doubted.clone()))
                 .collect::<Vec<_>>(),
             joined(store, schema)
         );
@@ -820,6 +859,54 @@ mod tests {
         assert_eq!(text, ["a\\tb\\n", "\\r\\x1b\\x00"]);
     }
 
+    /// A byte whose item holds a value its schema calls wrong is in doubt, and so are a line's
+    /// return that would be dropped and a byte its track marks. One that holds another value isn't.
+    #[test]
+    fn a_byte_with_a_wrong_field_is_in_doubt() {
+        use escapement_tickwave_decode::{FieldDecl, name};
+        let schema = Schema::new(vec![
+            KindDecl::new("a")
+                .with_fields(vec![
+                    FieldDecl::new("b", FieldType::Word { bits: 8 }),
+                    FieldDecl::new("p", FieldType::Name(vec![name("ok"), name("bad")]))
+                        .with_wrong(1),
+                ])
+                .with_text(FieldId(0)),
+        ])
+        .with_reasons(["a reason"]);
+        let mut store = Store::with_keep(vec![Span { start: 0, end: 10 }]);
+        let sent = [
+            (b'a', 0),
+            (b'b', 1),
+            (b'\r', 1),
+            (b'\n', 0),
+            (b'\r', 0),
+            (b'\n', 0),
+        ];
+        let given = store.fill(&schema, None, |out| {
+            let mut marked = out.item(KindId(0), 0);
+            let why = escapement_tickwave_decode::Reason(0);
+            marked
+                .set(FieldId(0), Val::Word(b'?'.into()))
+                .set(FieldId(1), why);
+            marked.close(0);
+            for (at, (b, p)) in (1..).zip(sent) {
+                let mut item = out.item(KindId(0), at);
+                item.set(FieldId(0), Val::Word(u64::from(b)))
+                    .set(FieldId(1), Val::Name(p));
+                item.close(at);
+            }
+        });
+        given.unwrap();
+        let lines = joined(&store, &schema);
+        let of = |at| Id::new(KindId(0), at);
+        let said: Vec<_> = lines.iter().map(|l| (l.2.as_str(), &l.3[..])).collect();
+        assert_eq!(
+            said,
+            [("?ab\\r\\n", &[of(0), of(2), of(3)][..]), ("\\n", &[])]
+        );
+    }
+
     /// A line of two items, the first again at its end: each once, in the order they first come.
     #[test]
     fn a_lines_items_are_each_once_and_each_character_names_its_own() {
@@ -829,6 +916,7 @@ mod tests {
             at: (a, 0),
             text: "abcd".into(),
             from: vec![a, a, b, a],
+            doubted: vec![],
         };
         assert_eq!(line.items(), (vec![a, b], vec![0, 0, 1, 0]));
     }
@@ -843,6 +931,7 @@ mod tests {
             at: (id, 0),
             text: text.into(),
             from: vec![id; text.chars().count()],
+            doubted: vec![],
         };
         let lines = [line("abcdefg"), line("abc"), line("")];
         let rows = [(0, 0), (0, 3), (0, 6), (1, 0), (2, 0)];

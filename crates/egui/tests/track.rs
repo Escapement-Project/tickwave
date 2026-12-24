@@ -946,6 +946,14 @@ fn cjtag_frame_times() {
     }
 }
 
+/// The text the last frame copied.
+fn copied(h: &Harness<'_, PanelState>) -> Option<String> {
+    (h.output().platform_output.commands.iter()).find_map(|c| match c {
+        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+        _ => None,
+    })
+}
+
 /// A panel showing `item` as an item of the analysis `decoded[k]`, each analysis stacked on the
 /// one before it. The panel's state is the harness's.
 fn panel<'a>(
@@ -1162,12 +1170,6 @@ fn the_selected_items_citation_and_text_copy() {
         .find(|i| !i.links.is_empty() && i.end.is_some())
         .unwrap();
     let mut h = panel(&decoded, 1, access, map, &fixture());
-    let copied = |h: &Harness<'_, PanelState>| {
-        (h.output().platform_output.commands.iter()).find_map(|c| match c {
-            egui::OutputCommand::CopyText(t) => Some(t.clone()),
-            _ => None,
-        })
-    };
     let cite =
         escapement_tickwave_decode::citation(decoded[1].name, &decoded[1].schema, &access.id);
     let take = |h: &mut Harness<'_, PanelState>, item: &str| {
@@ -1443,12 +1445,6 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
         let t = map.axis_saturating(i.start);
         format!("{}.{:06}", t / 1_000_000, t % 1_000_000)
     };
-    let copied = |h: &Harness<'_, PanelState>| {
-        (h.output().platform_output.commands.iter()).find_map(|c| match c {
-            egui::OutputCommand::CopyText(t) => Some(t.clone()),
-            _ => None,
-        })
-    };
     let t = transfers(&decoded);
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
     h.get_by_label("List").click();
@@ -1583,6 +1579,18 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.run();
     assert_eq!(h.state().tab, Tab::Text);
     h.get_by_label_contains("  hi\\n");
+    // As copied, a line holding a byte its decoder couldn't know ends in a mark.
+    h.get_by_label("⋯").click();
+    h.run();
+    h.get_by_label("Copy the text").click();
+    h.step();
+    let copy = copied(&h).expect("copies the text");
+    let lines: Vec<&str> = copy
+        .lines()
+        .map(|l| l.split_once('\t').unwrap().1)
+        .collect();
+    assert_eq!(lines, ["hi\\n", "ok\\n", "\u{b7}z\\x15\t!"]);
+    h.run();
     let ok = h.get_by_label_contains("  ok\\n").rect();
     h.get_by_label_contains("  \u{b7}z\\x15");
     // Across "ok\n", the pointer lights each character's byte in turn; a click selects one.

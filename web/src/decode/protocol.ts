@@ -651,12 +651,19 @@ export interface TextPage {
   readonly total: number;
   /** Why it shows no lines, where it shows none. */
   readonly says: string | null;
-  /** Each line's items once, with their spans, and each character's item by its place among them. */
+  /** Each line's items once, with their spans and whether their text is in doubt, as a byte's whose
+   * parity is wrong is, and each character's item by its place among them. */
   readonly lines: readonly {
     readonly start: number;
     readonly time: string;
     readonly text: string;
-    readonly items: readonly { readonly key: ItemKey; readonly start: number | null; readonly end: number | null; readonly frameEnd: number | null }[];
+    readonly items: readonly {
+      readonly key: ItemKey;
+      readonly start: number | null;
+      readonly end: number | null;
+      readonly frameEnd: number | null;
+      readonly doubted: boolean;
+    }[];
     readonly from: readonly number[];
   }[];
 }
