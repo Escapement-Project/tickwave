@@ -30,6 +30,15 @@ export function parseTime(text: string): TimeSpec | null {
   return { seconds: { mantissa: sign ? -mantissa : mantissa, exp: e - frac.length } };
 }
 
+/** A time typed in place of `shown`, a readout's: as `parseTime` reads it, but a number alone is in
+ * the unit `shown` has, not in ticks. Null too for a number alone where `shown` has none. */
+export function typedTime(text: string, shown: string): TimeSpec | null {
+  const t = text.trim().replaceAll("−", "-");
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return parseTime(t);
+  const unit = /[a-zµμ]+$/i.exec(shown)?.[0];
+  return unit ? parseTime(`${t} ${unit}`) : null;
+}
+
 /** Seconds to ticks, rounded to the nearest tick, halves away from zero. */
 export function secondsToTicks(s: Seconds, timebase: Ratio): number {
   // s.mantissa × 10^exp × num / den

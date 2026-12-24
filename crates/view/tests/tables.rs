@@ -382,6 +382,11 @@ fn time() {
                 json!({"seconds": {"mantissa": s.mantissa.to_string(), "exp": s.exp}})
             }
         },
+        "typed_time" => {
+            let text = |k: &str| a[k].as_str().unwrap();
+            let typed = time::typed_time(text("text"), text("shown"));
+            json!(typed.and_then(|t| time::to_ticks(&t, ratio(&a["timebase"]))))
+        }
         other => panic!("time has no {other}"),
     });
 }

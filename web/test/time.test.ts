@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTime, toTicks } from "../src/time.ts";
+import { parseTime, toTicks, typedTime } from "../src/time.ts";
 import { channelsText, DEFAULT_PAD, parseChannels, parsePad, parseScale, parseSeries, parseSweep, parseWindow } from "../src/attributes.ts";
 import { ratio, runTable } from "./tables.ts";
 
@@ -16,6 +16,10 @@ runTable("time", {
     return toTicks(t, ratio(a.timebase));
   },
   parse_time: (a) => parseTime(a.text),
+  typed_time: (a) => {
+    const t = typedTime(a.text, a.shown);
+    return t && toTicks(t, ratio(a.timebase));
+  },
 });
 
 test("attributes", () => {
