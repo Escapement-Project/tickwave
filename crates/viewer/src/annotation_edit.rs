@@ -1161,7 +1161,7 @@ impl Document {
             Op::Move { from, to } => After::Moved { from, to },
             Op::Remove { .. } => After::Removed,
             Op::Decode { .. } => After::Decoders,
-            Op::Start { .. } => After::Other,
+            Op::Start { .. } | Op::View { .. } => After::Other,
         };
         self.start(ctx, op, after);
     }
