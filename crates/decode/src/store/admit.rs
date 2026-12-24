@@ -121,8 +121,9 @@ impl Made {
         }
     }
 
-    /// Takes what `r` adds, held to its kind and to what the item has.
-    #[inline]
+    /// Takes what `r` adds, held to its kind and to what the item has. Always inlined: every item
+    /// comes through here, and left to the compiler, that turned on code elsewhere in the crate.
+    #[inline(always)]
     fn add(&mut self, s: &Schema, to: &Resolved, b: &Batch, r: &ItemRec) -> Result<(), ItemFault> {
         let k = r.id.kind;
         let kind = s.kind(k).ok_or(Mismatch::Kind(k))?;
@@ -336,7 +337,7 @@ impl Store {
             return Err(format!("{:?} is there already", r.id));
         }
         match self.admit(schema, &to, &mut b, &mut seen, false) {
-            (_, Some((id, why))) => Err(format!("{id:?}: {why}")),
+            (_, Some((k, why))) => Err(format!("{:?}: {why}", b.items[k].id)),
             _ => Ok(()),
         }
     }
@@ -351,7 +352,7 @@ impl Store {
         b: &mut Batch,
         seen: &mut Seen,
         whole: bool,
-    ) -> (usize, Option<(Id, ItemFault)>) {
+    ) -> (usize, Option<(usize, ItemFault)>) {
         self.log.start_batch();
         let mut checked = std::mem::take(&mut self.checked);
         let done = self.admit_checked(s, to, b, seen, whole, &mut checked);
@@ -367,7 +368,7 @@ impl Store {
         seen: &mut Seen,
         whole: bool,
         checked: &mut Checked,
-    ) -> (usize, Option<(Id, ItemFault)>) {
+    ) -> (usize, Option<(usize, ItemFault)>) {
         let mut from = 0;
         while from < b.items.len() {
             // An item's parts come right before it, nested ones before those that hold them.
@@ -378,7 +379,7 @@ impl Store {
                 None => Err((at - 1, Refused::ParentNotOpen.into())),
             };
             if let Err((k, why)) = fits {
-                return (from, Some((b.items[k].id, why)));
+                return (from, Some((k, why)));
             }
             for (k, made) in (from..).zip(checked.items.drain(..)) {
                 self.take_item(s, b, k, made, whole);

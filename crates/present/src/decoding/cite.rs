@@ -11,7 +11,7 @@
 use std::ops::Range;
 
 use super::{Record, Running};
-use escapement_tickwave_decode::{AnalysisId, Host, Id, Item, Span, Tick, WindowId};
+use escapement_tickwave_decode::{AnalysisId, Host, Id, Item, Span, StoppedAt, Tick, WindowId};
 use escapement_tickwave_view::format::annotations::{Annotation, Citation, Pending};
 
 /// A sidecar's alias of a decoded item, as the decode resolves it.
@@ -99,10 +99,10 @@ pub enum Cited {
     Missing(String),
 }
 
-/// Whether analysis `a`'s forward run will start no item before tick `t` of its timeline: it has
-/// finished, or its start frontier is at or past `t`. An item starts at or before its anchor.
+/// Whether analysis `a`'s forward run will start no item before tick `t` of its timeline: it is
+/// over, or its start frontier is at or past `t`. An item starts at or before its anchor.
 fn started_past(host: &Host, a: AnalysisId, t: Tick) -> bool {
-    host.finished(a).is_some() || host.start_frontier(a) >= t
+    host.over(a) || host.start_frontier(a) >= t
 }
 
 impl Running {
@@ -427,9 +427,13 @@ impl Running {
         if record && let Record::Read { reading, .. } = &self.record {
             reading.close_summaries(&mut self.host, w);
         }
-        let items = self.host.window_run(w, a)?.store().items();
+        let run = self.host.window_run(w, a)?;
+        let items = run.store().items();
         let state = match items.get(&id) {
             Some(item) if item.end.is_some() => Some(self.current(c, k, item, &[items], record)),
+            item if let Some(why) = self.stopped_short(k, id, item, run.stopped()) => {
+                Some(Cited::Missing(why))
+            }
             Some(_) => None,
             None => Some(Cited::Missing(
                 if record {
@@ -527,6 +531,9 @@ impl Running {
         let kept = self.host.store(a).items();
         match kept.get(&id) {
             Some(item) if item.end.is_some() => return self.current(c, k, item, &[kept], false),
+            item if let Some(why) = self.stopped_short(k, id, item, self.host.stopped(a)) => {
+                return Cited::Missing(why);
+            }
             Some(_) => {
                 return Cited::Pending(
                     "the pass with these settings holds its item open; it hasn't closed yet".into(),
@@ -542,6 +549,21 @@ impl Running {
         Cited::Pending(format!(
             "the pass with these settings hasn't reached it; decode record {why}"
         ))
+    }
+
+    /// Why lane `k` has no item `id` closed, where that is because its decoder stopped at `stop`:
+    /// with `item` still open, or before it came to the item's anchor.
+    fn stopped_short(
+        &self,
+        k: usize,
+        id: Id,
+        item: Option<&Item>,
+        stop: Option<&StoppedAt>,
+    ) -> Option<String> {
+        let stop = stop.filter(|s| item.is_some() || s.at <= id.anchor)?;
+        let what = if item.is_some() { "it closed" } else { "it" };
+        let (name, when) = (&self.lanes[k].name, self.stopped_when(k, stop));
+        Some(format!("{name} stopped before {what}, at {when}"))
     }
 
     /// Alias `c` resolved with `item`, of lane `k`, a linked item its label reads found among

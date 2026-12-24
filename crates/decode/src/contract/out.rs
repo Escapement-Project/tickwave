@@ -106,6 +106,8 @@ impl Range {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ItemRec {
     pub id: Id,
+    /// The tick of the frame that gave it.
+    pub given: Tick,
     /// The host puts back the parent and start of an item an earlier frame opened.
     pub parent: Option<Id>,
     pub start: Tick,
@@ -265,6 +267,8 @@ impl Ids {
 pub struct Out<'a> {
     batch: &'a mut Batch,
     ids: &'a mut Ids,
+    /// The frame's tick.
+    at: Tick,
     /// Where what the frame emits may start, at the earliest.
     floor: Tick,
     pub(super) broke: Option<Breach>,
@@ -294,7 +298,7 @@ impl Out<'_> {
             ids: self.ids,
             floor: self.floor,
             broke: &mut self.broke,
-            rec: ItemRec::new(id, None, start, opens),
+            rec: ItemRec::new(id, self.at, None, start, opens),
         };
         if opens {
             item.starts(start);
@@ -306,9 +310,10 @@ impl Out<'_> {
 }
 
 impl ItemRec {
-    fn new(id: Id, parent: Option<Id>, start: Tick, opens: bool) -> Self {
+    fn new(id: Id, given: Tick, parent: Option<Id>, start: Tick, opens: bool) -> Self {
         Self {
             id,
+            given,
             parent,
             start,
             opens,
@@ -434,7 +439,7 @@ impl Draft<'_> {
             broke: self.broke,
             rec: ItemRec {
                 inside: true,
-                ..ItemRec::new(id, Some(self.rec.id), start, true)
+                ..ItemRec::new(id, self.rec.given, Some(self.rec.id), start, true)
             },
         }
     }
@@ -492,6 +497,7 @@ impl<'a> Giving<'a> {
             out: Out {
                 batch,
                 ids,
+                at: Tick::MIN,
                 floor: Tick::MIN,
                 broke: None,
             },
@@ -508,7 +514,7 @@ impl<'a> Giving<'a> {
         floor: Tick,
         f: impl FnOnce(&mut Out<'_>) -> Option<Tick>,
     ) -> Result<bool, Broke> {
-        self.out.floor = floor;
+        (self.out.at, self.out.floor) = (at, floor);
         let held = f(&mut self.out);
         if held.is_some_and(|t| t < floor) {
             self.out.broke.get_or_insert(Breach::Back);
