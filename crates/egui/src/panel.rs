@@ -58,6 +58,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Layout, Modifiers,
     Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
@@ -66,7 +67,7 @@ use egui::{
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
 use escapement_tickwave_present::decoding::{Listing, list_empty, span_says, text_empty};
 use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
-use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row};
+use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row, wrapped};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
@@ -355,6 +356,8 @@ pub struct Panel<'a> {
     /// Under the plot, this many points tall; else beside it.
     under: Option<f32>,
     timebase: Ratio,
+    /// The recording's length, in the axis's ticks: as wide as an item's time gets.
+    length: i64,
     /// What the List can list besides the window.
     spans: Option<Spans<'a>>,
 }
@@ -365,6 +368,12 @@ impl<'a> Panel<'a> {
     pub const COLLAPSED: f32 = CONTROL;
     /// The least width a plot keeps beside an open panel, in points.
     pub const PLOT_AT_LEAST: f32 = 480.0;
+
+    /// How wide a panel is beside a plot, of the `available` points they share: a third, from 360
+    /// to 480, as the web view's is.
+    pub fn width_beside(available: f32) -> f32 {
+        (available / 3.0).round().clamp(360.0, 480.0)
+    }
 
     /// `timebase` gives the ticks of the recording's axis, which each analysis's map places its
     /// items on.
@@ -382,8 +391,15 @@ impl<'a> Panel<'a> {
             width,
             under: None,
             timebase,
+            length: i64::MAX / 2,
             spans: None,
         }
+    }
+
+    /// The recording's length, in the axis's ticks: the rows keep room for a time that long.
+    pub(crate) fn length(mut self, ticks: i64) -> Self {
+        self.length = ticks;
+        self
     }
 
     /// What the List can list besides the window, for its "Items over" dropdown.
@@ -945,17 +961,22 @@ impl<'a> Panel<'a> {
         if let (Some(k), Some(dx)) = (kind, at.kind) {
             painter.text(x(dx), Align2::LEFT_CENTER, k, labels.clone(), p.ink_2);
         }
-        painter.text(
-            x(at.label),
-            Align2::LEFT_CENTER,
-            label,
-            labels.clone(),
-            p.ink,
-        );
+        let mut right = rect.right() - 4.0;
         if marked {
-            let right = pos2(rect.right() - 4.0, y);
-            painter.text(right, Align2::RIGHT_CENTER, "!", labels, p.attention_ink);
+            let at = pos2(right, y);
+            let mark = painter.text(
+                at,
+                Align2::RIGHT_CENTER,
+                "!",
+                labels.clone(),
+                p.attention_ink,
+            );
+            right = mark.left() - 12.0;
         }
+        let mut job = LayoutJob::simple_singleline(label, labels, p.ink);
+        job.wrap = TextWrapping::truncate_at_width(right - x(at.label).x);
+        let label = painter.layout_job(job);
+        painter.galley(x(at.label) - vec2(0.0, label.size().y / 2.0), label, p.ink);
         if response.clicked() {
             *go = Some((a, item.id));
         }
@@ -968,14 +989,16 @@ impl<'a> Panel<'a> {
         galley.size().x
     }
 
-    /// Where a row of analysis `a`'s text starts: past a time with the most figures.
+    /// Where a row of analysis `a`'s text starts: past the widest time.
     fn label_at(&self, ui: &Ui, a: usize) -> f32 {
-        let widest = ui.painter().layout_no_wrap(
-            self.time(a, Tick::MAX / 2),
-            self.palette.figures.clone(),
-            self.palette.ink,
-        );
-        widest.size().x + 12.0
+        let step = self.analyses[a].map.m();
+        self.wide(ui, format_interval(self.length, self.timebase, step)) + 16.0
+    }
+
+    /// How wide `text` is in figures.
+    fn wide(&self, ui: &Ui, text: String) -> f32 {
+        let (font, ink) = (self.palette.figures.clone(), self.palette.ink);
+        ui.painter().layout_no_wrap(text, font, ink).size().x
     }
 
     fn text_tab(&mut self, ui: &mut Ui, lit: &mut Option<Span>, go: &mut Option<(usize, Id)>) {
@@ -1036,7 +1059,11 @@ impl<'a> Panel<'a> {
             return;
         }
         let label_at = self.label_at(ui, chosen);
+        // A line longer than the panel goes on in the rows under it.
+        let room = ui.available_width() - label_at - ui.spacing().scroll.allocated_width() - 4.0;
+        let columns = (room * 32.0 / self.wide(ui, "\\xff".repeat(8))).max(8.0) as usize;
         let lines = index.lines();
+        let rows = wrapped(lines, columns);
         let mut scroll = (ScrollArea::vertical())
             .auto_shrink(false)
             .id_salt(("panel text", chosen));
@@ -1072,14 +1099,15 @@ impl<'a> Panel<'a> {
                         .map(|(_, by)| by)
                 });
                 if let Some(by) = by {
-                    let most = (lines.len() as f32 * (ROW + gap) - gap - view).max(0.0);
+                    let most = (rows.len() as f32 * (ROW + gap) - gap - view).max(0.0);
                     scroll = scroll.vertical_scroll_offset((offset + by).clamp(0.0, most));
                 }
             }
             let mut clicked = false;
-            let out = scroll.show_rows(ui, ROW, lines.len(), |ui, range| {
-                for line in &lines[range] {
-                    clicked |= self.text_row(ui, chosen, line, label_at, lit, go);
+            let out = scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
+                for &(k, at) in &rows[range] {
+                    let part = at..at + columns;
+                    clicked |= self.text_row(ui, chosen, &lines[k], part, label_at, lit, go);
                 }
             });
             let viewed = (out.state.clamped_offset().y, out.inner_rect.height());
@@ -1094,13 +1122,16 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// One line of text after its start: the character under the pointer lights its item's
-    /// span, and a click selects that item. It takes clicks, not the focus; whether it was clicked.
+    /// The characters `part` of a line of text, the first after the line's start: the character
+    /// under the pointer lights its item's span, and a click selects that item. It takes clicks,
+    /// not the focus; whether it was clicked.
+    #[expect(clippy::too_many_arguments, reason = "each is the row's own")]
     fn text_row(
         &self,
         ui: &mut Ui,
         a: usize,
         line: &Line,
+        part: Range<usize>,
         label_at: f32,
         lit: &mut Option<Span>,
         go: &mut Option<(usize, Id)>,
@@ -1108,19 +1139,28 @@ impl<'a> Panel<'a> {
         let p = self.palette;
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::CLICK);
-        let time = self.time(a, line.start);
-        let named = format!("{time}  {}", line.text);
+        let text: String = line
+            .text
+            .chars()
+            .skip(part.start)
+            .take(part.len())
+            .collect();
+        let time = (part.start == 0).then(|| self.time(a, line.start));
+        let named = match &time {
+            Some(time) => format!("{time}  {text}"),
+            None => text.clone(),
+        };
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let painter = ui.painter_at(rect);
         let y = rect.center().y;
         painter.text(
             pos2(rect.left() + 4.0, y),
             Align2::LEFT_CENTER,
-            time,
+            time.unwrap_or_default(),
             p.figures.clone(),
             p.ink_2,
         );
-        let galley = painter.layout_no_wrap(line.text.clone(), p.figures.clone(), p.ink);
+        let galley = painter.layout_no_wrap(text, p.figures.clone(), p.ink);
         let origin = pos2(rect.left() + label_at, y - galley.size().y / 2.0);
         let under = response.hover_pos().and_then(|q| {
             let placed = galley.rows.first()?;
@@ -1137,7 +1177,7 @@ impl<'a> Panel<'a> {
         if let Some((k, cell)) = under
             && let Some(item) = line
                 .from
-                .get(k)
+                .get(part.start + k)
                 .and_then(|id| self.analyses[a].store.items().get(id))
         {
             painter.rect_filled(cell, 0.0, p.wash);

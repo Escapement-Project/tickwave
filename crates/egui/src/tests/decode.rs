@@ -2689,6 +2689,8 @@ struct Configuring {
     add: bool,
     /// The graph's `names`.
     names: Vec<(usize, &'static str)>,
+    /// How wide the panel is, beside the plot.
+    beside: f32,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
@@ -2742,7 +2744,7 @@ fn configured_on(
                     .names(&v.names)
                     .motion(v.motion)
                     .decoded(&v.decode, &mut v.decoded)
-                    .panel(Place::Beside(480.0));
+                    .panel(Place::Beside(v.beside));
                 if let Some((a, b)) = v.cursors {
                     g = g.cursors(a, b);
                 }
@@ -2772,6 +2774,7 @@ fn configured_on(
                 motion: true,
                 add: false,
                 names: vec![],
+                beside: 480.0,
             },
         )
 }
@@ -5619,8 +5622,8 @@ const RX: (&str, &[&str]) = ("ok, go on\r\n", &["  ok, go on\\n"]);
 const UART_END: i64 = 2_700_000;
 
 /// A UART's two lines at 115,200 baud, 8 data bits, no parity and 1 stop bit, on 1 ns ticks: TX's
-/// text from 100 µs on, and RX's from 1.5 ms.
-fn uart_lines() -> Vec<u8> {
+/// text, `tx`, from 100 µs on, and RX's from 1.5 ms; the recording ends at `end`.
+fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
@@ -5637,7 +5640,7 @@ fn uart_lines() -> Vec<u8> {
     )
     .unwrap();
     let mut edges = vec![];
-    for (c, from, text) in [(0, 100_000, TX.0), (1, 1_500_000, RX.0)] {
+    for (c, from, text) in [(0, 100_000, tx), (1, 1_500_000, RX.0)] {
         // Each byte's start bit, its data from the least significant bit on, and its stop bit.
         let frames = text.bytes().map(|b| u16::from(b) << 1 | 1 << 9);
         let bits = frames.flat_map(|f| (0..10).map(move |k| f >> k & 1 == 1));
@@ -5654,21 +5657,22 @@ fn uart_lines() -> Vec<u8> {
         w.edge(c, t).unwrap();
     }
     let mut file = w.take_output();
-    file.extend(
-        w.finish(UART_END, &[UART_END; 2], Finish::default())
-            .unwrap()
-            .tail,
-    );
+    file.extend(w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
     file
 }
 
 /// `uart_lines` open with nothing decoded yet, and the folder that holds its file while it is kept.
 fn uart() -> (Harness<'static, Configuring>, tempfile::TempDir) {
+    uart_sending(TX.0, UART_END)
+}
+
+/// `uart`, its TX sending `tx`, its recording ending at `end`.
+fn uart_sending(tx: &str, end: i64) -> (Harness<'static, Configuring>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("uart.tickwave");
-    std::fs::write(&path, uart_lines()).unwrap();
+    std::fs::write(&path, uart_lines(tx, end)).unwrap();
     let options = DecodeOptions::default();
-    let mut h = configured_on(path, vec![0, 1], "", 0..UART_END, options, 1.0 / 4.0);
+    let mut h = configured_on(path, vec![0, 1], "", 0..end, options, 1.0 / 4.0);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
@@ -5765,4 +5769,91 @@ fn the_uart_preset_adds_a_track_for_each_direction() {
         h.state_mut().decoded.panel.texted = Some(k);
         reads_as(&mut h, sent);
     }
+}
+
+/// Every text drawn in the panel that crosses its right edge, or comes within 2 points of
+/// another.
+fn cut_or_crowded(h: &Harness<'_, Configuring>) -> Vec<String> {
+    use egui::epaint::Shape;
+    let left = 1400.0 - h.state().beside;
+    let texts: Vec<_> = (h.output().shapes.iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.pos.x >= left && !t.galley.text().is_empty() => Some((
+                t.galley.text().to_owned(),
+                t.galley.mesh_bounds.translate(t.pos.to_vec2()),
+                s.clip_rect,
+            )),
+            _ => None,
+        })
+        .filter(|(_, r, clip)| r.intersects(*clip))
+        .collect();
+    let mut wrong = vec![];
+    for (k, (text, r, clip)) in texts.iter().enumerate() {
+        if r.right() > clip.right() {
+            wrong.push(format!("{text:?} cut"));
+        }
+        for (other, o, _) in &texts[k + 1..] {
+            if r.expand(1.0).intersects(o.expand(1.0)) {
+                wrong.push(format!("{text:?} against {other:?}"));
+            }
+        }
+    }
+    wrong
+}
+
+/// A label longer than its row's room in the List ends there, clear of the mark at its right.
+#[test]
+fn a_long_label_in_the_list_ends_within_its_row() {
+    let mut h = configuring(SWD, 378_800_000..379_100_000);
+    h.state_mut().beside = 360.0;
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.run_steps(3);
+    let drawn = super::texts_of(&h.output().shapes);
+    assert!(
+        drawn.iter().any(|t| t.starts_with("Turnaround and ack")),
+        "a label longer than its room: {drawn:?}"
+    );
+    assert_eq!(cut_or_crowded(&h), [""; 0]);
+    // ADIv5's, one of them marked, in a panel too narrow for it.
+    h.state_mut().beside = 280.0;
+    h.state_mut().decoded.panel.listed = Some(1);
+    h.run_steps(3);
+    let drawn = super::texts_of(&h.output().shapes);
+    assert!(drawn.iter().any(|t| t == "!"), "{drawn:?}");
+    assert_eq!(cut_or_crowded(&h), [""; 0]);
+}
+
+/// A line of text longer than the panel goes on in the rows under it, whose first alone has its
+/// time, and none of it is cut.
+#[test]
+fn a_long_line_of_text_goes_on_in_the_rows_under_it() {
+    let sent = "a line too long for a panel this wide goes on under it, no word of it lost\n";
+    let (mut h, _dir) = uart_sending(sent, 7_000_000);
+    h.state_mut().beside = 360.0;
+    super::take_from_list(&mut h, "UART");
+    choose_line(&mut h, "TX");
+    h.get_by_label("Save").click();
+    stepped(&mut h, "decoded", finished);
+    reads_as(&mut h, &["100"]);
+    assert_eq!(cut_or_crowded(&h), [""; 0]);
+    let drawn: Vec<(String, egui::Pos2)> = (h.output().shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
+            _ => None,
+        })
+        .filter(|(t, _)| !t.is_empty())
+        .collect();
+    let first = (drawn.iter())
+        .position(|(t, _)| t.starts_with("a line"))
+        .expect("the line's first row");
+    let rows = &drawn[first..first + 3];
+    let text: String = rows.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(text.starts_with(&sent.replace('\n', "\\n")), "{rows:?}");
+    // The second row's first character lights its own byte.
+    h.hover_at(rows[1].1 + egui::vec2(2.0, 4.0));
+    h.run_steps(2);
+    let lit = h.state().decoded.panel.lit.expect("a byte lit");
+    let byte = rows[0].0.chars().count() as i64;
+    assert_eq!(lit.start, 100_000 + byte * 10 * 1_000_000_000 / 115_200);
 }

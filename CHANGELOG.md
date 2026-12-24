@@ -87,6 +87,11 @@ channel in a capture's list, or the one a page's `names` gives it, and the last 
 counts: `top.SDA` is SDA. Where one input still needs a channel and one channel is left, it starts
 there. For Rust hosts, `Recipe::on_channels` takes the name each channel shows under.
 
+In the native viewer, the panel's List and Text stay inside the panel. A label too long for its row
+ends in "…", and a long line of text goes on in the rows under it. Beside the plot, the panel takes a
+third of the window, from 360 to 480 points, as a page's does. For Rust hosts, `Panel::width_beside`
+gives that width.
+
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 

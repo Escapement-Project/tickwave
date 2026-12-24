@@ -39,6 +39,18 @@ pub struct Line {
     pub from: Vec<Id>,
 }
 
+/// `lines` as rows of at most `columns` characters, as a panel that wide shows them: each row's
+/// line, by its place, and which of the line's characters it starts with. An empty line has a row
+/// too.
+pub fn wrapped(lines: &[Line], columns: usize) -> Vec<(usize, usize)> {
+    let columns = columns.max(1);
+    let rows = |(k, l): (usize, &Line)| {
+        let n = l.from.len().div_ceil(columns).max(1);
+        (0..n).map(move |row| (k, row * columns))
+    };
+    lines.iter().enumerate().flat_map(rows).collect()
+}
+
 impl Line {
     /// The items its characters came from, each once in the order they first come, and each
     /// character's item by its place among them.
@@ -819,6 +831,23 @@ mod tests {
             from: vec![a, a, b, a],
         };
         assert_eq!(line.items(), (vec![a, b], vec![0, 0, 1, 0]));
+    }
+
+    /// A line longer than a row goes on in the rows under it, one that just fits has the one row,
+    /// and an empty line keeps its own.
+    #[test]
+    fn a_long_line_goes_on_in_the_rows_under_it() {
+        let id = Id::new(KindId(0), 10);
+        let line = |text: &str| Line {
+            start: 10,
+            at: (id, 0),
+            text: text.into(),
+            from: vec![id; text.chars().count()],
+        };
+        let lines = [line("abcdefg"), line("abc"), line("")];
+        let rows = [(0, 0), (0, 3), (0, 6), (1, 0), (2, 0)];
+        assert_eq!(wrapped(&lines, 3), rows);
+        assert_eq!(wrapped(&lines, usize::MAX), [(0, 0), (1, 0), (2, 0)]);
     }
 
     #[test]

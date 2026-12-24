@@ -20,7 +20,7 @@ use escapement_tickwave_present::decoding::{
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
     END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
-    every_cell, hover, label, part_texts, spans, summary_rows, unknown_end,
+    every_cell, hover, label, part_texts, spans, summary_rows, unknown_end, wrapped,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -1379,15 +1379,8 @@ impl Session {
             return reading;
         }
         let all = index.lines();
-        // Each line as rows of `columns` characters at most, as the panel is wide: a row is a
-        // line's chunk, by its line and its first character.
         let columns = if columns == 0 { usize::MAX } else { columns };
-        let rows: Vec<(usize, usize)> = (all.iter().enumerate())
-            .flat_map(|(k, l)| {
-                let n = l.text.chars().count();
-                (0..n.div_ceil(columns).max(1)).map(move |c| (k, c * columns))
-            })
-            .collect();
+        let rows = wrapped(all, columns);
         let tb = r.recording.timebase();
         // Asked past the end, or backwards, it answers no lines, as `list` answers no rows.
         let from = lines.start.min(rows.len());

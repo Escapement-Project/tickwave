@@ -1966,7 +1966,9 @@ fn panel(
         step: &mut step,
         back,
     };
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase).spans(spans);
+    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase)
+        .length(r.recording.length())
+        .spans(spans);
     let response = ui.add(match under {
         Some(h) => p.under(h),
         None => p,
