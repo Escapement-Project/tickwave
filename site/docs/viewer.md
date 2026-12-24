@@ -290,8 +290,21 @@ The readout under the view gives each channel of the row as its own, as it does 
   too. With the view focused, Enter places them at the middle of the view, and Shift+Enter places
   cursor B there, or A if none is placed. On a view with decoded tracks, Enter selects a decoded
   item instead ([Selecting an item](#selecting-an-item)).
-- **A span.** Drag along the time axis to select a span, or hold Shift and drag anywhere on the
-  plot. The plot tells you so as the pointer comes onto the axis, until you've done it once.
+- **Moving a cursor.** Drag it by its line, or by its flag on the time axis. It snaps to the edges
+  of the row the pointer is on, or of any row when you hold it by the flag. Escape puts it back. On
+  a touch screen, drag the flag.
+- **From edge to edge.** With the view focused, full stop takes cursor A to the next edge, and comma
+  to the one before. `>` and `<` do the same for cursor B, which starts from A if it isn't placed.
+  They follow the channel you last placed or dragged a cursor on, or the first digital one, and the
+  plot names it. To follow another one by keyboard, press Tab until you reach that row's lower edge,
+  then press them there. The view moves along when the next edge is off screen, however far away it
+  is.
+- **Going to a time.** Click a cursor's time in the readout and type another, such as `12.4 ms`, then
+  press Enter. The cursor goes there and the view follows. A number alone is in the unit the time
+  had.
+- **A span.** Drag along the time axis, beside a cursor's flag, to select a span, or hold Shift and
+  drag anywhere on the plot. The plot tells you so as the pointer comes onto the axis, until you've
+  done it once.
 - **Clear.** Clear, at the end of the readout's first line, removes the cursors and the selection,
   and so does Escape.
 
@@ -717,7 +730,7 @@ occurrence.
   at the new zoom once you stop.
 - **Home**, or Fit the window around each occurrence in the ⋯ menu, shows the whole window again,
   and each analog trace's whole range.
-- **Cursors and spans** are placed as on the timeline, but a cursor doesn't snap to an edge. They
+- **Cursors and spans** are placed as on the timeline, but a cursor doesn't snap to an edge, and stays where you put it. They
   measure time from the anchor: the readout gives cursors A and B from the anchor and B − A, and a
   span's start and end from the anchor and its duration.
 - **The analog row's scale** zooms and moves as an overlaid row's does. Enter or a double click
@@ -780,10 +793,13 @@ keys for a few seconds.
 | The plot | Home | show the whole capture, and every analog channel's whole range |
 | The plot | Enter | place cursors A and B at the middle of the view; on a view with decoded tracks, select the item under cursor A |
 | The plot | Shift+Enter | place cursor B at the middle of the view, or A where none is placed |
+| The plot | . , | take cursor A to the next edge, or the one before |
+| The plot | > < | take cursor B to the next edge, or the one before |
 | The plot | Escape | clear the cursors and the selection |
 | A row's lower edge | ↑ ↓ | make the row shorter or taller; with Shift, by bigger steps |
 | A row's lower edge | Home, End | give the row its least or its greatest height |
 | A row's lower edge | Enter | give the row its default height |
+| A row's lower edge | . , > < | take a cursor along that row's edges |
 | An analog scale | ↑ ↓ | move the values; with Shift, by bigger steps |
 | An analog scale | + − | zoom the values in or out |
 | An analog scale | Enter | fit the values in view |
@@ -804,7 +820,8 @@ beside the plot. It reaches each decoded track's name after the rows' lower edge
 then its ⋯.
 
 A persistence view's plot takes the same keys, inside the window around each occurrence. There,
-Home shows that whole window, with each analog trace's whole range, and Enter only places cursors.
+Home shows that whole window, with each analog trace's whole range, Enter only places cursors, and
+no key steps them along edges.
 
 ## What a reading can be trusted to
 
