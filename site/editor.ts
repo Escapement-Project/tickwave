@@ -110,6 +110,16 @@ class EditWorker {
   }
 }
 
+/** `text`, a sidecar's hand-written file, with `edit` made. */
+export async function edited(text: string, edit: Edit): Promise<string> {
+  const worker = new EditWorker();
+  try {
+    return (await worker.run(text, edit)).text;
+  } finally {
+    worker.end();
+  }
+}
+
 /** A new hand-written file for the recording named `recording` whose content id is `id`, holding
  * `notes` and `tables` in order. */
 export async function newSidecar(recording: string, id: string, notes: readonly Fields[], tables: readonly Analysis[]): Promise<string> {

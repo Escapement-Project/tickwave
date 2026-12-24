@@ -1,6 +1,6 @@
-// The notes made on a capture converted on the Open page, and its decoders, carried into the
-// sidecar of the recording Save writes from it. Apart from the page, so tests run it without the
-// elements.
+// The notes made on a capture converted on the Open page, its decoders, and how its view stands,
+// carried into the sidecar of the recording Save writes from it. Apart from the page, so tests run it
+// without the elements.
 
 import type { Analysis } from "../web/src/annotations.ts";
 import type { Fields } from "../web/src/convert/protocol.ts";
@@ -70,6 +70,45 @@ export function rescale(t: number, from: Axis["timebase"], to: Axis["timebase"])
   return Number(neg ? -q : q);
 }
 
+/** Where a tick of `from` lies on `to`: at the same source time, at `to`'s rate. */
+function ticker(from: Axis, to: Axis): (t: number) => number {
+  // How many ticks after `to`'s source tick 0 `from`'s lies: Save starts a Saleae export later
+  // without the channel that began first.
+  const later = ((from.beginS - to.beginS) * to.timebase.num) / to.timebase.den;
+  const shift = Math.sign(later) * Math.round(Math.abs(later));
+  return (t) => rescale(t - from.origin, from.timebase, to.timebase) + shift + to.origin;
+}
+
+/** The window from `start` to `end` on the axis `from` as it lies on the recording `to`: what of it
+ * the recording holds, or null where that is all of it or nothing. */
+export function windowIn([start, end]: readonly [number, number], from: Axis, to: Saved["to"]): [number, number] | null {
+  const tick = ticker(from, to);
+  const [a, b] = [Math.max(tick(start), 0), Math.min(tick(end), to.length)];
+  return a >= b || (a === 0 && b === to.length) ? null : [a, b];
+}
+
+/** How a recording opens, as its sidecar's `[view]` table stores it: `channels` empty for every one. */
+export interface Opening {
+  channels: string[];
+  start?: string | number;
+  end?: string | number;
+}
+
+/**
+ * How the recording `to`, of the channels it `holds`, opens as a view stood that `shown` some, by
+ * their names in it, on `window` of the axis `from`, null for all of it; and what Save says of that.
+ * Null both where it opens so with nothing stored.
+ */
+export function opening(shown: readonly string[], window: readonly [number, number] | null, from: Axis | null, to: Saved["to"], holds: readonly string[]): { view: Opening | null; said: string | null } {
+  const channels = shown.filter((c) => holds.includes(c));
+  const hidden = channels.length === 0 ? 0 : holds.length - channels.length;
+  const on = window && from && windowIn(window, from, to);
+  if (!on && hidden === 0) return { view: null, said: null };
+  const view: Opening = { channels: hidden > 0 ? channels : [], ...(on && { start: timeText(on[0], to.timebase), end: timeText(on[1], to.timebase) }) };
+  const without = `with ${hidden} channel${hidden === 1 ? "" : "s"} hidden`;
+  return { view, said: `It opens ${[on && "on the window shown", hidden > 0 && without].filter(Boolean).join(", ")}.` };
+}
+
 /**
  * `notes` and `tables` as the saved recording's sidecar holds them. A note on one channel moves
  * with it, and one on no channel or several keeps its time. Its channels take their new names, a
@@ -79,12 +118,7 @@ export function rescale(t: number, from: Axis["timebase"], to: Axis["timebase"])
 export function carry(notes: readonly Note[], tables: readonly Analysis[], saved: Saved): Carried {
   const { from, to } = saved;
   const ticks = (d: number) => rescale(d, from.timebase, to.timebase);
-  // How many ticks after the saved recording's source tick 0 the capture's lies: Save starts a
-  // Saleae export later without the channel that began first.
-  const later = ((from.beginS - to.beginS) * to.timebase.num) / to.timebase.den;
-  const shift = Math.sign(later) * Math.round(Math.abs(later));
-  // The same source time: the capture's tick less its origin, at the saved recording's rate.
-  const tick = (t: number) => ticks(t - from.origin) + shift + to.origin;
+  const tick = ticker(from, to);
   const fields: Fields[] = [];
   let [outside, past, unkept, aliases] = [0, 0, 0, 0];
   for (const n of notes) {

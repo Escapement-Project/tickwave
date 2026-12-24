@@ -474,9 +474,10 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
   expect(d.suggestedFilename()).toBe("demo-logic.annotations.toml");
   // Everything 1 µs later where the recording now starts; D1's note moved back with D1; the clock
-  // on D1 by its new name, in a file of the version that holds decoders.
+  // on D1 by its new name, in a file of the version that holds decoders. The view stood on D1's note.
   expect(readFileSync((await d.path())!, "utf8")).toBe(
     `format = "tickwave-annotations/1.1"\nrecording = "demo-logic.tickwave"\nrecording_id = "${contentId}"\n` +
+      `\n[view]\nstart = "475.0 µs"\nend = "625.0 µs"\n` +
       `\n[[decode]]\nid = "clock"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "D1" }\n` +
       `\n[[annotation]]\nid = "on-d1"\nstart = "${t(5000)}"\nend = "${t(6000)}"\nchannels = ["D1"]\nlabel = "On D1"\n` +
       `\n[[annotation]]\nid = "on-none"\nstart = "${t(5010)}"\nlabel = "On none"\n` +
@@ -606,6 +607,40 @@ test("the Open page's split controls: Choose files offers a folder in its menu, 
   const at = await where();
   await noteAtA(page, "A note");
   expect(await where()).toEqual(at);
+});
+
+test("a saved recording opens on the window its view showed, a capture's and the recording saved from it, and says so", async ({ page }) => {
+  const view = page.locator("#stage tickwave-view");
+  const shown = () => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+  const zoom = (start: number, end: number) => view.evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [start, end]);
+  /** The `[view]` table of the hand-written file `recording` bundles, or null. */
+  const stored = (recording: Buffer) => {
+    const file = join(scratch("tickwave-window-"), "saved.tickwave");
+    writeFileSync(file, recording);
+    const names = JSON.parse(execFileSync(process.execPath, ["scripts/bundled.ts", file], { encoding: "utf8" })) as string[];
+    if (names.length === 0) return null;
+    const text = execFileSync(process.execPath, ["scripts/bundled.ts", file, names[0]], { encoding: "utf8" });
+    return /\[view\]\n([^[]*)/.exec(text)?.[1].trim() ?? null;
+  };
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const whole = await shown();
+  await zoom(2000, 6000);
+  const saved = await save(page);
+  await expect(page.locator("#found")).toContainText("It opens on the window shown.");
+  await expect(view).not.toHaveAttribute("shaping");
+  await expect.poll(shown).toEqual({ start: 2000, end: 6000 });
+  const t = (ticks: number) => timeText(ticks, { num: 10_000_000, den: 1 });
+  const at = (start: number, end: number) => `start = "${t(start)}"\nend = "${t(end)}"`;
+  expect(stored(saved)).toBe(at(2000, 6000));
+  // Pressed again with nothing changed, the same file; elsewhere, that window in its place.
+  expect((await save(page)).equals(saved)).toBe(true);
+  await zoom(3000, 5000);
+  expect(stored(await save(page))).toBe(at(3000, 5000));
+  // The whole recording needs no window stored.
+  await zoom(whole.start, whole.end);
+  expect(stored(await save(page))).toBeNull();
 });
 
 test("Save gives one file with the notes in it, as tickwave bundle writes it, on the capture and after a note on the recording it saved", async ({ page }) => {

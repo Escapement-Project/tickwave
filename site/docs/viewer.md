@@ -770,7 +770,8 @@ On this site, Download the sidecar saves the file to your downloads. When
 it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
 and the file's name, until the next change. For a recording you opened from this computer, the menu
 beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, Save does that.
+and its sidecar, to open on the stretch of time the view shows. For a capture you converted here,
+Save does that.
 
 ## Keys
 
