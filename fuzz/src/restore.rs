@@ -1,6 +1,6 @@
 //! The restore target: a reference decoder made from arbitrary bytes, then run in its stack on
 //! wires a structured input builds, as `wires` runs them. Nothing may panic, whatever the bytes;
-//! the host may refuse a restored decoder's turn, since a reader then leaves its chain out.
+//! the host may stop a restored decoder, since a reader then leaves its chain out.
 //!
 //! An input is `[decoder u8][state's length u16][state][case]`: the decoder by its place among
 //! the four stacks' analyses (SWD's, JTAG's, cJTAG's, then the UART's), and the case as `Case`'s
@@ -42,7 +42,7 @@ pub fn run(data: &[u8]) {
 }
 
 /// Seeds from a decoder target's input `case`: of the states each decoder of `stack` (0 SWD's, 1
-/// JTAG's, 2 cJTAG's, 3 the UART's) wrote at its turns, the first, the middle and the last, each as
+/// JTAG's, 2 cJTAG's, 3 the UART's) wrote after its steps, the first, the middle and the last, each as
 /// an input with the case after it.
 pub fn seeds(stack: usize, case: &[u8]) -> Vec<Vec<u8>> {
     let Ok(c) = Case::arbitrary(&mut Unstructured::new(case)) else {

@@ -1,23 +1,17 @@
-//! JTAG on synthetic wires.
+//! JTAG on synthetic wires, with JTAG-DP, ADIv5 and MEM-AP stacked on it.
 
 mod common;
 
 use common::jtag_wire::bits;
 use common::jtag_wire::*;
 use common::*;
+use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Out, Val, run};
 use escapement_tickwave_decode::{
-    AnalysisId, Counts, Element, Host, HostOptions, InputSpec, Item, KindId, Observation, Span,
-    Status, Tick, Value, name,
+    AnalysisId, Bound, Definition, Element, Host, InputSpec, Item, KindId, Observation, Setting,
+    Source, Span, Status, Tick, Value, name,
 };
 use escapement_tickwave_decoders::jtag::{self, TdoEdge};
-use std::sync::atomic::Ordering::Relaxed;
-
-fn all() -> Vec<Span> {
-    vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]
-}
+use escapement_tickwave_decoders::{adiv5, jtagdp, swd};
 
 fn byte_bits(bytes: &[u8]) -> Vec<bool> {
     (bytes.iter())
@@ -134,64 +128,30 @@ fn session(z: Sizes) -> (Session, Info) {
     )
 }
 
-fn host(w: Wires, window: Tick, local: Option<Tick>, has_tdo: bool) -> (Host, AnalysisId) {
-    host_with(HostOptions::default(), w, window, local, has_tdo)
-}
-
-fn host_with(
-    options: HostOptions,
-    w: Wires,
-    window: Tick,
+/// JTAG on `source` from `local`, not run yet.
+fn jtag_on(
+    source: impl Source + 'static,
     local: Option<Tick>,
-    has_tdo: bool,
+    settings: &[(&str, Setting)],
 ) -> (Host, AnalysisId) {
-    let mut h = Host::new(options);
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire {
-                source: if has_tdo {
-                    Box::new(w)
-                } else {
-                    Box::new(Without {
-                        wires: w,
-                        port: jtag::TDO,
-                    })
-                },
-                local,
-            },
-            jtag::Jtag::factory(window),
-            &[],
-            all(),
-        )
-        .unwrap();
+    let mut h = Host::default();
+    let (def, input) = (jtag::definition(), wire(source, local));
+    let j = add(&mut h, "jtag", def, input, jtag::makes(), settings);
     (h, j)
 }
 
-fn decoded(w: Wires, window: Tick) -> Counts {
-    decoded_with(HostOptions::default(), w, window)
-}
-
-/// Host options that bound each read to `ticks` ticks of observations.
-fn reads_of(ticks: usize) -> HostOptions {
-    let mut o = HostOptions::default();
-    o.window_ticks = ticks;
-    o
-}
-
-/// Host options that fill each window to `n` observations.
-fn filled(n: usize) -> HostOptions {
-    let mut o = HostOptions::default();
-    o.window_fill = n;
-    o
-}
-
-fn decoded_with(options: HostOptions, w: Wires, window: Tick) -> Counts {
-    let (mut h, j) = host_with(options, w, window, None, true);
+fn finish(h: &mut Host, a: AnalysisId) {
     h.run_until(|_| false).unwrap();
-    assert!(h.finished(j).is_some());
-    h.store(j).counts
+    assert!(h.finished(a).is_some());
+    assert_eq!((h.stopped(a), h.left_open(a).1), (None, 0));
+    fits_its_rows(h, a);
+}
+
+/// JTAG's items on `w`, with `settings`.
+fn decoded(w: impl Source + 'static, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
+    let (mut h, j) = jtag_on(w, None, settings);
+    finish(&mut h, j);
+    (h, j)
 }
 
 fn of(h: &Host, a: AnalysisId, kinds: &[KindId]) -> Vec<Item> {
@@ -232,10 +192,8 @@ fn five_tms_highs_reach_reset_from_anywhere() {
 #[test]
 fn the_session_decodes_its_scans_states_and_paths() {
     let (s, info) = session(FULL);
-    let (mut h, j) = host(s.wires(), 50_000, None, true);
-    h.run_until(|_| false).unwrap();
+    let (h, j) = decoded(s.wires(), &[]);
     assert_eq!(h.finished(j), Some(s.end));
-    fits_its_rows(&h, j);
     let scans = of(&h, j, &SCANS);
     use escapement_tickwave_decode::Cut::*;
     assert_eq!(
@@ -322,45 +280,26 @@ fn the_session_decodes_its_scans_states_and_paths() {
 }
 
 #[test]
-fn window_size_does_not_change_the_output() {
+fn reads_of_a_few_ticks_do_not_change_the_output() {
+    let items = |w: Wires, most| {
+        let (h, j) = decoded(Few { of: w, most }, &[]);
+        (all_items(&h, &[j]), h.lost(j).to_vec())
+    };
     let (s, _) = session(SMALL);
-    let want = decoded(s.wires(), 1 << 40);
-    for window in [1, 7, 64, 333, 5000] {
-        assert_eq!(decoded(s.wires(), window), want, "windows of {window}");
-    }
-    for ticks in [1, 2, 5, 64] {
-        let got = decoded_with(reads_of(ticks), s.wires(), 1 << 40);
-        assert_eq!(got, want, "reads of {ticks} ticks");
-    }
-    for n in [1, 5, 256] {
-        let got = decoded_with(filled(n), s.wires(), 7);
-        assert_eq!(got, want, "windows filled to {n}");
+    let want = items(s.wires(), usize::MAX);
+    for most in [1, 2, 5, 64] {
+        let got = items(s.wires(), most);
+        assert!(got == want, "reads of {most} ticks");
     }
     let (s, _) = session(FULL);
-    let want = decoded(s.wires(), 1 << 40);
-    assert_eq!(decoded(s.wires(), 4999), want, "the full session");
-    let got = decoded_with(reads_of(100), s.wires(), 1 << 40);
-    assert_eq!(got, want, "the full session in reads of 100 ticks");
+    let want = items(s.wires(), usize::MAX);
+    let got = items(s.wires(), 100);
+    assert!(got == want, "the full session in reads of 100 ticks");
 }
 
 /// The session decoded with TDO read at `edge`.
 fn with_edge(w: Wires, edge: TdoEdge) -> (Host, AnalysisId) {
-    let mut h = Host::default();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local: None,
-            },
-            jtag::Jtag::factory(64),
-            &[jtag::tdo_edge(edge)],
-            all(),
-        )
-        .unwrap();
-    h.run_until(|_| false).unwrap();
-    (h, j)
+    decoded(w, &[jtag::tdo_edge(edge)])
 }
 
 /// Each IR scan's captured TDO: whether it ends in binary 01.
@@ -376,7 +315,7 @@ fn where_both_edges_read_tdo_the_ir_captures_keep_the_fall() {
     // TDO settled through each clock, changing at each fall: both edges read it.
     let fall = with_edge(s.wires(), TdoEdge::Fall);
     let follow = with_edge(s.wires(), TdoEdge::IrCapture);
-    let items = |(h, j): &(Host, AnalysisId)| format!("{:?}", h.store(*j).items());
+    let items = |(h, j): &(Host, AnalysisId)| all_items(h, &[*j]);
     assert_eq!(items(&follow), items(&fall));
 }
 
@@ -440,8 +379,7 @@ fn two_ir_captures_in_a_row_read_only_at_the_other_edge_move_it_there() {
     let moved = [(false, false), (true, true), (true, true)];
     assert_eq!(reads(&h, j), [moved; 2].concat());
     // And so does a binding that leaves the edge to its default.
-    let (mut d, dj) = host(w, 64, None, true);
-    d.run_until(|_| false).unwrap();
+    let (d, dj) = decoded(w, &[]);
     assert_eq!(reads(&d, dj), [moved; 2].concat());
     // Each bit is placed at the edge it was read at, a moving scan's own bits too.
     let ir = of(&h, j, &[jtag::IR_SCAN]);
@@ -513,7 +451,7 @@ fn a_change_at_a_rise_counts_after_it_in_either_order() {
     // TDO read at the rise, as TMS and TDI are.
     let at_rise = |w: Wires| {
         let (h, j) = with_edge(w, TdoEdge::Rise);
-        h.store(j).counts
+        all_items(&h, &[j])
     };
     for (port, k) in [(2, differs(2)), (3, differs(3)), (1, tms)] {
         let (mut moved, held) = moved_and_held(&s, k, port);
@@ -524,13 +462,16 @@ fn a_change_at_a_rise_counts_after_it_in_either_order() {
     }
 }
 
+fn without_tdo(wires: Wires) -> Without {
+    let port = jtag::TDO;
+    Without { wires, port }
+}
+
 #[test]
 fn a_gap_is_lost_input_that_cuts_the_scan_and_the_state() {
     let (s, info) = session(SMALL);
-    let (mut h, j) = host(s.wires(), 64, None, true);
-    h.run_until(|_| false).unwrap();
+    let (h, j) = decoded(s.wires(), &[]);
     assert_eq!(h.lost(j), &[info.gap]);
-    fits_its_rows(&h, j);
     let scans = of(&h, j, &SCANS);
     let cut = scans
         .iter()
@@ -559,16 +500,14 @@ fn a_gap_is_lost_input_that_cuts_the_scan_and_the_state() {
     for l in &mut w.lines[..3] {
         l.gaps.clear();
     }
-    let (mut h, j) = host(w, 64, None, false);
-    h.run_until(|_| false).unwrap();
+    let (h, j) = decoded(without_tdo(w), &[]);
     assert_eq!(h.lost(j), &[] as &[Span]);
 }
 
 #[test]
 fn without_tdo_a_scan_says_why_its_tdo_is_unknown() {
     let (s, _) = session(SMALL);
-    let (mut h, j) = host(s.wires(), 333, None, false);
-    h.run_until(|_| false).unwrap();
+    let (h, j) = decoded(without_tdo(s.wires()), &[]);
     let scans = of(&h, j, &SCANS);
     assert_eq!(scans.len(), 7);
     for i in &scans {
@@ -593,9 +532,10 @@ fn without_tdo_a_scan_says_why_its_tdo_is_unknown() {
 #[test]
 fn a_checkpoint_inside_a_long_scan_restores_to_the_same_output() {
     let (s, info) = session(FULL);
-    let want = decoded(s.wires(), 5000);
+    let (whole, j) = decoded(s.wires(), &[]);
+    let want = all_items(&whole, &[j]);
     let (start, end) = (s.rise(info.long_from), s.rise(info.long_from + 16_384));
-    let (mut h, j) = host(s.wires(), 5000, None, true);
+    let (mut h, j) = jtag_on(s.wires(), None, &[]);
     while h.consumed(j) < start + (end - start) / 2 {
         h.step().unwrap();
     }
@@ -608,18 +548,18 @@ fn a_checkpoint_inside_a_long_scan_restores_to_the_same_output() {
     assert!(h.start_frontier(j) >= start + (end - start) / 3);
     let cut = h.checkpoint(j).unwrap();
     h.run_until(|_| false).unwrap();
-    assert_eq!(h.store(j).counts, want, "forward");
+    assert!(all_items(&h, &[j]) == want, "forward");
     h.restore(&cut).unwrap();
     h.run_until(|_| false).unwrap();
-    assert_eq!(h.store(j).counts, want, "restored");
+    assert!(all_items(&h, &[j]) == want, "restored");
 }
 
 #[test]
 fn a_local_start_does_not_know_the_state_until_a_reset() {
     let (s, info) = session(SMALL);
     let local = s.rise(info.long_from + 50);
-    let (mut h, j) = host(s.wires(), 64, Some(local), true);
-    h.run_until(|_| false).unwrap();
+    let (mut h, j) = jtag_on(s.wires(), Some(local), &[]);
+    finish(&mut h, j);
     let states = of(&h, j, &[jtag::STATE]);
     assert_eq!(states[0].start, local);
     assert_eq!(
@@ -640,38 +580,6 @@ fn a_local_start_does_not_know_the_state_until_a_reset() {
     );
 }
 
-/// Runs `h` turn by turn until `a` finishes, raising its interrupt before each turn where
-/// `interrupt`. Returns the turns taken.
-fn turn_by_turn(h: &mut Host, a: AnalysisId, interrupt: bool) -> u64 {
-    let mut turns = 0;
-    while h.finished(a).is_none() {
-        while let Some(r) = h.take_io().unwrap() {
-            h.reply(r).unwrap();
-        }
-        h.interrupt(a).store(interrupt, Relaxed);
-        h.turn(a).unwrap();
-        turns += 1;
-        assert!(turns < 1_000_000, "no progress");
-    }
-    turns
-}
-
-#[test]
-fn an_interrupted_turn_carries_on_to_the_same_output() {
-    let (s, _) = session(SMALL);
-    let (mut h, j) = host(s.wires(), 5000, None, true);
-    let plain = turn_by_turn(&mut h, j, false);
-    let want = h.store(j).counts;
-    let (mut h, j) = host(s.wires(), 5000, None, true);
-    let interrupted = turn_by_turn(&mut h, j, true);
-    assert_eq!(h.store(j).counts, want);
-    assert_eq!(h.lost(j).len(), 1);
-    assert!(
-        interrupted > 20 * plain,
-        "{interrupted} turns against {plain}"
-    );
-}
-
 #[test]
 fn a_tms_cycle_of_one_clock_states_is_cut_into_bounded_paths() {
     let mut s = Session::new(1_000, 100);
@@ -682,33 +590,25 @@ fn a_tms_cycle_of_one_clock_states_is_cut_into_bounded_paths() {
         s.tms(&[1, 0, 1, 1, 1]);
     }
     s.end = s.t + 20;
-    let (mut h, j) = host(s.wires(), 1000, None, true);
-    h.run_until(|_| false).unwrap();
+    let (h, j) = decoded(s.wires(), &[]);
     let paths: Vec<usize> = (of(&h, j, &[jtag::PATH]).iter())
         .map(|i| i.seq(jtag::VIA).len())
         .collect();
     assert!(paths.iter().all(|&n| n <= jtag::PATH_AT_MOST), "{paths:?}");
+    assert!(paths.contains(&jtag::PATH_AT_MOST), "{paths:?}");
     assert!(paths.iter().sum::<usize>() >= 300, "{paths:?}");
     assert!(h.store(j).counts.peak_open <= 2);
+    // Each begins where the last one's states end.
+    let paths = of(&h, j, &[jtag::PATH]);
+    for pair in paths.windows(2) {
+        let last = pair[0].seq(jtag::VIA).last().unwrap().value;
+        let name = Some(Value::Name(last.into()));
+        assert_eq!(value(&pair[1], jtag::FROM), name);
+    }
 }
 
 fn with_chain(w: Wires, chain: &[u8]) -> (Host, AnalysisId) {
-    let mut h = Host::default();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local: None,
-            },
-            jtag::Jtag::factory(64),
-            &[jtag::chain(chain)],
-            all(),
-        )
-        .unwrap();
-    h.run_until(|_| false).unwrap();
-    (h, j)
+    decoded(w, &[jtag::chain(chain)])
 }
 
 fn bits_value(v: u64, n: u32) -> Option<Value> {
@@ -822,6 +722,100 @@ fn a_chains_scans_are_cut_into_each_taps_part_or_say_why_not() {
     );
 }
 
+/// A scan's first 128 bits are a field once it's longer, and all of it is one up to 256 bits. A part
+/// is cut from the first 256, and a scan no longer than the bypass bits in it holds none.
+#[test]
+fn a_scans_bits_are_fields_and_parts_up_to_their_bounds() {
+    let mut s = Session::new(5_000, 100);
+    s.tms(&[1, 1, 1, 1, 1, 0]);
+    // The DAP's DPACC, and ICEPick's BYPASS: one bit of each DR scan, its last.
+    dap_ir(&mut s, 0xA);
+    let lengths = [1, 2, 128, 129, 256, 257, 258];
+    let tdi: Vec<bool> = (0..258).map(|k| k % 3 == 0).collect();
+    let tdo: Vec<bool> = tdi.iter().map(|b| !b).collect();
+    for n in lengths {
+        s.tms(&[1, 0, 0]);
+        s.shift(&tdi[..n], &tdo[..n], None, None);
+        s.tms(&[1, 0]);
+    }
+    s.end = s.t + 20;
+    let (h, j) = with_chain(s.wires(), &[4, 6]);
+    let packed = |bits: &[bool]| {
+        let byte = |c: &[bool]| (c.iter().rev()).fold(0, |v, &b| v << 1 | u8::from(b));
+        Some(Value::Bits {
+            bytes: bits.chunks(8).map(byte).collect::<Vec<u8>>().into(),
+            bits: bits.len() as u32,
+        })
+    };
+    let parts = of(&h, j, &[jtag::DATA]);
+    for (scan, n) in of(&h, j, &[jtag::DR_SCAN]).iter().zip(lengths) {
+        assert_eq!(value(scan, jtag::LENGTH), word32(n as u64));
+        for (head, whole, bits) in [
+            (jtag::TDI_HEAD, jtag::TDI_VALUE, &tdi),
+            (jtag::TDO_HEAD, jtag::TDO_VALUE, &tdo),
+        ] {
+            let want = (n > 128).then(|| packed(&bits[..128])).flatten();
+            assert_eq!(value(scan, head), want, "the head of {n}");
+            let want = (n <= 256).then(|| packed(&bits[..n])).flatten();
+            assert_eq!(value(scan, whole), want, "all of {n}");
+        }
+        let part = parts.iter().find(|p| p.parent == Some(scan.id));
+        let (want, why) = match n {
+            1 => (None, Some(jtag::SPLIT_LENGTH)),
+            258 => (None, Some(jtag::SPLIT_LONG)),
+            _ => (packed(&tdi[..n - 1]), None),
+        };
+        assert_eq!(part.and_then(|p| value(p, jtag::PART_TDI)), want, "{n}");
+        let unknown = why.map(|reason| Value::Unknown {
+            reason,
+            needs: None,
+        });
+        assert_eq!(value(scan, jtag::SPLIT), unknown, "{n}");
+    }
+}
+
+/// A bit's cell runs from the fall before its rise to the fall after it, each side at most twice as
+/// long as the other, and no further than the recording. One that no fall follows is as long after its
+/// rise as before it.
+#[test]
+fn a_bits_cell_is_at_most_twice_as_long_on_one_side_as_on_the_other() {
+    // Each bit's low and high, and its cell's.
+    let bits = [
+        ((50, 50), (50, 50)),
+        ((99, 50), (99, 50)),
+        ((101, 50), (100, 50)),
+        ((50, 99), (50, 99)),
+        ((50, 101), (50, 100)),
+        ((3_000, 20), (40, 20)),
+        ((20, 3_000), (20, 40)),
+    ];
+    for (last, after) in [(70, 70), (70, 60)] {
+        let mut s = Session::new(5_000, 100);
+        s.tms(&[1, 1, 1, 1, 1, 0, 1, 0, 0]);
+        let mut w = s.wires();
+        let mut t = s.t;
+        let mut cells = vec![];
+        for ((low, high), (l, h)) in bits {
+            let rise = t + low;
+            t = rise + high;
+            w.lines[0].edges.extend([rise, t]);
+            let (start, end) = (rise - l, rise + h);
+            cells.push(Span { start, end });
+        }
+        let rise = t + last;
+        w.lines[0].edges.push(rise);
+        w.end = rise + after;
+        cells.push(Span {
+            start: rise - last,
+            end: rise + after,
+        });
+        let (h, j) = decoded(w, &[]);
+        let scan = &of(&h, j, &[jtag::DR_SCAN])[0];
+        let got: Vec<Span> = scan.seq(jtag::TDI_BITS).iter().map(|e| e.cell).collect();
+        assert_eq!(got, cells);
+    }
+}
+
 /// Without a chain, scans are whole and say nothing of a split.
 #[test]
 fn without_a_chain_no_scan_is_cut() {
@@ -840,43 +834,10 @@ fn without_a_chain_no_scan_is_cut() {
 /// request is ignored and returns nothing, and a read the recording ends before has no result.
 #[test]
 fn jtag_dp_reads_the_daps_parts_of_a_chain_as_transfers_adiv5_reads() {
-    use escapement_tickwave_decoders::{adiv5, jtagdp};
     let s = dap_session();
-    let mut h = Host::default();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(s.wires()),
-                local: None,
-            },
-            jtag::Jtag::factory(64),
-            &[jtag::chain(&[4, 6])],
-            all(),
-        )
-        .unwrap();
-    let dp = h
-        .add(
-            name("dp"),
-            jtagdp::definition(),
-            InputSpec::Upstream(j),
-            jtagdp::JtagDp::factory(),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let adi = h
-        .add(
-            name("adi"),
-            adiv5::adi_definition(),
-            InputSpec::Upstream(dp),
-            adiv5::Adi::factory(),
-            &[],
-            all(),
-        )
-        .unwrap();
+    let (mut h, ids) = dap_stack(s.wires());
     h.run_until(|_| false).unwrap();
+    let (dp, adi) = (ids[1], ids[2]);
     let w = |i: &Item, f| match value(i, f) {
         Some(Value::Word { value, .. }) => Some(value),
         Some(Value::Name(n)) => Some(u64::from(n)),
@@ -884,7 +845,6 @@ fn jtag_dp_reads_the_daps_parts_of_a_chain_as_transfers_adiv5_reads() {
     };
     let ids = of(&h, dp, &[jtagdp::IDCODE]);
     assert_eq!(w(&ids[0], jtagdp::IDCODE_VALUE), Some(u64::from(IDCODE)));
-    use escapement_tickwave_decoders::swd;
     let transfers: Vec<_> = (of(&h, dp, &[jtagdp::TRANSFER]).iter())
         .map(|t| {
             (
@@ -948,35 +908,103 @@ fn jtag_dp_reads_the_daps_parts_of_a_chain_as_transfers_adiv5_reads() {
     assert_eq!(w(&dp_reads[1], adiv5::DP_VALUE), Some(0xF000_0040));
 }
 
+/// JTAG-DP reads a DR scan as long as the register its instruction selects: 35 bits of DPACC, APACC
+/// and ABORT, and 32 of IDCODE. One of another length, or under another instruction, gives nothing.
+#[test]
+fn jtag_dp_reads_only_scans_as_long_as_the_register_selected() {
+    let mut s = Session::new(5_000, 100);
+    s.tms(&[1, 1, 1, 1, 1, 0]);
+    let mut want = vec![];
+    for (ir, length) in [
+        (0xA, 35),
+        (0xB, 35),
+        (0x8, 35),
+        (0xE, 32),
+        (0xF, 1),
+        (0x3, 0),
+    ] {
+        s.tms(&[1, 1, 0, 0]);
+        s.shift(&bits(ir, 4), &bits(1, 4), None, None);
+        s.tms(&[1, 0]);
+        for n in [31, 32, 33, 34, 35, 36] {
+            let at = s.t + 350;
+            dr_scan(&mut s, n, 0b010);
+            if n == length {
+                want.push((ir == 0xE, at));
+            }
+        }
+    }
+    s.end = s.t + 20;
+    let (mut h, j) = jtag_on(s.wires(), None, &[jtag::chain(&[4])]);
+    let (def, input) = (jtagdp::definition(), InputSpec::Upstream(j));
+    let makes = run::items::<jtagdp::JtagDp>();
+    let dp = add(&mut h, "dp", def, input, makes, &[]);
+    h.run_until(|_| false).unwrap();
+    let items = of(&h, dp, &[jtagdp::TRANSFER, jtagdp::IDCODE]);
+    let got: Vec<_> = (items.iter())
+        .map(|i| (i.id.kind == jtagdp::IDCODE, i.start + 50))
+        .collect();
+    assert_eq!(got, want);
+}
+
+/// Of two debug ports in one chain, each is read by the JTAG-DP whose setting names its TAP.
+#[test]
+fn jtag_dp_reads_the_tap_its_setting_names() {
+    let mut s = Session::new(5_000, 100);
+    s.tms(&[1, 1, 1, 1, 1, 0]);
+    // DPACC in one TAP and BYPASS in the other, then a write to the first: its 35 bits, with the
+    // other's bypass bit before them where that TAP is nearer TDO.
+    for (tap, data) in [(0, 0x10), (1, 0x20)] {
+        s.tms(&[1, 1, 0, 0]);
+        let ir = [0xFA, 0xAF][tap];
+        s.shift(&bits(ir, 8), &bits(0x11, 8), None, None);
+        s.tms(&[1, 0, 1, 0, 0]);
+        s.shift(
+            &bits(data << 3 << tap, 36),
+            &bits(0b010 << tap, 36),
+            None,
+            None,
+        );
+        s.tms(&[1, 0]);
+    }
+    s.end = s.t + 20;
+    let (mut h, j) = jtag_on(s.wires(), None, &[jtag::chain(&[4, 4])]);
+    let dps = [0, 1, 2].map(|tap| {
+        let (def, input) = (jtagdp::definition(), InputSpec::Upstream(j));
+        let set = [("tap", Setting::Int(tap))];
+        let makes = run::items::<jtagdp::JtagDp>();
+        add(
+            &mut h,
+            ["a", "b", "c"][tap as usize],
+            def,
+            input,
+            makes,
+            &set,
+        )
+    });
+    h.run_until(|_| false).unwrap();
+    let written = dps.map(|dp| {
+        let transfers = of(&h, dp, &[jtagdp::TRANSFER]);
+        transfers
+            .iter()
+            .map(|t| value(t, swd::DATA))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(written, [vec![word32(0x10)], vec![word32(0x20)], vec![]]);
+}
+
 /// ADIv5 takes SWD's or JTAG-DP's transfers; JTAG's scans are neither.
 #[test]
 fn adiv5_is_refused_on_jtag_without_jtag_dp() {
     use escapement_tickwave_decode::BindError;
-    use escapement_tickwave_decoders::adiv5;
-    let mut s = Session::new(5_000, 100);
-    s.tms(&[1, 1, 1, 1, 1, 0]);
-    s.end = s.t + 20;
-    let mut h = Host::default();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(s.wires()),
-                local: None,
-            },
-            jtag::Jtag::factory(64),
-            &[],
-            all(),
-        )
-        .unwrap();
+    let (mut h, j) = jtag_on(dap_session().wires(), None, &[]);
     let adi = h.add(
         name("adi"),
         adiv5::adi_definition(),
         InputSpec::Upstream(j),
-        adiv5::Adi::factory(),
+        run::items::<adiv5::Adi>().factory,
         &[],
-        all(),
+        vec![],
     );
     assert_eq!(
         adi.err(),
@@ -1023,148 +1051,120 @@ fn another_chains_ir_scan_forgets_the_instructions_and_a_long_part_opens_at_its_
     ));
 }
 
-/// JTAG on `w` with `settings`, and where `stacked` JTAG-DP, ADIv5 and MEM-AP on it, in windows
-/// of `window` ticks; each decoder swapped every `every`th turn for one restored from its state
-/// where `every` is given. The analyses, and the states each wrote.
-fn stack(
-    w: Box<dyn escapement_tickwave_decode::Source>,
-    window: Tick,
-    settings: &[(&str, escapement_tickwave_decode::Setting)],
-    stacked: bool,
-    every: Option<usize>,
-) -> (Host, Vec<AnalysisId>, Vec<Written>) {
-    use escapement_tickwave_decode::{Factory, Restorer};
-    use escapement_tickwave_decoders::{adiv5, jtagdp};
-    let written: Vec<Written> = (0..4).map(|_| Written::default()).collect();
-    let f = |k: usize, factory: Factory, restorer: Restorer| match every {
-        Some(n) => swapping(factory, restorer, n, &written[k]),
-        None => factory,
-    };
-    let mut h = Host::default();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire {
-                source: w,
-                local: None,
-            },
-            f(0, jtag::Jtag::factory(window), jtag::Jtag::restorer(window)),
-            settings,
-            all(),
-        )
-        .unwrap();
-    let mut ids = vec![j];
-    if stacked {
-        let dp = h
-            .add(
-                name("dp"),
-                jtagdp::definition(),
-                InputSpec::Upstream(j),
-                f(1, jtagdp::JtagDp::factory(), jtagdp::JtagDp::restorer()),
-                &[],
-                all(),
-            )
-            .unwrap();
-        let adi = h
-            .add(
-                name("adi"),
-                adiv5::adi_definition(),
-                InputSpec::Upstream(dp),
-                f(2, adiv5::Adi::factory(), adiv5::Adi::restorer()),
-                &[],
-                all(),
-            )
-            .unwrap();
-        let mem = h
-            .add(
-                name("mem"),
-                adiv5::mem_definition(),
-                InputSpec::Upstream(adi),
-                f(3, adiv5::Mem::factory(), adiv5::Mem::restorer()),
-                &[],
-                all(),
-            )
-            .unwrap();
-        ids.extend([dp, adi, mem]);
-    }
-    h.run_until(|_| false).unwrap();
-    (h, ids, written)
-}
-
-fn counts(h: &Host, ids: &[AnalysisId]) -> Vec<Counts> {
-    ids.iter().map(|&a| h.store(a).counts).collect()
-}
-
-/// Windows of a few ticks end turns inside every scan, state and path, mid-clock, and between a
-/// DR scan's request and the result a later scan brings back.
+/// Nor is any known after lost input, though TMS settles the TAP's state with no Test-Logic-Reset.
 #[test]
-fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+fn a_gap_forgets_the_instructions() {
+    for gap in [false, true] {
+        let mut s = Session::new(5_000, 100);
+        s.tms(&[1, 1, 1, 1, 1, 0]);
+        dap_ir(&mut s, 0xA);
+        if gap {
+            let (start, end) = (s.t + 10, s.t + 500);
+            s.gaps.push(Span { start, end });
+            s.t = end + 100;
+        }
+        s.tms(&[0, 1, 0, 1, 1, 0]);
+        dr_scan(&mut s, 36, 0);
+        s.end = s.t + 20;
+        let (h, j) = with_chain(s.wires(), &[4, 6]);
+        let scan = of(&h, j, &[jtag::DR_SCAN]).pop().unwrap();
+        assert_eq!(value(&scan, jtag::LENGTH), word32(36));
+        let unknown = Value::Unknown {
+            reason: jtag::SPLIT_UNKNOWN,
+            needs: None,
+        };
+        assert_eq!(value(&scan, jtag::SPLIT), gap.then_some(unknown));
+    }
+}
+
+/// JTAG on `w` over the chain of a DAP and ICEPick, and JTAG-DP, ADIv5 and MEM-AP on it, in this
+/// order, not run yet.
+fn dap_stack(w: impl Source + 'static) -> (Host, Vec<AnalysisId>) {
+    let (mut h, j) = jtag_on(w, None, &[jtag::chain(&[4, 6])]);
+    let mut ids = vec![j];
+    for (id, def, makes) in [
+        ("dp", jtagdp::definition(), run::items::<jtagdp::JtagDp>()),
+        ("adi", adiv5::adi_definition(), run::items::<adiv5::Adi>()),
+        ("mem", adiv5::mem_definition(), run::items::<adiv5::Mem>()),
+    ] {
+        let input = InputSpec::Upstream(ids[ids.len() - 1]);
+        ids.push(add(&mut h, id, def, input, makes, &[]));
+    }
+    (h, ids)
+}
+
+/// Reads of a few ticks end steps inside every scan, state and path, mid-clock, and between a DR
+/// scan's request and the result a later scan brings back.
+#[test]
+fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
     let (s, _) = session(SMALL);
     let edges = [TdoEdge::Rise, TdoEdge::Fall, TdoEdge::IrCapture];
-    for (window, every) in [(17, 1), (60, 1), (60, 4), (5_000, 1)] {
-        for edge in edges {
-            for tdo in [true, false] {
-                let w = || -> Box<dyn escapement_tickwave_decode::Source> {
-                    match tdo {
-                        true => Box::new(s.wires()),
-                        false => Box::new(Without {
-                            wires: s.wires(),
-                            port: jtag::TDO,
-                        }),
-                    }
-                };
-                let set = [jtag::tdo_edge(edge), jtag::chain(&[4])];
-                let (want, ids, _) = stack(w(), window, &set, false, None);
-                let (got, _, written) = stack(w(), window, &set, false, Some(every));
-                let case = format!("windows of {window}, every {every}, {edge:?}, TDO {tdo}");
-                assert_eq!(counts(&got, &ids), counts(&want, &ids), "{case}");
-                assert!(!written[0].lock().unwrap().is_empty(), "{case}");
+    let on = |tdo: bool, most: usize, set: &[(&str, Setting)]| match tdo {
+        true => jtag_on(
+            Few {
+                of: s.wires(),
+                most,
+            },
+            None,
+            set,
+        ),
+        false => jtag_on(
+            Few {
+                of: without_tdo(s.wires()),
+                most,
+            },
+            None,
+            set,
+        ),
+    };
+    for edge in edges {
+        for tdo in [true, false] {
+            let set = [jtag::tdo_edge(edge), jtag::chain(&[4])];
+            let (mut want, j) = on(tdo, usize::MAX, &set);
+            finish(&mut want, j);
+            for (most, every) in [(1, 1), (2, 1), (2, 4), (64, 1)] {
+                let (mut got, j) = on(tdo, most, &set);
+                let written = run_restored(&mut got, j, every);
+                let case = format!("{most} ticks a read, every {every}, {edge:?}, TDO {tdo}");
+                assert!(all_items(&got, &[j]) == all_items(&want, &[j]), "{case}");
+                assert!(written[0].len() > 10, "{case}: {}", written[0].len());
             }
         }
     }
     let dap = dap_session_then(memory_read);
-    for (window, every) in [(17, 1), (64, 1), (64, 3)] {
-        let set = [jtag::chain(&[4, 6])];
-        let (want, ids, _) = stack(Box::new(dap.wires()), window, &set, true, None);
-        let (got, _, written) = stack(Box::new(dap.wires()), window, &set, true, Some(every));
-        assert_eq!(
-            counts(&got, &ids),
-            counts(&want, &ids),
-            "the DAP, windows of {window}"
+    let (mut want, ids) = dap_stack(dap.wires());
+    want.run_until(|_| false).unwrap();
+    for (most, every) in [(1, 1), (3, 1), (3, 3)] {
+        let of = dap.wires();
+        let (mut got, _) = dap_stack(Few { of, most });
+        let written = run_restored(&mut got, ids[0], every);
+        assert!(
+            all_items(&got, &ids) == all_items(&want, &ids),
+            "{most} ticks a read"
         );
-        for (k, w) in written.iter().enumerate() {
-            assert!(!w.lock().unwrap().is_empty(), "analysis {k} wrote no state");
-        }
+        assert_eq!(written.len(), 4);
     }
 }
 
 #[test]
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
-    use escapement_tickwave_decoders::{adiv5, jtagdp};
-    let dap = dap_session_then(memory_read);
-    let (h, ids, written) = stack(
-        Box::new(dap.wires()),
-        17,
-        &[jtag::chain(&[4, 6])],
-        true,
-        Some(1),
-    );
+    let of = dap_session_then(memory_read).wires();
+    let (mut h, ids) = dap_stack(Few { of, most: 3 });
+    let written = run_restored(&mut h, ids[0], 1);
     let restorers = [
-        jtag::Jtag::restorer(17),
-        jtagdp::JtagDp::restorer(),
-        adiv5::Adi::restorer(),
-        adiv5::Mem::restorer(),
+        jtag::makes().restorer,
+        run::items::<jtagdp::JtagDp>().restorer,
+        run::items::<adiv5::Adi>().restorer,
+        run::items::<adiv5::Mem>().restorer,
     ];
     for ((r, &a), w) in restorers.iter().zip(&ids).zip(&written) {
-        refuses_broken_states(r, h.settings(a), &w.lock().unwrap());
+        refuses_broken_states(r, h.settings(a), w);
     }
 }
 
 #[test]
 fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
     use escapement_tickwave_decode::Cut;
-    use escapement_tickwave_decoders::{adiv5, jtagdp};
     for cut in [Cut::Gap, Cut::RecordingEnd] {
         let s = dap_session_then(|s| {
             access(s, false, 8, 0, 2, 0);
@@ -1181,51 +1181,9 @@ fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
             });
             wires.end += 500;
         }
-        let mut h = Host::default();
-        let j = h
-            .add(
-                name("jtag"),
-                jtag::definition(),
-                InputSpec::Wire {
-                    source: Box::new(wires),
-                    local: None,
-                },
-                jtag::Jtag::factory(64),
-                &[jtag::chain(&[4, 6])],
-                all(),
-            )
-            .unwrap();
-        let dp = h
-            .add(
-                name("dp"),
-                jtagdp::definition(),
-                InputSpec::Upstream(j),
-                jtagdp::JtagDp::factory(),
-                &[],
-                all(),
-            )
-            .unwrap();
-        let adi = h
-            .add(
-                name("adi"),
-                adiv5::adi_definition(),
-                InputSpec::Upstream(dp),
-                adiv5::Adi::factory(),
-                &[],
-                all(),
-            )
-            .unwrap();
-        let mem = h
-            .add(
-                name("mem"),
-                adiv5::mem_definition(),
-                InputSpec::Upstream(adi),
-                adiv5::Mem::factory(),
-                &[],
-                all(),
-            )
-            .unwrap();
+        let (mut h, ids) = dap_stack(wires);
         h.run_until(|_| false).unwrap();
+        let (dp, adi, mem) = (ids[1], ids[2], ids[3]);
         for (a, kind) in [
             (dp, jtagdp::TRANSFER),
             (adi, adiv5::AP_READ),
@@ -1237,5 +1195,117 @@ fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
             assert_eq!(last.cut, Some(cut), "{}", h.name(a));
             assert_eq!(last.recorded_end(), None);
         }
+    }
+}
+
+/// JTAG's parts of a DAP's scans, whose TDO is of another length than its TDI: a DPACC instruction,
+/// then a read whose TDO gives an OK, and one whose TDO is `tdo` bits long.
+struct Uneven;
+
+impl EdgeDecoder for Uneven {
+    type State = u64;
+
+    fn definition() -> Definition {
+        Definition::new("jtag", 1, jtag::schema()).with_ports(["n"])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) -> u64 {
+        0
+    }
+
+    fn edge(&self, n: &mut u64, e: &Edge, out: &mut Out<'_>) {
+        // An IR scan of DPACC, a scan of a whole TDO, and then of the lengths a chain can't give.
+        let (kind, part, tdi, tdo) = match *n {
+            0 => (jtag::IR_SCAN, jtag::INSTRUCTION, 4, 4),
+            1 => (jtag::DR_SCAN, jtag::DATA, 35, 35),
+            n => (
+                jtag::DR_SCAN,
+                jtag::DATA,
+                35,
+                [0, 2, 20, 34, 36][n as usize - 2],
+            ),
+        };
+        let low = |v: u64, n: u32| (v & ((1 << n) - 1)).to_le_bytes();
+        let mut scan = out.item(kind, e.at);
+        let mut item = scan.child(part, e.at);
+        item.set(jtag::TAP_INDEX, Val::Word(0));
+        // DPACC, then reads; and an OK, where the TDO is long enough for one.
+        let shifted = if tdi == 4 { 0b1010 } else { u64::MAX };
+        item.set(jtag::PART_TDI, Val::Bits(&low(shifted, tdi), tdi));
+        item.set(jtag::PART_TDO, Val::Bits(&low(0b010, tdo), tdo));
+        item.close(e.at + 5);
+        scan.close(e.at + 5);
+        *n += 1;
+    }
+
+    fn cut(&self, _: &mut u64, _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+        None
+    }
+
+    fn holds(&self, _: &u64) -> Option<Tick> {
+        None
+    }
+}
+
+/// JTAG-DP on `Uneven` on `w`.
+fn uneven_dp(w: Wires) -> (Host, AnalysisId) {
+    let mut h = Host::default();
+    let def = std::sync::Arc::new(Uneven::definition());
+    let makes = run::edges::<Uneven>();
+    let j = add(&mut h, "jtag", def, wire(w, None), makes, &[]);
+    let (def, input) = (jtagdp::definition(), InputSpec::Upstream(j));
+    let makes = run::items::<jtagdp::JtagDp>();
+    let dp = add(&mut h, "dp", def, input, makes, &[]);
+    h.run_until(|_| false).unwrap();
+    (h, dp)
+}
+
+/// A TDO shorter or longer than its scan, which an upstream may give, reads as not known, and
+/// returns no result.
+#[test]
+fn a_tdo_not_the_scans_length_is_not_known() {
+    let w = Wires {
+        lines: vec![Line {
+            edges: (1..8).map(|k| k * 10).collect(),
+            ..Line::default()
+        }],
+        end: 100,
+        reversed: false,
+    };
+    let (h, dp) = uneven_dp(w);
+    let acks: Vec<_> = (of(&h, dp, &[jtagdp::TRANSFER]).iter())
+        .map(|t| (value(t, swd::ACK), value(t, swd::DATA), t.status))
+        .collect();
+    let unread = Some(Status::Incomplete(jtagdp::ENDS_UNREAD));
+    let (taken, rest) = acks.split_first().unwrap();
+    assert_eq!(*taken, (Some(Value::Name(0)), None, unread));
+    let unknown = Some(Value::Unknown {
+        reason: jtagdp::NO_TDO,
+        needs: None,
+    });
+    assert_eq!(rest, vec![(unknown, None, Some(Status::Complete)); 5]);
+}
+
+/// After a gap the DP's instruction isn't known, whatever its upstream gives.
+#[test]
+fn a_gap_forgets_the_debug_ports_instruction() {
+    for gap in [false, true] {
+        let (start, end) = (17, 18);
+        let line = Line {
+            edges: vec![10, 20],
+            gaps: gap.then_some(Span { start, end }).into_iter().collect(),
+            ..Line::default()
+        };
+        let w = Wires {
+            lines: vec![line],
+            end: 100,
+            reversed: false,
+        };
+        let (h, dp) = uneven_dp(w);
+        assert_eq!(of(&h, dp, &[jtagdp::TRANSFER]).len(), usize::from(!gap));
     }
 }

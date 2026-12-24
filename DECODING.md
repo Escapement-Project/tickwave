@@ -187,9 +187,9 @@ them targets 1.1, and a host of 1.0 refuses it when it's added.
 A stacked analysis declares which definitions it accepts as its upstream, which of their kinds it
 reads, and how:
 
-- **Pieces**: every operation on those items, as the upstream's batch commits. ADIv5 reads SWD's
-  transfers this way, field by field.
-- **Completed**: each item once it closes, with its fields and links. MEM-AP reads ADIv5's accesses
+- **Pieces**: every operation on those items, as the upstream's batch commits. JTAG reads cJTAG's
+  output this way, bit by bit.
+- **Completed**: each item once it closes, with its fields and links. ADIv5 reads SWD's transfers
   this way.
 
 The host delivers each in order with the rest of the upstream's output: its start frontier as it
@@ -219,7 +219,6 @@ or to the start of the gap or end of contiguous input if sooner. A clock session
 from the last rise. Only a pause longer than the setting proves the session ended. A proven
 pause closes the session complete, with no cut, at its last transfer's end (a clock session just
 after its last rise), at a gap as at the recording's end.
-SWD skips writing a checkpoint while it holds a partial request's start across a gap.
 
 ## Stores, keeping and tallies
 
@@ -690,9 +689,13 @@ the record with a pass's in the same way ([ANNOTATIONS.md, "Checks"](ANNOTATIONS
 
 ## Writing a decoder
 
-A decoder implements `Decoder`, and comes with a `Definition` and a factory that makes it from the
-settings it was bound with. The reference decoders in `crates/decoders` are worked examples.
-JTAG-DP's is the shortest, and the clock's is the shortest that reads the wire. A decoder should:
+A decoder comes with a `Definition`, and implements one of the traits of
+`escapement_tickwave_decode::contract`, whose documentation says what each asks of it. The reference
+decoders in `crates/decoders` are worked examples. JTAG-DP's is the shortest, and the clock's is the
+shortest that reads the wire.
+
+A decoder can also implement `Decoder` and take turns, made by a factory from the settings it was
+bound with. No reference decoder does. One that does should:
 
 - declare everything it emits in its schema, with a sentence for each port, setting and input;
 - ask for windows of the size its factory is given, and take the reply it asked for before it waits
@@ -701,7 +704,7 @@ JTAG-DP's is the shortest, and the clock's is the shortest that reads the wire. 
 - keep its start frontier moving, so the items before it settle and views can draw them as final;
 - say what it cannot know, with the schema's reasons, rather than guess;
 - declare a measure on a kind whose figure a reader wants, rather than compute it;
-- give the same items whatever size its windows are, which the reference decoders' tests check;
+- give the same items whatever size its windows are;
 - copy its state for checkpoints (`save`), and say about how many bytes it holds (`heap_bytes`), so
   the host can seek without replaying from the start;
 - write its state as bytes, and raise its output and state versions when either changes, so a

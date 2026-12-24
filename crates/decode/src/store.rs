@@ -669,6 +669,23 @@ impl Store {
         true
     }
 
+    /// Drops the items open that start at `end` or after, logging them: for a window chain that takes
+    /// no more turns, whose window ends there.
+    #[cfg(feature = "record")]
+    pub(crate) fn drop_open_from(&mut self, end: Tick) {
+        let past = self.open.iter().filter(|(_, o)| o.start >= end);
+        let past: Vec<Id> = past.map(|(id, _)| *id).collect();
+        if past.is_empty() {
+            return;
+        }
+        self.log.start_batch();
+        for id in past {
+            self.open.remove(&id);
+            self.items.remove(&id);
+            self.log.touch(id);
+        }
+    }
+
     /// Puts closed `item` in, logging it: for a store of closed items alone, as a view keeps the
     /// summary items a forward pass hands over (`Host::hand_over_summaries`). Such a store applies
     /// no batch.

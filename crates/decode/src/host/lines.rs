@@ -76,6 +76,21 @@ fn change(e: &Observed) -> Option<(Tick, u8, bool)> {
     }
 }
 
+/// The levels as the feed has them, the first line's in the lowest bit.
+fn levels(of: &[Option<bool>]) -> u64 {
+    let level = |(line, l): (usize, &Option<bool>)| u64::from(*l == Some(true)) << line;
+    of.iter().enumerate().map(level).sum()
+}
+
+/// Turns the lines of `levels` that are known as `changes` has them.
+fn turn(levels: &mut [Option<bool>], changes: impl Iterator<Item = (Tick, u8, bool)>) {
+    for (_, port, level) in changes {
+        if let Some(l @ Some(_)) = levels.get_mut(usize::from(port)) {
+            *l = Some(level);
+        }
+    }
+}
+
 impl Lines {
     /// `run`'s input from `from`. `bound` says which of its lines have a channel: any other reads
     /// low all through.
@@ -113,6 +128,12 @@ impl Lines {
 
     /// Takes in `w`, which begins where `wants` said, for `step` to give the decoder.
     pub fn read(&mut self, w: Window) {
+        if self.place == Place::Ended {
+            // The host reads no run past its end but one from a state that no run left. It ends
+            // again where the input does.
+            let from = self.reached;
+            self.place = Place::Lost { from, clear: from };
+        }
         self.reached = w.end.unwrap_or(w.upto);
         let started = |e: &Observed| matches!(e, Observed::Start { .. });
         self.next = w.events.partition_point(started);
@@ -246,19 +267,23 @@ impl Lines {
                     }
                     _ => {}
                 }
+                // A line found here wasn't known just before, which an edge here would say it was.
+                // So the stretch begins at the levels after them.
+                if let Place::Lost { .. } = self.place {
+                    turn(&mut self.levels, events.iter().filter_map(change));
+                    self.feed.begin_changed(at, levels(&self.levels));
+                    self.place = Place::Known;
+                    self.next += here;
+                    return None;
+                }
                 self.begin(at);
             }
         }
-        let edges = self.window.events[self.next..][..here].iter();
-        let changes = edges.filter_map(change);
-        if self.place == Place::Known {
-            self.feed.changes(changes);
-        } else {
-            for (_, port, level) in changes {
-                if let Some(l @ Some(_)) = self.levels.get_mut(usize::from(port)) {
-                    *l = Some(level);
-                }
-            }
+        let events = &self.window.events[self.next..][..here];
+        let changes = events.iter().filter_map(change);
+        match self.place {
+            Place::Known => self.feed.changes(changes),
+            _ => turn(&mut self.levels, changes),
         }
         self.next += here;
         None
@@ -269,9 +294,7 @@ impl Lines {
     }
 
     fn begin(&mut self, at: Tick) {
-        let level = |(line, l): (usize, &Option<bool>)| u64::from(*l == Some(true)) << line;
-        self.feed
-            .begin(at, self.levels.iter().enumerate().map(level).sum());
+        self.feed.begin(at, levels(&self.levels));
         self.place = Place::Known;
     }
 

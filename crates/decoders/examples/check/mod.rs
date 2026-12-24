@@ -5,6 +5,7 @@
 
 pub mod rows;
 
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     AnalysisId, Decoder, Definition, Delivery, Exchange, Host, InputSpec, KindId, Mode, Op, Pause,
     Schema, Status, Tick, UpstreamDecl, Value, name,
@@ -675,7 +676,7 @@ pub fn stack_dp(
         name("jtag-dp"),
         jtagdp::definition(),
         InputSpec::Upstream(j),
-        jtagdp::JtagDp::factory(),
+        run::items::<jtagdp::JtagDp>().factory,
         &[("tap", Setting::Int(tap))],
         vec![],
     )?;
@@ -683,7 +684,7 @@ pub fn stack_dp(
         name("adiv5"),
         adiv5::adi_definition(),
         InputSpec::Upstream(dp),
-        adiv5::Adi::factory(),
+        run::items::<adiv5::Adi>().factory,
         &[],
         vec![],
     )?;

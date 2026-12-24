@@ -2746,7 +2746,7 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::{Definition, SettingDecl, TickLength, Time};
+    use escapement_tickwave_decode::{Definition, InputDecl, SettingDecl, TickLength, Time};
 
     #[test]
     fn a_window_charges_each_frame_once_and_admits_the_limit() {
@@ -2852,7 +2852,14 @@ inputs = { transfers = { analysis = "wire" } }
             let mut registry = escapement_tickwave_decoders::recipe::registry();
             for entry in &mut registry.decoders {
                 if entry.definition.name == older {
-                    Arc::make_mut(&mut entry.definition).contract.minor = 1;
+                    let older = Arc::make_mut(&mut entry.definition);
+                    older.contract.minor = 1;
+                    // One of that contract doesn't name the fields it reads.
+                    for input in &mut older.inputs {
+                        if let InputDecl::Upstream(up) = input {
+                            up.fields.clear();
+                        }
+                    }
                 }
             }
             let r =

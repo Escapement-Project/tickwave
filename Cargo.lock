@@ -1584,7 +1584,6 @@ dependencies = [
  "escapement-tickwave-view",
  "fastrand",
  "foldhash 0.2.0",
- "postcard",
  "serde",
  "smallvec",
  "thiserror 2.0.21",
@@ -1615,12 +1614,9 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-view",
  "fastrand",
- "foldhash 0.2.0",
- "postcard",
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.21",
 ]
 
 [[package]]

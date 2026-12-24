@@ -604,8 +604,8 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
 /// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
 /// wire of a DAP's accesses through JTAG-DP at a 1 µs period, two cJTAG OScan1 sessions at a
 /// third of the encoder's rate, SWD's runs of WAITs at a 1 µs period, and two UART lines at 115,200
-/// and 57,600 baud. Each spans several of the 100 µs windows a decode record's pass reads, so the
-/// record takes checkpoints between them.
+/// and 57,600 baud. Each is long enough for a decode record's pass to read it in several steps, so
+/// the record takes checkpoints between them.
 #[test]
 fn the_synthetic_fixtures_are_written_on_request() {
     if std::env::var("TICKWAVE_FIXTURES").as_deref() != Ok("write") {
@@ -652,10 +652,13 @@ fn wait_runs() -> Vec<T> {
     ts
 }
 
+/// Text enough for a record of a line that sends it to take a checkpoint.
+const LONGER: &str = "adc=1234 temp 23.5 ok\r\nAT+CGMI error: 0x00FF [INFO] up 17:04:31, idle\r\n";
+
 /// Two UART lines. TX, 8N1: text the recording starts inside a byte of, back to back, so each is
 /// marked until the line idles; more text; a break from inside a byte; a glitch; a gap in a byte;
-/// and a byte the recording ends in. RX, 7O2 and inverted: text, a wrong parity bit, a framing
-/// error, and a break the recording ends in.
+/// longer text; and a byte the recording ends in. RX, 7O2 and inverted: text, a wrong parity bit, a
+/// framing error, longer text, and a break the recording ends in.
 fn uart_lines() -> Wires {
     let bit = 1e9 / 115_200.0;
     let mut tx = Sender::new(N81, bit, 0.0);
@@ -673,6 +676,8 @@ fn uart_lines() -> Wires {
     let in_byte = (tx.at - 5.0 * bit) as Tick;
     tx.idle(3.0);
     tx.text("then idle");
+    tx.idle(10.0);
+    tx.text(&LONGER.repeat(3));
     tx.idle(10.0);
     // A byte above ASCII, one of ones to the end, and one the recording ends in.
     [0xE9, 0xFF, 0x55].into_iter().for_each(|b| tx.byte(b));
@@ -702,6 +707,8 @@ fn uart_lines() -> Wires {
     rx.text("doubtful");
     rx.idle(12.0);
     rx.text("proven");
+    rx.idle(12.0);
+    rx.text(LONGER);
     rx.hold(false, 1.0);
     wires.lines.append(&mut rx.wires(0.0).lines);
     wires

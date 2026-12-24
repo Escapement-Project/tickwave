@@ -2,7 +2,10 @@
 //! with recipes in `recipes/` as its presets.
 
 use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decode::Definition;
+use escapement_tickwave_decode::contract::run::{self, Makes};
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
+use std::sync::Arc;
 
 /// The presets: each `recipes/` file a whole stack, or a UART's two directions side by side, by the
 /// name it is offered under.
@@ -22,32 +25,32 @@ const PRESETS: [(&str, &str); 4] = [
     ),
 ];
 
+/// A decoder, which needs no window: the host reads its input for it.
+fn entry(definition: Arc<Definition>, label: &str, makes: fn() -> Makes) -> Entry {
+    Entry::new(definition, label, move |_| makes().factory).with_restorer(move |_| makes().restorer)
+}
+
 /// This crate's decoders, and its presets.
 pub fn registry() -> Registry {
     Registry {
         decoders: vec![
-            Entry::new(swd::definition(), "SWD", swd::Swd::factory)
-                .with_restorer(swd::Swd::restorer),
-            Entry::new(jtag::definition(), "JTAG", jtag::Jtag::factory)
-                .with_restorer(jtag::Jtag::restorer),
-            Entry::new(cjtag::definition(), "cJTAG", cjtag::Cjtag::factory)
-                .with_restorer(cjtag::Cjtag::restorer),
-            Entry::new(jtagdp::definition(), "JTAG-DP", |_| {
-                jtagdp::JtagDp::factory()
-            })
-            .with_restorer(|_| jtagdp::JtagDp::restorer()),
-            Entry::new(adiv5::adi_definition(), "ADIv5", |_| adiv5::Adi::factory())
-                .with_restorer(|_| adiv5::Adi::restorer()),
-            Entry::new(adiv5::mem_definition(), "MEM-AP", |_| adiv5::Mem::factory())
-                .with_restorer(|_| adiv5::Mem::restorer()),
-            Entry::new(sessions::definition(), "SWD sessions", |_| {
-                sessions::Sessions::factory()
-            })
-            .with_restorer(|_| sessions::Sessions::restorer()),
-            Entry::new(uart::definition(), "UART", uart::Uart::factory)
-                .with_restorer(uart::Uart::restorer),
-            Entry::new(clock::definition(), "Clock", clock::Clock::factory)
-                .with_restorer(clock::Clock::restorer),
+            entry(swd::definition(), "SWD", run::edges::<swd::Swd>),
+            entry(jtag::definition(), "JTAG", jtag::makes),
+            entry(cjtag::definition(), "cJTAG", run::edges::<cjtag::Cjtag>),
+            entry(
+                jtagdp::definition(),
+                "JTAG-DP",
+                run::items::<jtagdp::JtagDp>,
+            ),
+            entry(adiv5::adi_definition(), "ADIv5", run::items::<adiv5::Adi>),
+            entry(adiv5::mem_definition(), "MEM-AP", run::items::<adiv5::Mem>),
+            entry(
+                sessions::definition(),
+                "SWD sessions",
+                run::items::<sessions::Sessions>,
+            ),
+            entry(uart::definition(), "UART", run::frames::<uart::Uart>),
+            entry(clock::definition(), "Clock", run::edges::<clock::Clock>),
         ],
         presets: (PRESETS.iter())
             .map(|&(name, text)| Preset {
