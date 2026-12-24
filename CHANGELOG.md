@@ -52,6 +52,9 @@ analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 
+`settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
+decoder had started.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
