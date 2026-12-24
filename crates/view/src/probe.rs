@@ -495,7 +495,7 @@ impl Bounds {
             ticks: (end - start) as f64,
             exact: None,
             share: (whole && self.known > 0.0)
-                .then(|| (self.least / self.known, self.most / self.known)),
+                .then_some((self.least / self.known, self.most / self.known)),
         }
     }
 }
