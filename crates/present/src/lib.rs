@@ -16,6 +16,7 @@
 //! - Layout: the lanes a track lays its items on (`Lanes`), and the stretches of a wire a decode
 //!   paints by who drives them (`driver_paint`).
 //! - `selected`: the side panel's Selected tab, as text.
+//! - `find`: items by what a reader types, in the order their words stand along a row.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
@@ -28,6 +29,7 @@ use escapement_tickwave_decode::{Closed, Item, Schema, Status, Value};
 
 pub mod decoding;
 mod density;
+pub mod find;
 mod index;
 mod layout;
 mod rank;

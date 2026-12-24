@@ -18,12 +18,14 @@
 //! reads the record again for the analyses as changed.
 
 pub mod cite;
+mod find;
 pub mod persist;
 pub mod settings;
 #[cfg(test)]
 mod stops;
 mod walk;
 
+pub use find::Finding;
 pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition, time};
@@ -331,6 +333,8 @@ pub struct Running {
     listing: Option<ListChain>,
     /// The span a fold walks, where one does (`walk_span`).
     walk: Option<walk::Walk>,
+    /// What the List's box finds, where a reader typed there (`find_matches`).
+    finding: Option<Finding>,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
     /// measure come from.
     recipe: Recipe,
@@ -529,6 +533,7 @@ impl Running {
             cites: vec![],
             listing: None,
             walk: None,
+            finding: None,
             recipe: recipe.clone(),
             registry: registry.clone(),
             generators,
@@ -1233,6 +1238,7 @@ impl Running {
             (l.chain, l.summaries, l.state) = (None, None, Listing::Waiting);
         }
         self.walk_restarted(root);
+        self.find_restarted(root);
     }
 
     /// Has lane `k`'s chain decode exactly `axis` for `tab`, in a window chain of its own that
@@ -1423,6 +1429,14 @@ impl Running {
         if !done {
             return Ok(());
         }
+        self.close_summaries(id);
+        self.listing.as_mut().expect("the List's span").state = Listing::Listed;
+        Ok(())
+    }
+
+    /// Closes each item that chain `id` holds open where its lane's record, or else its pass, gives
+    /// it closed.
+    fn close_summaries(&mut self, id: WindowId) {
         if let Record::Read { reading, .. } = &self.record {
             reading.close_summaries(&mut self.host, id);
         }
@@ -1431,8 +1445,6 @@ impl Running {
             let lane = lanes.iter().find(|l| l.id == a)?;
             lane.passed.items().get(&item).cloned()
         });
-        self.listing.as_mut().expect("the List's span").state = Listing::Listed;
-        Ok(())
     }
 
     /// Takes in the window the view shows: each wire analysis whose items there are few enough
@@ -1828,6 +1840,7 @@ impl Running {
         if let Err(why) = self.walk_step() {
             self.walk_failed(why);
         }
+        self.find_step();
         swapped || cited
     }
 
