@@ -59,6 +59,13 @@ fn half_median(counts: &BTreeMap<Tick, u64>) -> Option<i128> {
     Some(nth(n.checked_sub(1)? / 2)? + nth(n / 2)?)
 }
 
+/// The earliest of `ticks`. Every edge asks it of what its decoder holds back.
+#[inline]
+fn earliest<const N: usize>(ticks: [Option<Tick>; N]) -> Option<Tick> {
+    let held = ticks.map(|t| t.unwrap_or(Tick::MAX)).into_iter().min();
+    held.filter(|&t| t < Tick::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
