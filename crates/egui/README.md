@@ -216,6 +216,8 @@ graph draws the answer it holds, moved to the window on screen, and the trace sc
 followed window's columns sit at fixed ticks, so its answer's window ends a whole column on, and now
 scrolls the picture between columns. A query that failed is asked again three seconds after a frame
 first draws the failure, while nothing else asks, and the graph asks egui for a frame when it's due.
+One whose bytes fail with `io::ErrorKind::StaleNetworkFileHandle`, as a host says that another file
+has taken the place of the one it opened, waits for the window or the channels to change.
 
 
 `Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
