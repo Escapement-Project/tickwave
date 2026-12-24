@@ -689,8 +689,35 @@ impl LogicScan {
                 ands,
                 changes,
             } => {
-                for &b in bytes {
-                    let p = self.pos;
+                let mut at = 0;
+                while at < bytes.len() {
+                    // Eight bytes at once against those a sample before them, where the buffer holds
+                    // both: a byte that hasn't changed changes nothing here either.
+                    if self.past_first && at >= self.unit && bytes.len() - at >= 8 {
+                        let word = |i: usize| {
+                            u64::from_le_bytes(bytes[i..i + 8].try_into().expect("8 bytes"))
+                        };
+                        let mut changed = word(at) ^ word(at - self.unit);
+                        while changed != 0 {
+                            let k = changed.trailing_zeros() as usize;
+                            let p = (self.pos + k / 8) % self.unit;
+                            let b = bytes[at + k / 8];
+                            changes[p][k % 8] += 1;
+                            ors[p] |= b;
+                            ands[p] &= b;
+                            changed &= changed - 1;
+                        }
+                        self.pos = (self.pos + 8) % self.unit;
+                        at += 8;
+                        // The rest of the buffer is compared with the bytes before it by `last`.
+                        if bytes.len() - at < 8 {
+                            for i in at - self.unit..at {
+                                last[(self.pos + i + self.unit - at) % self.unit] = bytes[i];
+                            }
+                        }
+                        continue;
+                    }
+                    let (b, p) = (bytes[at], self.pos);
                     if self.past_first {
                         let mut changed = b ^ last[p];
                         while changed != 0 {
@@ -707,6 +734,7 @@ impl LogicScan {
                         ands.push(b);
                         changes.push([0; 8]);
                     }
+                    at += 1;
                     self.pos += 1;
                     if self.pos == self.unit {
                         self.pos = 0;
@@ -1451,6 +1479,8 @@ mod tests {
         assert!(files.len() >= 6, "{} fixtures", files.len());
         files.push(("large.sr".into(), large_sr()));
         files.push(("3 bytes a sample".into(), wide(3, &[1, 9, 17, 24])));
+        files.push(("8 bytes a sample".into(), wide(8, &[1, 30, 64])));
+        files.push(("11 bytes a sample".into(), wide(11, &[2, 17, 88])));
         files.push(("65 bytes a sample".into(), wide(65, &[1, 8, 300, 513, 520])));
         for (name, bytes) in files {
             let data: Arc<[u8]> = bytes.into();
