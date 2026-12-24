@@ -13,8 +13,7 @@ use check::Seen;
 use clap::Parser;
 use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    Decoder, Definition, Delivery, Exchange, Host, InputSpec, KindId, Mode, Pause, Schema, Status,
-    Tick, UpstreamDecl, Value, name, wire::WireSource,
+    Host, InputSpec, Item, KindId, Schema, Status, Tick, Value, name, wire::WireSource,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};
@@ -46,7 +45,7 @@ type Tally = (
 
 /// A Scan Packet's TDO driver, where it has a TDO element: the target, no one, or why it is not
 /// known.
-fn tdo_driver(item: &escapement_tickwave_decode::Completed, schema: &Schema) -> Option<String> {
+fn tdo_driver(item: &Item, schema: &Schema) -> Option<String> {
     let tdo = item.field(cjtag::PACKET_TDO)?;
     if tdo.driver == Some(cjtag::TARGET) {
         return Some("target".into());
@@ -62,7 +61,7 @@ fn tdo_driver(item: &escapement_tickwave_decode::Completed, schema: &Schema) -> 
 }
 
 /// A CR scan as the tally counts it: its register, its value in hex, and what it means.
-fn cr_line(item: &escapement_tickwave_decode::Completed) -> String {
+fn cr_line(item: &Item) -> String {
     let field = |f| item.field(f).map(|f| &f.value);
     let register = match field(cjtag::REGISTER) {
         Some(Value::Name(n)) => cjtag::REGISTERS
@@ -86,44 +85,26 @@ fn cr_line(item: &escapement_tickwave_decode::Completed) -> String {
     format!("{register} {value}{meaning}")
 }
 
-/// Counts cJTAG's completed items by kind, and those closed incomplete by cause.
-struct Kinds(Arc<Mutex<Tally>>, Schema);
-
-impl Decoder for Kinds {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        let mut k = self.0.lock().unwrap();
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Item { item, .. } => {
-                    *k.0.entry(item.id.kind.0).or_default() += 1;
-                    if let Status::Incomplete(c) = item.status {
-                        *k.1.entry(c.0).or_default() += 1;
-                    }
-                    if let Some(spans) = &mut k.2 {
-                        spans.push((item.id.kind, item.start, item.end));
-                    }
-                    if item.id.kind == cjtag::JSCAN {
-                        k.3.push((item.start, item.end));
-                    }
-                    if item.id.kind == cjtag::CR_SCAN {
-                        *k.4.entry(cr_line(&item)).or_default() += 1;
-                    }
-                    if item.id.kind == cjtag::PACKET
-                        && let Some(d) = tdo_driver(&item, &self.1)
-                    {
-                        *k.5.entry(d).or_default() += 1;
-                    }
-                }
-                Delivery::Lost { span, .. } => ex.lost(span.start, span.end),
-                Delivery::Frontier { start, .. } => ex.frontier(start),
-                Delivery::End { end, .. } => {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                _ => {}
-            }
-        }
-        if ex.more() { Pause::Work } else { Pause::Input }
+/// Counts `item`, of cJTAG's `schema`, by its kind, and by its cause where it closed incomplete.
+fn count(k: &mut Tally, schema: &Schema, item: &Item) {
+    let end = item.end.unwrap_or(item.start);
+    *k.0.entry(item.id.kind.0).or_default() += 1;
+    if let Some(Status::Incomplete(c)) = item.status {
+        *k.1.entry(c.0).or_default() += 1;
+    }
+    if let Some(spans) = &mut k.2 {
+        spans.push((item.id.kind, item.start, end));
+    }
+    if item.id.kind == cjtag::JSCAN {
+        k.3.push((item.start, end));
+    }
+    if item.id.kind == cjtag::CR_SCAN {
+        *k.4.entry(cr_line(item)).or_default() += 1;
+    }
+    if item.id.kind == cjtag::PACKET
+        && let Some(d) = tdo_driver(item, schema)
+    {
+        *k.5.entry(d).or_default() += 1;
     }
 }
 
@@ -162,32 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &[jtag_chain],
         vec![],
     )?;
-    let kinds = Arc::new(Mutex::new((
-        BTreeMap::new(),
-        BTreeMap::new(),
-        rows.then(Vec::new),
-        Vec::new(),
-        BTreeMap::new(),
-        BTreeMap::new(),
-    )));
-    let k2 = kinds.clone();
     let schema = h.definition(c).schema.clone();
-    let s2 = schema.clone();
-    let all: Vec<String> = schema.kinds.iter().map(|k| k.name.to_string()).collect();
-    h.add(
-        name("kinds"),
-        Arc::new(
-            Definition::new("kinds", 1, Schema::new(vec![])).with_inputs([UpstreamDecl::new(
-                "items",
-                Mode::Completed,
-            )
-            .with_kinds(all)]),
-        ),
-        InputSpec::Upstream(c),
-        Box::new(move |_, _| Box::new(Kinds(k2.clone(), s2.clone()))),
-        &[],
-        vec![],
-    )?;
     let seen = Arc::new(Mutex::new(Seen {
         spans: rows.then(Vec::new),
         ..Seen::default()
@@ -198,7 +154,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => vec![],
     };
     let start = std::time::Instant::now();
-    h.run_until(|_| false)?;
+    let mut k: Tally = (
+        BTreeMap::new(),
+        BTreeMap::new(),
+        rows.then(Vec::new),
+        Vec::new(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+    );
+    check::run(&mut h, vec![(c, Box::new(|i| count(&mut k, &schema, i)))])?;
     let seconds = start.elapsed().as_secs_f64();
     for (x, name) in [(c, "cjtag"), (j, "jtag")] {
         let k = h.store(x).counts;
@@ -212,7 +176,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             h.lost(x).len()
         );
     }
-    let k = kinds.lock().unwrap();
     let by_kind: Vec<String> = (k.0.iter())
         .map(|(id, n)| {
             let kind = schema.kinds.get(usize::from(*id)).map_or("?", |d| &d.name);

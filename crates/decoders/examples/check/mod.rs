@@ -5,10 +5,10 @@
 
 pub mod rows;
 
-use escapement_tickwave_decode::contract::run;
+use escapement_tickwave_decode::contract::run as makes;
 use escapement_tickwave_decode::{
-    AnalysisId, Decoder, Definition, Delivery, Exchange, Host, InputSpec, KindId, Mode, Op, Pause,
-    Schema, Status, Tick, UpstreamDecl, Value, name,
+    AnalysisId, Decoder, Definition, Delivery, Exchange, Host, InputSpec, Item, KindId, Mode, Op,
+    Pause, Schema, Status, Tick, UpstreamDecl, Value, name,
 };
 use escapement_tickwave_decoders::jtag;
 use escapement_tickwave_view::Recording;
@@ -155,6 +155,28 @@ impl Seen {
             }
         }
         self.ir_spans.push((ir.start, ir.end, ok));
+    }
+}
+
+/// What reads each item of an analysis as it closes.
+pub type Reader<'a> = Box<dyn FnMut(&Item) + 'a>;
+
+/// Runs `h` to the end, each of `readers` reading its analysis's items whole.
+pub fn run(
+    h: &mut Host,
+    mut readers: Vec<(AnalysisId, Reader<'_>)>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for (a, _) in &readers {
+        h.hand_over(*a);
+    }
+    loop {
+        let more = h.step()?;
+        for (a, read) in &mut readers {
+            h.handed(*a).iter().for_each(&mut *read);
+        }
+        if !more {
+            return Ok(());
+        }
     }
 }
 
@@ -676,7 +698,7 @@ pub fn stack_dp(
         name("jtag-dp"),
         jtagdp::definition(),
         InputSpec::Upstream(j),
-        run::items::<jtagdp::JtagDp>().factory,
+        makes::items::<jtagdp::JtagDp>().factory,
         &[("tap", Setting::Int(tap))],
         vec![],
     )?;
@@ -684,7 +706,7 @@ pub fn stack_dp(
         name("adiv5"),
         adiv5::adi_definition(),
         InputSpec::Upstream(dp),
-        run::items::<adiv5::Adi>().factory,
+        makes::items::<adiv5::Adi>().factory,
         &[],
         vec![],
     )?;
