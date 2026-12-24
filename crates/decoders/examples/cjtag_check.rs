@@ -11,9 +11,8 @@ mod check;
 
 use check::Seen;
 use clap::Parser;
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Item, KindId, Schema, Status, Tick, Value, name, wire::WireSource,
+    Host, InputSpec, Item, KindId, Schema, Status, Tick, Value, name, run, wire::WireSource,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};

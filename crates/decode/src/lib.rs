@@ -1,21 +1,31 @@
 //! tickwave's protocol decoder contract and its host.
 //!
-//! A decoder is a [`Definition`] (its name, its major version, the contract version it targets and
-//! its [`Schema`]) and one of the traits of [`contract`]. The [`Host`] reads its input for it, a
-//! frame or an edge of the wire at a time, or the items of the analysis it is stacked on. What it
-//! emits is items of declared kinds, with their fields, sequences and links. The host checks each
-//! against the schema and what the item holds so far, keeps whole items only where a view asked for
-//! them, and hands them to the analyses stacked on it.
+//! A decoder has a [`Definition`] (its name, its versions, what it reads and its [`Schema`]), and
+//! is one of three kinds:
 //!
-//! The decoder-facing contract (the definition, the schema, the traits and what they are given) is
-//! versioned on its own, apart from how the host schedules, stores and checkpoints. A host refuses
-//! a decoder that targets a contract it does not support when the decoder is added, never mid-run.
+//! - A [`WireDecoder`] reads the wire by frames. `read` finds the next one, `take` says what it
+//!   means.
+//! - An [`EdgeDecoder`] is given every edge, for a protocol where an edge's meaning shows only long
+//!   after it.
+//! - A [`StackedDecoder`] is given the items of the decoder it is stacked on.
 //!
-//! Every rule a decoder can break comes back as a [`BindError`] or stops that decoder
-//! ([`StoppedAt`]), never a panic: a decoder loaded at run time is untrusted input, as a file is to
-//! a reader.
+//! What it emits is items of declared kinds, with their fields, sequences and links. The [`Host`]
+//! reads its input for it and checks each item against the schema and what the item holds so far.
+//! It keeps items only where a view asked for them, and hands them to the analyses stacked on it.
+//!
+//! A recording has one answer, however the host cuts it into reads. A forward pass, a window from a
+//! checkpoint and a recording still being written all give it. The types keep most of what that
+//! takes: a read can't change the state, and can't ask how much input is at hand. The rest is held
+//! to rules as a decoder runs, by the frame, edge or item, so one that breaks a rule is stopped at
+//! the same place each time ([`StoppedAt`]). What neither can keep is in the traits' own
+//! documentation.
+//!
+//! The contract between a decoder and its host has a version of its own ([`CONTRACT`]), apart from
+//! how the host schedules, stores and checkpoints. A decoder built for another is refused when it's
+//! added, never mid-run. Every rule a decoder can break is a [`BindError`] or stops that decoder,
+//! never a panic: one loaded at run time is untrusted input, as a file is to a reader.
 
-pub mod contract;
+mod contract;
 mod host;
 mod output;
 #[cfg(feature = "recipe")]
@@ -27,14 +37,18 @@ mod store;
 #[cfg(feature = "wire")]
 pub mod wire;
 
+pub use contract::{
+    Breach, Cut, Draft, Edge, EdgeDecoder, Got, LINES_AT_MOST, Out, Raw, StackedDecoder, State,
+    Stop, Val, Wire, WireDecoder, run, writes_the_same,
+};
 pub use host::{
     AnalysisId, BindError, Binding, Bound, Checkpoint, CheckpointError, Derived, Factory, Host,
     HostOptions, InputSpec, Keeping, Kept, LeftOpen, Mode, Observed, ReadError, RunId, RunView,
     Seek, Source, SourceError, Stats, StopReason, StoppedAt, Window, WindowId, citation,
 };
 pub use output::{
-    BitBytes, Cause, Cut, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_FIELDS, MAX_LINKS,
-    MAX_TEXT, Need, Observation, Reason, Ref, Role, SeqId, Span, Status, Tick, Value,
+    BitBytes, Cause, CutBy, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_FIELDS, MAX_LINKS,
+    MAX_TEXT, Need, Reason, Ref, Role, SeqId, Span, Status, Tick, Value,
 };
 pub use schema::{
     CONTRACT, Decimal, Definition, ElementType, FieldDecl, FieldType, Find, InputDecl, InputId,

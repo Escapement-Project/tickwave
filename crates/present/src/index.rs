@@ -574,8 +574,7 @@ impl Found {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::contract::{Out, Val};
-    use escapement_tickwave_decode::{FieldType, KindDecl, LinkDecl, LinkTo, Span};
+    use escapement_tickwave_decode::{FieldType, KindDecl, LinkDecl, LinkTo, Out, Span, Val};
     use std::collections::BTreeSet;
 
     /// A small generator, so the cases repeat.
@@ -950,8 +949,7 @@ mod tests {
 #[cfg(test)]
 mod cost {
     use super::*;
-    use escapement_tickwave_decode::contract::Val;
-    use escapement_tickwave_decode::{FieldDecl, FieldType, KindDecl, LinkDecl, LinkTo, Span};
+    use escapement_tickwave_decode::{FieldDecl, FieldType, KindDecl, LinkDecl, LinkTo, Span, Val};
 
     /// `n` items of `schema`'s one kind, each with a byte of text or a link upstream where asked.
     fn store(schema: &Schema, n: i64, text: bool, link: bool) -> Store {

@@ -28,9 +28,8 @@ use std::time::Instant;
 use escapement_tickwave_bench::{
     CJTAG_WIRES_HZ, SWD_WIRES_HZ, cjtag_wires, digital_declaration, digital_file, swd_wires,
 };
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    AnalysisId, Host, InputSpec, Keeping, Span, Status, Tick, Value, WindowId, name,
+    AnalysisId, Host, InputSpec, Keeping, Span, Status, Tick, Value, WindowId, name, run,
     wire::WireSource,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};

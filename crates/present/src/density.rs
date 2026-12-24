@@ -1846,8 +1846,9 @@ impl<'a, A: Iterator<Item = &'a Item>, B: Iterator<Item = &'a Item>> Iterator fo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::contract::{self, Out, Val};
-    use escapement_tickwave_decode::{Cause, FieldId, KindDecl, Role, Span, Status, Store};
+    use escapement_tickwave_decode::{
+        Cause, Draft, FieldId, KindDecl, Out, Role, Span, Status, Store, Val,
+    };
 
     /// A schema of `n` kinds, kind `k` in row `k`.
     fn rows(n: usize) -> Schema {
@@ -2841,7 +2842,7 @@ mod tests {
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
         let schema = one_row().with_open_at_most(1 << 16);
-        let phase = |item: &mut contract::Item<'_>, field, start, end, role| {
+        let phase = |item: &mut Draft<'_>, field, start, end, role| {
             let over = Span { start, end };
             item.driven(FieldId(field), Val::Phase, over, Role(role));
         };

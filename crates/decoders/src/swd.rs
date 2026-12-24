@@ -43,11 +43,11 @@
 //! it holds and how long it lasted are unknown. Its label then keeps its request, and what ended it
 //! where something did.
 
-use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Element, Item, Out, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, ElementType, FieldDecl, FieldId, FieldType, Id, KindDecl, KindId,
-    Label, LinkDecl, LinkId, LinkTo, Measure, Notation, PortDecl, Reason, Ref, Role, Schema, SeqId,
-    Setting, SettingDecl, SettingId, Span, Status, Tick, TickLength, field, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType,
+    FieldDecl, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure,
+    Notation, Out, PortDecl, Reason, Ref, Role, Schema, SeqId, Setting, SettingDecl, SettingId,
+    Span, Status, Tick, TickLength, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
@@ -563,11 +563,11 @@ impl EdgeDecoder for Swd {
         if let Some(r) = s.run.take() {
             let mut item = out.again(r.id);
             set_waits(&mut item, &r);
-            let cause = match cut.why {
-                Why::Gap => RUN_GAP,
+            let cause = match cut.by {
+                CutBy::Gap => RUN_GAP,
                 _ => RUN_ENDS,
             };
-            item.cut(r.end, Status::Incomplete(cause), cut.why);
+            item.cut(r.end, Status::Incomplete(cause), cut.by);
         }
         s.rises.clear();
         (s.before, s.high, s.after, s.framed) = (None, 0, 0, false);
@@ -768,7 +768,7 @@ impl Swd {
         let from = |j: usize| if j == 0 { start } else { p(j - 1) };
         let span = |start: Tick, end: Tick| Span { start, end };
         let bits_of = |a: usize, b: usize| span(from(a), from(b));
-        let bits = |i: &mut Item<'_>, seq: SeqId, a: usize, b: usize| {
+        let bits = |i: &mut Draft<'_>, seq: SeqId, a: usize, b: usize| {
             let bit = |j: usize| Element {
                 at: p(j),
                 cell: span(from(j), p(j)),
@@ -812,14 +812,14 @@ impl Swd {
         };
         let back = take_back(r, target_last, target_last + tr);
         let turned = span(p(target_last), back.min(end).max(p(target_last)));
-        let turn = |i: &mut Item<'_>| {
+        let turn = |i: &mut Draft<'_>| {
             i.driven(TRN2, Val::Phase, turned, NEITHER);
         };
         let parity = Val::Name(match t.parity {
             Some(true) => PARITY_OK,
             _ => PARITY_BAD,
         });
-        let data = |i: &mut Item<'_>, word: u32, over: Span, driver: Role| {
+        let data = |i: &mut Draft<'_>, word: u32, over: Span, driver: Role| {
             i.driven(DATA, Val::Word(word.into()), over, driver);
             bits(i, DATA_BITS, d, d + 32);
             i.driven(PARITY, parity, bits_of(d + 32, d + 33), driver);
@@ -849,7 +849,7 @@ impl Swd {
         }
 
         // Its parts and errors, each over the rises it takes.
-        let child = |i: &mut Item<'_>,
+        let child = |i: &mut Draft<'_>,
                      kind: KindId,
                      (a, z): (usize, usize),
                      fields: &[(FieldId, Val<'_>)],
@@ -969,7 +969,7 @@ impl Swd {
 }
 
 /// Gives run `r`'s item its count of WAITs, unknown where it may have begun unseen.
-fn set_waits(item: &mut Item<'_>, r: &Run) {
+fn set_waits(item: &mut Draft<'_>, r: &Run) {
     item.set(
         WAITS,
         match r.unseen {

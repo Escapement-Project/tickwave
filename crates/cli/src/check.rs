@@ -1229,10 +1229,9 @@ pub fn resolved(
 mod tests {
     use super::*;
     use crate::decode::tests::{Groups, Hundreds, entry, recording, ticking};
-    use escapement_tickwave_decode::contract::{Out, Val};
     use escapement_tickwave_decode::{
-        Definition, FieldId, FieldType, KindDecl, Label, LinkId, Notation, Status, Tick, Value,
-        field, name,
+        Definition, FieldId, FieldType, KindDecl, Label, LinkId, Notation, Out, Status, Tick, Val,
+        Value, field, name,
     };
     use serde_json::json;
     use std::fs;

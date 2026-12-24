@@ -1,8 +1,9 @@
 //! What `step_times` and `view_times` share: a stack over a recording, as a view decodes it, and
 //! the figures they print.
 
-use escapement_tickwave_decode::contract::run;
-use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Span, Tick, name, wire::WireSource};
+use escapement_tickwave_decode::{
+    AnalysisId, Host, InputSpec, Span, Tick, name, run, wire::WireSource,
+};
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
 use escapement_tickwave_view::Recording;
 use std::sync::Arc;

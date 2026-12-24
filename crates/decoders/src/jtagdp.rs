@@ -13,10 +13,10 @@
 //! data. An ABORT scan is a DP write to ABORT, and a 32-bit DR scan under IDCODE an `idcode` item.
 
 use crate::{jtag, swd};
-use escapement_tickwave_decode::contract::{Cut, Got, Item, Out, StackedDecoder, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, Mode, Reason,
-    Schema, SettingDecl, SettingId, Span, Status, Tick, UpstreamDecl, field,
+    Bound, Cause, Cut, CutBy, Definition, Draft, FieldId, FieldType, Got, Id, KindDecl, KindId,
+    Label, Mode, Out, Reason, Schema, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick,
+    UpstreamDecl, Val, field,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -171,12 +171,12 @@ impl StackedDecoder for JtagDp {
 
     fn cut(&self, s: &mut Dp, cut: Cut, _: Tick, out: &mut Out<'_>) {
         if let Some(read) = s.pending.take() {
-            let cause = match cut.why {
-                Why::Gap => GAP_CUT,
+            let cause = match cut.by {
+                CutBy::Gap => GAP_CUT,
                 _ => ENDS_UNREAD,
             };
             out.again(read)
-                .cut(cut.at, Status::Incomplete(cause), cut.why);
+                .cut(cut.at, Status::Incomplete(cause), cut.by);
         }
         s.ir = None;
     }
@@ -189,7 +189,7 @@ fn transfer<'a>(
     a: u64,
     ack: Val<'_>,
     out: &'a mut Out<'_>,
-) -> Item<'a> {
+) -> Draft<'a> {
     let mut item = out.anchored(TRANSFER, part.start(), part.id().anchor);
     item.set(swd::PORT, Val::Name(port));
     item.set(swd::DIR, Val::Name(dir));

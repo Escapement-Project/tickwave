@@ -4,7 +4,9 @@
 //! holds one a decoder gives it.
 
 use super::*;
-use crate::output::{BitBytes, Cause, Cut, KindId, LinkId, Need, Reason, Ref, Role, Status, Value};
+use crate::output::{
+    BitBytes, Cause, CutBy, KindId, LinkId, Need, Reason, Ref, Role, Status, Value,
+};
 use crate::schema::MAX_SEQUENCES;
 use crate::store::{self, Field, OpenState};
 use escapement_tickwave_view::format::decode_record as rec;
@@ -13,7 +15,7 @@ use foldhash::HashSet;
 const GAP: u16 = 0x1000;
 const RECORDING_END: u16 = 0x2000;
 
-fn encode(status: Status, cut: Option<Cut>) -> Option<u16> {
+fn encode(status: Status, cut: Option<CutBy>) -> Option<u16> {
     let index = match status {
         Status::Complete => None,
         Status::Incomplete(c) => Some(c.0),
@@ -21,13 +23,13 @@ fn encode(status: Status, cut: Option<Cut>) -> Option<u16> {
     let tag = match cut {
         None => return index,
         // `item_data` refuses the last.
-        Some(Cut::Gap | Cut::TooDense) => GAP,
-        Some(Cut::RecordingEnd) => RECORDING_END,
+        Some(CutBy::Gap | CutBy::TooDense) => GAP,
+        Some(CutBy::RecordingEnd) => RECORDING_END,
     };
     Some(tag | index.map_or(0, |i| i + 1))
 }
 
-fn decode(value: Option<u16>) -> Result<(Status, Option<Cut>), String> {
+fn decode(value: Option<u16>) -> Result<(Status, Option<CutBy>), String> {
     let Some(raw) = value else {
         return Ok((Status::Complete, None));
     };
@@ -35,8 +37,8 @@ fn decode(value: Option<u16>) -> Result<(Status, Option<Cut>), String> {
         return Ok((Status::Incomplete(Cause(raw)), None));
     }
     let cut = match raw & 0xf000 {
-        GAP => Cut::Gap,
-        RECORDING_END => Cut::RecordingEnd,
+        GAP => CutBy::Gap,
+        RECORDING_END => CutBy::RecordingEnd,
         _ => return Err("unknown close tag".into()),
     };
     let payload = raw & 0xfff;
@@ -117,7 +119,7 @@ pub(crate) fn item_data(
     seqs: usize,
 ) -> Result<rec::Item, CheckpointError> {
     let state = match (item.end, open) {
-        _ if item.cut == Some(Cut::TooDense) => {
+        _ if item.cut == Some(CutBy::TooDense) => {
             return broken("an item cut as too dense, which a record can't say");
         }
         (Some(end), _) => rec::ItemState::Closed {
@@ -406,7 +408,7 @@ impl Host {
 
 #[test]
 fn only_declared_close_encodings_round_trip() {
-    for cut in [None, Some(Cut::Gap), Some(Cut::RecordingEnd)] {
+    for cut in [None, Some(CutBy::Gap), Some(CutBy::RecordingEnd)] {
         for status in
             std::iter::once(Status::Complete).chain((0..256).map(|i| Status::Incomplete(Cause(i))))
         {

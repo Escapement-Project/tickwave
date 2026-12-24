@@ -4,10 +4,9 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Binding, Bound, Counts, Definition, FieldId, FieldType, Host, InputSpec, Item, KindDecl,
-    KindId, Observed, Schema, Source, SourceError, Span, Tick, TickLength, Value, Window,
-    contract::{Cut, Edge, EdgeDecoder, Out, Val, run},
-    field, name,
+    Binding, Bound, Counts, Cut, Definition, Edge, EdgeDecoder, FieldId, FieldType, Host,
+    InputSpec, Item, KindDecl, KindId, Observed, Out, Schema, Source, SourceError, Span, Tick,
+    TickLength, Val, Value, Window, field, name, run,
     wire::{BindWire, WireSource},
 };
 use escapement_tickwave_decoders::{adiv5, swd};

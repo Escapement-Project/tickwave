@@ -15,11 +15,10 @@
 //! session has closed.
 
 use crate::swd;
-use escapement_tickwave_decode::contract::{Cut, Got, Out, StackedDecoder, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId,
-    LinkTo, Measure, Mode, Notation, Ref, Schema, SettingDecl, SettingId, Span, Status, Tick,
-    TickLength, Time, UpstreamDecl, field, grouped, name,
+    Bound, Cause, Cut, CutBy, Definition, FieldId, FieldType, Got, Id, KindDecl, KindId, Label,
+    LinkDecl, LinkId, LinkTo, Measure, Mode, Notation, Out, Ref, Schema, SettingDecl, SettingId,
+    Span, StackedDecoder, Status, Tick, TickLength, Time, UpstreamDecl, Val, field, grouped, name,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -370,9 +369,9 @@ impl StackedDecoder for Sessions {
             return;
         };
         // A pause the input proves before it ends closes the session as a later transfer would.
-        let (status, why) = match cut.why {
+        let (status, why) = match cut.by {
             _ if clear.saturating_sub(open.end) > self.pause => (Status::Complete, None),
-            Why::Gap => (Status::Incomplete(GAP_CUT), Some(cut.why)),
+            CutBy::Gap => (Status::Incomplete(GAP_CUT), Some(cut.by)),
             why => (Status::Complete, Some(why)),
         };
         self.close(s, status, why, out);
@@ -509,7 +508,7 @@ impl Sessions {
     }
 
     /// Closes the session open and its groups, with their counts and clocks.
-    fn close(&self, s: &mut Open, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close(&self, s: &mut Open, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
         let Some(s) = s.session.take() else {
             return;
         };

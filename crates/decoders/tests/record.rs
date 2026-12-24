@@ -8,12 +8,12 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Got, Out, StackedDecoder, run};
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Host, HostOptions, Id, InputDecl, Item, KindDecl, KindId, Mode,
-    Schema, Setting, Span, Tick, Time, UpstreamDecl, name,
+    AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Got, Host, HostOptions, Id, InputDecl,
+    Item, KindDecl, KindId, Mode, Out, Schema, Setting, Span, StackedDecoder, Tick, Time,
+    UpstreamDecl, name, run,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record as rec;
@@ -472,7 +472,7 @@ impl StackedDecoder for Behind {
     }
 
     fn cut(&self, first: &mut Option<Tick>, cut: Cut, _: Tick, out: &mut Out<'_>) {
-        if cut.why == escapement_tickwave_decode::contract::Why::RecordingEnd
+        if cut.by == escapement_tickwave_decode::CutBy::RecordingEnd
             && let Some(from) = first.take()
         {
             out.item(KindId(0), from).close(cut.at);

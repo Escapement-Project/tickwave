@@ -11,13 +11,10 @@
 use std::hint::black_box;
 
 use escapement_tickwave_bench::{swd_wires, uart_text};
-use escapement_tickwave_decode::contract::{
-    Cut, Element, Out, Stop, Val, Why, Wire, WireDecoder,
-    run::{self, Batch, Feed, OnFrames, Step},
-};
 use escapement_tickwave_decode::{
-    Bound, Definition, Host, HostOptions, InputSpec, Observed, Source, SourceError, Span, Tick,
-    TickLength, Window, name,
+    Bound, Cut, CutBy, Definition, Element, Host, HostOptions, InputSpec, Observed, Out, Source,
+    SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, name,
+    run::{self, Batch, Feed, OnFrames, Step},
 };
 use escapement_tickwave_decoders::uart::{BITS, BYTE, CHAR, DATA, LINE, START, STOP, STOP_BAD};
 use escapement_tickwave_decoders::{adiv5, swd, uart};
@@ -180,7 +177,7 @@ fn uart_pass(mut p: Pass) -> Pass {
             Some(&next) => p.feed.known(next),
             None => {
                 p.feed.known(p.end);
-                p.feed.end(Why::RecordingEnd);
+                p.feed.end(CutBy::RecordingEnd);
             }
         }
     }

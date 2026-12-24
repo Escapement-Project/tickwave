@@ -7,7 +7,7 @@ use super::kit::*;
 use crate::{
     contract::*,
     host::Bound,
-    output::{Id, Span, Status, Tick},
+    output::{Element, Id, Span, Status, Tick},
     schema::Definition,
 };
 use serde::{Deserialize, Serialize};
@@ -196,9 +196,9 @@ impl WireDecoder for Frames {
     }
 
     fn cut(&self, state: &mut State, cut: Cut, out: &mut Out<'_>) {
-        state.hash = Raw(mix(state.hash.0, cut.at as u64 ^ (cut.why as u64) << 60));
+        state.hash = Raw(mix(state.hash.0, cut.at as u64 ^ (cut.by as u64) << 60));
         if let Some(id) = state.open.take() {
-            out.again(id).cut(cut.at, Status::Complete, cut.why);
+            out.again(id).cut(cut.at, Status::Complete, cut.by);
         }
     }
 }

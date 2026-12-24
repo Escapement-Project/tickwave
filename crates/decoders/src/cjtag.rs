@@ -35,11 +35,10 @@
 mod tap7;
 
 use crate::jtag::Packed;
-use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Element, Item, Out, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, ElementType, FieldId, FieldType, Id, KindDecl, KindId, Label,
-    Measure, Notation, PortDecl, Reason, Role, Schema, SeqId, Setting, SettingDecl, SettingId,
-    Span, Status, Tick, Time, field, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, FieldId,
+    FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Reason, Role, Schema,
+    SeqId, Setting, SettingDecl, SettingId, Span, Status, Tick, Time, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -785,12 +784,12 @@ impl EdgeDecoder for Cjtag {
     fn cut(&self, s: &mut Session, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
         let packet = s.slots.first().map(|slot| slot.cell.start);
         let unread = s.alert_from.take().into_iter().chain(packet).min();
-        let (frame, rest) = match cut.why {
-            Why::Gap => (GAP_CUT, Status::Incomplete(GAP_CUT)),
+        let (frame, rest) = match cut.by {
+            CutBy::Gap => (GAP_CUT, Status::Incomplete(GAP_CUT)),
             _ => (RECORDING_ENDS, Status::Complete),
         };
-        s.close_frame(cut.at, Status::Incomplete(frame), Some(cut.why), out);
-        s.close_all(cut.at, rest, Some(cut.why), out);
+        s.close_frame(cut.at, Status::Incomplete(frame), Some(cut.by), out);
+        s.close_all(cut.at, rest, Some(cut.by), out);
         s.tap.gap();
         s.toggles.clear();
         (s.rise, s.fall, s.ssd_from) = (None, None, None);
@@ -823,14 +822,14 @@ impl EdgeDecoder for Cjtag {
 }
 
 /// Closes an item where it is open.
-fn close(id: &mut Option<Id>, at: Tick, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+fn close(id: &mut Option<Id>, at: Tick, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
     if let Some(id) = id.take() {
         out.again(id).end(at, status, cut);
     }
 }
 
 /// An item of `kind` from `start`, inside the control level open, if any.
-fn in_level<'a>(level: Option<Id>, kind: KindId, start: Tick, out: &'a mut Out<'_>) -> Item<'a> {
+fn in_level<'a>(level: Option<Id>, kind: KindId, start: Tick, out: &'a mut Out<'_>) -> Draft<'a> {
     let item = out.item(kind, start);
     match level {
         Some(level) => item.within(level),
@@ -839,7 +838,7 @@ fn in_level<'a>(level: Option<Id>, kind: KindId, start: Tick, out: &'a mut Out<'
 }
 
 impl Session {
-    fn close_frame(&mut self, at: Tick, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close_frame(&mut self, at: Tick, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
         if let Some((frame, tdo)) = self.frame.take() {
             out.again(tdo).end(at, status, cut);
             out.again(frame).end(at, status, cut);
@@ -847,7 +846,7 @@ impl Session {
     }
 
     /// Closes every item open but a frame, a stretch of TMS bits complete whatever ends it.
-    fn close_all(&mut self, at: Tick, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close_all(&mut self, at: Tick, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
         close(&mut self.jscan, at, Status::Complete, cut, out);
         for id in [
             &mut self.check,
@@ -861,7 +860,7 @@ impl Session {
         self.slots.clear();
     }
 
-    fn close_format(&mut self, at: Tick, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close_format(&mut self, at: Tick, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
         if let Some((id, _)) = self.format.take() {
             out.again(id).end(at, status, cut);
         }

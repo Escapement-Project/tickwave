@@ -1,4 +1,4 @@
-//! The host facing decoders on `contract` that do anything its cursor and its output let them: each
+//! The host facing decoders that do anything its cursor and its output let them: each
 //! plays a program of what to look for in a frame and what to make of it. Nothing may panic. What
 //! they give is the same however their input is cut into reads and wherever they go on from a
 //! checkpoint, in a pass and in a window. So it is while the host keeps checkpoints, derives and
@@ -7,15 +7,12 @@
 
 use crate::wires::{self, LineIn, Wires};
 use arbitrary::{Arbitrary, Result, Unstructured};
-use escapement_tickwave_decode::contract::{
-    Cut, Edge, EdgeDecoder, Element, Got, Item, Out, Raw, StackedDecoder, Stop, Val, Why, Wire,
-    WireDecoder, run,
-};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Cause, Definition, ElementType, FieldId, FieldType, Host, HostOptions, Id,
-    InputSpec, Keeping, KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Reason, Ref, Role,
-    Schema, SeqId, Source, SourceError, Span, Status, Tick, TickLength, UpstreamDecl, Window,
-    WindowId, field, name, seq,
+    AnalysisId, Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
+    ElementType, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, Keeping, KindDecl,
+    KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, Raw, Reason, Ref, Role, Schema, SeqId,
+    Source, SourceError, Span, StackedDecoder, Status, Stop, Tick, TickLength, UpstreamDecl, Val,
+    Window, WindowId, Wire, WireDecoder, field, name, run, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -300,7 +297,7 @@ impl Playing {
     }
 
     /// Puts `holds` in `item`, which holds `left`. Where the last of it ends.
-    fn fills(&mut self, mut item: Item<'_>, holds: &Holds, from: Tick, mut left: Left) -> Tick {
+    fn fills(&mut self, mut item: Draft<'_>, holds: &Holds, from: Tick, mut left: Left) -> Tick {
         let id = left.id;
         // A part has one field and no more.
         let (fields, seqs) = if id.kind.0 == 0 { (6, 2) } else { (1, 0) };
@@ -381,7 +378,7 @@ impl Playing {
         let (t, status, cut) = match holds.ends {
             Ends::Open(t) | Ends::At(t) => (t, Status::Complete, None),
             Ends::Incomplete(t, why) => (t, Status::Incomplete(Cause(below(why, 2))), None),
-            Ends::Cut(t) => (t, Status::Complete, Some(Why::Gap)),
+            Ends::Cut(t) => (t, Status::Complete, Some(CutBy::Gap)),
         };
         let end = near(left.last, t);
         if let Some(l) = self.open.iter_mut().find(|l| left.parent == Some(l.id)) {

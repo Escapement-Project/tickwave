@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{
-    ElementType, Field, FieldId, Id, Item, Observation, Ref, Schema, SeqId, Span, Status, Tick,
-    Value, citation,
+    ElementType, Field, FieldId, Id, Item, Ref, Schema, SeqId, Span, Status, Tick, Value, citation,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -39,7 +38,7 @@ pub struct Selected {
     pub heading: String,
     pub when: String,
     pub status: String,
-    pub cut: Option<escapement_tickwave_decode::Cut>,
+    pub cut: Option<escapement_tickwave_decode::CutBy>,
     /// Why its track marks it, outlined in the attention ink and marked along its row zoomed out,
     /// where it is a condition (`condition`).
     pub marked: Option<String>,
@@ -247,10 +246,9 @@ pub fn part_elements(
                 _ => e.value.to_string(),
             };
             // From the part's start, which the section's line gives in full.
-            let at = match (e.at, f.span) {
-                (Observation::Wire(t), Some(span)) => offset(span.start, t),
-                (Observation::Wire(t), None) => time(map, timebase, t),
-                _ => "from upstream".to_owned(),
+            let at = match f.span {
+                Some(span) => offset(span.start, e.at),
+                None => time(map, timebase, e.at),
             };
             (n, value, at)
         })

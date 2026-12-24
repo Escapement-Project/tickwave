@@ -3,8 +3,8 @@
 
 use super::{Closed, Field, Item, Open, Refused, Store, hands_over, meets};
 use crate::{
-    contract::{self, Batch, Giving, Held, ItemRec, Val, Why},
-    output::{Cut, Element, FieldId, Id, MAX_LINKS, Observation, Ref, Span, Status, Tick, Value},
+    contract::{Batch, Cut, Giving, Held, ItemRec, Out, Val},
+    output::{Element, FieldId, Id, MAX_LINKS, Ref, Span, Status, Tick, Value},
     schema::{ElementType, FieldType, KindDecl, MAX_SEQUENCES, Mismatch, Resolved, Schema},
 };
 use foldhash::HashMap;
@@ -322,7 +322,7 @@ impl Store {
         &mut self,
         schema: &Schema,
         upstream: Option<&Schema>,
-        f: impl FnOnce(&mut contract::Out<'_>),
+        f: impl FnOnce(&mut Out<'_>),
     ) -> Result<(), String> {
         let to = schema.resolve(upstream, usize::MAX);
         let to = to.map_err(|e| e.to_string())?;
@@ -582,7 +582,7 @@ impl Store {
                     id: r.id,
                     start: o.start,
                     end,
-                    cut: cut.map(cut_of),
+                    cut,
                     status,
                     unknown: made.unknown,
                     parent: o.parent,
@@ -626,7 +626,7 @@ impl Store {
             let elements = q.elements.of(&b.elements);
             let kept = (elements.iter())
                 .filter(|e| (self.keep.iter()).any(|s| meets(e.cell.start, e.cell.end, s)))
-                .map(element);
+                .copied();
             match item.seqs.iter_mut().find(|(s, _)| *s == q.seq) {
                 Some((_, v)) => v.extend(kept),
                 None => {
@@ -640,13 +640,13 @@ impl Store {
             }
         }
         if let Some((end, status, cut)) = r.closes {
-            (item.end, item.status, item.cut) = (Some(end), Some(status), cut.map(cut_of));
+            (item.end, item.status, item.cut) = (Some(end), Some(status), cut);
         }
     }
 
     /// Fills `b` with the end of every item open, cut where the input is, parts before what holds
     /// them.
-    pub(crate) fn close_rest(&self, cut: contract::Cut, b: &mut Batch) {
+    pub(crate) fn close_rest(&self, cut: Cut, b: &mut Batch) {
         b.clear();
         let mut rest: Vec<(usize, Id)> = (self.open.iter())
             .map(|(id, o)| {
@@ -666,24 +666,11 @@ impl Store {
                     let to = ends.entry(p).or_insert(end);
                     *to = end.max(*to);
                 }
-                out.again(id).cut(end, Status::Complete, cut.why);
+                out.again(id).cut(end, Status::Complete, cut.by);
             }
             None
         });
     }
-}
-
-/// A cut as an item holds it.
-fn cut_of(why: Why) -> Cut {
-    match why {
-        Why::Gap => Cut::Gap,
-        Why::RecordingEnd => Cut::RecordingEnd,
-        Why::TooDense => Cut::TooDense,
-    }
-}
-
-fn element(e: &contract::Element) -> Element {
-    Element::new(e.value, Observation::Wire(e.at), e.cell)
 }
 
 /// `v` as field `field` of `kind` holds it.

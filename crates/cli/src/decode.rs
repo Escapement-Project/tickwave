@@ -624,13 +624,10 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use escapement_tickwave_decode::contract::{
-        Cut, Out, State, Stop, Val, Wire, WireDecoder, run,
-    };
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
-        Bound, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId,
-        LinkTo, Notation, field, name,
+        Bound, Cut, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId,
+        LinkTo, Notation, Out, State, Stop, Val, Wire, WireDecoder, field, name, run,
     };
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,

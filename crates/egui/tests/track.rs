@@ -16,9 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui_kittest::Harness;
-use escapement_tickwave_decode::contract::{self, Out, run};
 use escapement_tickwave_decode::{
-    AnalysisId, Host, Id, InputSpec, Observation, Ref, Schema, Span, Store, Tick, Value, name,
+    AnalysisId, Host, Id, InputSpec, Out, Ref, Schema, Span, Store, Tick, Value, name, run,
     wire::WireSource,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
@@ -994,23 +993,13 @@ fn replayed<'a>(
                 };
             }
             for (seq, elements) in &i.seqs {
-                item.elements(
-                    *seq,
-                    elements.iter().map(|e| match e.at {
-                        Observation::Wire(at) => contract::Element {
-                            at,
-                            cell: e.cell,
-                            value: e.value,
-                        },
-                        _ => unreachable!("sampled on the wire"),
-                    }),
-                );
+                item.elements(*seq, elements.iter().copied());
             }
             for &(link, other) in &i.links {
                 item.link(link, other);
             }
             if let (Some(end), Some(status)) = (i.end, i.status) {
-                item.end(end, status, None);
+                item.end(end, status, i.cut);
             }
         }
     });
@@ -2301,8 +2290,7 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
 #[test]
 fn the_panel_lets_go_of_what_its_store_drops() {
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_decode::contract::Val;
-    use escapement_tickwave_decode::{FieldId, KindId, Span};
+    use escapement_tickwave_decode::{FieldId, KindId, Span, Val};
     use escapement_tickwave_egui::panel::Tab;
     let mut d = bytes_decoded(&[Some(b'a'), Some(b'b')]);
     d.store.keep = vec![Span {

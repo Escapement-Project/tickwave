@@ -5,14 +5,14 @@
 //! [`frames`], [`edges`] and [`items`] make what [`Host::add`](crate::Host::add) takes of a decoder.
 
 use super::{
-    Breach, Broke, Cut, Edge, EdgeDecoder, Got, StackedDecoder, Why, Wire, WireDecoder,
+    Breach, Broke, Cut, Edge, EdgeDecoder, Got, StackedDecoder, Wire, WireDecoder,
     out::{Giving, Ids},
     state,
     wire::{Levels, Origin, Stage, Waits},
 };
 use crate::{
     host::Bound,
-    output::{FieldId, KindId, SeqId, Tick},
+    output::{CutBy, FieldId, KindId, SeqId, Tick},
 };
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -79,7 +79,7 @@ pub struct Input<'a> {
     /// The input is known before here.
     pub(super) known: Tick,
     /// Why it ends there, where it does.
-    pub(super) cut: Option<Why>,
+    pub(super) cut: Option<CutBy>,
     /// The lines where the read under way first began, where it has let go of input since.
     pub(super) origin: Option<&'a Origin>,
 }

@@ -4,15 +4,13 @@
 mod common;
 
 use common::{BITS, CHILD, FRAME, N, P, V, all, frame, stacked, toy_schema};
-use escapement_tickwave_decode::contract::{
-    self, Cut, Edge, EdgeDecoder, Got, LINES_AT_MOST, Out, StackedDecoder, Stop, Val, Why, Wire,
-    WireDecoder, run,
-};
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Binding, Bound, Cause, Checkpoint, CheckpointError, Definition, Factory,
-    FieldId, Host, HostOptions, Id, InputSpec, ItemFault, Keeping, KindId, LinkId, Mismatch, Mode,
-    Need, Observed, PortDecl, Reason, Ref, Refused, Role, SeqId, SettingDecl, SettingId, Source,
-    SourceError, Span, Status, StopReason, Tick, UpstreamDecl, Value, Window, name,
+    AnalysisId, BindError, Binding, Bound, Breach, Cause, Checkpoint, CheckpointError, Cut, CutBy,
+    Definition, Edge, EdgeDecoder, Element, Factory, FieldId, Got, Host, HostOptions, Id,
+    InputSpec, ItemFault, Keeping, KindId, LINES_AT_MOST, LinkId, Mismatch, Mode, Need, Observed,
+    Out, PortDecl, Reason, Ref, Refused, Role, SeqId, SettingDecl, SettingId, Source, SourceError,
+    Span, StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value, Window, Wire,
+    WireDecoder, name, run,
 };
 use std::sync::{Arc, Mutex};
 
@@ -159,8 +157,8 @@ fn over(start: Tick, end: Tick) -> Span {
     Span { start, end }
 }
 
-fn cell(at: Tick, value: u8) -> contract::Element {
-    contract::Element {
+fn cell(at: Tick, value: u8) -> Element {
+    Element {
         at,
         cell: over(at, at + 1),
         value,
@@ -270,7 +268,7 @@ impl WireDecoder for Wrongs {
                 &mut item
             }
             33 => {
-                let backwards = contract::Element {
+                let backwards = Element {
                     cell: over(at + 1, at),
                     ..cell(at, 1)
                 };
@@ -544,10 +542,7 @@ fn a_rule_of_the_contract_stops_a_decoder_where_the_run_says() {
         .unwrap();
         run_all(&mut h);
         let stopped = h.stopped(a).unwrap();
-        assert_eq!(
-            (stopped.at, &stopped.why),
-            (200, &contract::Breach::Late.into())
-        );
+        assert_eq!((stopped.at, &stopped.why), (200, &Breach::Late.into()));
         assert_eq!(h.store(a).items().len(), 19);
         assert!(stopped.to_string().starts_with("at tick 200, "));
     }
@@ -797,7 +792,7 @@ fn a_frame_of_too_many_edges_is_cut_and_a_tick_of_as_many_is_lost() {
         }
 
         fn cut(&self, (): &mut (), cut: Cut, out: &mut Out<'_>) {
-            if cut.why == Why::TooDense {
+            if cut.by == CutBy::TooDense {
                 out.item(CHILD, cut.at).close(cut.at);
             }
         }
@@ -885,7 +880,7 @@ impl WireDecoder for Builds {
 
     fn cut(&self, (_, open): &mut Self::State, cut: Cut, out: &mut Out<'_>) {
         if let Some(id) = open.take() {
-            out.again(id).cut(cut.at, Status::Complete, cut.why);
+            out.again(id).cut(cut.at, Status::Complete, cut.by);
         }
     }
 }
@@ -1269,7 +1264,7 @@ impl EdgeDecoder for Tells {
 
     fn cut(&self, (): &mut (), cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
         out.item(CHILD, cut.at)
-            .cut(cut.at, Status::Complete, cut.why);
+            .cut(cut.at, Status::Complete, cut.by);
         None
     }
 

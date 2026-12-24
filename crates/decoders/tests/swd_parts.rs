@@ -3,9 +3,8 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    Host, Id, InputSpec, Item, KindId, Measure, Role, Setting, Span, Tick, Value, name,
+    Host, Id, InputSpec, Item, KindId, Measure, Role, Setting, Span, Tick, Value, name, run,
 };
 use escapement_tickwave_decoders::swd;
 

@@ -10,10 +10,10 @@
 //! written as its most common lengths where those lie within a tick of its bursts' median, and as
 //! that median otherwise.
 
-use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Out, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, Measure, Notation,
-    PortDecl, Schema, SettingDecl, SettingId, Status, Tick, TickLength, Time, field,
+    Bound, Cause, Cut, CutBy, Definition, Edge, EdgeDecoder, FieldId, FieldType, Id, KindDecl,
+    KindId, Label, Measure, Notation, Out, PortDecl, Schema, SettingDecl, SettingId, Status, Tick,
+    TickLength, Time, Val, field,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -265,9 +265,9 @@ impl EdgeDecoder for Clock {
         let mut s = session.take()?;
         s.end_burst();
         let after = s.last + 1;
-        let (end, status, why) = match cut.why {
+        let (end, status, why) = match cut.by {
             _ if cut.at - s.last > self.pause => (after, Status::Complete, None),
-            Why::Gap => (cut.at, Status::Incomplete(GAP_CUT), Some(cut.why)),
+            CutBy::Gap => (cut.at, Status::Incomplete(GAP_CUT), Some(cut.by)),
             why => (after, Status::Complete, Some(why)),
         };
         self.close(&s, end, status, why, out);
@@ -417,7 +417,7 @@ impl Session {
 impl Clock {
     /// Closes session `s` at `end`: its groups merged by class of median, their shares, and an
     /// example for each merged group of at least the share setting.
-    fn close(&self, s: &Session, end: Tick, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close(&self, s: &Session, end: Tick, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
         let groups = merged(&s.groups);
         let total: u64 = groups.iter().map(|(_, g)| g.periods).sum();
         for (m, g) in &groups {

@@ -3,10 +3,9 @@
 
 #![cfg(feature = "recipe")]
 
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::recipe::{self, Input, Recipe, RecipeError};
 use escapement_tickwave_decode::{
-    Host, HostOptions, InputSpec, Span, Tick, name, wire::WireSource,
+    Host, HostOptions, InputSpec, Span, Tick, name, run, wire::WireSource,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, swd};

@@ -1,9 +1,9 @@
 //! What a decoder emits: items, each built whole in one go or left open for a later frame.
 
-use super::{Breach, Broke, Why};
+use super::{Breach, Broke};
 use crate::output::{
-    Cause, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_TEXT, Need, Reason, Ref, Role, SeqId, Span,
-    Status, Tick,
+    Cause, CutBy, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_TEXT, Need, Reason, Ref,
+    Role, SeqId, Span, Status, Tick,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,15 +40,6 @@ impl From<Reason> for Val<'_> {
     fn from(why: Reason) -> Self {
         Val::Unknown(why, None)
     }
-}
-
-/// One member of a sequence: its value, the wire's tick it was sampled at, and the cell a view draws
-/// for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Element {
-    pub at: Tick,
-    pub cell: Span,
-    pub value: u8,
 }
 
 /// A value in a batch: `Val`, what it borrowed copied to the batch's bytes.
@@ -119,10 +110,10 @@ pub(crate) struct ItemRec {
     pub parent: Option<Id>,
     pub start: Tick,
     pub opens: bool,
-    /// Built inside its parent (`Item::child`), which comes after it.
+    /// Built inside its parent (`Draft::child`), which comes after it.
     pub inside: bool,
     /// Its end, where this closes it.
-    pub closes: Option<(Tick, Status, Option<Why>)>,
+    pub closes: Option<(Tick, Status, Option<CutBy>)>,
     pub fields: Range,
     pub seqs: Range,
     pub links: Range,
@@ -282,23 +273,23 @@ pub struct Out<'a> {
 impl Out<'_> {
     /// An item of `kind` from `start`, anchored there. It starts no earlier than its frame, or than
     /// what the decoder `holds`.
-    pub fn item(&mut self, kind: KindId, start: Tick) -> Item<'_> {
+    pub fn item(&mut self, kind: KindId, start: Tick) -> Draft<'_> {
         self.anchored(kind, start, start)
     }
 
     /// An item anchored at `anchor`, where a citation should name a tick after its start.
-    pub fn anchored(&mut self, kind: KindId, start: Tick, anchor: Tick) -> Item<'_> {
+    pub fn anchored(&mut self, kind: KindId, start: Tick, anchor: Tick) -> Draft<'_> {
         let id = self.ids.next(kind, anchor);
         self.build(id, start, true)
     }
 
     /// More of item `id`, which an earlier frame left open.
-    pub fn again(&mut self, id: Id) -> Item<'_> {
+    pub fn again(&mut self, id: Id) -> Draft<'_> {
         self.build(id, 0, false)
     }
 
-    fn build(&mut self, id: Id, start: Tick, opens: bool) -> Item<'_> {
-        let mut item = Item {
+    fn build(&mut self, id: Id, start: Tick, opens: bool) -> Draft<'_> {
+        let mut item = Draft {
             batch: self.batch,
             ids: self.ids,
             floor: self.floor,
@@ -333,7 +324,7 @@ impl ItemRec {
 
 /// An item being built. It goes to the host once this is dropped: ended by `close`, `incomplete`,
 /// `cut` or `end`, and otherwise left open for a later frame ([`Out::again`]).
-pub struct Item<'a> {
+pub struct Draft<'a> {
     batch: &'a mut Batch,
     ids: &'a mut Ids,
     floor: Tick,
@@ -341,7 +332,7 @@ pub struct Item<'a> {
     rec: ItemRec,
 }
 
-impl Item<'_> {
+impl Draft<'_> {
     pub fn id(&self) -> Id {
         self.rec.id
     }
@@ -433,10 +424,10 @@ impl Item<'_> {
     }
 
     /// A part of it that is an item of its own kind. It ends before this one does.
-    pub fn child(&mut self, kind: KindId, start: Tick) -> Item<'_> {
+    pub fn child(&mut self, kind: KindId, start: Tick) -> Draft<'_> {
         self.starts(start);
         let id = self.ids.next(kind, start);
-        Item {
+        Draft {
             batch: self.batch,
             ids: self.ids,
             floor: Tick::MIN,
@@ -466,18 +457,18 @@ impl Item<'_> {
     }
 
     /// Ends it as the input does: `end` says only how far to draw it.
-    pub fn cut(self, end: Tick, status: Status, why: Why) -> Id {
-        self.end(end, status, Some(why))
+    pub fn cut(self, end: Tick, status: Status, by: CutBy) -> Id {
+        self.end(end, status, Some(by))
     }
 
     /// Ends it as `cut` does where there is one, and as `close` or `incomplete` does otherwise.
-    pub fn end(mut self, end: Tick, status: Status, cut: Option<Why>) -> Id {
+    pub fn end(mut self, end: Tick, status: Status, cut: Option<CutBy>) -> Id {
         self.rec.closes = Some((end, status, cut));
         self.rec.id
     }
 }
 
-impl Drop for Item<'_> {
+impl Drop for Draft<'_> {
     #[inline]
     fn drop(&mut self) {
         self.batch.items.push(self.rec);

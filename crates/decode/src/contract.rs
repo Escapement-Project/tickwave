@@ -1,18 +1,5 @@
-//! What a decoder is written against: the wire a frame or an edge at a time, or another decoder's
-//! items, and where to put its own.
-//!
-//! - A [`WireDecoder`] reads the wire by frames. `read` finds the next one, `take` says what it means.
-//! - An [`EdgeDecoder`] is given every edge, for a protocol where an edge's meaning shows only long
-//!   after it.
-//! - A [`StackedDecoder`] is given the items of the decoder it is stacked on.
-//!
-//! A recording has one answer, however the host cuts it into reads. A forward pass, a window from a
-//! checkpoint and a recording still being written all give it. The types keep most of what that
-//! takes: a read can't change the state, and can't ask how much input is at hand. The rest is held
-//! to rules as a decoder runs, by the frame, edge or item, so one that breaks a rule is stopped at
-//! the same place each time ([`Broke`]). What neither can keep is in the traits' own documentation.
-//!
-//! [`run`] is a host's side of it.
+//! What a decoder is written against, and in [`run`] a host's side of it. The crate's own
+//! documentation says how the parts fit.
 
 use crate::output::Tick;
 
@@ -29,9 +16,9 @@ pub(crate) use out::{Batch, Giving, Held, ItemRec};
 pub(crate) use state::{read, write};
 
 pub use decoder::{EdgeDecoder, Got, StackedDecoder, State, WireDecoder};
-pub use out::{Element, Item, Out, Val};
+pub use out::{Draft, Out, Val};
 pub use state::{Raw, writes_the_same};
-pub use wire::{Cut, Edge, LINES_AT_MOST, Stop, Why, Wire};
+pub use wire::{Cut, Edge, LINES_AT_MOST, Stop, Wire};
 
 /// Where a decoder broke a rule: the tick that the frame, edge or item which broke it begins at, the
 /// same whatever reads the input came in. It's run no more. What it emitted before there stands.

@@ -2,12 +2,12 @@
 
 use crate::{
     contract::{
-        Breach, Broke, Cut, Element, StackedDecoder, Val, Why,
+        Breach, Broke, Cut, StackedDecoder, Val,
         run::{Batch, Feed, ItemRun, OnEdges, OnFrames, OnItems, Reads, Step},
         *,
     },
     host::Bound,
-    output::{FieldId, Id, KindId, LinkId, Ref, Role, SeqId, Span, Status, Tick},
+    output::{CutBy, Element, FieldId, Id, KindId, LinkId, Ref, Role, SeqId, Span, Status, Tick},
     schema::{Definition, InputId, Schema},
 };
 
@@ -108,7 +108,7 @@ pub struct Made {
     pub start: Tick,
     pub opens: bool,
     pub inside: bool,
-    pub closes: Option<(Tick, Status, Option<Why>)>,
+    pub closes: Option<(Tick, Status, Option<CutBy>)>,
     pub fields: Vec<(FieldId, String, Option<Span>, Option<Role>)>,
     pub elements: Vec<(SeqId, Element)>,
     pub links: Vec<(LinkId, Ref)>,
@@ -380,8 +380,8 @@ fn give(fed: &mut Feed, lines: &Lines, s: &Stretch, next: &mut usize, creep: Opt
         return false;
     }
     fed.end(match s.end == lines.end {
-        true => Why::RecordingEnd,
-        false => Why::Gap,
+        true => CutBy::RecordingEnd,
+        false => CutBy::Gap,
     });
     true
 }

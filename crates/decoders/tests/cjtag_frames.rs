@@ -4,9 +4,8 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    Host, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name,
+    Host, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name, run,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 

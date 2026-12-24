@@ -10,10 +10,9 @@ pub mod cjtag_wire;
 pub mod jtag_wire;
 pub mod uart_wire;
 
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Definition, Factory, Host, InputSpec, Observed, Setting, Source,
-    SourceError, Span, Tick, Window, name,
+    SourceError, Span, Tick, Window, name, run,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_format::decode_record::Checkpoint;

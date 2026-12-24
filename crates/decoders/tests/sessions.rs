@@ -4,10 +4,10 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run::{edges, items};
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Host, Id, InputSpec, Item, KindId, Ref, Setting, Span, Status, Tick,
     Time, name,
+    run::{edges, items},
 };
 use escapement_tickwave_decoders::{sessions, swd};
 
@@ -597,7 +597,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
 
 #[test]
 fn only_a_proven_pause_before_loss_or_eof_ends_a_session() {
-    use escapement_tickwave_decode::Cut::*;
+    use escapement_tickwave_decode::CutBy::*;
     let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2)]);
     for (count, partial) in [(0, false), (1, true), (4, true), (12, true), (20, true)] {
         let n = starts[1] + count;
@@ -662,7 +662,7 @@ fn a_partial_request_survives_a_gap_across_reads_and_checkpoint_restarts() {
         }
         let got = of(&h, a, sessions::SESSION);
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+        assert_eq!(got[0].cut, Some(escapement_tickwave_decode::CutBy::Gap));
         assert_eq!(got[1].cut, None);
     }
 }

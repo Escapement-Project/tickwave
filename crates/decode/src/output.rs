@@ -182,29 +182,13 @@ impl<'de> serde::Deserialize<'de> for BitBytes {
     }
 }
 
-/// The input an element was decoded from: the wire observation that sampled it, or for a decoder
-/// stacked on another, the upstream element, so a view can follow it down to the wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[non_exhaustive]
-pub enum Observation {
-    Wire(Tick),
-    Upstream { id: Id, seq: SeqId, index: u32 },
-}
-
-/// One member of a sequence: its value, the observation that defines it, and the cell a view
+/// One member of a sequence: its value, the wire's tick it was sampled at, and the cell a view
 /// draws for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Element {
-    pub value: u8,
-    pub at: Observation,
+    pub at: Tick,
     pub cell: Span,
-}
-
-impl Element {
-    pub const fn new(value: u8, at: Observation, cell: Span) -> Self {
-        Self { value, at, cell }
-    }
+    pub value: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -214,18 +198,18 @@ pub enum Status {
     Incomplete(Cause),
 }
 
-/// The boundary that stopped observation before the item ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// What cut the input off where an item was still under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
-pub enum Cut {
+pub enum CutBy {
     Gap,
     RecordingEnd,
-    /// Its decoder needed more edges at once than the host holds of a frame. The input goes on from
-    /// there.
+    /// A frame needed more edges than one may hold. The input goes on from there.
     TooDense,
 }
 
-impl Cut {
+impl CutBy {
+    /// Its name in a decode's answers.
     pub fn code(self) -> &'static str {
         match self {
             Self::Gap => "gap",

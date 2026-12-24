@@ -2,8 +2,8 @@
 //! with recipes in `recipes/` as its presets.
 
 use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
+use escapement_tickwave_decode::run;
 
 /// The presets: each `recipes/` file a whole stack, or a UART's two directions side by side, by the
 /// name it is offered under.

@@ -2,13 +2,13 @@
 //! stops here: how much of it is at hand, where a call ends, and where a checkpoint was taken.
 
 use super::{
-    Breach, Broke, Cut, Edge, Raw, Why,
+    Breach, Broke, Cut, Edge, Raw,
     out::Batch,
     run::{Answer, Input, STILL_AT_MOST, Stopped, WireRun},
     state,
     wire::{LINES_AT_MOST, Levels, Origin, pass_over},
 };
-use crate::output::Tick;
+use crate::output::{CutBy, Tick};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
@@ -34,7 +34,7 @@ pub struct Feed {
     last: Levels,
     stands: Stands,
     known: Tick,
-    end: Option<Why>,
+    end: Option<CutBy>,
     /// Whether the stretch about to begin has what its first tick changed in its levels.
     changed: bool,
     /// Where the frame under way is cut, needing more edges than it may hold.
@@ -143,9 +143,9 @@ impl Feed {
 
     /// The run begins at `at` in a gap, or at the input's end: it's told of that before any stretch
     /// begins.
-    pub fn begin_cut(&mut self, at: Tick, why: Why) {
+    pub fn begin_cut(&mut self, at: Tick, by: CutBy) {
         self.begin(at, 0);
-        self.end = Some(why);
+        self.end = Some(by);
         self.stage = Stage::Cuts {
             from: at,
             clear: at,
@@ -212,8 +212,8 @@ impl Feed {
     }
 
     /// The stretch ends where it is known to.
-    pub fn end(&mut self, why: Why) {
-        self.end = Some(why);
+    pub fn end(&mut self, by: CutBy) {
+        self.end = Some(by);
         self.goes_on();
     }
 
@@ -277,7 +277,7 @@ impl Feed {
             Some(t) => (
                 rest.partition_point(|e| e.at < t),
                 t,
-                self.dense.map(|_| Why::TooDense),
+                self.dense.map(|_| CutBy::TooDense),
             ),
             None => (rest.len(), self.known, self.end),
         };
@@ -338,11 +338,11 @@ impl Feed {
     }
 
     fn cuts(&mut self, from: Tick, clear: Tick, out: &mut Batch) -> Result<Step, Broke> {
-        let (at, why) = match (self.dense, self.end) {
-            (Some(at), _) => (at, Why::TooDense),
-            (None, why) => (self.known, why.unwrap_or(Why::Gap)),
+        let (at, by) = match (self.dense, self.end) {
+            (Some(at), _) => (at, CutBy::TooDense),
+            (None, by) => (self.known, by.unwrap_or(CutBy::Gap)),
         };
-        let cut = Cut { at, why };
+        let cut = Cut { at, by };
         let unread = self.run.cut(cut, from, out)?;
         if unread.is_some_and(|t| t < self.floor) {
             return Err(self.lied());
@@ -415,7 +415,7 @@ impl Stands {
         &mut self,
         shown: &[Edge],
         known: Tick,
-        cut: Option<Why>,
+        cut: Option<CutBy>,
         floor: Tick,
         a: &Answer,
     ) -> bool {

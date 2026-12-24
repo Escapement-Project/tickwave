@@ -4,7 +4,7 @@
 //! rows of a list) takes in only what changed.
 
 use crate::output::{
-    Cut, Element, FieldId, Id, KindId, LinkId, MAX_LINKS, Ref, Role, SeqId, Span, Status, Tick,
+    CutBy, Element, FieldId, Id, KindId, LinkId, MAX_LINKS, Ref, Role, SeqId, Span, Status, Tick,
     Value,
 };
 use foldhash::HashMap;
@@ -116,7 +116,7 @@ pub struct Closed {
     pub id: Id,
     pub start: Tick,
     pub end: Tick,
-    pub cut: Option<Cut>,
+    pub cut: Option<CutBy>,
     pub status: Status,
     /// Whether a field of it holds a value it could not know.
     pub unknown: bool,
@@ -146,7 +146,7 @@ pub struct Item {
     pub parent: Option<Id>,
     pub start: Tick,
     pub end: Option<Tick>,
-    pub cut: Option<Cut>,
+    pub cut: Option<CutBy>,
     pub status: Option<Status>,
     pub fields: Vec<Field>,
     pub seqs: Vec<(SeqId, Vec<Element>)>,

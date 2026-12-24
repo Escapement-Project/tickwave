@@ -4,13 +4,13 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::{EdgeDecoder, run};
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Bound, CONTRACT, CheckpointError, Definition, ElementType, FieldDecl,
-    FieldId, FieldType, Host, HostOptions, Id, InputDecl, InputId, InputSpec, Item, Keeping,
-    KindDecl, LinkDecl, LinkId, LinkTo, MAX_PHRASE, Measure, Mode, Name, Notation, PortDecl, Ref,
-    RunView, Schema, SchemaError, Seek, Setting, SettingDecl, SettingId, Source, SourceError, Span,
-    Status, Store, Tick, TickLength, Time, UpstreamDecl, Value, Window, WindowId, field, name, seq,
+    AnalysisId, BindError, Bound, CONTRACT, CheckpointError, Definition, EdgeDecoder, ElementType,
+    FieldDecl, FieldId, FieldType, Host, HostOptions, Id, InputDecl, InputId, InputSpec, Item,
+    Keeping, KindDecl, LinkDecl, LinkId, LinkTo, MAX_PHRASE, Measure, Mode, Name, Notation,
+    PortDecl, Ref, RunView, Schema, SchemaError, Seek, Setting, SettingDecl, SettingId, Source,
+    SourceError, Span, Status, Store, Tick, TickLength, Time, UpstreamDecl, Value, Window,
+    WindowId, field, name, run, seq,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

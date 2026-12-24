@@ -3,10 +3,10 @@
 //! stops one that breaks a rule.
 
 use arbitrary::Arbitrary;
-use escapement_tickwave_decode::contract::run::{edges, frames, items};
 use escapement_tickwave_decode::{
     AnalysisId, Definition, Factory, Host, InputSpec, Observed, Setting, Source, SourceError, Span,
     Tick, TickLength, Time, Window,
+    run::{edges, frames, items},
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};

@@ -5,10 +5,9 @@
 
 pub mod rows;
 
-use escapement_tickwave_decode::contract::{Cut, Got, Out, StackedDecoder, run as makes};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Host, InputSpec, Item, KindDecl, KindId, Mode, Schema, Status,
-    Tick, UpstreamDecl, Value, name,
+    AnalysisId, Bound, Cut, Definition, Got, Host, InputSpec, Item, KindDecl, KindId, Mode, Out,
+    Schema, StackedDecoder, Status, Tick, UpstreamDecl, Value, name, run as makes,
 };
 use escapement_tickwave_decoders::jtag;
 use escapement_tickwave_view::Recording;

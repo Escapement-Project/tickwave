@@ -414,13 +414,17 @@ mod rows {
 #[cfg(test)]
 mod cells {
     use super::*;
-    use escapement_tickwave_decode::{Observation, Span};
+    use escapement_tickwave_decode::Span;
 
     /// The narrowest cell decides, wherever it lies: a write's data whose first cell runs long,
     /// as after a turnaround held, has 31 cells a quarter of it.
     #[test]
     fn the_narrowest_cell_is_the_least_of_them_not_the_first() {
-        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cell = |start, end| Element {
+            at: start,
+            cell: Span { start, end },
+            value: 1,
+        };
         let cells: Vec<Element> = std::iter::once(cell(0, 80))
             .chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)))
             .collect();

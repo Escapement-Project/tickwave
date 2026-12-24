@@ -4,10 +4,11 @@
 
 #![cfg(feature = "record")]
 
-use escapement_tickwave_decode::contract::{Cut, Out, Stop, Wire, WireDecoder, run};
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options, Written};
-use escapement_tickwave_decode::{Bound, Definition, KindDecl, KindId, Schema, Tick};
+use escapement_tickwave_decode::{
+    Bound, Cut, Definition, KindDecl, KindId, Out, Schema, Stop, Tick, Wire, WireDecoder, run,
+};
 use escapement_tickwave_view::format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };

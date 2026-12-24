@@ -10,12 +10,10 @@ mod sent;
 
 use common::uart_wire::{N81, Sender};
 use common::*;
-use escapement_tickwave_decode::contract::{Breach, Cut, Out, Stop, Wire, WireDecoder, run};
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
-use escapement_tickwave_decode::record;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Factory, Host, HostOptions, InputSpec, Item, Keeping, Setting,
-    Span, Tick, Time,
+    AnalysisId, Bound, Breach, Cut, Definition, Factory, Host, HostOptions, InputSpec, Item,
+    Keeping, Out, Setting, Span, Stop, Tick, Time, Wire, WireDecoder, record, run,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};

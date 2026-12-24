@@ -3,9 +3,9 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run as makes;
 use escapement_tickwave_decode::{
     AnalysisId, Decimal, Host, Item, Measure, Setting, Source, Span, Status, Tick, Time,
+    run as makes,
 };
 use escapement_tickwave_decoders::clock;
 
@@ -653,7 +653,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
 
 #[test]
 fn only_a_proven_pause_before_loss_or_eof_ends_a_clock_session() {
-    use escapement_tickwave_decode::Cut::*;
+    use escapement_tickwave_decode::CutBy::*;
     let rises = bursts(&[(10, 33)], 0);
     for boundary in [Gap, RecordingEnd] {
         for tail in [9999, 10000, 10001] {

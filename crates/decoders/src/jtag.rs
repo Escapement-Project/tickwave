@@ -24,14 +24,11 @@
 //! start, after lost input or after Test-Logic-Reset, which loads IDCODE or BYPASS.
 
 use crate::cjtag;
-use escapement_tickwave_decode::contract::run;
-use escapement_tickwave_decode::contract::{
-    Cut, Edge, EdgeDecoder, Element, Got, Item, Out, StackedDecoder, Val, Why,
-};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, ElementType, Factory, FieldId, FieldType, Id, InputDecl, InputId,
-    KindDecl, KindId, Label, MAX_BITS, Mode, Need, Notation, PortDecl, Reason, Schema, SeqId,
-    Setting, SettingDecl, SettingId, Span, Status, Tick, UpstreamDecl, field, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
+    FieldId, FieldType, Got, Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need,
+    Notation, Out, PortDecl, Reason, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
+    StackedDecoder, Status, Tick, UpstreamDecl, Val, field, name, run, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -531,7 +528,7 @@ impl Tap {
     }
 
     /// Ends the current state at `at`: its item closes, or a one-clock state joins the path.
-    fn leave(&mut self, at: Tick, cut: Option<Why>, out: &mut Out<'_>) {
+    fn leave(&mut self, at: Tick, cut: Option<CutBy>, out: &mut Out<'_>) {
         match self.now.take() {
             Some(Held {
                 state,
@@ -623,13 +620,13 @@ impl Chain {
 
     /// Input ends: a scan it cuts closes incomplete, and nothing is known of the TAP after it.
     fn cut(&self, s: &mut Tap, cut: Cut, out: &mut Out<'_>) {
-        let cause = match cut.why {
-            Why::Gap => GAP_CUT,
+        let cause = match cut.by {
+            CutBy::Gap => GAP_CUT,
             _ => ENDS_MID_SCAN,
         };
-        self.close_scan(s, cut.at, Status::Incomplete(cause), Some(cut.why), out);
+        self.close_scan(s, cut.at, Status::Incomplete(cause), Some(cut.by), out);
         s.open(out);
-        s.leave(cut.at, Some(cut.why), out);
+        s.leave(cut.at, Some(cut.by), out);
         (s.set, s.lost) = (ALL, true);
         s.bypass.fill(None);
     }
@@ -753,7 +750,7 @@ impl Chain {
         s: &mut Tap,
         end: Tick,
         status: Status,
-        cut: Option<Why>,
+        cut: Option<CutBy>,
         out: &mut Out<'_>,
     ) {
         let Some(mut sc) = s.scan.take() else {
@@ -880,7 +877,7 @@ impl Chain {
 
 impl Scan {
     /// Gives `item`, the scan's, the bits held.
-    fn give(&mut self, item: &mut Item<'_>) {
+    fn give(&mut self, item: &mut Draft<'_>) {
         for (seq, read) in [
             (TDI_BITS, (|b| b.tdi) as fn(&Bit) -> _),
             (TDO_BITS, |b| b.tdo),
@@ -1003,8 +1000,8 @@ impl EdgeDecoder for Jtag {
     }
 
     fn cut(&self, s: &mut Wired, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
-        let end = match cut.why {
-            Why::Gap => Tick::MAX,
+        let end = match cut.by {
+            CutBy::Gap => Tick::MAX,
             _ => cut.at,
         };
         self.clock(s, None, end, out);

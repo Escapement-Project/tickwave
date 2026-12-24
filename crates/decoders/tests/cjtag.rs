@@ -4,10 +4,9 @@ mod common;
 
 use common::cjtag_wire::*;
 use common::*;
-use escapement_tickwave_decode::contract::{Cut, Got, Out, StackedDecoder, run as makes};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Host, InputSpec, Item, KindDecl, KindId, Mode, Observation,
-    Schema, Setting, Span, Status, Tick, UpstreamDecl, Value, name,
+    AnalysisId, Bound, Cut, Definition, Got, Host, InputSpec, Item, KindDecl, KindId, Mode, Out,
+    Schema, Setting, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value, name, run as makes,
 };
 use escapement_tickwave_decoders::{
     cjtag::{self, Cjtag},
@@ -102,7 +101,7 @@ fn only_the_last_frame_is_cut(h: &Host, c: AnalysisId) {
     let ends = Some(Status::Incomplete(cjtag::RECORDING_ENDS));
     assert!(
         cut.iter()
-            .all(|i| i.cut == Some(escapement_tickwave_decode::Cut::RecordingEnd))
+            .all(|i| i.cut == Some(escapement_tickwave_decode::CutBy::RecordingEnd))
     );
     assert!(cut.iter().all(|i| i.status == ends), "{cut:?}");
 }
@@ -219,7 +218,7 @@ fn a_jtag_bit_names_the_tick_its_cjtag_element_was_read_at() {
         assert_eq!(i.at, ntdi.at);
         let read = packet.seq(cjtag::TDO_BITS)[0];
         assert_eq!((o.at, o.value), (read.at, read.value));
-        assert!(matches!((i.at, o.at), (Observation::Wire(i), Observation::Wire(o)) if i < o));
+        assert!(i.at < o.at);
     }
 }
 
@@ -602,7 +601,7 @@ fn lost_input_reaches_jtag_and_is_declared_again() {
     );
     assert!(
         (of(&h, c, &[cjtag::FORMAT]).iter()).any(|i| i.end == Some(lost.start)
-            && i.cut == Some(escapement_tickwave_decode::Cut::Gap)
+            && i.cut == Some(escapement_tickwave_decode::CutBy::Gap)
             && i.status == Some(Status::Incomplete(cjtag::GAP_CUT))),
         "the gap cuts the format"
     );
@@ -749,10 +748,7 @@ fn after_sredge_oscan_bits_are_sampled_at_the_rise() {
     for p in of(&h, c, &[cjtag::PACKET]) {
         for s in [cjtag::NTDI_BITS, cjtag::TMS_BITS, cjtag::TDO_BITS] {
             for e in p.seq(s) {
-                let Observation::Wire(t) = e.at else {
-                    panic!("a packet element names no wire tick");
-                };
-                assert!(rises.contains(&t), "{t} is not a TCKC rise");
+                assert!(rises.contains(&e.at), "{} is not a TCKC rise", e.at);
             }
         }
     }

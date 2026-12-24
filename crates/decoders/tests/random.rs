@@ -6,8 +6,7 @@ mod common;
 
 use common::uart_wire::{Format, PARITIES, Sender, baud};
 use common::*;
-use escapement_tickwave_decode::contract::run;
-use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Tick, Time};
+use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Tick, Time, run};
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, swd, uart};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

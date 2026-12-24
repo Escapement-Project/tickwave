@@ -4,10 +4,10 @@
 use super::{Observed, Window};
 use crate::{
     contract::{
-        Broke, Cut, Why,
+        Broke, Cut,
         run::{Batch, Feed, Step, WireRun},
     },
-    output::{Span, Tick},
+    output::{CutBy, Span, Tick},
 };
 
 /// About how many edges to read where no stretch is under way.
@@ -153,7 +153,7 @@ impl Lines {
                 Step::Begins { at } => return Ok(Fed::Begins { at }),
                 Step::Cuts { cut, clear } => {
                     let on = self.feed.at();
-                    if cut.why != Why::TooDense {
+                    if cut.by != CutBy::TooDense {
                         if self.place == Place::Known {
                             for (line, l) in (0..).zip(&mut self.levels) {
                                 *l = Some(self.feed.high(line));
@@ -221,7 +221,7 @@ impl Lines {
         if lost && self.place == Place::Known {
             // The stretch ends here. This tick is taken again once it has.
             self.feed.known(at);
-            self.feed.end(Why::Gap);
+            self.feed.end(CutBy::Gap);
             return None;
         }
         if self.place != Place::Known {
@@ -239,7 +239,7 @@ impl Lines {
                 // What was lost before here is told first, and this tick taken again.
                 match self.place {
                     Place::Start(from) if from < at => {
-                        self.feed.begin_cut(from, Why::Gap);
+                        self.feed.begin_cut(from, CutBy::Gap);
                         return None;
                     }
                     Place::Lost(from) if from < at => {
@@ -293,7 +293,7 @@ impl Lines {
             }
             self.feed.known(self.reached);
             if end.is_some() {
-                self.feed.end(Why::RecordingEnd);
+                self.feed.end(CutBy::RecordingEnd);
             }
             return None;
         }
@@ -303,8 +303,8 @@ impl Lines {
         match self.place {
             Place::Start(from) => {
                 let why = match from < end {
-                    true => Why::Gap,
-                    false => Why::RecordingEnd,
+                    true => CutBy::Gap,
+                    false => CutBy::RecordingEnd,
                 };
                 self.feed.begin_cut(from, why);
                 None

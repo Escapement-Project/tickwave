@@ -80,9 +80,9 @@ impl Observed {
 /// input of a run that starts there ends.
 ///
 /// `events` has each port's start first, and then what lies at each tick in turn. The edges at one
-/// tick come port by port, the lowest first, each port's in the order it made them. For a decoder on
-/// [`contract`](crate::contract) the host makes edges of them in that order, each taking changes
-/// until a line would change twice.
+/// tick come port by port, the lowest first, each port's in the order it made them. The host makes
+/// [`Edge`](crate::Edge)s of them in that order, each taking changes until a line would change
+/// twice.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct Window {
@@ -581,7 +581,7 @@ pub enum BindError {
     DuplicateAnalysis(Name),
     #[error("more analyses than a run id numbers")]
     TooManyAnalyses,
-    /// More wire ports than a decoder reads (`contract::LINES_AT_MOST`).
+    /// More wire ports than a decoder reads ([`LINES_AT_MOST`](crate::LINES_AT_MOST)).
     #[error("{0} wire ports, more than a decoder reads")]
     TooManyLines(usize),
     /// A decoder of the wire was given another analysis to read, or a stacked one the wire.

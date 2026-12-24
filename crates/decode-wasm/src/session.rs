@@ -1920,8 +1920,7 @@ fn look_name(look: cite::Look) -> &'static str {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, Observation, SeqDecl,
-        Span, Value,
+        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, Span, Value,
     };
 
     /// A write's data part, its sequence's first cell 80 ticks, as after a turnaround held, and
@@ -1943,7 +1942,11 @@ mod tests {
         );
         f.span = Some(Span { start: 0, end: 700 });
         item.fields = vec![f];
-        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cell = |start, end| Element {
+            at: start,
+            cell: Span { start, end },
+            value: 1,
+        };
         let cells =
             std::iter::once(cell(0, 80)).chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)));
         item.seqs = vec![(SeqId(0), cells.collect())];

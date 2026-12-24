@@ -5,10 +5,9 @@ mod common;
 use common::jtag_wire::bits;
 use common::jtag_wire::*;
 use common::*;
-use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Out, Val, run};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Element, Host, InputSpec, Item, KindId, Observation, Setting,
-    Source, Span, Status, Tick, Value, name,
+    AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Element, Host, InputSpec, Item, KindId,
+    Out, Setting, Source, Span, Status, Tick, Val, Value, name, run,
 };
 use escapement_tickwave_decoders::jtag::{self, TdoEdge};
 use escapement_tickwave_decoders::{adiv5, jtagdp, swd};
@@ -195,7 +194,7 @@ fn the_session_decodes_its_scans_states_and_paths() {
     let (h, j) = decoded(s.wires(), &[]);
     assert_eq!(h.finished(j), Some(s.end));
     let scans = of(&h, j, &SCANS);
-    use escapement_tickwave_decode::Cut::*;
+    use escapement_tickwave_decode::CutBy::*;
     assert_eq!(
         scans.iter().map(|i| i.cut).collect::<Vec<_>>(),
         [None, None, None, None, Some(Gap), None, Some(RecordingEnd)]
@@ -247,10 +246,7 @@ fn the_session_decodes_its_scans_states_and_paths() {
     let tdi = long.seq(jtag::TDI_BITS);
     assert!(tdi[8192].cell.start - tdi[8191].cell.end > 2_000);
     assert_eq!(tdi[100].cell.end, tdi[101].cell.start);
-    assert_eq!(
-        tdi[100].at,
-        escapement_tickwave_decode::Observation::Wire(s.rise(info.long_from + 100))
-    );
+    assert_eq!(tdi[100].at, s.rise(info.long_from + 100));
     // The state is unknown at the start and again after the gap, until a reset.
     let states = of(&h, j, &[jtag::STATE]);
     let unknown: Vec<_> = (states.iter())
@@ -383,12 +379,11 @@ fn two_ir_captures_in_a_row_read_only_at_the_other_edge_move_it_there() {
     assert_eq!(reads(&d, dj), [moved; 2].concat());
     // Each bit is placed at the edge it was read at, a moving scan's own bits too.
     let ir = of(&h, j, &[jtag::IR_SCAN]);
-    let at =
-        |i: &Item| -> Vec<Observation> { i.seq(jtag::TDO_BITS).iter().map(|e| e.at).collect() };
-    let shifts = |k: usize, fall: bool| -> Vec<Observation> {
+    let at = |i: &Item| -> Vec<Tick> { i.seq(jtag::TDO_BITS).iter().map(|e| e.at).collect() };
+    let shifts = |k: usize, fall: bool| -> Vec<Tick> {
         let first = (s.clocks.iter()).position(|c| c.0 >= ir[k].start).unwrap();
         (first..first + 4)
-            .map(|c| Observation::Wire(s.rise(c) + if fall { s.period / 2 } else { 0 }))
+            .map(|c| s.rise(c) + if fall { s.period / 2 } else { 0 })
             .collect()
     };
     assert_eq!(at(&ir[0]), shifts(0, true));
@@ -881,7 +876,7 @@ fn jtag_dp_reads_the_daps_parts_of_a_chain_as_transfers_adiv5_reads() {
     // A read open across the next access: two transfers at once, as many as the kind's lanes.
     assert_eq!(
         of(&h, dp, &[jtagdp::TRANSFER]).last().unwrap().cut,
-        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+        Some(escapement_tickwave_decode::CutBy::RecordingEnd)
     );
     let spans: Vec<(Tick, Tick)> = (of(&h, dp, &[jtagdp::TRANSFER]).iter())
         .map(|t| (t.start, t.end.unwrap()))
@@ -1118,8 +1113,8 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
 
 #[test]
 fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
-    use escapement_tickwave_decode::Cut;
-    for cut in [Cut::Gap, Cut::RecordingEnd] {
+    use escapement_tickwave_decode::CutBy;
+    for cut in [CutBy::Gap, CutBy::RecordingEnd] {
         let s = dap_session_then(|s| {
             access(s, false, 8, 0, 2, 0);
             dap_ir(s, 0xb);
@@ -1128,7 +1123,7 @@ fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
             access(s, true, 12, 0, 2, 0);
         });
         let mut wires = s.wires();
-        if cut == Cut::Gap {
+        if cut == CutBy::Gap {
             wires.lines[0].gaps.push(Span {
                 start: wires.end,
                 end: wires.end + 500,

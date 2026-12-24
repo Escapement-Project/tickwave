@@ -6,8 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use escapement_tickwave_decode::contract::{Out, Val};
-use escapement_tickwave_decode::{FieldId, Id, KindDecl, KindId, Role, Schema, Span, Store, Tick};
+use escapement_tickwave_decode::{
+    FieldId, Id, KindDecl, KindId, Out, Role, Schema, Span, Store, Tick, Val,
+};
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, sessions, swd};
 use escapement_tickwave_egui::track::{Density, Kept, Labels, Track, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};

@@ -7,8 +7,7 @@
 #[path = "canon/mod.rs"]
 mod canon;
 
-use escapement_tickwave_decode::contract::run;
-use escapement_tickwave_decode::{Host, InputSpec, Span, Tick, name, wire::WireSource};
+use escapement_tickwave_decode::{Host, InputSpec, Span, Tick, name, run, wire::WireSource};
 use escapement_tickwave_decoders::{adiv5, swd};
 use escapement_tickwave_view::{Cache, Recording};
 use std::sync::Arc;

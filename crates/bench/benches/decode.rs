@@ -34,10 +34,9 @@ use std::ops::Range;
 
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{cjtag_wires, jtag_wires, log_text, uart_edges, uart_text};
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
-    SourceError, Span, Status, Store, Tick, TickLength, Window, name,
+    SourceError, Span, Status, Store, Tick, TickLength, Window, name, run,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};

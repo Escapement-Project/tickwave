@@ -1239,7 +1239,7 @@ impl<'a> Panel<'a> {
         ui.label(self.figures(sel.when.clone()));
         ui.label(self.text(sel.status.clone()));
         if let Some(cut) = item.cut {
-            let widest = present::cut_label(escapement_tickwave_decode::Cut::RecordingEnd);
+            let widest = present::cut_label(escapement_tickwave_decode::CutBy::RecordingEnd);
             let width = self.width(ui, widest.into()).min(ui.available_width());
             ui.add_sized(
                 [width, 0.],

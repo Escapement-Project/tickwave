@@ -11,10 +11,10 @@ use crate::Window;
 use crate::decode::cite::Cited;
 use crate::decode::{DecodeOptions, Phase, Running};
 use egui_kittest::Harness;
-use escapement_tickwave_decode::contract::{Cut, Out, Stop, Wire, WireDecoder, run};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{
-    Bound, Definition, Id, Item, KindDecl, KindId, Schema, Setting, Tick, citation,
+    Bound, Cut, Definition, Id, Item, KindDecl, KindId, Out, Schema, Setting, Stop, Tick, Wire,
+    WireDecoder, citation, run,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::annotations::Annotation;

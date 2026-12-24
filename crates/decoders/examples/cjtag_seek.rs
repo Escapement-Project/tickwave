@@ -10,9 +10,8 @@
 mod check;
 
 use clap::Parser;
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Keeping, Seek, Source, Span, Tick, name, wire::WireSource,
+    Host, InputSpec, Keeping, Seek, Source, Span, Tick, name, run, wire::WireSource,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};

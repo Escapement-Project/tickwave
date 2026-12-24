@@ -3,14 +3,12 @@
 
 #![allow(dead_code)]
 
-use escapement_tickwave_decode::contract::{
-    self, Cut, Edge, EdgeDecoder, Got, Out, StackedDecoder, Val, run,
-};
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Binding, Bound, Definition, ElementType, FieldId, FieldType, Host,
-    HostOptions, Id, InputSpec, KindDecl, KindId, LinkDecl, LinkTo, Mode, Observed, Ref, Schema,
-    SeqId, Setting, SettingDecl, SettingId, Source, SourceError, Span, Status, Tick, TickLength,
-    UpstreamDecl, Window, field, name, seq,
+    AnalysisId, BindError, Binding, Bound, Cut, Definition, Edge, EdgeDecoder, Element,
+    ElementType, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, KindDecl, KindId,
+    LinkDecl, LinkTo, Mode, Observed, Out, Ref, Schema, SeqId, Setting, SettingDecl, SettingId,
+    Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl, Val, Window,
+    field, name, run, seq,
 };
 use std::sync::Arc;
 
@@ -340,7 +338,7 @@ impl EdgeDecoder for Pulses {
                 start: e.at,
                 end: e.at + 1,
             };
-            let level = contract::Element {
+            let level = Element {
                 at: e.at,
                 cell,
                 value: 1,
@@ -356,7 +354,7 @@ impl EdgeDecoder for Pulses {
 
     fn cut(&self, open: &mut Self::State, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
         if let Some(id) = open.take() {
-            out.again(id).cut(cut.at, Status::Incomplete(CUT), cut.why);
+            out.again(id).cut(cut.at, Status::Incomplete(CUT), cut.by);
         }
         None
     }

@@ -35,13 +35,10 @@
 //! at where that isn't the rate given, from the falls inside them. Where no rate can be read, no
 //! byte is, and the item covers the whole stretch and says why.
 
-use escapement_tickwave_decode::contract::{
-    Cut, Element, Item, Out, Stop, Val, Why, Wire, WireDecoder,
-};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, ElementType, FieldId, FieldType, Id, KindDecl, KindId, Label,
-    PortDecl, Reason, Schema, SeqId, SettingDecl, SettingId, Span, Status, Tick, TickLength, field,
-    grouped, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Element, ElementType, FieldId, FieldType, Id,
+    KindDecl, KindId, Label, Out, PortDecl, Reason, Schema, SeqId, SettingDecl, SettingId, Span,
+    Status, Stop, Tick, TickLength, Val, Wire, WireDecoder, field, grouped, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, sync::Arc};
@@ -500,7 +497,7 @@ pub struct Byte {
     fall: Option<Tick>,
     /// Where the low it ends in began, where that is a break.
     broken: Option<Tick>,
-    cut: Option<Why>,
+    cut: Option<CutBy>,
 }
 
 impl Byte {
@@ -508,7 +505,7 @@ impl Byte {
     fn as_seen(mut self, stop: Stop) -> Result<Frame, Stop> {
         let cut = stop.cut().ok_or(stop)?;
         if cut.at < self.end {
-            (self.end, self.cut) = (cut.at, Some(cut.why));
+            (self.end, self.cut) = (cut.at, Some(cut.by));
         }
         Ok(Frame::Byte(self))
     }
@@ -778,9 +775,9 @@ impl WireDecoder for Uart {
 
     fn cut(&self, line: &mut Line, cut: Cut, out: &mut Out<'_>) {
         if let Some((id, _)) = line.broken.take() {
-            out.again(id).cut(cut.at, Status::Complete, cut.why);
+            out.again(id).cut(cut.at, Status::Complete, cut.by);
         }
-        self.close_rate(line, cut.at, Some(cut.why), out);
+        self.close_rate(line, cut.at, Some(cut.by), out);
         (line.proven, line.item) = (false, RateItem::Due);
     }
 
@@ -910,7 +907,7 @@ impl Uart {
 
     /// Closes the `rate` item at `end`, saying what its bytes run at where that isn't the rate
     /// given.
-    fn close_rate(&self, line: &mut Line, end: Tick, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close_rate(&self, line: &mut Line, end: Tick, cut: Option<CutBy>, out: &mut Out<'_>) {
         let RateItem::Open { id, falls, .. } = line.item else {
             return;
         };
@@ -1001,7 +998,7 @@ impl Uart {
             error.end(b.end, Status::Complete, b.cut);
         }
         let status = match b.cut {
-            Some(Why::Gap) if !whole => Status::Incomplete(GAP_CUT),
+            Some(CutBy::Gap) if !whole => Status::Incomplete(GAP_CUT),
             Some(_) if !whole => Status::Incomplete(END_CUT),
             _ => Status::Complete,
         };
@@ -1031,7 +1028,7 @@ impl Uart {
 
 /// Gives `item` the character `b` is in ASCII, as a label writes it: a control character by its
 /// escape.
-fn set_character(item: &mut Item<'_>, b: u8) {
+fn set_character(item: &mut Draft<'_>, b: u8) {
     match b {
         b'\n' => item.set(CHAR, "\\n"),
         b'\r' => item.set(CHAR, "\\r"),

@@ -3,10 +3,9 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Counts, FieldId, Host, InputSpec, Item, KindId, Observation, Ref, Span,
-    Status, Tick, Value, name,
+    AnalysisId, BindError, Counts, FieldId, Host, InputSpec, Item, KindId, Ref, Span, Status, Tick,
+    Value, name, run,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
 
@@ -173,7 +172,7 @@ fn transfers_decode_as_encoded() {
     );
     assert_eq!(
         reads[1].cut,
-        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+        Some(escapement_tickwave_decode::CutBy::RecordingEnd)
     );
     assert_eq!(
         reads[1].status,
@@ -955,7 +954,7 @@ fn a_wide_access_cut_short_says_why_and_what_tar_is_after_it() {
     let got = accesses(&at_csw(0x14, 0x2000_0000, &[ap_write(0xC, 1)]));
     assert_eq!(
         got[0].cut,
-        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+        Some(escapement_tickwave_decode::CutBy::RecordingEnd)
     );
     assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::MEM_ENDS)));
 }
@@ -973,7 +972,7 @@ fn a_gap_cuts_a_wide_access_short() {
     let (mut h, [_, _, m]) = host(w, 64, None);
     finish(&mut h);
     let got = of(&h, m, adiv5::MEM_WRITE);
-    assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+    assert_eq!(got[0].cut, Some(escapement_tickwave_decode::CutBy::Gap));
     assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::MEM_GAP_CUT)));
 }
 
@@ -1170,7 +1169,7 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
         let first = rise(8 + 46 + 2 * tr + 11 + 2 * tr, P);
         assert_eq!(
             bits.first().map(|e| (e.cell.end, e.at)),
-            Some((first, Observation::Wire(first))),
+            Some((first, first)),
             "the data's first bit is on the line up to the rise that samples it"
         );
         let read = got[0].field(swd::TRN2).and_then(|f| f.span).unwrap();
@@ -1637,7 +1636,7 @@ fn a_run_the_recording_ends_in_is_cut_short() {
     let runs = kind_of(&items, "wait-run");
     assert_eq!(runs.len(), 1);
     let r = runs[0];
-    assert_eq!(r.cut, Some(escapement_tickwave_decode::Cut::RecordingEnd));
+    assert_eq!(r.cut, Some(escapement_tickwave_decode::CutBy::RecordingEnd));
     let cause = named_in(&swd::schema().causes, "recording ends");
     assert_eq!(
         r.status,
@@ -1679,7 +1678,7 @@ fn a_gap_ends_a_run_and_no_retry_is_linked_across_it() {
     );
     let runs = kind_of(&items, "wait-run");
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+    assert_eq!(runs[0].cut, Some(escapement_tickwave_decode::CutBy::Gap));
     let cause = named_in(&swd::schema().causes, "gap");
     assert_eq!(
         runs[0].status,
