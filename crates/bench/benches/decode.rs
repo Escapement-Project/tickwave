@@ -33,7 +33,7 @@ use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
-use escapement_tickwave_bench::cjtag_wires;
+use escapement_tickwave_bench::{cjtag_wires, log_text, uart_edges, uart_text};
 use escapement_tickwave_decode::{
     Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
     SourceError, Span, Status, Store, Tick, TickLength, Window, name,
@@ -470,43 +470,14 @@ fn clock_slow(mut h: Host) -> Host {
     h
 }
 
-/// A UART line that sends each of `bytes`, eight data bits and a stop bit at 115,200 baud, from the
-/// tick `at` gives it by its place and where the byte before it ended.
+/// A UART's line that sends each of `bytes` from where `at` says.
 fn uart_line(bytes: &[u8], at: impl Fn(usize, Tick) -> Tick) -> Line {
-    let mut edges = vec![];
-    let mut end = 0;
-    for (k, &b) in bytes.iter().enumerate() {
-        let start = at(k, end);
-        let place = |bit: i64| start + bit * 1_000_000_000 / 115_200;
-        let bits = u16::from(b) << 1 | 1 << 9;
-        let mut high = true;
-        for bit in 0..10 {
-            if (bits >> bit & 1 == 1) != high {
-                high = !high;
-                edges.push(place(bit));
-            }
-        }
-        end = place(10);
-    }
+    let (edges, end) = uart_edges(bytes, at);
     Line {
         high: true,
         edges,
-        end: end + 1_000_000,
+        end,
     }
-}
-
-/// A log's text, `bytes` long, no two lines alike.
-fn log_text(bytes: usize) -> Vec<u8> {
-    let lines = (0u32..).flat_map(|k| {
-        let word = k.wrapping_mul(2_654_435_761);
-        format!(
-            "[{:>5}.{:03}] read {word:#010x}: ok\r\n",
-            k / 8,
-            k % 8 * 125
-        )
-        .into_bytes()
-    });
-    lines.take(bytes).collect()
 }
 
 /// A UART over `line`, its rate given or measured, counting its items only.
@@ -527,21 +498,14 @@ fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
     h
 }
 
-/// 4,000 bytes of text, the bytes of every other line back to back and the rest 30 us apart, about
-/// three and a half bits.
+/// 4,000 bytes of text.
 fn uart_host(measured: bool) -> Host {
-    let text = log_text(4_000);
-    let spaced: Vec<bool> = (text.iter())
-        .scan(0, |line, &b| {
-            let now = *line;
-            *line += usize::from(b == b'\n');
-            Some(now % 2 == 1)
-        })
-        .collect();
-    let line = uart_line(&text, |k, end| match k {
-        0 => 1_000_000,
-        _ => end + if spaced[k] { 30_000 } else { 0 },
-    });
+    let (edges, end) = uart_text(4_000);
+    let line = Line {
+        high: true,
+        edges,
+        end,
+    };
     uart_over(HostOptions::default(), line, measured)
 }
 

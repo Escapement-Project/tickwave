@@ -49,6 +49,10 @@ name = "decode"
 harness = false
 
 [[bench]]
+name = "contract"
+harness = false
+
+[[bench]]
 name = "record"
 harness = false
 
