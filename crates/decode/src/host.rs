@@ -1353,8 +1353,8 @@ pub struct HostOptions {
     pub inbox_at_most: usize,
     /// The host's record, off where None, else the most entries it keeps, the oldest dropped.
     pub log: Option<usize>,
-    /// The most closed ids a run holds to refuse a repeated open, and the most losses it holds
-    /// unsettled; past either, its batch is refused.
+    /// The most ids a run holds to refuse one given twice, and the most losses it holds unsettled.
+    /// Past either, it's stopped.
     pub recent_at_most: usize,
     /// The largest open-item bound a schema may declare.
     pub open_at_most: usize,

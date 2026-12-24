@@ -392,6 +392,7 @@ fn an_item_that_breaks_a_rule_stops_its_decoder_before_it() {
             };
             let items = h.store(a).items();
             assert_eq!(items.len(), given, "{does}, {most} at a time");
+            assert_eq!(h.store(a).counts.peak_open, if does == 6 { 4 } else { 0 });
             assert!(items.values().all(|i| i.id.kind == FRAME && i.start <= at));
         }
     }
@@ -669,16 +670,9 @@ fn ids_held_ahead_of_the_frontier_have_a_bound() {
     let mut options = HostOptions::default();
     options.recent_at_most = 100;
     let mut h = Host::new(options);
-    let lines = vec![clock(1000, &[])];
-    let a = wire(
-        &mut h,
-        Hoards::definition(),
-        run::edges::<Hoards>(),
-        lines,
-        16,
-        0,
-    )
-    .unwrap();
+    let lines = || vec![clock(1000, &[])];
+    let hoards = run::edges::<Hoards>();
+    let a = wire(&mut h, Hoards::definition(), hoards, lines(), 16, 0).unwrap();
     run_all(&mut h);
     let why = &h.stopped(a).unwrap().why;
     assert!(
@@ -691,6 +685,76 @@ fn ids_held_ahead_of_the_frontier_have_a_bound() {
         ),
         "{why:?}"
     );
+    // One whose frontier moves on gives as many, and the host lets go of those behind it.
+    let mut h = Host::new(options);
+    let wrongs = run::frames::<Wrongs>();
+    let a = wire(&mut h, Wrongs::definition(), wrongs, lines(), 16, 99).unwrap();
+    run_all(&mut h);
+    assert_eq!((h.stopped(a), h.store(a).items().len()), (None, 1000));
+}
+
+/// Gives nothing, and holds back the first item it got.
+struct Waits;
+
+impl StackedDecoder for Waits {
+    type State = Option<Tick>;
+
+    fn definition() -> Definition {
+        Counts::definition()
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) -> Self::State {
+        None
+    }
+
+    fn take(&self, first: &mut Self::State, item: &Got<'_>, _: &mut Out<'_>) {
+        first.get_or_insert(item.start());
+    }
+
+    fn cut(&self, _: &mut Self::State, _: Cut, _: Tick, _: &mut Out<'_>) {}
+
+    fn holds(&self, first: &Self::State) -> Option<Tick> {
+        *first
+    }
+}
+
+#[test]
+fn losses_held_unsettled_have_a_bound() {
+    let gaps: Vec<(Tick, Tick)> = (1..=8).map(|k| (40 * k + 5, 40 * k + 15)).collect();
+    for (at_most, most) in [5, 8].into_iter().flat_map(|n| READS.map(|most| (n, most))) {
+        let mut options = HostOptions::default();
+        options.recent_at_most = at_most;
+        let mut h = Host::new(options);
+        let lines = vec![clock(40, &gaps)];
+        let wrongs = run::frames::<Wrongs>();
+        let w = wire(&mut h, Wrongs::definition(), wrongs, lines, most, 99).unwrap();
+        let waits = run::items::<Waits>();
+        let a = on(&mut h, w, "waits", Waits::definition(), waits, 0).unwrap();
+        h.run_until(|h| h.consumed(w) >= 200).unwrap();
+        let cut = h.checkpoint(w);
+        run_all(&mut h);
+        // The wire decoder's own losses settle as it goes on after each.
+        assert_eq!((h.stopped(w), h.finished(w)), (None, Some(410)));
+        match at_most {
+            5 => {
+                let stopped = h.stopped(a).unwrap();
+                let why = StopReason::TooManyLosses { held: 6, at_most };
+                assert_eq!((stopped.at, &stopped.why), (gaps[5].0, &why));
+            }
+            _ => {
+                assert_eq!((h.stopped(a), h.finished(a)), (None, Some(410)));
+                // From a checkpoint, those from before it are held too.
+                let lost = h.lost(a).to_vec();
+                h.restore(&cut.unwrap()).unwrap();
+                run_all(&mut h);
+                assert_eq!((h.lost(a), lost.len()), (&lost[..], 8));
+            }
+        }
+    }
 }
 
 // ---- What the host closes ------------------------------------------------------------------------

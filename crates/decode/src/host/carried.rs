@@ -181,6 +181,9 @@ pub enum StopReason {
     /// how the host cut its input into reads.
     #[error("{held} ids held ahead of its start frontier, past the host's {at_most}")]
     TooManyIds { held: usize, at_most: usize },
+    /// It holds back what it loses, on and on: its start frontier stays behind each gap.
+    #[error("{held} losses held unsettled, past the host's {at_most}")]
+    TooManyLosses { held: usize, at_most: usize },
     #[error("the analysis it's stacked on stopped")]
     Upstream,
 }
@@ -329,6 +332,7 @@ impl Host {
             _ => None,
         };
         self.admit_items(id, batch, floor, ends);
+        let at_most = self.options.recent_at_most;
         let Some(r) = self.run_of_mut(id).filter(|r| r.stopped.is_none()) else {
             return;
         };
@@ -343,6 +347,13 @@ impl Host {
             Fed::Lost { span, .. } => {
                 r.lose(span);
                 r.settle();
+                let held = (r.lost.iter().rev())
+                    .take_while(|l| l.end > r.settled)
+                    .count();
+                if held > at_most {
+                    let (at, why) = (span.start, StopReason::TooManyLosses { held, at_most });
+                    return self.stop(id, StoppedAt { at, why });
+                }
             }
             Fed::Ends { end, .. } => {
                 r.finished = Some(end);
