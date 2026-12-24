@@ -107,6 +107,24 @@ shows them. Where you left out the channel that began first, as an analog channe
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
 held.
 
+`tickwave info --drift` and `tickwave verify` name each recording by its file, and give the
+`--stretch` to merge again with where it's certain which recording that is. They counted instruments
+from 0 where `--stretch` counts recordings from 1, so on a merge of three or more the option typed
+from them could stretch the wrong recording. If you merged with a `--stretch` taken from them, check
+which recording it went to.
+
+Some arguments that read as another time than meant are refused:
+
+- `--align` with two marks takes a unit on each number, as its guide says. One without was seconds,
+  where a number without a unit is ticks everywhere else.
+- `--window` and `--keep` take a unit on both ends or on neither, 0 aside. `1..2ms` was tick 1 to
+  2 ms.
+- `--keep` refuses three dots. `0...5ms` kept 0 to 0.5 ms.
+
+`--channel`, `--offset`, `--keep` and `--unit` split at the last `=`, so they take a channel whose
+name holds one. A new name can't hold one any more. `tickwave open --native` passes on a `--window`
+that starts before 0.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.

@@ -72,9 +72,19 @@ pub fn parse_time(text: &str) -> Option<TimeSpec> {
 
 /// Parses a span "START..END", each end as `parse_time` reads it, as both binaries' `--window`
 /// takes one. None where either end is missing or unreadable: `START..` and `..END` are refused.
+/// None too where one end has a unit and the other is ticks other than 0, as in `1..2ms`, which
+/// reads as if both had it.
 pub fn parse_span(text: &str) -> Option<Range<TimeSpec>> {
     let (start, end) = text.split_once("..")?;
-    Some(parse_time(start)?..parse_time(end)?)
+    let span = parse_time(start)?..parse_time(end)?;
+    match (&span.start, &span.end) {
+        (TimeSpec::Ticks(n), TimeSpec::Seconds(_)) | (TimeSpec::Seconds(_), TimeSpec::Ticks(n))
+            if *n != 0 =>
+        {
+            None
+        }
+        _ => Some(span),
+    }
 }
 
 /// Seconds to ticks, rounded to the nearest tick, halves away from zero. None past an i64.
@@ -125,5 +135,16 @@ mod tests {
         assert_eq!(parse_span("..5ms"), None);
         assert_eq!(parse_span("5ms"), None);
         assert_eq!(parse_span("0..5..9"), None);
+        assert_eq!(parse_span("1ms...5ms"), None);
+    }
+
+    #[test]
+    fn a_unit_on_one_end_of_a_span_takes_one_on_the_other_or_0() {
+        for refused in ["1..2ms", "1ms..2", "0ms..5", "-1ms..5"] {
+            assert_eq!(parse_span(refused), None, "{refused}");
+        }
+        for taken in ["0..2ms", "-1ms..0", "1..2", "1us..2ms"] {
+            assert!(parse_span(taken).is_some(), "{taken}");
+        }
     }
 }

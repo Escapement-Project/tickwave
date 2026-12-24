@@ -24,8 +24,8 @@ toolbar or panel in a figure.
 
 ## The window and the channels
 
-`--window` gives the window as `START..END`, as `tickwave open --window` takes it: each end a whole
-number of the recording's ticks, or a decimal with a unit.
+`--window` gives the window as `START..END`, as `tickwave open --window` takes it: both ends whole
+numbers of the recording's ticks, or both decimals with a unit.
 
 ```sh
 tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --window 8ms..27ms -o load.svg

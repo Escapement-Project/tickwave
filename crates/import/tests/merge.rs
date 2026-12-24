@@ -2778,6 +2778,10 @@ fn two_marks_give_an_inputs_move_and_its_stretch() {
          terms below 2^53"
     );
     assert_eq!(
+        refused(aligned("1000@2000,9ms@8ms")),
+        "input 2's alignment: \"1000\": a mark's time takes a unit, as 1.5ms@2.25ms"
+    );
+    assert_eq!(
         refused(aligned("0,1ms@2ms")),
         "input 2's alignment: \"0\": a mark is the input's time and the merged time, as 1.5ms@2.25ms"
     );

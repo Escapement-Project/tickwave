@@ -208,7 +208,7 @@ fn a_window_is_start_to_end_in_ticks_or_with_units() {
     same(f.render(&["--window", "100000..300000"]), &want);
     same(f.render(&["--window", "100us..0.3 ms"]), &want);
     // As the viewers read a time: a micro sign or a Greek mu.
-    same(f.render(&["--window", "100\u{3bc}s..300000"]), &want);
+    same(f.render(&["--window", "100\u{3bc}s..300us"]), &want);
     // A tick further is another window: the test tells them apart.
     let later = expected(&f.rec, 100_000..300_001, &ALL, Oversample::default());
     assert_ne!(later, want);
@@ -446,7 +446,11 @@ fn what_render_refuses_it_says() {
         ),
         (vec!["--window", "2000..1000"], "ends before it starts"),
         (vec!["--window", "5..5"], "holds no time"),
-        (vec!["--window", "5..5ns"], "holds no time"),
+        (vec!["--window", "5ns..5ns"], "holds no time"),
+        (
+            vec!["--window", "1..2ms"],
+            "both in ticks or both with a unit",
+        ),
         (vec!["--window", "0", "1000"], "unexpected argument '1000'"),
         (vec!["--window", "0ms"], "expected START..END"),
         (

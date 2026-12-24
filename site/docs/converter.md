@@ -100,9 +100,9 @@ If the source doesn't state a channel's unit, give it with `--unit <name>=<unit>
 
 `--offset <name>=<time>` moves a channel along the time axis, later when the time is positive, so `--offset SWDIO=-40ns` moves SWDIO 40 ns earlier. Use it to correct a known delay in a channel's path, such as a longer probe lead. The time has to be a whole number of the capture's ticks.
 
-`--keep <name>=<from>..<to>` keeps only that part of a channel, in the capture's time before any move: `--keep SWCLK=1.2ms..9.8ms`. Leave out either end to keep from the channel's start or to its end.
+`--keep <name>=<from>..<to>` keeps only that part of a channel, in the capture's time before any move: `--keep SWCLK=1.2ms..9.8ms`. Leave out either end to keep from the channel's start or to its end. Give both ends a unit, or neither: `1..2ms` is refused, and only `0` goes with either.
 
-Here `<name>` is the name the channel takes in the recording, and a time is ticks or a decimal with a unit, as a sidecar writes it. The recording says how far each channel was moved and, for every channel, where it holds the capture's data, so nobody takes a move or a cut for what the instrument recorded. A recording with a channel moved or trimmed starts where its earliest kept data does. An analog channel's cut moves forward to the next sample that keeps every sample on its tick.
+Here `<name>` is the name the channel takes in the recording, and it ends at the last `=`, since a name can hold one. A time is ticks or a decimal with a unit, as a sidecar writes it. The recording says how far each channel was moved and, for every channel, where it holds the capture's data, so nobody takes a move or a cut for what the instrument recorded. A recording with a channel moved or trimmed starts where its earliest kept data does. An analog channel's cut moves forward to the next sample that keeps every sample on its tick.
 
 ### Options every conversion takes
 
@@ -173,7 +173,7 @@ The recordings share no clock, because none of the captures tickwave reads recor
 
 Instruments' clocks drift apart. At 20 ppm, an alignment by one edge stays within one tick of a 96 MHz clock for about half a millisecond either side of the edge, and within 10 µs for about half a second. `--stretch <n>=<ratio>` lengthens recording `n`'s ticks to make up for it, as a ratio such as `1001/1000` or a change such as `+20ppm`. A stretch above 1 says the recording's clock ran slow. The merged recording states the stretch on the recording's sources, as a claim. What a stretch leaves is the clocks' wander.
 
-Two marks give both at once: `--align <n>=<x>@<y>,<x>@<y>`. Each mark is an event both instruments saw, with `x` its time in recording `n`'s own time and `y` its time on the merged recording's axis, both with a unit. For a recording left unaligned, the axis time is that recording's own time. The first mark gives the alignment, and the time between the two gives the stretch. So `--align 2=1s@1.0016s,9s@9.0024s` puts the probe's own 1 s at 1.0016 s and its 9 s at 9.0024 s, which is a stretch of 1.0001, with its tick 0 1.5 ms in. The stretch is out by each mark's error over the time between them, so take the marks far apart. The merge takes the simplest ratio within that error, with each `x` good to one tick of recording `n`'s coarsest instrument and each `y` to one merged tick.
+Two marks give both at once: `--align <n>=<x>@<y>,<x>@<y>`. Each mark is an event both instruments saw, with `x` its time in recording `n`'s own time and `y` its time on the merged recording's axis, both with a unit. A number without one is refused, unless it's 0. For a recording left unaligned, the axis time is that recording's own time. The first mark gives the alignment, and the time between the two gives the stretch. So `--align 2=1s@1.0016s,9s@9.0024s` puts the probe's own 1 s at 1.0016 s and its 9 s at 9.0024 s, which is a stretch of 1.0001, with its tick 0 1.5 ms in. The stretch is out by each mark's error over the time between them, so take the marks far apart. The merge takes the simplest ratio within that error, with each `x` good to one tick of recording `n`'s coarsest instrument and each `y` to one merged tick.
 
 A mark has to be an event the instruments can't confuse with another. A periodic signal, such as a 100 Hz marker, lines up equally well at every whole number of its periods, so an alignment on one of its edges can be off by a period, and nothing in the recording says so. Align on an aperiodic mark, such as a burst, a reset or a single pulse, and use the periodic signal to measure the drift.
 
@@ -202,7 +202,7 @@ The first recording needs an anchor whenever another has one, and a recording ta
 | `--keep <name>=<from>..<to>` | keep only that part of a channel, in its own recording's time before any move |
 | `--unit <name>=<unit>` | an analog channel's unit |
 
-Here `<name>` is the name the channel takes in the merged recording. `-o`, `--title`, `--meta` and `--open` work as they do for a conversion. Each recording's own title and metadata stay with its sources, where `tickwave info` and the Open page's details list them.
+Here `<name>` is the name the channel takes in the merged recording, up to the last `=`. `-o`, `--title`, `--meta` and `--open` work as they do for a conversion. Each recording's own title and metadata stay with its sources, where `tickwave info` and the Open page's details list them.
 
 A merge copies each channel's blocks as its recording holds them, already compressed, rather than compressing them again. It encodes a channel again where it can't copy it: the channel is cut, stretched or moved by part of one of its recording's ticks, it has a gap or a break, or its recording's ticks aren't a whole number of the merged recording's. `--level` and `--block-kib` apply to those channels alone. Either way the merged recording holds the same edges and samples.
 
@@ -246,10 +246,10 @@ tickwave info --drift both.tickwave
 0.009 MB: footer 1030 bytes, 2 blocks of 3210-4057 bytes, median 4057
   analyser.MARK overview strip at 2^28
   probe.MARK   overview strip at 2^28
-drift: analyser.MARK (source 0) against probe.MARK (source 1): +1000.0 ± 0.0 ppm, the stretch source 0 would take to tick as source 1 does; periods 10.000000 ms and 10.010000 ms over 900 and 900 rises, 0.5 µs and 1.5 µs rms off a straight line
+drift: analyser.MARK (analyser.vcd) against probe.MARK (probe.vcd): +1000.0 ± 0.0 ppm, the stretch that would make the first tick as the second does, `--stretch 1=+1000.0ppm` in the merge; periods 10.000000 ms and 10.010000 ms over 900 and 900 rises, 0.5 µs and 1.5 µs rms off a straight line
 ```
 
-`--drift` fits each such channel's rising edges to a line. A missed pulse counts as a period with no rise in it, not as one period twice as long. It compares two channels from different instruments whose periods agree within 1 %, and only reads channels of at most 2^20 edges. Their periods' ratio is the drift, given as the stretch that would make the first instrument tick as the second does. On a recording that's already stretched, it shows what the stretch leaves. The rms is each channel's wander about its line.
+`--drift` fits each such channel's rising edges to a line. A missed pulse counts as a period with no rise in it, not as one period twice as long. It compares two channels from different instruments whose periods agree within 1 %, and only reads channels of at most 2^20 edges. Their periods' ratio is the drift, given as the stretch that would make the first instrument tick as the second does. Each is named by its file. If you merge again with the `--stretch` it gives, the drift is gone. A merge of three or more doesn't say which recording each instrument came from, so there `info` leaves the option out, and [`verify --against`](#checking-a-recording-against-its-capture) gives it. On a recording that's already stretched, the drift is what the stretch leaves, and neither gives an option, since it would replace that stretch. The rms is each channel's wander about its line.
 
 ## Opening a recording
 
@@ -269,7 +269,7 @@ It takes the sidecar beside the recording by its name, `identify-swd.annotations
 
 It prints the viewer's address and starts your browser on it. `--no-browser` only prints the address, for a browser you start yourself. `--port <n>` serves on that port, where otherwise the system chooses one.
 
-`--at <id>` opens the view at an annotation, by its id, or at a decoded item, by its citation, such as `swd/read/377094557`. `--window <start>..<end>` opens it over a span, in ticks or with time units, such as `377ms..378ms`. `--persistence <id>` opens it on the sidecar's persistence view of that id, in place of the plot ([Persistence views](viewer.md#persistence-views)). The page takes them in its address as `annotation`, `window` and `persistence`.
+`--at <id>` opens the view at an annotation, by its id, or at a decoded item, by its citation, such as `swd/read/377094557`. `--window <start>..<end>` opens it over a span, both ends in ticks or both with time units, such as `377ms..378ms`. `--persistence <id>` opens it on the sidecar's persistence view of that id, in place of the plot ([Persistence views](viewer.md#persistence-views)). The page takes them in its address as `annotation`, `window` and `persistence`.
 
 The page can [edit the sidecar's annotations](viewer.md#editing-annotations) and save the file back beside the recording. A recording with no sidecar gets one on the first save: `identify-swd.annotations.toml` for `identify-swd.tickwave`. The page won't save over a sidecar that changed on disk after the page read it, or over one with problems.
 
@@ -328,10 +328,10 @@ tickwave verify both.tickwave --against analyser.vcd --against probe.vcd
 
 ```text
 both.tickwave: matches analyser.vcd, probe.vcd
-drift: analyser.MARK (source 0) against probe.MARK (source 1): +1000.0 ± 0.0 ppm, the stretch source 0 would take to tick as source 1 does; periods 10.000000 ms and 10.010000 ms over 900 and 900 rises, 0.5 µs and 1.5 µs rms off a straight line
+drift: analyser.MARK (analyser.vcd) against probe.MARK (probe.vcd): +1000.0 ± 0.0 ppm, the stretch that would make the first tick as the second does, `--stretch 1=+1000.0ppm` in the merge; periods 10.000000 ms and 10.010000 ms over 900 and 900 rises, 0.5 µs and 1.5 µs rms off a straight line
 ```
 
-It first checks that each one's sources are the ones the merged recording names in that place, and says so if two are swapped. Once the recording matches, it reports the drift between its instruments, as `info --drift` does.
+It first checks that each one's sources are the ones the merged recording names in that place, and says so if two are swapped. Once the recording matches, it reports the drift between its instruments, as `info --drift` does, and names each by what `--against` gave.
 
 ## Checking a sidecar
 
