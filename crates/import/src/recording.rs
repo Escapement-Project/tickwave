@@ -56,6 +56,8 @@ pub fn read_bundled(input: Arc<dyn Input>) -> Result<(Header, Option<Files>, Rec
 pub struct Opened {
     pub header: Header,
     pub bundled: Option<Files>,
+    /// Each annotation the reading of `bundled` left out, and why.
+    pub left_out: Vec<String>,
     pub recording: Recording,
     pub check: Check,
 }
@@ -133,7 +135,8 @@ pub fn open(input: Arc<dyn Input>) -> Result<Opened, Error> {
     footer.load_lists(fetch(&*input))?;
     // The sidecar's files whole: the bundle holds each generator file's first line, its parts
     // the rest.
-    let bundled = footer.read_sidecar(fetch(&*input))?.map(|s| s.files);
+    let sidecar = footer.read_sidecar(fetch(&*input))?;
+    let (bundled, left_out) = sidecar.map(|s| (s.files, s.left_out)).unzip();
     let refs = (0..footer.header.channels.len())
         .map(|c| footer.block_refs(c, fetch(&*input)))
         .collect::<Result<Vec<_>, DecodeError>>()?;
@@ -230,6 +233,7 @@ pub fn open(input: Arc<dyn Input>) -> Result<Opened, Error> {
     Ok(Opened {
         header,
         bundled,
+        left_out: left_out.unwrap_or_default(),
         recording,
         check: Check(blocks),
     })
