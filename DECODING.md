@@ -654,7 +654,7 @@ labels read. Then the second writes each line, with its label read through them.
 | `citation` | `<analysis>/<kind>/<anchor>`, with `.<discriminator>` where there is one, as a citation names the item |
 | `analysis`, `kind` | the analysis's id in the recipe, and the kind's name |
 | `start`, `end` | the item's extent in axis ticks. On a cut item, `end` is how far the view draws it |
-| `cut` | `gap` or `recording-end` if the recording doesn't show the end. Otherwise absent |
+| `cut` | what kept the decoder from seeing the end: `gap`, `recording-end`, or `too-dense` where the item's frame needed more edges than a decoder may hold. Otherwise absent |
 | `incomplete` | why it closed incomplete, the schema's cause; null when it closed complete |
 | `parent` | its parent's citation, or null |
 | `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item and the closed items it links to hold and know, and is not empty; else the kind's name |

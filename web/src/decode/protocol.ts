@@ -510,7 +510,7 @@ export interface PartAnswer {
   readonly elements: readonly (readonly [number, number, string])[] | null;
 }
 
-export type Cut = "gap" | "recording-end";
+export type Cut = "gap" | "recording-end" | "too-dense";
 
 export interface ItemAnswer {
   readonly cut: Cut | null;

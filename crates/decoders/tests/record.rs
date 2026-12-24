@@ -829,9 +829,8 @@ fn a_record_of_another_version_or_content_or_broken_is_left_never_a_panic() {
     let w = written(&rec, &recipe, &reg);
     let e = expect(&rec);
     let payload = payload_of(&w.record);
-    // Another version, the one before the overview went by rows or a later one, and another
-    // recording's content.
-    for version in [1, 3] {
+    // Another version, one of the two before it or a later one, and another recording's content.
+    for version in [1, 2, 4] {
         let mut v = payload.clone();
         v[0] = version;
         assert!(rec::Opened::open_whole(&rec::record(&v), &e).is_err());
@@ -1912,7 +1911,7 @@ fn a_summary_cut_has_a_declared_cause() {
     let h = bound(&rec, &recipe, &reg, &[]);
     let a = h.index("sessions").unwrap();
     for raw in [
-        0x1000, 0x1001, 0x2000, 0x2001, 0x1100, 0x1101, 0x3000, 0xffff,
+        0x1000, 0x1001, 0x2000, 0x2001, 0x3000, 0x3001, 0x1100, 0x3100, 0x1101, 0x4000, 0xffff,
     ] {
         let rec::ItemState::Closed { cause, .. } = &mut items[0].state else {
             panic!()
@@ -1921,7 +1920,7 @@ fn a_summary_cut_has_a_declared_cause() {
         let decoded = h.summaries_from_data(a, &items);
         assert_eq!(
             decoded.is_ok(),
-            matches!(raw, 0x1000 | 0x1001 | 0x2000 | 0x2001),
+            matches!(raw & 0xfff, 0 | 1) && raw >> 12 <= 3,
             "{raw:x}"
         );
     }

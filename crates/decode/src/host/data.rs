@@ -14,6 +14,7 @@ use foldhash::HashSet;
 
 const GAP: u16 = 0x1000;
 const RECORDING_END: u16 = 0x2000;
+const TOO_DENSE: u16 = 0x3000;
 
 fn encode(status: Status, cut: Option<CutBy>) -> Option<u16> {
     let index = match status {
@@ -22,9 +23,9 @@ fn encode(status: Status, cut: Option<CutBy>) -> Option<u16> {
     };
     let tag = match cut {
         None => return index,
-        // `item_data` refuses the last.
-        Some(CutBy::Gap | CutBy::TooDense) => GAP,
+        Some(CutBy::Gap) => GAP,
         Some(CutBy::RecordingEnd) => RECORDING_END,
+        Some(CutBy::TooDense) => TOO_DENSE,
     };
     Some(tag | index.map_or(0, |i| i + 1))
 }
@@ -39,6 +40,7 @@ fn decode(value: Option<u16>) -> Result<(Status, Option<CutBy>), String> {
     let cut = match raw & 0xf000 {
         GAP => CutBy::Gap,
         RECORDING_END => CutBy::RecordingEnd,
+        TOO_DENSE => CutBy::TooDense,
         _ => return Err("unknown close tag".into()),
     };
     let payload = raw & 0xfff;
@@ -112,16 +114,9 @@ fn value_of(v: &rec::Value) -> Value {
 }
 
 /// Item `item` as a record holds it, open with `open`'s bookkeeping, its kind declaring `seqs`
-/// sequences. Refused where it was cut as too dense, which a record has no code for.
-pub(crate) fn item_data(
-    item: &Item,
-    open: Option<OpenState>,
-    seqs: usize,
-) -> Result<rec::Item, CheckpointError> {
+/// sequences.
+pub(crate) fn item_data(item: &Item, open: Option<OpenState>, seqs: usize) -> rec::Item {
     let state = match (item.end, open) {
-        _ if item.cut == Some(CutBy::TooDense) => {
-            return broken("an item cut as too dense, which a record can't say");
-        }
         (Some(end), _) => rec::ItemState::Closed {
             end,
             cause: encode(item.status.unwrap_or(Status::Complete), item.cut),
@@ -135,7 +130,7 @@ pub(crate) fn item_data(
             elements: vec![0; seqs.min(MAX_SEQUENCES)],
         },
     };
-    Ok(rec::Item {
+    rec::Item {
         id: id_data(&item.id),
         start: item.start,
         parent: item.parent.as_ref().map(id_data),
@@ -161,7 +156,7 @@ pub(crate) fn item_data(
                 }
             })
             .collect(),
-    })
+    }
 }
 
 impl Host {
@@ -278,7 +273,7 @@ impl Host {
                     let seqs = schema.kind(i.id.kind).map_or(0, |k| k.sequences.len());
                     item_data(i, r.store.open_state(&i.id), seqs)
                 })
-                .collect::<Result<_, _>>()?;
+                .collect();
             // One still open is among the items.
             let closed = (r.seen.ids().into_iter()).filter(|id| r.store.open_state(id).is_none());
             // What a stacked run was told as its upstream gave it: how far that had come, and where
@@ -408,7 +403,8 @@ impl Host {
 
 #[test]
 fn only_declared_close_encodings_round_trip() {
-    for cut in [None, Some(CutBy::Gap), Some(CutBy::RecordingEnd)] {
+    let cuts = [CutBy::Gap, CutBy::RecordingEnd, CutBy::TooDense];
+    for cut in [None].into_iter().chain(cuts.map(Some)) {
         for status in
             std::iter::once(Status::Complete).chain((0..256).map(|i| Status::Incomplete(Cause(i))))
         {
@@ -419,7 +415,7 @@ fn only_declared_close_encodings_round_trip() {
     for raw in 0..=u16::MAX {
         assert_eq!(
             decode(Some(raw)).is_ok(),
-            matches!(raw,0..=255|0x1000..=0x1100|0x2000..=0x2100),
+            matches!(raw, 0..=255 | 0x1000..=0x1100 | 0x2000..=0x2100 | 0x3000..=0x3100),
             "{raw:x}"
         );
     }

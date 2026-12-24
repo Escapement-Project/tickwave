@@ -1,4 +1,4 @@
-// What the viewer says of an item's end the recording doesn't hold, from testdata/view/ends.json,
+// What the viewer says of an item's end that its decoder didn't see, from testdata/view/ends.json,
 // which present's tests read too.
 
 import type { Cut } from "../src/decode/protocol.ts";

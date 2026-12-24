@@ -896,7 +896,7 @@ record (see Preamble). So a recording is bundled, re-cut or repaired first, and 
 
 | Offset | Type | Field |
 | --- | --- | --- |
-| 0 | u16 | version, 2 |
+| 0 | u16 | version, 3 |
 | 2 | u32 | `f`, the number of checkpoint frames |
 | 6 | u32 | the head's decoded length |
 | 10 | u32 | `h`, the head frame's length |
@@ -964,13 +964,13 @@ An item, as an analysis's store holds it (DECODING.md, "Items"):
 | fields | list, each: u16, the field; its value; an option of its span, as u64, its start after the item's start, and u64, its length; an option of u16, the role that drives it |
 | links | list, each: u16, the link; bool, false for an item of its own analysis and true for one of the analysis it reads; that item's id |
 
-For an observed end, the close code is absent for a complete item or the schema's
-cause index (0 to 255) for an incomplete one. A decoder targeting contract 1.2 or
-later may report a cut. Its extent then says how far to draw the item. The code
-is 0x1000 for a gap or 0x2000 for the end of the recording, plus zero for a
-complete item or one plus the cause index for an incomplete one. A reader rejects
-any other code, a cause the schema doesn't declare or a cut from an earlier target.
-It checks the decoder's output version before interpreting these codes.
+For an observed end, the close code is absent for a complete item or the schema's cause index (0 to
+255) for an incomplete one. An item that its input was cut off under has no observed end, and its
+extent says how far to draw it. Its code is 0x1000 where a gap cut it off, 0x2000 where the recording
+ended, or 0x3000 where its decoder needed more edges for one frame than it may hold (DECODING.md,
+"What the host checks"), plus zero for a complete item or one plus the cause index for an incomplete
+one. A reader refuses any other code, and a cause the schema doesn't declare. It checks the decoder's
+output version before it interprets these codes.
 
 Fields go in the order the decoder set them, and links in the order it made them. An item holds no
 elements: the pass that writes the record keeps none (see Writing the record).

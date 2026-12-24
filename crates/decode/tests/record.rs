@@ -1,14 +1,17 @@
 //! Where the decode record's pass takes a checkpoint, and what it leaves out (FORMAT.md, "Writing
 //! the record"): none before the wire analysis has taken any input, however many operations its
 //! chain admitted first, and one the record can't hold left out with the rest of the record kept.
+//! And that a cut as too dense reads back.
 
 #![cfg(feature = "record")]
 
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
-use escapement_tickwave_decode::record::{self, Options, Written};
+use escapement_tickwave_decode::record::{self, Options, Reading, Written};
 use escapement_tickwave_decode::{
-    Bound, Cut, Definition, Factory, KindDecl, KindId, Out, Schema, Stop, Tick, Wire, WireDecoder,
+    Bound, Cause, Cut, CutBy, Definition, Factory, HostOptions, KindDecl, KindId, Out, Schema,
+    Status, Stop, Tick, Wire, WireDecoder,
 };
+use escapement_tickwave_view::format::decode_record;
 use escapement_tickwave_view::format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
@@ -20,8 +23,13 @@ use std::sync::Arc;
 /// The recording's length: a millisecond at 1 GS/s.
 const LENGTH: Tick = 1_000_000;
 
-/// One digital channel, `line`, with an edge every 100 ns: some forty of the pass's reads.
+/// An edge every 100 ns: some forty of the pass's reads.
 fn recording() -> Arc<Recording> {
+    line((100..LENGTH).step_by(100))
+}
+
+/// One digital channel, `line`, with these edges.
+fn line(edges: impl Iterator<Item = Tick>) -> Arc<Recording> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let d = Declaration::new(
         timebase,
@@ -34,7 +42,7 @@ fn recording() -> Arc<Recording> {
     .with_overview_shift(6);
     let mut w = Writer::new(d, WriteOptions::default()).unwrap();
     let mut bytes = w.take_output();
-    for t in (100..LENGTH).step_by(100) {
+    for t in edges {
         w.edge(0, t).unwrap();
     }
     bytes.extend(w.take_output());
@@ -90,10 +98,53 @@ impl<const FAR: bool> WireDecoder for Spans<FAR> {
 
 /// `Spans` as the only decoder.
 fn registry<const FAR: bool>() -> Registry {
-    let entry = Entry::new("Spans", Factory::frames::<Spans<FAR>>());
+    only(Factory::frames::<Spans<FAR>>())
+}
+
+fn only(factory: Factory) -> Registry {
     Registry {
-        decoders: vec![entry],
+        decoders: vec![Entry::new("Spans", factory)],
         presets: vec![],
+    }
+}
+
+/// Reads until its line rests for 100 ns, and gives two items at each cut: one complete, and one
+/// incomplete for its cause.
+struct Rests;
+
+impl WireDecoder for Rests {
+    type State = ();
+    type Frame<'a> = ();
+
+    fn definition() -> Definition {
+        let kinds = vec![KindDecl::new("cut").as_summary()];
+        let schema = Schema::new(kinds).with_causes(["too many edges"]);
+        Definition::new("spans", 1, schema)
+            .with_versions(1, 1)
+            .with_ports(["line"])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn read(&self, (): &(), wire: &mut Wire<'_>) -> Result<(), Stop> {
+        let mut last = wire.next()?.at;
+        while let Some(edge) = wire.change_before(0, last + 100)? {
+            last = edge.at;
+            wire.next()?;
+        }
+        Ok(())
+    }
+
+    fn take(&self, (): &mut (), (): (), _: &mut Out<'_>) {}
+
+    fn cut(&self, (): &mut (), cut: Cut, out: &mut Out<'_>) {
+        for status in [Status::Complete, Status::Incomplete(Cause(0))] {
+            out.item(KindId(0), cut.at).cut(cut.at, status, cut.by);
+        }
     }
 }
 
@@ -153,4 +204,32 @@ fn the_writers_spacing_is_the_one_format_md_states() {
     let power: u32 = flat[at..].split(' ').next().unwrap().parse().unwrap();
     assert_eq!(record::SPACING, 1 << power, "FORMAT.md says 2^{power}");
     assert_eq!(Options::default().spacing, record::SPACING);
+}
+
+/// A cut as too dense goes into a record and comes back as it was.
+#[test]
+fn an_item_cut_as_too_dense_reads_back_from_a_record() {
+    // One more than a frame holds, 10 ns apart; the line rests, and then changes once more.
+    let rec = line((0..=65_536).map(|k| 10 + 10 * k).chain([900_000]));
+    let (registry, recipe) = (
+        only(Factory::frames::<Rests>()),
+        Recipe::parse(RECIPE).unwrap(),
+    );
+    let written = record::write_with(&rec, &recipe, &registry, Options::default()).unwrap();
+    let content = *rec.content_id().unwrap().as_bytes();
+    let expect = decode_record::Expect::new(content, rec.length());
+    let opened = decode_record::Opened::open_whole(&written.record, &expect).unwrap();
+    let bound = recipe.bind(&registry, &rec, &[], HostOptions::default());
+    let host = bound.unwrap().host;
+    let a = host.index("spans").unwrap();
+    let reading = Reading::new(opened, &host, &recipe);
+    let items = reading.summaries(a).unwrap().iter();
+    let ends: Vec<_> = items.map(|i| (i.start, i.end, i.status, i.cut)).collect();
+    let at = |at, by| {
+        let status = [Status::Complete, Status::Incomplete(Cause(0))];
+        status.map(|status| (at, Some(at), Some(status), Some(by)))
+    };
+    let (dense, ended) = (10 + 10 * 65_536, LENGTH);
+    let want = [at(dense, CutBy::TooDense), at(ended, CutBy::RecordingEnd)];
+    assert_eq!(ends, want.concat());
 }

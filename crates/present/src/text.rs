@@ -129,14 +129,15 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
     }
 }
 
-/// What a reader is told of an item's end that boundary `cut` kept out of the recording. Held to
+/// What a reader is told of an item's end where `cut` kept its decoder from seeing it. Held to
 /// testdata/view/ends.json.
 pub fn cut_label(cut: escapement_tickwave_decode::CutBy) -> &'static str {
     match cut {
         escapement_tickwave_decode::CutBy::Gap => "end not recorded (gap)",
         escapement_tickwave_decode::CutBy::RecordingEnd => "end not recorded (recording ended)",
-        // A boundary of a later kind: its end is still not recorded.
-        _ => "end not recorded",
+        escapement_tickwave_decode::CutBy::TooDense => "end not decoded (too many edges)",
+        // One of a later kind: its end is still not known.
+        _ => "end not known",
     }
 }
 
@@ -329,7 +330,7 @@ mod tests {
                 let words = match row["fn"].as_str().unwrap() {
                     "cut_label" => {
                         let code = row["args"]["cut"].as_str().unwrap();
-                        let cut = [CutBy::Gap, CutBy::RecordingEnd]
+                        let cut = [CutBy::Gap, CutBy::RecordingEnd, CutBy::TooDense]
                             .into_iter()
                             .find(|c| c.code() == code);
                         cut_label(cut.unwrap_or_else(|| panic!("[{i}]: no cut {code}")))
@@ -340,7 +341,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 2);
+        assert_eq!(checked, 3);
     }
 
     /// A box draws the fullest of its labels that fits its room, laying each out only until one

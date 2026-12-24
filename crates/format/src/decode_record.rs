@@ -12,7 +12,7 @@ use std::ops::Range;
 /// The record's kind.
 pub const KIND: u8 = 192;
 /// The version of the record this module writes and reads.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// The most the head, the density overview, one checkpoint and one checkpoint frame decode to.
 pub const MAX_HEAD: usize = 64 << 20;
 pub const MAX_DENSITY: usize = 64 << 20;

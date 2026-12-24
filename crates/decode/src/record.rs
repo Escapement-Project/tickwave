@@ -448,7 +448,7 @@ pub fn write_reporting(
             let schema = &h.definition(a).schema;
             for item in handed {
                 let seqs = schema.kind(item.id.kind).map_or(0, |k| k.sequences.len());
-                summaries[k].push(crate::host::item_data(&item, None, seqs)?);
+                summaries[k].push(crate::host::item_data(&item, None, seqs));
             }
         }
         for (c, map) in chains.iter_mut().zip(&root_maps) {
