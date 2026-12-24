@@ -446,6 +446,14 @@ export class ViewDecode {
     await this.#changed(this.#decoding.setShape(shape));
   }
 
+  /** The names the view shows its channels under: what the decoder dialog can add starts its ports
+   * by them. Nothing drawn changes. */
+  async setNames(names: ReadonlyMap<string, string>): Promise<void> {
+    if (!this.#decoding) return;
+    const [epoch, analyses] = [this.#epoch, await this.#decoding.setNames(Object.fromEntries(names))];
+    if (epoch === this.#epoch) this.#analyses = analyses;
+  }
+
   async #changed(reply: Promise<Analyses>): Promise<void> {
     this.#askedAgain = null;
     this.#changes++;

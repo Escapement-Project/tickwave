@@ -31,8 +31,8 @@ use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Regi
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
-    RunId, Schema, Setting, SettingId, SettingType, Span, StopReason, StoppedAt, Store, Tick, Time,
-    WindowId, grouped,
+    PortDecl, RunId, Schema, Setting, SettingId, SettingType, Span, StopReason, StoppedAt, Store,
+    Tick, Time, WindowId, grouped,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::annotations::analyses::generator_named;
@@ -2140,19 +2140,69 @@ pub fn preset_says(preset: &Recipe) -> String {
     }
 }
 
-/// `recipe` on `channels` as `Recipe::on_channels` starts a form, with each wire decoder's clock
-/// port that no channel is named for on the channel with clearly the most edges (`busiest`), where
-/// no other port of its table is on it.
-pub fn on_channels(
+/// `recipe` on `channels`, each shown as `shown` gives it, as `Recipe::on_channels` starts a form,
+/// with two guesses for a port that no channel is named for: a wire decoder's clock takes the
+/// channel with clearly the most edges (`busiest`), where no other port of its table is on it, and
+/// the one port of a table still in need of a channel takes the one channel no port is on.
+pub fn on_channels<'a>(
     recipe: &Recipe,
     registry: &Registry,
-    channels: &[String],
+    channels: &'a [String],
+    shown: impl Fn(&'a str) -> &'a str,
     edges: impl Fn(&str) -> Option<u64>,
 ) -> Recipe {
-    let mut on = recipe.on_channels(registry, channels);
-    let Some(busy) = busiest(channels, edges) else {
-        return on;
-    };
+    let mut on = recipe.on_channels(registry, channels, shown);
+    if let Some(busy) = busiest(channels, edges) {
+        clocks_on(&mut on, registry, busy);
+    }
+    for k in 0..on.analyses.len() {
+        let a = &on.analyses[k];
+        let Some(def) = (registry.find(&a.decoder, a.version))
+            .map(|e| e.definition())
+            .filter(|d| d.wire_input().is_some())
+        else {
+            continue;
+        };
+        if a.inputs
+            .iter()
+            .any(|(_, i)| matches!(i, recipe::Input::Analysis(_)))
+        {
+            continue;
+        }
+        let open =
+            |p: &&PortDecl| !p.optional && a.inputs.iter().all(|(n, _)| p.name != n.as_str());
+        let taken = |c: &String| {
+            (on.analyses.iter().flat_map(|a| &a.inputs))
+                .any(|(_, i)| matches!(i, recipe::Input::Channel(x) if x == c))
+        };
+        let port = only(def.ports.iter().filter(open)).map(|p| p.name.to_string());
+        let left = only(channels.iter().filter(|c| !taken(c)));
+        if let Some((port, c)) = port.zip(left) {
+            give(&mut on.analyses[k], def, &port, c);
+        }
+    }
+    on
+}
+
+/// The one item of `of`, where it has one alone.
+fn only<T>(mut of: impl Iterator<Item = T>) -> Option<T> {
+    of.next().filter(|_| of.next().is_none())
+}
+
+/// Port `port` of `a`, which has no channel, on channel `c`, in the decoder's order of ports, as
+/// `Recipe::on_channels` gives them.
+fn give(a: &mut recipe::Analysis, def: &Definition, port: &str, c: &str) {
+    let place = |p: &str| def.ports.iter().position(|d| d.name.as_ref() == p);
+    let at = (a.inputs.iter())
+        .take_while(|(p, _)| place(p) < place(port))
+        .count();
+    let input = (port.to_owned(), recipe::Input::Channel(c.to_owned()));
+    a.inputs.insert(at, input);
+}
+
+/// Each wire decoder's clock port of `on` that has no channel on `busy`, where no other port of
+/// its table is on it.
+fn clocks_on(on: &mut Recipe, registry: &Registry, busy: &str) {
     for a in &mut on.analyses {
         let Some(def) = registry.find(&a.decoder, a.version).map(|e| e.definition()) else {
             continue;
@@ -2164,16 +2214,9 @@ pub fn on_channels(
             (a.inputs.iter()).any(|(_, i)| matches!(i, recipe::Input::Channel(x) if x == c))
         };
         if a.inputs.iter().all(|(p, _)| p != port) && !taken(busy) {
-            // In the decoder's order of ports, as `on_channels` gives them.
-            let place = |p: &str| def.ports.iter().position(|d| d.name.as_ref() == p);
-            let at = (a.inputs.iter())
-                .take_while(|(p, _)| place(p) < place(port))
-                .count();
-            let input = (port.to_owned(), recipe::Input::Channel(busy.to_owned()));
-            a.inputs.insert(at, input);
+            give(a, def, port, busy);
         }
     }
-    on
 }
 
 static NOTHING: BTreeMap<Id, Item> = BTreeMap::new();
@@ -3195,6 +3238,43 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
             .with_ports([PortDecl::new("TCK")])
             .with_inputs([InputDecl::Upstream(upstream)]);
         assert_eq!(clock_port(&reads), None, "reads no wire");
+    }
+
+    /// A form starts a clock on the busiest channel, and then the one port of a table still open on
+    /// the one channel no port is on, whichever table holds it. More of either are left to choose.
+    #[test]
+    fn a_ports_channel_is_guessed_where_only_one_is_left() {
+        use escapement_tickwave_decoders::recipe::registry;
+        let reg = registry();
+        let preset = |name: &str| {
+            let of = |p: &&recipe::Preset| p.name == name;
+            reg.presets.iter().find(of).expect(name).recipe.clone()
+        };
+        let started = |recipe: &Recipe, channels: &[(&str, u64)]| -> Vec<String> {
+            let names: Vec<String> = channels.iter().map(|c| c.0.to_owned()).collect();
+            let edges = |c: &str| channels.iter().find(|x| x.0 == c).map(|x| x.1);
+            let on = on_channels(recipe, &reg, &names, |c| c, edges);
+            let input = |(p, i): &(String, recipe::Input)| match i {
+                recipe::Input::Channel(c) => Some(format!("{p}={c}")),
+                recipe::Input::Analysis(_) => None,
+            };
+            (on.analyses.iter())
+                .flat_map(|a| a.inputs.iter().filter_map(input))
+                .collect()
+        };
+        let swd = preset("SWD, ADIv5, MEM-AP");
+        let on = |channels: &[(&str, u64)]| started(&swd, channels);
+        assert_eq!(on(&[("D0", 9), ("D1", 90)]), ["SWCLK=D1", "SWDIO=D0"]);
+        assert_eq!(
+            on(&[("top.SWCLK", 9), ("x", 9)]),
+            ["SWCLK=top.SWCLK", "SWDIO=x"]
+        );
+        assert_eq!(on(&[("D0", 9), ("D1", 90), ("D2", 9)]), ["SWCLK=D1"]);
+        assert_eq!(on(&[("D0", 9), ("D1", 9)]), [""; 0], "two ports are open");
+        let uart = preset("UART, both directions");
+        let on = |channels: &[(&str, u64)]| started(&uart, channels);
+        assert_eq!(on(&[("top.TX", 9), ("D1", 9)]), ["line=top.TX", "line=D1"]);
+        assert_eq!(on(&[("D0", 9)]), ["line=D0"], "not both on one channel");
     }
 
     /// A recipe keeps the settings changed from their defaults: a time at its default in ticks is

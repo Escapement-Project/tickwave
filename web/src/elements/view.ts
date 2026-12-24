@@ -750,6 +750,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.shownNames = shown;
     this.#renderSummary();
     this.#dialog.refresh();
+    this.#decoding.namesChanged();
     if (!this.#loaded) return;
     if (this.#annotated) this.tellPersistences(this.persistences);
     // The names column takes the widest name.

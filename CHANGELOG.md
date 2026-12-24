@@ -82,6 +82,11 @@ for what you typed. Typed quickly, it could take one from the list as it stood b
 In the native viewer, an input's list of channels could open behind the decoder dialog when the dialog
 was opened a second time.
 
+A decoder's inputs start on the channels you see under their names. That is the name you gave a
+channel in a capture's list, or the one a page's `names` gives it, and the last part of a longer name
+counts: `top.SDA` is SDA. Where one input still needs a channel and one channel is left, it starts
+there. For Rust hosts, `Recipe::on_channels` takes the name each channel shows under.
+
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 

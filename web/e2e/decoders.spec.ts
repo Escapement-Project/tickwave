@@ -688,6 +688,20 @@ test("a wire port's dropdown names each channel as the view's names show it, and
   await expect.poll(() => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "")).toContain('SWCLK = "SWDIO"');
 });
 
+test("a form's ports start on the channels the view's names show under theirs, whichever is renamed first or while the add list shows", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const names = (n: Record<string, string>) => view.evaluate((v, n) => ((v as unknown as { names: Record<string, string> }).names = n), n);
+  const ports = async (d: Locator) => Promise.all(["TCKC", "TMSC"].map((p) => d.getByRole("combobox", { name: `cJTAG: ${p}`, exact: true }).inputValue()));
+  await names({ SWCLK: "probe/TMSC", SWDIO: "probe/TCKC" });
+  const d = await pickToAdd(view, "cjtag", "cJTAG");
+  await expect.poll(() => ports(d)).toEqual(["SWDIO", "SWCLK"]);
+  await page.keyboard.press("Escape");
+  await openAdd(view);
+  await names({ SWCLK: "TCKC", SWDIO: "TMSC" });
+  await pickToAdd(view, "cjtag", "cJTAG");
+  await expect.poll(() => ports(d)).toEqual(["SWCLK", "SWDIO"]);
+});
+
 test("with two ports on one channel, the dialog says why nothing decodes by the name the view's names show the channel under, and follows a rename", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await tab(view);
@@ -1439,6 +1453,16 @@ test("on the Open page, a capture's port dropdowns give each channel's edges and
   await expect(port("SWDIO")).toHaveValue("");
   const choices = await port("SWCLK").locator("option").allTextContents();
   expect(choices).toEqual(["none", "digital_3_0 (15,286 edges)", "digital_3_1 (1,874 edges)", "digital_3_2 (0 edges)"]);
+  // Named in the capture's list, the data line is the one its port starts on.
+  await page.keyboard.press("Escape");
+  const name = page.getByLabel("Name for digital_3_1");
+  await name.fill("SWDIO");
+  await pickToAdd(view, "swd", "SWD");
+  await expect(port("SWDIO")).toHaveValue("digital_3_1");
+  await page.keyboard.press("Escape");
+  await name.fill("digital_3_1");
+  await pickToAdd(view, "swd", "SWD");
+  await expect(port("SWDIO")).toHaveValue("");
   await port("SWDIO").selectOption("digital_3_2");
   await d.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => decoders(view)).toHaveLength(1);

@@ -3826,6 +3826,26 @@ fn the_tab_is_told_what_it_can_add_and_a_recipe_adds_in_the_order_they_read() {
     assert_eq!(ids, ["wire", "adi", "adi2", "mem"]);
 }
 
+/// A form starts its ports on the channels the page shows under their names.
+#[test]
+fn a_form_starts_its_ports_by_the_names_the_page_shows() {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &[], vec![]).unwrap();
+    let inputs = |s: &Session| {
+        let a = s.analyses();
+        let wire = a["add"]["wire"].as_array().unwrap().clone();
+        let swd = wire.iter().find(|w| w["label"] == "SWD").unwrap();
+        swd["tables"][0]["inputs"].clone()
+    };
+    let as_recorded = json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"});
+    assert_eq!(inputs(&s), as_recorded);
+    let shown = [("SWCLK", "swdio"), ("SWDIO", "probe/SWCLK")];
+    s.set_names(shown.map(|(c, n)| (c.into(), n.into())).into());
+    assert_eq!(inputs(&s), json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"}));
+    s.set_names(Default::default());
+    assert_eq!(inputs(&s), as_recorded);
+}
+
 /// A citation a page cites directly, watched: resolved as an alias with no fields of its own, so a
 /// reference to it has its line, its label and its control, and drawn in no lane, marker or line.
 #[test]

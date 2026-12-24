@@ -388,9 +388,13 @@ impl<'a> Dialog<'a> {
     fn add_page(&mut self, ui: &mut Ui, stack: &Stack<'_>, id: Id, opening: &mut bool) -> Act {
         let registry = stack.registry;
         let started = |recipe: &Recipe| {
-            on_channels(recipe, registry, stack.channels, |c| {
-                stack.running.edges_of(c)
-            })
+            on_channels(
+                recipe,
+                registry,
+                stack.channels,
+                |c| stack.name(c),
+                |c| stack.running.edges_of(c),
+            )
         };
         let one = |d: &Definition, inputs: Vec<(String, Input)>| Planned {
             id: d.name.to_string(),

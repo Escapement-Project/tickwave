@@ -26,7 +26,7 @@ fn decoded(fixtures: &Path) -> Vec<u8> {
     let rec = Arc::new(rec);
     let reg = escapement_tickwave_decoders::recipe::registry();
     let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
-    let recipe = reg.presets[0].recipe.on_channels(&reg, &channels);
+    let recipe = reg.presets[0].recipe.on_channels(&reg, &channels, |c| c);
     let w = record::write(&rec, &recipe, &reg).unwrap();
     let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
     let at = f.trailer.footer_offset as usize;

@@ -110,6 +110,8 @@ pub struct Session {
     kept: BTreeMap<AnalysisId, Kept>,
     /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
     drawn: bool,
+    /// The name the page shows each channel under, by its recorded name, where it shows another.
+    names: BTreeMap<String, String>,
 }
 
 /// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
@@ -223,6 +225,7 @@ impl Session {
             listed: None,
             kept: BTreeMap::new(),
             drawn: true,
+            names: BTreeMap::new(),
         };
         s.keep_record();
         // The bind's answer gives every alias (`aliases`).
@@ -265,8 +268,7 @@ impl Session {
             .map(|p| p.name.as_str())
             .collect();
         // A form starts a wire decoder's clock on the channel with clearly the most edges.
-        let started =
-            |recipe: &Recipe| on_channels(recipe, &self.registry, &r.channels, |c| r.edges_of(c));
+        let started = |recipe: &Recipe| self.started(recipe);
         // What the decoder dialog can add: a wire decoder or a preset, each its tables on the
         // recording's channels as a form starts them, and each decoder that reads an analysis
         // here, at once.
@@ -348,6 +350,15 @@ impl Session {
             "add": {"wire": wire, "presets": addable, "fits": fits},
             "order": r.stack_order(),
             "tables": self.tables(),
+        })
+    }
+
+    /// `recipe` on the recording's channels as a form starts it, by the names the page shows.
+    fn started(&self, recipe: &Recipe) -> Recipe {
+        let r = &self.running;
+        let shown = |c| self.names.get(c).map_or(c, String::as_str);
+        on_channels(recipe, &self.registry, &r.channels, shown, |c| {
+            r.edges_of(c)
         })
     }
 
@@ -591,6 +602,12 @@ impl Session {
         let was = std::mem::replace(&mut self.with.shape, shape);
         let recipe = self.recipe.clone();
         self.afresh(recipe).inspect_err(|_| self.with.shape = was)
+    }
+
+    /// The page shows each channel `names` holds under the name it gives there, by which a form
+    /// starts its ports.
+    pub fn set_names(&mut self, names: BTreeMap<String, String>) {
+        self.names = names;
     }
 
     /// With `on`, every analysis takes the recording's settings again, and the analyses the
@@ -1520,7 +1537,6 @@ impl Session {
     /// The change `change` asks for, read from its JSON: none where it is refused, with why in
     /// `refused`, as a setting's value its setting doesn't take or tables that don't check are.
     fn asked(&mut self, change: &Json) -> Result<Option<Change>, String> {
-        let r = &self.running;
         let change = if let Some(s) = change.get("settings") {
             let k = (s.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
             let values = (s.get("values").and_then(Json::as_object)).ok_or("no values")?;
@@ -1579,12 +1595,7 @@ impl Session {
             let preset = (self.registry.presets.iter())
                 .find(|x| x.name == p)
                 .ok_or_else(|| format!("no preset {p:?}"))?;
-            Change::Add(on_channels(
-                &preset.recipe,
-                &self.registry,
-                &r.channels,
-                |c| r.edges_of(c),
-            ))
+            Change::Add(self.started(&preset.recipe))
         } else {
             return Err(format!("not a change: {change}"));
         };

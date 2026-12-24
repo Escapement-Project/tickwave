@@ -210,6 +210,9 @@ export type DecodeRequest =
    * and binds the analyses as the reader has them afresh over it: `Analyses`, or an error saying why
    * not, such as a name the recording hasn't, the decode left as it was. */
   | { id: number; op: "shape"; key: string; shape: Shape }
+  /** The name the page shows each channel under, by its recorded name: `Analyses`, whose `add` starts
+   * each port on the channel shown under its name. */
+  | { id: number; op: "names"; key: string; names: Readonly<Record<string, string>> }
   /** The reads the worker has made for the recording: `Fetched`. */
   | { id: number; op: "fetched"; key: string }
   /** Lets the recording go. */

@@ -369,10 +369,12 @@ it.
    nothing typed, the ones you picked before on the page come first. Choose one with a click, or
    with the arrow keys and Enter.
 3. The form has a dropdown for each input, listing the recording's channels, each with how many
-   edges it has. Each input starts on the channel of its name. A decoder's clock with no channel of
-   its name starts on the channel with clearly the most edges, at least twice any other's. Each
-   setting is named in words, with its default and what it does beside it, and hovering over a
-   setting's name shows the key a recipe gives it. A preset's form has a section for each decoder.
+   edges it has. Each input starts on the channel the view shows under its name, or under a longer
+   name that ends in it, such as `top.SDA` for SDA. A decoder's clock with no such channel starts on
+   the channel with clearly the most edges, at least twice any other's. If one input then still needs
+   a channel and only one channel is left, it starts there. Each setting is named in words, with its
+   default and what it does beside it, and hovering over a setting's name shows the key a recipe
+   gives it. A preset's form has a section for each decoder.
 4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one.
 
 The new track goes right under the one it reads. Its analysis takes an id, such as `swd`, which its

@@ -886,6 +886,11 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       }
       return JSON.parse(analyses) as Analyses;
     }
+    case "names": {
+      const o = await opened(m.key);
+      o.session.setNames(JSON.stringify(m.names));
+      return JSON.parse((o.pushed.analyses = o.session.analyses())) as Analyses;
+    }
     case "fetched": {
       const o = await opened(m.key);
       return {

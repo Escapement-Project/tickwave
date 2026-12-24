@@ -230,6 +230,10 @@ export class Decoding {
     return call({ op: "shape", key: this.key, shape });
   }
 
+  setNames(names: Readonly<Record<string, string>>): Promise<Analyses> {
+    return call({ op: "names", key: this.key, names });
+  }
+
   fetched(): Promise<Fetched> {
     return call({ op: "fetched", key: this.key });
   }

@@ -3408,6 +3408,19 @@ fn a_wire_ports_chooser_shows_the_names_the_graph_shows() {
     h.get_by_label("SWCLK and SWDIO are on the same channel, DATA.");
 }
 
+/// The add list's form starts each port on the channel the graph shows under its name.
+#[test]
+fn a_form_starts_its_ports_by_the_names_the_graph_shows() {
+    let mut h = configuring("", 0..1_000_000);
+    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
+    h.state_mut().names = vec![(clk, "SWDIO"), (dio, "SWCLK")];
+    h.run_steps(2);
+    super::add_from_list(&mut h, "SWD");
+    let on = |port: &str, c: &str| (port.to_owned(), recipe::Input::Channel(c.to_owned()));
+    let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
+    assert_eq!(inputs, [on("SWCLK", "SWDIO"), on("SWDIO", "SWCLK")]);
+}
+
 /// Where the graph shows two channels under one name, the dialog's words name each by its own,
 /// which tells them apart.
 #[test]
@@ -5101,7 +5114,7 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
         .find(|p| p.name == "SWD, ADIv5, MEM-AP")
         .unwrap()
         .recipe;
-    let on = preset.on_channels(&reg, &r.channels);
+    let on = preset.on_channels(&reg, &r.channels, |c| c);
     assert!(
         not_bound(&recipe, &on, &reg).is_ok(),
         "offered while MEM-AP is not here"

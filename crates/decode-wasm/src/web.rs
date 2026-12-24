@@ -188,6 +188,15 @@ impl DecodeSession {
         self.s.set_shape(read_shape(shape)?).map_err(err)
     }
 
+    /// The name the page shows each channel under, a JSON object by recorded name
+    /// (`Session::set_names`).
+    #[wasm_bindgen(js_name = setNames)]
+    pub fn set_names(&mut self, names: &str) -> Result<(), JsError> {
+        let names = serde_json::from_str(names).map_err(|e| err(format!("the names: {e}")))?;
+        self.s.set_names(names);
+        Ok(())
+    }
+
     pub fn progress(&self) -> String {
         self.s.progress().to_string()
     }
