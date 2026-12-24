@@ -457,7 +457,9 @@ export class TickwaveInset extends TickwaveElement {
       this.forgetPersistences();
       this.#readSpans = [];
       sidecarAhead(src, annotations);
-      loadHead(src)
+      const head = loadHead(src);
+      this.opening(head);
+      head
         .then(async (head) => ({ ...head, annotations: await this.#annotated(head.src, annotations) }))
         .then(
           (l) => {

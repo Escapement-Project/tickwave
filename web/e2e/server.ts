@@ -5,11 +5,13 @@
 // was fetched: GET /__log?tag=X lists the requests whose URL holds X.
 // A request URL with `after=N` makes every Range read past the Nth for its tag wait `stall`
 // milliseconds, then fail with status `fail` or be answered; with `until=M`, only the reads up to
-// the Mth. With `then=PATH`, web/PATH takes a recording's place once GET /__replace?tag=X has named
-// its tag, and each of the two has an ETag and a Last-Modified of its own. With `copies=N`, a tag's
+// the Mth. With `half`, each of them is sent half its bytes at once, and no more. With `then=PATH`,
+// web/PATH takes a recording's place once GET /__replace?tag=X has named its tag, and each of the
+// two has an ETag and a Last-Modified of its own. With `copies=N`, a tag's
 // recordings come from N copies by turns, each with an ETag and a Last-Modified of its own. `fresh`
 // lets the browser's cache keep the answers for ten minutes, and `fresh=N` for N seconds, after
-// which it asks whether they still hold. /named/<path>/<name> serves web/<path> under another name:
+// which it asks whether they still hold. With `leads`, a recording's address on 8124 leads to the
+// same one on 8126. /named/<path>/<name> serves web/<path> under another name:
 // a recording without a title of its own takes its file's name as one.
 //
 //   node e2e/server.ts
@@ -41,6 +43,11 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
     }
     if (url.pathname === "/__replace") {
       replaced.add(url.searchParams.get("tag") ?? "");
+      res.end();
+      return;
+    }
+    if (!cors && url.searchParams.has("leads") && url.pathname.endsWith(".tickwave")) {
+      res.writeHead(302, { location: `http://127.0.0.1:8126${req.url}` });
       res.end();
       return;
     }
@@ -87,6 +94,19 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
       const until = url.searchParams.get("until");
       if (n > Number(after) && (until === null || n <= Number(until))) {
         const fail = url.searchParams.get("fail");
+        if (url.searchParams.has("half")) {
+          // `send` writes the head with the first piece of the body.
+          const write = res.write.bind(res) as (piece: Buffer) => boolean;
+          let sent = 0;
+          res.write = ((piece: Buffer) => {
+            const left = Math.max(0, Math.floor(Number(res.getHeader("content-length")) / 2) - sent);
+            sent += piece.length;
+            return left > 0 ? write(piece.subarray(0, left)) : true;
+          }) as typeof res.write;
+          res.end = (() => res) as typeof res.end;
+          answer();
+          return;
+        }
         const failNow = () => {
           res.statusCode = Number(fail);
           res.end();

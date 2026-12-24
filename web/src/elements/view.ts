@@ -849,7 +849,9 @@ export class TickwaveView extends TickwaveElement {
       // room from the first draw where some are expected, so nothing moves when they land.
       const at = parseWindow(this.getAttribute("window"))?.kind === "annotation";
       if (text === null) sidecarAhead(src, annotations);
-      this.#loading = loadHead(src).then(
+      const head = loadHead(src);
+      this.opening(head);
+      this.#loading = head.then(
         async (head) => {
           if (this.#loadKey !== key) return null;
           this.#laneKept = text !== null || annotations !== null || head.info.bundled === true;
