@@ -855,6 +855,8 @@ Each case gives what you see, why it happens, and what to do.
   cut or a full disk stopped its writer before the index at its end.
   [`tickwave repair`](converter.md#repairing-a-recording) finishes it, and `tickwave info` names
   `repair` for it. A recording still being written opens once its writer has finished it.
+- **"… changed on the server while it was read: reload the page."** Another recording took its place
+  on the server after the page opened it. Reload the page to read the new one.
 - **"There's nothing here to open or convert."** The files are neither a recording nor a capture
   the page reads. Logic 2's own `.sal` files are one of these, so export the capture from Logic 2
   as binary raw data first ([Converting a capture](converter.md#converting-a-capture)).

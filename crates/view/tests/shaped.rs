@@ -27,6 +27,7 @@ use escapement_tickwave_view::cursor::{
 };
 use escapement_tickwave_view::probe::{self, EdgeAt, Known, Pulse};
 use escapement_tickwave_view::shape::ChannelShape;
+use escapement_tickwave_view::spans::Tick;
 use escapement_tickwave_view::{Cache, ChannelKind, Error, Oversample, Query, Recording};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -488,7 +489,12 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
         is_trimmed(r.edges(c, a, b, &NEVER), c, &no("edges"));
         is_trimmed(r.edge_count(c, a, b, &NEVER), c, &no("edge_count"));
         is_trimmed(r.periods(c, span.clone(), &NEVER), c, &no("periods"));
-        is_trimmed(r.gap_ends(c, span.clone(), &NEVER), c, &no("gap_ends"));
+        let ends = r.source_gap_ends(c, span.clone(), &NEVER);
+        is_trimmed(ends, c, &no("source_gap_ends"));
+        let edges = r.source_edges(c, span.clone(), &NEVER);
+        is_trimmed(edges, c, &no("source_edges"));
+        let both = r.edges_and_source(c, a, b, &NEVER);
+        is_trimmed(both, c, &no("edges_and_source"));
         is_trimmed(probe::pulse_at(r, c, a, &NEVER), c, &no("pulse_at"));
         for forward in [true, false] {
             let found = probe::find_edge(r, c, a, b, forward, &NEVER);
@@ -500,7 +506,11 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
             end: EdgeAt::Unread,
             next: EdgeAt::Unread,
         };
-        let known = Known { start: a, end: b };
+        let at = |t: i64| Tick { axis: t, source: t };
+        let known = Known {
+            start: at(a),
+            end: at(b),
+        };
         let pulse = probe::complete_pulse(r, c, &unread, (a + b) / 2, known, &NEVER);
         is_trimmed(pulse, c, &no("complete_pulse"));
     } else {
@@ -716,7 +726,7 @@ fn a_live_recording_refuses_a_trim() {
 const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline_map mapping length \
                       edge_total visit_frames block_ranges trim shaped moved";
 const REFUSE: &str = "known listed overview query sketch render_columns gaps lost lost_before lost_after edges \
-                      edge_count periods gap_ends pulse_at find_edge complete_pulse runs index_at \
+                      edge_count periods edges_and_source source_edges source_gap_ends pulse_at find_edge complete_pulse runs index_at \
                       each_sample samples value_at statistics extent";
 /// Reads that give nothing a trim leaves out: what the file or its sidecar states, its bytes, and
 /// those that take an answer, a cursor or a table whose own reads follow or refuse.

@@ -41,8 +41,8 @@ each its own groups. So each pair of implementations is held to one set of cases
 A file holds `tests`, each a named group of rows that runs as one test. A row gives:
 
 - `fn`: the function, by its Rust name. Each test file maps it to its own.
-- `args`: its arguments by name. One left out takes the function's default: `step` and `runs` 1,
-  an axis's `gap` 16. A timebase or a period is `[num, den]`.
+- `args`: its arguments by name. One left out takes the function's default: `step`, `m` and `runs`
+  1, an axis's `gap` 16. A timebase or a period is `[num, den]`.
 - `expect`: what it gives. An object expected of an object names only the keys checked, and one
   expected of an array names the indices checked. A missing value is `null`. A refusal is
   `{"refused": words}`, the words in full.
@@ -58,14 +58,16 @@ A file holds `tests`, each a named group of rows that runs as one test. A row gi
 Expected values are worked by hand from the inputs, never copied from what the code gives.
 `make-shade.py` writes `shade.json`: it works the edge counts a density stands for from FORMAT.md's
 definition in exact integers, and holds the other rows as worked by hand. JSON has no literal for
-some numbers, so `"Infinity"`, `"-Infinity"` and `"NaN"` stand for them, and a count of
-`"Infinity"` is a tile whose channel's count doesn't matter. A no-break space and the minus sign
-are written `\u00a0` and `\u2212`, since they look like a space and a hyphen. A pulse's edge is a
-tick, `null` where there is none, or `"unread"` where the edges in hand don't reach it. A periods
-row's `clock` stands for a clock's edges, as runs of periods, which the file's `about` describes. A
-row's `gap_ends` are the ends of its span's gaps, each `[tick, level]`, in order; none where it
-gives none. A table's `recording`, where it has one, is a small recording both sides build: the
-web as a `MemoryRecording`, the Rust tests with the format's writer.
+some numbers, so `"Infinity"`, `"-Infinity"` and `"NaN"` stand for them, and a count of `"Infinity"`
+is a tile whose channel's count doesn't matter. A no-break space and the minus sign are written
+`\u00a0` and `\u2212`, since they look like a space and a hyphen. A pulse's edge is a tick, `null`
+where there is none, or `"unread"` where the edges in hand don't reach it. A tick of a pulse or a
+known span is `[axis, source]` where the channel's `map` puts its source's tick at another on the
+axis, and edges give their `source` ticks where two of those can share one there. A periods row's
+`clock` stands for a clock's edges, as runs of periods, which the file's `about` describes. A row's
+`gap_ends` are the ends of its span's gaps, each `[tick, level]`, in order, in the same ticks as its
+edges; none where it gives none. A table's `recording`, where it has one, is a small recording both
+sides build: the web as a `MemoryRecording`, the Rust tests with the format's writer.
 
 Rows in one group that name the same `samples` read one tile in the web's tests, as two draws of
 one tile do: the web keeps a tile's runs between draws.

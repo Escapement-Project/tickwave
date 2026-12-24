@@ -2,19 +2,51 @@
 
 use std::ops::Range;
 
+use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::Gap;
 
 use crate::runs::{Runs, place_after};
+
+/// A tick of a digital channel: where it lies on the axis, and which of its source's ticks it is.
+/// A time between two of them is their source ticks' (FORMAT.md, "Sources").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tick {
+    pub axis: i64,
+    pub source: i64,
+}
+
+impl Tick {
+    /// Axis tick `axis` and its source tick: `stated`, where two of them can share it, else as
+    /// `map` works it back.
+    pub(crate) fn of(map: &Mapping, axis: i64, stated: Option<i64>) -> Self {
+        Self {
+            axis,
+            source: stated.unwrap_or_else(|| map.first_at(axis)),
+        }
+    }
+}
+
+/// A digital channel's start, end and gaps in its source's ticks, in the order `ChannelPlace`
+/// gives them on the axis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourcePlace {
+    pub start: i64,
+    pub end: i64,
+    pub gaps: Vec<Gap>,
+}
 
 /// What `known_spans` reads of a channel.
 #[derive(Clone, Copy, Debug)]
 pub enum ChannelPlace<'a> {
     /// The level is known from `start` to `end`, outside `gaps`, all axis ticks. A gap from the
-    /// channel's start gives `start` and is not one of `gaps`.
+    /// channel's start gives `start` and is not one of `gaps`. `map` works each back to the
+    /// channel's source; `source` has them there, where two source ticks can share an axis tick.
     Digital {
         start: i64,
         end: i64,
         gaps: &'a [Gap],
+        map: Mapping,
+        source: Option<&'a SourcePlace>,
     },
     /// The samples' places, and where the last one's time ends on the axis.
     Analog { runs: Runs<'a>, end: i64 },

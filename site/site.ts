@@ -912,11 +912,11 @@ function openPage(): void {
   async function carried(src: string, file: File, from: Carrying): Promise<{ text: string | null; said: string | null }> {
     const info = await recordingInfo(src);
     if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
-    const origin = (i: RecordingInfo) => i.sources?.[0]?.origin ?? 0;
+    const axis = ({ timebase, sources }: RecordingInfo) => ({ timebase, origin: sources?.[0]?.origin ?? 0, beginS: sources?.[0]?.begin_s ?? 0 });
     const c = carry(from.notes, from.tables, {
       channels: from.channels,
-      from: { timebase: from.info.timebase, origin: origin(from.info) },
-      to: { timebase: info.timebase, origin: origin(info), length: info.length },
+      from: axis(from.info),
+      to: { ...axis(info), length: info.length },
     });
     const said = carriedText(c);
     if (c.fields.length === 0 && c.decode.length === 0) return { text: null, said };
@@ -945,7 +945,8 @@ function openPage(): void {
       if (s.offset !== 0) offsets.push([name, settingTime(s.offset, tb)]);
       if (s.keep) keeps.push([name, settingTime(s.keep.from, tb), settingTime(s.keep.to, tb)]);
     }
-    return { ...chosen, offsets, keeps };
+    const keepsBeginS = keeps.length > 0 ? (captureInfo?.sources?.[0]?.begin_s ?? null) : null;
+    return { ...chosen, offsets, keeps, keepsBeginS };
   }
 
 

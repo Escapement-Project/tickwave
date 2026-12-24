@@ -7,17 +7,19 @@ use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use escapement_tickwave_format::mapping::Mapping;
+
 use crate::cache::Reading;
 use crate::columns::{
     self, AnalogOverview, DigitalColumns, DigitalOverview, Edges, Grid, Samples, State,
 };
 use crate::markers::{Marker, MarkerCursor, Page, Paint};
-use crate::probe::{Bounds, Dense};
-use crate::read::index_in;
+use crate::probe::{Bounds, Dense, Known, SourceTicks, dense_from_edges, known_span};
+use crate::read::{Sourced, index_in};
 use crate::recording::{Error, Place, Recording, Revision};
 use crate::render::Oversample;
 use crate::runs::lost_spans_in;
-use crate::spans::known_spans;
+use crate::spans::{ChannelPlace, Tick, known_spans};
 use crate::statistics::Statistics;
 
 /// What a view shows and asks for. A host builds one with `new` and sets the rest of its fields:
@@ -174,6 +176,29 @@ pub struct SpanEdges {
     pub level: bool,
     /// Every edge in it, in order. Two can share a tick.
     pub ticks: Vec<i64>,
+    /// `span` and `ticks` in the channel's source's ticks, where two of those can share an axis
+    /// tick; None where the channel's mapping works them back.
+    source: Option<(Range<i64>, Vec<i64>)>,
+}
+
+impl SpanEdges {
+    /// The span as the channel's level is known over it, `map` the channel's mapping
+    /// (`Recording::mapping`): what a probe takes with `source_ticks`.
+    pub fn known(&self, map: &Mapping) -> Known {
+        let stated = self.source.as_ref().map(|s| &s.0);
+        Known {
+            start: Tick::of(map, self.span.start, stated.map(|s| s.start)),
+            end: Tick::of(map, self.span.end, stated.map(|s| s.end)),
+        }
+    }
+
+    /// How its edges work back to the channel's source's ticks, by the channel's mapping `map`.
+    pub fn source_ticks(&self, map: Mapping) -> SourceTicks<'_> {
+        SourceTicks {
+            map,
+            ticks: self.source.as_ref().map(|s| s.1.as_slice()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -375,6 +400,64 @@ fn aligned(end: i64, width: i64, columns: usize) -> Option<Layout> {
 struct Keep<'a> {
     held: &'a Drawn,
     from: usize,
+}
+
+/// The edges read of digital place `place` over known span `span`, as an answer lists them.
+fn spanned(place: &Place, span: Range<i64>, (level, ticks, source): Sourced) -> SpanEdges {
+    let source = source.and_then(|ticks| {
+        let place = place.known();
+        let known = known_span(&place, Some(span.start))?;
+        // An end the query cuts isn't the channel's: a probe reads past it.
+        let own = |at: i64, end: Tick| (at == end.axis).then_some(end.source);
+        let ChannelPlace::Digital { map, .. } = place else {
+            return None;
+        };
+        let from = Tick::of(&map, span.start, own(span.start, known.start)).source;
+        let to = Tick::of(&map, span.end, own(span.end, known.end)).source;
+        Some((from..to, ticks))
+    });
+    SpanEdges {
+        span,
+        level,
+        ticks,
+        source,
+    }
+}
+
+/// The times high and known of `piece`'s columns `reached`, just set from `edges` over `span`, made
+/// exact where the channel's source's ticks are not whole on the axis: a probe reads a busy
+/// column's where the answer lists no edges. As set, they count from the ticks its edges map to.
+fn exact_times(
+    piece: &mut DigitalColumns,
+    reached: Range<usize>,
+    g: &Grid,
+    edges: &Edges,
+    place: &Place,
+    ticks: Option<&[i64]>,
+    span: Range<i64>,
+) {
+    let Place::Digital { map, .. } = place else {
+        return;
+    };
+    if map.m().den() == 1 {
+        return;
+    }
+    let Some(known) = known_span(&place.known(), Some(span.start)) else {
+        return;
+    };
+    let source = SourceTicks { map: *map, ticks };
+    let end = if span.end == known.end.axis {
+        i64::MAX
+    } else {
+        span.end
+    };
+    for k in reached {
+        let t0 = (g.x0 + k as f64 * g.per).max(span.start as f64);
+        let t1 = (g.x0 + (k + 1) as f64 * g.per).min(end as f64);
+        if let Some((high, all)) = dense_from_edges(edges, source, t0, t1, known).exact {
+            (piece.high[k], piece.known[k]) = (high, all);
+        }
+    }
 }
 
 /// What a query's own lane gathers beside its columns, for a probe: the overview pieces it read,
@@ -1302,7 +1385,7 @@ impl Recording {
                     level = Some(0);
                 }
                 None => {
-                    let (initial, ticks) = self.edges_in(r, c, place, at, span.end)?;
+                    let (initial, ticks, source) = self.edges_sourced(r, c, place, at, span.end)?;
                     let edges = Edges {
                         level: initial,
                         ticks: &ticks,
@@ -1315,17 +1398,22 @@ impl Recording {
                         piece,
                     );
                     if let Some(cr) = crowding.as_deref_mut() {
+                        exact_times(
+                            piece,
+                            reached.clone(),
+                            g,
+                            &edges,
+                            place,
+                            source.as_deref(),
+                            at..span.end,
+                        );
                         cr.read[reached.clone()].fill(true);
                         cr.count += ticks.len();
                         if cr.count > g.count {
                             cr.edges = None;
                         }
                         if let Some(list) = &mut cr.edges {
-                            list.push(SpanEdges {
-                                span: at..span.end,
-                                level: initial,
-                                ticks,
-                            });
+                            list.push(spanned(place, at..span.end, (initial, ticks, source)));
                         }
                     }
                     put(reached, piece, cols);
@@ -1352,16 +1440,12 @@ impl Recording {
         }
         let (mut out, mut count) = (Vec::with_capacity(spans.len()), 0);
         for s in spans {
-            let (level, ticks) = self.edges_in(r, c, place, s.start, s.end)?;
-            count += ticks.len();
+            let read = self.edges_sourced(r, c, place, s.start, s.end)?;
+            count += read.1.len();
             if count > most {
                 return Ok(None);
             }
-            out.push(SpanEdges {
-                span: s.clone(),
-                level,
-                ticks,
-            });
+            out.push(spanned(place, s.clone(), read));
         }
         Ok(Some(out))
     }

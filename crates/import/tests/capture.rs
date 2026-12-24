@@ -198,6 +198,7 @@ fn settings(a: &Asked) -> Settings {
         units: a.units.clone(),
         offsets: a.offsets.clone(),
         keeps: a.keeps.clone(),
+        keeps_begin_s: None,
     }
 }
 
