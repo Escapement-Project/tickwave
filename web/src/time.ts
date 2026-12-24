@@ -3,6 +3,7 @@
 
 import type { Ratio } from "./source.ts";
 
+/** A Map, since a plain object also finds what every object has, such as `constructor`. */
 const UNIT_EXP = new Map([["s", 0], ["ms", -3], ["us", -6], ["µs", -6], ["μs", -6], ["ns", -9], ["ps", -12]]);
 
 /** A decimal number of seconds, mantissa × 10^exp. */

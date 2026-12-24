@@ -85,15 +85,19 @@ pub fn check_time(text: &str) -> Result<(), String> {
     exact(text, Ratio::ONE).map(drop)
 }
 
+/// The ticks a time counts, where it's a whole number with no unit.
+pub fn bare_ticks(text: &str) -> Option<i64> {
+    text.trim().parse().ok()
+}
+
 pub(crate) fn exact(text: &str, timebase: Ratio) -> Result<ExactTicks, String> {
-    let text = text.trim();
-    match text.parse::<i64>() {
-        Ok(ticks) => Ok(ExactTicks {
+    match bare_ticks(text) {
+        Some(ticks) => Ok(ExactTicks {
             negative: ticks < 0,
             numerator: i128::from(ticks.unsigned_abs()),
             denominator: 1,
         }),
-        Err(_) => annotations::exact_ticks(text, timebase),
+        None => annotations::exact_ticks(text.trim(), timebase),
     }
 }
 

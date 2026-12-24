@@ -9,6 +9,9 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+`settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
+decoder had started.
+
 A page reads a recording and its bundled annotations through the view crate, as the native viewer
 does, in place of TypeScript of its own. What a view shows is the same, except that a page refuses
 to read a recording's annotations past 256 MiB of them. Where a channel's gaps or breaks are in
@@ -90,6 +93,29 @@ a stream such as `/dev/stdout`. `tickwave render` writes to standard output with
 viewer's Save refuses the capture or recording it's saving from. Where a file can't be replaced
 because its folder takes no new file, the error says so.
 
+`tickwave repair` finishes more of the recordings a crash cuts off: with stray bytes after the
+crash, with a mark after the last data, and with overview blocks written as soon as FORMAT.md
+allows. Where it can't keep the file's bytes, it writes the recording again and says why. If you
+repaired a recording that held more than 64 KiB of one generator's annotations after its last flush,
+check the copy with `tickwave verify`. Where that refuses it, repair the cut-off file again.
+`tickwave recut` takes stray bytes after a crash too.
+
+A cut-off recording with a derived channel and no known-through records keeps everything but the
+samples one operand holds past the other. `tickwave repair` and `tickwave recut` say how many they
+leave out, and keep a loss the recorder had reported.
+
+`tickwave verify` takes each overview block from the moment FORMAT.md says it settles, whatever
+order the channels come in. A long recording that tickwave writes can hold some overview blocks a
+little earlier than before.
+
+FORMAT.md asks a live recorder that knows a loss is running to report it at each flush. Without that,
+a recording cut off during the loss says the level was known. It also asks one that writes no
+known-through records to close the blocks of a derived channel's operands together.
+
+For Rust hosts, `Repairer::finish` rather than `feed` gives an error that a re-cut mends, and
+`RepairError::recuts` tells it from the others. `Repaired::trimmed` and `Recutter::trimmed` say what
+a derived channel's operands lost.
+
 If another recording takes a recording's name while `tickwave decode --record` runs on it, the
 command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
 bundled into the recording meanwhile stays.
@@ -125,6 +151,24 @@ that starts past the recording's end.
 A series name takes lower-case letters, digits, `_` and `-` everywhere: in a page's `series`, a
 chart's `colour` and a sidecar's `series`. In a sidecar, tickwave 0.3.0 calls a `-` there a problem.
 `tickwave chart` doesn't write a chart file that a page would refuse.
+
+`tickwave info --drift` and `tickwave verify` name each recording by its file, and give the
+`--stretch` to merge again with where it's certain which recording that is. They counted instruments
+from 0 where `--stretch` counts recordings from 1, so on a merge of three or more the option typed
+from them could stretch the wrong recording. If you merged with a `--stretch` taken from them, check
+which recording it went to.
+
+Some arguments that read as another time than meant are refused:
+
+- `--align` with two marks takes a unit on each number, as its guide says. One without was seconds,
+  where a number without a unit is ticks everywhere else.
+- `--window` and `--keep` take a unit on both ends or on neither, 0 aside. `1..2ms` was tick 1 to
+  2 ms.
+- `--keep` refuses three dots. `0...5ms` kept 0 to 0.5 ms.
+
+`--channel`, `--offset`, `--keep` and `--unit` split at the last `=`, so they take a channel whose
+name holds one. A new name can't hold one any more. `tickwave open --native` passes on a `--window`
+that starts before 0.
 
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is

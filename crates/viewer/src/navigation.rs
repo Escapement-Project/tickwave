@@ -21,8 +21,9 @@ pub struct OpenAt {
 }
 
 pub fn parse_window(text: &str) -> Result<Range<TimeSpec>, String> {
-    parse_span(text)
-        .ok_or_else(|| "expected START..END in ticks or with time units, such as 0ms..5ms".into())
+    parse_span(text).ok_or_else(|| {
+        "expected START..END, both in ticks or both with a unit, such as 0ms..5ms".into()
+    })
 }
 
 pub fn window_ticks(window: Range<TimeSpec>, rate: Ratio) -> Result<Range<i64>, String> {

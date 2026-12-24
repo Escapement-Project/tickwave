@@ -33,7 +33,7 @@ use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
 
 use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::recording::{Check, Opened};
-use crate::shape::{self, AnalogCut, Keep, Span, check_time, exact, off_grid, rounded};
+use crate::shape::{self, AnalogCut, Keep, Span, bare_ticks, check_time, exact, off_grid, rounded};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -288,8 +288,8 @@ impl Input {
 pub struct InputSettings {
     /// A move: a time at the merged rate, positive later, a whole number of merged ticks or a
     /// decimal with a unit, within 0.01 of a merged tick. Or two marks, `x@y,x@y`: each an event's
-    /// time in the input's own time and the merged time it takes, which give a move and a
-    /// stretch.
+    /// time in the input's own time and the merged time it takes, each with a unit or 0, which
+    /// give a move and a stretch.
     pub align: Option<String>,
     /// A stretch of the input's ticks: a ratio `a/b`, or a change such as `+20ppm`.
     pub stretch: Option<String>,
@@ -707,6 +707,26 @@ fn signed(t: &ExactTicks) -> (i128, i128) {
     )
 }
 
+/// A mark, `x@y`, in exact seconds. A bare number, ticks in every other time, is refused but for 0:
+/// ticks of which axis, a mark doesn't say.
+fn mark(text: &str) -> Result<(ExactTicks, ExactTicks), String> {
+    let (x, y) = text.split_once('@').ok_or_else(|| {
+        format!("{text:?}: a mark is the input's time and the merged time, as 1.5ms@2.25ms")
+    })?;
+    let seconds = |t: &str| match bare_ticks(t) {
+        Some(n) if n != 0 => Err(format!(
+            "{t:?}: a mark's time takes a unit, as 1.5ms@2.25ms"
+        )),
+        _ => exact(t, Ratio::ONE),
+    };
+    Ok((seconds(x)?, seconds(y)?))
+}
+
+/// Checks a mark's syntax, `x@y`: each a decimal with a unit, or 0.
+pub fn check_mark(text: &str) -> Result<(), String> {
+    mark(text).map(drop)
+}
+
 impl Alignment {
     fn parse(name: &str, text: &str) -> Result<Self, Error> {
         let time = |problem| Error::Time {
@@ -716,16 +736,10 @@ impl Alignment {
         let Some((a, b)) = text.split_once(',') else {
             return Ok(Self::Move(text.to_owned()));
         };
-        let mark = |m: &str| -> Result<(ExactTicks, ExactTicks), Error> {
-            let (x, y) = m.split_once('@').ok_or_else(|| {
-                time(format!(
-                    "{m:?}: a mark is the input's time and the merged time, as 1.5ms@2.25ms"
-                ))
-            })?;
-            let seconds = |t: &str| exact(t, Ratio::ONE).map_err(time);
-            Ok((seconds(x)?, seconds(y)?))
-        };
-        Ok(Self::Marks([mark(a)?, mark(b)?]))
+        Ok(Self::Marks([
+            mark(a).map_err(time)?,
+            mark(b).map_err(time)?,
+        ]))
     }
 }
 

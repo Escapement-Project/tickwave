@@ -230,3 +230,80 @@ pub fn with_analog(mut header: Header, name: &str, unit: &str) -> Header {
     header.channels.push(c);
     header
 }
+
+/// Every record of `file` up to the first that is not whole: its kind, and its bytes, framing
+/// included.
+pub fn whole_records(file: &[u8]) -> Vec<(u8, &[u8])> {
+    use escapement_tickwave_format::record::{Next, next};
+    let mut out = Vec::new();
+    let mut at = escapement_tickwave_format::header::PREAMBLE_LEN;
+    while let Next::Record { kind, len, .. } = next(&file[at..], usize::MAX) {
+        out.push((kind, &file[at..at + len]));
+        at += len;
+    }
+    out
+}
+
+/// A record's payload.
+pub fn payload(record: &[u8]) -> &[u8] {
+    use escapement_tickwave_format::record::{CHECK_LEN, PAYLOAD_AT};
+    &record[PAYLOAD_AT..record.len() - CHECK_LEN]
+}
+
+/// The preamble and a declaration of `d` in place of `file`'s, then its other records as they are.
+pub fn redeclared(file: &[u8], d: &escapement_tickwave_format::header::Declaration) -> Vec<u8> {
+    use escapement_tickwave_format::writer::{WriteOptions, Writer};
+    let mut out = Writer::new(d.clone(), WriteOptions::default())
+        .unwrap()
+        .take_output();
+    let preamble = escapement_tickwave_format::header::PREAMBLE_LEN;
+    let declaration = whole_records(file)[0].1.len();
+    out.extend(&file[preamble + declaration..]);
+    out
+}
+
+/// `file` with its records in `order`, a permutation of theirs by index that leaves its pages, and
+/// what comes after them, where they are: the places its index pages' rows give move with their
+/// records.
+pub fn permuted(file: &[u8], order: &[usize]) -> Vec<u8> {
+    use escapement_tickwave_format::header::{OverviewRow, PREAMBLE_LEN};
+    use escapement_tickwave_format::index::PAGE_HEAD;
+    use escapement_tickwave_format::record::{self, Kind};
+    let records = whole_records(file);
+    let mut starts = vec![PREAMBLE_LEN];
+    for (_, r) in &records {
+        starts.push(starts.last().unwrap() + r.len());
+    }
+    let mut out = file[..PREAMBLE_LEN].to_vec();
+    let mut moved: Vec<(usize, usize, usize)> = Vec::new();
+    for &i in order {
+        moved.push((starts[i], starts[i + 1], out.len()));
+        out.extend(records[i].1);
+    }
+    moved.sort();
+    assert_eq!(moved.len(), records.len());
+    let place = |at: u64| {
+        let (from, _, to) = moved[moved.partition_point(|m| m.1 <= at as usize)];
+        at - from as u64 + to as u64
+    };
+    for (i, (kind, r)) in records.iter().enumerate() {
+        let p = payload(r);
+        // A block row and an overview row, by the size of an entry and where it gives a place.
+        let (size, at) = match (*kind == Kind::IndexPage as u8).then(|| (p[4], p[6])) {
+            Some((0, 0)) => (BlockRow::SIZE, 8),
+            Some((1, 0)) => (OverviewRow::SIZE, 0),
+            _ => continue,
+        };
+        assert_eq!(place(starts[i] as u64), starts[i] as u64, "a page stays");
+        let mut p = p.to_vec();
+        for row in p[PAGE_HEAD..].chunks_mut(size) {
+            let offset = u64::from_le_bytes(row[at..at + 8].try_into().unwrap());
+            row[at..at + 8].copy_from_slice(&place(offset).to_le_bytes());
+        }
+        let mut page = Vec::new();
+        record::write(&mut page, Kind::IndexPage, &[&p]);
+        out[starts[i]..starts[i + 1]].copy_from_slice(&page);
+    }
+    out.extend(&file[out.len()..]);
+    out
+}

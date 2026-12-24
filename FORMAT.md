@@ -615,8 +615,8 @@ A block's decoded payload is its channel's section, laid out as below for a chan
 A known-through record's payload is one i64, `tick`: every item of every channel before axis tick
 `tick` is in a block record before this record. So a channel whose last block ends before `tick`
 holds no item from that end to `tick`. A gap is not an item: a gap record after a known-through
-record may start before its tick, as a recorder that reports a loss when it ends writes one, but its
-`to` maps to that tick or after it, since the overview before it may already be written. Each
+record may start before its tick, as a recorder that learns of a loss after a flush writes one, but
+its `to` maps to that tick or after it, since the overview before it may already be written. Each
 known-through record's tick is later than the one before it, and no later than the length. Every
 block record before it ends at or before its tick, so a file cut just after it holds nothing past
 its tick (see Repairing a cut-off file). A reader refuses a known-through record that a block record
@@ -735,9 +735,9 @@ A channel's level decodes to, for its `n` buckets:
   bucket wholly low reads 0, and one wholly high 14. Bucket `2j` is the low 4 bits of duty byte `j`
   and bucket `2j + 1` the high 4 bits; with n odd, the last byte's high 4 bits are 0.
 
-  Duty takes no account of gaps or of the channel's `end`, because a recorder reports a loss when
-  it ends: a gap can start in a bucket a writer has already written, and a loss still running when
-  the recorder stops moves the channel's `end` back over such buckets. A reader shows gaps from the
+  Duty takes no account of gaps or of the channel's `end`, because a recorder can learn of a loss
+  late: a gap can start in a bucket a writer has already written, and a loss still running when the
+  recorder stops moves the channel's `end` back over such buckets. A reader shows gaps from the
   channel's gap list, and the span past its `end` as not known, instead.
 
   A bucket of the finest level counts its edges and ticks. A bucket of a coarser level takes the
@@ -783,10 +783,12 @@ block record's payload:
 The frame decodes to one block's buckets, laid out as the channel's level for those buckets, and
 blocks `k..k + n` of the level are each those bytes. So a run of alike blocks, from a span with
 nothing in it or a signal that repeats, costs one record and one row. A level's last block, which
-may hold fewer buckets, is always a record of its own with `n` = 1, so a run's blocks are all
-whole. tickwave's writer writes each run of alike blocks as one record, up to `n` = 2^32 − 1.
-The records of one channel's level come in order of `k`. Those of different channels or different
-levels keep no order among themselves: a writer may settle one channel's levels before another's.
+may hold fewer buckets, is always a record of its own with `n` = 1, so a run's blocks are all whole.
+A writer writes each run of alike blocks as one record, up to `n` = 2^32 − 1, so it writes none
+before it knows where the run ends (see Writing). A full check refuses a record that comes sooner,
+or that holds part of a run. The records of one channel's level come in order of `k`. Those of
+different channels or different levels keep no order among themselves: a writer may write one
+channel's levels to the last block before it writes another channel's first.
 
 ## Annotations
 
@@ -1481,24 +1483,36 @@ A writer:
   at tick 0 for its first. No item of a channel lies before the start of its open block.
 - Closes a channel's block at an axis tick before which it has every item of the channel, and
   writes it.
+- Closes a derived channel's operands' blocks together, at one tick, or else writes known-through
+  records, which say how far each channel goes. A file cut off with neither keeps only the samples
+  both operands hold (see Repairing a cut-off file).
 - Writes a gap or a run before the channel's block that needs it.
+- Reports a loss it knows is still running at each flush, as a gap up to the flush's tick. The next
+  flush's gap, or the one that ends the loss, starts at the tick after, since a gap's `from` lies
+  past the `to` before it, so one tick between them reads as known. A recorder that learns of a loss
+  only once it's over reports it then, with a gap that may start before the latest known-through
+  tick (see Known-through records). In a file cut off before its recorder reports a loss, nothing
+  says there was one, and the level reads as known.
 - Writes annotation records as it generates them, and each generator's annotation part once its
   lines since the last one reach the size it picks (see Annotations).
 - Writes a known-through record at a tick before which every item of every channel is in a block
   record before it.
-- Writes overview blocks as their buckets settle. Block k of a channel's level settles once the
-  channel is known past axis tick `4,096 (k + 1) × 2^shift`: one of its blocks ends there or past
-  it, or a known-through record's tick does. A run of alike blocks is written when it ends: when a
-  block with other bytes settles, or at the finish.
+- Writes overview blocks as their buckets settle, each channel's whatever the others have written.
+  Block k of a channel's level settles once the channel is known to axis tick
+  `4,096 (k + 1) × 2^shift`: one of its blocks ends there or past it, or a known-through record's
+  tick lies there or past it. A level's last block settles once the channel's last block ends, at
+  the length. A run of alike blocks is written when it ends, and never sooner: when a block with
+  other bytes settles, or the level's last block.
 - Writes each table's pages as they fill (see Index).
 - At the end, closes every channel's last block at the length. Then it writes a known-through record
   at the length if it has written any, each overview level's last block and its open run, each
   generator's last annotation part, every table's last pages, the annotation parts table's included,
   then the annotation bundle where it took any annotation or was given a stored view, the footer and
   the trailer. That last known-through record lets a file cut off inside its end repair to itself,
-  but for what only the finish states: a source's extras at its end, losses after an analog
-  channel's last sample, the generators' roles and a stored view. A loss after the last sample is
-  content, so without it the repaired copy has another content id.
+  but for what only the finish states: a digital channel's `end` before the length, unless a gap
+  record from it to the length says so too, a source's extras at its end, losses after an analog
+  channel's last sample, the generators' roles and a stored view. Such an `end` and a loss after the
+  last sample are content, so without them the repaired copy has another content id.
 
 A writer refuses, as an error, any tick, count or length that a reader would refuse, the axis tick
 an item maps to included, and anything past the limits (see Limits), rather than write a file no
@@ -1651,12 +1665,14 @@ refuses one that differs by a byte from what the records before it give. A part 
 and the annotation bundle, follow from no record: the bundle holds the hand-written file and each
 generator file's first line. The reader refuses each record that breaks a rule this document gives
 for records in order. It stops at the first record that runs past the end of the file, whose `n`
-passes its kind's limit, or whose check does not match, and keeps every record before it. A file
-that stops before its trailer is cut off, not finished: a full check refuses it, and repair can
-finish it. A file that ends with a trailer whose footer ends where the trailer starts is finished;
-if its records stop before that footer, it is damaged, not cut off. A reader with random access may
-still read it, and repair and re-cutting refuse it, since finishing it again would drop what follows
-the stop. After the footer record come exactly the trailer's 24 bytes.
+passes its kind's limit, or whose check does not match, and keeps every record before it. What
+follows a crash can be any bytes, which can claim any kind and length, so a reader that can't hold a
+record says so only once the record is whole and its check matches. A file that stops before its
+trailer is cut off, not finished: a full check refuses it, and repair can finish it. A file that
+ends with a trailer whose footer ends where the trailer starts is finished; if its records stop
+before that footer, it is damaged, not cut off. A reader with random access may still read it, and
+repair and re-cutting refuse it, since finishing it again would drop what follows the stop. After
+the footer record come exactly the trailer's 24 bytes.
 
 A viewer reading a file that is still being written meets a last record cut off where the writer
 has got to. It reads that record again once the file grows. The declaration fixes each channel's
@@ -1680,11 +1696,14 @@ A cut-off file is repaired by appending what a finished file has after its last 
    finish writes goes wherever it lies, since a file cut there was cut inside its finish and step 7
    writes it again: a table's last page, one of fewer than 4,096 entries, and the annotation bundle.
    Where they hold none, each channel keeps its blocks to its last whole one, except that a derived
-   channel's operands keep only the samples both hold: cut the file just after the last record at
-   which every derived channel's operands hold as many samples, and keep the annotation records and
-   parts after the cut as above.
-3. The length is the later of that known-through tick (or, with none, the latest end of any kept
-   block, 0 with no block) and one past the latest start among the annotations kept, so what a
+   channel's operands keep only the samples they both hold: each ends where the one that goes less
+   far does, and so do channels that share an operand in turn. Cut the file just after the last
+   record at which every derived channel's operands hold as many samples. Keep the annotation
+   records and parts after the cut as above, and note each gap record after it whose `from` maps
+   before its channel's end. Where a block after the cut holds anything to keep, re-cut the file
+   instead (see below).
+3. The length is the later of that known-through tick (or, with none, the latest tick a channel is
+   kept to, 0 with no block) and one past the latest start among the annotations kept, so what a
    recorder marked after its last data survives, and a recording of marks alone too. Each channel
    whose last kept block ends before the length gets an empty block from there, or from tick 0, to
    the length.
@@ -1697,25 +1716,34 @@ A cut-off file is repaired by appending what a finished file has after its last 
    their records.
 6. Compute each channel's overview and the content id from the kept blocks' items, decoding each
    block once. Keep the overview blocks and pages already written that the kept blocks give, and
-   write the rest, the open runs included. Refuse a file whose overview blocks or pages differ from
-   the ones its content gives. Each channel's levels are compared on their own, in order of `k`,
-   whatever order the records of different channels and levels came in.
-7. Write the records kept in step 2 after the cut, in the order they came. Before a part that stands
-   alone, write a part of the lines of its generator's records written again before it, so that it
-   still stands alone. Then write what a writer's finish writes. For each generator, in the order of
-   its first annotation, that is parts of the lines of its records after its last kept part, each
-   within the limits. A record a kept part covers is not written into another part. Then come every
-   table's last pages, the annotation bundle, the footer and the trailer.
+   write the rest, the open runs included. Refuse a file whose pages differ from the ones its
+   records give, and re-cut one whose overview blocks differ from the ones its content gives or come
+   before it settles them (see below). Each channel's levels are compared on their own, in order of
+   `k`, whatever order the records of different channels and levels came in.
+7. Write the records kept in step 2 after the cut, in the order they came. A part covers every
+   record of its generator since the part before it, so write each part among them, as a writer
+   does: after the record whose line takes the generator's lines to the size, and before a record
+   whose line would take them past what a part holds. Before a part that stands alone, write one of
+   its generator's lines so far, so that it still stands alone. Then write what a writer's finish
+   writes: for each generator, in the order of its first annotation, a part of the lines left, then
+   every table's last pages, the annotation bundle, the footer and the trailer.
 
 A repaired file holds what a writer that had finished right after the records repair keeps, with
 the same length, would have written, and so has its content id.
 
-A gap record among the records step 2 keeps is not written again but stays where it lies. Where one
-reaches its channel's `end` (step 4) while its `to` maps before the length (step 3), the header
-can't leave the gap out (see Gap and run records), and repair can't take the record out of what it
-keeps. Such a file is not repaired, but re-cut (see Re-cutting): the copy then holds the same
-content without the record. So is a file with an auxiliary record among the records step 2 keeps,
-since a tool that writes a recording again drops every one (see Preamble).
+The records before the cut stay as they lie, and not every file can be finished that way. One that
+can't is re-cut instead (see Re-cutting), and the copy holds what this section keeps. That is a file
+where:
+
+- A gap record before the cut reaches its channel's `end` (step 4) while its `to` maps before the
+  length (step 3): the header can't leave the gap out (see Gap and run records).
+- An auxiliary record lies before the cut, since a tool that writes a recording again drops every
+  one (see Preamble).
+- An overview block before the cut isn't the one the content gives, or comes before the content
+  settles it. With no known-through record, a file cut off inside its finish is re-cut where a mark
+  past its last data makes it longer than that finish had it.
+- With no known-through record, a block after the cut holds something to keep (step 2).
+- A generator's records before the cut, since its last part, hold more lines than one part can.
 
 A file whose channels state `kept`, because a channel is moved or cut, the recording merges several
 sources, or its source states a stretch other than 1, is not repaired. Its declaration states each
@@ -1731,7 +1759,6 @@ and finishes with the same length, ends, losses, extras and annotations. It writ
 as parts that stand alone, with no annotation records (see Annotations). It may give the channels
 other overview shifts than the input declares, such as the ones the rule gives each channel's own
 items; a finished input's header says enough to work them out. It computes the overview again. The
-new file has the same content id. A cut-off file re-cuts as repair would finish it, and so does one
-repair refuses for a gap record it keeps: a re-cutter leaves out every gap record that reaches its
-channel's `end` while its `to` maps before the length, wherever it lies, and ends the channel at the
-earliest such gap's `from`.
+new file has the same content id. A cut-off file re-cuts as Repairing a cut-off file finishes it. A
+re-cutter leaves out every gap record that reaches its channel's `end` while its `to` maps before
+the length, wherever it lies, and ends the channel at the earliest such gap's `from`.

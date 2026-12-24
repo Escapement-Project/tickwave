@@ -13,8 +13,11 @@ use crate::mapping;
 use crate::model::{Break, Gap};
 use crate::reader::{Ending, Event, ReadBlock, Reader};
 use crate::record::Rewrite;
-use crate::repair::{HOLD, Hold, Tail, latest_start, repaired_length};
-use crate::writer::{Bundle, Finish, Finished, WriteError, WriteOptions, Writer};
+use crate::repair::{
+    HOLD, Hold, Tail, kept_ends, latest_start, repaired_length, trimmed_notes, values_size,
+};
+use crate::samples::Values;
+use crate::writer::{Bundle, Finish, Finished, WriteError, WriteOptions, Writer, groups};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecutError {
@@ -37,9 +40,9 @@ pub enum RecutError {
     #[error("{0} overview shifts given, for {1} channels")]
     Shifts(usize, usize),
     #[error(
-        "the input holds {0} bytes of decoded records past its latest known-through record, or \
-         since its derived channels' operands last held as many samples: more than a re-cut \
-         holds back, {HOLD}, before it can tell whether they stand"
+        "the input holds {0} bytes of decoded records past its latest known-through record, or of \
+         one derived channel's operand past the other's: more than a re-cut holds back, {HOLD}, \
+         before it can tell whether they stand"
     )]
     HeldBack(usize),
     #[error("the input's items give content id {got}, but its footer says {stated}")]
@@ -100,10 +103,20 @@ pub struct Recutter {
     gaps: Vec<VecDeque<Gap>>,
     /// Each analog channel's runs not yet handed on: a run goes in before its sample.
     runs: Vec<VecDeque<Break>>,
-    /// Each channel's end in the input: every item of it before this tick is handed on.
+    /// Where each channel's last block read ends.
     known: Vec<i64>,
-    /// Each channel's partners, which are promised together so their blocks close together.
+    /// Each channel's partners among the derived channels' operands, which are promised together
+    /// so their blocks close together.
     partners: Vec<Vec<usize>>,
+    /// The samples of each channel's blocks read.
+    samples: Vec<u64>,
+    /// Each operand's blocks with samples its partners don't hold yet, by first index: the
+    /// samples they all hold are handed on. A cut-off input with no known-through record ends
+    /// each operand where they stop.
+    ahead: Vec<VecDeque<(u64, Values)>>,
+    /// Each channel's samples handed on, and about the bytes `ahead` takes in memory.
+    handed: Vec<u64>,
+    ahead_bytes: usize,
     footer: Option<Box<Footer>>,
     bundled: Option<BTreeMap<String, String>>,
     checks: Option<Lines>,
@@ -134,6 +147,10 @@ impl Recutter {
             runs: Vec::new(),
             known: Vec::new(),
             partners: Vec::new(),
+            samples: Vec::new(),
+            ahead: Vec::new(),
+            handed: Vec::new(),
+            ahead_bytes: 0,
             footer: None,
             bundled: None,
             checks: None,
@@ -169,6 +186,18 @@ impl Recutter {
     /// bundle.
     pub fn carried(&self) -> Vec<String> {
         carried_notes(&self.carried)
+    }
+
+    /// For each operand of a derived channel that holds samples past the last its partner holds,
+    /// how many, once the input is fed: a cut-off input with no known-through record is finished
+    /// without them.
+    pub fn trimmed(&self) -> Vec<String> {
+        match &self.writer {
+            Some(w) if self.known_through.is_none() => {
+                trimmed_notes(w.declaration(), &self.samples, &self.partners)
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Bundles a cut-off input's annotations into the output, as the writer would have, as
@@ -254,20 +283,18 @@ impl Recutter {
         // The writer refuses a declaration this version can't write again, before anything
         // here takes its derived channels.
         let writer = Writer::new(d.clone(), self.options.clone())?;
-        self.hold = Some(Hold::new(&d));
+        self.hold = Some(Hold::after_known(&d));
         self.checks = Some(Lines::declared(&d).carrying());
         self.gaps = vec![VecDeque::new(); d.channels.len()];
         self.runs = vec![VecDeque::new(); d.channels.len()];
         self.known = vec![0; d.channels.len()];
-        let products = crate::overview::products(&d.channels, &d.derived);
-        let mut partners = vec![Vec::new(); d.channels.len()];
-        for &(a, b, _) in &products {
-            if a != b {
-                partners[a].push(b);
-                partners[b].push(a);
-            }
-        }
-        self.partners = partners;
+        self.samples = vec![0; d.channels.len()];
+        self.handed = vec![0; d.channels.len()];
+        self.ahead = vec![VecDeque::new(); d.channels.len()];
+        self.partners = groups(
+            d.channels.len(),
+            &crate::overview::products(&d.channels, &d.derived),
+        );
         self.writer = Some(writer);
         Ok(())
     }
@@ -303,6 +330,10 @@ impl Recutter {
             }
             Event::KnownThrough { tick } => {
                 self.known_through = Some(tick);
+                // Every item before it is in, so whatever is ahead stands.
+                for c in 0..self.ahead.len() {
+                    self.hand_on(c, u64::MAX)?;
+                }
                 for c in 0..self.known.len() {
                     let to = tick.min(self.cap(c));
                     let w = self.writer();
@@ -382,21 +413,21 @@ impl Recutter {
         }
     }
 
-    /// Hands on a block's items, each in the order of its source ticks, then promises its
-    /// channel, and its partners as far as they all go, to its end.
+    /// Hands on a block's items, each in the order of its source ticks, an operand's as far as its
+    /// partners hold samples too, then promises its channel, and its partners as far as they all
+    /// go, to its end.
     fn block(&mut self, block: ReadBlock) -> Result<(), RecutError> {
         self.blocks = true;
         let c = block.head.channel as usize;
-        let writer = self
-            .writer
-            .as_mut()
-            .expect("records follow the declaration");
-        match &block.data {
+        // The channel's block before this one ends at `passed`, and closed before the input's
+        // finish: a gap that ends before it was hashed then, so the header keeps it.
+        let passed = std::mem::replace(&mut self.known[c], block.head.end);
+        match block.data {
             got @ BlockChannel::Digital { .. } => {
-                // The channel's block before this one ends at `passed`, and closed before the
-                // input's finish: a gap that ends before it was hashed then, so the header keeps
-                // it.
-                let passed = self.known[c];
+                let writer = self
+                    .writer
+                    .as_mut()
+                    .expect("records follow the declaration");
                 let map = writer.declaration().mapping(c);
                 while let Some(g) = self.gaps[c]
                     .front()
@@ -418,36 +449,58 @@ impl Recutter {
                 first_index,
                 values,
             } => {
-                for (index, value) in (*first_index..).zip(values.iter()) {
-                    while let Some(run) = self.runs[c].front().filter(|r| r.index <= index) {
-                        if run.index == index {
-                            writer.run_at(c, run.tick, run.phase, run.lost)?;
-                        }
-                        self.runs[c].pop_front();
-                    }
-                    writer.sample(c, value)?;
+                if !values.is_empty() {
+                    self.samples[c] += values.len() as u64;
+                    self.ahead_bytes += values_size(&values);
+                    self.ahead[c].push_back((first_index, values));
                 }
             }
         }
-        self.known[c] = block.head.end;
-        let to = self.partners[c]
-            .iter()
-            .map(|&p| self.known[p])
-            .fold(self.known[c], i64::min);
         let group: Vec<usize> = std::iter::once(c)
             .chain(self.partners[c].iter().copied())
             .collect();
+        let held = group.iter().map(|&g| self.samples[g]).min().unwrap_or(0);
+        for &g in &group {
+            self.hand_on(g, held)?;
+        }
+        if self.ahead_bytes > HOLD {
+            return Err(RecutError::HeldBack(self.ahead_bytes));
+        }
+        let to = group.iter().map(|&g| self.known[g]).min().unwrap_or(0);
         for g in group {
-            let promise = if g == c && self.partners[c].is_empty() {
-                self.known[c]
-            } else {
-                to
-            };
-            let promise = promise.max(0).min(self.cap(g));
+            let promise = to.max(0).min(self.cap(g));
             let writer = self.writer();
             if promise > writer.promised_to(g) {
                 writer.promise_channel(g, promise)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Hands on channel `c`'s samples ahead before index `to`, each run before its first sample.
+    fn hand_on(&mut self, c: usize, to: u64) -> Result<(), RecutError> {
+        let writer = self
+            .writer
+            .as_mut()
+            .expect("records follow the declaration");
+        while let Some((first, values)) = self.ahead[c].front() {
+            let end = first + values.len() as u64;
+            for index in self.handed[c]..end.min(to) {
+                while let Some(run) = self.runs[c].front().filter(|r| r.index <= index) {
+                    if run.index == index {
+                        writer.run_at(c, run.tick, run.phase, run.lost)?;
+                    }
+                    self.runs[c].pop_front();
+                }
+                let value = values.get((index - first) as usize).expect("inside");
+                writer.sample(c, value)?;
+                self.handed[c] = index + 1;
+            }
+            if end > to {
+                return Ok(());
+            }
+            self.ahead_bytes -= values_size(values);
+            self.ahead[c].pop_front();
         }
         Ok(())
     }
@@ -462,6 +515,11 @@ impl Recutter {
             && self.tail.finished()
         {
             return Err(RecutError::Damaged { at: *at });
+        }
+        if self.writer.is_some() && ending == Ending::Complete {
+            for c in 0..self.ahead.len() {
+                self.hand_on(c, u64::MAX)?;
+            }
         }
         let mut writer = self.writer.take().ok_or(RecutError::NoDeclaration)?;
         let sidecar = self.sidecar.take().map(Bundle::Files);
@@ -541,7 +599,8 @@ impl Recutter {
                     return Err(RecutError::Nothing);
                 }
                 let d = writer.declaration().clone();
-                let last_end = self.known.iter().copied().max().unwrap_or(0);
+                let ends = kept_ends(&self.known, &self.partners);
+                let last_end = ends.iter().copied().max().unwrap_or(0);
                 let length = repaired_length(
                     self.known_through.unwrap_or(last_end),
                     self.latest_annotation,
@@ -570,8 +629,8 @@ impl Recutter {
                     let start = d.start(c).unwrap_or(0);
                     match self.known_through {
                         Some(k) => map.first_at(k).max(start),
-                        None if self.known[c] == 0 => start,
-                        None => map.first_at(self.known[c]).max(start),
+                        None if ends[c] == 0 => start,
+                        None => map.first_at(ends[c]).max(start),
                     }
                 };
                 // A gap that reaches its channel's end ends the channel at its `from`, and the
