@@ -352,6 +352,14 @@ identify-swd.annotations.toml: annotation 1: ref "swd/wait/1" does not resolve
 Error: 1 problem
 ```
 
+A sidecar can be written for a later version of the format than your tickwave knows. Every command that reads one leaves out what it doesn't know and names it on standard error. That isn't a problem, so the exit status doesn't change:
+
+```text
+identify-swd.annotations.toml: the TOML file: "tickwave-annotations/1.4" is newer than this reader, which leaves out annotation.weight
+```
+
+`tickwave bundle` still copies the sidecar's files whole, and `tickwave merge` carries what a generator's annotations hold.
+
 `--json` prints the annotations as resolved: times in ticks, refs followed, in the sidecar's order. An alias of a decoded item keeps its `ref`, and has no span until a decode resolves it.
 
 ### Checking what a sidecar decodes

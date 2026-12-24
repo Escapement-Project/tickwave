@@ -17,7 +17,9 @@ use tracing::info;
 
 use crate::output::{copy_then, write_atomically};
 use crate::recording::{footer_of, read_footer};
-use crate::sidecar::{SidecarFiles, load_sidecar, read_sidecar, reported, resolve_bundled};
+use crate::sidecar::{
+    SidecarFiles, load_sidecar, read_sidecar, reported, resolve_bundled, say_later,
+};
 use crate::words::annotations;
 use crate::{Exit, TARGET, record};
 
@@ -178,6 +180,7 @@ fn bundle_check(recording: &Path, sidecar: &Path) -> Result<()> {
     use escapement_tickwave_format::auxiliary::{Segment, auxiliary_free};
     let (mut file, _, head) = read_footer(recording)?;
     let files = read_sidecar(sidecar)?;
+    say_later(sidecar, &files);
     reported(sidecar, resolve_bundled(&head.header, &files))?;
     // A copy written again goes to a file of its own, as a recorder's file runs to gigabytes.
     let mut copy = match bundled_tail(&mut file, &head, files)? {

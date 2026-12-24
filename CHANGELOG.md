@@ -184,6 +184,10 @@ An edit you save in a text editor while the native viewer, or the page that `tic
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
 
+The commands that read a sidecar name what they leave out of one written for a later version of the
+format: `annotations check`, `bundle`, `render`, `chart`, `decode`, `merge` and `open`. The lines go
+to standard error. Exit statuses and what `--json` prints stay as they were.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
