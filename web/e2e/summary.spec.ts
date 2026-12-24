@@ -302,3 +302,30 @@ test("a stored view read for a sidecar the view has since moved on from counts f
   expect(await summaries()).toEqual([second]);
   expect(await page.evaluate(() => (document.getElementById("v") as HTMLElement & { summary: unknown }).summary)).toEqual(second);
 });
+
+test("a title as long as a header holds is shown as far as it can be read, and told whole", async ({ page }) => {
+  await page.goto("/e2e/pages/view.html");
+  const long = `${"word ".repeat(400_000)}end`;
+  await page.evaluate(async (title) => {
+    const { registerLoader } = (await import("../../dist/tickwave.js" as string)) as typeof import("../src/index.ts");
+    registerLoader({
+      accepts: (u) => u.pathname.endsWith(".long"),
+      source: () => ({
+        info: async () => ({ title, timebase: { num: 1e6, den: 1 }, length: 1000, channels: [{ kind: "digital", name: "D", end: 1000 }] }),
+        prefetch: async () => undefined,
+        overview: async () => null,
+        edges: async () => ({ level: 0, ticks: Float64Array.of(300, 600) }),
+        samples: async () => ({ first: 0, values: new Float64Array(0) }),
+      }),
+    });
+    const v = Object.assign(document.createElement("tickwave-view"), { id: "long" });
+    v.setAttribute("src", "/x.long");
+    v.setAttribute("open", "");
+    document.getElementById("here")!.replaceChildren(v);
+  }, long);
+  const view = page.locator("#long");
+  await expect(view.locator(".title")).toHaveText(/^(word ){200}…$/);
+  await expect(view.getByRole("button", { name: /^Close word/ })).toHaveAttribute("aria-label", /^.{1007}$/);
+  await expect(view.locator('[part="plot"]')).toHaveAttribute("aria-label", /^.{1001}\. Left and right/);
+  expect(await view.evaluate((v) => (v as unknown as { summary: { title: string } }).summary.title.length)).toBe(long.length);
+});
