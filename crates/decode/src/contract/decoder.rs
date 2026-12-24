@@ -1,13 +1,13 @@
 //! The three kinds of decoder, and what each keeps between two calls.
 
 use super::{
-    Cut, Edge, Element, Out, Stop, Val, Why, Wire,
+    Cut, Edge, Out, Stop, Val, Wire,
     out::{Batch, FieldRec, ItemRec, Range},
     run::Reads,
 };
 use crate::{
     host::Bound,
-    output::{Id, LinkId, Ref, Span, Status, Tick},
+    output::{CutBy, Element, Id, LinkId, Ref, Span, Status, Tick},
     schema::{Definition, Schema},
     store::{Field, Item, value},
 };
@@ -190,7 +190,7 @@ impl<'a> Got<'a> {
     }
 
     /// What cut it short, where the input ended before it did.
-    pub fn cut(&self) -> Option<Why> {
+    pub fn cut(&self) -> Option<CutBy> {
         self.item.closes.and_then(|(.., cut)| cut)
     }
 

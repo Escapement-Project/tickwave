@@ -216,13 +216,9 @@ pub(super) fn kept(file: &[u8], recipe: &str) -> Host {
         start: Tick::MIN,
         end: Tick::MAX,
     }];
-    let window = recipe::window(&rec);
     let recipe = Recipe::parse(recipe).unwrap();
     let options = HostOptions::default();
-    let mut h = recipe
-        .bind(&registry(), &rec, window, &all, options)
-        .unwrap()
-        .host;
+    let mut h = recipe.bind(&registry(), &rec, &all, options).unwrap().host;
     h.run_until(|_| false).unwrap();
     h
 }

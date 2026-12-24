@@ -509,7 +509,7 @@ fn a_crowded_window_answers_each_row_by_its_lanes_in_the_layout() {
     .unwrap();
     let a = settled_answer(&mut s);
     assert_eq!(a[1]["analysis"], 1, "ADIv5's");
-    let schema = &escapement_tickwave_decoders::adiv5::adi_definition().schema;
+    let schema = &escapement_tickwave_decoders::adiv5::adi_schema();
     let (_, by_kind) = schema.layout();
     let laid: std::collections::BTreeSet<(u64, u64)> = (by_kind.iter())
         .map(|r| (r.start as u64, r.len() as u64))
@@ -2357,9 +2357,8 @@ fn every_transfer(bytes: &[u8], recipe: &str) -> Vec<String> {
         start: Tick::MIN,
         end: Tick::MAX,
     }];
-    let window = escapement_tickwave_decode::recipe::window(&rec);
     let mut host = (Recipe::parse(recipe).unwrap())
-        .bind(&registry(), &rec, window, &all, HostOptions::default())
+        .bind(&registry(), &rec, &all, HostOptions::default())
         .unwrap()
         .host;
     host.run_until(|_| false).unwrap();

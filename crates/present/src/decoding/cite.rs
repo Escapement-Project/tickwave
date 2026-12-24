@@ -306,7 +306,7 @@ impl Running {
         }
         let span = Span {
             start: id.anchor,
-            end: id.anchor.saturating_add(self.window.max(1)),
+            end: id.anchor.saturating_add(self.host.reads_past(lane.id)),
         };
         Some((lane.root, span))
     }
@@ -403,7 +403,7 @@ impl Running {
             } else {
                 Span {
                     start: id.anchor,
-                    end: id.anchor.saturating_add(self.window.max(1)),
+                    end: (id.anchor).saturating_add(self.host.reads_past(self.lanes[k].id)),
                 }
             };
             return match self.derive_item(k, span, record) {

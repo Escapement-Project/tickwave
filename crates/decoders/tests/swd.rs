@@ -3,10 +3,9 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Counts, FieldId, Host, InputSpec, Item, KindId, Observation, Ref, Span,
-    Status, Tick, Value, name,
+    AnalysisId, BindError, Counts, FieldId, Host, InputSpec, Item, KindId, Ref, Span, Status, Tick,
+    Value, name,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
 
@@ -32,12 +31,12 @@ fn host_adi(
     adi: &[(&str, escapement_tickwave_decode::Setting)],
 ) -> (Host, [AnalysisId; 3]) {
     let mut h = Host::default();
-    let (swd, input) = (run::edges::<swd::Swd>(), wire(Few { of: w, most }, local));
-    let s = add(&mut h, "swd", swd::definition(), input, swd, &[]);
-    let (makes, on) = (run::items::<adiv5::Adi>(), InputSpec::Upstream(s));
-    let a = add(&mut h, "adi", adiv5::adi_definition(), on, makes, adi);
-    let (makes, on) = (run::items::<adiv5::Mem>(), InputSpec::Upstream(a));
-    let m = add(&mut h, "mem", adiv5::mem_definition(), on, makes, &[]);
+    let input = wire(Few { of: w, most }, local);
+    let s = add(&mut h, "swd", swd::factory(), input, &[]);
+    let on = InputSpec::Upstream(s);
+    let a = add(&mut h, "adi", adiv5::adi_factory(), on, adi);
+    let on = InputSpec::Upstream(a);
+    let m = add(&mut h, "mem", adiv5::mem_factory(), on, &[]);
     (h, [s, a, m])
 }
 
@@ -173,7 +172,7 @@ fn transfers_decode_as_encoded() {
     );
     assert_eq!(
         reads[1].cut,
-        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+        Some(escapement_tickwave_decode::CutBy::RecordingEnd)
     );
     assert_eq!(
         reads[1].status,
@@ -955,7 +954,7 @@ fn a_wide_access_cut_short_says_why_and_what_tar_is_after_it() {
     let got = accesses(&at_csw(0x14, 0x2000_0000, &[ap_write(0xC, 1)]));
     assert_eq!(
         got[0].cut,
-        Some(escapement_tickwave_decode::Cut::RecordingEnd)
+        Some(escapement_tickwave_decode::CutBy::RecordingEnd)
     );
     assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::MEM_ENDS)));
 }
@@ -973,7 +972,7 @@ fn a_gap_cuts_a_wide_access_short() {
     let (mut h, [_, _, m]) = host(w, 64, None);
     finish(&mut h);
     let got = of(&h, m, adiv5::MEM_WRITE);
-    assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+    assert_eq!(got[0].cut, Some(escapement_tickwave_decode::CutBy::Gap));
     assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::MEM_GAP_CUT)));
 }
 
@@ -1135,12 +1134,11 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
         let s = h
             .add(
                 name("swd"),
-                swd::definition(),
+                swd::factory(),
                 InputSpec::Wire {
                     source: Box::new(wires(&b, P)),
                     local: None,
                 },
-                run::edges::<swd::Swd>().factory,
                 &[swd::turnaround(trn)],
                 all(),
             )
@@ -1170,7 +1168,7 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
         let first = rise(8 + 46 + 2 * tr + 11 + 2 * tr, P);
         assert_eq!(
             bits.first().map(|e| (e.cell.end, e.at)),
-            Some((first, Observation::Wire(first))),
+            Some((first, first)),
             "the data's first bit is on the line up to the rise that samples it"
         );
         let read = got[0].field(swd::TRN2).and_then(|f| f.span).unwrap();
@@ -1183,12 +1181,11 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
     for bad in [0, 5] {
         let refused = Host::default().add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(wires(&[], P)),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
             &[swd::turnaround(bad)],
             all(),
         );
@@ -1234,12 +1231,11 @@ fn swd_of(b: &[bool], settings: &[(&str, escapement_tickwave_decode::Setting)]) 
     let s = h
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(wires(b, P)),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
             settings,
             all(),
         )
@@ -1349,15 +1345,8 @@ fn ones_a_gap_parts_are_no_line_reset() {
             w.lines[1].gaps.push(Span { start, end });
         }
         let mut h = Host::default();
-        let (makes, turn) = (run::edges::<swd::Swd>(), [swd::turnaround(2)]);
-        let s = add(
-            &mut h,
-            "swd",
-            swd::definition(),
-            wire(w, None),
-            makes,
-            &turn,
-        );
+        let turn = [swd::turnaround(2)];
+        let s = add(&mut h, "swd", swd::factory(), wire(w, None), &turn);
         finish(&mut h);
         let ts = of(&h, s, swd::TRANSFER);
         let whole: Vec<Item> = (ts.into_iter())
@@ -1429,11 +1418,7 @@ fn restored_anywhere(ts: &[T]) -> Vec<Vec<Vec<u8>>> {
 /// Each decoder's restorer, as `refuses_broken_states` asks of it, on the states it wrote.
 fn broken_states_are_refused(ts: &[T], states: &[Vec<Vec<u8>>]) {
     let (h, a) = host(wires(&bits(ts).0, P), 1, None);
-    let restorers = [
-        run::edges::<swd::Swd>().restorer,
-        run::items::<adiv5::Adi>().restorer,
-        run::items::<adiv5::Mem>().restorer,
-    ];
+    let restorers = [swd::factory(), adiv5::adi_factory(), adiv5::mem_factory()];
     for ((restorer, a), written) in restorers.iter().zip(a).zip(states) {
         refuses_broken_states(restorer, h.settings(a), written);
     }
@@ -1637,7 +1622,7 @@ fn a_run_the_recording_ends_in_is_cut_short() {
     let runs = kind_of(&items, "wait-run");
     assert_eq!(runs.len(), 1);
     let r = runs[0];
-    assert_eq!(r.cut, Some(escapement_tickwave_decode::Cut::RecordingEnd));
+    assert_eq!(r.cut, Some(escapement_tickwave_decode::CutBy::RecordingEnd));
     let cause = named_in(&swd::schema().causes, "recording ends");
     assert_eq!(
         r.status,
@@ -1679,7 +1664,7 @@ fn a_gap_ends_a_run_and_no_retry_is_linked_across_it() {
     );
     let runs = kind_of(&items, "wait-run");
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+    assert_eq!(runs[0].cut, Some(escapement_tickwave_decode::CutBy::Gap));
     let cause = named_in(&swd::schema().causes, "gap");
     assert_eq!(
         runs[0].status,

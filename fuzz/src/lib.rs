@@ -37,7 +37,6 @@
 
 pub mod contract;
 pub mod decode_record;
-pub mod host;
 pub mod restore;
 pub mod wires;
 

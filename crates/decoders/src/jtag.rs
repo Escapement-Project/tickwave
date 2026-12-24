@@ -24,18 +24,14 @@
 //! start, after lost input or after Test-Logic-Reset, which loads IDCODE or BYPASS.
 
 use crate::cjtag;
-use escapement_tickwave_decode::contract::run::{self, Makes};
-use escapement_tickwave_decode::contract::{
-    Cut, Edge, EdgeDecoder, Element, Got, Item, Out, StackedDecoder, Val, Why,
-};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, ElementType, FieldId, FieldType, Id, InputDecl, InputId, KindDecl,
-    KindId, Label, MAX_BITS, Mode, Need, Notation, PortDecl, Reason, Schema, SeqId, Setting,
-    SettingDecl, SettingId, Span, Status, Tick, UpstreamDecl, field, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
+    FieldId, FieldType, Got, Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need,
+    Notation, Out, PortDecl, Reason, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
+    StackedDecoder, Status, Tick, UpstreamDecl, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
-use std::sync::Arc;
 
 pub const TCK: u8 = 0;
 pub const TMS: u8 = 1;
@@ -292,51 +288,48 @@ pub fn tdo_edge(edge: TdoEdge) -> (&'static str, Setting) {
     ("tdo_edge", Setting::Name(name(TdoEdge::NAMES[n])))
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("jtag", 1, schema())
-            .with_versions(3, 2)
-            .with_ports([
-                PortDecl::new("TCK")
-                    .about("The test clock. The TAP reads TMS and TDI at its rise."),
-                PortDecl::new("TMS").about("Test mode select, which moves the TAP between states."),
-                PortDecl::new("TDI").about("The data shifted into the chain."),
-            ])
-            .with_optional_ports([PortDecl::new("TDO")
-                .about("The data shifted out of the chain. Without it, a scan's TDO is unknown.")])
-            .with_inputs([
-                InputDecl::Wire,
-                // The Standard Protocol's TMS bits, an escape's among them, and the Scan Packets. An
-                // escape or a Check Packet that resets the controller resets the TAP, and so does
-                // coming up Offline after one.
-                UpstreamDecl::new("clocks", Mode::Pieces)
-                    .from(["cjtag"])
-                    .with_kinds(["jscan", "escape", "packet", "check", "offline"])
-                    .with_sequences(["tms", "ntdi", "tdo"])
-                    .with_fields("packet", ["tms", "tdi", "tdo", "advance"])
-                    .with_fields("escape", ["meaning"])
-                    .with_fields("check", ["result"])
-                    .with_fields("offline", ["by"])
-                    .about("cJTAG's TMS bits and Scan Packets, a JTAG clock each, and its resets.")
-                    .into(),
-            ])
-            .with_settings(vec![
-                SettingDecl::choice("tdo_edge", TdoEdge::NAMES, 2)
-                    .label("TDO read at")
-                    .for_inputs([FROM_WIRE])
-                    .about(
-                        "The TCK edge TDO is read at: the rise, the fall after it, or whichever \
+fn definition() -> Definition {
+    Definition::new("jtag", 1, schema())
+        .with_versions(3, 2)
+        .with_ports([
+            PortDecl::new("TCK").about("The test clock. The TAP reads TMS and TDI at its rise."),
+            PortDecl::new("TMS").about("Test mode select, which moves the TAP between states."),
+            PortDecl::new("TDI").about("The data shifted into the chain."),
+        ])
+        .with_optional_ports([PortDecl::new("TDO")
+            .about("The data shifted out of the chain. Without it, a scan's TDO is unknown.")])
+        .with_inputs([
+            InputDecl::Wire,
+            // The Standard Protocol's TMS bits, an escape's among them, and the Scan Packets. An
+            // escape or a Check Packet that resets the controller resets the TAP, and so does
+            // coming up Offline after one.
+            UpstreamDecl::new("clocks", Mode::Parts)
+                .from(["cjtag"])
+                .with_kinds(["jscan", "escape", "packet", "check", "offline"])
+                .with_sequences(["tms", "ntdi", "tdo"])
+                .with_fields("packet", ["tms", "tdi", "tdo", "advance"])
+                .with_fields("escape", ["meaning"])
+                .with_fields("check", ["result"])
+                .with_fields("offline", ["by"])
+                .about("cJTAG's TMS bits and Scan Packets, a JTAG clock each, and its resets.")
+                .into(),
+        ])
+        .with_settings(vec![
+            SettingDecl::choice("tdo_edge", TdoEdge::NAMES, 2)
+                .label("TDO read at")
+                .for_inputs([FROM_WIRE])
+                .about(
+                    "The TCK edge TDO is read at: the rise, the fall after it, or whichever \
                          the IR scans' captures show.",
-                    ),
-                SettingDecl::list("chain", 1..=IR_AT_MOST, CHAIN_AT_MOST, vec![])
-                    .label("IR lengths")
-                    .about(
-                        "Each TAP's IR length, the TAP nearest TDO first, to cut each scan into \
+                ),
+            SettingDecl::list("chain", 1..=IR_AT_MOST, CHAIN_AT_MOST, vec![])
+                .label("IR lengths")
+                .about(
+                    "Each TAP's IR length, the TAP nearest TDO first, to cut each scan into \
                          its TAPs' parts.",
-                    )
-                    .entries("TAP"),
-            ]),
-    )
+                )
+                .entries("TAP"),
+        ])
 }
 
 /// The states possible after one TCK rise with `tms`, from a set of possible states.
@@ -531,7 +524,7 @@ impl Tap {
     }
 
     /// Ends the current state at `at`: its item closes, or a one-clock state joins the path.
-    fn leave(&mut self, at: Tick, cut: Option<Why>, out: &mut Out<'_>) {
+    fn leave(&mut self, at: Tick, cut: Option<CutBy>, out: &mut Out<'_>) {
         match self.now.take() {
             Some(Held {
                 state,
@@ -623,13 +616,13 @@ impl Chain {
 
     /// Input ends: a scan it cuts closes incomplete, and nothing is known of the TAP after it.
     fn cut(&self, s: &mut Tap, cut: Cut, out: &mut Out<'_>) {
-        let cause = match cut.why {
-            Why::Gap => GAP_CUT,
+        let cause = match cut.by {
+            CutBy::Gap => GAP_CUT,
             _ => ENDS_MID_SCAN,
         };
-        self.close_scan(s, cut.at, Status::Incomplete(cause), Some(cut.why), out);
+        self.close_scan(s, cut.at, Status::Incomplete(cause), Some(cut.by), out);
         s.open(out);
-        s.leave(cut.at, Some(cut.why), out);
+        s.leave(cut.at, Some(cut.by), out);
         (s.set, s.lost) = (ALL, true);
         s.bypass.fill(None);
     }
@@ -753,7 +746,7 @@ impl Chain {
         s: &mut Tap,
         end: Tick,
         status: Status,
-        cut: Option<Why>,
+        cut: Option<CutBy>,
         out: &mut Out<'_>,
     ) {
         let Some(mut sc) = s.scan.take() else {
@@ -880,7 +873,7 @@ impl Chain {
 
 impl Scan {
     /// Gives `item`, the scan's, the bits held.
-    fn give(&mut self, item: &mut Item<'_>) {
+    fn give(&mut self, item: &mut Draft<'_>) {
         for (seq, read) in [
             (TDI_BITS, (|b| b.tdi) as fn(&Bit) -> _),
             (TDO_BITS, |b| b.tdo),
@@ -962,7 +955,7 @@ impl EdgeDecoder for Jtag {
     type State = Wired;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        definition()
     }
 
     fn bind(b: &Bound) -> Self {
@@ -1003,8 +996,8 @@ impl EdgeDecoder for Jtag {
     }
 
     fn cut(&self, s: &mut Wired, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
-        let end = match cut.why {
-            Why::Gap => Tick::MAX,
+        let end = match cut.by {
+            CutBy::Gap => Tick::MAX,
             _ => cut.at,
         };
         self.clock(s, None, end, out);
@@ -1065,7 +1058,7 @@ impl StackedDecoder for OnCjtag {
     type State = Tap;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        definition()
     }
 
     fn bind(b: &Bound) -> Self {
@@ -1154,19 +1147,13 @@ impl OnCjtag {
     }
 }
 
-/// What makes JTAG, on the wire or on cJTAG as its input is bound.
-pub fn makes() -> Makes {
-    let (wire, mut makes) = (run::edges::<Jtag>(), run::items::<OnCjtag>());
-    let (factory, restorer) = (makes.factory, makes.restorer);
-    makes.factory = Box::new(move |b, from| match b.input() {
-        FROM_CJTAG => factory(b, from),
-        _ => (wire.factory)(b, from),
-    });
-    makes.restorer = Box::new(move |b, bytes| match b.input() {
-        FROM_CJTAG => restorer(b, bytes),
-        _ => (wire.restorer)(b, bytes),
-    });
-    makes
+/// JTAG, on the wire or on cJTAG as its input is bound.
+pub fn factory() -> Factory {
+    let (wire, cjtag) = (Factory::edges::<Jtag>(), Factory::items::<OnCjtag>());
+    Factory::by_input(wire.definition().clone(), move |input| match input {
+        FROM_CJTAG => cjtag.clone(),
+        _ => wire.clone(),
+    })
 }
 
 #[cfg(test)]

@@ -57,7 +57,11 @@ at a time, into a `PartsRead` the host keeps.
 
 Decoding a slow or mostly silent line takes a fraction of the time it did, in the viewers and in
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
-analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on.
+analysis's own keep theirs.
+
+A decoder takes at most 65,536 edges as one frame. A longer frame is cut there, and the decoder starts
+again. An item cut so says "end not decoded (too many edges)" in the viewers, and `too-dense` as its
+`cut` in `tickwave decode --json`.
 
 Around lost data, several readings change. In the native viewer, a pixel that holds many edges and
 several gaps no longer counts the same edges once for each gap. In both viewers, a pixel read from
@@ -107,22 +111,40 @@ that runs on past the window shows no end until a window reads as far as its end
 read on for that end where JTAG-DP was stacked on JTAG.
 
 The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
-`tickwave decode --record` writes them anew. The new ones are smaller for JTAG and cJTAG, and about
-as long as before for SWD.
+`tickwave decode --record` writes them anew, as version 3 of the record. For an older one,
+`tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
+about as long as before for SWD.
 
-For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
-edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
-what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
-broke a rule, and `Host::left_open` which items it closed for one. `Got::heading` gives the label of
-an item a decoder reads. Decoders that take turns run as before, and can stack on these.
+For decoder authors, the contract is a new one, and a decoder written for 0.3.0 has to be written
+again. A decoder reads its input a frame, an edge or an upstream item at a time, as a `WireDecoder`,
+an `EdgeDecoder` or a `StackedDecoder`. It takes no turns, asks for no windows, and gives the same
+items however the host reads. DECODING.md, "Writing a decoder", says where to begin. The contract's
+version is one number, `CONTRACT`, and a host takes only decoders built for its own.
 
-For Rust hosts, the reference decoders are all written against `contract`, so
-`run::edges::<swd::Swd>()` makes what `Swd::factory` and `Swd::restorer` did, and likewise for the
-others: `run::frames` for the UART, `run::edges` for `cjtag::Cjtag` and `clock::Clock`, and
-`run::items` for those stacked on another. `jtag::makes()` makes JTAG, on the wire or on cJTAG. What
-each was built from is gone from their modules: SWD's `Recogniser`, `Track`, `Transfer`, `Rise` and
-`BadSetting`, JTAG's `Tap`, `Clocked` and `Inputs`, and cJTAG's `Oscan`, `Lines`, `Change`, `Feed`
-and `JtagOnCjtag`.
+For Rust hosts that run decoders:
+
+- `Host::add` takes a `Factory` in place of a definition and a factory, and `Entry::new` a label and
+  a `Factory`. A reference decoder's module gives its own: `swd::factory()`, or
+  `adiv5::adi_factory()` and `adiv5::mem_factory()`. `Factory::frames`, `Factory::edges` and
+  `Factory::items` make one of a decoder of yours, and `Factory::definition` gives back its
+  definition.
+- `Host::stopped` says where and why the host stopped a decoder that broke a rule, and
+  `Host::left_open` which items it closed for one. `Got::heading` gives the label of an item a
+  decoder reads.
+- The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
+  reads and decodes. `Source::window` takes no flag to cancel it, and always gives a window.
+- `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
+- An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
+  from the start. It got only those past the checkpoint.
+- An item's `cut` is an `Option<CutBy>`, which has a third value, `TooDense`. An element's `at` is
+  the wire's tick it was sampled at. `Mode::Completed` and `Mode::Pieces` are `Mode::Whole` and
+  `Mode::Parts`.
+- A program that fills a `Store` itself calls `Store::fill`, and `Op` is gone.
+- `Recipe::bind` takes no window. `Host::reads_past` says how far past its end a window's chain is
+  read at first.
+- What each reference decoder was built from is gone from its module: SWD's `Recogniser`, `Track`,
+  `Transfer`, `Rise` and `BadSetting`, JTAG's `Tap`, `Clocked` and `Inputs`, and cJTAG's `Oscan`,
+  `Lines`, `Change`, `Feed` and `JtagOnCjtag`.
 
 A page that shows a recording while it's replaced on its server says so and asks for a reload, where
 it could draw parts of both versions.

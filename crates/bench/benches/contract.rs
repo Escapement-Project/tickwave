@@ -9,16 +9,12 @@
 //!   items kept or not.
 //! - `swd_host`: SWD over 2,000 transfers the same way, and with ADIv5 stacked on it: `adi`.
 use std::hint::black_box;
-use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_bench::{swd_wires, uart_text};
-use escapement_tickwave_decode::contract::{
-    Cut, Element, Out, Stop, Val, Why, Wire, WireDecoder,
-    run::{self, Batch, Feed, OnFrames, Step},
-};
 use escapement_tickwave_decode::{
-    Bound, Definition, Host, HostOptions, InputSpec, Observed, Source, SourceError, Span, Tick,
-    TickLength, Window, name,
+    Bound, Cut, CutBy, Definition, Element, Host, HostOptions, InputSpec, Observed, Out, Source,
+    SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, name,
+    run::{Batch, Feed, OnFrames, Step},
 };
 use escapement_tickwave_decoders::uart::{BITS, BYTE, CHAR, DATA, LINE, START, STOP, STOP_BAD};
 use escapement_tickwave_decoders::{adiv5, swd, uart};
@@ -42,7 +38,7 @@ impl WireDecoder for Uart {
     type Frame<'a> = Byte;
 
     fn definition() -> Definition {
-        (*uart::definition()).clone()
+        (**uart::factory().definition()).clone()
     }
 
     fn bind(_: &Bound) -> Self {
@@ -101,16 +97,10 @@ impl WireDecoder for Uart {
 struct Unread;
 
 impl Source for Unread {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        _: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
         let mut w = Window::new(from, upto);
         w.events.push(Observed::Unknown { at: from, port: 0 });
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -136,15 +126,7 @@ fn bound() -> Bound {
         source,
         local: None,
     };
-    let factory = run::frames::<uart::Uart>().factory;
-    let a = host.add(
-        name("uart"),
-        uart::definition(),
-        input,
-        factory,
-        &[],
-        vec![],
-    );
+    let a = host.add(name("uart"), uart::factory(), input, &[], vec![]);
     host.settings(a.unwrap()).clone()
 }
 
@@ -187,7 +169,7 @@ fn uart_pass(mut p: Pass) -> Pass {
             Some(&next) => p.feed.known(next),
             None => {
                 p.feed.known(p.end);
-                p.feed.end(Why::RecordingEnd);
+                p.feed.end(CutBy::RecordingEnd);
             }
         }
     }
@@ -219,13 +201,7 @@ impl Lines {
 }
 
 impl Source for Lines {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let before = self.changes.partition_point(|c| c.0 < from);
         let full = self.changes.get(before.saturating_add(most));
         let mut w = Window::new(from, full.map_or(upto, |c| c.0.min(upto)));
@@ -247,7 +223,7 @@ impl Source for Lines {
         w.events
             .extend(self.changes[before..][..there].iter().map(edge));
         w.end = (self.end < w.upto).then_some(self.end);
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -276,13 +252,12 @@ fn keep(whole: bool) -> Vec<Span> {
 
 fn uart_over(whole: bool) -> Host {
     let (edges, end) = uart_text(4_000);
-    let mut host = Host::new(HostOptions::filling());
+    let mut host = Host::new(HostOptions::default());
     let input = InputSpec::Wire {
         source: Box::new(Lines::new(&[edges], true, end)),
         local: None,
     };
-    let (def, makes) = (uart::definition(), run::frames::<uart::Uart>());
-    let a = host.add(name("uart"), def, input, makes.factory, &[], keep(whole));
+    let a = host.add(name("uart"), uart::factory(), input, &[], keep(whole));
     host.tally(a.unwrap());
     host
 }
@@ -304,16 +279,15 @@ fn swd_over(stacked: bool, whole: bool) -> Host {
         source: Box::new(Lines::new(&lines, false, end)),
         local: None,
     };
-    let (def, makes) = (swd::definition(), run::edges::<swd::Swd>());
-    let a = host.add(name("swd"), def, input, makes.factory, &[], keep(whole));
+    let a = host.add(name("swd"), swd::factory(), input, &[], keep(whole));
     let a = a.unwrap();
     host.tally(a);
     if !stacked {
         return host;
     }
-    let (def, makes) = (adiv5::adi_definition(), run::items::<adiv5::Adi>());
+    let factory = adiv5::adi_factory();
     let up = InputSpec::Upstream(a);
-    let adi = host.add(name("adi"), def, up, makes.factory, &[], keep(whole));
+    let adi = host.add(name("adi"), factory, up, &[], keep(whole));
     host.tally(adi.unwrap());
     host
 }

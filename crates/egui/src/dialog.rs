@@ -45,8 +45,6 @@ pub(crate) struct Configured<'a> {
     pub inputs: &'a [(String, Input)],
     /// Its track's name.
     pub label: &'a str,
-    /// Whether its chain has a decoder older than contract 1.2.
-    pub legacy_ends: bool,
     pub definition: &'a Definition,
     pub bound: &'a Bound,
     /// The analysis it reads, by its place among the dialog's.
@@ -400,7 +398,7 @@ impl<'a> Dialog<'a> {
         };
         let mut offers: Vec<Offer> = vec![];
         for entry in &registry.decoders {
-            let d = &entry.definition;
+            let d = entry.definition();
             if d.wire_input().is_some() {
                 let tables = started(&Recipe {
                     analyses: vec![one(d, vec![])],
@@ -416,7 +414,7 @@ impl<'a> Dialog<'a> {
             let (a, entry) = (&stack.analyses[k], &registry.decoders[e]);
             let tables = Recipe {
                 analyses: vec![one(
-                    &entry.definition,
+                    entry.definition(),
                     vec![(port, Input::Analysis(a.id.to_owned()))],
                 )],
             };
@@ -523,7 +521,7 @@ impl<'a> Dialog<'a> {
             let Some(entry) = stack.registry.find(&table.decoder, table.version) else {
                 continue;
             };
-            let def = &entry.definition;
+            let def = entry.definition();
             let input = input_of(def, table, tables, stack.recipe);
             let held = bound
                 .map(|b| held(b.definition, b.bound))
@@ -565,9 +563,6 @@ impl<'a> Dialog<'a> {
             );
             ui.add(egui::Label::new(self.quiet(said)).wrap())
                 .on_hover_text(format!("{} {}", def.name, def.version));
-            if a.legacy_ends {
-                ui.label(self.quiet(escapement_tickwave_present::LEGACY_ENDS));
-            }
             // In plain words, wrapped where the dialog is narrow rather than cut; the worker's on
             // hover.
             ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap())
@@ -586,7 +581,7 @@ impl<'a> Dialog<'a> {
             let Some(entry) = registry.find(&table.decoder, table.version) else {
                 continue;
             };
-            let def = &entry.definition;
+            let def = entry.definition();
             if tables.len() > 1 {
                 ui.add_space(4.0);
                 ui.label(self.text(table.label.clone().unwrap_or_else(|| entry.label.clone())));
@@ -645,7 +640,7 @@ impl<'a> Dialog<'a> {
                         let Some(entry) = registry.find(&table.decoder, table.version) else {
                             continue;
                         };
-                        let def = &entry.definition;
+                        let def = entry.definition();
                         for (_, decl) in applying(def, input_of(def, table, &tables, stack.recipe))
                         {
                             if let Some(v) = default_of(decl) {
@@ -880,7 +875,7 @@ impl<'a> Dialog<'a> {
                 given.push(vec![]);
                 continue;
             };
-            let def = &entry.definition;
+            let def = entry.definition();
             let mut settings = vec![];
             for (_, decl) in applying(def, input_of(def, table, &all, stack.recipe)) {
                 let key = (t, decl.name.to_string());
@@ -937,7 +932,7 @@ impl<'a> Dialog<'a> {
                     table.settings = (settings.into_iter())
                         .filter(|(n, s)| {
                             let decl = entry
-                                .definition
+                                .definition()
                                 .settings
                                 .iter()
                                 .find(|d| d.name.as_ref() == n.as_str());

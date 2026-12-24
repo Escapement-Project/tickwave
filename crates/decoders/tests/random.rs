@@ -6,7 +6,6 @@ mod common;
 
 use common::uart_wire::{Format, PARITIES, Sender, baud};
 use common::*;
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Tick, Time};
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, swd, uart};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -136,12 +135,12 @@ fn swd_stack(
 ) -> (Host, Vec<AnalysisId>) {
     let mut h = Host::default();
     let set = [swd::turnaround(turnaround), swd::orundetect(orundetect)];
-    let (def, input) = (swd::definition(), wire(Few { of, most }, local));
-    let s = add(&mut h, "swd", def, input, run::edges::<swd::Swd>(), &set);
-    let (def, input) = (adiv5::adi_definition(), InputSpec::Upstream(s));
-    let a = add(&mut h, "adi", def, input, run::items::<adiv5::Adi>(), &[]);
-    let (def, input) = (adiv5::mem_definition(), InputSpec::Upstream(a));
-    let m = add(&mut h, "mem", def, input, run::items::<adiv5::Mem>(), &[]);
+    let (factory, input) = (swd::factory(), wire(Few { of, most }, local));
+    let s = add(&mut h, "swd", factory, input, &set);
+    let (factory, input) = (adiv5::adi_factory(), InputSpec::Upstream(s));
+    let a = add(&mut h, "adi", factory, input, &[]);
+    let (factory, input) = (adiv5::mem_factory(), InputSpec::Upstream(a));
+    let m = add(&mut h, "mem", factory, input, &[]);
     (h, vec![s, a, m])
 }
 
@@ -152,15 +151,8 @@ fn uart_host(
     settings: &[(&str, Setting)],
 ) -> (Host, AnalysisId) {
     let mut h = Host::default();
-    let (def, input) = (uart::definition(), wire(Few { of, most }, local));
-    let u = add(
-        &mut h,
-        "uart",
-        def,
-        input,
-        run::frames::<uart::Uart>(),
-        settings,
-    );
+    let (factory, input) = (uart::factory(), wire(Few { of, most }, local));
+    let u = add(&mut h, "uart", factory, input, settings);
     (h, u)
 }
 
@@ -171,44 +163,28 @@ fn jtag_stack(
     dap: bool,
 ) -> (Host, Vec<AnalysisId>) {
     let mut h = Host::default();
-    let j = add(
-        &mut h,
-        "jtag",
-        jtag::definition(),
-        input,
-        jtag::makes(),
-        settings,
-    );
+    let j = add(&mut h, "jtag", jtag::factory(), input, settings);
     if !dap {
         return (h, vec![j]);
     }
-    let (def, input) = (jtagdp::definition(), InputSpec::Upstream(j));
-    let dp = add(
-        &mut h,
-        "dp",
-        def,
-        input,
-        run::items::<jtagdp::JtagDp>(),
-        &[],
-    );
-    let (def, input) = (adiv5::adi_definition(), InputSpec::Upstream(dp));
-    let a = add(&mut h, "adi", def, input, run::items::<adiv5::Adi>(), &[]);
+    let (factory, input) = (jtagdp::factory(), InputSpec::Upstream(j));
+    let dp = add(&mut h, "dp", factory, input, &[]);
+    let (factory, input) = (adiv5::adi_factory(), InputSpec::Upstream(dp));
+    let a = add(&mut h, "adi", factory, input, &[]);
     (h, vec![j, dp, a])
 }
 
 fn cjtag_host(input: InputSpec, settings: &[(&str, Setting)]) -> (Host, Vec<AnalysisId>) {
     let mut h = Host::default();
-    let (def, makes) = (cjtag::definition(), run::edges::<cjtag::Cjtag>());
-    let c = add(&mut h, "cjtag", def, input, makes, settings);
-    let (def, input) = (jtag::definition(), InputSpec::Upstream(c));
-    let j = add(&mut h, "jtag", def, input, jtag::makes(), &[]);
+    let c = add(&mut h, "cjtag", cjtag::factory(), input, settings);
+    let (factory, input) = (jtag::factory(), InputSpec::Upstream(c));
+    let j = add(&mut h, "jtag", factory, input, &[]);
     (h, vec![c, j])
 }
 
 fn clock_host(input: InputSpec, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
     let mut h = Host::default();
-    let (def, makes) = (clock::definition(), run::edges::<clock::Clock>());
-    let c = add(&mut h, "clock", def, input, makes, settings);
+    let c = add(&mut h, "clock", clock::factory(), input, settings);
     (h, c)
 }
 

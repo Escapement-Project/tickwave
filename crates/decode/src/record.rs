@@ -4,7 +4,7 @@
 
 use crate::recipe::{self, Binding, Recipe, RecipeError, Registry};
 use crate::{
-    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, Refusal,
+    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, ReadError,
     SettingId, SettingType, Span, Status, Store, Tick, WindowId,
 };
 use escapement_tickwave_view::Recording;
@@ -14,12 +14,12 @@ use foldhash::HashMap;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The version of a checkpoint's host part and of where this writer takes checkpoints: the
-/// window size, the spacing, the frames' size, and how it picks the density overview's finest
-/// shifts.
-pub const HOST_VERSION: u32 = 3;
-/// The work, in units, between a chain's checkpoints: an observation its wire analysis took, or
-/// an operation the host admitted from one of its analyses.
+/// The version of a checkpoint's host part and of where this writer takes checkpoints: how far a
+/// step reads, the units of work and their spacing, the frames' size, and how it picks the density
+/// overview's finest shifts.
+pub const HOST_VERSION: u32 = 4;
+/// The work, in units, between a chain's checkpoints: an edge its wire analysis took, or an
+/// operation the host admitted from one of its analyses, as FORMAT.md counts them.
 pub const SPACING: u64 = 1 << 18;
 /// A density overview's finest level spans the axis in at most 2^24 buckets, and a row's counts
 /// take at most 2^21 buckets that aren't 0; 1,024 buckets in a row at the chain's shift take no
@@ -33,9 +33,9 @@ const IN_A_ROW: usize = 1024;
 pub enum WriteError {
     #[error("{0}")]
     Recipe(#[from] RecipeError),
-    #[error("a decoder's turn was refused: {0}")]
-    Refused(#[from] Refusal),
-    /// A decoder on `contract` broke a rule, so a record would hold only what it gave before.
+    #[error("{0}")]
+    Read(#[from] ReadError),
+    /// A decoder broke a rule, so a record would hold only what it gave before.
     #[error("analysis {analysis} stopped {stopped}")]
     Stopped {
         analysis: String,
@@ -55,8 +55,6 @@ pub enum WriteError {
 pub struct PassStats {
     pub steps: u64,
     pub checkpoints: usize,
-    /// Quiet points due a checkpoint where a decoder wrote no state.
-    pub declined: u64,
     /// Checkpoints left out: past 4 MiB, or holding a tick outside the record's range.
     pub left_out: usize,
 }
@@ -321,8 +319,8 @@ struct Followed {
     eligible: bool,
     units: u64,
     next: u64,
-    /// Where the wire analysis had taken its input to at the last checkpoint. Before the first,
-    /// `Tick::MIN`, which it has taken its input to until it takes some.
+    /// Where the wire analysis had taken its input to at the last checkpoint, or where its input
+    /// starts before the first.
     last: Tick,
     work: Vec<(u64, u64)>,
     checkpoints: Vec<(i64, u64, Vec<u8>)>,
@@ -343,8 +341,7 @@ impl Default for Options {
 }
 
 /// Writes the decode record of `recipe` over `recording`, through `registry`'s decoders: one
-/// forward pass from the start, keeping no items, with the host's default bounds and each wire
-/// decoder that takes turns reading windows of about 100 µs (`recipe::window`), as FORMAT.md's
+/// forward pass from the start, keeping no items, with the host's default bounds, as FORMAT.md's
 /// "Writing the record" says.
 pub fn write(
     recording: &Arc<Recording>,
@@ -377,11 +374,10 @@ pub fn write_reporting(
     report: &mut dyn FnMut(Tick),
 ) -> Result<Written, WriteError> {
     let content_id = *recording.content_id().ok_or(WriteError::Live)?.as_bytes();
-    let window = recipe::window(recording);
     let Binding {
         host: mut h,
         analyses: bound,
-    } = recipe.bind(registry, recording, window, &[], HostOptions::default())?;
+    } = recipe.bind(registry, recording, &[], HostOptions::default())?;
     let length = recording.length();
     let base = base_shift(length);
     // The record's order: the recipe's, each analysis after everything it reads, as `bind` adds
@@ -417,20 +413,16 @@ pub fn write_reporting(
             continue;
         }
         let members: Vec<usize> = (0..ids.len()).filter(|&m| root_of(m) == k).collect();
-        let eligible = members.iter().all(|&m| {
-            let a = &recipe.analyses[m];
-            let entry = registry.find(&a.decoder, a.version);
-            h.definition(ids[m]).state != 0 && entry.is_some_and(|e| e.restorer(1).is_some())
-        }) && members
-            .iter()
-            .any(|&m| (h.definition(ids[m]).schema.kinds.iter()).any(|kind| !kind.summary));
+        let def = |&m: &usize| h.definition(ids[m]);
+        let eligible = members.iter().all(|m| def(m).state != 0)
+            && (members.iter()).any(|m| def(m).schema.kinds.iter().any(|kind| !kind.summary));
         chains.push(Followed {
             root: ids[k],
             members: members.iter().map(|&m| ids[m]).collect(),
             eligible,
             units: 0,
             next: options.spacing,
-            last: Tick::MIN,
+            last: 0,
             work: vec![],
             checkpoints: vec![],
         });
@@ -456,7 +448,7 @@ pub fn write_reporting(
             let schema = &h.definition(a).schema;
             for item in handed {
                 let seqs = schema.kind(item.id.kind).map_or(0, |k| k.sequences.len());
-                summaries[k].push(crate::host::item_data(&item, None, seqs)?);
+                summaries[k].push(crate::host::item_data(&item, None, seqs));
             }
         }
         for (c, map) in chains.iter_mut().zip(&root_maps) {
@@ -474,11 +466,8 @@ pub fn write_reporting(
             // A checkpoint's ticks are written against the input taken, so none comes before the
             // wire analysis has taken any, however many operations its chain admitted first.
             let consumed = h.consumed(c.root);
-            let due = c.eligible
-                && units >= c.next
-                && h.finished(c.root).is_none()
-                && consumed > c.last
-                && h.quiet_below(c.root);
+            let due =
+                c.eligible && units >= c.next && h.finished(c.root).is_none() && consumed > c.last;
             if !due {
                 continue;
             }
@@ -495,9 +484,8 @@ pub fn write_reporting(
                         _ => stats.left_out += 1,
                     }
                 }
-                Err(CheckpointError::Unsupported(_) | CheckpointError::NotQuiet(_)) => {
-                    stats.declined += 1;
-                }
+                // It says where and why, below.
+                Err(CheckpointError::Stopped(_)) => {}
                 Err(e) => return Err(e.into()),
             }
         }
@@ -835,9 +823,9 @@ impl Reading {
     }
 
     /// Puts each summary item the reading takes in place of the same item open in window chain
-    /// `w`'s stores, once the chain takes no more turns: an SWD session or group open across the
-    /// window's end, which the forward pass closes only past it. Returns how many it put: none
-    /// while the chain runs.
+    /// `w`'s stores, once the chain has settled: an SWD session or group open across the window's
+    /// end, which the forward pass closes only past it. Returns how many it put: none while the
+    /// chain runs.
     pub fn close_summaries(&self, host: &mut Host, w: WindowId) -> usize {
         host.close_open(w, |a, id| {
             let summaries = self.summaries(a).ok()?;
@@ -1018,10 +1006,9 @@ type Differing = (usize, Option<Vec<String>>);
 /// For each analysis of `recipe`, the record's analysis whose state a checkpoint of its chain
 /// restores onto it, or why none: `own[k]`, its entry as `host` binds it, held by the record with
 /// the same decoder, major and output versions and inputs, and the same settings but those its
-/// definition marks output-only (`SettingDecl::output_only`). Where those differ, each analysis
-/// that reads it, near or far, receives no drivers (contract 1.2), and none that reads it directly
-/// reads a field they change: so what each saved is what it would have saved under these
-/// settings. State versions are the chain's to check.
+/// definition marks output-only (`SettingDecl::output_only`). Where those differ, no analysis that
+/// reads it reads a field they change. None is told who drives, so what each saved is what it
+/// would have saved under these settings. State versions are the chain's to check.
 fn restorable(
     head: &rec::Head,
     host: &Host,
@@ -1029,7 +1016,6 @@ fn restorable(
     own: &[Option<rec::Analysis>],
     record_index: impl Fn(&str) -> Option<u32>,
 ) -> Vec<Result<usize, String>> {
-    let n = recipe.analyses.len();
     let mut changes: Vec<Result<Differing, String>> = vec![];
     for (k, t) in recipe.analyses.iter().enumerate() {
         changes.push((|| {
@@ -1067,7 +1053,6 @@ fn restorable(
         })());
     }
     let id_of = |k: usize| host.index(&recipe.analyses[k].id);
-    let position = |id: &str| recipe.analyses.iter().position(|a| a.id == id);
     let mut out: Vec<Result<usize, String>> = (changes.iter())
         .map(|c| c.as_ref().map(|(at, _)| *at).map_err(Clone::clone))
         .collect();
@@ -1080,53 +1065,28 @@ fn restorable(
         };
         let changed = &recipe.analyses[k].id;
         let up_def = host.definition(up);
-        for d in 0..n {
-            // Whether `d` reads `k`, near or far, and whether directly.
-            let (mut up_of, mut direct, mut reads) = (d, true, false);
-            for _ in 0..n {
-                let Some(u) = recipe.analyses[up_of].upstream().and_then(position) else {
-                    break;
-                };
-                if u == k {
-                    reads = true;
-                    break;
-                }
-                (up_of, direct) = (u, false);
-            }
-            if !reads {
+        for d in &recipe.analyses {
+            if d.upstream() != Some(changed.as_str()) {
                 continue;
             }
-            let Some(down) = id_of(d) else {
+            let Some(down) = host.index(&d.id) else {
                 continue;
             };
-            let def = host.definition(down);
-            let why = if def.takes_drivers() {
-                Some(format!(
-                    "{}, which reads {changed}, targets contract {}, which takes who drives",
-                    recipe.analyses[d].id, def.contract
-                ))
-            } else if direct {
-                let read = match def.upstream_input(&up_def.name) {
-                    None => Some("its output".to_owned()),
-                    Some((_, input)) => (input.kinds.iter()).find_map(|kind| {
-                        let decl = up_def.schema.kind(up_def.schema.kind_id(kind)?)?;
-                        (fields.iter())
-                            .filter(|f| decl.fields.iter().any(|d| d.name == f.as_str()))
-                            .find(|f| input.reads(kind, f))
-                            .map(|f| format!("{kind}'s {f}"))
-                    }),
-                };
-                read.map(|read| {
-                    format!(
-                        "{} reads {read}, which a setting of {changed} changes",
-                        recipe.analyses[d].id
-                    )
-                })
-            } else {
-                None
+            let read = match host.definition(down).upstream_input(&up_def.name) {
+                None => Some("its output".to_owned()),
+                Some((_, input)) => (input.kinds.iter()).find_map(|kind| {
+                    let decl = up_def.schema.kind(up_def.schema.kind_id(kind)?)?;
+                    (fields.iter())
+                        .filter(|f| decl.fields.iter().any(|d| d.name == f.as_str()))
+                        .find(|f| input.reads(kind, f))
+                        .map(|f| format!("{kind}'s {f}"))
+                }),
             };
-            if let Some(why) = why {
-                out[k] = Err(why);
+            if let Some(read) = read {
+                let reader = &d.id;
+                out[k] = Err(format!(
+                    "{reader} reads {read}, which a setting of {changed} changes"
+                ));
             }
         }
     }

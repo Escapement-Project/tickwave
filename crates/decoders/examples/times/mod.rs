@@ -1,7 +1,6 @@
 //! What `step_times` and `view_times` share: a stack over a recording, as a view decodes it, and
 //! the figures they print.
 
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Span, Tick, name, wire::WireSource};
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
 use escapement_tickwave_view::Recording;
@@ -35,27 +34,18 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
     let root = match kind {
         "swd" => {
             let ports = vec![Some(channel("SWCLK")?), Some(channel("SWDIO")?)];
-            let s = h.add(
-                name("swd"),
-                swd::definition(),
-                wire(ports)?,
-                run::edges::<swd::Swd>().factory,
-                &[],
-                keep(),
-            )?;
+            let s = h.add(name("swd"), swd::factory(), wire(ports)?, &[], keep())?;
             let a = h.add(
                 name("adiv5"),
-                adiv5::adi_definition(),
+                adiv5::adi_factory(),
                 InputSpec::Upstream(s),
-                run::items::<adiv5::Adi>().factory,
                 &[],
                 keep(),
             )?;
             h.add(
                 name("mem-ap"),
-                adiv5::mem_definition(),
+                adiv5::mem_factory(),
                 InputSpec::Upstream(a),
-                run::items::<adiv5::Mem>().factory,
                 &[],
                 keep(),
             )?;
@@ -67,30 +57,21 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
                 .map(|n| channel(n).map(Some))
                 .collect::<Result<_, _>>()?;
             ports.push(rec.channel("TDO"));
-            h.add(
-                name("jtag"),
-                jtag::definition(),
-                wire(ports)?,
-                jtag::makes().factory,
-                &[],
-                keep(),
-            )?
+            h.add(name("jtag"), jtag::factory(), wire(ports)?, &[], keep())?
         }
         "cjtag" => {
             let ports = vec![Some(channel("TCKC")?), Some(channel("TMSC")?)];
             let c = h.add(
                 name("cjtag"),
-                cjtag::definition(),
+                cjtag::factory(),
                 wire(ports)?,
-                run::edges::<cjtag::Cjtag>().factory,
                 &[cjtag::assume_qualified(true)],
                 keep(),
             )?;
             h.add(
                 name("jtag"),
-                jtag::definition(),
+                jtag::factory(),
                 InputSpec::Upstream(c),
-                jtag::makes().factory,
                 &[],
                 keep(),
             )?;

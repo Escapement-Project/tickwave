@@ -3,7 +3,6 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run as makes;
 use escapement_tickwave_decode::{
     AnalysisId, Decimal, Host, Item, Measure, Setting, Source, Span, Status, Tick, Time,
 };
@@ -44,9 +43,8 @@ fn bursts(spec: &[(usize, Tick)], gap: Tick) -> Vec<Tick> {
 /// The clock on `source`, not run yet.
 fn clock_on(source: impl Source + 'static, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
     let mut h = Host::default();
-    let (def, input) = (clock::definition(), wire(source, None));
-    let makes = makes::edges::<clock::Clock>();
-    let a = add(&mut h, "clock", def, input, makes, settings);
+    let (factory, input) = (clock::factory(), wire(source, None));
+    let a = add(&mut h, "clock", factory, input, settings);
     (h, a)
 }
 
@@ -647,13 +645,13 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     };
     let (mut h, a) = clock_on(few, &[pause()]);
     let written = run_restored(&mut h, a, 1);
-    let restorer = makes::edges::<clock::Clock>().restorer;
+    let restorer = clock::factory();
     refuses_broken_states(&restorer, h.settings(a), &written[0]);
 }
 
 #[test]
 fn only_a_proven_pause_before_loss_or_eof_ends_a_clock_session() {
-    use escapement_tickwave_decode::Cut::*;
+    use escapement_tickwave_decode::CutBy::*;
     let rises = bursts(&[(10, 33)], 0);
     for boundary in [Gap, RecordingEnd] {
         for tail in [9999, 10000, 10001] {

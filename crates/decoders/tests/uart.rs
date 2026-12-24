@@ -6,11 +6,10 @@ mod common;
 use common::uart_wire::{Format, N81, PARITIES, Sender, baud, from_tick};
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Binding, Cut, Decimal, FieldId, Host, Id, Item, Keeping, KindId, Observation,
-    Reason, Setting, Source, SourceError, Span, Status, Tick, TickLength, Value, Window, contract,
+    AnalysisId, Binding, CutBy, Decimal, FieldId, Host, Id, Item, Keeping, KindId, Reason, Setting,
+    Source, SourceError, Span, Status, Tick, TickLength, Value, Window,
 };
-use escapement_tickwave_decoders::uart::{self, Uart};
-use std::sync::atomic::AtomicBool;
+use escapement_tickwave_decoders::uart::{self};
 
 /// A UART on `source`, at most `most` ticks of its edges a read.
 fn host(
@@ -20,8 +19,7 @@ fn host(
 ) -> (Host, AnalysisId) {
     let mut h = Host::default();
     let input = wire(Few { of: source, most }, None);
-    let makes = contract::run::frames::<Uart>();
-    let a = add(&mut h, "uart", uart::definition(), input, makes, settings);
+    let a = add(&mut h, "uart", uart::factory(), input, settings);
     (h, a)
 }
 
@@ -215,14 +213,8 @@ fn a_rate_off_by_less_than_the_frames_tolerance_reads_every_byte() {
 struct Ticked(Wires, Option<TickLength>);
 
 impl Source for Ticked {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        self.0.window(from, upto, most, cancel)
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.0.window(from, upto, most)
     }
     fn binding(&self) -> Binding {
         self.0.binding()
@@ -272,18 +264,17 @@ fn a_byte_says_where_each_part_and_sample_lies() {
     let bits: Vec<_> = (b.seq(uart::BITS).iter())
         .map(|e| (e.value, e.at, e.cell.start, e.cell.end))
         .collect();
-    let at = |t| Observation::Wire(t);
     assert_eq!(
         bits,
         [
-            (0, at(213_020), 208_680, 217_361),
-            (0, at(221_701), 217_361, 226_041),
-            (0, at(230_381), 226_041, 234_722),
-            (1, at(239_062), 234_722, 243_402),
-            (0, at(247_743), 243_402, 252_083),
-            (0, at(256_423), 252_083, 260_763),
-            (1, at(265_104), 260_763, 269_444),
-            (0, at(273_784), 269_444, 278_125),
+            (0, 213_020, 208_680, 217_361),
+            (0, 221_701, 217_361, 226_041),
+            (0, 230_381, 226_041, 234_722),
+            (1, 239_062, 234_722, 243_402),
+            (0, 247_743, 243_402, 252_083),
+            (0, 256_423, 252_083, 260_763),
+            (1, 265_104, 260_763, 269_444),
+            (0, 273_784, 269_444, 278_125),
         ]
     );
 }
@@ -562,7 +553,7 @@ fn a_wrong_parity_bit_is_its_own_error_unless_the_stop_bit_is_low_too() {
 }
 
 /// Each item's kind, start, end and cut.
-fn outline(items: &[Item]) -> Vec<(KindId, Tick, Option<Tick>, Option<Cut>)> {
+fn outline(items: &[Item]) -> Vec<(KindId, Tick, Option<Tick>, Option<CutBy>)> {
     (items.iter())
         .map(|i| (i.id.kind, i.start, i.end, i.cut))
         .collect()
@@ -656,7 +647,7 @@ fn a_byte_waiting_on_its_low_has_its_framing_error_where_the_input_stops() {
                 }
             }
             let items = run(w, &N81.settings(baud(10.0)));
-            let stopped = Some(if gap { Cut::Gap } else { Cut::RecordingEnd });
+            let stopped = Some(if gap { CutBy::Gap } else { CutBy::RecordingEnd });
             let (end, cut) = match at < 200 {
                 true => (Some(at), stopped),
                 false => (Some(200), None),
@@ -731,9 +722,9 @@ fn a_break_whose_beginning_or_end_isnt_recorded_says_so() {
         breaks,
         [
             (at(0), Some(200), None, complete),
-            (at(400), Some(550), Some(Cut::Gap), complete),
+            (at(400), Some(550), Some(CutBy::Gap), complete),
             (at(560), Some(800), None, complete),
-            (at(1000), Some(1200), Some(Cut::RecordingEnd), complete),
+            (at(1000), Some(1200), Some(CutBy::RecordingEnd), complete),
         ]
     );
     for (k, seen) in [(0, false), (1, true), (2, false), (3, true)] {
@@ -827,8 +818,8 @@ fn a_byte_cut_at_any_tick_keeps_what_was_sampled() {
                     assert_eq!(why(b, uart::PARITY), unsampled(after_data), "{case}");
                 }
                 let (cut, cause) = match gap {
-                    true => (Cut::Gap, uart::GAP_CUT),
-                    false => (Cut::RecordingEnd, uart::END_CUT),
+                    true => (CutBy::Gap, uart::GAP_CUT),
+                    false => (CutBy::RecordingEnd, uart::END_CUT),
                 };
                 assert_eq!(b.cut, (at < end).then_some(cut), "{case}");
                 let status = match taken(end) {
@@ -1032,7 +1023,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
         let (h, a, written) = restored(w, &session_settings(f, measured), 1, 1);
         // Picks among them that hold a break and a rate being found as well as those at the ends.
         for some in written.chunks(written.len() / 12) {
-            let restorer = contract::run::frames::<Uart>().restorer;
+            let restorer = uart::factory();
             refuses_broken_states(&restorer, h.settings(a), some);
         }
     }
@@ -1424,14 +1415,8 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
 struct Slow(Wires);
 
 impl Source for Slow {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        self.0.window(from, upto.min(from + 1_000), most, cancel)
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.0.window(from, upto.min(from + 1_000), most)
     }
     fn binding(&self) -> Binding {
         self.0.binding()
@@ -1526,7 +1511,7 @@ fn a_rate_item_closes_after_32_bytes_breaks_and_glitches_and_one_comes_after_eac
             (
                 Id::new(uart::RATE, after),
                 Some(w.end),
-                Some(Cut::RecordingEnd)
+                Some(CutBy::RecordingEnd)
             ),
         ]
     );
@@ -1536,11 +1521,11 @@ fn a_rate_item_closes_after_32_bytes_breaks_and_glitches_and_one_comes_after_eac
     assert_eq!(
         spans,
         [
-            (Id::new(uart::RATE, 120), Some(gap), Some(Cut::Gap)),
+            (Id::new(uart::RATE, 120), Some(gap), Some(CutBy::Gap)),
             (
                 Id::new(uart::RATE, after),
                 Some(w.end),
-                Some(Cut::RecordingEnd)
+                Some(CutBy::RecordingEnd)
             ),
         ]
     );
@@ -1834,7 +1819,7 @@ fn measuring_gives_up_after_its_last_try_and_holds_none_of_its_edges() {
         match given_up {
             true => {
                 assert_eq!(why(rate, uart::RATE_BAUD), Some(uart::NO_FIT));
-                assert_eq!((items.len(), rate.cut), (1, Some(Cut::RecordingEnd)));
+                assert_eq!((items.len(), rate.cut), (1, Some(CutBy::RecordingEnd)));
             }
             false => {
                 assert_eq!(why(rate, uart::RATE_BAUD), None);

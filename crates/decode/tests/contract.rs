@@ -1,24 +1,18 @@
-//! The host running decoders on `contract`: what it holds an item to, where it stops one that breaks
+//! The host running decoders: what it holds an item to, where it stops one that breaks
 //! a rule and what goes on, what it closes, and what it hands to those stacked on it.
 
 mod common;
 
-use common::{BITS, CHILD, FRAME, N, P, V, all, frame, pulses_host, stacked, toy_schema};
-use escapement_tickwave_decode::contract::{
-    self, Cut, Edge, EdgeDecoder, Got, LINES_AT_MOST, Out, StackedDecoder, Stop, Val, Why, Wire,
-    WireDecoder, run,
-};
+use common::{BITS, CHILD, FRAME, N, P, V, all, defined, frame, stacked, toy_schema};
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Binding, Bound, Cause, Checkpoint, CheckpointError, Decoder, Definition,
-    Delivery, Exchange, FieldId, Host, HostOptions, Id, InputSpec, ItemFault, Keeping, KindId,
-    LinkId, Mismatch, Mode, Need, Observed, Op, Pause, PortDecl, Reason, Ref, Refusal, Refused,
-    Role, SeqId, SettingDecl, SettingId, Source, SourceError, Span, Status, StopReason, Tick,
-    UpstreamDecl, Value, Window, name,
+    AnalysisId, BindError, Binding, Bound, Breach, Cause, Checkpoint, CheckpointError, Cut, CutBy,
+    Definition, Edge, EdgeDecoder, Element, Factory, FieldId, Got, Host, HostOptions, Id,
+    InputSpec, ItemFault, Keeping, KindId, LINES_AT_MOST, LinkId, Mismatch, Mode, Need, Observed,
+    Out, PortDecl, Reason, Ref, Refused, Role, SeqId, SettingDecl, SettingId, Source, SourceError,
+    Span, StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value, Window, Wire,
+    WireDecoder, name,
 };
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering::Relaxed},
-};
+use std::sync::{Arc, Mutex};
 
 /// Some lines, each with its edges and gaps, read so many ticks of observations at a time.
 #[derive(Clone)]
@@ -28,23 +22,17 @@ struct Lines {
 }
 
 impl Source for Lines {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let most = most.min(self.most);
         // Each line's window ends where it has `most` ticks. The least of them is all lines'.
         let mut ends = upto;
         for l in &mut self.lines {
-            let w = l.window(from, upto, most, cancel)?.unwrap();
+            let w = l.window(from, upto, most)?;
             ends = ends.min(w.upto);
         }
         let mut w = Window::new(from, ends);
         for (port, l) in (0..).zip(&mut self.lines) {
-            let one = l.window(from, ends, usize::MAX, cancel)?.unwrap();
+            let one = l.window(from, ends, usize::MAX)?;
             w.end = one.end;
             w.events.extend(one.events.into_iter().map(|mut e| {
                 match &mut e {
@@ -68,7 +56,7 @@ impl Source for Lines {
             }
         }
         w.events.sort_by_key(Observed::at);
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> Binding {
@@ -77,6 +65,29 @@ impl Source for Lines {
 
     fn ports(&self) -> Vec<bool> {
         vec![true; self.lines.len()]
+    }
+
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
+    }
+}
+
+/// Lines, and how many ticks of observations each read asked for.
+#[derive(Clone)]
+struct Asked(Lines, Arc<Mutex<Vec<usize>>>);
+
+impl Source for Asked {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.1.lock().unwrap().push(most);
+        self.0.window(from, upto, most)
+    }
+
+    fn binding(&self) -> Binding {
+        self.0.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
     }
 
     fn fork(&self) -> Option<Box<dyn Source>> {
@@ -104,11 +115,10 @@ fn clock(n: Tick, gaps: &[(Tick, Tick)]) -> common::Line {
 /// How many ticks of observations the host is given at a time.
 const READS: [usize; 4] = [1, 3, 50, 1 << 20];
 
-/// `makes` over `lines` in host `h`.
+/// `factory`'s decoder over `lines` in host `h`.
 fn wire(
     h: &mut Host,
-    def: Definition,
-    makes: run::Makes,
+    factory: Factory,
     lines: Vec<common::Line>,
     most: usize,
     does: i64,
@@ -118,15 +128,7 @@ fn wire(
         local: None,
     };
     let does = [("does", escapement_tickwave_decode::Setting::Int(does))];
-    let a = h.add(
-        name("wire"),
-        Arc::new(def),
-        input,
-        makes.factory,
-        &does,
-        all(),
-    )?;
-    h.set_restorer(a, makes.restorer);
+    let a = h.add(name("wire"), factory, input, &does, all())?;
     Ok(a)
 }
 
@@ -134,14 +136,12 @@ fn on(
     h: &mut Host,
     up: AnalysisId,
     n: &'static str,
-    def: Definition,
-    makes: run::Makes,
+    factory: Factory,
     does: i64,
 ) -> Result<AnalysisId, BindError> {
     let does = [("does", escapement_tickwave_decode::Setting::Int(does))];
     let input = InputSpec::Upstream(up);
-    let a = h.add(name(n), Arc::new(def), input, makes.factory, &does, all())?;
-    h.set_restorer(a, makes.restorer);
+    let a = h.add(name(n), factory, input, &does, all())?;
     Ok(a)
 }
 
@@ -178,8 +178,8 @@ fn over(start: Tick, end: Tick) -> Span {
     Span { start, end }
 }
 
-fn cell(at: Tick, value: u8) -> contract::Element {
-    contract::Element {
+fn cell(at: Tick, value: u8) -> Element {
+    Element {
         at,
         cell: over(at, at + 1),
         value,
@@ -289,7 +289,7 @@ impl WireDecoder for Wrongs {
                 &mut item
             }
             33 => {
-                let backwards = contract::Element {
+                let backwards = Element {
                     cell: over(at + 1, at),
                     ..cell(at, 1)
                 };
@@ -365,17 +365,9 @@ fn an_item_that_breaks_a_rule_stops_its_decoder_before_it() {
     for (does, want) in wants.into_iter().enumerate() {
         for most in READS {
             let mut h = Host::default();
-            let makes = run::frames::<Wrongs>();
+            let makes = Factory::frames::<Wrongs>();
             let lines = vec![clock(40, &[])];
-            let a = wire(
-                &mut h,
-                Wrongs::definition(),
-                makes,
-                lines,
-                most,
-                does as i64,
-            )
-            .unwrap();
+            let a = wire(&mut h, makes, lines, most, does as i64).unwrap();
             run_all(&mut h);
             let stopped = h.stopped(a).unwrap_or_else(|| panic!("{does}: {want:?}"));
             let StopReason::Item { id, why } = &stopped.why else {
@@ -392,14 +384,15 @@ fn an_item_that_breaks_a_rule_stops_its_decoder_before_it() {
             };
             let items = h.store(a).items();
             assert_eq!(items.len(), given, "{does}, {most} at a time");
+            assert_eq!(h.store(a).counts.peak_open, if does == 6 { 4 } else { 0 });
             assert!(items.values().all(|i| i.id.kind == FRAME && i.start <= at));
         }
     }
     // Nothing wrong: it goes on to the end.
     let mut h = Host::default();
     let lines = vec![clock(40, &[])];
-    let makes = run::frames::<Wrongs>();
-    let a = wire(&mut h, Wrongs::definition(), makes, lines, 3, 99).unwrap();
+    let makes = Factory::frames::<Wrongs>();
+    let a = wire(&mut h, makes, lines, 3, 99).unwrap();
     run_all(&mut h);
     assert_eq!((h.stopped(a), h.finished(a)), (None, Some(410)));
     assert_eq!(h.store(a).items().len(), 40);
@@ -414,7 +407,7 @@ impl StackedDecoder for Counts {
     type State = u64;
 
     fn definition() -> Definition {
-        let up = UpstreamDecl::new("in", Mode::Completed).with_kinds(["frame"]);
+        let up = UpstreamDecl::new("in", Mode::Whole).with_kinds(["frame"]);
         Definition::new("counts", 1, toy_schema())
             .with_versions(1, 1)
             .with_inputs([up])
@@ -440,96 +433,33 @@ impl StackedDecoder for Counts {
     fn cut(&self, _: &mut u64, _: Cut, _: Tick, _: &mut Out<'_>) {}
 }
 
-/// Records each delivery it takes, which it does in turns.
-struct Records(Arc<Mutex<Vec<Delivery>>>);
-
-impl Decoder for Records {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        while let Some(d) = ex.receive() {
-            self.0.lock().unwrap().push(d.clone());
-            match d {
-                Delivery::Lost { span, .. } => ex.lost(span.start, span.end),
-                Delivery::End { end, .. } => {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                _ => {}
-            }
-        }
-        if ex.more() { Pause::Work } else { Pause::Input }
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(Self(self.0.clone())))
-    }
-}
-
-type Recorded = Arc<Mutex<Vec<Delivery>>>;
-
-/// One that takes turns, on `up`, which records what it's given of `up`'s frames.
-fn records(h: &mut Host, up: AnalysisId, n: &'static str, mode: Mode) -> (AnalysisId, Recorded) {
-    let got = Recorded::default();
-    let to = got.clone();
-    let mut input = UpstreamDecl::new("in", mode).with_kinds(["frame", "child"]);
-    if mode == Mode::Pieces {
-        input = input.with_sequences(["bits"]);
-    }
-    let factory = Box::new(move |_: &Bound, _: Option<Tick>| {
-        Box::new(Records(to.clone())) as Box<dyn Decoder>
-    });
-    let def = stacked(n, toy_schema(), input);
-    let a = h.add(name(n), def, InputSpec::Upstream(up), factory, &[], all());
-    (a.unwrap(), got)
-}
-
-fn delivered(got: &Recorded) -> Vec<Tick> {
-    let got = got.lock().unwrap();
-    let item = |d: &Delivery| match d {
-        Delivery::Item { item, .. } => Some(item.id.anchor),
-        _ => None,
-    };
-    got.iter().filter_map(item).collect()
-}
-
 #[test]
 fn a_decoder_that_breaks_a_rule_stops_with_what_is_stacked_on_it_and_no_other() {
     for most in READS {
         let mut h = Host::default();
         let lines = vec![clock(40, &[(105, 125)])];
-        let w = wire(
-            &mut h,
-            Wrongs::definition(),
-            run::frames::<Wrongs>(),
-            lines,
-            most,
-            99,
-        );
+        let w = wire(&mut h, Factory::frames::<Wrongs>(), lines, most, 99);
         let w = w.unwrap();
-        let counts = || run::items::<Counts>();
-        let bad = on(&mut h, w, "bad", Counts::definition(), counts(), 3).unwrap();
+        let counts = || Factory::items::<Counts>();
+        let bad = on(&mut h, w, "bad", counts(), 3).unwrap();
         let def = Counts::definition()
-            .with_inputs([UpstreamDecl::new("in", Mode::Completed).with_kinds(["frame"])]);
-        let above = on(&mut h, bad, "above", def.clone(), counts(), 0).unwrap();
-        let (turns, got) = records(&mut h, bad, "turns", Mode::Completed);
-        let good = on(&mut h, w, "good", def, counts(), 0).unwrap();
+            .with_inputs([UpstreamDecl::new("in", Mode::Whole).with_kinds(["frame"])]);
+        let above = on(&mut h, bad, "above", defined(def.clone(), counts()), 0).unwrap();
+        let good = on(&mut h, w, "good", defined(def, counts()), 0).unwrap();
         h.keep_checkpoints(w, Keeping::new(50, 1 << 20)).unwrap();
         run_all(&mut h);
 
         let stopped = h.stopped(bad).unwrap();
         assert_eq!(stopped.at, 30);
         assert!(matches!(&stopped.why, StopReason::Item { id, .. } if *id == frame(30)));
-        for a in [above, turns] {
-            let stopped = h.stopped(a).unwrap();
-            assert_eq!((stopped.at, &stopped.why), (30, &StopReason::Upstream));
-        }
+        let above_it = h.stopped(above).unwrap();
+        assert_eq!((above_it.at, &above_it.why), (30, &StopReason::Upstream));
         // What it gave before stands, and reached those stacked on it.
+        assert!(h.start_frontier(bad) <= 30);
         for a in [bad, above] {
             assert_eq!(anchors(&h, a, FRAME), [10, 20]);
         }
-        assert_eq!(delivered(&got), [10, 20]);
-        for a in [bad, above, turns] {
-            assert_eq!(h.finished(a), None);
-        }
+        assert_eq!((h.finished(bad), h.finished(above)), (None, None));
         for a in [w, good] {
             assert_eq!((h.stopped(a), h.finished(a)), (None, Some(410)));
             assert_eq!(anchors(&h, a, FRAME).len(), 38);
@@ -548,7 +478,7 @@ fn a_decoder_that_breaks_a_rule_stops_with_what_is_stacked_on_it_and_no_other() 
         #[cfg(feature = "record")]
         assert_eq!(
             h.checkpoint_data(w).err(),
-            Some(CheckpointError::Unsupported(name("bad")))
+            Some(CheckpointError::Stopped(name("bad")))
         );
     }
 }
@@ -558,18 +488,14 @@ fn a_wire_decoder_that_breaks_a_rule_stops_its_chain() {
     for most in READS {
         let mut h = Host::default();
         let lines = vec![clock(40, &[])];
-        let wrongs = run::frames::<Wrongs>();
-        let w = wire(&mut h, Wrongs::definition(), wrongs, lines, most, 7).unwrap();
-        let counts = run::items::<Counts>();
-        let c = on(&mut h, w, "counts", Counts::definition(), counts, 0).unwrap();
-        let (turns, got) = records(&mut h, w, "turns", Mode::Completed);
+        let wrongs = Factory::frames::<Wrongs>();
+        let w = wire(&mut h, wrongs, lines, most, 7).unwrap();
+        let counts = Factory::items::<Counts>();
+        let c = on(&mut h, w, "counts", counts, 0).unwrap();
         run_all(&mut h);
         assert_eq!(h.stopped(w).unwrap().at, 200);
-        for a in [c, turns] {
-            assert_eq!(h.stopped(a).unwrap().why, StopReason::Upstream);
-        }
+        assert_eq!(h.stopped(c).unwrap().why, StopReason::Upstream);
         assert_eq!(anchors(&h, c, FRAME).len(), 19);
-        assert_eq!(delivered(&got).len(), 19);
         assert!(!h.step().unwrap(), "nothing of it goes on");
     }
 }
@@ -612,21 +538,10 @@ fn a_rule_of_the_contract_stops_a_decoder_where_the_run_says() {
     for most in READS {
         let mut h = Host::default();
         let lines = vec![clock(40, &[])];
-        let a = wire(
-            &mut h,
-            Late::definition(),
-            run::edges::<Late>(),
-            lines,
-            most,
-            0,
-        )
-        .unwrap();
+        let a = wire(&mut h, Factory::edges::<Late>(), lines, most, 0).unwrap();
         run_all(&mut h);
         let stopped = h.stopped(a).unwrap();
-        assert_eq!(
-            (stopped.at, &stopped.why),
-            (200, &contract::Breach::Late.into())
-        );
+        assert_eq!((stopped.at, &stopped.why), (200, &Breach::Late.into()));
         assert_eq!(h.store(a).items().len(), 19);
         assert!(stopped.to_string().starts_with("at tick 200, "));
     }
@@ -669,16 +584,9 @@ fn ids_held_ahead_of_the_frontier_have_a_bound() {
     let mut options = HostOptions::default();
     options.recent_at_most = 100;
     let mut h = Host::new(options);
-    let lines = vec![clock(1000, &[])];
-    let a = wire(
-        &mut h,
-        Hoards::definition(),
-        run::edges::<Hoards>(),
-        lines,
-        16,
-        0,
-    )
-    .unwrap();
+    let lines = || vec![clock(1000, &[])];
+    let hoards = Factory::edges::<Hoards>();
+    let a = wire(&mut h, hoards, lines(), 16, 0).unwrap();
     run_all(&mut h);
     let why = &h.stopped(a).unwrap().why;
     assert!(
@@ -691,6 +599,76 @@ fn ids_held_ahead_of_the_frontier_have_a_bound() {
         ),
         "{why:?}"
     );
+    // One whose frontier moves on gives as many, and the host lets go of those behind it.
+    let mut h = Host::new(options);
+    let wrongs = Factory::frames::<Wrongs>();
+    let a = wire(&mut h, wrongs, lines(), 16, 99).unwrap();
+    run_all(&mut h);
+    assert_eq!((h.stopped(a), h.store(a).items().len()), (None, 1000));
+}
+
+/// Gives nothing, and holds back the first item it got.
+struct Waits;
+
+impl StackedDecoder for Waits {
+    type State = Option<Tick>;
+
+    fn definition() -> Definition {
+        Counts::definition()
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) -> Self::State {
+        None
+    }
+
+    fn take(&self, first: &mut Self::State, item: &Got<'_>, _: &mut Out<'_>) {
+        first.get_or_insert(item.start());
+    }
+
+    fn cut(&self, _: &mut Self::State, _: Cut, _: Tick, _: &mut Out<'_>) {}
+
+    fn holds(&self, first: &Self::State) -> Option<Tick> {
+        *first
+    }
+}
+
+#[test]
+fn losses_held_unsettled_have_a_bound() {
+    let gaps: Vec<(Tick, Tick)> = (1..=8).map(|k| (40 * k + 5, 40 * k + 15)).collect();
+    for (at_most, most) in [5, 8].into_iter().flat_map(|n| READS.map(|most| (n, most))) {
+        let mut options = HostOptions::default();
+        options.recent_at_most = at_most;
+        let mut h = Host::new(options);
+        let lines = vec![clock(40, &gaps)];
+        let wrongs = Factory::frames::<Wrongs>();
+        let w = wire(&mut h, wrongs, lines, most, 99).unwrap();
+        let waits = Factory::items::<Waits>();
+        let a = on(&mut h, w, "waits", waits, 0).unwrap();
+        h.run_until(|h| h.consumed(w) >= 200).unwrap();
+        let cut = h.checkpoint(w);
+        run_all(&mut h);
+        // The wire decoder's own losses settle as it goes on after each.
+        assert_eq!((h.stopped(w), h.finished(w)), (None, Some(410)));
+        match at_most {
+            5 => {
+                let stopped = h.stopped(a).unwrap();
+                let why = StopReason::TooManyLosses { held: 6, at_most };
+                assert_eq!((stopped.at, &stopped.why), (gaps[5].0, &why));
+            }
+            _ => {
+                assert_eq!((h.stopped(a), h.finished(a)), (None, Some(410)));
+                // From a checkpoint, those from before it are held too.
+                let lost = h.lost(a).to_vec();
+                h.restore(&cut.unwrap()).unwrap();
+                run_all(&mut h);
+                assert_eq!((h.lost(a), lost.len()), (&lost[..], 8));
+            }
+        }
+    }
 }
 
 // ---- What the host closes ------------------------------------------------------------------------
@@ -737,17 +715,10 @@ fn what_a_decoder_leaves_open_is_closed_where_its_input_ends_and_named() {
     for most in READS {
         let mut h = Host::default();
         let lines = vec![clock(40, &[(305, 375)])];
-        let w = wire(
-            &mut h,
-            Forgets::definition(),
-            run::frames::<Forgets>(),
-            lines,
-            most,
-            0,
-        );
+        let w = wire(&mut h, Factory::frames::<Forgets>(), lines, most, 0);
         let w = w.unwrap();
-        let counts = run::items::<Counts>();
-        let c = on(&mut h, w, "counts", Counts::definition(), counts, 0).unwrap();
+        let counts = Factory::items::<Counts>();
+        let c = on(&mut h, w, "counts", counts, 0).unwrap();
         run_all(&mut h);
         let child = |at| Id::new(CHILD, at);
         let ends = |id: Id| {
@@ -813,19 +784,19 @@ fn a_frame_of_too_many_edges_is_cut_and_a_tick_of_as_many_is_lost() {
         }
 
         fn cut(&self, (): &mut (), cut: Cut, out: &mut Out<'_>) {
-            if cut.why == Why::TooDense {
+            if cut.by == CutBy::TooDense {
                 out.item(CHILD, cut.at).close(cut.at);
             }
         }
     }
 
     // Where it was cut, the frames it gave, and what it lost.
-    let dense = |edges: Vec<Tick>| {
+    let dense = |edges: Vec<Tick>, gaps: &[(Tick, Tick)]| {
         let mut h = Host::default();
         let end = edges[edges.len() - 1] + 10;
-        let lines = vec![line(edges, &[], end), line([5], &[], end)];
-        let marks = run::frames::<Marks>();
-        let a = wire(&mut h, Marks::definition(), marks, lines, 1 << 20, 0).unwrap();
+        let lines = vec![line(edges, gaps, end), line([5], &[], end)];
+        let marks = Factory::frames::<Marks>();
+        let a = wire(&mut h, marks, lines, 1 << 20, 0).unwrap();
         run_all(&mut h);
         assert_eq!((h.stopped(a), h.finished(a)), (None, Some(end)));
         let given = h.store(a).items()[&frame(5)].end;
@@ -833,17 +804,45 @@ fn a_frame_of_too_many_edges_is_cut_and_a_tick_of_as_many_is_lost() {
     };
     // As many as fit, the mark's own among them, and one more.
     let most = 65_536;
-    let fit = dense((0..most - 1).map(|k| 10 + k).collect());
+    let fit = dense((0..most - 1).map(|k| 10 + k).collect(), &[]);
     assert_eq!(fit, (vec![], most + 18, vec![]));
-    let one_more = dense((0..most).map(|k| 10 + k).collect());
+    let one_more = dense((0..most).map(|k| 10 + k).collect(), &[]);
     assert_eq!(one_more, (vec![most + 9], most + 9, vec![]));
-    let one_tick = dense(
-        [10].into_iter()
-            .chain((0..=most).map(|_| 20))
-            .chain([30])
-            .collect(),
+    let one_tick = || {
+        let there = (0..=most).map(|_| 20);
+        [10].into_iter().chain(there).chain([30]).collect()
+    };
+    let alone = dense(one_tick(), &[]);
+    assert_eq!(alone, (vec![20], 20, vec![over(20, 21)]));
+    // A gap right after it is one loss with it.
+    let joined = dense(one_tick(), &[(21, 25)]);
+    assert_eq!(joined, (vec![20], 20, vec![over(20, 25)]));
+
+    // However long a frame goes on, a read asks for no more than one may hold.
+    let asked = Arc::default();
+    let edges = 200_000;
+    let lines = vec![
+        line((0..edges).map(|k| 10 + k), &[], edges + 20),
+        line([5], &[], edges + 20),
+    ];
+    let source = Asked(
+        Lines {
+            lines,
+            most: 1 << 20,
+        },
+        Arc::clone(&asked),
     );
-    assert_eq!(one_tick, (vec![20], 20, vec![over(20, 21)]));
+    let input = InputSpec::Wire {
+        source: Box::new(source),
+        local: None,
+    };
+    let mut h = Host::default();
+    let marks = Factory::frames::<Marks>();
+    h.add(name("marks"), marks, input, &[], all()).unwrap();
+    run_all(&mut h);
+    let asked = asked.lock().unwrap();
+    assert!(asked[0] < 1_000 && asked.iter().any(|&n| n > 10_000));
+    assert!(asked.iter().all(|&n| n <= most as usize + 1), "{asked:?}");
 }
 
 // ---- What a stacked decoder gets -----------------------------------------------------------------
@@ -899,7 +898,7 @@ impl WireDecoder for Builds {
 
     fn cut(&self, (_, open): &mut Self::State, cut: Cut, out: &mut Out<'_>) {
         if let Some(id) = open.take() {
-            out.again(id).cut(cut.at, Status::Complete, cut.why);
+            out.again(id).cut(cut.at, Status::Complete, cut.by);
         }
     }
 }
@@ -920,8 +919,8 @@ impl<const FOLLOWS: bool> StackedDecoder for Says<FOLLOWS> {
                 .with_fields("frame", ["n", "v"])
         };
         let up = match FOLLOWS {
-            true => read(Mode::Pieces).with_sequences(["bits"]),
-            false => read(Mode::Completed),
+            true => read(Mode::Parts).with_sequences(["bits"]),
+            false => read(Mode::Whole),
         };
         Definition::new("says", 1, toy_schema())
             .with_versions(1, 1)
@@ -961,17 +960,10 @@ fn a_stacked_decoder_reads_items_whole_or_a_part_at_a_time() {
         SAID.lock().unwrap().clear();
         let mut h = Host::default();
         let lines = vec![clock(4, &[])];
-        let w = wire(
-            &mut h,
-            Builds::definition(),
-            run::frames::<Builds>(),
-            lines,
-            most,
-            0,
-        );
-        let says = run::items::<Says<FOLLOWS>>();
+        let w = wire(&mut h, Factory::frames::<Builds>(), lines, most, 0);
+        let says = Factory::items::<Says<FOLLOWS>>();
         let def = Says::<FOLLOWS>::definition();
-        let a = on(&mut h, w.unwrap(), "says", def, says, 0).unwrap();
+        let a = on(&mut h, w.unwrap(), "says", defined(def, says), 0).unwrap();
         run_all(&mut h);
         assert_eq!(h.stopped(a), None);
         std::mem::take(&mut SAID.lock().unwrap())
@@ -1038,17 +1030,73 @@ impl WireDecoder for Spans {
     fn cut(&self, _: &mut Self::State, _: Cut, _: &mut Out<'_>) {}
 }
 
+#[test]
+fn a_decoder_added_where_only_a_window_was_derived_has_it_derived_again() {
+    let mut h = Host::default();
+    let w = wire(
+        &mut h,
+        Factory::frames::<Wrongs>(),
+        vec![clock(60, &[])],
+        1 << 20,
+        99,
+    )
+    .unwrap();
+    let window = over(200, 260);
+    let d = h.derive(w, window).unwrap();
+    h.run_until(|h| h.window_settled(d.window)).unwrap();
+    // The pass hasn't begun.
+    assert_eq!(h.consumed(w), Tick::MIN);
+    let counts = on(&mut h, w, "counts", Factory::items::<Counts>(), 0).unwrap();
+    // The window it isn't in is gone.
+    assert!(h.window_run(d.window, w).is_none());
+    let d = h.derive(w, window).unwrap();
+    h.run_until(|h| h.window_settled(d.window)).unwrap();
+    let run = h.window_run(d.window, counts).unwrap();
+    let there = run.store().items().values().map(|i| i.start);
+    let there: Vec<_> = there
+        .filter(|&at| window.start <= at && at < window.end)
+        .collect();
+    assert_eq!(there, [200, 210, 220, 230, 240, 250]);
+}
+
+/// Follows its upstream's items as they come, and gives nothing.
+struct Follows;
+
+impl StackedDecoder for Follows {
+    type State = ();
+
+    fn definition() -> Definition {
+        let up = UpstreamDecl::new("in", Mode::Parts).with_kinds(["frame"]);
+        Definition::new("follows", 1, toy_schema())
+            .with_versions(1, 1)
+            .with_inputs([up])
+            .with_settings(vec![does()])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn take(&self, (): &mut (), _: &Got<'_>, _: &mut Out<'_>) {}
+
+    fn cut(&self, (): &mut (), _: Cut, _: Tick, _: &mut Out<'_>) {}
+}
+
 /// One that reads items whole gives nothing of an item until it closes, which may be far past a
-/// window's end, and what it gives then may start in the window.
+/// window's end, and what it gives then may start in the window. One that follows them waits for none.
 #[test]
 fn a_window_goes_on_until_what_is_stacked_has_the_items_it_waits_for() {
     for most in READS {
         let mut h = Host::default();
         let lines = vec![clock(60, &[])];
-        let spans = run::frames::<Spans>();
-        let w = wire(&mut h, Spans::definition(), spans, lines, most, 0).unwrap();
-        let counts = || run::items::<Counts>();
-        let c = on(&mut h, w, "counts", Counts::definition(), counts(), 0).unwrap();
+        let spans = Factory::frames::<Spans>();
+        let w = wire(&mut h, spans, lines, most, 0).unwrap();
+        let counts = || Factory::items::<Counts>();
+        let c = on(&mut h, w, "counts", counts(), 0).unwrap();
+        let follows = Factory::items::<Follows>();
+        let f = on(&mut h, w, "follows", follows, 0).unwrap();
         // Its frontier stays behind the item it waits for.
         h.run_until(|h| h.consumed(w) >= 200).unwrap();
         if h.consumed(w) < 300 {
@@ -1058,6 +1106,8 @@ fn a_window_goes_on_until_what_is_stacked_has_the_items_it_waits_for() {
                 "{most} at a time"
             );
         }
+        assert_eq!(h.start_frontier(f), h.start_frontier(w));
+        assert!(h.start_frontier(f) > 100, "{most} at a time");
         run_all(&mut h);
         let window = over(50, 100);
         let d = h.derive(w, window).unwrap();
@@ -1115,7 +1165,7 @@ impl StackedDecoder for Joins {
         stacked(
             "joins",
             toy_schema(),
-            UpstreamDecl::new("in", Mode::Completed).with_kinds(["frame"]),
+            UpstreamDecl::new("in", Mode::Whole).with_kinds(["frame"]),
         )
         .as_ref()
         .clone()
@@ -1166,10 +1216,10 @@ fn a_stacked_decoder_hears_where_its_input_begins_and_is_cut_and_what_was_left()
         let mut h = Host::default();
         // Eleven edges before the gap, so one is left over there, and none at the end.
         let lines = vec![clock(40, &[(115, 125)])];
-        let pairs = run::frames::<Pairs>();
-        let w = wire(&mut h, Pairs::definition(), pairs, lines, most, 0).unwrap();
-        let joins = run::items::<Joins>();
-        let j = on(&mut h, w, "joins", Joins::definition(), joins, 0).unwrap();
+        let pairs = Factory::frames::<Pairs>();
+        let w = wire(&mut h, pairs, lines, most, 0).unwrap();
+        let joins = Factory::items::<Joins>();
+        let j = on(&mut h, w, "joins", joins, 0).unwrap();
         run_all(&mut h);
         assert_eq!(h.stopped(j), None);
         let of = |i: &escapement_tickwave_decode::Item| (i.start, i.end.unwrap());
@@ -1188,14 +1238,21 @@ fn a_stacked_decoder_hears_where_its_input_begins_and_is_cut_and_what_was_left()
 fn a_stacked_decoders_frontier_waits_for_what_it_holds() {
     for most in READS {
         let mut h = Host::default();
-        let wrongs = run::frames::<Wrongs>();
+        let wrongs = Factory::frames::<Wrongs>();
         let lines = vec![clock(40, &[])];
-        let w = wire(&mut h, Wrongs::definition(), wrongs, lines, most, 99).unwrap();
-        let joins = run::items::<Joins>();
-        let j = on(&mut h, w, "joins", Joins::definition(), joins, WIDE).unwrap();
-        let (_, got) = records(&mut h, j, "turns", Mode::Completed);
-        let mut held = 0;
+        let w = wire(&mut h, wrongs, lines, most, 99).unwrap();
+        let joins = Factory::items::<Joins>();
+        let j = on(&mut h, w, "joins", joins, WIDE).unwrap();
+        h.hand_over(j);
+        let (mut held, mut given) = (0, 0);
+        let mut frontier = Tick::MIN;
         while h.step().unwrap() {
+            // Nor does it say that nothing starts before what is yet to come.
+            for i in h.handed(j) {
+                assert!(i.start >= frontier, "{} after {frontier}", i.start);
+                given += 1;
+            }
+            frontier = h.start_frontier(j);
             // What it holds: the first of each ten.
             let n = anchors(&h, w, FRAME).len() as Tick;
             if n % 10 != 0 && h.finished(w).is_none() {
@@ -1205,108 +1262,7 @@ fn a_stacked_decoders_frontier_waits_for_what_it_holds() {
         }
         assert!(most > 3 || held > 10, "{held}");
         assert_eq!(h.stopped(j), None);
-        // Nor is one stacked on it told that nothing starts before what is yet to come.
-        let mut frontier = Tick::MIN;
-        let mut items = 0;
-        for d in &*got.lock().unwrap() {
-            match d {
-                Delivery::Frontier { start, .. } => frontier = *start,
-                Delivery::Item { item, .. } => {
-                    assert!(item.start >= frontier, "{} after {frontier}", item.start);
-                    items += 1;
-                }
-                _ => {}
-            }
-        }
-        assert!(items > 40, "{items}");
-    }
-}
-
-/// One that takes turns gets operations it could have had of another that does: each item opened
-/// before what is in it, a sequence's elements counted on from those before, and frontiers and
-/// losses in their place.
-#[test]
-fn one_that_takes_turns_gets_the_same_as_operations() {
-    for most in READS {
-        let mut h = Host::default();
-        let lines = vec![clock(5, &[(42, 44)])];
-        let w = wire(
-            &mut h,
-            Builds::definition(),
-            run::frames::<Builds>(),
-            lines,
-            most,
-            0,
-        );
-        let w = w.unwrap();
-        let (_, pieces) = records(&mut h, w, "pieces", Mode::Pieces);
-        let (_, items) = records(&mut h, w, "items", Mode::Completed);
-        run_all(&mut h);
-        let mut frontier = Tick::MIN;
-        let mut said = vec![];
-        for d in pieces.lock().unwrap().iter() {
-            said.push(match d {
-                Delivery::Piece { piece, .. } => match piece.op() {
-                    Op::Open { id, start, .. } => {
-                        assert!(*start >= frontier);
-                        format!("open {}@{}", id.kind.0, id.anchor)
-                    }
-                    Op::Set { id, field, .. } => format!("set {} of {}", field.0, id.anchor),
-                    Op::Extend {
-                        id,
-                        offset,
-                        elements,
-                        ..
-                    } => format!("{} bits of {} from {offset}", elements.len(), id.anchor),
-                    Op::Link { id, .. } => format!("link of {}", id.anchor),
-                    Op::Close { id, end, cut, .. } => {
-                        format!("close {}@{} at {end} {cut:?}", id.kind.0, id.anchor)
-                    }
-                    op => panic!("{op:?}"),
-                },
-                Delivery::Frontier { start, .. } => {
-                    assert!(*start >= frontier);
-                    frontier = *start;
-                    continue;
-                }
-                Delivery::Lost {
-                    span, unfinished, ..
-                } => format!("lost {}..{} {unfinished:?}", span.start, span.end),
-                Delivery::End {
-                    end, unfinished, ..
-                } => format!("end {end} {unfinished:?}"),
-                d => panic!("{d:?}"),
-            });
-        }
-        assert_eq!(
-            said,
-            [
-                "open 0@10",
-                "set 0 of 10",
-                "open 1@10",
-                "close 1@10 at 11 None",
-                "1 bits of 10 from 0",
-                "link of 10",
-                "open 1@20",
-                "close 1@20 at 22 None",
-                "set 1 of 10",
-                "2 bits of 10 from 1",
-                "close 0@10 at 34 None",
-                "open 0@40",
-                "set 0 of 40",
-                "open 1@40",
-                "close 1@40 at 41 None",
-                "close 0@40 at 42 Some(Gap)",
-                "lost 42..44 None",
-                "open 0@50",
-                "set 0 of 50",
-                "open 1@50",
-                "close 1@50 at 51 None",
-                "close 0@50 at 60 Some(RecordingEnd)",
-                "end 60 None",
-            ]
-        );
-        assert_eq!(delivered(&items), [10, 20, 10, 40, 40, 50, 50]);
+        assert!(given > 40, "{given}");
     }
 }
 
@@ -1348,7 +1304,7 @@ impl EdgeDecoder for Tells {
 
     fn cut(&self, (): &mut (), cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
         out.item(CHILD, cut.at)
-            .cut(cut.at, Status::Complete, cut.why);
+            .cut(cut.at, Status::Complete, cut.by);
         None
     }
 
@@ -1455,10 +1411,17 @@ fn a_decoder_is_given_its_lines_where_all_are_known() {
             let (frames, restored) = (how & 1 != 0, how & 2 != 0);
             let mut h = Host::default();
             let tells = match frames {
-                true => run::frames::<TellsFrames>(),
-                false => run::edges::<Tells>(),
+                true => Factory::frames::<TellsFrames>(),
+                false => Factory::edges::<Tells>(),
             };
-            let a = wire(&mut h, Tells::definition(), tells, lines.clone(), most, 0).unwrap();
+            let a = wire(
+                &mut h,
+                defined(Tells::definition(), tells),
+                lines.clone(),
+                most,
+                0,
+            )
+            .unwrap();
             // It's told the same where it goes on from a checkpoint after every step.
             let mut steps = 0;
             while h.step().unwrap() {
@@ -1499,25 +1462,16 @@ fn lines_text(lines: &[common::Line]) -> Vec<(&[Tick], &[Span])> {
     lines.iter().map(|l| (&l.edges[..], &l.gaps[..])).collect()
 }
 
-/// `Lines` whose every third read fails, and which stops where it's asked to.
+/// `Lines` whose every third read fails.
 #[derive(Clone)]
 struct Fails(Lines, usize);
 
 impl Source for Fails {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         self.1 += 1;
-        if cancel.load(Relaxed) {
-            return Ok(None);
-        }
         match self.1 % 3 {
             0 => Err(SourceError::new(std::io::Error::other("no bytes"))),
-            _ => self.0.window(from, upto, most, cancel),
+            _ => self.0.window(from, upto, most),
         }
     }
 
@@ -1531,84 +1485,61 @@ impl Source for Fails {
 }
 
 #[test]
-fn a_read_that_fails_or_is_interrupted_is_made_again() {
+fn a_read_that_fails_is_made_again() {
     let lines = Lines {
         lines: vec![clock(40, &[(105, 125)])],
         most: 1,
     };
-    let of = |source: Box<dyn Source>, spoilt: bool| {
+    let of = |source: Box<dyn Source>| {
         let mut h = Host::default();
         let input = InputSpec::Wire {
             source,
             local: None,
         };
-        let def = Arc::new(Wrongs::definition());
         let does = [("does", escapement_tickwave_decode::Setting::Int(99))];
-        let makes = run::frames::<Wrongs>();
-        let a = h
-            .add(name("wire"), def, input, makes.factory, &does, all())
-            .unwrap();
+        let wrongs = Factory::frames::<Wrongs>();
+        let a = h.add(name("wire"), wrongs, input, &does, all()).unwrap();
         let (mut failed, mut steps) = (0, 0);
         while h.finished(a).is_none() {
             steps += 1;
             assert!(steps < 1000, "a read isn't made again");
-            if spoilt && steps % 5 == 0 {
-                h.interrupt(a).store(true, Relaxed);
-            }
             match h.step() {
                 Ok(_) => {}
-                Err(Refusal::Read { why, .. }) if why.contains("no bytes") => failed += 1,
+                Err(e) if e.to_string().contains("no bytes") => failed += 1,
                 Err(e) => panic!("{e}"),
             }
         }
         let made = format!("{:?} {:?}", h.store(a).items(), h.lost(a));
-        (made, failed, h.stats().cancelled_reads)
+        (made, failed)
     };
-    let (whole, failed, cancelled) = of(Box::new(lines.clone()), false);
-    assert_eq!((failed, cancelled), (0, 0));
-    let (spoilt, failed, cancelled) = of(Box::new(Fails(lines, 0)), true);
-    assert!(failed > 5 && cancelled > 5, "{failed} {cancelled}");
-    assert_eq!(spoilt, whole);
+    let (whole, failed) = of(Box::new(lines.clone()));
+    assert_eq!(failed, 0);
+    let (again, failed) = of(Box::new(Fails(lines, 0)));
+    assert!(failed > 5, "{failed}");
+    assert_eq!(again, whole);
 }
 
-// ---- Binding, checkpoints and turns --------------------------------------------------------------
+// ---- Binding and checkpoints ---------------------------------------------------------------------
 
 #[test]
 fn what_a_decoder_is_bound_to_is_what_it_reads() {
     let mut h = Host::default();
     let two = || vec![clock(4, &[])];
-    let w = wire(
-        &mut h,
-        Wrongs::definition(),
-        run::frames::<Wrongs>(),
-        two(),
-        1,
-        99,
-    )
-    .unwrap();
+    let w = wire(&mut h, Factory::frames::<Wrongs>(), two(), 1, 99).unwrap();
 
-    let odd = Wrongs::definition().with_inputs([UpstreamDecl::new("in", Mode::Completed)]);
-    let e = on(&mut h, w, "a", odd, run::frames::<Wrongs>(), 0);
+    let odd = Wrongs::definition().with_inputs([UpstreamDecl::new("in", Mode::Whole)]);
+    let e = on(&mut h, w, "a", defined(odd, Factory::frames::<Wrongs>()), 0);
     assert_eq!(e, Err(BindError::WrongInput), "a wire decoder stacked");
 
     let mut other = Host::default();
     let e = wire(
         &mut other,
-        Wrongs::definition(),
-        run::items::<Counts>(),
+        defined(Wrongs::definition(), Factory::items::<Counts>()),
         two(),
         1,
         0,
     );
     assert_eq!(e, Err(BindError::WrongInput), "a stacked one on the wire");
-
-    let (turns, [pulses, _]) = &mut pulses_host(clock(4, &[]), 10, None, HostOptions::default());
-    let reads = UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"]);
-    let def = Counts::definition().with_inputs([reads]);
-    let e = on(turns, *pulses, "c", def, run::items::<Counts>(), 0);
-    assert_eq!(e, Err(BindError::OnTurns(name("pulses"))));
-    run_all(turns);
-    assert_eq!(turns.finished(*pulses), Some(50), "it's left as it was");
 
     let lines = |n: usize| vec![clock(4, &[]); n];
     let wide = |n: usize| {
@@ -1618,8 +1549,7 @@ fn what_a_decoder_is_bound_to_is_what_it_reads() {
     let mut bus = Host::default();
     let e = wire(
         &mut bus,
-        wide(65),
-        run::frames::<Wrongs>(),
+        defined(wide(65), Factory::frames::<Wrongs>()),
         lines(65),
         1,
         99,
@@ -1627,35 +1557,13 @@ fn what_a_decoder_is_bound_to_is_what_it_reads() {
     assert_eq!(e, Err(BindError::TooManyLines(65)));
     let a = wire(
         &mut bus,
-        wide(LINES_AT_MOST),
-        run::frames::<Wrongs>(),
+        defined(wide(LINES_AT_MOST), Factory::frames::<Wrongs>()),
         lines(64),
         1,
         99,
     );
     run_all(&mut bus);
     assert_eq!(bus.store(a.unwrap()).items().len(), 4);
-}
-
-#[test]
-fn a_decoder_on_the_contract_has_no_turn_to_take_out() {
-    let mut h = Host::default();
-    let lines = vec![clock(4, &[])];
-    let a = wire(
-        &mut h,
-        Wrongs::definition(),
-        run::frames::<Wrongs>(),
-        lines,
-        1,
-        99,
-    )
-    .unwrap();
-    let e = h.begin_turn(a).err();
-    assert_eq!(e, Some(Refusal::TakesNoTurns(h.run_id(a))));
-    while h.finished(a).is_none() {
-        h.turn(a).unwrap();
-    }
-    assert_eq!(h.store(a).items().len(), 4);
 }
 
 /// Keeps bits as if they were a number.
@@ -1698,15 +1606,7 @@ struct Kept {
 fn a_state_that_would_not_be_read_back_is_told_where_a_checkpoint_is_taken() {
     let mut h = Host::default();
     let lines = vec![clock(100, &[])];
-    let a = wire(
-        &mut h,
-        Shifts::definition(),
-        run::frames::<Shifts>(),
-        lines,
-        1,
-        0,
-    )
-    .unwrap();
+    let a = wire(&mut h, Factory::frames::<Shifts>(), lines, 1, 0).unwrap();
     h.run_until(|h| h.consumed(a) > 100).unwrap();
     h.checkpoint(a).unwrap();
     #[cfg(feature = "record")]
@@ -1778,9 +1678,9 @@ impl EdgeDecoder for Repeats {
 #[test]
 fn an_id_given_before_a_checkpoint_is_known_after_it() {
     let mut h = Host::default();
-    let repeats = run::edges::<Repeats>();
+    let repeats = Factory::edges::<Repeats>();
     let lines = vec![clock(40, &[])];
-    let a = wire(&mut h, Repeats::definition(), repeats, lines, 1, 0).unwrap();
+    let a = wire(&mut h, repeats, lines, 1, 0).unwrap();
     h.run_until(|h| h.consumed(a) >= 100).unwrap();
     let cuts = checkpoints(&h, a);
     run_all(&mut h);
@@ -1835,13 +1735,9 @@ fn a_checkpoint_holds_what_ends_past_the_input_it_took() {
         }),
         local: None,
     };
-    let def = Arc::new(Reaches::definition());
-    let makes = run::frames::<Reaches>();
     // No view keeps anything.
-    let a = h
-        .add(name("wire"), def, input, makes.factory, &[], vec![])
-        .unwrap();
-    h.set_restorer(a, makes.restorer);
+    let reaches = Factory::frames::<Reaches>();
+    let a = h.add(name("wire"), reaches, input, &[], vec![]).unwrap();
     h.run_until(|h| h.consumed(a) >= 200).unwrap();
     let at = h.consumed(a);
     let cuts = checkpoints(&h, a);
@@ -1865,15 +1761,7 @@ fn a_checkpoint_holds_what_ends_past_the_input_it_took() {
 fn a_checkpoint_kept_as_data_says_where_its_input_stands_once() {
     let mut h = Host::default();
     let lines = vec![clock(100, &[])];
-    let a = wire(
-        &mut h,
-        Wrongs::definition(),
-        run::frames::<Wrongs>(),
-        lines,
-        3,
-        99,
-    )
-    .unwrap();
+    let a = wire(&mut h, Factory::frames::<Wrongs>(), lines, 3, 99).unwrap();
     h.run_until(|h| h.consumed(a) > 300).unwrap();
     let (consumed, observed, data) = h.checkpoint_data(a).unwrap();
     assert!(h.checkpoint_from_data(a, consumed, observed, &data).is_ok());
@@ -1895,14 +1783,98 @@ fn a_checkpoint_kept_as_data_says_where_its_input_stands_once() {
     assert!(matches!(e.err(), Some(CheckpointError::Broken(_))));
 }
 
+/// An item that a file gives is held to the schema and to its own times, as one a decoder gives is.
+#[cfg(feature = "record")]
+#[test]
+fn an_item_read_back_as_data_is_held_to_its_schema() {
+    use escapement_tickwave_view::format::decode_record as rec;
+    let mut h = Host::default();
+    let lines = vec![clock(100, &[])];
+    let a = wire(&mut h, Factory::frames::<Wrongs>(), lines, 3, 99).unwrap();
+    h.run_until(|h| h.consumed(a) > 300).unwrap();
+    let (consumed, observed, data) = h.checkpoint_data(a).unwrap();
+    let id = |kind: KindId, anchor| rec::Id {
+        anchor,
+        kind: kind.0,
+        disc: 0,
+    };
+    let field = |field: FieldId, value, end| rec::Field {
+        field: field.0,
+        value,
+        span: Some((consumed, end)),
+        driver: Some(0),
+    };
+    let (bits, value) = (8, 7);
+    let end = consumed + 10;
+    let whole = rec::Item {
+        id: id(FRAME, consumed + 1),
+        start: consumed,
+        parent: None,
+        state: rec::ItemState::Closed {
+            end,
+            cause: Some(0),
+        },
+        fields: vec![field(V, rec::Value::Word { bits, value }, end)],
+        links: vec![],
+    };
+    type Change<'a> = &'a dyn Fn(&mut rec::Item);
+    let taken = |change: Change<'_>| {
+        let (mut item, mut data) = (whole.clone(), data.clone());
+        change(&mut item);
+        data.analyses[0].items.push(item);
+        h.checkpoint_from_data(a, consumed, observed, &data)
+    };
+    assert!(taken(&|_| {}).is_ok());
+    let link = |link, to| rec::Link {
+        link,
+        upstream: false,
+        id: id(to, 10),
+    };
+    let ends = |end, cause| rec::ItemState::Closed { end, cause };
+    let breaks: [(&str, Change<'_>); 14] = [
+        ("anchor", &|i| i.id.anchor = consumed - 1),
+        ("no kind", &|i| i.id.kind = 9),
+        ("for parent", &|i| i.parent = Some(id(CHILD, 10))),
+        ("no field", &|i| i.fields[0].field = 9),
+        ("set before", &|i| i.fields.push(i.fields[0].clone())),
+        ("does not take", &|i| {
+            i.fields[0].value = rec::Value::Flag(true)
+        }),
+        // A value the field takes, spelt as wider than it is.
+        ("does not take", &|i| {
+            i.fields[0].value = rec::Value::Word { bits: 9, value }
+        }),
+        ("no role", &|i| i.fields[0].driver = Some(9)),
+        ("starts before its item", &|i| {
+            i.fields[0].span = Some((consumed - 1, end))
+        }),
+        ("no link", &|i| i.links.push(link(9, FRAME))),
+        ("link", &|i| i.links.push(link(0, CHILD))),
+        ("no cause", &|i| i.state = ends(end, Some(9))),
+        ("ends before what it holds", &|i| {
+            i.state = ends(end - 1, None)
+        }),
+        ("end before its start", &|i| {
+            i.fields.clear();
+            i.state = ends(consumed - 1, None);
+        }),
+    ];
+    for (why, change) in breaks {
+        let Some(CheckpointError::Broken(said)) = taken(change).err() else {
+            panic!("{why}");
+        };
+        assert!(said.contains(why), "{why}: {said}");
+    }
+}
+
 /// A run's state never says that its input ended while the run goes on, but a file may hold one that
 /// does. It ends, and doesn't leave the host stepping for ever.
 #[cfg(feature = "record")]
 #[test]
 fn a_state_whose_input_had_ended_ends() {
     let mut h = Host::default();
-    let (def, makes) = (Wrongs::definition(), run::frames::<Wrongs>());
-    let a = wire(&mut h, def, makes, vec![clock(100, &[])], 3, 99).unwrap();
+    let lines = vec![clock(100, &[])];
+    let a = wire(&mut h, Factory::frames::<Wrongs>(), lines, 3, 99).unwrap();
     let (consumed, observed, mut data) = h.checkpoint_data(a).unwrap();
     // It stands at the start, from tick 0, having taken nothing. Then as ended at tick 2,000, which
     // is past where the input does.

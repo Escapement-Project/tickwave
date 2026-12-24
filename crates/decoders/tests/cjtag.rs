@@ -4,15 +4,11 @@ mod common;
 
 use common::cjtag_wire::*;
 use common::*;
-use escapement_tickwave_decode::contract::{Cut, Got, Out, StackedDecoder, run as makes};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Host, InputSpec, Item, KindDecl, KindId, Mode, Observation,
-    Schema, Setting, Span, Status, Tick, UpstreamDecl, Value, name,
+    AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
+    Mode, Out, Schema, Setting, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
 };
-use escapement_tickwave_decoders::{
-    cjtag::{self, Cjtag},
-    jtag,
-};
+use escapement_tickwave_decoders::{cjtag, jtag};
 
 // ---- Running it ---------------------------------------------------------------------------------
 
@@ -23,17 +19,10 @@ fn host(
     settings: &[(&str, Setting)],
 ) -> (Host, [AnalysisId; 2]) {
     let mut h = Host::default();
-    let (def, input) = (cjtag::definition(), wire(w, local));
-    let c = add(
-        &mut h,
-        "cjtag",
-        def,
-        input,
-        makes::edges::<Cjtag>(),
-        settings,
-    );
-    let (def, input) = (jtag::definition(), InputSpec::Upstream(c));
-    let j = add(&mut h, "jtag", def, input, jtag::makes(), &[]);
+    let (factory, input) = (cjtag::factory(), wire(w, local));
+    let c = add(&mut h, "cjtag", factory, input, settings);
+    let (factory, input) = (jtag::factory(), InputSpec::Upstream(c));
+    let j = add(&mut h, "jtag", factory, input, &[]);
     (h, [c, j])
 }
 
@@ -102,7 +91,7 @@ fn only_the_last_frame_is_cut(h: &Host, c: AnalysisId) {
     let ends = Some(Status::Incomplete(cjtag::RECORDING_ENDS));
     assert!(
         cut.iter()
-            .all(|i| i.cut == Some(escapement_tickwave_decode::Cut::RecordingEnd))
+            .all(|i| i.cut == Some(escapement_tickwave_decode::CutBy::RecordingEnd))
     );
     assert!(cut.iter().all(|i| i.status == ends), "{cut:?}");
 }
@@ -219,7 +208,7 @@ fn a_jtag_bit_names_the_tick_its_cjtag_element_was_read_at() {
         assert_eq!(i.at, ntdi.at);
         let read = packet.seq(cjtag::TDO_BITS)[0];
         assert_eq!((o.at, o.value), (read.at, read.value));
-        assert!(matches!((i.at, o.at), (Observation::Wire(i), Observation::Wire(o)) if i < o));
+        assert!(i.at < o.at);
     }
 }
 
@@ -235,8 +224,8 @@ fn jtag_on_cjtag_decodes_what_jtag_does_of_the_same_clocks_on_four_wires() {
     }
     s.end = s.t + 20;
     let mut wired = Host::default();
-    let (def, input) = (jtag::definition(), wire(s.wires(), None));
-    let w = add(&mut wired, "jtag", def, input, jtag::makes(), &[]);
+    let (factory, input) = (jtag::factory(), wire(s.wires(), None));
+    let w = add(&mut wired, "jtag", factory, input, &[]);
     wired.run_until(|_| false).unwrap();
 
     let (h, [c, j]) = run(synth());
@@ -555,9 +544,8 @@ fn the_chain_setting_cuts_jtags_scans_on_cjtag() {
     let (mut h, [c, j]) = cjtag_stack(synth(), &[cjtag::assume_qualified(true)]);
     let edge = h.add(
         name("edge"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::makes().factory,
         &[jtag::tdo_edge(jtag::TdoEdge::Fall)],
         vec![],
     );
@@ -602,7 +590,7 @@ fn lost_input_reaches_jtag_and_is_declared_again() {
     );
     assert!(
         (of(&h, c, &[cjtag::FORMAT]).iter()).any(|i| i.end == Some(lost.start)
-            && i.cut == Some(escapement_tickwave_decode::Cut::Gap)
+            && i.cut == Some(escapement_tickwave_decode::CutBy::Gap)
             && i.status == Some(Status::Incomplete(cjtag::GAP_CUT))),
         "the gap cuts the format"
     );
@@ -749,10 +737,7 @@ fn after_sredge_oscan_bits_are_sampled_at_the_rise() {
     for p in of(&h, c, &[cjtag::PACKET]) {
         for s in [cjtag::NTDI_BITS, cjtag::TMS_BITS, cjtag::TDO_BITS] {
             for e in p.seq(s) {
-                let Observation::Wire(t) = e.at else {
-                    panic!("a packet element names no wire tick");
-                };
-                assert!(rises.contains(&t), "{t} is not a TCKC rise");
+                assert!(rises.contains(&e.at), "{} is not a TCKC rise", e.at);
             }
         }
     }
@@ -1893,7 +1878,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     };
     let (mut h, a) = cjtag_stack(few, &[cjtag::assume_qualified(true)]);
     let written = run_restored(&mut h, a[0], 1);
-    let restorers = [makes::edges::<Cjtag>().restorer, jtag::makes().restorer];
+    let restorers = [cjtag::factory(), jtag::factory()];
     for ((r, &x), w) in restorers.iter().zip(&a).zip(&written) {
         refuses_broken_states(r, h.settings(x), w);
     }
@@ -2104,7 +2089,7 @@ impl StackedDecoder for Notes {
     type State = ();
 
     fn definition() -> Definition {
-        let input = UpstreamDecl::new("in", Mode::Completed).with_kinds(["packet"]);
+        let input = UpstreamDecl::new("in", Mode::Whole).with_kinds(["packet"]);
         Definition::new("notes", 1, Schema::new(vec![KindDecl::new("cut")])).with_inputs([input])
     }
 
@@ -2126,11 +2111,10 @@ impl StackedDecoder for Notes {
 fn what_the_end_cuts_part_way_is_told_downstream() {
     let clear = |g: &Gen| {
         let mut h = Host::default();
-        let (def, input) = (cjtag::definition(), wire(g.wires(), None));
-        let c = add(&mut h, "cjtag", def, input, makes::edges::<Cjtag>(), &[]);
-        let def = std::sync::Arc::new(Notes::definition());
-        let input = InputSpec::Upstream(c);
-        let n = add(&mut h, "notes", def, input, makes::items::<Notes>(), &[]);
+        let (factory, input) = (cjtag::factory(), wire(g.wires(), None));
+        let c = add(&mut h, "cjtag", factory, input, &[]);
+        let (factory, input) = (Factory::items::<Notes>(), InputSpec::Upstream(c));
+        let n = add(&mut h, "notes", factory, input, &[]);
         h.run_until(|_| false).unwrap();
         of(&h, n, &[KindId(0)])[0].start
     };

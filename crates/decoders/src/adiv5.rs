@@ -24,15 +24,14 @@
 //! CSW write is taken as the MEM-AP took it, until a CSW read shows otherwise.
 
 use crate::swd;
-use escapement_tickwave_decode::contract::{Cut, Got, Item, Out, StackedDecoder, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, FieldId, FieldType, Id, InputId, KindDecl, KindId, Label, LinkDecl,
-    LinkId, LinkTo, Mode, Need, Notation, Reason, Ref, Schema, Setting, SettingDecl, SettingId,
-    Span, Status, Tick, UpstreamDecl, field, name,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Factory, FieldId, FieldType, Got, Id, InputId,
+    KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Out, Reason, Ref,
+    Schema, Setting, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick, UpstreamDecl, Val,
+    field, name,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 // ---- ADIv5 -------------------------------------------------------------------------------------
 
@@ -222,32 +221,8 @@ pub const FROM_JTAG_DP: InputId = InputId(1);
 pub const IDR: SettingId = SettingId(0);
 pub const IDR_NOT_GIVEN: i64 = -1;
 
-pub fn adi_definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("adiv5", 1, adi_schema())
-            .with_versions(3, 2)
-            .with_inputs([
-                ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
-                ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
-            ]
-            .map(|(from, about)| {
-                UpstreamDecl::new("transfers", Mode::Completed)
-                    .from([from])
-                    .with_kinds(["transfer"])
-                    .with_fields("transfer", TRANSFER_READS)
-                    .about(about)
-            }))
-            .with_settings(vec![
-                SettingDecl::list("idr", IDR_NOT_GIVEN..=0xFFFF_FFFF, 256, vec![])
-                    .label("APs' IDRs")
-                    .about(
-                        "Each AP's IDR where the recording starts, AP 0 first, until an IDR read \
-                         gives it; -1 for an AP left out.",
-                    )
-                    .notation(Notation::Hex)
-                    .entries("AP"),
-            ]),
-    )
+pub fn adi_factory() -> Factory {
+    Factory::items::<Adi>()
 }
 
 /// ADIv5's IDR setting, as a binding gives it: each AP's IDR from the start, AP 0 first.
@@ -336,7 +311,7 @@ struct Transfer {
     id: Id,
     start: Tick,
     end: Tick,
-    cut: Option<Why>,
+    cut: Option<CutBy>,
     ap: bool,
     read: bool,
     a: u8,
@@ -368,7 +343,7 @@ impl Transfer {
     }
 
     /// Sets `field` of `item` to its data, and gives the data where it is known.
-    fn give(&self, item: &mut Item<'_>, field: FieldId) -> Option<u32> {
+    fn give(&self, item: &mut Draft<'_>, field: FieldId) -> Option<u32> {
         let (word, span) = self.data?;
         match word {
             Some(w) => item.part(field, Val::Word(w.into()), span),
@@ -416,7 +391,29 @@ impl StackedDecoder for Adi {
     type State = Dp;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(adi_definition())
+        Definition::new("adiv5", 1, adi_schema())
+            .with_versions(3, 2)
+            .with_inputs([
+                ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
+                ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
+            ]
+            .map(|(from, about)| {
+                UpstreamDecl::new("transfers", Mode::Whole)
+                    .from([from])
+                    .with_kinds(["transfer"])
+                    .with_fields("transfer", TRANSFER_READS)
+                    .about(about)
+            }))
+            .with_settings(vec![
+                SettingDecl::list("idr", IDR_NOT_GIVEN..=0xFFFF_FFFF, 256, vec![])
+                    .label("APs' IDRs")
+                    .about(
+                        "Each AP's IDR where the recording starts, AP 0 first, until an IDR read \
+                         gives it; -1 for an AP left out.",
+                    )
+                    .notation(Notation::Hex)
+                    .entries("AP"),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {
@@ -467,18 +464,18 @@ impl StackedDecoder for Adi {
     /// A read awaiting its result is cut short, and SELECT isn't known in what comes next, until a
     /// SELECT write.
     fn cut(&self, s: &mut Dp, cut: Cut, _: Tick, out: &mut Out<'_>) {
-        let gap = cut.why == Why::Gap;
+        let gap = cut.by == CutBy::Gap;
         if let Some(p) = s.pending.take() {
             let cause = if gap { GAP_CUT } else { ENDS_UNREAD };
             let item = unread(&s.classes, p, out);
-            item.cut(cut.at, Status::Incomplete(cause), cut.why);
+            item.cut(cut.at, Status::Incomplete(cause), cut.by);
         }
         if let Some(id) = s.context.take() {
             let status = match gap {
                 true => Status::Incomplete(GAP_CUT),
                 false => Status::Complete,
             };
-            out.again(id).cut(cut.at, status, cut.why);
+            out.again(id).cut(cut.at, status, cut.by);
         }
         (s.select, s.blind) = (None, Some(LOST_SELECT));
     }
@@ -578,7 +575,7 @@ fn dp_access(s: &mut Dp, t: &Transfer, out: &mut Out<'_>) {
 }
 
 /// Closes a read with the data that `t` brought back. An IDR read of AP `idr` gives its class.
-fn complete(classes: &mut Classes, mut item: Item<'_>, idr: Option<u8>, t: &Transfer) {
+fn complete(classes: &mut Classes, mut item: Draft<'_>, idr: Option<u8>, t: &Transfer) {
     let value = t.give(&mut item, AP_VALUE);
     if let Some(ap) = idr {
         if let Some(v) = value {
@@ -591,7 +588,7 @@ fn complete(classes: &mut Classes, mut item: Item<'_>, idr: Option<u8>, t: &Tran
 }
 
 /// Read `p`, to close before its data came back: an IDR read takes the class known before it.
-fn unread<'a>(classes: &Classes, p: Pending, out: &'a mut Out<'_>) -> Item<'a> {
+fn unread<'a>(classes: &Classes, p: Pending, out: &'a mut Out<'_>) -> Draft<'a> {
     let mut item = out.again(p.id);
     if let Some(ap) = p.idr {
         item.set(AP_CLASS, class(classes, ap));
@@ -609,7 +606,7 @@ fn class(classes: &Classes, ap: u8) -> Val<'static> {
 }
 
 /// Links `item` to the SELECT write that its register's bank or AP is by.
-fn context_link(s: &Dp, item: &mut Item<'_>, link: LinkId) {
+fn context_link(s: &Dp, item: &mut Draft<'_>, link: LinkId) {
     if let Some((_, by)) = s.select {
         item.link(link, Ref::Own(by));
     }
@@ -738,17 +735,8 @@ pub fn mem_schema() -> Schema {
     .with_open_at_most(257)
 }
 
-pub fn mem_definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("mem-ap", 1, mem_schema())
-            .with_versions(2, 2)
-            .with_inputs([UpstreamDecl::new("accesses", Mode::Completed)
-                .from(["adiv5"])
-                .with_kinds(["ap-read", "ap-write"])
-                .with_fields("ap-read", ACCESS_READS)
-                .with_fields("ap-write", ACCESS_READS)
-                .about("ADIv5's AP reads and writes.")]),
-    )
+pub fn mem_factory() -> Factory {
+    Factory::items::<Mem>()
 }
 
 /// A System Control Space register's name, by its index in `SCS_NAMES`.
@@ -775,7 +763,7 @@ struct Access {
     id: Id,
     start: Tick,
     end: Tick,
-    cut: Option<Why>,
+    cut: Option<CutBy>,
     write: bool,
     reg: u32,
     /// Its data and where that is, or why the data is unknown.
@@ -859,7 +847,14 @@ impl StackedDecoder for Mem {
     type State = Memory;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(mem_definition())
+        Definition::new("mem-ap", 1, mem_schema())
+            .with_versions(2, 2)
+            .with_inputs([UpstreamDecl::new("accesses", Mode::Whole)
+                .from(["adiv5"])
+                .with_kinds(["ap-read", "ap-write"])
+                .with_fields("ap-read", ACCESS_READS)
+                .with_fields("ap-write", ACCESS_READS)
+                .about("ADIv5's AP reads and writes.")])
     }
 
     fn bind(_: &Bound) -> Self {
@@ -915,21 +910,21 @@ impl StackedDecoder for Mem {
 
     /// Every AP's TAR and CSW are unknown after it.
     fn cut(&self, s: &mut Memory, cut: Cut, _: Tick, out: &mut Out<'_>) {
-        let gap = cut.why == Why::Gap;
+        let gap = cut.by == CutBy::Gap;
         for w in std::mem::take(&mut s.aps)
             .into_values()
             .filter_map(|ap| ap.wide)
         {
             let cause = if gap { MEM_GAP_CUT } else { MEM_ENDS };
             let status = Status::Incomplete(cause);
-            out.again(w.id).cut(cut.at, status, cut.why);
+            out.again(w.id).cut(cut.at, status, cut.by);
         }
         if let Some(id) = s.context.take() {
             let status = match gap {
                 true => Status::Incomplete(MEM_GAP_CUT),
                 false => Status::Complete,
             };
-            out.again(id).cut(cut.at, status, cut.why);
+            out.again(id).cut(cut.at, status, cut.by);
         }
         s.no_tar = LOST_TAR;
     }

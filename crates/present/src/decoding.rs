@@ -277,8 +277,6 @@ pub struct Running {
     /// Each wire analysis's window chains, by the lane of its wire analysis.
     pub chains: Vec<Chains>,
     pub recording: Arc<Recording>,
-    /// A wire decoder's window of input, in ticks.
-    window: Tick,
     /// The recording's digital channels, by name: what a wire port can read.
     pub channels: Vec<String>,
     budget: usize,
@@ -470,18 +468,16 @@ impl Running {
         generators: Vec<String>,
     ) -> Result<Self, String> {
         let recording = open().map_err(|e| e.to_string())?;
-        let window = recipe::window(&recording);
         let head = Record::head(&recording);
-        // A window from the record's checkpoints takes every turn until it settles, rather than
+        // A window from the record's checkpoints takes every step until it settles, rather than
         // sharing them with the forward pass of a chain the record doesn't give. Set wherever the
         // head reads, the record current or not: it changes how soon a window draws, nothing
         // that draws.
-        let mut host = HostOptions::filling();
+        let mut host = HostOptions::default();
         if let Ok(Some(_)) = &head {
-            host.window_turns = usize::MAX;
+            host.window_steps = usize::MAX;
         }
-        let b =
-            (recipe.bind(registry, &recording, window, &[], host)).map_err(|e| e.to_string())?;
+        let b = (recipe.bind(registry, &recording, &[], host)).map_err(|e| e.to_string())?;
         let channels = (recording.channels().iter())
             .filter(|c| matches!(c.kind, ChannelKind::Digital))
             .map(|c| c.name.clone())
@@ -491,7 +487,6 @@ impl Running {
             lanes: Vec::with_capacity(b.analyses.len()),
             chains: vec![],
             recording,
-            window,
             channels,
             budget: options.checkpoint_budget,
             ladders: options.ladders,
@@ -730,14 +725,8 @@ impl Running {
     /// of its own that decodes nothing. The decode as it runs is left as it is. Else the ids in
     /// an order each comes after the one it reads.
     pub fn check(&self, to: &Recipe) -> Result<Vec<String>, String> {
-        let b = (to.bind(
-            &self.registry,
-            &self.recording,
-            self.window,
-            &[],
-            HostOptions::default(),
-        ))
-        .map_err(|e| e.to_string())?;
+        let b = (to.bind(&self.registry, &self.recording, &[], HostOptions::default()))
+            .map_err(|e| e.to_string())?;
         Ok((b.analyses.iter())
             .map(|a| b.host.name(a.id).to_owned())
             .collect())
@@ -807,18 +796,6 @@ impl Running {
             (true, Some(o)) => o.top(),
             _ => l.tally.top(),
         }
-    }
-
-    /// An older decoder anywhere upstream can supply an extent as an observed end.
-    pub fn legacy_ends(&self, k: usize) -> bool {
-        let mut lane = self.lanes.get(k);
-        while let Some(l) = lane {
-            if !self.host.definition(l.id).contract.states_cuts() {
-                return true;
-            }
-            lane = l.reads.and_then(|i| self.lanes.get(i));
-        }
-        false
     }
 
     /// Where lane `k`'s result comes from: the record, where it gives the lane's chain whole, else
@@ -1081,15 +1058,8 @@ impl Running {
         let whole: Vec<bool> = (self.lanes.iter())
             .map(|l| self.host.finished(l.id).is_some())
             .collect();
-        let a = (planned.add(
-            &mut self.host,
-            registry,
-            &self.recording,
-            &bound,
-            self.window,
-            &[],
-        ))
-        .map_err(|e| e.to_string())?;
+        let a = (planned.add(&mut self.host, registry, &self.recording, &bound, &[]))
+            .map_err(|e| e.to_string())?;
         self.lane(a)?;
         let k = self.lanes.len() - 1;
         let root = self.lanes[k].root;
@@ -1598,12 +1568,11 @@ impl Running {
                 None => from = Tick::MIN,
             }
         }
-        // Two host windows past the span: the run's frontier passes the span's end in the
-        // first, and in the same turn it asks for the next, which the host reads too.
+        // Twice as far past the span as the host reads at first: its frontier passes the span's end
+        // there, or it reads as far again.
         let map = lane.map;
-        let past =
-            map.first_at(map.origin().saturating_add(self.window)) - map.first_at(map.origin());
-        let until = span.end.saturating_add(past.max(1).saturating_mul(2));
+        let past = self.host.reads_past(lane.id);
+        let until = span.end.saturating_add(past.saturating_mul(2));
         let (a, b) = (map.axis_saturating(from), map.axis_saturating(until));
         let name = self.host.name(lane.id);
         let table = self.recipe.analyses.iter().find(|t| t.id == name);
@@ -2079,7 +2048,7 @@ pub fn on_channels(
         return on;
     };
     for a in &mut on.analyses {
-        let Some(def) = registry.find(&a.decoder, a.version).map(|e| &e.definition) else {
+        let Some(def) = registry.find(&a.decoder, a.version).map(|e| e.definition()) else {
             continue;
         };
         let Some(port) = clock_port(def) else {
@@ -2560,10 +2529,10 @@ impl Running {
         for (k, lane) in self.lanes.iter().enumerate() {
             let read = self.host.definition(lane.id);
             for (e, entry) in registry.decoders.iter().enumerate() {
-                let Some(port) = settings::reads(&entry.definition, read) else {
+                let Some(port) = settings::reads(entry.definition(), read) else {
                     continue;
                 };
-                let d = &entry.definition;
+                let d = entry.definition();
                 let one = Planned {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),
@@ -2746,7 +2715,7 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::{Definition, InputDecl, SettingDecl, TickLength, Time};
+    use escapement_tickwave_decode::{Definition, SettingDecl, TickLength, Time};
 
     #[test]
     fn a_window_charges_each_frame_once_and_admits_the_limit() {
@@ -2833,39 +2802,6 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
             Arc::new(std::fs::read(path).unwrap());
         let cache = escapement_tickwave_view::Cache::new(1 << 20);
         Ok(Arc::new(Recording::open(bytes, cache)?))
-    }
-
-    #[test]
-    fn a_legacy_end_warning_follows_the_chain() {
-        let sessions = r#"[[decode]]
-id = "sessions"
-decoder = "swd-sessions"
-version = 1
-inputs = { transfers = { analysis = "wire" } }
-"#;
-        let recipe = Recipe::parse(&format!("{WIRE}{sessions}")).unwrap();
-        for (older, expected) in [
-            ("", [false, false]),
-            ("swd", [true, true]),
-            ("swd-sessions", [false, true]),
-        ] {
-            let mut registry = escapement_tickwave_decoders::recipe::registry();
-            for entry in &mut registry.decoders {
-                if entry.definition.name == older {
-                    let older = Arc::make_mut(&mut entry.definition);
-                    older.contract.minor = 1;
-                    // One of that contract doesn't name the fields it reads.
-                    for input in &mut older.inputs {
-                        if let InputDecl::Upstream(up) = input {
-                            up.fields.clear();
-                        }
-                    }
-                }
-            }
-            let r =
-                Running::bind(&swd_open, &registry, &recipe, &DecodeOptions::default()).unwrap();
-            assert_eq!([r.legacy_ends(0), r.legacy_ends(1)], expected, "{older}");
-        }
     }
 
     /// A tally kept to a span counts the items that start in it alone, as many as one of the
@@ -3133,7 +3069,7 @@ inputs = { transfers = { analysis = "wire" } }
         ] {
             assert_eq!(clock_port(&wire(ports)), clock, "{ports:?}");
         }
-        let upstream = UpstreamDecl::new("TCK", Mode::Completed);
+        let upstream = UpstreamDecl::new("TCK", Mode::Whole);
         let reads = Definition::new("r", 1, Schema::new(vec![]))
             .with_ports([PortDecl::new("TCK")])
             .with_inputs([InputDecl::Upstream(upstream)]);

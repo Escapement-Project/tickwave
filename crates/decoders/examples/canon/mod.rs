@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 use escapement_tickwave_decode::{
-    AnalysisId, Definition, FieldType, Host, Id, Item, Observation, Ref, Status, Tick, Value,
+    AnalysisId, Definition, FieldType, Host, Id, Item, Ref, Status, Tick, Value,
 };
 
 pub fn fnv(lines: &[String]) -> u64 {
@@ -117,14 +117,7 @@ impl Names<'_> {
                 .map_or("?", |q| &q.name);
             out += &format!(" {n}:[");
             for e in els {
-                let at = match e.at {
-                    Observation::Wire(t) => format!("w{t}"),
-                    Observation::Upstream { id, seq, index } => {
-                        format!("u{}/{}/{index}", self.other(&Ref::Upstream(id)), seq.0)
-                    }
-                    _ => "?".into(),
-                };
-                out += &format!("{}{at}|{}..{},", e.value, e.cell.start, e.cell.end);
+                out += &format!("{}w{}|{}..{},", e.value, e.at, e.cell.start, e.cell.end);
             }
             out += "]";
         }

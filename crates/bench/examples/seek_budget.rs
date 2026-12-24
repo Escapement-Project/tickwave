@@ -28,7 +28,6 @@ use std::time::Instant;
 use escapement_tickwave_bench::{
     CJTAG_WIRES_HZ, SWD_WIRES_HZ, cjtag_wires, digital_declaration, digital_file, swd_wires,
 };
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     AnalysisId, Host, InputSpec, Keeping, Span, Status, Tick, Value, WindowId, name,
     wire::WireSource,
@@ -143,45 +142,34 @@ fn stack(
     if kind == Workload::Cjtag {
         let c = h.add(
             name("cjtag"),
-            cjtag::definition(),
+            cjtag::factory(),
             wire,
-            run::edges::<cjtag::Cjtag>().factory,
             &[cjtag::assume_qualified(true)],
             vec![],
         )?;
         let j = h.add(
             name("jtag"),
-            jtag::definition(),
+            jtag::factory(),
             InputSpec::Upstream(c),
-            jtag::makes().factory,
             &[],
             vec![],
         )?;
         lanes.extend([c, j]);
     } else {
-        let s = h.add(
-            name("swd"),
-            swd::definition(),
-            wire,
-            run::edges::<swd::Swd>().factory,
-            &[],
-            vec![],
-        )?;
+        let s = h.add(name("swd"), swd::factory(), wire, &[], vec![])?;
         lanes.push(s);
         if kind == Workload::Stack {
             let a = h.add(
                 name("adi"),
-                adiv5::adi_definition(),
+                adiv5::adi_factory(),
                 InputSpec::Upstream(s),
-                run::items::<adiv5::Adi>().factory,
                 &[],
                 vec![],
             )?;
             let m = h.add(
                 name("mem"),
-                adiv5::mem_definition(),
+                adiv5::mem_factory(),
                 InputSpec::Upstream(a),
-                run::items::<adiv5::Mem>().factory,
                 &[],
                 vec![],
             )?;

@@ -15,15 +15,14 @@
 //! session has closed.
 
 use crate::swd;
-use escapement_tickwave_decode::contract::{Cut, Got, Out, StackedDecoder, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId,
-    LinkTo, Measure, Mode, Notation, Ref, Schema, SettingDecl, SettingId, Span, Status, Tick,
-    TickLength, Time, UpstreamDecl, field, grouped, name,
+    Bound, Cause, Cut, CutBy, Definition, Factory, FieldId, FieldType, Got, Id, KindDecl, KindId,
+    Label, LinkDecl, LinkId, LinkTo, Measure, Mode, Notation, Out, Ref, Schema, SettingDecl,
+    SettingId, Span, StackedDecoder, Status, Tick, TickLength, Time, UpstreamDecl, Val, field,
+    grouped, name,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 pub const SESSION: KindId = KindId(0);
 pub const GROUP: KindId = KindId(1);
@@ -245,33 +244,8 @@ const REQUEST_BITS: usize = 0;
 const DATA_BITS: usize = 1;
 const PARITY_BITS: usize = 2;
 
-pub fn definition() -> Arc<Definition> {
-    let mut transfers = UpstreamDecl::new("transfers", Mode::Pieces)
-        .from(["swd"])
-        .with_kinds(["transfer", "wait", "fault", "no-ack", "bad-ack", "parity"])
-        .with_fields("transfer", READS)
-        .with_fields("bad-ack", ["dir", "port", "a", "ack"])
-        .with_sequences(READS_BITS)
-        .about("SWD's transfers, with their bits, and their errors.");
-    for error in ["wait", "fault", "no-ack", "parity"] {
-        transfers = transfers.with_fields(error, ["dir", "port", "a"]);
-    }
-    Arc::new(
-        Definition::new("swd-sessions", 1, schema())
-            .with_versions(3, 2)
-            .with_inputs([transfers])
-            .with_settings(vec![
-                SettingDecl::time("pause", Time::ms(20))
-                    .label("Pause between sessions")
-                    .about("A pause between transfers longer than this ends a session."),
-                SettingDecl::time("stretch", Time::ns(4))
-                    .label("Data stretch")
-                    .about(
-                        "How much longer than its group's typical data period a data period runs \
-                         to be a stretch.",
-                    ),
-            ]),
-    )
+pub fn factory() -> Factory {
+    Factory::items::<Sessions>()
 }
 
 /// What SWD's items so far leave: the session open, and the errors of the transfer to come, which SWD
@@ -329,7 +303,30 @@ impl StackedDecoder for Sessions {
     type State = Open;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        let mut transfers = UpstreamDecl::new("transfers", Mode::Parts)
+            .from(["swd"])
+            .with_kinds(["transfer", "wait", "fault", "no-ack", "bad-ack", "parity"])
+            .with_fields("transfer", READS)
+            .with_fields("bad-ack", ["dir", "port", "a", "ack"])
+            .with_sequences(READS_BITS)
+            .about("SWD's transfers, with their bits, and their errors.");
+        for error in ["wait", "fault", "no-ack", "parity"] {
+            transfers = transfers.with_fields(error, ["dir", "port", "a"]);
+        }
+        Definition::new("swd-sessions", 1, schema())
+            .with_versions(3, 2)
+            .with_inputs([transfers])
+            .with_settings(vec![
+                SettingDecl::time("pause", Time::ms(20))
+                    .label("Pause between sessions")
+                    .about("A pause between transfers longer than this ends a session."),
+                SettingDecl::time("stretch", Time::ns(4))
+                    .label("Data stretch")
+                    .about(
+                        "How much longer than its group's typical data period a data period runs \
+                         to be a stretch.",
+                    ),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {
@@ -370,9 +367,9 @@ impl StackedDecoder for Sessions {
             return;
         };
         // A pause the input proves before it ends closes the session as a later transfer would.
-        let (status, why) = match cut.why {
+        let (status, why) = match cut.by {
             _ if clear.saturating_sub(open.end) > self.pause => (Status::Complete, None),
-            Why::Gap => (Status::Incomplete(GAP_CUT), Some(cut.why)),
+            CutBy::Gap => (Status::Incomplete(GAP_CUT), Some(cut.by)),
             why => (Status::Complete, Some(why)),
         };
         self.close(s, status, why, out);
@@ -509,7 +506,7 @@ impl Sessions {
     }
 
     /// Closes the session open and its groups, with their counts and clocks.
-    fn close(&self, s: &mut Open, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close(&self, s: &mut Open, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
         let Some(s) = s.session.take() else {
             return;
         };
