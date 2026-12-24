@@ -509,11 +509,12 @@ enum RateItem {
     /// It opens at the next fall.
     Due,
     /// It's open from tick `from`, and covers so many bytes, breaks and glitches, and the falls
-    /// inside those bytes that are surely bytes.
+    /// inside those bytes that are surely bytes. No falls once a byte whose start is proven has a
+    /// framing error: the rate given may misread the others too, with no error to show for it.
     Open {
         from: Tick,
         covers: u8,
-        falls: Falls,
+        falls: Option<Falls>,
     },
     Closed,
 }
@@ -724,7 +725,7 @@ impl Uart {
                     && state::tick(from)
                     && from <= l.next
                     && covers < COVERED
-                    && falls.of_frames(covers.into())
+                    && falls.is_none_or(|f| f.of_frames(covers.into()))
             }
         }
     }
@@ -863,7 +864,7 @@ impl Uart {
         self.line.rate = RateItem::Open {
             from: at,
             covers: 0,
-            falls: Falls::default(),
+            falls: Some(Falls::default()),
         };
         let id = Id::new(RATE, at);
         out.open(id, None, at);
@@ -906,7 +907,7 @@ impl Uart {
         };
         self.line.rate = RateItem::Closed;
         let id = Id::new(RATE, from);
-        if let (Some(given), Some(tick)) = (self.given, self.tick)
+        if let (Some(given), Some(tick), Some(falls)) = (self.given, self.tick, falls)
             && falls.count > 0
         {
             let (rate, off) = falls.rate(tick);
@@ -1007,6 +1008,12 @@ impl Uart {
             out.open(error, Some(id), f.start);
             out.close_with(error, end, Status::Complete, cut);
         }
+        if let RateItem::Open { falls, .. } = &mut self.line.rate
+            && error == Some(FRAMING)
+            && self.line.proven
+        {
+            *falls = None;
+        }
         let status = match cut {
             Some(Cut::Gap) if !whole => Status::Incomplete(GAP_CUT),
             Some(_) if !whole => Status::Incomplete(END_CUT),
@@ -1014,7 +1021,10 @@ impl Uart {
         };
         out.close_with(id, end, status, cut);
         // A frame that began on a data bit may hold an idle, and its falls lie anywhere after one.
-        if let (RateItem::Open { falls, .. }, Some(after)) = (&mut self.line.rate, f.fall)
+        if let RateItem::Open {
+            falls: Some(falls), ..
+        } = &mut self.line.rate
+            && let Some(after) = f.fall
             && self.line.proven
             && whole
             && !low
@@ -1402,20 +1412,22 @@ mod tests {
             },
             ..idle()
         };
-        for l in [open(200, 0, Falls::default()), open(200, 31, FALLS)] {
+        let falls = |falls| open(200, 31, Some(falls));
+        for l in [open(200, 0, None), falls(Falls::default()), falls(FALLS)] {
             holds(&l).unwrap();
         }
         refused(
             "a rate item",
             [
-                open(200, 32, FALLS),
-                open(200, 2, FALLS),
-                open(200, 3, Falls { bits: 37, ..FALLS }),
-                open(200, 3, Falls { bits: 2, ..FALLS }),
-                open(1001, 3, FALLS),
+                open(200, 32, None),
+                open(200, 32, Some(FALLS)),
+                open(200, 2, Some(FALLS)),
+                open(200, 3, Some(Falls { bits: 37, ..FALLS })),
+                open(200, 3, Some(Falls { bits: 2, ..FALLS })),
+                open(1001, 3, Some(FALLS)),
                 Line {
                     level: None,
-                    ..open(200, 3, FALLS)
+                    ..open(200, 3, Some(FALLS))
                 },
             ],
         );
