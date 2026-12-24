@@ -239,7 +239,7 @@ least 8 periods joins the group of its median period. The session's label gives 
 groups' shares of its periods, those of 1% or more: "Bursts at 33 ns 40%, 53 ns 20%, 100 ns 15%,
 200 ns 15% of the periods". Each group of at least the setting `share`, a percent with up to 2
 decimal places, 2% by default, has an example: the first run of 32 periods or more each at most
-twice the group's period, up to 64 of them, among a burst's first 4,096 periods; else its longest
+twice the group's period, up to 64 of them, among a burst's first 4,096 rises; else its longest
 burst's first 64. Its label gives the group's most common lengths, "Bursts at 33 ns: 33 ns 90%, 53
 ns 5%, 73 ns 3% of their 20,000 periods", and its measure the rate on the clock.
 
@@ -289,26 +289,14 @@ recording. The clock's `share` and the UART's `baud` are each a whole number or 
 
 ## State as data
 
-SWD has output version 4 and state version 3, `swd-sessions` 3 and 2, the clock 3 and 1, the UART 1
-and 1, and every other decoder here 2 and 1.
+SWD has output version 4 and state version 3, JTAG-DP and MEM-AP 2 and 2, the UART 1 and 1, and every
+other decoder here 3 and 2.
 
-The UART, SWD and `swd-sessions` are written against `escapement_tickwave_decode::contract`. The
-host writes the type each names as its `State`, in postcard's encoding, with maps in key order. It
-holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only what it
-would panic on: a turnaround outside 1 to 4 cycles, clock rises out of order, or falls that no
-UART's frames give. SWD's state is the largest, as it looks 160 clock rises ahead.
-
-The others take turns, and each writes a struct that mirrors its state, with maps in key order and
-no `usize`. A clock burst's rises go as differences. Each decoder's `restorer` makes a decoder from
-those bytes. It refuses what the decoder's own steps never leave: a length past a bound it keeps,
-such as a scan's head of bits, and a value past the range its steps keep, such as cJTAG's count of
-zero-bit scans. It refuses a tick more than 2^60 from 0, and a count past 2^53, alone or added up
-with the others the decoder sums it with.
-
-ADIv5 and MEM-AP are here both ways. A decoder on the contract can't stack on one that takes turns,
-and JTAG-DP does, so `recipe::registry` binds those of `adiv5::turns` for now. The ones in `adiv5`
-give the same items, but for a context item of no length where two gaps meet or where a gap runs to
-the recording's end. So ADIv5's has output version 3 and state version 2, and MEM-AP's 2 and 2.
+The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
+order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
+what it would panic on, such as a turnaround outside 1 to 4 cycles, a scan's bits that don't fit its
+length, or more zero-bit scans than cJTAG counts. SWD's state is the largest, as it looks 160 clock
+rises ahead.
 
 `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session` and
 `clock` and the UART's `rate`.

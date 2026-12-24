@@ -59,8 +59,18 @@ a link.
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 
-The decode records that 0.3.0 wrote of SWD, of its sessions and of clocks are stale, and a view decodes
-those chains from the recording's start. `tickwave decode --record` writes them anew.
+A cJTAG Check Packet that resets the controller ends its control level and its scan format on the
+tracks, as a reset escape does. JTAG on cJTAG takes the reset too. It goes to Test-Logic-Reset, or
+to Run-Test/Idle where the controller comes up offline, and a scan the reset interrupts says so. It
+went on from the state before the reset. Each of its bits shows the time it was read at, where it
+said "from upstream".
+
+A window over JTAG stops once nothing more starts in it, whatever is stacked on JTAG. A TAP state
+that runs on past the window shows no end until a window reads as far as its end. An exact window
+read on for that end where JTAG-DP was stacked on JTAG.
+
+The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
+`tickwave decode --record` writes them anew.
 
 For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
 edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
@@ -68,11 +78,13 @@ what `Host::add` takes of one. `Host::stopped` says where and why the host stopp
 broke a rule, and `Host::left_open` which items it closed for one. `Got::heading` gives the label of
 an item a decoder reads. Decoders that take turns run as before, and can stack on these.
 
-For Rust hosts, `swd::Swd`, `uart::Uart`, `sessions::Sessions`, `adiv5::Adi` and `adiv5::Mem` are
-written against `contract`, so `run::edges::<swd::Swd>()` makes what `Swd::factory` and
-`Swd::restorer` did, and likewise for the others. `adiv5::turns` has the ADIv5 and MEM-AP that take
-turns, for a stack on JTAG-DP. SWD's `Recogniser`, `Track`, `Transfer`, `Rise` and `BadSetting` are
-gone.
+For Rust hosts, the reference decoders are all written against `contract`, so
+`run::edges::<swd::Swd>()` makes what `Swd::factory` and `Swd::restorer` did, and likewise for the
+others: `run::frames` for the UART, `run::edges` for `cjtag::Cjtag` and `clock::Clock`, and
+`run::items` for those stacked on another. `jtag::makes()` makes JTAG, on the wire or on cJTAG. What
+each was built from is gone from their modules: SWD's `Recogniser`, `Track`, `Transfer`, `Rise` and
+`BadSetting`, JTAG's `Tap`, `Clocked` and `Inputs`, and cJTAG's `Oscan`, `Lines`, `Change`, `Feed`
+and `JtagOnCjtag`.
 
 ## v0.3.0
 
