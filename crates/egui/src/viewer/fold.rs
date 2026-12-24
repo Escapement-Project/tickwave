@@ -927,6 +927,21 @@ mod tests {
         panic!("it never happened");
     }
 
+    /// Asks `ask(8)` of a viewer that keeps no reads, and holds the fold at the first read of the
+    /// slice after its first `slices`. That slice has more to read: a cancel raised during a
+    /// slice's last read comes too late to cut it short. The ask's generation.
+    fn held_after(viewer: &Viewer, gate: &Gate, slices: u64) -> u64 {
+        gate.close();
+        let generation = viewer.fold(Some(ask(8)));
+        let held = |_: &Viewer| gate.left() == Some(0) && gate.holding() == 1;
+        until(viewer, held);
+        while viewer.fold_counts().slices < slices {
+            gate.pass(1);
+            until(viewer, held);
+        }
+        generation
+    }
+
     /// D is high over every window, so each of the 40 occurrences marks the high rail, the top
     /// pixel row, in all 8 columns: 40 of 40 is the darkest shade, 255, and the rows under it are
     /// empty. The counts at a pixel say the same.
@@ -1053,7 +1068,7 @@ mod tests {
         }
     }
 
-    /// A fold of 100,000 occurrences, every read slowed and none kept, runs a slice at a time:
+    /// A fold of 100,000 occurrences, no read kept, runs a slice at a time:
     /// a query asked while a slice runs lands as that slice ends, before the next, and long
     /// before the fold ends. Its texture is uploaded once whole and then by the rows that
     /// changed, and what egui hands its painter ends as the counts' shades: the high rail, D
@@ -1064,19 +1079,13 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let _opens = Opens(Arc::clone(&gate));
         let viewer = opened(&ctx, 100_000, &gate, false);
-        gate.slow(100);
-        viewer.fold(Some(ask(8)));
-        until(&viewer, |v| v.fold_counts().slices >= 2);
-        // Held in a slice's read, so no slice ends while the query is asked.
-        gate.close();
-        until(&viewer, |_| gate.holding() >= 1);
+        held_after(&viewer, &gate, 2);
         let asked = viewer.fold_counts().slices;
         viewer.request(request(100_000));
         gate.open();
         let texture =
             |v: &Viewer| (v.folding().image).and_then(|i| i.textures[0].as_ref().map(|t| t.id()));
         let first = texture(&viewer).expect("a texture after two slices");
-        gate.slow(0);
         settle(&viewer);
         assert_eq!(texture(&viewer), Some(first), "the same texture, updated");
         let (shown, partials) = painted(&ctx, first);
@@ -1103,15 +1112,9 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let _opens = Opens(Arc::clone(&gate));
         let viewer = opened(&ctx, 100_000, &gate, false);
-        // Slowed, so the fold is still under way as the gate closes.
-        gate.slow(100);
-        let first = viewer.fold(Some(ask(8)));
-        until(&viewer, |v| v.fold_counts().slices >= 1);
-        gate.close();
-        until(&viewer, |_| gate.holding() >= 1);
+        let first = held_after(&viewer, &gate, 1);
         let second = viewer.fold(Some(ask(4)));
         assert!(second > first);
-        gate.slow(0);
         gate.open();
         settle(&viewer);
         let counts = viewer.fold_counts();
@@ -1207,11 +1210,9 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let _opens = Opens(Arc::clone(&gate));
         let viewer = opened(&ctx, 100_000, &gate, false);
-        gate.slow(100);
-        viewer.fold(Some(ask(8)));
-        until(&viewer, |v| v.fold_counts().slices >= 1);
+        held_after(&viewer, &gate, 1);
         viewer.panic_fold_slices();
-        gate.slow(0);
+        gate.open();
         until(&viewer, |v| v.folding().state.error.is_some());
         settle(&viewer);
         let f = viewer.folding();

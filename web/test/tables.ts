@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import type { PeriodStats, SourceEdges } from "../src/readouts.ts";
 
 export interface Row {
   readonly fn: string;
@@ -97,3 +98,30 @@ export function runTable(name: string, calls: Record<string, Call>, only?: reado
 
 /** A `[num, den]` as a Ratio. */
 export const ratio = ([num, den]: [number, number]) => ({ num, den });
+
+/** Period figures as a table writes them, by their Rust names. */
+interface StatsRow {
+  readonly count: number;
+  readonly source_median: number | null;
+  readonly source_min: number;
+  readonly source_max: number;
+  readonly used: number;
+  readonly runs: number;
+  readonly source_span: number;
+}
+
+/** Period figures as a row gives them. */
+export function statsRow(s: PeriodStats | null): StatsRow | null {
+  return s && { count: s.count, source_median: s.sourceMedian, source_min: s.sourceMin, source_max: s.sourceMax, used: s.used, runs: s.runs, source_span: s.sourceSpan };
+}
+
+/** The period figures a row reads: the row before's result, or its own `stats`. */
+export function statsOf(a: { stats?: StatsRow }, before: unknown): PeriodStats {
+  const s = (before ?? a.stats) as StatsRow;
+  return { count: s.count, sourceMedian: s.source_median, sourceMin: s.source_min, sourceMax: s.source_max, used: s.used, runs: s.runs, sourceSpan: s.source_span };
+}
+
+/** A row's edges in their source's ticks, `m` 1 where it gives none. */
+export function sourceEdgesOf(a: Row["args"]): SourceEdges {
+  return { level: a.level, ticks: a.ticks, gapEnds: a.gap_ends ?? [], m: ratio(a.m ?? [1, 1]) };
+}

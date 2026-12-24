@@ -6,46 +6,90 @@
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::Ratio;
 
 use crate::cache::Reading;
 use crate::columns::{AnalogOverview, DigitalOverview, Edges, Samples};
 use crate::js;
-use crate::readouts::{format_count, format_interval, format_rate};
+use crate::readouts::{
+    format_count, format_part_interval, format_source_interval, format_source_rate,
+};
 use crate::recording::{Error, Place, Recording};
 use crate::runs::{Runs, sample_at_or_before};
 use crate::shade::{counts, duty_share};
-use crate::spans::{ChannelPlace, known_spans};
+use crate::spans::{ChannelPlace, Tick};
+
+/// How a digital channel's edges in hand work back to its source's ticks, which its figures count.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceTicks<'a> {
+    pub map: Mapping,
+    /// Each edge's source tick, where two of them can share an axis tick (`Mapping::shares_ticks`).
+    pub ticks: Option<&'a [i64]>,
+}
+
+impl SourceTicks<'_> {
+    /// Edge `k` of `edges`, whose source ticks these are.
+    fn tick(&self, edges: &[i64], k: usize) -> Tick {
+        Tick::of(&self.map, edges[k], self.ticks.map(|source| source[k]))
+    }
+}
 
 /// The ticks where a channel's level is known, `start..end`: every edge lies after `start`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Known {
-    pub start: i64,
-    pub end: i64,
+    pub start: Tick,
+    pub end: Tick,
 }
 
-/// The span of channel `c`'s data around `tick`, between the gaps either side; the whole of it
-/// without a tick, or where no span holds it.
-pub fn known_span(c: &ChannelPlace, tick: Option<i64>) -> Known {
-    let held = tick.and_then(|t| {
-        (known_spans(c, i64::MIN, i64::MAX).into_iter()).find(|s| s.start <= t && t < s.end)
-    });
-    match held {
-        Some(s) => Known {
-            start: s.start,
-            end: s.end,
-        },
-        None => Known {
-            start: c.start(),
-            end: c.end(),
-        },
+impl Known {
+    /// The first axis tick past `start` that can hold an edge: `start`'s own, where two source ticks
+    /// can share it.
+    fn first_edge(&self, map: &Mapping) -> i64 {
+        self.start.axis + i64::from(!map.shares_ticks())
     }
+}
+
+/// The span of digital channel `c`'s data around `tick`, between the gaps either side; the whole
+/// of it without a tick, or where no span holds it. None for an analog channel.
+pub fn known_span(c: &ChannelPlace, tick: Option<i64>) -> Option<Known> {
+    let ChannelPlace::Digital {
+        start,
+        end,
+        gaps,
+        map,
+        source,
+    } = *c
+    else {
+        return None;
+    };
+    // The gap before the tick and the one after.
+    let (before, after) = match tick.filter(|t| (start..end).contains(t)) {
+        Some(t) => {
+            let k = gaps.partition_point(|g| g.to <= t);
+            match gaps.get(k) {
+                Some(g) if g.from <= t => (None, None),
+                after => (k.checked_sub(1), after.map(|_| k)),
+            }
+        }
+        None => (None, None),
+    };
+    Some(Known {
+        start: match before {
+            Some(k) => Tick::of(&map, gaps[k].to, source.map(|s| s.gaps[k].to)),
+            None => Tick::of(&map, start, source.map(|s| s.start)),
+        },
+        end: match after {
+            Some(k) => Tick::of(&map, gaps[k].from, source.map(|s| s.gaps[k].from)),
+            None => Tick::of(&map, end, source.map(|s| s.end)),
+        },
+    })
 }
 
 /// Where a pulse's edge is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdgeAt {
-    Tick(i64),
+    Tick(Tick),
     /// There is none: the pulse runs from where the channel's level is first known, or to its
     /// end.
     Open,
@@ -54,8 +98,17 @@ pub enum EdgeAt {
 }
 
 impl EdgeAt {
-    /// The edge's tick, None where it is open or unread.
+    /// The edge's tick on the axis, None where it is open or unread.
     pub fn tick(self) -> Option<i64> {
+        self.place().map(|t| t.axis)
+    }
+
+    /// Its source tick, None where it is open or unread.
+    pub fn source(self) -> Option<i64> {
+        self.place().map(|t| t.source)
+    }
+
+    fn place(self) -> Option<Tick> {
         match self {
             Self::Tick(t) => Some(t),
             Self::Open | Self::Unread => None,
@@ -75,21 +128,28 @@ pub struct Pulse {
     pub next: EdgeAt,
 }
 
-/// The pulse at `tick` from edges read over [from, to), which hold `tick`. An edge at a tick is
-/// where the new level starts.
-pub fn pulse_from_edges(e: &Edges, from: i64, to: i64, known: Known, tick: i64) -> Pulse {
+/// The pulse at `tick` from edges read over [from, to), which hold `tick`, and their source ticks.
+/// An edge at a tick is where the new level starts.
+pub fn pulse_from_edges(
+    e: &Edges,
+    source: SourceTicks,
+    from: i64,
+    to: i64,
+    known: Known,
+    tick: i64,
+) -> Pulse {
     let t = e.ticks;
     // The edges at or before the tick.
     let i = t.partition_point(|&x| x <= tick);
     let level = e.level ^ (i % 2 == 1);
     let start = match i {
-        0 if from <= known.start + 1 => EdgeAt::Open,
+        0 if from <= known.first_edge(&source.map) => EdgeAt::Open,
         0 => EdgeAt::Unread,
-        _ => EdgeAt::Tick(t[i - 1]),
+        _ => EdgeAt::Tick(source.tick(t, i - 1)),
     };
     let after = |k: usize| match t.get(k) {
-        Some(&x) => EdgeAt::Tick(x),
-        None if to >= known.end => EdgeAt::Open,
+        Some(_) => EdgeAt::Tick(source.tick(t, k)),
+        None if to >= known.end.axis => EdgeAt::Open,
         None => EdgeAt::Unread,
     };
     let end = after(i);
@@ -126,31 +186,31 @@ pub struct PulseFigures {
     pub duty: Option<String>,
 }
 
-/// A pulse's figures, an unread edge read as open. Widths are whole ticks; a rate and a duty
-/// carry the digits the ticks support. `step` is the ticks one tick of the channel's source
-/// spans, its `m`.
-pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, step: Ratio) -> PulseFigures {
+/// A pulse's figures, an unread edge read as open, from its edges' source ticks. Widths are whole
+/// ones; a rate and a duty carry the digits they support. `m` is how many of the recording's ticks
+/// one of the source's lasts.
+pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, m: Ratio) -> PulseFigures {
     let level = if p.level { "high" } else { "low" };
-    let (s, e, n) = (p.start.tick(), p.end.tick(), p.next.tick());
-    let interval = |ticks| format_interval(ticks, timebase, step);
+    let (s, e, n) = (p.start.source(), p.end.source(), p.next.source());
+    let interval = |ticks| format_source_interval(ticks, timebase, m);
     let width = match (s, e) {
         (Some(s), Some(e)) => interval(e - s),
         // A channel known from the capture's start spans it; one moved or trimmed spans what it
         // records.
         (None, None) => format!(
             "{}, {}",
-            if known.start == 0 {
+            if known.start.axis == 0 {
                 "the whole capture"
             } else {
                 "all it records"
             },
-            interval(known.end - known.start)
+            interval(known.end.source - known.start.source)
         ),
-        (Some(s), None) => format!("at least {}", interval(known.end - s)),
-        (None, Some(e)) => format!("at least {}", interval(e - known.start)),
+        (Some(s), None) => format!("at least {}", interval(known.end.source - s)),
+        (None, Some(e)) => format!("at least {}", interval(e - known.start.source)),
     };
     let inverse_width = match (s, e) {
-        (Some(s), Some(e)) => format_rate(1, e - s, timebase, 1, step),
+        (Some(s), Some(e)) => format_source_rate(1, e - s, timebase, 1, m),
         _ => None,
     };
     let (Some(s), Some(e), Some(n)) = (s, e, n) else {
@@ -170,17 +230,16 @@ pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, step: Ratio) -> P
         width,
         inverse_width,
         period: Some(interval(period)),
-        frequency: format_rate(1, period, timebase, 1, step),
-        duty: Some(format_duty(high, period, step)),
+        frequency: format_source_rate(1, period, timebase, 1, m),
+        duty: Some(format_duty(high, period)),
     }
 }
 
-/// `high` of `period` ticks, as a percentage. Each span is off by less than a tick of the
-/// source, `step` ticks, so the share is uncertain by about 100 step / period percent; the last
-/// digit shown is at the largest power of ten not larger than that, as a rate's is.
-pub fn format_duty(high: i64, period: i64, step: Ratio) -> String {
-    let step = step.num() as f64 / step.den() as f64;
-    let place = ((100.0 * step) / period as f64).log10().floor();
+/// `high` of `period` ticks of the source, as a percentage. Each span is off by less than one of
+/// them, so the share is uncertain by about 100 / period percent; the last digit shown is at the
+/// largest power of ten not larger than that, as a rate's is.
+pub fn format_duty(high: i64, period: i64) -> String {
+    let place = (100.0 / period as f64).log10().floor();
     let share = (100.0 * high as f64) / period as f64;
     // A no-break space before the unit, as every readout writes it.
     if place < 0.0 {
@@ -284,42 +343,63 @@ pub fn analog_from_overview<T: Copy + Into<f64>>(
 /// A pixel too crowded to measure a pulse in: how many edges, over how many ticks, and its known
 /// time's share high. From edges each is exact; from an overview each is the bounds its buckets'
 /// densities and duties give (FORMAT.md, "Overview"), over the buckets the pixel meets, whole.
+///
+/// Its ticks are the axis's, as the pixel is, and a part of one where an edge or an end of the
+/// channel's data lies between two of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dense {
     /// The least and the most edges, equal where exact.
     pub edges: (u64, u64),
     /// The ticks the figures cover.
-    pub ticks: i64,
+    pub ticks: f64,
     /// From edges: its ticks high, of those known.
-    pub exact: Option<(i64, i64)>,
+    pub exact: Option<(f64, f64)>,
     /// From an overview: the least and the most share of its known time high, 0 to 1.
     pub share: Option<(f64, f64)>,
 }
 
-/// Ticks [t0, t1) from edges whose level at their span's start is `e.level`, within `known`.
-pub fn dense_from_edges(e: &Edges, t0: f64, t1: f64, known: Known) -> Dense {
-    let a = (t0.ceil() as i64).max(known.start);
-    let b = a.max((t1.ceil() as i64).min(known.end));
+/// Ticks [t0, t1) from edges whose level at their span's start is `e.level`, within `known`, each
+/// edge at its own time, `source`'s, not the axis tick it maps to.
+pub fn dense_from_edges(e: &Edges, source: SourceTicks, t0: f64, t1: f64, known: Known) -> Dense {
+    let (from, to) = (t0.ceil() as i64, t1.ceil() as i64);
+    let a = from.max(known.start.axis);
+    let b = a.max(to.min(known.end.axis));
     let t = e.ticks;
     let i = t.partition_point(|&x| x < a);
     let j = i + t[i..].partition_point(|&x| x < b);
     let mut level = e.level ^ (i % 2 == 1);
-    let (mut at, mut high) = (a, 0);
-    for &x in &t[i..j] {
+    // Times in whole ticks, and in parts of one past them (`Mapping::part_past`). The pixel's own
+    // ends are whole; the channel's, where the pixel reaches past them, needn't be.
+    let den = source.map.m().den();
+    let past = |k: i64| i128::from(source.map.part_past(k));
+    let bound = |known: Tick, cuts: bool| match cuts && a < b {
+        true => past(known.source),
+        false => 0,
+    };
+    let start = bound(known.start, a == known.start.axis);
+    let end = bound(known.end, to > b && b == known.end.axis);
+    let (mut at, mut high) = ((a, start), (0, 0));
+    for k in i..j {
+        let edge = match den {
+            1 => (t[k], 0),
+            _ => (t[k], past(source.tick(t, k).source)),
+        };
         if level {
-            high += x - at;
+            high = (high.0 + edge.0 - at.0, high.1 + edge.1 - at.1);
         }
-        at = x;
+        at = edge;
         level = !level;
     }
     if level {
-        high += b - at;
+        high = (high.0 + b - at.0, high.1 + end - at.1);
     }
+    let ticks = |whole: i64, parts: i128| whole as f64 + parts as f64 / den as f64;
     let n = (j - i) as u64;
+    let known = ticks(b - a, end - start);
     Dense {
         edges: (n, n),
-        ticks: b - a,
-        exact: Some((high, b - a)),
+        ticks: known,
+        exact: Some((ticks(high.0, high.1), known)),
         share: None,
     }
 }
@@ -391,7 +471,7 @@ impl Bounds {
     pub(crate) fn dense(&self) -> Dense {
         Dense {
             edges: self.edges,
-            ticks: self.span.map_or(0, |(a, b)| b - a),
+            ticks: self.span.map_or(0.0, |(a, b)| (b - a) as f64),
             exact: None,
             share: (self.known > 0.0).then(|| (self.least / self.known, self.most / self.known)),
         }
@@ -416,11 +496,11 @@ pub fn dense_figures(d: &Dense, timebase: Ratio, step: Ratio) -> Vec<String> {
     let plural = if hi == 1 { "" } else { "s" };
     let mut lines = vec![format!(
         "{count} edge{plural} in {}",
-        format_interval(d.ticks, timebase, step)
+        format_part_interval(d.ticks, timebase, step)
     )];
     match (d.exact, d.share) {
-        (Some((high, known)), _) if known > 0 => {
-            lines.push(format!("high {}", percent(high as f64 / known as f64)));
+        (Some((high, known)), _) if known > 0.0 => {
+            lines.push(format!("high {}", percent(high / known)));
         }
         (_, Some((least, most))) => lines.push(if least == most {
             format!("high {}", percent(least))
@@ -459,10 +539,10 @@ pub fn find_edge(
 ) -> Result<Option<i64>, Error> {
     let (span, d) = rec.back(channel, lo..hi);
     let found = find_edge_at(rec, channel, span.start, span.end, forward, cancel)?;
-    Ok(found.map(|t| t.saturating_add(d)))
+    Ok(found.map(|t| t.axis.saturating_add(d)))
 }
 
-/// `find_edge` over the channel's data unmoved.
+/// `find_edge` over the channel's data unmoved, and the edge's source tick.
 fn find_edge_at(
     rec: &Recording,
     channel: usize,
@@ -470,7 +550,7 @@ fn find_edge_at(
     hi: i64,
     forward: bool,
     cancel: &AtomicBool,
-) -> Result<Option<i64>, Error> {
+) -> Result<Option<Tick>, Error> {
     // Every edge lies in the recording's ticks.
     let (lo, hi) = (lo.max(0), hi.min(rec.length));
     if hi <= lo {
@@ -534,11 +614,17 @@ fn edge_in(
     hi: i64,
     forward: bool,
     cancel: &AtomicBool,
-) -> Result<Option<i64>, Error> {
-    let (_, t) = rec.edges_at(channel, lo, hi, cancel)?;
-    Ok(if forward { t.first() } else { t.last() }
-        .copied()
-        .filter(|x| (lo..hi).contains(x)))
+) -> Result<Option<Tick>, Error> {
+    let (_, t, source) = rec.edges_at(channel, lo, hi, cancel, Mapping::shares_ticks)?;
+    let Some(last) = t.len().checked_sub(1) else {
+        return Ok(None);
+    };
+    let source = SourceTicks {
+        map: rec.stored_mapping(channel)?,
+        ticks: source.as_deref(),
+    };
+    let found = source.tick(&t, if forward { 0 } else { last });
+    Ok(Some(found).filter(|x| (lo..hi).contains(&x.axis)))
 }
 
 /// `p` with the edges it lacks found by searching `channel`.
@@ -554,9 +640,13 @@ pub fn complete_pulse(
     if d == 0 {
         return complete_pulse_at(rec, channel, p, tick, known, cancel);
     }
+    // A move changes no source tick.
     let edges = |p: &Pulse, by: &dyn Fn(i64) -> i64| {
         let at = |e: EdgeAt| match e {
-            EdgeAt::Tick(t) => EdgeAt::Tick(by(t)),
+            EdgeAt::Tick(t) => EdgeAt::Tick(Tick {
+                axis: by(t.axis),
+                ..t
+            }),
             other => other,
         };
         Pulse {
@@ -567,9 +657,13 @@ pub fn complete_pulse(
         }
     };
     let back = |t: i64| t.saturating_sub(d);
+    let bound = |t: Tick| Tick {
+        axis: back(t.axis),
+        ..t
+    };
     let known = Known {
-        start: back(known.start),
-        end: back(known.end),
+        start: bound(known.start),
+        end: bound(known.end),
     };
     let unmoved = complete_pulse_at(rec, channel, &edges(p, &back), back(tick), known, cancel)?;
     Ok(edges(&unmoved, &|t| t.saturating_add(d)))
@@ -584,12 +678,13 @@ fn complete_pulse_at(
     known: Known,
     cancel: &AtomicBool,
 ) -> Result<Pulse, Error> {
-    let found = |x: Option<i64>| x.map_or(EdgeAt::Open, EdgeAt::Tick);
+    let map = rec.stored_mapping(channel)?;
+    let found = |x: Option<Tick>| x.map_or(EdgeAt::Open, EdgeAt::Tick);
     let start = match p.start {
         EdgeAt::Unread => found(find_edge_at(
             rec,
             channel,
-            known.start + 1,
+            known.first_edge(&map),
             tick + 1,
             false,
             cancel,
@@ -601,7 +696,7 @@ fn complete_pulse_at(
             rec,
             channel,
             tick + 1,
-            known.end,
+            known.end.axis,
             true,
             cancel,
         )?),
@@ -609,13 +704,17 @@ fn complete_pulse_at(
     };
     let next = match (p.next, end) {
         (EdgeAt::Unread, EdgeAt::Tick(e)) => {
-            // A pulse the source stamped with one time: the period's last edge shares the tick
-            // of `end`.
-            let (_, at_end) = rec.edges_at(channel, e, e + 1, cancel)?;
+            // A pulse the source stamped with one time, or a tick long where two of its ticks
+            // share one: the period's last edge shares the tick of `end`.
+            let e = e.axis;
+            let (_, at_end, source) =
+                rec.edges_at(channel, e, e + 1, cancel, Mapping::shares_ticks)?;
             if at_end.len() > 1 {
-                EdgeAt::Tick(e)
+                let ticks = source.as_deref();
+                EdgeAt::Tick(SourceTicks { map, ticks }.tick(&at_end, 1))
             } else {
-                found(find_edge_at(rec, channel, e + 1, known.end, true, cancel)?)
+                let end = known.end.axis;
+                found(find_edge_at(rec, channel, e + 1, end, true, cancel)?)
             }
         }
         (EdgeAt::Unread, _) => EdgeAt::Open,
@@ -678,34 +777,24 @@ pub fn pulse_at(
     let reading = Reading::new(cancel);
     let to = tick.saturating_add(1);
     let place = rec.place_at_pulse(&reading, channel, tick..to)?;
-    let Place::Digital {
-        start,
-        end,
-        gaps,
-        map,
-        ..
-    } = &*place
-    else {
+    let Place::Digital { map, .. } = &*place else {
         return Err(Error::NoChannel(channel));
     };
-    if !(*start..*end).contains(&tick) {
+    let known = known_span(&place.known(), Some(tick)).ok_or(Error::NoChannel(channel))?;
+    // Outside the data, or in a gap, where the known span is the channel's whole.
+    if !place.knows(tick) {
         return Ok(None);
     }
-    let gap = gaps.partition_point(|g| g.from <= tick);
-    let before = gap.checked_sub(1).map_or(*start, |i| gaps[i].to);
-    if tick < before {
-        return Ok(None);
-    }
-    let known = Known {
-        start: before,
-        end: gaps.get(gap).map_or(*end, |g| g.from),
-    };
-    let (level, ticks) = rec.edges_in(&reading, channel, &place, tick, to)?;
+    let (level, ticks, source) = rec.edges_sourced(&reading, channel, &place, tick, to)?;
     let edges = Edges {
         level,
         ticks: &ticks,
     };
-    let initial = pulse_from_edges(&edges, tick, to, known, tick);
+    let source = SourceTicks {
+        map: *map,
+        ticks: source.as_deref(),
+    };
+    let initial = pulse_from_edges(&edges, source, tick, to, known, tick);
     let pulse = complete_pulse_at(rec, channel, &initial, tick, known, cancel)?;
     Ok(Some(pulse_figures(&pulse, rec.timebase(), known, map.m())))
 }

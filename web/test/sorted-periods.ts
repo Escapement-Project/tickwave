@@ -24,23 +24,23 @@ export function sortedStats(level: 0 | 1, ticks: ArrayLike<number>, gapEnds: rea
   const count = periods.length;
   if (count === 0) return null;
   const sorted = Float64Array.from(periods, ([p]) => p).sort();
-  const median = sorted[(count - 1) >> 1];
+  const sourceMedian = sorted[(count - 1) >> 1];
   const q1 = sorted[Math.floor((count - 1) / 4)];
   const q3 = sorted[Math.ceil((3 * (count - 1)) / 4)];
   const iqr = Math.max(q3 - q1, 1);
   const [lo, hi] = [q1 - 1.5 * iqr, q3 + 1.5 * iqr];
   let used = 0;
   let runs = 0;
-  let span = 0;
+  let sourceSpan = 0;
   let inRun = false;
   for (const [p, afterGap] of periods) {
     if (afterGap) inRun = false;
     if (p >= lo && p <= hi) {
       used++;
-      span += p;
+      sourceSpan += p;
       if (!inRun) runs++;
       inRun = true;
     } else inRun = false;
   }
-  return { count, median, min: sorted[0], max: sorted[count - 1], used, runs, span };
+  return { count, sourceMedian, sourceMin: sorted[0], sourceMax: sorted[count - 1], used, runs, sourceSpan };
 }

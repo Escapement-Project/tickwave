@@ -688,10 +688,10 @@ fn a_reopened_recording_without_a_moved_channel_goes_in_unmoved_and_its_moves_ar
     // A recording of six channels, DIO3's place past its last.
     other.store(true, Ordering::Relaxed);
     viewer(&h).reopen().unwrap();
-    until("the reopened recording in place", || {
-        viewer(&h).recording(|r| r.length()) == OVERLAID_LENGTH
+    // The recording is in place a moment before its moves are.
+    until("the reopened recording in place, unmoved", || {
+        viewer(&h).recording(|r| r.length()) == OVERLAID_LENGTH && asked(&h).is_empty()
     });
-    assert!(asked(&h).is_empty(), "{:?}", asked(&h));
     h.run_steps(3);
     assert!(asked(&h).is_empty());
     assert_eq!(viewer(&h).failure(), None);

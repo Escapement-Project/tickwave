@@ -196,6 +196,10 @@ struct Request {
     /// source time, before its offset, or null for an open end.
     #[serde(default)]
     keeps: Vec<Keep>,
+    /// The `begin_s` of the conversion on whose axis the keeps' times count, where that isn't this
+    /// one.
+    #[serde(default)]
+    keeps_begin_s: Option<f64>,
 }
 
 struct Report;
@@ -311,7 +315,7 @@ pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
 
 /// Converts a source as `tickwave convert` does, with the same defaults and checks, so the same
 /// source and settings give the same bytes. `request` is `{kind, files, channels, title, meta,
-/// level, blockKib, units, rate, offsets, keeps}`, as JSON.
+/// level, blockKib, units, rate, offsets, keeps, keepsBeginS}`, as JSON.
 #[wasm_bindgen]
 pub fn convert(request: &str) -> Result<Converted, JsError> {
     hook();
@@ -324,6 +328,7 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         units: r.units,
         offsets: r.offsets,
         keeps: r.keeps,
+        keeps_begin_s: r.keeps_begin_s,
     };
     let rate = (r.rate.as_deref())
         .map(str::parse::<SampleRate>)

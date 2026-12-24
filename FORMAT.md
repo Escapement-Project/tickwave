@@ -375,7 +375,15 @@ An analog channel's `coding` says how its samples are stored:
 
 A reading of an f32 or f64 channel shows four significant figures unless the channel states
 `significant`. A reading of an `int` channel keeps to one code step and to `significant` where
-stated, whichever is coarser.
+stated, whichever is coarser. A reading of a `codes` channel does the same, with the magnitude of
+`s` for its step.
+
+The source of a `codes` channel states no step. A converter finds `s` from the values, as the
+largest step that gives every one of them, so in a channel of few values it can be a multiple of the
+instrument's own. It takes a channel's whole capture for that, also where it keeps only part of the
+channel, so a cut reads as the whole does. One value shows no step at all, and any `s` would claim
+one: a converter stores a channel of one value as `f32`. The content id is the same either way (see
+Content id).
 
 ### Derived channels
 

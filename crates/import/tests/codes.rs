@@ -33,19 +33,17 @@ fn hand_worked() {
     // 0.1 is no f32, so this checks rounding to f32, not exact arithmetic: codes 0, 1, 3.
     let found = recover_codes([0.1f32, 0.2, 0.4]).unwrap();
     assert_eq!((found.bits, found.scale, found.offset), (2, 0.1, 0.1));
-    assert_eq!(recover_codes([7.5f32]).map(|c| c.bits), Some(1));
 }
 
 /// An offset of 0.0 gives +0.0 at code 0, never -0.0. The intervals allow it, so only the final
 /// bit-for-bit check turns it down.
 #[test]
 fn negative_zero() {
-    for values in [&[-0.0f32][..], &[-0.0, 1.0]] {
-        let found = recover_codes(values.iter().copied()).expect("a coding exists");
-        for &v in values {
-            let code = found.encode(v).unwrap();
-            assert_eq!(found.decode(code).to_bits(), v.to_bits(), "{found:?}");
-        }
+    let values = [-0.0f32, 1.0];
+    let found = recover_codes(values).expect("a coding exists");
+    for v in values {
+        let code = found.encode(v).unwrap();
+        assert_eq!(found.decode(code).to_bits(), v.to_bits(), "{found:?}");
     }
 }
 
@@ -111,19 +109,18 @@ fn analog(path: &Path, channel: &str) -> Vec<f32> {
 }
 
 /// verge stores `millivolts as f32 / 1e3`; its CSV holds the millivolts. The codes found must be
-/// the CSV's millivolts less the smallest.
+/// the CSV's millivolts less the smallest. marker holds one voltage all through, which has none.
 #[test]
 fn verge_volts_are_millivolt_codes() {
-    for name in ["marker", "markers-1000"] {
-        let volts = analog(&testdata(&format!("{name}.sr")), "V");
-        let rows = verge_csv(&format!("{name}.csv"));
-        let found = recover_codes(volts.iter().copied()).expect("volts have codes");
-        let least = rows.iter().map(|r| r.0).min().unwrap();
-        for (value, row) in volts.iter().zip(&rows) {
-            assert_eq!(found.encode(*value), Some((row.0 - least) as u16), "{name}");
-        }
-        println!("{name} V: {found:?}");
+    let volts = analog(&testdata("markers-1000.sr"), "V");
+    let rows = verge_csv("markers-1000.csv");
+    let found = recover_codes(volts.iter().copied()).expect("volts have codes");
+    let least = rows.iter().map(|r| r.0).min().unwrap();
+    for (value, row) in volts.iter().zip(&rows) {
+        assert_eq!(found.encode(*value), Some((row.0 - least) as u16));
     }
+    println!("markers-1000 V: {found:?}");
+    assert_eq!(recover_codes(analog(&testdata("marker.sr"), "V")), None);
 }
 
 /// verge's currents come from two ranges with different steps, rounded to whole nanoamps.
@@ -260,13 +257,11 @@ fn mso_exports() {
     files.finish_and_clear();
 }
 
-/// A channel holding one value, a disconnected probe's 0 V for one, takes code 0 of a 1-bit coding:
-/// the format holds codes of 1 to 16 bits.
+/// A channel holding one value, a disconnected probe's 0 V for one, shows no step, and a coding
+/// would state one: a 3.3 V rail coded in steps of 1 V reads 3 V.
 #[test]
-fn one_value_takes_a_one_bit_coding() {
+fn one_value_has_no_coding() {
     for value in [0.0f32, 1.25, -3.3] {
-        let codes = recover_codes([value; 5]).unwrap();
-        assert_eq!(codes.bits, 1, "{value}");
-        assert_eq!(codes.decode(0).to_bits(), value.to_bits(), "{value}");
+        assert_eq!(recover_codes([value; 5]), None, "{value}");
     }
 }
