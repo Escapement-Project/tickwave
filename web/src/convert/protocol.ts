@@ -34,9 +34,12 @@ export interface Settings {
   /** `[name, from, to]`: the part of a channel kept, in its own time before its move; null for an
    * open end. */
   keeps: [string, string | null, string | null][];
+  /** The `begin_s` of the conversion the kept parts were chosen on; null where their times count
+   * from this one's start. A Saleae export starts later without the channel that began first. */
+  keepsBeginS: number | null;
 }
 
-export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [] };
+export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [], keepsBeginS: null };
 
 /** A recording a merge takes, and what to take of it. */
 export interface MergeInput {

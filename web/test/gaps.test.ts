@@ -8,7 +8,6 @@ import {
   channelIndexAtOrAfter,
   channelSampleTick,
   endLosses,
-  gapEnds,
   gapsMeeting,
   inChannel,
   knownSpans,
@@ -16,6 +15,7 @@ import {
   lostSpans,
   placeAfter,
   sampleAtOrBefore,
+  sourceGapEnds,
   spanned,
   type AnalogChannel,
   type DigitalChannel,
@@ -146,16 +146,17 @@ test("a span's gap ends are those in [start, end), and the gaps it meets those i
     { from: 10, to: 20, level: 1 as const },
     { from: 40, to: 50, level: 0 as const },
   ];
-  assert.deepEqual(gapEnds(gaps, 0, 100), [
+  const ends = (g: typeof gaps | undefined, start: number, end: number) => sourceGapEnds({ gaps: g }, start, end);
+  assert.deepEqual(ends(gaps, 0, 100), [
     [20, 1],
     [50, 0],
   ]);
   // An end at the span's start is in it; one at its end isn't.
-  assert.deepEqual(gapEnds(gaps, 20, 50), [[20, 1]]);
+  assert.deepEqual(ends(gaps, 20, 50), [[20, 1]]);
   // A span that starts inside a gap holds its end; one that ends inside a gap doesn't.
-  assert.deepEqual(gapEnds(gaps, 15, 30), [[20, 1]]);
-  assert.deepEqual(gapEnds(gaps, 30, 45), []);
-  assert.deepEqual(gapEnds(undefined, 0, 100), []);
+  assert.deepEqual(ends(gaps, 15, 30), [[20, 1]]);
+  assert.deepEqual(ends(gaps, 30, 45), []);
+  assert.deepEqual(ends(undefined, 0, 100), []);
   // A gap meets a span that starts or ends inside it, or holds it; one that ends where the span
   // starts, or starts where it ends, doesn't.
   assert.equal(gapsMeeting(gaps, 0, 100), 2);
