@@ -193,11 +193,11 @@ Of annotations asked for together, a request may also answer as it would after a
 since each finds the parts another has read.
 
 An element's `annotations` attribute names a sidecar's TOML file. The worker fetches it and the
-files it includes, relative to its URL, while the recording's footer comes, and resolves them with
-the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses
-that, read from the file when a view first asks for it. A view draws before its annotations come,
-with room kept for their lane, and once they've come, a lane with none on the channels shown says
-so. A sidecar's problems go to the console and to a short notice in the element, and the recording
+files it includes, each by its name beside that file, while the recording's footer comes, and
+resolves them with the Rust core once both are in. Without the attribute, a recording with a bundled
+sidecar uses that, read from the file when a view first asks for it. A view draws before its
+annotations come, with room kept for their lane, and once they've come, a lane with none on the
+channels shown says so. A sidecar's problems go to the console and to a short notice in the element, and the recording
 still draws. A sidecar of a later minor version than this reader knows (ANNOTATIONS.md,
 "Versions") reads as far as this reader can, and what it leaves out goes to the console and to the
 notice too, without a `tickwave-error`. A notice shows a problem before a note. A notice goes with
@@ -404,10 +404,10 @@ check can tell a match from a view whose footer never came.
 |---|---|
 | `src` | the recording's URL |
 | `annotations` | its sidecar's TOML file. Without it, a recording with a bundled sidecar shows that |
-| `channels` | the channels to show, by name, in order. Without it, those the sidecar's stored view names (ANNOTATIONS.md, "The stored view"), or else all of them. The view then goes as far as the furthest of them ends |
-| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), an annotation's id, or a decoded item's citation. Without it, the stored view's span, or else the whole capture |
+| `channels` | the channels to show, by name, in order: the names with spaces between them (`"SWCLK SWDIO"`), or a JSON list of them, which a name that holds a space needs (`'["CLK", "I (verge)"]'`). A name that starts with `[` goes in a list too. Without it, those the sidecar's stored view names (ANNOTATIONS.md, "The stored view"), or else all of them. The view then goes as far as the furthest of them ends |
+| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), an annotation's id, or a decoded item's citation. A text that's none of these changes nothing, and the view's notice says so, as it says that a window starts past the recording's end. Without it, the stored view's span, or else the whole capture |
 | `open` | open the view |
-| `series` | a series name, such as `verge`: the traces take `--series-verge`. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
+| `series` | a series name, such as `verge`: the traces take `--series-verge`. Lower-case letters, digits, `_` and `-`, starting with a letter. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
 | `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
 | `shaping` | the reader can move, trim and reorder the channels, as on the Open page ([Shaping a recording](#shaping-a-recording)). Without it, there are no grips or bars, and no room kept for them |
@@ -976,7 +976,7 @@ hiding, it doesn't sweep again. A reader who prefers reduced motion sees it draw
 | `src`, `annotations`, `channels`, `series` | as for `<tickwave-view>` |
 | `annotation` | the annotation to show, by id, or a decoded item's citation. Set it to switch |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the annotation (below). It wins over `annotation`. Set, changed or removed at any time |
-| `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time. None with `persistence` |
+| `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time. A text that's neither leaves the default, and the inset's notice says so. None with `persistence` |
 | `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare. With `persistence`, the window the inset shows first: as much time as the plot's width holds at that scale, centred on the anchor, or slid along to lie inside the table's `around` where centring would cross it. Where `around` is shorter than that, the inset shows all of `around`, at the scale it fits |
 | `sweep` | `off` to draw at once. A persistence view never sweeps |
 | `for` | the id of a `<tickwave-view>` to open at a note |

@@ -59,6 +59,21 @@ can't read. Channels were put in the recording's order, a label's lines were joi
 around a text were dropped. If you've saved a sidecar from that page, check the annotations you
 changed.
 
+A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
+its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is
+refused, as `tickwave annotations check` refuses it, and nothing is fetched for it.
+
+A page shows channels whose names hold a space, such as those of a recording called
+`capture (1).tickwave` in a merge. On your own pages, `channels` takes a JSON list for them:
+`channels='["CLK", "I (verge)"]'`.
+
+A `window` or an inset's `pad` that doesn't read is said in the element's notice, and so is a window
+that starts past the recording's end.
+
+A series name takes lower-case letters, digits, `_` and `-` everywhere: in a page's `series`, a
+chart's `colour` and a sidecar's `series`. In a sidecar, tickwave 0.3.0 calls a `-` there a problem.
+`tickwave chart` doesn't write a chart file that a page would refuse.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
