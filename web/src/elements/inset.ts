@@ -946,6 +946,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#layoutKey = key;
       this.#plot.resize(this.#width, null);
     }
+    this.rowsDrawn(this.#plot.layout!);
     this.#caption.parentElement!.classList.toggle("held", this.#alias !== null && this.#plot.held);
     const w = this.#window(l.info);
     if (w) {

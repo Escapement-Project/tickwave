@@ -5,14 +5,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { digitalFromEdges, digitalFromLevels, NONE } from "../src/render/columns.ts";
 import { drawn } from "./overlay-fixture.ts";
-import { EDGES_AT_MOST, shareOf, TOGETHER_AT_MOST, Track } from "../src/render/track.ts";
+import { counts } from "../src/render/shade.ts";
+import type { Source } from "../src/source.ts";
+import { EDGES_AT_MOST, shareOf, TOGETHER_AT_MOST, Track, type Want } from "../src/render/track.ts";
 import { MemorySource } from "../src/memory-source.ts";
 
 // A clock edge every 1,000 ticks over 2^24 ticks: overview levels of 4,096 and 65,536 ticks.
 const LENGTH = 2 ** 24;
 const COLUMNS = 1000;
 
-test("a track asks for its coarsest level when it is made, before any draw asks for a view", () => {
+test("a track asks for its coarsest level as its row is laid out, before any draw asks for a view", () => {
   const asked: number[] = [];
   const source = new MemorySource({ title: "c", timebase: { num: 1e9, den: 1 }, length: LENGTH, channels: [{ kind: "digital", name: "CLK", end: LENGTH, initial: 0, ticks: new Float64Array([10]) }] });
   const overview = source.overview.bind(source);
@@ -20,7 +22,7 @@ test("a track asks for its coarsest level when it is made, before any draw asks 
     asked.push(maxBucket);
     return overview(c, s, e, maxBucket, signal);
   };
-  new Track(source, 0, { kind: "digital", name: "CLK", end: LENGTH }, () => {}, () => {});
+  begun(new Track(source, 0, { kind: "digital", name: "CLK", end: LENGTH }, () => {}, () => {}));
   assert.deepEqual(asked, [Infinity]);
 });
 
@@ -32,7 +34,13 @@ function clockTrack(): Track {
     length: LENGTH,
     channels: [{ kind: "digital", name: "CLK", end: LENGTH, initial: 0, ticks }],
   });
-  return new Track(source, 0, { kind: "digital", name: "CLK", end: LENGTH }, () => {}, (e) => assert.fail(String(e)));
+  return begun(new Track(source, 0, { kind: "digital", name: "CLK", end: LENGTH }, () => {}, (e) => assert.fail(String(e))));
+}
+
+/** `track` as a plot that lays its row out has it: reading its base. */
+function begun(track: Track): Track {
+  track.begin();
+  return track;
 }
 
 /** Lets every answer the source owes arrive. */
@@ -113,7 +121,7 @@ function burstTrack(): { track: Track; asked: { edges: number; overviews: number
     asked.overviews.push(maxBucket);
     return overview(c, s, e, maxBucket, signal);
   };
-  const track = new Track(source, 0, { kind: "digital", name: "D", end: BURST.length }, () => {}, (e) => assert.fail(String(e)));
+  const track = begun(new Track(source, 0, { kind: "digital", name: "D", end: BURST.length }, () => {}, (e) => assert.fail(String(e))));
   return { track, asked };
 }
 
@@ -179,7 +187,7 @@ test("a row whose overview in hand holds too few edges to pass the bound reads i
     counted++;
     return count(...a);
   };
-  const track = new Track(source, 0, { kind: "digital", name: "CLK", end: LENGTH }, () => {}, (e) => assert.fail(String(e)));
+  const track = begun(new Track(source, 0, { kind: "digital", name: "CLK", end: LENGTH }, () => {}, (e) => assert.fail(String(e))));
   await arrive();
   // A hundredth of the capture, finer than any level: its read holds about 500 edges.
   const [start, end] = [8_000_000, 8_000_000 + LENGTH / 100];
@@ -197,7 +205,7 @@ test("an analog row's whole range is its coarsest tile's least and greatest, and
     { levels: [64, 1024], latency: 5 },
   );
   const info = await source.info();
-  const track = new Track(source, 0, info.channels[0], () => {}, (e) => assert.fail(String(e)));
+  const track = begun(new Track(source, 0, info.channels[0], () => {}, (e) => assert.fail(String(e))));
   // The base is on its way: no range to show yet.
   assert.equal(track.wholeRange(), null);
   await new Promise((r) => setTimeout(r, 30));
@@ -219,7 +227,7 @@ test("an analog row with no overview has its whole range once a read covers its 
     { levels: [] },
   );
   const info = await source.info();
-  const track = new Track(source, 0, info.channels[0], () => {}, (e) => assert.fail(String(e)));
+  const track = begun(new Track(source, 0, info.channels[0], () => {}, (e) => assert.fail(String(e))));
   // A view of part of it reads part of it: no range.
   track.need(10_000, 12_000, 2);
   await new Promise((r) => setTimeout(r, 10));
@@ -249,7 +257,7 @@ function longTrack(levels: number[]): { track: Track; asked: { samples: number[]
     asked.overviews++;
     return overview(...a);
   };
-  const track = new Track(source, 0, { ...channel, count: LONG.count }, () => {}, (e) => assert.fail(String(e)));
+  const track = begun(new Track(source, 0, { ...channel, count: LONG.count }, () => {}, (e) => assert.fail(String(e))));
   return { track, asked };
 }
 
@@ -314,21 +322,173 @@ test("a source with no overview at all is read as it is, however many samples, a
   assert.ok(track.settled(0, LONG.length, LONG.length / COLUMNS));
 });
 
+/** What a row that knows how much it wants reads of it, and one that knows only a bound on it. */
+const exactly = (n: number): Want => (most) => (n <= most ? n : 0);
+const upTo = (n: number): Want => (most) => Math.min(n, most);
+
 test("rows that want more between them than they may read each have less, alike for those that want alike", () => {
   // Each its own bound while they fit together, whatever one that can't have its own wants.
   assert.equal(shareOf([]), EDGES_AT_MOST);
-  assert.equal(shareOf(new Array(16).fill(EDGES_AT_MOST)), EDGES_AT_MOST);
-  assert.equal(shareOf([1000, EDGES_AT_MOST + 1, Infinity, 0]), EDGES_AT_MOST);
+  assert.equal(shareOf(new Array(16).fill(exactly(EDGES_AT_MOST))), EDGES_AT_MOST);
+  assert.equal(shareOf([1000, EDGES_AT_MOST + 1, Infinity, 0].map(exactly)), EDGES_AT_MOST);
   // Seventeen don't fit, and none reads; the few that want little do.
-  assert.equal(shareOf([...new Array(17).fill(EDGES_AT_MOST), 5000]), EDGES_AT_MOST / 2);
+  assert.equal(shareOf([...new Array(17).fill(EDGES_AT_MOST), 5000].map(exactly)), EDGES_AT_MOST / 2);
+  // Those that may want more than they can read may read as much.
+  assert.equal(shareOf(new Array(16).fill(upTo(Infinity))), EDGES_AT_MOST);
+  assert.equal(shareOf(new Array(64).fill(upTo(3_000_000))), EDGES_AT_MOST / 4);
   // Whatever the rows want, those that read hold no more than the bound between them.
-  for (let n = 1; n < 5000; n = Math.ceil(n * 1.7)) {
-    const wants = Array.from({ length: n }, (_, i) => ((i * 7919) % 1000) * 2000);
-    const most = shareOf(wants);
-    const read = (m: number) => wants.filter((w) => w <= m).reduce((a, b) => a + b, 0);
-    assert.ok(read(most) <= TOGETHER_AT_MOST, `${n} rows`);
-    assert.ok(most === EDGES_AT_MOST || read(2 * most) > TOGETHER_AT_MOST, `${n} rows could have more`);
+  for (const kind of [exactly, upTo]) {
+    for (let n = 1; n < 5000; n = Math.ceil(n * 1.7)) {
+      const wants = Array.from({ length: n }, (_, i) => kind(((i * 7919) % 1000) * 4000));
+      const most = shareOf(wants);
+      const read = (m: number) => wants.reduce((sum, want) => sum + want(m), 0);
+      assert.ok(read(most) <= TOGETHER_AT_MOST, `${n} rows`);
+      assert.ok(most === EDGES_AT_MOST || read(2 * most) > TOGETHER_AT_MOST, `${n} rows could have more`);
+    }
   }
+});
+
+/** The length of `even`'s channels, and their one overview level's bucket. */
+const EVEN = { length: 2 ** 40, bucket: 2 ** 34 };
+
+/** A row of an edge every `1 / rate` ticks, whose overview says no more than how many a bucket has
+ * at most, up to twice as many as it has. What it reads has a length and no ticks. */
+function even(rate: number): { track: Track } {
+  const count = (a: number, b: number) => Math.floor(b * rate) - Math.floor(a * rate);
+  const each = count(0, EVEN.bucket);
+  let code = 1;
+  while (code < 255 && Number(counts(code)?.[1] ?? 0) < each) code++;
+  const source = {
+    edgeCount: async (_: number, a: number, b: number) => count(a, b),
+    edges: async (_: number, a: number, b: number) => ({ level: 0, ticks: { length: count(a, b) } }),
+    overview: async (_: number, a: number, b: number, bucket: number) => {
+      if (bucket < EVEN.bucket) return null;
+      const from = Math.floor(a / EVEN.bucket);
+      return { kind: "digital", start: from * EVEN.bucket, bucket: EVEN.bucket, density: new Uint8Array(Math.ceil(b / EVEN.bucket) - from).fill(code) };
+    },
+  };
+  return { track: begun(new Track(source as unknown as Source, 0, { kind: "digital", name: "D", end: EVEN.length }, () => {}, (e) => assert.fail(String(e)))) };
+}
+
+/** Has `rows` read for a view as a plot's do, until they are done. Gives how many edges they hold
+ * between them then, a tile and the base under it each, and the most they held on the way. */
+async function together(rows: readonly { track: Track }[], start: number, end: number, columns = COLUMNS): Promise<{ held: number; peak: number }> {
+  const per = (end - start) / columns;
+  let peak = 0;
+  for (let round = 0; round < 50; round++) {
+    const tiles = rows.flatMap((r) => [...new Set(r.track.layers().map((l) => l.tile))]);
+    const held = tiles.reduce((sum, t) => sum + (t.kind === "edges" ? t.data.ticks.length : 0), 0);
+    peak = Math.max(peak, held);
+    const most = shareOf(rows.map((r) => r.track.wants(start, end, per)));
+    for (const r of rows) r.track.need(start, end, per, most);
+    if (rows.every((r) => r.track.settled(start, end, per, most))) return { held, peak };
+    await arrive();
+  }
+  return assert.fail("the rows never settle");
+}
+
+const reading = (rows: readonly { track: Track }[]) => rows.filter((r) => kindOf(r.track) === "edges").length;
+
+/** Rows that read `edges` for a view of a third of a bucket, `n` of them, their bases in. */
+async function evens(n: number, edges: (row: number) => number): Promise<{ track: Track }[]> {
+  const rows = Array.from({ length: n }, (_, i) => even(edges(i) / EVEN.bucket));
+  await arrive();
+  return rows;
+}
+
+test("digital rows whose overview says too many edges, and whose count says few enough, keep to the bound between them", async () => {
+  const [start, width] = [EVEN.length / 2, EVEN.bucket / 3];
+  for (const [n, edges, all] of [
+    [16, EDGES_AT_MOST - 10, true],
+    // Together under the bound by their counts, though their overviews say twice as many.
+    [20, 1_500_000, true],
+    [64, EDGES_AT_MOST - 10, false],
+  ] as const) {
+    const { held, peak } = await together(await evens(n, () => edges), start, start + width);
+    assert.ok(peak <= TOGETHER_AT_MOST, `${n} rows hold ${peak}`);
+    assert.ok(all ? held > 0.99 * n * edges : held === 0, `${n} rows hold ${held}`);
+  }
+});
+
+test("rows let go of what they read for a wider view where the others then want more than is left", async () => {
+  // Each eight twice as dense as the eight before, so each zoom has more of them read.
+  const rows = await evens(64, (i) => 0.9 * EDGES_AT_MOST * 2 ** Math.floor(i / 8));
+  for (let zoom = 0; zoom < 10; zoom++) {
+    const width = EVEN.bucket / 3 / 2 ** zoom;
+    const { held, peak } = await together(rows, EVEN.length / 2 - width / 2, EVEN.length / 2 + width / 2);
+    assert.ok(held <= TOGETHER_AT_MOST, `zoomed in ${2 ** zoom} times, they hold ${held}`);
+    // On the way, what each held before draws until what it reads instead lands.
+    assert.ok(peak <= 2 * TOGETHER_AT_MOST, `zoomed in ${2 ** zoom} times, they held ${peak}`);
+    if (zoom === 7) assert.ok(reading(rows) >= 48, `${reading(rows)} rows read`);
+  }
+});
+
+test("a row's whole channel, kept to draw from beside its tile, counts too, and goes where there is no room", async () => {
+  // Sixteen channels a row can read whole, and sixteen twice as long.
+  const channel = EVEN.length / EVEN.bucket;
+  const rows = await evens(32, (i) => ((i < 16 ? 0.9 : 1.8) * EDGES_AT_MOST) / channel);
+  const view = (share: number, columns = COLUMNS) => together(rows, (EVEN.length / 2) * (1 - share), (EVEN.length / 2) * (1 + share), columns);
+  assert.ok((await view(0.5)).held > 0.8 * TOGETHER_AT_MOST);
+  assert.equal(reading(rows), 16);
+  // Out, in a plot narrow enough for the overview, and in again: the tile is another, the base still
+  // the whole channel.
+  await view(1, 32);
+  assert.equal(reading(rows), 0);
+  for (const share of [0.1, 0.05, 0.15, 0.01]) {
+    const { held } = await view(share);
+    assert.ok(held <= TOGETHER_AT_MOST, `at ${share} of it they hold ${held}`);
+  }
+});
+
+test("a read on its way as the row's share falls below it is made again", async () => {
+  // Its read lies in one bucket, whose overview says it holds few enough: no count goes first.
+  const [{ track }] = await evens(1, () => 1_200_000);
+  const width = EVEN.bucket / 3.01;
+  const [start, end] = [EVEN.length / 2 + EVEN.bucket / 3, EVEN.length / 2 + EVEN.bucket / 3 + width];
+  const per = (end - start) / COLUMNS;
+  let out = 0;
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const edges = track.source.edges.bind(track.source);
+  track.source.edges = async (...a) => {
+    out++;
+    await gate;
+    return edges(...a);
+  };
+  track.need(start, end, per);
+  for (let i = 0; i < 10 && out === 0; i++) await arrive();
+  assert.equal(out, 1);
+  assert.ok(track.wants(start, end, per)(EDGES_AT_MOST) < EDGES_AT_MOST);
+  track.need(start, end, per, 2 ** 20);
+  release();
+  await landed(track);
+  assert.equal(kindOf(track), "digital-overview");
+  assert.ok(track.settled(start, end, per, 2 ** 20));
+});
+
+test("a row laid out no more lets go of what it read, and one not laid out yet reads nothing", async () => {
+  const [{ track }] = await evens(1, () => 1_500_000);
+  const [start, end] = [EVEN.length / 2, EVEN.length / 2 + EVEN.bucket / 3];
+  track.need(start, end, (end - start) / COLUMNS);
+  await landed(track);
+  assert.equal(kindOf(track), "edges");
+  track.rest();
+  assert.deepEqual(track.layers().map((l) => l.tile.kind), ["digital-overview"]);
+  // Stopped while it reads, it stays without.
+  track.need(start, end, (end - start) / COLUMNS);
+  track.rest();
+  await arrive();
+  assert.deepEqual(track.layers().map((l) => l.tile.kind), ["digital-overview"]);
+  let asked = 0;
+  const overview = track.source.overview.bind(track.source);
+  track.source.overview = (...a) => (asked++, overview(...a));
+  track.begin();
+  assert.equal(asked, 0, "it begins once");
+  const idle = new Track(track.source, 0, track.channel, () => {}, (e) => assert.fail(String(e)));
+  await arrive();
+  assert.equal(asked, 0);
+  idle.begin();
+  assert.equal(asked, 1);
 });
 
 test("a digital row given less than it wants counts its edges, draws its finest level, and reads them once given more", async () => {
@@ -336,7 +496,7 @@ test("a digital row given less than it wants counts its edges, draws its finest 
   await arrive();
   const [start, end] = [BURST.at + 2 ** 20, BURST.at + 2 ** 21];
   const per = (end - start) / COLUMNS;
-  assert.ok(track.wants(start, end, per) >= (3 * 2 ** 20) / 2);
+  assert.equal(track.wants(start, end, per)(EDGES_AT_MOST), EDGES_AT_MOST);
   track.need(start, end, per, 2 ** 20);
   await landed(track);
   assert.equal(asked.edges, 0);

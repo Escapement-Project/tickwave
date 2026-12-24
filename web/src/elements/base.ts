@@ -4,6 +4,7 @@ import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor } from "../registry.ts";
+import { formatCount } from "../readouts.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
 import { HOST_TEXT } from "./summary-style.ts";
 
@@ -298,6 +299,7 @@ export abstract class TickwaveElement extends HTMLElement {
   protected clearProblems(): void {
     this.#reportedErrors.clear();
     this.#notes.clear();
+    this.#leftOut = null;
     this.#showNotice();
   }
 
@@ -313,11 +315,25 @@ export abstract class TickwaveElement extends HTMLElement {
     this.#showNotice();
   }
 
+  /** What the element says of rows it can't draw; null where it draws them all. */
+  #leftOut: string | null = null;
+
+  /** Says how many of its rows the element draws, where they don't all fit in a canvas: in the
+   * console, and in the notice as a note is. Called at each layout. */
+  protected rowsDrawn({ rows, of }: { readonly rows: readonly unknown[]; readonly of: number }): void {
+    const what = this.localName === "tickwave-inset" ? "inset" : "view";
+    const say = rows.length < of ? `This ${what} shows the first ${formatCount(rows.length)} of ${formatCount(of)} rows.` : null;
+    if (say === this.#leftOut) return;
+    this.#leftOut = say;
+    if (say) this.#log((m) => console.info(m), [say]);
+    this.#showNotice();
+  }
+
   #showNotice(): void {
     const notice = this.root.querySelector(".notice") as HTMLElement | null;
     if (!notice) return;
     const problems = [...this.#reportedErrors].flatMap((m) => m.split("\n")).filter(Boolean);
-    const shown = problems.length > 0 ? problems : [...this.#notes];
+    const shown = problems.length > 0 ? problems : [...(this.#leftOut ? [this.#leftOut] : []), ...this.#notes];
     const word = problems.length > 0 ? "problem" : "note";
     notice.hidden = shown.length === 0 && this.#waiting === null;
     notice.textContent =

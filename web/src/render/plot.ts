@@ -43,6 +43,7 @@ import {
 } from "./columns.ts";
 import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, NOTHING_DECODED, type Box, type Decoded, type DrawnTrack, type Picked, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { reducedMotion } from "../face.ts";
+import { canvasRatio, LONGEST_SIDE, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -240,7 +241,9 @@ export interface Layout {
   readonly plotRight: number;
   readonly laneTop: number;
   readonly laneHeight: number;
+  /** The rows drawn: the first of `of`, where they don't all fit in a canvas. */
   readonly rows: readonly Row[];
+  readonly of: number;
   readonly heads: readonly Head[];
   /** A decode's tracks, one an analysis, under the rows. */
   readonly decoded: readonly TrackRow[];
@@ -418,6 +421,7 @@ export class Plot {
   readonly #host: PlotHost;
   #info: RecordingInfo | null = null;
   #tracks: readonly Track[] = [];
+  #laidOut: readonly Track[] = [];
   /** The name a channel shows under, by its recorded name, where the page renamed it. */
   shownNames: ReadonlyMap<string, string> = new Map();
   #annotations: Resolved | null = null;
@@ -537,6 +541,12 @@ export class Plot {
     return this.#tracks;
   }
 
+  /** The tracks of the rows laid out: all of them, but where the rows don't all fit in a canvas.
+   * The rest read nothing. */
+  get drawn(): readonly Track[] {
+    return this.#laidOut;
+  }
+
   /** What the last `resize` laid out; null before one, and from a new recording until the next. */
   get layout(): Layout | null {
     return this.#layout;
@@ -573,12 +583,26 @@ export class Plot {
         ),
     );
     this.#tracks = tracks;
+    this.#laidOut = tracks;
     this.#layout = null;
+    // Too few to be left out: they begin before there is a width to lay them out at.
+    if (tracks.length * (this.config.analogHeight + HEAD_PX) <= LONGEST_SIDE / 2) for (const t of tracks) t.begin();
+  }
+
+  /** Has the tracks of `rows` begin to read, and those no longer among them let go. */
+  #draws(rows: readonly Row[], all: boolean): void {
+    const drawn = all ? this.#tracks : rows.flatMap((r) => r.overlay?.traces.map((t) => t.track) ?? [r.track]);
+    for (const t of drawn) t.begin();
+    if (drawn !== this.#laidOut) {
+      const still = new Set(drawn);
+      for (const t of this.#laidOut) if (!still.has(t)) t.rest();
+    }
+    this.#laidOut = drawn;
   }
 
   /** Whether every analog row's base is in: landed, null or failed. */
   #based(): boolean {
-    return this.tracks.every((t) => t.channel.kind !== "analog" || t.baseSettled);
+    return this.drawn.every((t) => t.channel.kind !== "analog" || t.baseSettled);
   }
 
   /** Whether the layout can be drawn: every analog row's base is in, and no decode is binding. */
@@ -954,12 +978,24 @@ export class Plot {
     return TRACKS_GAP + this.decoded.specs.reduce((sum, t) => sum + trackHeight(t), 0);
   }
 
-  /** Lays the plot out at `width` CSS pixels; `height` above the natural one goes to the rows. */
+  /** The first of `plans` that fit in the tallest canvas, one at least. A decode's tracks and the
+   * axis keep their room under them. */
+  #fitting(plans: readonly Planned[], tallest: number): readonly Planned[] {
+    let { natural, fixed } = this.#stack(plans);
+    let n = plans.length;
+    while (n > 1 && fixed > tallest) fixed -= natural[--n] + this.#above(plans, n);
+    return n < plans.length ? plans.slice(0, n) : plans;
+  }
+
+  /** Lays the plot out at `width` CSS pixels; `height` above the natural one goes to the rows. Where
+   * the rows take more than a canvas holds, it lays out the first that fit. */
   resize(width: number, height: number | null): Layout {
     const font = this.#font(this.config.labelPx, 500);
     const axisFont = this.#font(AXIS_PX);
     let gutter = 0;
-    const plans = this.#planned();
+    const planned = this.#planned();
+    const tallest = tallestCanvas(width);
+    const plans = this.#fitting(planned, tallest);
     const traceRanges = plans.map((p) =>
       p.overlay ? this.#overlayRanges(p.overlay, this.overlays[p.overlay.index].scale === "shared") : [this.#rowRange(p.track)],
     );
@@ -982,7 +1018,7 @@ export class Plot {
     const laneTop = 2;
     const { laneHeight, top: rowsTop, natural, fixed } = this.#stack(plans);
     let top = rowsTop;
-    const extra = height !== null ? Math.max(0, height - fixed) : 0;
+    const extra = height !== null ? Math.max(0, Math.min(height, tallest) - fixed) : 0;
     const analogs = plans.filter((p) => p.track.channel.kind === "analog").length;
     const heads: Head[] = [];
     const rows: Row[] = plans.map((plan, i) => {
@@ -1006,6 +1042,7 @@ export class Plot {
       top += h;
       return row;
     });
+    this.#draws(rows, plans === planned);
     this.#rangeless = rows.some((r) => r.track.channel.kind === "analog" && !r.range);
     // A layout made outside a frame, as an annotation file landing makes, holds on: the frame
     // sizes the canvas and draws it, once, rather than a task before it.
@@ -1029,11 +1066,12 @@ export class Plot {
       laneTop,
       laneHeight,
       rows,
+      of: planned.length,
       heads,
       decoded,
       axisTop,
     };
-    this.#dpr = Math.max(1, globalThis.devicePixelRatio || 1);
+    this.#dpr = canvasRatio(width, this.#layout.height);
     if (this.#held) {
       this.invalidate();
       return this.#layout;
@@ -1251,8 +1289,8 @@ export class Plot {
     const ncols = Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
     const to = this.target;
     const per = (to.end - to.start) / ncols;
-    this.#most = shareOf(this.tracks.map((t) => t.wants(to.start, to.end, per)));
-    for (const t of this.tracks) t.need(to.start, to.end, per, this.#most);
+    this.#most = shareOf(this.drawn.map((t) => t.wants(to.start, to.end, per)));
+    for (const t of this.drawn) t.need(to.start, to.end, per, this.#most);
     if (this.trackSource && this.decoded.specs.length > 0) {
       const width = l.plotRight - l.plotLeft;
       this.trackSource.need(to, width, trackColumns(to, width), this.bitPx());
@@ -1263,7 +1301,7 @@ export class Plot {
   get settled(): boolean {
     if (this.#ease || this.#trackSlide || this.#tracksMoving) return false;
     const per = this.#perColumn();
-    return this.tracks.every((t) => t.settled(this.view.start, this.view.end, per, this.#most)) && (this.trackSource?.settled() ?? true);
+    return this.drawn.every((t) => t.settled(this.view.start, this.view.end, per, this.#most)) && (this.trackSource?.settled() ?? true);
   }
 
   /** Resolves after the first frame drawn with every row's data. */
@@ -1375,7 +1413,7 @@ export class Plot {
 
   #watchStall(): void {
     clearTimeout(this.#stallTimer);
-    const since = Math.min(...this.tracks.map((t) => t.waitingSince ?? Infinity));
+    const since = Math.min(...this.drawn.map((t) => t.waitingSince ?? Infinity));
     if (since === Infinity) {
       if (this.#stalled) {
         this.#stalled = false;

@@ -1266,7 +1266,10 @@ export class TickwaveView extends TickwaveElement {
     // Before the plot box is measured: the readout's room is taken from it.
     this.#readout.keepRoom();
     if (!this.#loaded || !this.palette || this.#size.width <= 0) return;
-    if (!force && this.#plot.layout) return;
+    if (!force && this.#plot.layout) {
+      this.rowsDrawn(this.#plot.layout);
+      return;
+    }
     // The plot box's height with the canvas collapsed: the page's, when it gives the element one,
     // else nothing, as the box only wraps the canvas. Neither the box with the canvas in it nor the
     // last layout tells the two apart: a readout appearing shrinks a given box below the canvas.
@@ -1282,7 +1285,7 @@ export class TickwaveView extends TickwaveElement {
     canvas.style.height = height;
     if (page && page.scrollTop !== at) page.scrollTop = at;
     const given = box > 1 ? box : null;
-    this.#plot.resize(this.#size.width, given);
+    this.rowsDrawn(this.#plot.resize(this.#size.width, given));
     this.#describeLane();
     this.#placeHandles();
     this.#decoding.placeTrackNames();
