@@ -254,6 +254,11 @@ shows them. Where you left out the channel that began first, as an analog channe
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
 held.
 
+The native viewer's editor opens a sidecar from a later version whose `measure` holds a key it
+doesn't know, and keeps the key when you save. It changes only the fields you change too. An
+annotation that names a generated one used to lose an empty `kind` when you changed another field.
+Where such an annotation has channels of its own, the form shows those.
+
 A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
 its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is
 refused, as `tickwave annotations check` refuses it, and nothing is fetched for it.
