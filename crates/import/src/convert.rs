@@ -58,6 +58,11 @@ pub struct Settings {
     pub offsets: Vec<(String, String)>,
     /// Channels to keep only part of, by name.
     pub keeps: Vec<Keep>,
+    /// The source's own time the keeps' times count from, in seconds: the `begin_s` of another
+    /// conversion of the capture, on whose axis they were chosen. None counts them from this
+    /// conversion's tick 0, which lies later in a Saleae export where a channel left out began
+    /// first.
+    pub keeps_begin_s: Option<f64>,
 }
 
 impl Default for Settings {
@@ -70,6 +75,7 @@ impl Default for Settings {
             units: Vec::new(),
             offsets: Vec::new(),
             keeps: Vec::new(),
+            keeps_begin_s: None,
         }
     }
 }
@@ -332,8 +338,8 @@ pub fn check_saleae(
     Ok(export)
 }
 
-/// Finds exact integer codes for each analog channel: None for a digital one, or where the values
-/// have none.
+/// Finds exact integer codes for each analog channel of the whole capture, so a cut's step is still
+/// the instrument's: None for a digital one, or where the values have none.
 fn recover_codes(
     recording: Recording,
     progress: &dyn Progress,
@@ -392,21 +398,19 @@ pub fn convert<F: Write + Seek>(
     let stop = progress.stop();
     let open = || set_units(open()?, &settings.units);
     // The first pass's recording resolves the moves and cuts, before any pass reads an item.
-    let mut first = Some(open()?);
-    let mut plan = Plan::new(first.as_ref().unwrap(), &settings.offsets, &settings.keeps)?;
+    let whole = open()?;
+    let mut plan = Plan::new(
+        &whole,
+        &settings.offsets,
+        &settings.keeps,
+        settings.keeps_begin_s,
+    )?;
     // A cut digital channel's edges kept are counted before any pass writes its declaration.
     if plan.cuts_edges() {
         plan.count(stoppable(open()?, &stop));
         halt(&stop)?;
     }
-    let mut open = || -> Result<Recording, Error> {
-        let recording = match first.take() {
-            Some(r) => r,
-            None => open()?,
-        };
-        Ok(plan.apply(recording))
-    };
-    let (analog, codes) = recover_codes(open()?, progress);
+    let (analog, codes) = recover_codes(whole, progress);
     halt(&stop)?;
     let options = {
         let mut o = Options::default();
@@ -425,7 +429,7 @@ pub fn convert<F: Write + Seek>(
     };
     out.seek(SeekFrom::Start(0)).map_err(EncodeError::Io)?;
     let finished = encode_to(
-        counted(open()?, progress, Pass::Encode),
+        counted(plan.apply(open()?), progress, Pass::Encode),
         &options,
         std::io::BufWriter::with_capacity(1 << 20, &mut *out),
     );

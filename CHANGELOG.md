@@ -87,6 +87,23 @@ If another recording takes a recording's name while `tickwave decode --record` r
 command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
 bundled into the recording meanwhile stays.
 
+A merge keeps generated annotations on the edges they mark. Where a merge was stretched, or ticked
+at its fastest recording's rate, an annotation could lie a tick off and lose its first or last edge,
+and its measure then read short. `tickwave annotations check` passes those files, so check the
+measures in a merge you made that way against the recordings it came from, or merge them again. An
+annotation also goes along where `--offset` moves the channel it measures, or all its channels alike
+where one instrument recorded them.
+
+A steady analog channel reads to four significant figures, where a 3.3 V rail read "3 V". A capture
+trimmed as it's converted reads as finely as the whole one, where a few kept samples could read
+coarser or as 0 V. The values stored were right, and content ids don't change. Convert the capture
+again to correct its recording.
+
+Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
+shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
+can, both landed later than shown by the time between the starts, and a trim could lose the edges it
+held.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.

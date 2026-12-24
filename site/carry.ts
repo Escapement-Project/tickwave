@@ -27,10 +27,12 @@ export interface Kept {
   readonly to: number;
 }
 
-/** A recording's ticks a second, and its tick where its source's tick 0 lies. */
+/** A recording's ticks a second, its tick where its source's tick 0 lies, and the source's own time
+ * there, in seconds, 0 where it states none. */
 export interface Axis {
   readonly timebase: { readonly num: number; readonly den: number };
   readonly origin: number;
+  readonly beginS: number;
 }
 
 export interface Saved {
@@ -77,8 +79,12 @@ export function rescale(t: number, from: Axis["timebase"], to: Axis["timebase"])
 export function carry(notes: readonly Note[], tables: readonly Analysis[], saved: Saved): Carried {
   const { from, to } = saved;
   const ticks = (d: number) => rescale(d, from.timebase, to.timebase);
-  // The same source tick: the capture's tick less its origin, at the saved recording's rate.
-  const tick = (t: number) => ticks(t - from.origin) + to.origin;
+  // How many ticks after the saved recording's source tick 0 the capture's lies: Save starts a
+  // Saleae export later without the channel that began first.
+  const later = ((from.beginS - to.beginS) * to.timebase.num) / to.timebase.den;
+  const shift = Math.sign(later) * Math.round(Math.abs(later));
+  // The same source time: the capture's tick less its origin, at the saved recording's rate.
+  const tick = (t: number) => ticks(t - from.origin) + shift + to.origin;
   const fields: Fields[] = [];
   let [outside, past, unkept, aliases] = [0, 0, 0, 0];
   for (const n of notes) {

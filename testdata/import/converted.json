@@ -75,7 +75,7 @@
       "name": "marker.sr", "kind": "sigrok", "source": "import/marker.sr",
       "settings": {},
       "args": [],
-      "expect": {"contentId": "blake3:72e9af4f84f2b6edeec74a8b5eb6e2439c6e5cc16ecaab4fe385b8448d88ec22", "files": ["marker.sr"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["V", 1], ["mA", null]]},
+      "expect": {"contentId": "blake3:72e9af4f84f2b6edeec74a8b5eb6e2439c6e5cc16ecaab4fe385b8448d88ec22", "files": ["marker.sr"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["V", null], ["mA", null]]},
       "note": "Every channel, under its own name."
     },
     {
@@ -131,8 +131,8 @@
       "name": "swd50-cut, analog and digital cut, level 3, 64 KiB blocks", "kind": "saleae", "source": "saleae/swd50-cut",
       "settings": {"channels": [["digital_4_0", "SWCLK"], ["analog_0", "VTREF"]], "keeps": [["VTREF", "10us", "30us"], ["SWCLK", null, "3ms"]], "level": 3, "blockKib": 64},
       "args": ["--channel", "digital_4_0=SWCLK", "--channel", "analog_0=VTREF", "--keep", "VTREF=10us..30us", "--keep", "SWCLK=..3ms", "--level", "3", "--block-kib", "64"],
-      "expect": {"contentId": "blake3:aa7a1673699ebf2a5f0118848912809a82b8b2ed0b13c3460650acbd34c0dac8", "files": ["digital_4_0.bin", "analog_0.bin"], "title": null, "meta": {}, "converter": "zstd 3, blocks of 64 KiB", "rate": null, "codes": [["VTREF", 5]]},
-      "note": "An analog channel kept from 10 to 30 µs, its codes found in the samples kept, and a digital one with an open start."
+      "expect": {"contentId": "blake3:aa7a1673699ebf2a5f0118848912809a82b8b2ed0b13c3460650acbd34c0dac8", "files": ["digital_4_0.bin", "analog_0.bin"], "title": null, "meta": {}, "converter": "zstd 3, blocks of 64 KiB", "rate": null, "codes": [["VTREF", 12]]},
+      "note": "An analog channel kept from 10 to 30 µs, its codes found over the whole channel, and a digital one with an open start."
     },
     {
       "name": "identify-swd, every channel under its own name", "kind": "saleae", "source": "saleae/identify-swd",

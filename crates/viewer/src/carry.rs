@@ -29,11 +29,13 @@ pub struct Kept {
     pub to: i64,
 }
 
-/// A recording's ticks a second, and its tick where its source's tick 0 lies.
+/// A recording's ticks a second, its tick where its source's tick 0 lies, and the source's own time
+/// there, in seconds, 0 where it states none.
 #[derive(Clone, Copy, Debug)]
 pub struct Axis {
     pub timebase: Ratio,
     pub origin: i64,
+    pub begin_s: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -105,8 +107,16 @@ pub fn time_value(tick: i64, timebase: Ratio) -> Time {
 pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
     let (from, to) = (saved.from, saved.to);
     let ticks = |d: i64| rescale(d, from.timebase, to.timebase);
-    // The same source tick: the capture's tick less its origin, at the saved recording's rate.
-    let tick = |t: i64| ticks(t.saturating_sub(from.origin)).saturating_add(to.origin);
+    // How many ticks after the saved recording's source tick 0 the capture's lies: Save starts a
+    // Saleae export later without the channel that began first.
+    let shift = ((from.begin_s - to.begin_s) * to.timebase.num() as f64 / to.timebase.den() as f64)
+        .round() as i64;
+    // The same source time: the capture's tick less its origin, at the saved recording's rate.
+    let tick = |t: i64| {
+        ticks(t.saturating_sub(from.origin))
+            .saturating_add(shift)
+            .saturating_add(to.origin)
+    };
     let mut out = Carried::default();
     for n in notes {
         if n.fields.target.is_some() {
@@ -267,6 +277,7 @@ mod tests {
         Axis {
             timebase: ratio(&v["timebase"]),
             origin: v["origin"].as_i64().unwrap(),
+            begin_s: v["beginS"].as_f64().unwrap(),
         }
     }
 

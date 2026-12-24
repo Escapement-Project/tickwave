@@ -128,6 +128,8 @@ pub struct Shaping {
     /// are its source's.
     landings: Vec<Option<Landing>>,
     timebase: Ratio,
+    /// The source's own time at a capture's tick 0, in seconds, where it states one.
+    begin_s: Option<f64>,
     /// What shaping last couldn't do, in the Open page's words, until it next does something.
     pub problem: Option<String>,
     /// The recording's name, `<stem>.tickwave`, which Save offers.
@@ -249,12 +251,13 @@ impl Shaping {
     /// What `first` described as the list shows it, every channel taken under its own name with
     /// the converter's defaults, as the first conversion took them, with what that conversion
     /// found. `channels` are the recording's channels' names, `spans` where each one's data lies,
-    /// and `timebase` its ticks a second.
+    /// `timebase` its ticks a second, and `begin_s` its source's own time at its tick 0.
     pub fn new(
         first: First,
         channels: &[&str],
         spans: Vec<Option<Range<i64>>>,
         timebase: Ratio,
+        begin_s: Option<f64>,
     ) -> Self {
         let described = &first.described;
         // A unit the capture gives empty, as a sigrok session's analog channels' are, is none.
@@ -304,6 +307,7 @@ impl Shaping {
             spans,
             landings: Vec::new(),
             timebase,
+            begin_s,
             problem: None,
             recording: first.recording.clone(),
             of: Of::Capture {
@@ -392,6 +396,7 @@ impl Shaping {
             spans,
             landings,
             timebase,
+            begin_s: None,
             problem: None,
             recording,
             of: Of::Merge { heads },
@@ -457,6 +462,7 @@ impl Shaping {
             block_kib: self.block_kib,
             units,
             offsets,
+            keeps_begin_s: self.begin_s.filter(|_| !keeps.is_empty()),
             keeps,
         })
     }
