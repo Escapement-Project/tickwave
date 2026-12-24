@@ -2,7 +2,7 @@
 //! its binding left out, as `Decoder::write_state` writes it and the decoder's restorer reads it
 //! back (DECODING.md, "Versions and state as data").
 
-use escapement_tickwave_decode::{Element, Field, Id, Observation, Span, StateError, Tick, Value};
+use escapement_tickwave_decode::{Element, Id, Observation, Span, StateError, Tick, Value};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// The furthest a restored tick lies from 0, so that a sum or difference of two stays in range.
@@ -72,10 +72,6 @@ pub(crate) fn element_ticks(e: &Element) -> [Tick; 3] {
     [observation_ticks(&e.at), e.cell.start, e.cell.end]
 }
 
-pub(crate) fn field_ticks(f: &Field) -> [Tick; 2] {
-    f.span.map_or([0, 0], |s| span_ticks(&s))
-}
-
 /// A restored value's own bounds: a bit string's bytes, as many as its bits fill.
 pub(crate) fn value(v: &Value) -> Result<(), StateError> {
     match v {
@@ -126,21 +122,6 @@ pub(crate) mod small {
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
         u8::deserialize(d).map(usize::from)
-    }
-}
-
-/// Ticks in order, each as its difference from the one before it:
-/// `#[serde(with = "state::differences")]`.
-pub(crate) mod differences {
-    use escapement_tickwave_decode::Tick;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
-
-    pub(crate) fn serialize<S: Serializer>(ticks: &[Tick], s: S) -> Result<S::Ok, S::Error> {
-        super::deltas(0, ticks.iter().copied()).serialize(s)
-    }
-
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Tick>, D::Error> {
-        super::undeltas(0, &Vec::deserialize(d)?).map_err(D::Error::custom)
     }
 }
 

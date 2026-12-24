@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Bound, Counts, Definition, FieldId, FieldType, Host, HostOptions, InputSpec, Item, KindDecl,
-    KindId, Observed, Schema, Source, Span, Tick, Value,
+    Binding, Bound, Counts, Definition, FieldId, FieldType, Host, InputSpec, Item, KindDecl,
+    KindId, Observed, Schema, Source, SourceError, Span, Tick, TickLength, Value, Window,
     contract::{Cut, Edge, EdgeDecoder, Out, Val, run},
     field, name,
     wire::{BindWire, WireSource},
@@ -91,12 +91,8 @@ fn all() -> Vec<Span> {
     }]
 }
 
-fn decoded(source: Box<dyn Source>, window: Tick) -> [Counts; 3] {
-    decoded_with(HostOptions::default(), source, window)
-}
-
-fn decoded_with(options: HostOptions, source: Box<dyn Source>, window: Tick) -> [Counts; 3] {
-    let mut h = Host::new(options);
+fn decoded(source: Box<dyn Source>) -> [Counts; 3] {
+    let mut h = Host::default();
     let s = (h.add(
         name("swd"),
         swd::definition(),
@@ -104,7 +100,7 @@ fn decoded_with(options: HostOptions, source: Box<dyn Source>, window: Tick) -> 
             source,
             local: None,
         },
-        swd::Swd::factory(window),
+        run::edges::<swd::Swd>().factory,
         &[],
         all(),
     ))
@@ -113,7 +109,7 @@ fn decoded_with(options: HostOptions, source: Box<dyn Source>, window: Tick) -> 
         name("adi"),
         adiv5::adi_definition(),
         InputSpec::Upstream(s),
-        adiv5::Adi::factory(),
+        run::items::<adiv5::Adi>().factory,
         &[],
         all(),
     ))
@@ -122,13 +118,43 @@ fn decoded_with(options: HostOptions, source: Box<dyn Source>, window: Tick) -> 
         name("mem"),
         adiv5::mem_definition(),
         InputSpec::Upstream(a),
-        adiv5::Mem::factory(),
+        run::items::<adiv5::Mem>().factory,
         &[],
         all(),
     ))
     .unwrap();
     h.run_until(|_| false).unwrap();
     [s, a, m].map(|x| h.store(x).counts)
+}
+
+/// The wire source, at most `most` ticks of its observations a read.
+struct AtATime {
+    of: WireSource,
+    most: usize,
+}
+
+impl Source for AtATime {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Window>, SourceError> {
+        self.of.window(from, upto, most.min(self.most), cancel)
+    }
+
+    fn binding(&self) -> Binding {
+        self.of.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.of.ports()
+    }
+
+    fn tick(&self) -> Option<TickLength> {
+        self.of.tick()
+    }
 }
 
 #[test]
@@ -146,25 +172,14 @@ fn swd_through_the_wire_source_matches_the_wires_served_directly() {
     let w = wires(&b, P);
     let file = recording(&w);
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(8 << 20)).unwrap());
-    let want = decoded(Box::new(w.clone()), 64);
+    let want = decoded(Box::new(w.clone()));
     assert!(want[2].closes > 0, "MEM-AP decoded something");
-    for window in [37, 64, 1000, 1 << 20] {
-        let source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
-        assert_eq!(source.end(), Some(w.end));
-        assert_eq!(
-            decoded(Box::new(source), window),
-            want,
-            "windows of {window}"
-        );
+    for most in [1, 3, 64, usize::MAX] {
+        let of = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
+        assert_eq!(of.end(), Some(w.end));
+        let source = AtATime { of, most };
+        assert_eq!(decoded(Box::new(source)), want, "{most} ticks a read");
     }
-    let mut reads = HostOptions::default();
-    reads.window_ticks = 3;
-    let source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
-    assert_eq!(
-        decoded_with(reads, Box::new(source), 1 << 20),
-        want,
-        "reads of 3 ticks"
-    );
 }
 
 #[test]
@@ -316,7 +331,7 @@ fn swd_items(source: Box<dyn Source>) -> (String, Vec<Span>) {
             source,
             local: None,
         },
-        swd::Swd::factory(64),
+        run::edges::<swd::Swd>().factory,
         &[],
         all(),
     ))

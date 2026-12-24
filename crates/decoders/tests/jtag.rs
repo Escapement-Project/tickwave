@@ -869,9 +869,9 @@ fn jtag_dp_reads_the_daps_parts_of_a_chain_as_transfers_adiv5_reads() {
     let adi = h
         .add(
             name("adi"),
-            adiv5::adi_definition(),
+            adiv5::turns::adi_definition(),
             InputSpec::Upstream(dp),
-            adiv5::Adi::factory(),
+            adiv5::turns::Adi::factory(),
             &[],
             all(),
         )
@@ -972,9 +972,9 @@ fn adiv5_is_refused_on_jtag_without_jtag_dp() {
         .unwrap();
     let adi = h.add(
         name("adi"),
-        adiv5::adi_definition(),
+        adiv5::turns::adi_definition(),
         InputSpec::Upstream(j),
-        adiv5::Adi::factory(),
+        adiv5::turns::Adi::factory(),
         &[],
         all(),
     );
@@ -1069,9 +1069,13 @@ fn stack(
         let adi = h
             .add(
                 name("adi"),
-                adiv5::adi_definition(),
+                adiv5::turns::adi_definition(),
                 InputSpec::Upstream(dp),
-                f(2, adiv5::Adi::factory(), adiv5::Adi::restorer()),
+                f(
+                    2,
+                    adiv5::turns::Adi::factory(),
+                    adiv5::turns::Adi::restorer(),
+                ),
                 &[],
                 all(),
             )
@@ -1079,9 +1083,13 @@ fn stack(
         let mem = h
             .add(
                 name("mem"),
-                adiv5::mem_definition(),
+                adiv5::turns::mem_definition(),
                 InputSpec::Upstream(adi),
-                f(3, adiv5::Mem::factory(), adiv5::Mem::restorer()),
+                f(
+                    3,
+                    adiv5::turns::Mem::factory(),
+                    adiv5::turns::Mem::restorer(),
+                ),
                 &[],
                 all(),
             )
@@ -1153,8 +1161,8 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let restorers = [
         jtag::Jtag::restorer(17),
         jtagdp::JtagDp::restorer(),
-        adiv5::Adi::restorer(),
-        adiv5::Mem::restorer(),
+        adiv5::turns::Adi::restorer(),
+        adiv5::turns::Mem::restorer(),
     ];
     for ((r, &a), w) in restorers.iter().zip(&ids).zip(&written) {
         refuses_broken_states(r, h.settings(a), &w.lock().unwrap());
@@ -1208,9 +1216,9 @@ fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
         let adi = h
             .add(
                 name("adi"),
-                adiv5::adi_definition(),
+                adiv5::turns::adi_definition(),
                 InputSpec::Upstream(dp),
-                adiv5::Adi::factory(),
+                adiv5::turns::Adi::factory(),
                 &[],
                 all(),
             )
@@ -1218,9 +1226,9 @@ fn the_unanswered_dap_read_passes_its_cut_through_adi_to_memory() {
         let mem = h
             .add(
                 name("mem"),
-                adiv5::mem_definition(),
+                adiv5::turns::mem_definition(),
                 InputSpec::Upstream(adi),
-                adiv5::Mem::factory(),
+                adiv5::turns::Mem::factory(),
                 &[],
                 all(),
             )

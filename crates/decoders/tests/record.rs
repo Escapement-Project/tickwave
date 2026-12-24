@@ -966,8 +966,8 @@ impl Decoder for First {
 
 #[test]
 fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_asks_again() {
-    let (rec, recipe) = swd();
-    let reg = registry();
+    // All of these take turns.
+    let (rec, recipe, reg) = jtag();
     let w = written(&rec, &recipe, &reg);
     let mut h = bound(&rec, &recipe, &reg, &[]);
     let r = Reading::new(
@@ -976,11 +976,8 @@ fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_
         &recipe,
     );
     let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
-    for a in ["swd", "adi", "mem", "sessions"] {
-        let entry = reg.find(
-            &recipe.analyses.iter().find(|x| x.id == a).unwrap().decoder,
-            1,
-        );
+    for a in &recipe.analyses {
+        let entry = reg.find(&a.decoder, a.version);
         let inner: Restorer = entry.unwrap().restorer(recipe::window(&rec)).unwrap();
         let seen = seen.clone();
         let wrapped: Restorer = Box::new(move |b, bytes| {
@@ -990,9 +987,9 @@ fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_
                 first: true,
             }) as Box<dyn Decoder>)
         });
-        h.set_restorer(h.index(a).unwrap(), wrapped);
+        h.set_restorer(h.index(&a.id).unwrap(), wrapped);
     }
-    let root = h.index("swd").unwrap();
+    let root = h.index("jtag").unwrap();
     let at = r.checkpoints(root).unwrap()[3];
     let window = Span {
         start: at.entry.consumed,
@@ -1002,9 +999,9 @@ fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_
         .derive(&mut h, root, window, at, frame_of(&r, &w.record, at))
         .unwrap();
     h.run_until(|h| h.window_settled(d.window)).unwrap();
-    let swd = h.window_run(d.window, root).unwrap();
+    let jtag = h.window_run(d.window, root).unwrap();
     assert!(
-        swd.consumed() >= window.end,
+        jtag.consumed() >= window.end,
         "it read on from the checkpoint"
     );
     let seen = seen.lock().unwrap();
@@ -2097,8 +2094,14 @@ fn a_window_from_a_checkpoint_under_an_output_only_setting_holds_what_a_pass_und
 fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
     let (rec, recipe) = swd();
     let reg = registry();
+    // Nor does one of that contract name the fields it reads.
     let old = changed(&reg, "swd-sessions", |d| {
-        d.contract = Contract { major: 1, minor: 1 }
+        d.contract = Contract { major: 1, minor: 1 };
+        for input in &mut d.inputs {
+            if let InputDecl::Upstream(up) = input {
+                up.fields.clear();
+            }
+        }
     });
     let w = written(&rec, &recipe, &reg);
     let mut items = w

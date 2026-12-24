@@ -6,7 +6,8 @@ mod common;
 
 use common::uart_wire::{Format, PARITIES, Sender, baud};
 use common::*;
-use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Status, Tick, name};
+use escapement_tickwave_decode::contract::run;
+use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Tick, name};
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, jtagdp, swd, uart};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -95,6 +96,14 @@ fn reading(r: &mut fastrand::Rng, w: &Wires) -> (Tick, Option<Tick>) {
     (window, local)
 }
 
+/// For a decoder on the contract, which has no window of its own: the ticks of its input the source
+/// gives at a time, from one to more than there are, and a local start now and then.
+fn reading_few(r: &mut fastrand::Rng, w: &Wires) -> (usize, Option<Tick>) {
+    let most = [1, r.usize(1..=16), r.usize(1..=2000), usize::MAX][r.usize(..4)];
+    let local = (r.u8(..) < 40).then(|| r.i64(0..=w.end.max(1) + 100));
+    (most, local)
+}
+
 /// Runs `cases` random cases from `seed`, each building a host with `build` and running it to
 /// the end. A panic or a refused batch names its seed and case.
 fn cases(seed: u64, build: impl Fn(&mut fastrand::Rng) -> (Host, Vec<AnalysisId>)) -> Reached {
@@ -120,15 +129,9 @@ fn cases(seed: u64, build: impl Fn(&mut fastrand::Rng) -> (Host, Vec<AnalysisId>
             reached.items[k] += c.opens;
             reached.incomplete[k] += c.incomplete;
             reached.lost[k] += u64::from(!h.lost(a).is_empty());
-            // The host refuses an item ending before it starts and lost input out of order.
-            let swd = h.definition(a).name == "swd";
-            for i in h.store(a).items().values() {
-                assert!(
-                    !(swd && i.status == Some(Status::Incomplete(swd::DROPPED))),
-                    "seed {seed}, case {case}: SWD no longer held the rises of {:?}",
-                    i.id
-                );
-            }
+            // The host closes what a decoder on the contract forgets, and says so.
+            assert_eq!(h.stopped(a), None, "seed {seed}, case {case}");
+            assert_eq!(h.left_open(a).1, 0, "seed {seed}, case {case}");
         }
     }
     reached
@@ -145,7 +148,7 @@ struct Reached {
 
 fn swd_stack(
     w: Wires,
-    window: Tick,
+    most: usize,
     local: Option<Tick>,
     turnaround: u8,
     orundetect: bool,
@@ -156,10 +159,10 @@ fn swd_stack(
             name("swd"),
             swd::definition(),
             InputSpec::Wire {
-                source: Box::new(w),
+                source: Box::new(Few { of: w, most }),
                 local,
             },
-            swd::Swd::factory(window),
+            run::edges::<swd::Swd>().factory,
             &[swd::turnaround(turnaround), swd::orundetect(orundetect)],
             all(),
         )
@@ -169,7 +172,7 @@ fn swd_stack(
             name("adi"),
             adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
+            run::items::<adiv5::Adi>().factory,
             &[],
             all(),
         )
@@ -179,7 +182,7 @@ fn swd_stack(
             name("mem"),
             adiv5::mem_definition(),
             InputSpec::Upstream(a),
-            adiv5::Mem::factory(),
+            run::items::<adiv5::Mem>().factory,
             &[],
             all(),
         )
@@ -189,7 +192,7 @@ fn swd_stack(
 
 fn uart_host(
     w: Wires,
-    window: Tick,
+    most: usize,
     local: Option<Tick>,
     settings: &[(&str, Setting)],
 ) -> (Host, AnalysisId) {
@@ -199,10 +202,10 @@ fn uart_host(
             name("uart"),
             uart::definition(),
             InputSpec::Wire {
-                source: Box::new(w),
+                source: Box::new(Few { of: w, most }),
                 local,
             },
-            uart::Uart::factory(window),
+            run::frames::<uart::Uart>().factory,
             settings,
             all(),
         )
@@ -219,7 +222,7 @@ fn a_local_start_past_the_end_of_the_input_finishes_cleanly() {
         end: 1,
         reversed: false,
     };
-    let (h, a) = swd_stack(empty(2), 10_074, Some(9_735), 1, false);
+    let (h, a) = swd_stack(empty(2), 256, Some(9_735), 1, false);
     let mut hosts = vec![(h, a[0])];
     let mut h = Host::default();
     let j = h
@@ -260,7 +263,7 @@ fn a_local_start_past_the_end_of_the_input_finishes_cleanly() {
     )
     .unwrap();
     hosts.push((h, c));
-    hosts.push(uart_host(empty(1), 1_150, Some(1_279), &[]));
+    hosts.push(uart_host(empty(1), 256, Some(1_279), &[]));
     for (mut h, root) in hosts {
         h.run_until(|_| false).unwrap();
         assert!(h.finished(root).is_some());
@@ -289,8 +292,8 @@ fn swd_with_adiv5_and_mem_ap_never_panics_and_never_breaks_a_rule() {
             let period = r.i64(2..=20);
             perturb(r, wires(&bits, period))
         };
-        let (window, local) = reading(r, &w);
-        swd_stack(w, window, local, r.u8(1..=4), r.bool())
+        let (most, local) = reading_few(r, &w);
+        swd_stack(w, most, local, r.u8(1..=4), r.bool())
     });
     assert!(reached.items.iter().all(|&n| n > 0), "{reached:?}");
 }
@@ -347,9 +350,9 @@ fn jtag_never_panics_and_never_breaks_a_rule() {
         let adi = h
             .add(
                 name("adiv5"),
-                adiv5::adi_definition(),
+                adiv5::turns::adi_definition(),
                 InputSpec::Upstream(dp),
-                adiv5::Adi::factory(),
+                adiv5::turns::Adi::factory(),
                 &[],
                 all(),
             )
@@ -426,8 +429,8 @@ fn uart_never_panics_and_never_breaks_a_rule() {
         };
         let mut settings = f.settings(rate);
         settings.push(("measure", Setting::Flag(r.u8(0..4) == 0)));
-        let (window, local) = reading(r, &w);
-        let (h, u) = uart_host(w, window, local, &settings);
+        let (most, local) = reading_few(r, &w);
+        let (h, u) = uart_host(w, most, local, &settings);
         (h, vec![u])
     });
     assert!(reached.items[0] > 0, "{reached:?}");

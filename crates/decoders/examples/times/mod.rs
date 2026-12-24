@@ -1,6 +1,7 @@
 //! What `step_times` and `view_times` share: a stack over a recording, as a view decodes it, and
 //! the figures they print.
 
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Span, Tick, name, wire::WireSource};
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
 use escapement_tickwave_view::Recording;
@@ -43,7 +44,7 @@ pub fn stack(
                 name("swd"),
                 swd::definition(),
                 wire(ports)?,
-                swd::Swd::factory(window),
+                run::edges::<swd::Swd>().factory,
                 &[],
                 keep(),
             )?;
@@ -51,7 +52,7 @@ pub fn stack(
                 name("adiv5"),
                 adiv5::adi_definition(),
                 InputSpec::Upstream(s),
-                adiv5::Adi::factory(),
+                run::items::<adiv5::Adi>().factory,
                 &[],
                 keep(),
             )?;
@@ -59,7 +60,7 @@ pub fn stack(
                 name("mem-ap"),
                 adiv5::mem_definition(),
                 InputSpec::Upstream(a),
-                adiv5::Mem::factory(),
+                run::items::<adiv5::Mem>().factory,
                 &[],
                 keep(),
             )?;

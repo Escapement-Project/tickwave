@@ -2516,9 +2516,10 @@ ref = "groups/group/100"
             assert!(parts(d, &sessions[2]) >= 1, "the session's groups");
             assert!(parts(d, &groups[0]) > 10, "the group's transfers");
         }
-        // The first two sessions, near half the transfers, aren't decoded again.
+        // The first two sessions, near half the transfers, aren't decoded again. A record's chain has
+        // ADIv5 in it, which takes a turn after each of SWD's steps, and the pass leaves it out.
         assert!(
-            a.steps * 4 < b.steps * 3,
+            a.steps / 2 * 4 < b.steps * 3,
             "{} steps from the record, {} by the pass",
             a.steps,
             b.steps

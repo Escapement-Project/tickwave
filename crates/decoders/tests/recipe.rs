@@ -3,6 +3,7 @@
 
 #![cfg(feature = "recipe")]
 
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::recipe::{self, Input, Recipe, RecipeError};
 use escapement_tickwave_decode::{
     Host, HostOptions, InputSpec, Span, Tick, name, wire::WireSource,
@@ -93,7 +94,7 @@ fn a_recipe_binds_what_code_binds_by_hand() {
                 source: Box::new(WireSource::new(rec.clone(), vec![clock, data]).unwrap()),
                 local: None,
             },
-            swd::Swd::factory(window),
+            run::edges::<swd::Swd>().factory,
             &[swd::turnaround(1)],
             all(),
         )
@@ -101,9 +102,9 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let a = by_hand
         .add(
             name("adi"),
-            adiv5::adi_definition(),
+            adiv5::turns::adi_definition(),
             InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
+            adiv5::turns::Adi::factory(),
             &[],
             all(),
         )
@@ -111,9 +112,9 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let m = by_hand
         .add(
             name("mem"),
-            adiv5::mem_definition(),
+            adiv5::turns::mem_definition(),
             InputSpec::Upstream(a),
-            adiv5::Mem::factory(),
+            adiv5::turns::Mem::factory(),
             &[],
             all(),
         )
@@ -291,7 +292,9 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
     for e in &r.decoders {
         let d = &e.definition;
         let versions = match d.name.as_ref() {
-            "swd" => (3, 2),
+            "swd" => (4, 3),
+            "swd-sessions" => (3, 2),
+            "clock" => (3, 1),
             "uart" => (1, 1),
             _ => (2, 1),
         };

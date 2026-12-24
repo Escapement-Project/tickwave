@@ -10,9 +10,10 @@ pub mod cjtag_wire;
 pub mod jtag_wire;
 pub mod uart_wire;
 
+use escapement_tickwave_decode::contract::run::Makes;
 use escapement_tickwave_decode::{
-    Bound, Decoder, Exchange, Factory, Host, Observed, Pause, Restorer, Source, SourceError, Span,
-    Tick, Window,
+    AnalysisId, Bound, Decoder, Definition, Exchange, Factory, Host, InputSpec, Observed, Pause,
+    Restorer, Setting, Source, SourceError, Span, Tick, Window, name,
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,10 @@ impl Line {
         self.gaps.iter().any(|g| g.start <= t && t < g.end)
     }
 
+    fn found_at(&self, t: Tick) -> bool {
+        self.gaps.iter().any(|g| g.end == t)
+    }
+
     /// The level at tick `t`, after anything at it; None in a gap or before tick 0.
     pub fn level_at(&self, t: Tick) -> Option<bool> {
         if t < 0 || self.in_gap(t) {
@@ -41,7 +46,8 @@ impl Line {
 }
 
 /// Lines served as windows on one timeline that ends at `end`. Observations at one tick come in
-/// port order, or in reverse where `reversed`, since a decoder may rely on neither.
+/// port order, or in reverse where `reversed`, since a decoder may rely on neither. An edge at a
+/// gap's end is part of the level the gap ends at, as a recording has it (FORMAT.md).
 #[derive(Clone, Debug)]
 pub struct Wires {
     pub lines: Vec<Line>,
@@ -73,7 +79,7 @@ impl Source for Wires {
                 points.push((0, port, 0, Some(line.initial)));
             }
             for &e in &line.edges {
-                if inside(e) && !line.in_gap(e) && e > 0 {
+                if inside(e) && !line.in_gap(e) && !line.found_at(e) && e > 0 {
                     points.push((e, port, 1, line.level_at(e)));
                 }
             }
@@ -134,6 +140,38 @@ pub const NS: escapement_tickwave_decode::TickLength = escapement_tickwave_decod
     num: 1,
     den: 1_000_000_000,
 };
+
+/// `of`, at most `most` ticks of its observations a read: where a decoder's input runs out is then
+/// where a test wants it, whatever the host asks for.
+#[derive(Clone, Debug)]
+pub struct Few<S> {
+    pub of: S,
+    pub most: usize,
+}
+
+impl<S: Source + Clone + 'static> Source for Few<S> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Window>, SourceError> {
+        self.of.window(from, upto, most.min(self.most), cancel)
+    }
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.of.binding()
+    }
+    fn ports(&self) -> Vec<bool> {
+        self.of.ports()
+    }
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
+    }
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        self.of.tick()
+    }
+}
 
 /// `wires` with port `port` left without a channel: its line is not read.
 #[derive(Clone, Debug)]
@@ -371,6 +409,62 @@ pub fn swapping(factory: Factory, restorer: Restorer, every: usize, written: &Wr
             written: written.clone(),
         })
     })
+}
+
+/// Adds a decoder on the contract to `h`, which keeps every item of it and can restore it from its
+/// state's bytes.
+pub fn add(
+    h: &mut Host,
+    id: &'static str,
+    definition: Arc<Definition>,
+    input: InputSpec,
+    makes: Makes,
+    settings: &[(&str, Setting)],
+) -> AnalysisId {
+    let keep = vec![Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }];
+    let added = h.add(name(id), definition, input, makes.factory, settings, keep);
+    let a = added.unwrap();
+    h.set_restorer(a, makes.restorer);
+    a
+}
+
+/// `source` as a wire analysis's input, from `local` where one is given.
+pub fn wire(source: impl Source + 'static, local: Option<Tick>) -> InputSpec {
+    InputSpec::Wire {
+        source: Box::new(source),
+        local,
+    }
+}
+
+/// Runs `h` to its end, and after every `every`th step puts the chain of `root` back from a
+/// checkpoint of it, which makes each decoder on the contract again from its state's bytes. So it
+/// equals an unbroken run only where every state held all its decoder needed. Gives the states
+/// written, by the analyses' order in the chain.
+///
+/// A checkpoint holds none of the edges of a frame under way. So one is taken only where the
+/// decoder has taken some since the last, or a source that gives a few at a time would never give a
+/// whole frame.
+pub fn run_restored(h: &mut Host, root: AnalysisId, every: usize) -> Vec<Vec<Vec<u8>>> {
+    let mut written: Vec<Vec<Vec<u8>>> = vec![];
+    let (mut steps, mut last) = (0, Tick::MIN);
+    while h.step().unwrap() {
+        steps += 1;
+        if steps % every != 0 || h.finished(root).is_some() || h.consumed(root) == last {
+            continue;
+        }
+        last = h.consumed(root);
+        let (.., state) = h.checkpoint_data(root).unwrap();
+        written.resize(state.analyses.len(), vec![]);
+        for (to, a) in written.iter_mut().zip(&state.analyses) {
+            to.push(a.decoder.clone());
+        }
+        let cut = h.checkpoint(root).unwrap();
+        h.restore(&cut).unwrap();
+    }
+    written
 }
 
 /// Each of a few of `written` cut short, and with a byte past its end, is refused; with one byte

@@ -12,7 +12,6 @@ escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-fe
 foldhash = "0.2.0"
 postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.229", features = ["derive"] }
-thiserror = "2.0.21"
 
 [dev-dependencies]
 clap = { version = "4.6.10", features = ["derive"] }

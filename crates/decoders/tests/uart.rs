@@ -6,38 +6,22 @@ mod common;
 use common::uart_wire::{Format, N81, PARITIES, Sender, baud, from_tick};
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Binding, Cut, Decimal, FieldId, Host, HostOptions, Id, InputSpec, Item, Keeping,
-    KindId, Observation, Reason, Setting, Source, SourceError, Span, Status, Tick, TickLength,
-    Value, Window, name,
+    AnalysisId, Binding, Cut, Decimal, FieldId, Host, Id, Item, Keeping, KindId, Observation,
+    Reason, Setting, Source, SourceError, Span, Status, Tick, TickLength, Value, Window, contract,
 };
 use escapement_tickwave_decoders::uart::{self, Uart};
 use std::sync::atomic::AtomicBool;
 
-const ALL: Span = Span {
-    start: Tick::MIN,
-    end: Tick::MAX,
-};
-
+/// A UART on `source`, at most `most` ticks of its edges a read.
 fn host(
-    options: HostOptions,
-    source: impl Source + 'static,
+    source: impl Source + Clone + 'static,
     settings: &[(&str, Setting)],
-    window: Tick,
+    most: usize,
 ) -> (Host, AnalysisId) {
-    let mut h = Host::new(options);
-    let source = InputSpec::Wire {
-        source: Box::new(source),
-        local: None,
-    };
-    let a = (h.add(
-        name("uart"),
-        uart::definition(),
-        source,
-        Uart::factory(window),
-        settings,
-        vec![ALL],
-    ))
-    .unwrap();
+    let mut h = Host::default();
+    let input = wire(Few { of: source, most }, None);
+    let makes = contract::run::frames::<Uart>();
+    let a = add(&mut h, "uart", uart::definition(), input, makes, settings);
     (h, a)
 }
 
@@ -49,15 +33,15 @@ fn items_of(h: &Host, a: AnalysisId) -> Vec<Item> {
 }
 
 /// Every item of a line.
-fn read(source: impl Source + 'static, settings: &[(&str, Setting)]) -> Vec<Item> {
-    let (mut h, a) = host(HostOptions::default(), source, settings, 1 << 20);
+fn read(source: impl Source + Clone + 'static, settings: &[(&str, Setting)]) -> Vec<Item> {
+    let (mut h, a) = host(source, settings, usize::MAX);
     h.run_until(|_| false).unwrap();
     fits_its_rows(&h, a);
     items_of(&h, a)
 }
 
 /// The items of what a line holds, without those of the rate it's read at.
-fn run(source: impl Source + 'static, settings: &[(&str, Setting)]) -> Vec<Item> {
+fn run(source: impl Source + Clone + 'static, settings: &[(&str, Setting)]) -> Vec<Item> {
     let mut items = read(source, settings);
     items.retain(|i| i.id.kind != uart::RATE);
     items
@@ -987,85 +971,56 @@ fn session_settings(f: Format, measured: bool) -> Vec<(&'static str, Setting)> {
     }
 }
 
-/// Every item and loss of the session with these options, in windows of `window` ticks.
-fn session_read(options: HostOptions, measured: bool, window: Tick) -> (Vec<String>, Vec<Span>) {
+/// Every item and loss of the session, at most `most` ticks of its edges a read.
+fn session_read(measured: bool, most: usize) -> (Vec<String>, Vec<Span>) {
     let (f, w) = session();
-    let (mut h, a) = host(options, w, &session_settings(f, measured), window);
+    let (mut h, a) = host(w, &session_settings(f, measured), most);
     h.run_until(|_| false).unwrap();
     fits_its_rows(&h, a);
     (full(&items_of(&h, a)), h.lost(a).to_vec())
 }
 
 #[test]
-fn window_size_does_not_change_the_output() {
+fn how_much_is_read_at_a_time_does_not_change_the_output() {
     for measured in [false, true] {
-        let read = |options, window| session_read(options, measured, window);
-        let want = read(HostOptions::default(), 1 << 20);
+        let want = session_read(measured, usize::MAX);
         assert_eq!(want.1.len(), 3, "each gap is lost input");
         for kind in 0..6 {
             let of_kind = format!("kind: KindId({kind})");
             assert!(want.0.iter().any(|i| i.contains(&of_kind)), "kind {kind}");
         }
-        for window in [1, 2, 7, 40, 100, 900] {
-            let got = read(HostOptions::default(), window);
-            assert_eq!(got, want, "windows of {window}, measured {measured}");
-        }
-        // Windows the host ends before or after where they were asked to.
-        for (ticks, fill, window) in [(1, 0, 900), (3, 0, 900), (1 << 17, 1, 7), (1 << 17, 20, 7)] {
-            let mut options = HostOptions::default();
-            (options.window_ticks, options.window_fill) = (ticks, fill);
-            let got = read(options, window);
-            assert_eq!(got, want, "{ticks} ticks a read, filled to {fill}");
+        for most in [1, 2, 3, 7, 40, 100] {
+            let got = session_read(measured, most);
+            assert_eq!(got, want, "{most} ticks a read, measured {measured}");
         }
     }
 }
 
-/// `w` in windows of `window` ticks, the decoder swapped every `every`th turn for one restored from
-/// its state; and the states it wrote.
-fn swapped(
+/// `w` read at most `most` ticks of its edges at a time, and restored from its state after every
+/// `every`th step; and the states it wrote.
+fn restored(
     w: Wires,
     settings: &[(&str, Setting)],
-    window: Tick,
+    most: usize,
     every: usize,
-) -> (Host, AnalysisId, Written) {
-    let written = Written::default();
-    let mut h = Host::default();
-    let source = InputSpec::Wire {
-        source: Box::new(w),
-        local: None,
-    };
-    let factory = swapping(
-        Uart::factory(window),
-        Uart::restorer(window),
-        every,
-        &written,
-    );
-    let a = (h.add(
-        name("uart"),
-        uart::definition(),
-        source,
-        factory,
-        settings,
-        vec![ALL],
-    ))
-    .unwrap();
-    h.run_until(|_| false).unwrap();
+) -> (Host, AnalysisId, Vec<Vec<u8>>) {
+    let (mut h, a) = host(w, settings, most);
+    let written = run_restored(&mut h, a, every).remove(0);
     (h, a, written)
 }
 
 #[test]
-fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
-    // While the line is measured, a state holds its edges.
-    for (measured, at_most) in [(false, 50), (true, 600)] {
-        let (want, _) = session_read(HostOptions::default(), measured, 1 << 20);
+fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
+    for measured in [false, true] {
+        let (want, _) = session_read(measured, usize::MAX);
         let (f, w) = session();
         let settings = session_settings(f, measured);
-        for (window, every) in [(1, 1), (3, 1), (40, 1), (40, 3), (1 << 20, 1)] {
-            let (h, a, written) = swapped(w.clone(), &settings, window, every);
-            let case = format!("windows of {window}, every {every}, measured {measured}");
+        for (most, every) in [(1, 1), (3, 1), (20, 1), (20, 3), (256, 1)] {
+            let (h, a, written) = restored(w.clone(), &settings, most, every);
+            let case = format!("{most} ticks a read, every {every}, measured {measured}");
             assert_eq!(full(&items_of(&h, a)), want, "{case}");
-            let most = written.lock().unwrap().iter().map(Vec::len).max();
-            assert!(most.is_some_and(|n| n < at_most), "{case}: {most:?} bytes");
+            let longest = written.iter().map(Vec::len).max();
+            assert!(longest.is_some_and(|n| n < 80), "{case}: {longest:?} bytes");
         }
     }
 }
@@ -1074,12 +1029,11 @@ fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     for measured in [false, true] {
         let (f, w) = session();
-        let (h, a, written) = swapped(w, &session_settings(f, measured), 20, 1);
-        let written = written.lock().unwrap();
-        // Picks among them that hold a frame, a break and edges held to measure as well as those at
-        // the ends.
+        let (h, a, written) = restored(w, &session_settings(f, measured), 1, 1);
+        // Picks among them that hold a break and a rate being found as well as those at the ends.
         for some in written.chunks(written.len() / 12) {
-            refuses_broken_states(&Uart::restorer(20), h.settings(a), some);
+            let restorer = contract::run::frames::<Uart>().restorer;
+            refuses_broken_states(&restorer, h.settings(a), some);
         }
     }
 }
@@ -1118,7 +1072,7 @@ fn an_exact_window_gives_the_items_the_pass_does() {
     let (_, w) = long_line();
     for settings in [N81.settings(baud(86.8)), measuring(N81)] {
         let whole = read(w.clone(), &settings);
-        let (mut h, a) = host(HostOptions::default(), w.clone(), &settings, 5_000);
+        let (mut h, a) = host(w.clone(), &settings, 100);
         h.keep_checkpoints(a, Keeping::new(60_000, 16 << 20))
             .unwrap();
         h.run_until(|_| false).unwrap();
@@ -1172,11 +1126,11 @@ fn gapped() -> (Wires, [Span; 2]) {
 #[test]
 fn a_gap_is_lost_input_as_far_as_the_recording_goes() {
     let (w, lost) = gapped();
-    for window in [1, 70, 1 << 20] {
+    for most in [1, 3, usize::MAX] {
         let settings = N81.settings(baud(10.0));
-        let (mut h, a) = host(HostOptions::default(), w.clone(), &settings, window);
+        let (mut h, a) = host(w.clone(), &settings, most);
         h.run_until(|_| false).unwrap();
-        assert_eq!(h.lost(a), lost, "windows of {window}");
+        assert_eq!(h.lost(a), lost, "{most} ticks a read");
     }
 }
 
@@ -1186,7 +1140,7 @@ fn a_gap_is_lost_input_as_far_as_the_recording_goes() {
 fn a_window_inside_a_gap_settles_with_the_gap_declared() {
     let (w, lost) = gapped();
     let settings = N81.settings(baud(10.0));
-    let (mut h, a) = host(HostOptions::default(), w, &settings, 70);
+    let (mut h, a) = host(w, &settings, 1);
     h.keep_checkpoints(a, Keeping::new(100, 1 << 20)).unwrap();
     h.run_until(|_| false).unwrap();
     let window = Span {
@@ -1205,7 +1159,7 @@ fn a_provisional_window_reads_as_the_pass_does_from_its_first_known_start() {
     let settings = N81.settings(baud(86.8));
     let mut r = fastrand::Rng::with_seed(6);
     for _ in 0..60 {
-        let (mut h, a) = host(HostOptions::default(), w.clone(), &settings, 5_000);
+        let (mut h, a) = host(w.clone(), &settings, 100);
         let start = r.i64(10_000..w.end - 200_000);
         let window = Span {
             start,
@@ -1237,7 +1191,7 @@ fn a_provisional_window_reads_as_the_pass_does_from_its_first_known_start() {
 /// Edges anywhere, gaps among them and an end anywhere, read at rates from far too fast to far too
 /// slow for them.
 #[test]
-fn random_wires_read_the_same_in_any_window() {
+fn random_wires_read_the_same_however_much_is_read_at_a_time() {
     let mut kinds = [0; 6];
     for seed in 0..3_000 {
         let mut r = fastrand::Rng::with_seed(seed);
@@ -1284,18 +1238,17 @@ fn random_wires_read_the_same_in_any_window() {
         };
         let mut settings = f.settings(rate);
         settings.push(("measure", Setting::Flag(r.u8(0..4) == 0)));
-        let read = |window| {
-            let (mut h, a) = host(HostOptions::default(), w.clone(), &settings, window);
-            if let Err(e) = h.run_until(|_| false) {
-                panic!("seed {seed}, windows of {window}: {e:?}");
-            }
+        let read = |most| {
+            let (mut h, a) = host(w.clone(), &settings, most);
+            h.run_until(|_| false).unwrap();
+            assert_eq!(h.stopped(a), None, "seed {seed}, {most} ticks a read");
             fits_its_rows(&h, a);
             (items_of(&h, a), h.lost(a).to_vec())
         };
-        let (items, lost) = read(1 << 20);
-        let window = r.i64(1..300);
-        let (got, got_lost) = read(window);
-        assert_eq!(full(&got), full(&items), "seed {seed}, windows of {window}");
+        let (items, lost) = read(usize::MAX);
+        let most = r.usize(1..30);
+        let (got, got_lost) = read(most);
+        assert_eq!(full(&got), full(&items), "seed {seed}, {most} ticks a read");
         assert_eq!(got_lost, lost, "seed {seed}");
         items
             .iter()
@@ -1466,15 +1419,62 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
     }
 }
 
+/// A source that gives no more than 1,000 ticks a read, though nothing happens in them.
+#[derive(Clone)]
+struct Slow(Wires);
+
+impl Source for Slow {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Window>, SourceError> {
+        self.0.window(from, upto.min(from + 1_000), most, cancel)
+    }
+    fn binding(&self) -> Binding {
+        self.0.binding()
+    }
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
+    }
+    fn tick(&self) -> Option<TickLength> {
+        self.0.tick()
+    }
+}
+
+/// A fall is surely a start bit's after a high longer than 7.5 bits: inside a frame of 8 data bits,
+/// a fall ends one of 7 at most.
+#[test]
+fn a_start_is_proven_by_a_high_longer_than_any_inside_a_frame() {
+    for (high, proven) in [(75, false), (76, true)] {
+        let fall = 40 + high;
+        let line = Line {
+            edges: vec![40, fall, fall + 90],
+            ..Line::default()
+        };
+        let w = Wires {
+            lines: vec![line],
+            end: fall + 200,
+            reversed: false,
+        };
+        let items = run(w, &N81.settings(baud(10.0)));
+        let start = why(of(&items, uart::BYTE)[0], uart::START);
+        let doubt = (!proven).then_some(uart::DOUBTFUL);
+        assert_eq!(start, doubt, "high for {high} ticks");
+    }
+}
+
 /// How far a view says it has decoded goes on over a line nothing is read from, though it's low.
 #[test]
 fn a_line_not_read_settles_as_it_goes() {
-    let w = Wires {
+    let w = Slow(Wires {
         lines: vec![Line::default()],
         end: 100_000,
         reversed: false,
-    };
-    let (mut h, a) = host(HostOptions::default(), w, &N81.settings(baud(1.0)), 1_000);
+    });
+    let (mut h, a) = host(w, &N81.settings(baud(1.0)), usize::MAX);
     h.run_until(|h| h.settled(a) > 50_000).unwrap();
     assert!((50_000..60_000).contains(&h.settled(a)), "{}", h.settled(a));
 }
@@ -1812,9 +1812,9 @@ fn a_line_of_another_format_measures_right_or_not_at_all() {
 }
 
 /// A line no rate fits, over 1,632 edges and more: the 16th try is the last, and bytes a rate would
-/// fit after it aren't read. The state is at its longest just before.
+/// fit after it aren't read. None of the edges it looks at are its state's to hold.
 #[test]
-fn measuring_gives_up_after_its_last_try_and_holds_no_more_than_its_edges() {
+fn measuring_gives_up_after_its_last_try_and_holds_none_of_its_edges() {
     let odd = Format {
         parity: "even",
         ..N81
@@ -1826,15 +1826,15 @@ fn measuring_gives_up_after_its_last_try_and_holds_no_more_than_its_edges() {
         s.idle(20.0);
         s.f = N81;
         s.text(&words(&mut fastrand::Rng::with_seed(5), 300));
-        let (h, a, written) = swapped(s.wires(20.0), &measuring(N81), 40_000, 1);
+        let (h, a, written) = restored(s.wires(20.0), &measuring(N81), 100, 1);
         let items = items_of(&h, a);
-        let most = written.lock().unwrap().iter().map(Vec::len).max().unwrap();
+        let longest = written.iter().map(Vec::len).max().unwrap();
+        assert!(longest < 80, "{longest} bytes");
         let rate = of(&items, uart::RATE)[0];
         match given_up {
             true => {
                 assert_eq!(why(rate, uart::RATE_BAUD), Some(uart::NO_FIT));
                 assert_eq!((items.len(), rate.cut), (1, Some(Cut::RecordingEnd)));
-                assert!((3_000..6_000).contains(&most), "{most} bytes");
             }
             false => {
                 assert_eq!(why(rate, uart::RATE_BAUD), None);
@@ -1844,12 +1844,40 @@ fn measuring_gives_up_after_its_last_try_and_holds_no_more_than_its_edges() {
     }
 }
 
+/// No decoder leaves a state of more tries than it makes, but a file may hold one: it gives up at its
+/// next.
+#[test]
+fn a_state_of_more_tries_than_it_makes_gives_up() {
+    let odd = Format {
+        parity: "even",
+        ..N81
+    };
+    let (mut h, a) = host(console(odd, 86.8, 300).wires(20.0), &measuring(N81), 30);
+    let (at, observed, mut state) = loop {
+        h.step().unwrap();
+        if let Ok(state) = h.checkpoint_data(a) {
+            break state;
+        }
+    };
+    // It ends with no break, a rate sought after no tries yet, and a rate item still to come.
+    let bytes = &mut state.analyses[0].decoder;
+    let n = bytes.len();
+    assert_eq!(bytes[n - 4..], [0, 1, 0, 0]);
+    bytes[n - 2] = u8::MAX;
+    let cut = h.checkpoint_from_data(a, at, observed, &state).unwrap();
+    h.restore(&cut).unwrap();
+    h.run_until(|_| false).unwrap();
+    assert_eq!(h.stopped(a), None);
+    let items = items_of(&h, a);
+    assert_eq!(why(&items[0], uart::RATE_BAUD), Some(uart::NO_FIT));
+}
+
 /// A window ahead of the pass can't measure what the recording's start would: it says so, and
 /// decodes nothing.
 #[test]
 fn a_window_ahead_of_the_pass_isnt_measured_yet() {
     let (_, w) = long_line();
-    let (mut h, a) = host(HostOptions::default(), w, &measuring(N81), 5_000);
+    let (mut h, a) = host(w, &measuring(N81), 100);
     let window = Span {
         start: 400_000,
         end: 500_000,
@@ -1876,7 +1904,7 @@ fn a_window_ahead_of_the_pass_has_the_passs_rate_items_alone() {
     w.lines[0].gaps.push(gap);
     let settings = N81.settings(baud(86.8));
     let of_pass = read(w.clone(), &settings);
-    let (mut h, a) = host(HostOptions::default(), w, &settings, 5_000);
+    let (mut h, a) = host(w, &settings, 100);
     let window = Span {
         start: 400_000,
         end: 500_000,

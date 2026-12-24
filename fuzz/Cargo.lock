@@ -385,7 +385,6 @@ dependencies = [
  "foldhash",
  "postcard",
  "serde",
- "thiserror",
 ]
 
 [[package]]

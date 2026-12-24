@@ -1,6 +1,7 @@
 //! The restore target: a reference decoder made from arbitrary bytes, then run in its stack on
 //! wires a structured input builds, as `wires` runs them. Nothing may panic, whatever the bytes;
-//! the host may refuse a restored decoder's turn, since a reader then leaves its chain out.
+//! the host may refuse a restored decoder's turn or stop it, since a reader then leaves its chain
+//! out.
 //!
 //! An input is `[decoder u8][state's length u16][state][case]`: the decoder by its place among
 //! the four stacks' analyses (SWD's, JTAG's, cJTAG's, then the UART's), and the case as `Case`'s

@@ -1,6 +1,6 @@
 # The expected output of decoder swd-sessions on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder swd-sessions major 1 output 2 state 1
+decoder swd-sessions major 1 output 3 state 2
 
 case identify-swd analysis sessions
 fixture web/fixtures/identify-swd.tickwave blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697
@@ -33,12 +33,9 @@ bbb81779 7e87b9b5 679cc312 3e82d50b 407d568a e6858fcc 6458b1b8 98d8b435
 76bfdc0f 1be1774b fadd770f c10f0137 71268e99 530c8de8 5f517ba7 71b11a2c
 a079c1a5 dc09834f bac083a8 41727071 9d6f9068 cb6ff2f5 ab634ef6 212012d4
 6d98d36d a280ab6d
-checkpoints 8
-204700000 4 6b1e73a0
-377500000 60 66f36786
-380000000 93 cf610b6f
-381900000 93 b23c2d9a
-385500000 93 40ec55ca
-386800000 93 e2946165
-388400000 95 7d807d89
-449500000 95 065289e1
+checkpoints 5
+379602216 116 8d01d1cf
+381703194 116 11c64bc2
+385358960 116 d0ec5c8f
+386704154 116 f7538aa4
+388235085 118 d1d0652c

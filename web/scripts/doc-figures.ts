@@ -27,7 +27,7 @@ const check = process.argv.includes("--check");
 /** The content id of the SWD example, identify-swd.tickwave, which a sidecar written for it names. */
 const IDENTIFY_SWD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 /** And of the decoders' UART lines, testdata/decoders/uart.tickwave. */
-const UART_LINES_ID = "blake3:1879003c076b4faef316c71b12957eb9141765bec1c298bb54f0aef2e12296cd";
+const UART_LINES_ID = "blake3:489cbd8318126d5ddd84b07b238e00850ad88899ff18fb5f0b9dd188968dc5d9";
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
  * taken at, the docs' column width (720 px) at most, so a 960 px page keeps the UI's text close to

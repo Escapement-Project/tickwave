@@ -99,7 +99,7 @@ pub fn schema() -> Schema {
 pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("clock", 1, schema())
-            .with_versions(2, 1)
+            .with_versions(3, 1)
             .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
             .with_settings(vec![
                 SettingDecl::time("pause", Time::ms(20))
@@ -118,13 +118,20 @@ pub fn definition() -> Arc<Definition> {
     )
 }
 
-/// `ticks` as a time where `tick` says how long one is: nanoseconds, to the picosecond where
-/// they are not whole; else, or past 2^64 ps, ticks.
+/// `ticks` as a time where `tick` says how long one is: nanoseconds, to the digit of one tick as the
+/// viewers' readouts have it, the largest power of ten not longer than the tick, down to the
+/// picosecond, trailing zeros left off; else, or past 2^64 ps, ticks.
 pub(crate) fn duration(ticks: i64, tick: Option<TickLength>) -> String {
-    let Some(ps) = tick.and_then(|t| Time::from_ticks(ticks, t)) else {
+    let Some((tick, ps)) = tick.and_then(|t| Some((t, Time::from_ticks(ticks, t)?))) else {
         return format!("{ticks} ticks");
     };
+    let long = u128::from(tick.num) * 1_000_000_000_000;
+    let mut digit = 1;
+    while 10 * u128::from(digit) * u128::from(tick.den) <= long && digit <= u64::MAX / 100 {
+        digit *= 10;
+    }
     let ps = ps.picoseconds();
+    let ps = (ps / digit + u64::from(ps % digit >= digit.div_ceil(2))).saturating_mul(digit);
     if ps % 1000 == 0 {
         format!("{} ns", ps / 1000)
     } else {
@@ -883,6 +890,23 @@ mod tests {
             "13427 ns",
             "duration stays in nanoseconds"
         );
+    }
+
+    /// 7 ticks of 96 MHz are 72.917 ns, and 5 of 150 MHz 33.333: to the tick's digit, 10 ns and 1.
+    #[test]
+    fn a_duration_claims_no_digit_past_its_ticks() {
+        for (ticks, den, want) in [
+            (7, 96_000_000, "70 ns"),
+            (9_600, 96_000_000, "100000 ns"),
+            (5, 150_000_000, "33 ns"),
+            (3, 400_000_000, "8 ns"),
+            (3, 24_000_000_000, "0.13 ns"),
+            (5, 1_000_000_000, "5 ns"),
+            (3, 2_000_000_000_000, "0.002 ns"),
+        ] {
+            let tick = Some(TickLength { num: 1, den });
+            assert_eq!(duration(ticks, tick), want, "{ticks} ticks of {den} Hz");
+        }
     }
 
     /// Two exact fractions at most a whole one apart, either way; and halves round up.

@@ -344,8 +344,8 @@ impl Default for Options {
 
 /// Writes the decode record of `recipe` over `recording`, through `registry`'s decoders: one
 /// forward pass from the start, keeping no items, with the host's default bounds and each wire
-/// decoder reading windows of about 100 µs (`recipe::window`), as FORMAT.md's "Writing the record"
-/// says.
+/// decoder that takes turns reading windows of about 100 µs (`recipe::window`), as FORMAT.md's
+/// "Writing the record" says.
 pub fn write(
     recording: &Arc<Recording>,
     recipe: &Recipe,

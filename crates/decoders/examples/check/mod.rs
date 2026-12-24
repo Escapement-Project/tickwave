@@ -681,9 +681,9 @@ pub fn stack_dp(
     )?;
     let adi = h.add(
         name("adiv5"),
-        adiv5::adi_definition(),
+        adiv5::turns::adi_definition(),
         InputSpec::Upstream(dp),
-        adiv5::Adi::factory(),
+        adiv5::turns::Adi::factory(),
         &[],
         vec![],
     )?;

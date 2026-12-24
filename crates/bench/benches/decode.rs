@@ -34,6 +34,7 @@ use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{cjtag_wires, log_text, uart_edges, uart_text};
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
     SourceError, Span, Status, Store, Tick, TickLength, Window, name,
@@ -132,11 +133,13 @@ impl Source for Wires {
         &mut self,
         from: Tick,
         upto: Tick,
-        _: usize,
+        most: usize,
         _: &AtomicBool,
     ) -> Result<Option<Window>, SourceError> {
-        let mut w = Window::new(from, upto);
         let before = self.events.partition_point(|e| e.0 < from);
+        let full = self.events.get(before.saturating_add(most));
+        let upto = full.map_or(upto, |e| e.0.min(upto));
+        let mut w = Window::new(from, upto);
         let level = |port: u8| {
             self.events[..before]
                 .iter()
@@ -308,7 +311,7 @@ fn host(keep: Vec<Span>) -> Host {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            swd::Swd::factory(4096),
+            run::edges::<swd::Swd>().factory,
             &[],
             keep.clone(),
         )
@@ -318,7 +321,7 @@ fn host(keep: Vec<Span>) -> Host {
             name("adi"),
             adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
+            run::items::<adiv5::Adi>().factory,
             &[],
             keep.clone(),
         )
@@ -327,7 +330,7 @@ fn host(keep: Vec<Span>) -> Host {
         name("mem"),
         adiv5::mem_definition(),
         InputSpec::Upstream(a),
-        adiv5::Mem::factory(),
+        run::items::<adiv5::Mem>().factory,
         &[],
         keep,
     )
@@ -360,7 +363,7 @@ fn sessions_host(_: ()) -> Host {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            swd::Swd::factory(4096),
+            run::edges::<swd::Swd>().factory,
             &[],
             vec![],
         )
@@ -369,7 +372,7 @@ fn sessions_host(_: ()) -> Host {
         name("sessions"),
         sessions::definition(),
         InputSpec::Upstream(s),
-        sessions::Sessions::factory(),
+        run::items::<sessions::Sessions>().factory,
         &[],
         vec![],
     )
@@ -490,7 +493,7 @@ fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
             source: Box::new(line),
             local: None,
         },
-        uart::Uart::factory(1 << 16),
+        run::frames::<uart::Uart>().factory,
         &[("measure", Setting::Flag(measured))],
         vec![],
     )

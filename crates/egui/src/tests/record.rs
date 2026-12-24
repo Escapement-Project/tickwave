@@ -893,15 +893,15 @@ fn the_record_is_read_head_first_then_a_frame_as_a_window_needs_it() {
         "the head alone"
     );
     assert!(finished(&d), "every chain from the record, at once");
-    // Between the checkpoints at 377.5 and 380.0 ms: the first one's frame.
-    let window = 378_200_000..378_500_000;
+    // Between the checkpoints at 379.6 and 381.7 ms: the first one's frame.
+    let window = 380_000_000..380_300_000;
     d.show(window.clone(), 1400.0, 1e9);
     until("drawn", || {
         let g = d.lock();
         matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
     });
     let f = (opened.head.frames.iter())
-        .position(|f| f.checkpoints.iter().any(|c| c.consumed == 377_500_000))
+        .position(|f| f.checkpoints.iter().any(|c| c.consumed == 379_602_216))
         .expect("the checkpoint's frame");
     let (offset, len) = opened.frame_at(f).unwrap();
     assert_eq!(
@@ -1233,7 +1233,8 @@ fn a_broken_record_leaves_its_part_and_the_rest_stands() {
     let swd = fixture("identify-swd.tickwave");
     let good = decoded(&swd, SWD, SPACING);
     let (head, density, checkpoints) = frames(&good);
-    let window = 378_200_000..378_500_000;
+    // Past the first checkpoint.
+    let window = 380_000_000..380_300_000;
     // The head.
     let r = bound(&flipped(good.clone(), head), SWD);
     assert!(matches!(r.record, Record::Ignored(_)));

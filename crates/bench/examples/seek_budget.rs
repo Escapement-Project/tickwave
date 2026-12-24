@@ -28,6 +28,7 @@ use std::time::Instant;
 use escapement_tickwave_bench::{
     CJTAG_WIRES_HZ, SWD_WIRES_HZ, cjtag_wires, digital_declaration, digital_file, swd_wires,
 };
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     AnalysisId, Host, InputSpec, Keeping, Span, Status, Tick, Value, WindowId, name,
     wire::WireSource,
@@ -162,7 +163,7 @@ fn stack(
             name("swd"),
             swd::definition(),
             wire,
-            swd::Swd::factory(100_000),
+            run::edges::<swd::Swd>().factory,
             &[],
             vec![],
         )?;
@@ -172,7 +173,7 @@ fn stack(
                 name("adi"),
                 adiv5::adi_definition(),
                 InputSpec::Upstream(s),
-                adiv5::Adi::factory(),
+                run::items::<adiv5::Adi>().factory,
                 &[],
                 vec![],
             )?;
@@ -180,7 +181,7 @@ fn stack(
                 name("mem"),
                 adiv5::mem_definition(),
                 InputSpec::Upstream(a),
-                adiv5::Mem::factory(),
+                run::items::<adiv5::Mem>().factory,
                 &[],
                 vec![],
             )?;

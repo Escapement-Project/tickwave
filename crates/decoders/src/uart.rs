@@ -28,26 +28,27 @@
 //! Where a gap or the recording's end cuts a frame, its byte keeps the bits sampled, and is complete
 //! once its last stop bit is.
 //!
-//! With the `measure` setting on, the rate comes from the line (`measure`), whose edges are held
-//! until they give one, and then read from the first. It is measured once, from the recording's
+//! With the `measure` setting on, the rate comes from the line (`measure`), which is looked ahead
+//! along until its edges give one, and then read from the first. It is measured once, from the recording's
 //! start: a rate that changes after that isn't followed. A `rate` item over the first bytes of the
 //! input, and over the first after each gap, says what they are read at. It also says what they run
 //! at where that isn't the rate given, from the falls inside them. Where no rate can be read, no
 //! byte is, and the item covers the whole stretch and says why.
 
-use crate::state;
+use escapement_tickwave_decode::contract::{
+    Cut, Element, Item, Out, Stop, Val, Why, Wire, WireDecoder,
+};
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldId,
-    FieldType, Id, KindDecl, KindId, Label, Observation, Observed, Out, Pause, PortDecl, Reason,
-    Request, Restorer, Schema, SeqId, SettingDecl, SettingId, Span, StateError, Status, Tick,
-    TickLength, Value, field, grouped, name, seq,
+    Bound, Cause, Definition, ElementType, FieldId, FieldType, Id, KindDecl, KindId, Label,
+    PortDecl, Reason, Schema, SeqId, SettingDecl, SettingId, Span, Status, Tick, TickLength, field,
+    grouped, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, sync::Arc};
 
 mod measure;
 
-use measure::{EDGES, HELD_AT_MOST, MORE, TRIES};
+use measure::{EDGES, MORE, TRIES};
 
 pub const LINE: u8 = 0;
 
@@ -128,6 +129,8 @@ const BAUD_DEFAULT: i64 = 11_520_000;
 const TICKS: u64 = 2;
 /// The bytes, breaks and glitches a `rate` item covers.
 const COVERED: u8 = 32;
+/// The furthest a place in a frame lies from its start, so that a sum with a tick stays in range.
+const TICK_BOUND: Tick = 1 << 60;
 
 pub fn schema() -> Schema {
     // The shorter label fits over a byte where its hex and character do.
@@ -281,7 +284,6 @@ struct Format {
     /// The `stop` setting's choice.
     stop: usize,
     msb_first: bool,
-    inverted: bool,
 }
 
 impl Format {
@@ -359,7 +361,7 @@ impl Plan {
         let at = |eighths: u64| {
             let ticks = u128::from(eighths) * bit.ticks / (8 * bit.bits);
             // A bit of any length keeps a sum with a tick of the recording's in range.
-            ticks.min(state::TICK_BOUND as u128) as Tick
+            ticks.min(TICK_BOUND as u128) as Tick
         };
         let held = f.held() as u64;
         // The first's middle, and half a bit before the last ends.
@@ -398,7 +400,7 @@ impl Plan {
 /// Falls inside frames, after their starts: how far, summed, in ticks and in bits, and how many. A
 /// fall is timed against a fall, so a line that rises slower than it falls moves neither.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Falls {
+pub struct Falls {
     ticks: u64,
     bits: u64,
     count: u32,
@@ -454,53 +456,73 @@ fn rounded(rate: u128, off: u128) -> u128 {
     (rate + step / 2) / step * step
 }
 
-/// A frame under way: its start bit's fall, and its bits as sampled, the start bit lowest.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-struct Frame {
-    start: Tick,
-    bits: u16,
-    /// How far after its start the line last fell, once its start bit was sampled.
-    fall: Option<Tick>,
-    /// How many of its bits are sampled: those before the tick the line is read to.
-    #[serde(skip)]
-    sampled: usize,
+/// What a frame of this line is: the shortest stretch of it that means something on its own.
+#[derive(Debug)]
+pub enum Frame {
+    Byte(Byte),
+    /// A low that ended before the start bit's middle.
+    Glitch {
+        start: Tick,
+        end: Tick,
+        proven: bool,
+    },
+    /// The line has been low since `since` for longer than a byte holds it, from an edge or not.
+    Break {
+        since: Tick,
+        seen: bool,
+    },
+    /// The break ends.
+    Rise(Tick),
+    /// A low the input began in ends, too short for a break.
+    Nothing,
+    /// The rate the line runs at. It takes no input: the bytes it was found in come next.
+    Measured(Falls),
+    /// The line no rate was found for, from its first fall.
+    Unmeasured {
+        fall: Option<Tick>,
+        why: Reason,
+        tries: u8,
+    },
+    /// A fall on a line no rate reads.
+    Unread(Tick),
 }
 
-impl Frame {
-    /// Takes its samples before `upto`, the line `high` or low since the last one taken.
-    fn sample(&mut self, plan: &Plan, high: bool, upto: Tick) {
-        while let Some(at) = plan.samples.get(self.sampled)
-            && self.start + at < upto
-        {
-            self.bits |= u16::from(high) << self.sampled;
-            self.sampled += 1;
+/// A start bit's fall, and the bits after it as sampled, the start bit lowest.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Byte {
+    start: Tick,
+    end: Tick,
+    bits: u16,
+    sampled: usize,
+    /// Whether the fall is surely a start bit's: the line was high for longer than inside a frame.
+    proven: bool,
+    /// How far after its start the line last fell, once its start bit was sampled.
+    fall: Option<Tick>,
+    /// Where the low it ends in began, where that is a break.
+    broken: Option<Tick>,
+    cut: Option<Why>,
+}
+
+impl Byte {
+    /// The byte as far as the input goes, where that ended: whole where it's past its last bit.
+    fn as_seen(mut self, stop: Stop) -> Result<Frame, Stop> {
+        let cut = stop.cut().ok_or(stop)?;
+        if cut.at < self.end {
+            (self.end, self.cut) = (cut.at, Some(cut.why));
         }
+        Ok(Frame::Byte(self))
     }
 }
 
-/// Where measuring the line's bit has come to.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-enum Measuring {
-    /// The edges no frame has been read from yet, and the tries made. The line's level is the one
-    /// before the first of them.
-    Holding {
-        #[serde(with = "state::differences")]
-        edges: Vec<Tick>,
-        tries: u8,
-    },
+/// Where the line's rate comes from.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum Rate {
+    Given,
+    /// It is still to be measured, after so many tries.
+    Sought(u8),
     Measured(Falls),
     /// None is, for the rest of the run.
     GivenUp(Reason),
-}
-
-impl Measuring {
-    /// The edges it holds.
-    fn edges(&self) -> &[Tick] {
-        match self {
-            Measuring::Holding { edges, .. } => edges,
-            _ => &[],
-        }
-    }
 }
 
 /// The `rate` item of the input since its start or the last gap.
@@ -508,11 +530,11 @@ impl Measuring {
 enum RateItem {
     /// It opens at the next fall.
     Due,
-    /// It's open from tick `from`, and covers so many bytes, breaks and glitches, and the falls
-    /// inside those bytes that are surely bytes. No falls once a byte whose start is proven has a
-    /// framing error: the rate given may misread the others too, with no error to show for it.
+    /// It covers so many bytes, breaks and glitches, and the falls inside those bytes that are surely
+    /// bytes. No falls once a byte whose start is proven has a framing error: the rate given may
+    /// misread the others too, with no error to show for it.
     Open {
-        from: Tick,
+        id: Id,
         covers: u8,
         falls: Option<Falls>,
     },
@@ -520,76 +542,50 @@ enum RateItem {
 }
 
 /// What the line is framed by.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 enum Reading {
-    By(Plan),
+    By(Arc<Plan>),
     /// Nothing yet: its bit is being measured.
+    #[default]
     Measuring,
     /// Nothing, for this reason.
     Refused(Reason),
 }
 
-/// Where the decoder stands on its line: its state, as it writes it. The settings and the
-/// recording's tick are the binding's.
+/// What the line so far leaves for the next frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Line {
-    /// How far it is read, and whether the input ends there.
-    next: Tick,
-    ended: bool,
-    /// Its level, uninverted, None where it is unknown; since when; and whether an edge there was
-    /// seen.
-    level: Option<bool>,
-    since: Tick,
-    seen: bool,
-    /// The last frame began at a start bit, and its stop bits held if it has ended.
+pub struct Line {
+    /// The last frame began at a start bit, and its stop bits held.
     proven: bool,
-    frame: Option<Frame>,
-    /// Whether a break is open from `since`. `breaks` says so of the line as far as it is read.
+    /// The break open, and whether its fall was seen.
+    broken: Option<(Id, bool)>,
+    rate: Rate,
+    item: RateItem,
+    /// What the binding and `rate` make of the line.
     #[serde(skip)]
-    broken: bool,
-    rate: RateItem,
-    /// None where the rate is given.
-    measuring: Option<Measuring>,
+    reading: Reading,
 }
 
-impl Line {
-    /// Whether the low it is at is a break by `upto`: on past a frame's last sample, and past the end
-    /// of the byte it began inside.
-    fn breaks(&self, plan: &Plan, upto: Tick) -> bool {
-        let ends = |f: Frame| f.start == self.since || f.start + plan.end() <= upto;
-        self.level == Some(false)
-            && self.since + plan.last_sample() < upto
-            && self.frame.is_none_or(ends)
-    }
-}
-
-#[derive(Clone, Debug)]
+/// A UART's line, with its settings.
 pub struct Uart {
     format: Format,
+    /// The line's level where it idles.
+    idle: bool,
     /// The rate given, in hundredths of a baud; None where it's measured.
     given: Option<u64>,
     /// None where the source doesn't say how long a tick is.
     tick: Option<TickLength>,
-    window: Tick,
-    /// What the binding and `line.measuring` make of the line.
-    reading: Reading,
-    line: Line,
 }
 
-impl Uart {
-    /// Makes runs reading windows of `window` ticks.
-    pub fn factory(window: Tick) -> Factory {
-        Box::new(move |b, local| Box::new(Self::bound(b, local, window)))
+impl WireDecoder for Uart {
+    type State = Line;
+    type Frame<'a> = Frame;
+
+    fn definition() -> Definition {
+        Arc::unwrap_or_clone(definition())
     }
 
-    /// Makes runs of the UART from their state's bytes, reading windows of `window` ticks, with
-    /// the settings as bound.
-    pub fn restorer(window: Tick) -> Restorer {
-        Box::new(move |b, bytes| Ok(Box::new(Self::bound(b, None, window).restored(bytes)?)))
-    }
-
-    /// A run from `local` with the settings `b` binds, which the host holds to their ranges.
-    fn bound(b: &Bound, local: Option<Tick>, window: Tick) -> Self {
+    fn bind(b: &Bound) -> Self {
         let format = Format {
             data: b.int(DATA_BITS).map_or(8, |n| n.clamp(5, 9) as usize),
             parity: match b.choice(PARITY_BIT) {
@@ -601,629 +597,448 @@ impl Uart {
             },
             stop: b.choice(STOP_BITS).unwrap_or(0),
             msb_first: b.flag(MSB_FIRST).unwrap_or(false),
-            inverted: b.flag(INVERTED).unwrap_or(false),
         };
         let baud = b.decimal(BAUD).unwrap_or(BAUD_DEFAULT);
         let baud = baud.clamp(*BAUDS.start(), *BAUDS.end()) as u64;
-        let given = (!b.flag(MEASURE).unwrap_or(false)).then_some(baud);
-        Self::new(local, window, b.tick(), given, format)
-    }
-
-    fn new(
-        local: Option<Tick>,
-        window: Tick,
-        tick: Option<TickLength>,
-        given: Option<u64>,
-        format: Format,
-    ) -> Self {
-        let at = local.unwrap_or(0);
-        // Any rate measured from elsewhere could differ from the one the recording's start gives.
-        let measuring = match (given, local) {
-            (Some(_), _) => None,
-            (None, Some(_)) => Some(Measuring::GivenUp(NOT_YET)),
-            (None, None) => Some(Measuring::Holding {
-                edges: vec![],
-                tries: 0,
-            }),
-        };
-        let mut uart = Self {
+        Self {
             format,
-            given,
-            tick: tick.filter(|t| t.num > 0),
-            window: window.max(1),
-            reading: Reading::Measuring,
-            line: Line {
-                next: at,
-                ended: false,
-                level: None,
-                since: at,
-                seen: false,
-                proven: false,
-                frame: None,
-                broken: false,
-                rate: RateItem::Due,
-                measuring,
-            },
-        };
-        uart.reading = uart.read_by();
-        // A window's own start is no start of the line's, for an item that says what it's read at.
-        if local.is_some() && matches!(uart.reading, Reading::By(_)) {
-            uart.line.rate = RateItem::Closed;
+            idle: !b.flag(INVERTED).unwrap_or(false),
+            given: (!b.flag(MEASURE).unwrap_or(false)).then_some(baud),
+            tick: b.tick().filter(|t| t.num > 0),
         }
-        uart
     }
 
-    fn read_by(&self) -> Reading {
+    fn start(&self, from: Option<Tick>) -> Line {
+        // Any rate measured from elsewhere could differ from the one the recording's start gives.
+        let rate = match (self.given, from) {
+            (Some(_), _) => Rate::Given,
+            (None, Some(_)) => Rate::GivenUp(NOT_YET),
+            (None, None) => Rate::Sought(0),
+        };
+        let reading = self.reading(&rate);
+        // A window's own start is no start of the line's, for an item that says what it's read at.
+        let item = match (from, &reading) {
+            (Some(_), Reading::By(_)) => RateItem::Closed,
+            _ => RateItem::Due,
+        };
+        Line {
+            proven: false,
+            broken: None,
+            rate,
+            item,
+            reading,
+        }
+    }
+
+    fn read(&self, line: &Line, wire: &mut Wire<'_>) -> Result<Frame, Stop> {
+        if line.broken.is_some() {
+            return wire.turn(LINE, self.idle).map(|e| Frame::Rise(e.at));
+        }
+        let plan = match (&line.reading, line.rate) {
+            (Reading::By(plan), _) => plan,
+            (Reading::Measuring, Rate::Sought(tries)) => return self.measure(tries, wire),
+            _ => return wire.turn(LINE, !self.idle).map(|e| Frame::Unread(e.at)),
+        };
+        // A low the input began in: a break once it has lasted as long as one.
+        if wire.high(LINE) != self.idle {
+            let since = wire.since(LINE);
+            return match wire.change_before(LINE, since + plan.last_sample() + 1)? {
+                Some(_) => wire.next().map(|_| Frame::Nothing),
+                None => Ok(Frame::Break { since, seen: false }),
+            };
+        }
+        let start = wire.turn(LINE, !self.idle)?.at;
+        let mut byte = Byte {
+            start,
+            end: start + plan.end(),
+            // Asked only where a frame begins: inside one, a high this long shows that the frame
+            // began at a data bit, and proves nothing of the next.
+            proven: start - wire.before(LINE) > plan.proof,
+            ..Byte::default()
+        };
+        for (k, &at) in plan.samples.iter().enumerate() {
+            let high = match wire.level_at(LINE, start + at) {
+                Err(stop) => return byte.as_seen(stop),
+                Ok(level) => level == self.idle,
+            };
+            if k == 0 && high {
+                return Ok(Frame::Glitch {
+                    start,
+                    end: wire.since(LINE),
+                    proven: byte.proven,
+                });
+            }
+            byte.bits |= u16::from(high) << k;
+            byte.sampled += 1;
+        }
+        // Low all through, it is a break in place of a byte.
+        if wire.since(LINE) == start {
+            return Ok(Frame::Break {
+                since: start,
+                seen: true,
+            });
+        }
+        byte.fall = (wire.passed().iter().rev())
+            .find(|e| e.after(LINE) != self.idle)
+            .map(|e| e.at - start)
+            .filter(|&after| after > plan.samples[0]);
+        // It ends where its last stop bit does, or where the next frame starts if that is sooner.
+        // Where it ends with the line low, whether that low is a break is still to be seen.
+        loop {
+            let high = wire.high(LINE) == self.idle;
+            let low_from = wire.since(LINE);
+            let upto = match high {
+                true => byte.end,
+                false => byte.end.max(low_from + plan.last_sample() + 1),
+            };
+            match (wire.change_before(LINE, upto), high) {
+                (Err(stop), _) => return byte.as_seen(stop),
+                (Ok(Some(next)), true) => {
+                    byte.end = next.at;
+                    return Ok(Frame::Byte(byte));
+                }
+                (Ok(None), true) => return Ok(Frame::Byte(byte)),
+                (Ok(None), false) => {
+                    byte.broken = Some(low_from);
+                    return Ok(Frame::Byte(byte));
+                }
+                (Ok(Some(rise)), false) => {
+                    wire.next()?;
+                    if rise.at >= byte.end {
+                        return Ok(Frame::Byte(byte));
+                    }
+                }
+            }
+        }
+    }
+
+    fn take(&self, line: &mut Line, frame: Frame, out: &mut Out<'_>) {
+        match frame {
+            Frame::Byte(b) => {
+                self.open_rate(line, b.start, None, out);
+                line.proven |= b.proven;
+                if let Reading::By(plan) = line.reading.clone() {
+                    self.byte(line, &plan, b, out);
+                }
+                if let Some(since) = b.broken {
+                    line.broken = Some((out.item(BREAK, since).id(), true));
+                }
+            }
+            Frame::Glitch { start, end, proven } => {
+                self.open_rate(line, start, None, out);
+                line.proven |= proven;
+                out.item(GLITCH, start).close(end);
+                self.covered(line, end, out);
+            }
+            Frame::Break { since, seen } => {
+                if seen {
+                    self.open_rate(line, since, None, out);
+                }
+                line.broken = Some((out.item(BREAK, since).id(), seen));
+            }
+            Frame::Rise(at) => {
+                if let Some((id, seen)) = line.broken.take() {
+                    line.proven = false;
+                    let mut item = out.again(id);
+                    match seen {
+                        true => {
+                            let lasted = crate::clock::duration_scaled(at - id.anchor, self.tick);
+                            item.set(LASTED, &*lasted);
+                        }
+                        false => {
+                            item.set(LASTED, UNSEEN);
+                        }
+                    }
+                    item.close(at);
+                    self.covered(line, at, out);
+                }
+            }
+            Frame::Nothing => {}
+            Frame::Measured(falls) => {
+                line.rate = Rate::Measured(falls);
+                line.reading = self.reading(&line.rate);
+            }
+            Frame::Unmeasured { fall, why, tries } => {
+                if let Some(at) = fall {
+                    self.open_rate(line, at, Some(why), out);
+                }
+                line.rate = match tries < TRIES {
+                    true => Rate::Sought(tries),
+                    false => Rate::GivenUp(why),
+                };
+                line.reading = self.reading(&line.rate);
+            }
+            Frame::Unread(at) => {
+                if let Reading::Refused(why) = line.reading {
+                    self.open_rate(line, at, Some(why), out);
+                }
+            }
+        }
+    }
+
+    fn cut(&self, line: &mut Line, cut: Cut, out: &mut Out<'_>) {
+        if let Some((id, _)) = line.broken.take() {
+            out.again(id).cut(cut.at, Status::Complete, cut.why);
+        }
+        self.close_rate(line, cut.at, Some(cut.why), out);
+        (line.proven, line.item) = (false, RateItem::Due);
+    }
+
+    fn restore(&self, line: &mut Line) -> Result<(), &'static str> {
+        if let Rate::Measured(falls) = line.rate
+            && !(falls.count > 0
+                && falls.of_frames(EDGES as u32 / 2)
+                && !falls.bit().under(measure::TICKS))
+        {
+            return Err("a rate measured from falls that no frames give");
+        }
+        if let RateItem::Open {
+            covers,
+            falls: Some(falls),
+            ..
+        } = line.item
+            && !falls.of_frames(covers.into())
+        {
+            return Err("a rate item with falls its bytes don't have");
+        }
+        line.reading = self.reading(&line.rate);
+        Ok(())
+    }
+}
+
+impl Uart {
+    fn reading(&self, rate: &Rate) -> Reading {
         let Some(tick) = self.tick else {
             return Reading::Refused(NO_TICK);
         };
-        let bit = match (self.given, &self.line.measuring) {
+        let bit = match (self.given, rate) {
             (Some(baud), _) => Bit::at(baud, tick),
-            (None, Some(Measuring::Measured(falls))) => falls.bit(),
-            (None, Some(Measuring::GivenUp(why))) => return Reading::Refused(*why),
+            (None, Rate::Measured(falls)) => falls.bit(),
+            (None, Rate::GivenUp(why)) => return Reading::Refused(*why),
             (None, _) => return Reading::Measuring,
         };
         match bit.under(TICKS) {
             true => Reading::Refused(TOO_FAST),
-            false => Reading::By(Plan::new(bit, &self.format)),
+            false => Reading::By(Arc::new(Plan::new(bit, &self.format))),
         }
     }
 
-    /// This run, as made with its settings, holding the state `bytes` spell.
-    fn restored(mut self, bytes: &[u8]) -> Result<Self, StateError> {
-        let l: Line = state::read(bytes)?;
-        let start = l.frame.map(|f| f.start);
-        state::ticks([l.next, l.since].into_iter().chain(start))?;
-        state::check(l.since <= l.next, "a level from past what it has read")?;
-        self.line = l;
-        state::check(
-            self.measuring_holds(),
-            "measuring that isn't what its edges leave",
-        )?;
-        state::check(
-            self.rate_holds(),
-            "a rate item that isn't what its bytes leave",
-        )?;
-        self.reading = self.read_by();
-        state::check(self.resumes(), "a frame that isn't what its input leaves")?;
-        Ok(self)
-    }
-
-    fn measuring_holds(&self) -> bool {
-        let l = &self.line;
-        match &l.measuring {
-            None => self.given.is_some(),
-            Some(_) if self.given.is_some() => false,
-            Some(Measuring::Holding { edges, tries }) => {
-                edges.len() < HELD_AT_MOST
-                    && *tries < TRIES
-                    && edges.is_sorted()
-                    && (edges.first()).is_none_or(|&e| l.level.is_some() && l.since <= e)
-                    && edges.last().is_none_or(|&e| e <= l.next)
-                    // Where no tick's length is known, nothing is held and the item says so.
-                    && (self.tick.is_none() || matches!(l.rate, RateItem::Due))
-            }
-            Some(Measuring::Measured(falls)) => {
-                falls.count > 0
-                    && falls.of_frames(EDGES as u32 / 2)
-                    && !falls.bit().under(measure::TICKS)
-            }
-            Some(Measuring::GivenUp(why)) => [SHORT, NO_FIT, TOO_LITTLE, NOT_YET].contains(why),
-        }
-    }
-
-    fn rate_holds(&self) -> bool {
-        let l = &self.line;
-        match l.rate {
-            RateItem::Due | RateItem::Closed => true,
-            RateItem::Open {
-                from,
-                covers,
-                falls,
-            } => {
-                l.level.is_some()
-                    && state::tick(from)
-                    && from <= l.next
-                    && covers < COVERED
-                    && falls.is_none_or(|f| f.of_frames(covers.into()))
-            }
-        }
-    }
-
-    /// Works out what a restored state leaves out. False where its frame isn't one under way.
-    fn resumes(&mut self) -> bool {
-        let l = &mut self.line;
-        let (Reading::By(plan), Some(high)) = (&self.reading, l.level) else {
-            return l.frame.is_none();
-        };
-        l.broken = l.breaks(plan, l.next);
-        let Some(f) = &mut l.frame else {
-            return true;
-        };
-        // The samples since the line's last turn follow from its level.
-        let bits = f.bits;
-        f.sampled = plan.taken(l.since - f.start);
-        f.bits &= (1 << f.sampled) - 1;
-        f.sample(plan, high, l.next);
-        let ended = f.start + plan.end() <= l.next;
-        f.start <= l.since
-            && f.bits == bits
-            && bits & 1 == 0
-            && !(l.broken || high && ended)
-            && f.fall.is_none_or(|after| {
-                after <= l.since - f.start && (1..plan.samples.len()).contains(&plan.taken(after))
-            })
-    }
-
-    /// Carries the line on at its level to `upto`: takes the samples before there, closes the frame
-    /// once it ends or proves none, and opens a break once the line has been low for long enough. A
-    /// frame that ends with the line low waits until it's known whether that is a break.
-    fn advance(&mut self, upto: Tick, out: &mut Out) {
-        let l = &mut self.line;
-        let (Reading::By(plan), Some(high)) = (&self.reading, l.level) else {
-            return;
-        };
-        let breaks = l.breaks(plan, upto);
-        let opens = breaks && !l.broken;
-        l.broken = breaks;
-        if let Some(f) = &mut l.frame {
-            f.sample(plan, high, upto);
-            let f = *f;
-            if f.bits & 1 == 1 {
-                l.frame = None;
-                let (id, end) = (Id::new(GLITCH, f.start), l.since);
-                out.open(id, None, f.start);
-                out.close(id, end, Status::Complete);
-                self.covered(end, out);
-            } else if breaks && f.start == l.since {
-                l.frame = None;
-            } else if breaks || high && f.start + plan.end() <= upto {
-                self.byte(f, upto, None, out);
-            }
-        }
-        if opens {
-            let since = self.line.since;
-            out.open(Id::new(BREAK, since), None, since);
-        }
-    }
-
-    /// The line turned at `at`, to high where `high`, uninverted. Held while its bit is measured.
-    fn edge(&mut self, at: Tick, high: bool, out: &mut Out) {
-        if let (Reading::Measuring, Some(Measuring::Holding { edges, .. })) =
-            (&self.reading, &mut self.line.measuring)
-        {
-            edges.push(at);
-            if (edges.len().checked_sub(EDGES)).is_some_and(|more| more.is_multiple_of(MORE)) {
-                self.measure(at, false, out);
-            }
-            return;
-        }
-        self.advance(at, out);
-        if high {
-            self.rise(at, out);
-        } else {
-            self.fall(at, out);
-        }
-        self.line.level = Some(high);
-        self.line.since = at;
-        self.line.seen = true;
-    }
-
-    fn rise(&mut self, at: Tick, out: &mut Out) {
-        let l = &mut self.line;
-        if !std::mem::take(&mut l.broken) {
-            return;
-        }
-        l.proven = false;
-        let id = Id::new(BREAK, l.since);
-        let lasted = match l.seen {
-            true => Value::Text(crate::clock::duration_scaled(at - l.since, self.tick)),
-            false => unknown(UNSEEN),
-        };
-        out.set(id, LASTED, lasted);
-        out.close(id, at, Status::Complete);
-        self.covered(at, out);
-    }
-
-    fn fall(&mut self, at: Tick, out: &mut Out) {
-        let plan = match &self.reading {
-            Reading::By(plan) => plan,
-            Reading::Refused(why) => return self.open_rate(at, Some(*why), out),
-            Reading::Measuring => return,
-        };
-        let proof = plan.proof;
-        if let Some(f) = &mut self.line.frame {
-            if f.sampled < plan.samples.len() {
-                if f.sampled > 0 {
-                    f.fall = Some(at - f.start);
+    /// Looks ahead along the line for its rate, after so many tries `before`. Where it finds one the
+    /// cursor stays where it is, for the line to be read by it, and otherwise it passes the line
+    /// looked at.
+    fn measure(&self, before: u8, wire: &mut Wire<'_>) -> Result<Frame, Stop> {
+        wire.peek()?;
+        // The first fall ahead, as every second edge from there on is.
+        let first = usize::from(wire.high(LINE) != self.idle);
+        let mut ahead = wire.clone();
+        let (mut edges, mut tries) = (vec![], before);
+        loop {
+            let (upto, stops) = match ahead.next() {
+                Ok(e) => {
+                    edges.push(e.at);
+                    match edges.len().checked_sub(EDGES) {
+                        Some(more) if more.is_multiple_of(MORE) => (e.at, false),
+                        _ => continue,
+                    }
                 }
-                return;
-            }
-            let f = *f;
-            self.byte(f, at, None, out);
+                Err(stop) => (stop.cut().ok_or(stop)?.at, true),
+            };
+            let found = if edges.len() < measure::FEWEST {
+                Err(TOO_LITTLE)
+            } else {
+                tries = tries.saturating_add(1);
+                let latest = edges.len().saturating_sub(EDGES);
+                let fall = latest + (latest + first) % 2;
+                measure::measure(edges.get(fall..).unwrap_or_default(), upto, &self.format)
+            };
+            let why = match found {
+                Ok(falls) => return Ok(Frame::Measured(falls)),
+                Err(_) if !stops && tries < TRIES => continue,
+                Err(NO_FIT) if edges.len() < EDGES => TOO_LITTLE,
+                Err(why) => why,
+            };
+            *wire = ahead;
+            return Ok(Frame::Unmeasured {
+                fall: edges.get(first).copied(),
+                why,
+                tries,
+            });
         }
-        self.open_rate(at, None, out);
-        // Asked only where a frame begins: inside one, a high this long shows that the frame began at
-        // a data bit, and proves nothing of the next.
-        let l = &mut self.line;
-        l.proven |= at - l.since > proof;
-        l.frame = Some(Frame {
-            start: at,
-            bits: 0,
-            fall: None,
-            sampled: 0,
-        });
     }
 
     /// Opens the `rate` item at `at`, the first fall of a stretch of input: the rate its bytes are
     /// read at, or `why` none are.
-    fn open_rate(&mut self, at: Tick, why: Option<Reason>, out: &mut Out) {
-        if !matches!(self.line.rate, RateItem::Due) {
+    fn open_rate(&self, line: &mut Line, at: Tick, why: Option<Reason>, out: &mut Out<'_>) {
+        if !matches!(line.item, RateItem::Due) {
             return;
         }
-        self.line.rate = RateItem::Open {
-            from: at,
+        let mut item = out.item(RATE, at);
+        let read_at = match (why, line.rate) {
+            (Some(why), _) => {
+                item.set(RATE_BAUD, why).set(RATE_BYTES, Val::Name(0));
+                None
+            }
+            (None, Rate::Measured(falls)) => {
+                let measured = self.tick.map(|t| falls.rate(t));
+                measured.map(|(rate, off)| (rounded(rate, off), FROM_MEASURED))
+            }
+            (None, _) => self.given.map(|baud| (baud.into(), FROM_GIVEN)),
+        };
+        if let Some((baud, from)) = read_at {
+            item.set(RATE_BAUD, &*baud_text(baud));
+            item.set(RATE_FROM, Val::Name(from));
+        }
+        line.item = RateItem::Open {
+            id: item.id(),
             covers: 0,
             falls: Some(Falls::default()),
         };
-        let id = Id::new(RATE, at);
-        out.open(id, None, at);
-        if let Some(why) = why {
-            out.set(id, RATE_BAUD, unknown(why));
-            out.set(id, RATE_BYTES, Value::Name(0));
-            return;
-        }
-        let (baud, from) = match &self.line.measuring {
-            Some(Measuring::Measured(falls)) => {
-                let measured = self.tick.map(|t| falls.rate(t));
-                (measured.map(|(r, off)| rounded(r, off)), FROM_MEASURED)
-            }
-            _ => (self.given.map(u128::from), FROM_GIVEN),
-        };
-        if let Some(baud) = baud {
-            out.set(id, RATE_BAUD, Value::Text(baud_text(baud)));
-            out.set(id, RATE_FROM, Value::Name(from));
-        }
     }
 
     /// Counts a byte, break or glitch that ended at `end` towards the `rate` item, and closes it
     /// after enough. Open to the stretch's end, it would hold back what the host counts as settled,
     /// which is how far a view says it has decoded. The item of a stretch nothing is decoded in has
     /// none to count, and lasts as long as the stretch.
-    fn covered(&mut self, end: Tick, out: &mut Out) {
-        if let RateItem::Open { covers, .. } = &mut self.line.rate {
-            *covers += 1;
-            if *covers == COVERED {
-                self.close_rate(end, None, out);
+    fn covered(&self, line: &mut Line, end: Tick, out: &mut Out<'_>) {
+        if let RateItem::Open { covers, .. } = &mut line.item {
+            *covers = covers.saturating_add(1);
+            if *covers >= COVERED {
+                self.close_rate(line, end, None, out);
             }
         }
     }
 
     /// Closes the `rate` item at `end`, saying what its bytes run at where that isn't the rate
     /// given.
-    fn close_rate(&mut self, end: Tick, cut: Option<Cut>, out: &mut Out) {
-        let RateItem::Open { from, falls, .. } = self.line.rate else {
+    fn close_rate(&self, line: &mut Line, end: Tick, cut: Option<Why>, out: &mut Out<'_>) {
+        let RateItem::Open { id, falls, .. } = line.item else {
             return;
         };
-        self.line.rate = RateItem::Closed;
-        let id = Id::new(RATE, from);
+        line.item = RateItem::Closed;
+        let mut item = out.again(id);
         if let (Some(given), Some(tick), Some(falls)) = (self.given, self.tick, falls)
             && falls.count > 0
         {
             let (rate, off) = falls.rate(tick);
             if rate.abs_diff(given.into()) > off {
-                let text = baud_text(rounded(rate, off));
-                out.set(id, RATE_RUNS_AT, Value::Text(text));
+                item.set(RATE_RUNS_AT, &*baud_text(rounded(rate, off)));
             }
         }
-        out.close_with(id, end, Status::Complete, cut);
+        item.end(end, Status::Complete, cut);
     }
 
-    /// Emits frame `f` as the byte it holds, which ends with its last bit, or at `at` where the next
-    /// frame starts or `cut` comes before that.
-    fn byte(&mut self, f: Frame, at: Tick, cut: Option<Cut>, out: &mut Out) {
-        self.line.frame = None;
-        let Reading::By(plan) = &self.reading else {
-            return;
-        };
-        let end = at.min(f.start + plan.end());
-        let cut = cut.filter(|_| at < f.start + plan.end());
+    /// Emits byte `b`, with its error if it has one.
+    fn byte(&self, line: &mut Line, plan: &Plan, b: Byte, out: &mut Out<'_>) {
         let Format {
             data, msb_first, ..
         } = self.format;
         // Bits `a..z`, as far as the byte goes.
         let span = |a: usize, z: usize| Span {
-            start: (f.start + plan.borders[a]).min(end),
-            end: (f.start + plan.borders[z]).min(end),
+            start: (b.start + plan.borders[a]).min(b.end),
+            end: (b.start + plan.borders[z]).min(b.end),
         };
-        let bit = |k: usize| f.bits >> k & 1 == 1;
-        let sampled = f.sampled;
-        let id = Id::new(BYTE, f.start);
-        out.open(id, None, f.start);
-        let start = match self.line.proven {
-            true => Value::Phase,
-            false => unknown(DOUBTFUL),
+        let bit = |k: usize| b.bits >> k & 1 == 1;
+        let mut item = out.item(BYTE, b.start);
+        let start = match line.proven {
+            true => Val::Phase,
+            false => DOUBTFUL.into(),
         };
-        out.part(id, START, start, span(0, 1), None);
+        item.part(START, start, span(0, 1));
 
-        let raw = self.format.raw(f.bits);
+        let raw = self.format.raw(b.bits);
         let after = 1 + data;
-        if sampled < after {
-            out.part(id, DATA, unknown(UNSAMPLED), span(1, after), None);
+        if b.sampled < after {
+            item.part(DATA, UNSAMPLED, span(1, after));
         } else {
             let value = match msb_first {
                 true => raw.reverse_bits() >> (16 - data),
                 false => raw,
             };
             let [byte, ninth] = value.to_le_bytes();
-            let word = Value::Word {
-                value: byte.into(),
-                bits: 8,
-            };
-            out.part(id, DATA, word, span(1, after), None);
+            item.part(DATA, Val::Word(byte.into()), span(1, after));
             if value < 0x80 {
-                out.set(id, CHAR, Value::Text(character(byte)));
+                set_character(&mut item, byte);
             }
             if data == 9 {
-                out.set(id, NINTH, Value::Bool(ninth == 1));
+                item.set(NINTH, ninth == 1);
             }
         }
-        // Nine data bits at the most.
-        let mut bits = [Element::new(0, Observation::Wire(0), span(0, 0)); 9];
-        let bits = &mut bits[..sampled.min(after).saturating_sub(1)];
-        for (e, k) in bits.iter_mut().zip(1..) {
-            let at = Observation::Wire(f.start + plan.samples[k]);
-            *e = Element::new(u8::from(bit(k)), at, span(k, k + 1));
-        }
-        out.extend(id, BITS, 0, bits);
+        let bits = (1..b.sampled.min(after)).map(|k| Element {
+            at: b.start + plan.samples[k],
+            cell: span(k, k + 1),
+            value: bit(k).into(),
+        });
+        item.elements(BITS, bits);
 
         let parity = self.format.parity.map(|p| bit(after) == p.of(raw));
-        let wrong = parity == Some(false) && sampled > after;
+        let wrong = parity == Some(false) && b.sampled > after;
         if parity.is_some() {
-            let value = match sampled > after {
-                true => Value::Name(if wrong { PARITY_BAD } else { PARITY_OK }),
-                false => unknown(UNSAMPLED),
+            let value = match b.sampled > after {
+                true => Val::Name(if wrong { PARITY_BAD } else { PARITY_OK }),
+                false => UNSAMPLED.into(),
             };
-            out.part(id, PARITY, value, span(after, after + 1), None);
+            item.part(PARITY, value, span(after, after + 1));
         }
         let stop_at = 1 + self.format.held();
-        let whole = sampled == plan.samples.len();
-        let low = (stop_at..sampled).any(|k| !bit(k));
+        let whole = b.sampled == plan.samples.len();
+        let low = (stop_at..b.sampled).any(|k| !bit(k));
         let stop = match (low, whole) {
-            (true, _) => Value::Name(STOP_BAD),
-            (false, true) => Value::Name(STOP_OK),
-            (false, false) => unknown(UNSAMPLED),
+            (true, _) => Val::Name(STOP_BAD),
+            (false, true) => Val::Name(STOP_OK),
+            (false, false) => UNSAMPLED.into(),
         };
-        out.part(id, STOP, stop, span(stop_at, plan.samples.len()), None);
+        item.part(STOP, stop, span(stop_at, plan.samples.len()));
 
         let error = match (low, wrong) {
             // The break it ends in stands for it.
-            (true, _) if self.line.broken => None,
+            (true, _) if b.broken.is_some() => None,
             (true, _) => Some(FRAMING),
             (false, true) => Some(PARITY_WRONG),
             (false, false) => None,
         };
         if let Some(kind) = error {
-            let error = Id::new(kind, f.start);
-            out.open(error, Some(id), f.start);
-            out.close_with(error, end, Status::Complete, cut);
+            let error = item.child(kind, b.start);
+            error.end(b.end, Status::Complete, b.cut);
         }
-        if let RateItem::Open { falls, .. } = &mut self.line.rate
-            && error == Some(FRAMING)
-            && self.line.proven
-        {
-            *falls = None;
-        }
-        let status = match cut {
-            Some(Cut::Gap) if !whole => Status::Incomplete(GAP_CUT),
+        let status = match b.cut {
+            Some(Why::Gap) if !whole => Status::Incomplete(GAP_CUT),
             Some(_) if !whole => Status::Incomplete(END_CUT),
             _ => Status::Complete,
         };
-        out.close_with(id, end, status, cut);
+        item.end(b.end, status, b.cut);
+
         // A frame that began on a data bit may hold an idle, and its falls lie anywhere after one.
-        if let RateItem::Open {
-            falls: Some(falls), ..
-        } = &mut self.line.rate
-            && let Some(after) = f.fall
-            && self.line.proven
-            && whole
-            && !low
-            && !wrong
+        if let RateItem::Open { falls, .. } = &mut line.item
+            && line.proven
         {
-            falls.add(after, plan.taken(after));
-        }
-        self.line.proven &= !low;
-        if cut.is_none() {
-            self.covered(end, out);
-        }
-    }
-
-    /// Measures the bit by the latest edges held, the line keeping its level until `upto`, and reads
-    /// them all by it. Where that finds none, and the input `stops` there or it was the last try,
-    /// lets them go and says why they aren't read.
-    fn measure(&mut self, upto: Tick, stops: bool, out: &mut Out) {
-        let l = &mut self.line;
-        let Some(Measuring::Holding { edges, tries }) = &mut l.measuring else {
-            return;
-        };
-        // The first fall held, as every second edge from there on is.
-        let first = usize::from(l.level == Some(false));
-        let found = if edges.len() < measure::FEWEST {
-            Err(TOO_LITTLE)
-        } else {
-            *tries += 1;
-            let latest = edges.len().saturating_sub(EDGES);
-            let fall = latest + (latest + first) % 2;
-            measure::measure(edges.get(fall..).unwrap_or_default(), upto, &self.format)
-        };
-        let last = *tries == TRIES;
-        if found.is_err() && !stops && !last {
-            return;
-        }
-        let few = edges.len() < EDGES;
-        let held = std::mem::take(edges);
-        let why = match found {
-            Ok(falls) => {
-                l.measuring = Some(Measuring::Measured(falls));
-                self.reading = self.read_by();
-                for at in held {
-                    self.edge(at, self.line.level == Some(false), out);
-                }
-                return;
+            if error == Some(FRAMING) {
+                *falls = None;
             }
-            Err(NO_FIT) if few => TOO_LITTLE,
-            Err(why) => why,
-        };
-        if let Some(&fall) = held.get(first) {
-            self.open_rate(fall, Some(why), out);
-        }
-        if last {
-            self.line.measuring = Some(Measuring::GivenUp(why));
-            self.reading = Reading::Refused(why);
-        }
-    }
-
-    /// Closes what is open at `at`, where `cut` ends the input.
-    fn cut(&mut self, at: Tick, cut: Cut, out: &mut Out) {
-        self.measure(at, true, out);
-        self.advance(at, out);
-        if let Some(f) = self.line.frame {
-            self.byte(f, at, Some(cut), out);
-        }
-        if std::mem::take(&mut self.line.broken) {
-            out.cut(Id::new(BREAK, self.line.since), at, Status::Complete, cut);
-        }
-        self.close_rate(at, Some(cut), out);
-    }
-
-    /// The line is unknown from `at`.
-    fn lose(&mut self, at: Tick, out: &mut Out) {
-        if self.line.level.is_some() {
-            self.cut(at, Cut::Gap, out);
-            self.line.level = None;
-            self.line.since = at;
-        }
-        self.line.rate = RateItem::Due;
-    }
-
-    /// The line is known from `at`, where no edge was seen: high where `high`, uninverted.
-    fn know(&mut self, at: Tick, high: bool, ex: &mut Exchange<'_>) {
-        let l = &mut self.line;
-        if l.level.is_none() {
-            if l.since < at {
-                ex.lost(l.since, at);
+            if let (Some(falls), Some(after)) = (falls, b.fall)
+                && whole
+                && !low
+                && !wrong
+            {
+                falls.add(after, plan.taken(after));
             }
-            (l.level, l.since, l.seen, l.proven) = (Some(high), at, false, false);
         }
-    }
-
-    /// Where its next item may start: where a gap did, at the frame under way's start, at the fall
-    /// of a low that may yet be a break, or at the first edge held to measure.
-    fn frontier(&self, upto: Tick) -> Tick {
-        let l = &self.line;
-        let read = !matches!(self.reading, Reading::Refused(_));
-        let held = (l.measuring.as_ref()).and_then(|m| m.edges().first().copied());
-        let from = match (l.level, l.frame) {
-            (None, _) => Some(l.since),
-            (_, Some(f)) => Some(f.start),
-            (Some(false), _) if read && !l.broken => Some(l.since),
-            _ => held,
-        };
-        from.unwrap_or(upto).min(upto)
+        line.proven &= !low;
+        if b.cut.is_none() {
+            self.covered(line, b.end, out);
+        }
     }
 }
 
-const fn unknown(reason: Reason) -> Value {
-    Value::Unknown {
-        reason,
-        needs: None,
-    }
-}
-
-/// `b`, of ASCII, as a label writes it: a control character by its escape.
-fn character(b: u8) -> String {
+/// Gives `item` the character `b` is in ASCII, as a label writes it: a control character by its
+/// escape.
+fn set_character(item: &mut Item<'_>, b: u8) {
     match b {
-        b'\n' => "\\n".to_owned(),
-        b'\r' => "\\r".to_owned(),
-        b'\t' => "\\t".to_owned(),
-        0x20..=0x7E => char::from(b).to_string(),
-        _ => format!("\\x{b:02x}"),
-    }
-}
-
-impl Decoder for Uart {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        if self.line.ended {
-            let end = self.line.next;
-            self.cut(end, Cut::RecordingEnd, &mut ex.out);
-            if self.line.level.is_none() && self.line.since < end {
-                ex.lost(self.line.since, end);
-            }
-            ex.finish(end);
-            return Pause::Finished;
-        }
-        let inverted = self.format.inverted;
-        if let Some(w) = ex.reply() {
-            for e in &w.events {
-                match *e {
-                    Observed::Edge {
-                        at,
-                        port: LINE,
-                        level,
-                    } if self.line.level.is_some() => self.edge(at, level ^ inverted, &mut ex.out),
-                    Observed::Start {
-                        port: LINE,
-                        level: Some(level),
-                    } => self.know(w.from, level ^ inverted, ex),
-                    Observed::Known {
-                        at,
-                        port: LINE,
-                        level,
-                    } => self.know(at, level ^ inverted, ex),
-                    Observed::Start {
-                        port: LINE,
-                        level: None,
-                    } => self.lose(w.from, &mut ex.out),
-                    Observed::Unknown { at, port: LINE } if w.end != Some(at) => {
-                        self.lose(at, &mut ex.out);
-                    }
-                    _ => {}
-                }
-            }
-            self.line.next = w.end.unwrap_or(w.upto);
-            self.advance(self.line.next, &mut ex.out);
-            ex.frontier(self.frontier(w.upto));
-            if w.end.is_some() {
-                self.line.ended = true;
-                return Pause::Work;
-            }
-        }
-        ex.request(Request::Window {
-            from: self.line.next,
-            upto: self.line.next.saturating_add(self.window),
-        });
-        Pause::Input
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
-    }
-
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        state::write(&self.line, out)
-    }
-
-    fn heap_bytes(&self) -> usize {
-        let plan = match &self.reading {
-            Reading::By(p) => p.samples.capacity() + p.borders.capacity(),
-            _ => 0,
-        };
-        let edges = match &self.line.measuring {
-            Some(Measuring::Holding { edges, .. }) => edges.capacity(),
-            _ => 0,
-        };
-        crate::held::<Tick>(plan + edges)
-    }
+        b'\n' => item.set(CHAR, "\\n"),
+        b'\r' => item.set(CHAR, "\\r"),
+        b'\t' => item.set(CHAR, "\\t"),
+        0x20..=0x7E => item.set(CHAR, &*char::from(b).encode_utf8(&mut [0; 4])),
+        _ => item.set(CHAR, &*format!("\\x{b:02x}")),
+    };
 }
 
 #[cfg(test)]
@@ -1235,7 +1050,6 @@ mod tests {
         parity: None,
         stop: 0,
         msb_first: false,
-        inverted: false,
     };
 
     /// 30 Mbaud at 100 MS/s, 10/3 ticks a bit: each middle and border rounded down from its own
@@ -1271,7 +1085,7 @@ mod tests {
             den: u64::MAX,
         };
         let p = Plan::new(Bit::at(*BAUDS.start() as u64, longest), &f);
-        assert!(p.borders.iter().chain(&p.samples).all(|&t| state::tick(t)));
+        assert!(p.borders.iter().chain(&p.samples).all(|&t| t <= TICK_BOUND));
         let shortest = TickLength {
             num: u64::MAX,
             den: 1,
@@ -1280,222 +1094,46 @@ mod tests {
         assert_eq!((p.last_sample(), p.end()), (0, 0));
     }
 
-    /// 8N1 at 10 ticks a bit, idle since tick 100 and read to 1000.
-    fn idle() -> Line {
-        Line {
-            next: 1000,
-            ended: false,
-            level: Some(true),
-            since: 100,
-            seen: true,
-            proven: true,
-            frame: None,
-            broken: false,
-            rate: RateItem::Closed,
-            measuring: None,
-        }
-    }
-
-    fn restored(l: &Line, given: Option<u64>) -> Result<Uart, StateError> {
-        let mut bytes = vec![];
-        assert!(state::write(l, &mut bytes));
-        let tick = TickLength {
-            num: 1,
-            den: 1_000_000_000,
-        };
-        Uart::new(None, 64, Some(tick), given, N81).restored(&bytes)
-    }
-
-    /// `l` restored at 100 Mbaud, or where it is measured.
-    fn holds(l: &Line) -> Result<Uart, StateError> {
-        restored(l, l.measuring.is_none().then_some(10_000_000_000))
-    }
-
-    /// Each of `lines` is refused, `why` saying of what.
-    fn refused(why: &str, lines: impl IntoIterator<Item = Line>) {
-        for l in lines {
-            match holds(&l) {
-                Ok(_) => panic!("restored, not {why}: {l:?}"),
-                Err(e) => assert!(e.to_string().contains(why), "{e}, not {why}: {l:?}"),
-            }
-        }
-    }
-
-    /// A frame from `start`, its bits as sampled by tick 1000, on a line `high` or low since `since`.
-    fn framed(start: Tick, high: bool, since: Tick, bits: u16) -> Line {
-        Line {
-            level: Some(high),
-            since,
-            frame: Some(Frame {
-                start,
-                bits,
-                fall: None,
-                sampled: 0,
+    /// A state's falls are ones its frames may hold, at a bit no shorter than any measured, or adding
+    /// and dividing them could go out of range.
+    #[test]
+    fn a_state_holds_no_falls_that_no_frames_give() {
+        let uart = |given| Uart {
+            format: N81,
+            idle: true,
+            given,
+            tick: Some(TickLength {
+                num: 1,
+                den: 1_000_000_000,
             }),
-            ..idle()
-        }
-    }
-
-    /// A frame is sampled 5 ticks after its start and every 10 from there to 95, and ends at 100. A
-    /// low is a break where it goes on for more than 95.
-    #[test]
-    fn a_frame_in_a_state_is_one_its_input_leaves_under_way() {
-        let ones = 0b11_1111_1110;
-        for l in [
-            framed(970, true, 980, 0b110),
-            Line {
-                next: 990,
-                ended: true,
-                ..framed(970, true, 980, 0b10)
-            },
-            framed(903, true, 910, ones),
-            framed(903, false, 940, 0b1110),
-            // Past its end, on a low that may be a break.
-            framed(890, false, 930, 0b1110),
-            framed(890, false, 905, 0),
+        };
+        let restores = |given, rate, item| {
+            let mut line = uart(given).start(None);
+            (line.rate, line.item) = (rate, item);
+            uart(given).restore(&mut line).is_ok()
+        };
+        // Twelve bits over 120 ticks.
+        let falls = |ticks, bits, count| Falls { ticks, bits, count };
+        let good = falls(120, 12, 3);
+        assert!(restores(None, Rate::Measured(good), RateItem::Due));
+        for bad in [
+            falls(0, 0, 0),
+            falls(47, 12, 3),
+            falls(120, 37, 3),
+            falls(120, 2, 3),
+            falls(9_700, 970, 97),
         ] {
-            holds(&l).unwrap();
+            assert!(!restores(None, Rate::Measured(bad), RateItem::Due));
         }
-        refused(
-            "a frame",
-            [
-                // Bits other than those sampled: one missing, one too many, and the start bit high.
-                framed(970, true, 980, 0b10),
-                framed(970, true, 980, 0b1110),
-                framed(970, true, 980, 0b111),
-                framed(890, false, 930, 0b10_0000_1110),
-                // From after the line's last turn, and on one that isn't known.
-                framed(970, false, 960, 0),
-                Line {
-                    level: None,
-                    ..framed(970, true, 980, 0b110)
-                },
-                // Ended, and a break: from inside it and from its start.
-                framed(900, true, 910, ones),
-                framed(890, true, 987, 0b1110),
-                framed(890, false, 904, 0),
-                framed(903, false, 903, 0),
-            ],
-        );
-        let fall = |start, since, bits, after| {
-            let mut l = framed(start, false, since, bits);
-            l.frame = l.frame.map(|f| Frame {
-                fall: Some(after),
-                ..f
-            });
-            l
+        let open = |covers, falls| RateItem::Open {
+            id: Id::new(RATE, 0),
+            covers,
+            falls: Some(falls),
         };
-        holds(&fall(970, 992, 0b010, 22)).unwrap();
-        // After the last turn, before the first sample, and after the last.
-        let outside = [
-            fall(970, 992, 0b010, 23),
-            fall(970, 992, 0b010, 5),
-            fall(903, 999, ones, 96),
-        ];
-        refused("a frame", outside);
-    }
-
-    /// Twelve bits over 120 ticks, at 10 ticks a bit.
-    const FALLS: Falls = Falls {
-        ticks: 120,
-        bits: 12,
-        count: 3,
-    };
-
-    #[test]
-    fn a_rate_item_in_a_state_is_held_to_the_bytes_it_covers() {
-        let open = |from, covers, falls| Line {
-            rate: RateItem::Open {
-                from,
-                covers,
-                falls,
-            },
-            ..idle()
-        };
-        let falls = |falls| open(200, 31, Some(falls));
-        for l in [open(200, 0, None), falls(Falls::default()), falls(FALLS)] {
-            holds(&l).unwrap();
+        assert!(restores(Some(100), Rate::Given, open(3, good)));
+        for item in [open(2, good), open(3, falls(120, 1 << 60, 3))] {
+            assert!(!restores(Some(100), Rate::Given, item));
         }
-        refused(
-            "a rate item",
-            [
-                open(200, 32, None),
-                open(200, 32, Some(FALLS)),
-                open(200, 2, Some(FALLS)),
-                open(200, 3, Some(Falls { bits: 37, ..FALLS })),
-                open(200, 3, Some(Falls { bits: 2, ..FALLS })),
-                open(1001, 3, Some(FALLS)),
-                Line {
-                    level: None,
-                    ..open(200, 3, Some(FALLS))
-                },
-            ],
-        );
-    }
-
-    #[test]
-    fn a_state_of_a_line_being_measured_is_held_to_the_edges_it_takes() {
-        let with = |measuring| Line {
-            rate: RateItem::Due,
-            measuring: Some(measuring),
-            ..idle()
-        };
-        let holding = |edges: Vec<Tick>, tries| with(Measuring::Holding { edges, tries });
-        let ones = |n| (0..n as Tick).map(|k| 100 + k / 2).collect::<Vec<_>>();
-        for l in [
-            holding(vec![], 0),
-            holding(vec![100, 1000], 15),
-            holding(ones(1631), 15),
-            with(Measuring::Measured(FALLS)),
-            with(Measuring::GivenUp(NO_FIT)),
-        ] {
-            holds(&l).unwrap();
-        }
-        let short = Falls { ticks: 47, ..FALLS };
-        let many = Falls {
-            ticks: 9700,
-            bits: 970,
-            count: 97,
-        };
-        refused(
-            "measuring",
-            [
-                holding(ones(1632), 15),
-                holding(vec![], 16),
-                holding(vec![99], 0),
-                holding(vec![1001], 0),
-                holding(vec![300, 200], 0),
-                Line {
-                    level: None,
-                    ..holding(vec![200], 0)
-                },
-                Line {
-                    rate: RateItem::Closed,
-                    ..holding(vec![200], 0)
-                },
-                with(Measuring::Measured(Falls::default())),
-                with(Measuring::Measured(short)),
-                with(Measuring::Measured(many)),
-                with(Measuring::GivenUp(DOUBTFUL)),
-            ],
-        );
-        let unread = Line {
-            frame: framed(970, false, 970, 0).frame,
-            ..holding(vec![], 0)
-        };
-        refused("a frame", [unread]);
-        // A state of a rate given, restored where it is measured, and the other way round.
-        for (given, l) in [(None, idle()), (Some(11_520_000), holding(vec![], 0))] {
-            let why = restored(&l, given).err().map(|e| e.to_string());
-            assert!(why.is_some_and(|w| w.contains("measuring")), "{l:?}");
-        }
-    }
-
-    #[test]
-    fn a_state_holds_no_tick_past_its_bound_or_what_it_has_read() {
-        let next = |next| Line { next, ..idle() };
-        refused("a tick past its bound", [next((1 << 60) + 1)]);
-        refused("a level from past what it has read", [next(99)]);
     }
 
     #[test]

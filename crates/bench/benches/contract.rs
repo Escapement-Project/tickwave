@@ -1,14 +1,14 @@
 //! What the decoder contract costs, as instructions and estimated cycles under Callgrind: by itself,
-//! and in a host against the same decoders that take turns.
+//! and in a host.
 //!
 //! - `uart_pass`: 4,000 bytes of text, every other line of it back to back and the rest spaced, read
 //!   by a UART with no settings, with no host to check or keep what comes out. Its items are as
 //!   `uart_session`'s are in the `decode` bench: per byte, a find, nine levels and an item of five
 //!   fields and eight elements.
-//! - `uart_host`: the same line through a host, as a viewer's forward pass reads it: tallied, and
-//!   its items kept or not. `turns` is the shipped UART, `frames` the one on `contract`.
-//! - `swd_host`: SWD over 2,000 transfers the same way, `edges` the one on `contract`, and each with
-//!   the shipped ADIv5 stacked on it.
+//! - `uart_host`: the UART over the same line, as a viewer's forward pass reads it: tallied, and its
+//!   items kept or not.
+//! - `swd_host`: SWD over 2,000 transfers the same way, and with ADIv5 stacked on it: `adi`, and
+//!   `adi_turns`, the one that takes turns.
 use std::hint::black_box;
 use std::sync::atomic::AtomicBool;
 
@@ -22,19 +22,9 @@ use escapement_tickwave_decode::{
     TickLength, Window, name,
 };
 use escapement_tickwave_decoders::uart::{BITS, BYTE, CHAR, DATA, LINE, START, STOP, STOP_BAD};
-use escapement_tickwave_decoders::{adiv5, swd as shipped_swd, uart as shipped_uart};
+use escapement_tickwave_decoders::{adiv5, swd, uart};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
-
-/// The shipped decoders on `contract`, as their tests have them.
-#[path = "../../decoders/tests/contract/swd.rs"]
-mod swd;
-#[allow(
-    dead_code,
-    reason = "a file it shares with the shipped UART brings its tests' helpers"
-)]
-#[path = "../../decoders/tests/contract/uart.rs"]
-mod uart;
 
 /// Eight data bits and a stop bit at 115,200 baud, in ticks of a nanosecond.
 struct Uart {
@@ -53,7 +43,7 @@ impl WireDecoder for Uart {
     type Frame<'a> = Byte;
 
     fn definition() -> Definition {
-        (*shipped_uart::definition()).clone()
+        (*uart::definition()).clone()
     }
 
     fn bind(_: &Bound) -> Self {
@@ -147,10 +137,10 @@ fn bound() -> Bound {
         source,
         local: None,
     };
-    let factory = shipped_uart::Uart::factory(1 << 16);
+    let factory = run::frames::<uart::Uart>().factory;
     let a = host.add(
         name("uart"),
-        shipped_uart::definition(),
+        uart::definition(),
         input,
         factory,
         &[],
@@ -285,71 +275,66 @@ fn keep(whole: bool) -> Vec<Span> {
     if whole { vec![all] } else { vec![] }
 }
 
-fn uart_over(contract: bool, whole: bool) -> Host {
+fn uart_over(whole: bool) -> Host {
     let (edges, end) = uart_text(4_000);
     let mut host = Host::new(HostOptions::filling());
     let input = InputSpec::Wire {
         source: Box::new(Lines::new(&[edges], true, end)),
         local: None,
     };
-    let factory = match contract {
-        true => run::frames::<uart::Uart>().factory,
-        false => shipped_uart::Uart::factory(1 << 16),
-    };
-    let def = shipped_uart::definition();
-    let a = host.add(name("uart"), def, input, factory, &[], keep(whole));
+    let (def, makes) = (uart::definition(), run::frames::<uart::Uart>());
+    let a = host.add(name("uart"), def, input, makes.factory, &[], keep(whole));
     host.tally(a.unwrap());
     host
 }
 
 #[library_benchmark]
-#[bench::turns(args = (false, false), setup = uart_over)]
-#[bench::frames(args = (true, false), setup = uart_over)]
-#[bench::turns_kept(args = (false, true), setup = uart_over)]
-#[bench::frames_kept(args = (true, true), setup = uart_over)]
+#[bench::counted(args = (false,), setup = uart_over)]
+#[bench::kept(args = (true,), setup = uart_over)]
 fn uart_host(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);
     h
 }
 
-fn swd_over(contract: bool, stacked: bool, whole: bool) -> Host {
+/// What is stacked on SWD.
+#[derive(Clone, Copy, PartialEq)]
+enum On {
+    Nothing,
+    Adi,
+    AdiTurns,
+}
+
+fn swd_over(on: On, whole: bool) -> Host {
     let (lines, end) = swd_wires(2_000);
     let mut host = Host::default();
     let input = InputSpec::Wire {
         source: Box::new(Lines::new(&lines, false, end)),
         local: None,
     };
-    let factory = match contract {
-        true => run::edges::<swd::Swd>().factory,
-        false => shipped_swd::Swd::factory(4096),
-    };
-    let def = shipped_swd::definition();
-    let a = host.add(name("swd"), def, input, factory, &[], keep(whole));
+    let (def, makes) = (swd::definition(), run::edges::<swd::Swd>());
+    let a = host.add(name("swd"), def, input, makes.factory, &[], keep(whole));
     let a = a.unwrap();
     host.tally(a);
-    if stacked {
-        let (def, on) = (adiv5::adi_definition(), InputSpec::Upstream(a));
-        let adi = host.add(
-            name("adi"),
-            def,
-            on,
-            adiv5::Adi::factory(),
-            &[],
-            keep(whole),
-        );
-        host.tally(adi.unwrap());
-    }
+    let (def, factory) = match on {
+        On::Nothing => return host,
+        On::Adi => {
+            let makes = run::items::<adiv5::Adi>();
+            (adiv5::adi_definition(), makes.factory)
+        }
+        On::AdiTurns => (adiv5::turns::adi_definition(), adiv5::turns::Adi::factory()),
+    };
+    let up = InputSpec::Upstream(a);
+    let adi = host.add(name("adi"), def, up, factory, &[], keep(whole));
+    host.tally(adi.unwrap());
     host
 }
 
 #[library_benchmark]
-#[bench::turns(args = (false, false, false), setup = swd_over)]
-#[bench::edges(args = (true, false, false), setup = swd_over)]
-#[bench::turns_kept(args = (false, false, true), setup = swd_over)]
-#[bench::edges_kept(args = (true, false, true), setup = swd_over)]
-#[bench::turns_and_adi(args = (false, true, false), setup = swd_over)]
-#[bench::edges_and_adi(args = (true, true, false), setup = swd_over)]
+#[bench::counted(args = (On::Nothing, false), setup = swd_over)]
+#[bench::kept(args = (On::Nothing, true), setup = swd_over)]
+#[bench::adi(args = (On::Adi, false), setup = swd_over)]
+#[bench::adi_turns(args = (On::AdiTurns, false), setup = swd_over)]
 fn swd_host(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);
