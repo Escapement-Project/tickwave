@@ -9,6 +9,7 @@
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
 import type { GapEnd, PeriodStats, SourceEdges } from "./readouts.ts";
+import { lowerBound } from "./search.ts";
 
 /** A positive rational number, num / den. */
 export interface Ratio {
@@ -281,30 +282,37 @@ export async function sourceEdges(
 /**
  * The ticks `[from, to)` of a channel's data, clipped to `[start, end)`: a digital channel's split
  * around its gaps, an analog channel's into its runs, each from its first sample to the place after
- * its last on its grid, or to the next run's start if that comes sooner.
+ * its last on its grid, or to the next run's start if that comes sooner. With `lo` and `hi`, those
+ * alone that meet `[lo, hi)`, found without a walk through the rest.
  */
-export function knownSpans(c: Channel, start: number, end: number): [number, number][] {
+export function knownSpans(c: Channel, start: number, end: number, lo = start, hi = end): [number, number][] {
   const spans: [number, number][] = [];
   if (c.kind === "unavailable") return spans;
-  const stop = Math.min(end, c.end);
+  const [first, stop] = [Math.max(start, channelStart(c)), Math.min(end, c.end)];
+  const [near, far] = [Math.max(lo, first), Math.min(hi, stop)];
   const keep = (a: number, b: number) => {
-    const [s, e] = [Math.max(a, start, channelStart(c)), Math.min(b, stop)];
-    if (e > s) spans.push([s, e]);
+    const [s, e] = [Math.max(a, first), Math.min(b, stop)];
+    if (e > s && e > lo && s < hi) spans.push([s, e]);
   };
   if (c.kind === "analog") {
     const runs = c.breaks ?? [];
-    for (let k = 0; k <= runs.length; k++) {
+    // From the run `near` is in.
+    for (let k = firstIndex(runs.length, (i) => runStartTick(c, i) > near); k <= runs.length; k++) {
       const from = runStartTick(c, k - 1);
+      if (from >= far) break;
       const last = (k < runs.length ? runs[k].index : c.count) - 1;
       const to = k < runs.length ? Math.min(runStartTick(c, k), placeAfter(c, last)) : c.end;
       keep(from, to);
     }
     return spans;
   }
-  let at = -Infinity;
-  for (const g of c.gaps ?? []) {
-    keep(at, g.from);
-    at = g.to;
+  // From the first gap that ends past `near` to the last that starts before `far`.
+  const gaps = c.gaps ?? [];
+  let k = firstIndex(gaps.length, (i) => gaps[i].to > near);
+  let at = k > 0 ? gaps[k - 1].to : -Infinity;
+  for (; k < gaps.length && at < far; k++) {
+    keep(at, gaps[k].from);
+    at = gaps[k].to;
   }
   keep(at, Infinity);
   return spans;
@@ -315,12 +323,10 @@ export function knownSpans(c: Channel, start: number, end: number): [number, num
  * `from`: no edge lies in a gap, and its end sets the level. Unchanged where no gap ends there.
  */
 export function rebased(c: Channel, start: number, e: Edges, from: number): { start: number; edges: Edges } {
-  let gap: Gap | null = null;
-  for (const g of c.kind === "digital" ? (c.gaps ?? []) : []) if (g.to > start && g.to <= from) gap = g;
-  if (!gap) return { start, edges: e };
-  let lo = 0;
-  while (lo < e.ticks.length && e.ticks[lo] < gap.to) lo++;
-  return { start: gap.to, edges: { level: gap.level, ...cut(e, lo) } };
+  const gaps = c.kind === "digital" ? (c.gaps ?? []) : [];
+  const gap = gaps[firstIndex(gaps.length, (i) => gaps[i].to > from) - 1];
+  if (!gap || gap.to <= start) return { start, edges: e };
+  return { start: gap.to, edges: { level: gap.level, ...cut(e, lowerBound(e.ticks, gap.to)) } };
 }
 
 /** Edges [from, to) of `e`, each with its source tick where `e` states them. */

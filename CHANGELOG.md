@@ -89,6 +89,21 @@ where it could download the whole recording.
 A recording longer than 32 KiB opens from a server that takes a read of the file's end for one of
 its start, as sirv does.
 
+A sidecar with thousands of problems could freeze a page for most of a minute, and with more of them
+the view showed none of its annotations. The problems now cost a moment, and the annotations without
+one show. The Open page lists the first 100 problems and says how many more there are.
+
+On a page, a recording with thousands of gaps or breaks took seconds to draw each frame. It draws in
+a small part of that. Losses less than a pixel apart shade as one, as in the native viewer.
+
+A recording whose overview is too coarse for its samples could use up a browser tab's memory. An
+analog row on a page now reads at most 2,097,152 samples, and a view's rows hold at most 33,554,432
+edges and samples between them. Past that a row draws its overview until you zoom in.
+
+A view of more rows than a browser's canvas holds was blank. It now draws at a lower resolution. If
+they still don't fit, it draws the first that do, some 800 analog rows or 2,300 digital ones, and
+says how many it shows.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 

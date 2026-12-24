@@ -210,14 +210,15 @@ since each finds the parts another has read.
 
 An element's `annotations` attribute names a sidecar's TOML file. The worker fetches it and the
 files it includes, relative to its URL, while the recording's footer comes, and resolves them with
-the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses
-that, read from the file when a view first asks for it. A view draws before its annotations come,
-with room kept for their lane, and once they've come, a lane with none on the channels shown says
-so. A sidecar's problems go to the console and to a short notice in the element, and the recording
-still draws. A sidecar of a later minor version than this reader knows (ANNOTATIONS.md,
-"Versions") reads as far as this reader can, and what it leaves out goes to the console and to the
-notice too, without a `tickwave-error`. A notice shows a problem before a note. A notice goes with
-its cause, so a new recording or sidecar starts without the last one's.
+the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses that,
+read from the file when a view first asks for it. A view draws before its annotations come, with
+room kept for their lane, and once they've come, a lane with none on the channels shown says so. A
+sidecar's problems go to the console and to a short notice in the element, and the recording still
+draws. Past 100 of them, the console gets the rest in one message. A sidecar of a later minor
+version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this reader can, and
+what it leaves out goes to the console and to the notice too, without a `tickwave-error`. A notice
+shows a problem before a note. A notice goes with its cause, so a new recording or sidecar starts
+without the last one's.
 
 Resolved annotations keep the sidecar's order: the hand-written file's, then each included file's.
 That order says which kind a view steps through first, while the lane and the stepping sort by time
@@ -1240,10 +1241,22 @@ and fall back to system colours on a page without them:
 | `--tickwave-panel-lines` | the most lines a view's panel takes under its tabs while it is under the rows, its content's own height under that: a whole number, 24 where it is unset or not one. Read again each time the view resizes, so a media or container query that changes it takes effect then |
 | `--tickwave-panel-beside` | the view's width from which its panel opens beside the rows rather than under them: any CSS length, `1200px` where it is unset. `none`, or a length past any view's width, keeps the panel under the rows. Compared with the view's own width, never the window's, and read again each time the view resizes |
 
-A digital row reads at most 2,097,152 edges for a view: the view's, and a view's width either side.
-Where the overview it holds can't rule more out, it counts them from the recording's index first.
-Where those hold more, as a burst far busier than the rest of a long capture can, the row draws its
-finest overview level, each bucket across the columns it spans, until the view narrows enough.
+A digital row reads at most 2,097,152 edges for a view, and an analog row as many samples: the
+view's, and a view's width either side. Where the overview a digital row holds can't rule more out,
+it counts them from the recording's index first. Where those hold more, as a burst far busier than
+the rest of a long capture can, or an analog channel whose finest overview level is coarse, the row
+draws its finest overview level, each bucket across the columns it spans, until the view narrows
+enough. Between them, a plot's rows hold at most 33,554,432 edges and samples, those kept from the
+views before included. Where they want more, the rows that want the most draw their finest level too,
+and rows that want alike draw alike. A row draws what it held until its new read lands, so for that
+long the plot can hold the last view's as well.
+
+A plot is one canvas, and browsers draw one only up to a size: Chromium's limits are 65,535 pixels a
+side and 268,435,456 in all. Where the rows don't fit at the screen's pixel ratio, the plot draws at
+1. Where they don't fit at 1 either, it draws the first that do: some 800 analog rows, or 2,300
+digital ones, at their usual heights. The element's notice then says "This view shows the first 2,339
+of 4,096 rows." The rows left out read nothing, and the readouts leave them out too. `channels` picks
+others.
 
 While a zoom's finer data loads, a row draws the coarser data it has, and where that data shows a
 change it can't place yet, the row draws it in the trace's colour, faded. A read still going after
