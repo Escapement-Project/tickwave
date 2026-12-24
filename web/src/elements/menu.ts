@@ -364,11 +364,12 @@ export class Picker extends Popover {
     if (this.#multi) this.refresh();
   }
 
-  /** Takes the choice lit for what is typed, once the filter has answered for it. */
+  /** Takes the choice lit for what is typed, once the filter has answered for it, though the list
+   * closed meanwhile. */
   async #enter(): Promise<void> {
     const asked = this.#asked;
     await this.#filtering;
-    if (asked === this.#asked && this.shown) this.#pick(this.#lit);
+    if (asked === this.#asked) this.#pick(this.#lit);
   }
 
   #keys(e: KeyboardEvent): void {

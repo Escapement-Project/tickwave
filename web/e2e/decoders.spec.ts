@@ -722,12 +722,12 @@ test("Enter right after typing, before the list has answered, takes the first ch
   const d = await openAdd(view);
   await expect(options(d).first()).toBeVisible();
   // In one task, so no answer comes between.
-  const typed = (field: Locator, text: string) =>
-    field.evaluate((f, text) => {
-      (f as HTMLInputElement).value = text;
+  const typed = (field: Locator, text: string, ...then: string[]) =>
+    field.evaluate((f, [text, ...keys]) => {
+      (f as HTMLInputElement).value = text!;
       f.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    }, text);
+      for (const key of keys) f.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    }, [text, "Enter", ...then]);
   await typed(d.locator("input.find"), "clock");
   await expect(d.locator(".title")).toHaveText("Add Clock");
   await page.keyboard.press("Escape");
@@ -738,6 +738,12 @@ test("Enter right after typing, before the list has answered, takes the first ch
   await expect(pickerOptions(view, "list").first()).toBeVisible();
   await typed(pickerField(view, "list"), "transfer");
   await expect(pickerOptions(view, "list").first()).toHaveText(/^transfer$/);
+  // Escape right behind it closes the list, and the choice still counts.
+  await typed(pickerField(view, "list"), "transfer", "Escape");
+  await expect(pickerOptions(view, "list").first()).toBeHidden();
+  await pickerButton(view, "list").click();
+  await pickerField(view, "list").fill("transfer");
+  await expect(pickerOptions(view, "list").first()).toHaveText(/^✓transfer$/);
 });
 
 test("a wire port's dropdown in its analysis's dialog puts it on another channel, firing tickwave-recipe once saved, and back; the name stays where it was; on the other port's channel, the dialog says why nothing decodes", async ({ page }) => {
