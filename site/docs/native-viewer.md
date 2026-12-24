@@ -84,7 +84,8 @@ box under the toolbar says why.
 The recording shown stays while another opens, and stays if that one fails. Meanwhile the toolbar
 says what is opening, and "Still loading after 5 s." once that long has passed. Where the plot's
 data doesn't load, the toolbar says "Data did not load:" and why, and the viewer asks for it again
-three seconds later, until it comes.
+three seconds later, until it comes. It stops asking where another recording has taken its place on
+the server: open the address again to read that one.
 
 ### Recording details
 
@@ -163,16 +164,17 @@ Open Measurements below the plot to read the visible channels at the cursors. An
 traces show the recorded values at A and B and the difference, B − A. Digital lanes show the pulse
 at A. A dash means there is no value at that position. With B placed too, each digital lane gets a
 line of its periods from A to B: how many, the shortest, the median and the longest, and the clock
-they make.
+they make. A period that ends on the later cursor counts.
 
 Select a span and Measurements gives its start, end and length, each digital lane's edges in it,
 and the periods of the lane chosen beside Periods of, the first lane until you choose another. Each
 analog or derived trace gets its samples in the span, their least, mean and greatest value, and
-their integral over time: charge from a current, energy from a power. A lane whose level isn't known
+their integral over time: charge from a current, energy from a power. Where the span holds no
+measured time, in a pause or over lost samples, those are dashes. A lane whose level isn't known
 somewhere in the span, in a gap, says how many gaps the span holds, since its counts and periods
-leave them out. A figure still being read shows "…". The panel stays as tall as its lines have
-made it until you close the recording, up to almost half the window, and scrolls past that. Copy,
-beside Clear, copies every line the readout shows.
+leave them out. A figure still being read shows "…". The panel stays as tall as its lines have made
+it until you close the recording, up to almost half the window, and scrolls past that. Copy, beside
+Clear, copies every line the readout shows.
 
 ### Day and night
 
@@ -260,6 +262,10 @@ sidecar read first if the editor hasn't read it. Where the sidecar can't take it
 editor closed, and the change stays in the view only. Where the recording's decode record doesn't
 give an analysis, a line above the plot says which one decodes from the start, how far it has come
 and why; point at it for the record's own words.
+
+The list, the forms and the tracks work as they do in the browser, so [the viewer's
+page](viewer.md#decoding) covers them, and [Reading a UART](viewer.md#reading-a-uart) takes you
+through a serial line.
 
 Select a decoded item in its track to inspect it in the Selected, List and Text panel, and
 double-click it to zoom to it. Choose A to B in List to see decoded items between the cursors. Each
@@ -382,8 +388,8 @@ tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
 tickwave-viewer --persistence rises capture.tickwave
 ```
 
-`--at` opens at an annotation's ID or a decoded citation, and `--window` at a span, in ticks or
-times with units. Give both to open the target in that window. `--persistence` opens on the
+`--at` opens at an annotation's ID or a decoded citation, and `--window` at a span, both ends in
+ticks or both with units. Give both to open the target in that window. `--persistence` opens on the
 sidecar's persistence view with that ID, in the plot's place ([Persistence
 views](#persistence-views)). Where the sidecar declares no view of that ID, the plot shows and the
 toolbar says so. Given on its own, a capture converts, and a folder or a zip opens as its files

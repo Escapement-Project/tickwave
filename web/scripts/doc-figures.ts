@@ -26,6 +26,8 @@ const imgRoot = join(web, "..", "site", "docs", "img");
 const check = process.argv.includes("--check");
 /** The content id of the SWD example, identify-swd.tickwave, which a sidecar written for it names. */
 const IDENTIFY_SWD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+/** And of the decoders' UART lines, testdata/decoders/uart.tickwave. */
+const UART_LINES_ID = "blake3:489cbd8318126d5ddd84b07b238e00850ad88899ff18fb5f0b9dd188968dc5d9";
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
  * taken at, the docs' column width (720 px) at most, so a 960 px page keeps the UI's text close to
@@ -555,7 +557,105 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await page.waitForTimeout(500);
   await still(page, view.locator('[part~="panel"]'), f("list"));
 
+  await uart(page, f);
   await persistenceViews(page, f);
+}
+
+/** A UART in the viewer (site/docs/viewer.md, "Reading a UART"): both directions from their preset,
+ * the messages the doc quotes, and the start of a capture that begins inside a byte. */
+async function uart(page: Page, f: (name: string) => string): Promise<void> {
+  const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8").replace(/\s+/g, " ");
+  const quoted = (words: string) => { if (!doc.includes(`"${words}`)) fail(`the viewer's doc doesn't quote "${words}"`); };
+  writeFileSync(join(scratch, "uart.tickwave"), readFileSync(join(web, "fixtures", "uart.tickwave")));
+  let view = await openPage(page, "src=scratch/uart.tickwave");
+  await view.locator('[part~="toolbar-menu-button"]').click();
+  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  const dialog = view.locator("dialog.decoder-dialog");
+  await dialog.locator("input.find").fill("uart");
+  const options = dialog.locator("[role=option]");
+  await options.nth(2).waitFor({ state: "detached" });
+  const offered = await options.locator(".label, .aside").allTextContents();
+  if (offered.join("|") !== "UART|UART, both directions|2 decoders") fail(`"uart" offers ${JSON.stringify(offered)}`);
+  await options.nth(1).click();
+  for (const c of ["TX", "RX"]) if ((await dialog.getByRole("combobox", { name: `UART ${c}: line`, exact: true }).inputValue()) !== c) fail(`the preset's ${c} doesn't start on the channel ${c}`);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await decoded(view);
+
+  /** Selects the item `citation` names, and the panel's Selected tab as it reads it. */
+  const selected = async (citation: string): Promise<string> => {
+    await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
+    await page.waitForFunction(([v, c]) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation === c, [await view.elementHandle(), citation] as const, { timeout: 10_000 });
+    const panel = view.locator('[part~="panel"]');
+    if (!(await panel.isVisible())) await view.locator(".panel-open").click();
+    await settled(view);
+    return (await panel.innerText()).replace(/\s+/g, " ");
+  };
+  /** Changes the settings of UART `c` in its dialog. */
+  const change = async (c: string, rate: string, measure: boolean): Promise<void> => {
+    await view.locator(".track-name > button.name").and(view.getByRole("button", { name: `UART ${c}`, exact: true })).click();
+    await dialog.waitFor();
+    await dialog.getByLabel("Baud rate", { exact: true }).fill(rate);
+    await dialog.getByLabel("Measure the baud rate", { exact: true }).setChecked(measure);
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await decoded(view);
+  };
+  const says = async (citation: string, ...words: string[]) => {
+    const text = await selected(citation);
+    for (const w of words) {
+      if (!text.includes(w)) fail(`${citation} reads "${text}", without "${w}"`);
+      quoted(w);
+    }
+  };
+  await says("uart-tx/rate/100000", "115,200 baud, given");
+  await says("uart-rx/framing/1673611", "Framing error");
+  await change("TX", "112500", false);
+  await says("uart-tx/rate/100000", "112,500 baud, given; line runs at 115,200");
+  // Measured, TX has bytes enough, and RX's few, one of them wrong, are too little.
+  await change("TX", "115200", true);
+  await says("uart-tx/rate/100000", "115,200 baud, measured");
+  await change("RX", "115200", true);
+  await says("uart-rx/rate/1500000", "No usable baud rate: bytes not decoded", "too little of the line comes before a gap or the recording's end to measure it");
+  await change("TX", "115200", false);
+  await change("RX", "115200", false);
+
+  // Both lines at once, the wrong byte among them, with nothing selected and the panel away.
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+  await view.locator(".panel-open").click();
+  await setWindow(view, 1_470_000, 2_330_000);
+  await settled(view);
+  await still(page, page.locator("#view"), f("uart"));
+
+  // The decoders' own two lines, TX alone: the capture starts inside a byte, so its first bytes are
+  // wrong, and all are marked until the line has idled.
+  writeFileSync(join(scratch, "uart-midway.tickwave"), readFileSync(join(web, "..", "testdata", "decoders", "uart.tickwave")));
+  writeFileSync(join(scratch, "uart-midway.annotations.toml"), `format = "tickwave-annotations/1.1"
+recording = "uart-midway.tickwave"
+recording_id = "${UART_LINES_ID}"
+
+[view]
+channels = ["TX"]
+
+[[decode]]
+id = "uart"
+decoder = "uart"
+version = 1
+label = "UART"
+inputs = { line = "TX" }
+`);
+  view = await openPage(page, "src=scratch/uart-midway.tickwave&annotations=scratch/uart-midway.annotations.toml");
+  await decoded(view);
+  const doubt = "may be a data bit";
+  quoted(doubt);
+  for (const [at, reads, marked] of [[30_383, "0xB1", true], [551_216, "0x81", true], [655_383, "0x73 's'", true], [1_263_022, "0x20 ' '", true], [1_523_438, "0x62 'b'", false]] as const) {
+    const text = await selected(`uart/byte/${at}`);
+    if (!text.includes(reads) || text.includes(doubt) !== marked) fail(`the byte at ${at} reads "${text}", not ${reads}, ${marked ? "marked" : "with its start known"}`);
+  }
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+  await view.locator(".panel-open").click();
+  await setWindow(view, 0, 1_900_000);
+  await settled(view);
+  await still(page, page.locator("#view"), f("uart-marked"));
 }
 
 /** The viewer's persistence views (site/docs/viewer.md, "Persistence views"): the doc's table, in a

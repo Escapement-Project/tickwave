@@ -68,6 +68,34 @@ fn an_overlay_reads_its_label_scale_and_traces_in_order() {
     assert!(resolve(&hand(".2", SUPPLY), &[], &header(), None).is_ok());
 }
 
+/// A page's `series` and a chart's `colour` take the same letters (web/test/time.test.ts,
+/// testdata/charts/refused.json).
+#[test]
+fn a_series_name_takes_lower_case_letters_digits_underscores_and_hyphens() {
+    let named = |series: &str| {
+        let (got, problems) = read(&format!(
+            "\n[[overlay]]\nscale = \"shared\"\ntraces = [{{ channel = \"V1\", series = \"{series}\" }}, \
+             {{ channel = \"V2\" }}]\n"
+        ));
+        assert_eq!(
+            got.is_empty(),
+            !problems.is_empty(),
+            "{series}: {problems:?}"
+        );
+        got.into_iter()
+            .next()
+            .and_then(|o| o.traces[0].series.clone())
+    };
+    for series in ["verge", "verge-2", "verge_2", "v2-a_b"] {
+        assert_eq!(named(series).as_deref(), Some(series));
+    }
+    for series in [
+        "", "Verge", "2verge", "-verge", "_verge", "verge 2", "vergé",
+    ] {
+        assert_eq!(named(series), None, "{series}");
+    }
+}
+
 /// The problems `tables` give in a 1.2 file, and the overlays kept.
 fn read(tables: &str) -> (Vec<Overlay>, Vec<String>) {
     overlays(&hand(".2", tables), &header())

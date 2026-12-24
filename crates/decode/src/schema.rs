@@ -1501,6 +1501,19 @@ pub(crate) struct Resolved {
 /// The kinds a link role may point to: (upstream, kind).
 type Targets = Vec<(bool, KindId)>;
 
+impl Resolved {
+    /// Whether an item of `kind` may be a part of one of kind `parent`.
+    pub(crate) fn parent(&self, kind: KindId, parent: KindId) -> bool {
+        (self.parents.get(usize::from(kind.0))).is_some_and(|p| p.contains(&parent))
+    }
+
+    /// The kinds that link `link` of `kind` may point to.
+    pub(crate) fn link(&self, kind: KindId, link: LinkId) -> Option<&[(bool, KindId)]> {
+        let links = self.links.get(usize::from(kind.0))?;
+        links.get(usize::from(link.0)).map(|to| &to[..])
+    }
+}
+
 impl Schema {
     pub fn kind(&self, k: KindId) -> Option<&KindDecl> {
         self.kinds.get(usize::from(k.0))

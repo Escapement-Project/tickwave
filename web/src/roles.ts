@@ -123,7 +123,7 @@ export function roleLook(p: Palette, roles: readonly Role[], name: string): Look
   };
 }
 
-/** A paint over a row, `from` to `to` in its columns, in role `role`. */
+/** A paint over a row, `from` to `to` in its columns, whole ones, in role `role`. */
 export interface PaintSpan {
   readonly from: number;
   readonly to: number;
@@ -144,35 +144,49 @@ export interface PaintStretch {
  * are one stretch.
  */
 export function paintStretches(spans: readonly PaintSpan[], roles: readonly Role[], px0: number, px1: number): PaintStretch[] {
+  if (px1 <= px0) return [];
+  if (spans.length === 0) return [{ px0, px1, role: null }];
   const names = new Set(roles.map((r) => r.name));
-  const marks: { at: number; i: number; on: boolean }[] = [];
-  const kept: string[] = [];
-  for (const s of spans) {
-    const from = Math.max(px0, s.from);
-    const to = Math.min(px1, s.to);
-    if (to <= from || !names.has(s.role)) continue;
-    marks.push({ at: from, i: kept.length, on: true }, { at: to, i: kept.length, on: false });
-    kept.push(s.role);
-  }
-  marks.sort((m, n) => m.at - n.at);
-  const out: PaintStretch[] = [];
-  const active = new Set<number>();
-  const stretch = (from: number, to: number) => {
-    const role = active.size === 0 ? null : kept[Math.max(...active)];
-    const last = out[out.length - 1];
-    if (last && last.role === role && last.px1 === from) out[out.length - 1] = { px0: last.px0, px1: to, role };
-    else out.push({ px0: from, px1: to, role });
-  };
-  let x = px0;
-  for (const m of marks) {
-    if (m.at > x) {
-      stretch(x, m.at);
-      x = m.at;
+  const width = px1 - px0;
+  /** The span that draws each column, by its place in `spans` from 1; 0 for none. */
+  const drawn = new Int32Array(width);
+  /** From each column drawn, how far on the next that none draws yet is known to be. */
+  const on = new Int32Array(width + 1);
+  const undrawn = (c: number): number => {
+    let end = c;
+    while (on[end] > 0) end += on[end];
+    // What was walked now leads straight there.
+    while (c < end) {
+      const next = c + on[c];
+      on[c] = end - c;
+      c = next;
     }
-    if (m.on) active.add(m.i);
-    else active.delete(m.i);
+    return end;
+  };
+  // From the last back, each over the columns those after it leave, so a column is drawn once
+  // however many spans cover it.
+  for (let i = spans.length - 1; i >= 0 && undrawn(0) < width; i--) {
+    const { from, to, role } = spans[i];
+    if (from >= px1 || to <= px0 || !names.has(role)) continue;
+    const end = Math.min(px1, to) - px0;
+    for (let c = undrawn(Math.max(px0, from) - px0); c < end; ) {
+      const at = c;
+      while (c < end && drawn[c] === 0) drawn[c++] = i + 1;
+      on.fill(1, at, c);
+      on[at] = c - at;
+      c = undrawn(at);
+    }
   }
-  if (x < px1) stretch(x, px1);
+  const out: { px0: number; px1: number; role: string | null }[] = [];
+  for (let c = 0; c < width; ) {
+    const at = c;
+    const by = drawn[c];
+    while (c < width && drawn[c] === by) c++;
+    const role = by === 0 ? null : spans[by - 1].role;
+    const last = out[out.length - 1];
+    if (last?.role === role) last.px1 = px0 + c;
+    else out.push({ px0: px0 + at, px1: px0 + c, role });
+  }
   return out;
 }
 

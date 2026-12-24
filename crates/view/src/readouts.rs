@@ -15,6 +15,8 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
+use escapement_tickwave_format::header::SourceHeader;
+use escapement_tickwave_format::mapping::axis_ratio;
 use escapement_tickwave_format::model::{Exact, Ratio};
 
 use crate::js;
@@ -195,10 +197,17 @@ fn big(x: impl Into<i128>) -> i128 {
     x.into()
 }
 
-/// The product of `factors`, each at least 1, for `place_of`; None past i128.
-fn product(factors: &[i128]) -> Option<u128> {
-    let p = (factors.iter()).try_fold(1i128, |p, &f| p.checked_mul(f))?;
-    Some(p.unsigned_abs())
+/// The product of `factors`, each at least 1; None past i128.
+fn product(factors: &[i128]) -> Option<i128> {
+    (factors.iter()).try_fold(1i128, |p, &f| p.checked_mul(f))
+}
+
+/// `place_of` the product of `n` over that of `d`; None where either passes i128.
+fn place_by(n: &[i128], d: &[i128]) -> Option<i32> {
+    Some(place_of(
+        product(n)?.unsigned_abs(),
+        product(d)?.unsigned_abs(),
+    ))
 }
 
 /// The place of one tick: the largest power of ten not larger than a tick's length. An interval
@@ -214,12 +223,35 @@ pub fn tick_place(timebase: Ratio, step: Ratio) -> i32 {
     )
 }
 
+/// The step of a time tied to no channel, `tick_place`'s: the finest of `sources`' ticks, in ticks of
+/// the recording at `timebase`. The web's `readingStep` over no channels.
+pub fn finest_step(timebase: Ratio, sources: &[SourceHeader]) -> Ratio {
+    (sources.iter())
+        .filter_map(|s| axis_ratio(s.stretch.unwrap_or(Ratio::ONE), timebase, s.timebase))
+        .reduce(|a, b| if b.less_than(a) { b } else { a })
+        .unwrap_or(Ratio::ONE)
+}
+
 /// An interval of a whole number of ticks: 1234567 ticks at 1 GS/s is 1.234567 ms. `step` is
 /// the ticks one tick of the reading's source spans, where a merged recording ticks finer than
 /// its sources: the last digit sits at the source's tick.
 pub fn format_interval(ticks: i64, timebase: Ratio, step: Ratio) -> String {
     let p = tick_place(timebase, step);
     match round_at(big(ticks) * big(timebase.den()), big(timebase.num()), p) {
+        Some(scaled) => format_scaled(scaled, p, TIME_UNITS, None),
+        None => PAST.into(),
+    }
+}
+
+/// `format_interval` of a number of ticks that need not be whole, as a crowded pixel's time is
+/// where an end of the channel's data cuts it.
+pub fn format_part_interval(ticks: f64, timebase: Ratio, step: Ratio) -> String {
+    let p = tick_place(timebase, step);
+    let scaled = rational(ticks).and_then(|(n, d)| {
+        let n = n.checked_mul(big(timebase.den()))?;
+        round_at(n, d.checked_mul(big(timebase.num()))?, p)
+    });
+    match scaled {
         Some(scaled) => format_scaled(scaled, p, TIME_UNITS, None),
         None => PAST.into(),
     }
@@ -238,6 +270,22 @@ pub fn format_source_interval(ticks: i64, timebase: Ratio, m: Ratio) -> String {
         Some(scaled) => format_scaled(scaled, p, TIME_UNITS, None),
         None => PAST.into(),
     }
+}
+
+/// How long one of a source's ticks lasts, `m` of the recording's. The header states it as a ratio,
+/// so it isn't read to a tick: four figures, or fewer where those say it exactly, 2.5 ns at 400 MHz.
+pub fn format_tick(timebase: Ratio, m: Ratio) -> String {
+    let digits = || {
+        let n = big(m.num()).checked_mul(big(timebase.den()))?;
+        let d = big(m.den()).checked_mul(big(timebase.num()))?;
+        let mut p = value_place(n, d, None, None)?;
+        let mut scaled = round_at(n, d, p)?;
+        while scaled % 10 == 0 {
+            (scaled, p) = (scaled / 10, p + 1);
+        }
+        Some(format_scaled(scaled, p, TIME_UNITS, None))
+    };
+    digits().unwrap_or_else(|| PAST.into())
 }
 
 /// A size in bytes, as the web's `formatBytes` writes it: "1023 bytes", "4.6 KiB", "373 KiB",
@@ -319,43 +367,84 @@ pub fn format_rate(
         let n = big(periods).checked_mul(big(timebase.num()))?;
         let d = big(span) * big(timebase.den());
         // Each run's span is wrong by less than one tick of the source: `step` of these ticks.
-        let p = place_of(
-            product(&[n, big(runs), big(step.num())])?,
-            product(&[d, big(span), big(step.den())])?,
-        );
+        let p = place_by(
+            &[n, big(runs), big(step.num())],
+            &[d, big(span), big(step.den())],
+        )?;
         Some(format_scaled(round_at(n, d, p)?, p, RATE_UNITS, None))
     };
     Some(digits().unwrap_or_else(|| PAST.into()))
 }
 
-/// The mean of `periods` periods that together span `span` ticks: span / periods ticks. By the
-/// rule above the span is wrong by less than `runs` ticks, so the mean is uncertain by
-/// runs / periods ticks, and may carry digits finer than one tick.
-pub fn format_mean_period(
+/// `format_rate` over `span` of a source's own ticks, each `m` of the recording's: a rate read
+/// within one channel. The span is wrong by less than `runs` of the source's ticks.
+pub fn format_source_rate(
     periods: u64,
     span: i64,
     timebase: Ratio,
     runs: u64,
-    step: Ratio,
+    m: Ratio,
 ) -> Option<String> {
     if periods == 0 || span <= 0 || runs == 0 {
         return None;
     }
     let digits = || {
-        let n = big(span) * big(timebase.den());
-        let d = big(periods).checked_mul(big(timebase.num()))?;
-        let p = place_of(
-            product(&[big(runs), big(step.num()), big(timebase.den())])?,
-            product(&[d, big(step.den())])?,
-        );
+        let n = product(&[big(periods), big(timebase.num()), big(m.den())])?;
+        let d = product(&[big(span), big(timebase.den()), big(m.num())])?;
+        let p = place_by(&[n, big(runs)], &[d, big(span)])?;
+        Some(format_scaled(round_at(n, d, p)?, p, RATE_UNITS, None))
+    };
+    Some(digits().unwrap_or_else(|| PAST.into()))
+}
+
+/// The mean of `periods` periods that together span `span` of a source's own ticks, each `m` of
+/// the recording's. By `format_rate`'s rule the span is wrong by less than `runs` ticks, so the
+/// mean is uncertain by runs / periods ticks, and may carry digits finer than one tick.
+pub fn format_source_mean_period(
+    periods: u64,
+    span: i64,
+    timebase: Ratio,
+    runs: u64,
+    m: Ratio,
+) -> Option<String> {
+    if periods == 0 || span <= 0 || runs == 0 {
+        return None;
+    }
+    let digits = || {
+        let n = product(&[big(span), big(timebase.den()), big(m.num())])?;
+        let d = product(&[big(periods), big(timebase.num()), big(m.den())])?;
+        let p = place_by(&[big(runs), big(m.num()), big(timebase.den())], &[d])?;
         Some(format_scaled(round_at(n, d, p)?, p, TIME_UNITS, None))
     };
     Some(digits().unwrap_or_else(|| PAST.into()))
 }
 
-/// The value n/d to the place of one code step, step_n/step_d where there is one, and to
-/// `significant` figures, whichever is coarser. Without a step it gets four figures unless it
-/// states otherwise.
+/// The place the value n/d reads to: that of one code step, step_n/step_d where there is one, or of
+/// the last of its `significant` figures, whichever is coarser. Without a step it gets four figures
+/// unless it states otherwise. Zero has no leading digit to count figures from: it keeps to the
+/// code step where there is one. None past i128.
+fn value_place(
+    n: i128,
+    d: i128,
+    step: Option<(i128, i128)>,
+    significant: Option<u32>,
+) -> Option<i32> {
+    let step = step.map(|(sn, sd)| place_of(sn.unsigned_abs(), sd.unsigned_abs()));
+    let figures = significant.or(step.is_none().then_some(4));
+    let Some(figures) = figures.filter(|_| n != 0) else {
+        return Some(step.unwrap_or(0));
+    };
+    let p = place_of(n.unsigned_abs(), d.unsigned_abs()) - (figures as i32 - 1);
+    if let Some(step) = step.filter(|&s| s > p) {
+        return Some(step);
+    }
+    // Rounding up can add a figure (0.99996 to 1.0000): one place coarser then.
+    let more = pow10(figures)
+        .is_some_and(|t| round_at(n, d, p).is_some_and(|x| x.unsigned_abs() >= t.unsigned_abs()));
+    Some(p + i32::from(more))
+}
+
+/// The value n/d to its place (`value_place`).
 fn format_exact(
     n: i128,
     d: i128,
@@ -363,21 +452,7 @@ fn format_exact(
     unit: &str,
     significant: Option<u32>,
 ) -> Option<String> {
-    let figures = significant.or(if step.is_some() { None } else { Some(4) });
-    let mut p = step.map(|(sn, sd)| place_of(sn.unsigned_abs(), sd.unsigned_abs()));
-    // Zero has no leading digit to count figures from: it keeps to the code step where there is
-    // one.
-    if let Some(figures) = figures
-        && (n != 0 || p.is_none())
-    {
-        let by_figures = if n == 0 {
-            0
-        } else {
-            place_of(n.unsigned_abs(), d.unsigned_abs()) - (figures as i32 - 1)
-        };
-        p = Some(p.map_or(by_figures, |p| p.max(by_figures)));
-    }
-    let p = p.expect("a step or a figure count sets the place");
+    let p = value_place(n, d, step, significant)?;
     Some(format_scaled(
         round_at(n, d, p)?,
         p,
@@ -407,6 +482,42 @@ pub fn format_value(
             None => None,
         };
         format_exact(n, d, step, unit, significant)
+    };
+    Some(digits().unwrap_or_else(|| PAST.into()))
+}
+
+/// How far `b` lies from `a`, two values of an analog channel, to no finer a place than either reads
+/// to (`format_value`, whose arguments the others are). None where `format_value` gives none for
+/// one of them.
+pub fn format_difference(
+    a: f64,
+    b: f64,
+    resolution: Option<f64>,
+    unit: &str,
+    significant: Option<u32>,
+) -> Option<String> {
+    let resolution = resolution.filter(|&r| r > 0.0);
+    if !(a.is_finite() && b.is_finite()) || resolution.is_some_and(|r| !r.is_finite()) {
+        return None;
+    }
+    let digits = || {
+        let step = match resolution {
+            Some(r) => Some(rational(r)?),
+            None => None,
+        };
+        let mut p = step.map(|(sn, sd)| place_of(sn.unsigned_abs(), sd.unsigned_abs()));
+        for x in [a, b] {
+            let (n, d) = rational(x)?;
+            // A zero without a step has no place of its own.
+            if n != 0 {
+                let own = value_place(n, d, step, significant)?;
+                p = Some(p.map_or(own, |p| p.max(own)));
+            }
+        }
+        let (n, d) = rational(b - a)?;
+        let p = p.unwrap_or(0);
+        let scaled = round_at(n, d, p)?;
+        Some(format_scaled(scaled, p, &prefixed_units(unit), None))
     };
     Some(digits().unwrap_or_else(|| PAST.into()))
 }
@@ -464,25 +575,27 @@ pub const DISTINCT_AT_MOST: usize = 1 << 21;
 /// memory they hold stays bounded however long the span.
 pub(crate) const PIECE_EDGES: usize = 1 << 20;
 
-/// The periods of a digital channel's running clock (ANNOTATIONS.md, "Measures").
+/// The periods of a digital channel's running clock (ANNOTATIONS.md, "Measures"), its times in
+/// the channel's source's ticks, each `m` of the recording's (FORMAT.md, "Sources"):
+/// `format_source_interval` writes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PeriodStats {
     /// Periods between consecutive rising edges.
     pub count: u64,
-    /// In ticks. The median of an even count is the lower middle, so it is a period that
-    /// occurred. None past `DISTINCT_AT_MOST` distinct periods (`PeriodCounter`).
-    pub median: Option<i64>,
-    pub min: i64,
-    pub max: i64,
+    /// The median of an even count is the lower middle, so it is a period that occurred. None
+    /// past `DISTINCT_AT_MOST` distinct periods (`PeriodCounter`).
+    pub source_median: Option<i64>,
+    pub source_min: i64,
+    pub source_max: i64,
     /// The running clock: the periods inside Tukey's fences. The fences keep a clock's jitter
     /// and quantisation, and drop pauses and stretched cycles that occur in fewer than a quarter
-    /// of the periods. `used` periods, in `runs` runs of consecutive periods, summing to `span`
-    /// ticks; a gap ends a run. Past `DISTINCT_AT_MOST` distinct periods no fence is set: every
-    /// period, in a run between each two gaps.
+    /// of the periods. `used` periods, in `runs` runs of consecutive periods, summing to
+    /// `source_span` ticks; a gap ends a run. Past `DISTINCT_AT_MOST` distinct periods no fence is
+    /// set: every period, in a run between each two gaps.
     pub used: u64,
     pub runs: u64,
-    pub span: i64,
+    pub source_span: i64,
 }
 
 /// The distinct periods a counter tallies as they come, before any batch: a clock's few.
@@ -583,6 +696,7 @@ struct Fence {
 /// many runs, and their sum. Past `distinct_at_most` distinct periods the counts are dropped, no
 /// second pass is wanted, and only the count, least, most, sum and runs are kept. Each gap's end
 /// in the span goes to `gap`, in order with the edges, in both passes: no period spans a gap.
+/// Edges are given in the channel's source's ticks.
 #[derive(Clone, Debug)]
 pub struct PeriodCounter {
     level: bool,
@@ -733,7 +847,8 @@ impl PeriodCounter {
         let Some(counts) = self.counts.as_ref().filter(|_| n > 0) else {
             return false;
         };
-        // Tukey's fences: Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], IQR at least one tick.
+        // Tukey's fences: Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], IQR at least one tick, the
+        // source's.
         let q1 = counts.at((n - 1) / 4);
         let q3 = counts.at((3 * u128::from(n - 1)).div_ceil(4) as u64);
         let iqr = (q3 - q1).max(1);
@@ -785,33 +900,62 @@ impl PeriodCounter {
         let (Some(counts), Some(f)) = (&self.counts, &self.fence) else {
             return Some(PeriodStats {
                 count,
-                median: None,
-                min,
-                max,
+                source_median: None,
+                source_min: min,
+                source_max: max,
                 used: count,
                 runs: self.runs,
-                span: self.sum,
+                source_span: self.sum,
             });
         };
         Some(PeriodStats {
             count,
-            median: Some(counts.at((count - 1) / 2)),
-            min,
-            max,
+            source_median: Some(counts.at((count - 1) / 2)),
+            source_min: min,
+            source_max: max,
             used: f.used,
             runs: f.runs,
-            span: f.span,
+            source_span: f.span,
         })
     }
 }
 
-/// Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`, and
-/// `gap_ends` the ends of the span's gaps, each its tick and the level from there, in order
-/// (`Recording::gap_ends`): no period spans a gap. None when there are fewer than two rising edges
-/// with no gap between them. Past `DISTINCT_AT_MOST` distinct periods (`PeriodCounter`) the median
-/// is None and no fence is set.
-pub fn period_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<PeriodStats> {
-    let mut counter = PeriodCounter::new(level, DISTINCT_AT_MOST);
+/// A digital channel's edges over a span in its source's ticks, as `Recording::source_edges`
+/// reads them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SourceEdges {
+    /// The level before the first edge.
+    pub level: bool,
+    pub ticks: Vec<i64>,
+    /// The ends of the span's gaps, each its tick and the level from there, in order.
+    pub gap_ends: Vec<(i64, bool)>,
+    /// How many of the recording's ticks one of the source's lasts.
+    pub m: Ratio,
+}
+
+impl SourceEdges {
+    pub fn new(level: bool, ticks: Vec<i64>, gap_ends: Vec<(i64, bool)>, m: Ratio) -> Self {
+        Self {
+            level,
+            ticks,
+            gap_ends,
+            m,
+        }
+    }
+}
+
+/// Periods measured rising edge to rising edge: no period spans a gap. None when there are fewer
+/// than two rising edges with no gap between them. Past `DISTINCT_AT_MOST` distinct periods
+/// (`PeriodCounter`) the median is None and no fence is set.
+pub fn period_stats(edges: &SourceEdges) -> Option<PeriodStats> {
+    let SourceEdges {
+        level,
+        ticks,
+        gap_ends,
+        ..
+    } = edges;
+    let mut counter = PeriodCounter::new(*level, DISTINCT_AT_MOST);
     let rest = feed(&mut counter, ticks, gap_ends, PeriodCounter::edge);
     rest.for_each(|&(_, level)| counter.gap(level));
     if counter.fences() {
@@ -845,14 +989,15 @@ pub(crate) fn feed<'a>(
     gap_ends[next..].iter()
 }
 
-/// The running clock's rate, with its digits. None where the periods it keeps span no time.
-pub fn format_clock_rate(s: &PeriodStats, timebase: Ratio, step: Ratio) -> Option<String> {
-    format_rate(s.used, s.span, timebase, s.runs, step)
+/// The running clock's rate, with its digits, `m` the channel's source's. None where the periods it
+/// keeps span no time.
+pub fn format_clock_rate(s: &PeriodStats, timebase: Ratio, m: Ratio) -> Option<String> {
+    format_source_rate(s.used, s.source_span, timebase, s.runs, m)
 }
 
-/// The running clock's period, with its digits. None where the periods it keeps span no time.
-pub fn format_clock_period(s: &PeriodStats, timebase: Ratio, step: Ratio) -> Option<String> {
-    format_mean_period(s.used, s.span, timebase, s.runs, step)
+/// The running clock's period, as `format_clock_rate`.
+pub fn format_clock_period(s: &PeriodStats, timebase: Ratio, m: Ratio) -> Option<String> {
+    format_source_mean_period(s.used, s.source_span, timebase, s.runs, m)
 }
 
 /// "mean of 31 of 32 periods", "mean of 7 periods" when it kept them all, "one of 7 periods",
@@ -860,7 +1005,7 @@ pub fn format_clock_period(s: &PeriodStats, timebase: Ratio, step: Ratio) -> Opt
 /// and pauses not set aside, past 2,097,152 distinct periods".
 pub fn clock_note(s: &PeriodStats) -> String {
     let count = |n: u64| format_count(n as i64);
-    if s.median.is_none() {
+    if s.source_median.is_none() {
         return format!(
             "mean of {} periods: no median, and pauses not set aside, past {} distinct periods",
             count(s.count),
@@ -977,37 +1122,29 @@ pub struct Reading {
     pub note: String,
 }
 
-/// A `measure` reading over a span's edges: `ticks` are the edges at ticks in [start, end),
-/// `level` the level before the first, and `gap_ends` the ends of the span's gaps, as
-/// `period_stats` takes them. `Rate` and `Period` read the running clock; `Duration` the time from
-/// the first edge to the last, of either polarity, to the tick of the channel's source: `step` is
-/// that tick in axis ticks, its `m`. None when the span has too few edges to say anything.
-pub fn measure_reading(
-    what: Measure,
-    level: bool,
-    ticks: &[i64],
-    gap_ends: &[(i64, bool)],
-    timebase: Ratio,
-    step: Ratio,
-) -> Option<Reading> {
+/// A `measure` reading over a span's edges. `Rate` and `Period` read the running clock; `Duration`
+/// the time from the first edge to the last, of either polarity. None when the span has too few
+/// edges to say anything.
+pub fn measure_reading(what: Measure, edges: &SourceEdges, timebase: Ratio) -> Option<Reading> {
+    let m = edges.m;
     if what == Measure::Duration {
-        if ticks.len() < 2 {
+        let [first, .., last] = edges.ticks.as_slice() else {
             return None;
-        }
+        };
         return Some(Reading {
-            value: format_interval(ticks[ticks.len() - 1] - ticks[0], timebase, step),
+            value: format_source_interval(last - first, timebase, m),
             note: "first edge to last".into(),
         });
     }
-    let Some(stats) = period_stats(level, ticks, gap_ends) else {
+    let Some(stats) = period_stats(edges) else {
         return Some(Reading {
             value: "\u{2013}".into(),
             note: "no full period".into(),
         });
     };
     let value = match what {
-        Measure::Rate => format_clock_rate(&stats, timebase, step),
-        _ => format_clock_period(&stats, timebase, step),
+        Measure::Rate => format_clock_rate(&stats, timebase, m),
+        _ => format_clock_period(&stats, timebase, m),
     };
     Some(Reading {
         value: value.unwrap_or_else(|| "\u{2013}".into()),
@@ -1046,6 +1183,6 @@ mod tests {
         assert!(!counter.fences());
         assert!(counter.counts.is_none() && counter.batch.capacity() == 0);
         let s = counter.stats().unwrap();
-        assert_eq!((s.count, s.median), (3 * cap as u64 - 1, None));
+        assert_eq!((s.count, s.source_median), (3 * cap as u64 - 1, None));
     }
 }

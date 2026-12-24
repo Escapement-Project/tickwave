@@ -5,7 +5,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { v0Copy } from "../test/saleae-v0.ts";
@@ -436,7 +436,19 @@ test("a converted capture takes notes and decoders, and Save carries them into t
   // where it was.
   await expect(page.locator("#note-start")).toHaveValue(t(4990));
   await expect(page.locator("#note-end")).toHaveValue(t(5990));
+  // With only its label changed, its times stay as they were typed.
+  const file = () => view.evaluate((v) => (v as unknown as { annotationsText: string }).annotationsText);
+  await page.locator("#note-label").fill("On D1 alone");
   await page.locator("#note-apply").click();
+  await expect.poll(file).toContain('id = "on-d1"\nstart = 5000\nend = 6000\nchannels = ["libsigrok.D1"]\nlabel = "On D1 alone"\n');
+  // On D3 as well it has no move, so it stays where it was drawn, and on D1 alone again it's back.
+  await pickFrom(page.locator("body"), "note-channels", "D3", "libsigrok.D3");
+  await page.locator("#note-apply").click();
+  await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(4990)}"\nend = "${t(5990)}"\nchannels = ["libsigrok.D1", "libsigrok.D3"]\n`);
+  await pickFrom(page.locator("body"), "note-channels", "D3", "libsigrok.D3");
+  await page.locator("#note-label").fill("On D1");
+  await page.locator("#note-apply").click();
+  await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(5000)}"\nend = "${t(6000)}"\nchannels = ["libsigrok.D1"]\nlabel = "On D1"\n`);
   await expect(pick("on-d1").locator(".when")).toHaveText(`${t(4990)} to ${t(5990)}`);
   await expect(pick("on-none").locator(".when")).toHaveText(t(5000));
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("on-d1"));
@@ -499,6 +511,52 @@ async function noteAtA(page: Page, label: string): Promise<void> {
   await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
   await expect(page.locator("#note-problem")).toBeHidden();
 }
+
+/** A Logic MSO export of ten edges on digital_0, 1 µs apart from 100 µs on, and of analog_0, which
+ * begins 5 µs before it. */
+function earlyAnalog(dir: string): string {
+  mkdirSync(dir);
+  const f64 = (...values: number[]) => Buffer.from(new Float64Array(values).buffer);
+  const u64 = (...values: number[]) => Buffer.from(new BigInt64Array(values.map(BigInt)).buffer);
+  const i32 = (...values: number[]) => Buffer.from(new Int32Array(values).buffer);
+  const head = (kind: number) => Buffer.concat([Buffer.from("<SALEAE>"), i32(1, kind), u64(1)]);
+  const edges = Array.from({ length: 10 }, (_, i) => (100_000 + 1_000 * i) / 1e9);
+  writeFileSync(join(dir, "digital_0.bin"), Buffer.concat([head(0), i32(0), f64(1e9, 0, 1e-3), u64(10), f64(...edges)]));
+  const samples = Buffer.from(Float32Array.from({ length: 1000 }, (_, i) => (i % 7) * 0.25).buffer);
+  writeFileSync(join(dir, "analog_0.bin"), Buffer.concat([head(1), f64(-5e-6, 0, 1e6), u64(1, 1000), samples]));
+  return dir;
+}
+
+test("Save without the channel that began first keeps the trim and the notes where the view showed them, though its recording starts later", async ({ page }) => {
+  const mso = earlyAnalog(join(scratch("tickwave-mso-"), "mso"));
+  await page.goto(PAGE);
+  await page.locator("#folder").setInputFiles(mso);
+  await converted(page);
+  // The first edge lies at 105 µs of the view's axis, which starts with the analog channel.
+  await openTimes(page, "digital_0");
+  for (const [label, value] of [["Keep digital_0 from", "105 µs"], ["Keep digital_0 to", "115 µs"]]) {
+    await page.getByLabel(label, { exact: true }).fill(value);
+    await page.getByLabel(label, { exact: true }).press("Tab");
+  }
+  await page.locator("#edit").click();
+  await page.locator("#stage tickwave-view .plot").focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill("Burst");
+  await page.locator("#note-start").fill("105 µs");
+  await page.locator("#note-end").fill("114.001 µs");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#notes li")).toHaveCount(1);
+  await page.getByLabel("Take analog_0", { exact: true }).uncheck();
+  const saved = await save(page);
+  const native = cli(["saleae", mso, "--channel", "digital_0=digital_0", "--keep", "digital_0=100us..110us"]);
+  expect(saved.equals(native), "the ten edges, which lie from 100 µs of the digital channel's own time").toBe(true);
+  await expect(page.locator("#found")).toContainText("The new sidecar holds 1 note from the capture.");
+  await page.locator("#edit").click();
+  await page.locator("#notes .pick").click();
+  await expect(page.locator("#note-start")).toHaveValue(/^0(\.0+)? /);
+  await expect(page.locator("#note-end")).toHaveValue("9.001 µs");
+});
 
 test("the Open page's split controls: Choose files offers a folder in its menu, Save offers its sidecar's saves, the stage's ⋯ Trim and Shape again, each by the arrows, Escape giving the focus back; under Save, what each gives", async ({ page }) => {
   const body = page.locator("body");

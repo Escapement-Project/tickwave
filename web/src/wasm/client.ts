@@ -2,10 +2,12 @@
 // holds the WASM module. The worker starts when something first needs a recording.
 
 import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type DeclaredOverlay, type DeclaredPersistence, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
+import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
 import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "../source.ts";
+import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
 import { startWorker } from "./start.ts";
@@ -91,11 +93,12 @@ function call<T>(body: Body, signal?: AbortSignal): Promise<T> {
   });
 }
 
-/** A file's last bytes, from `from` to its `size`. */
+/** A file's last bytes, from `from` to its `size`, and the versions known to be that file. */
 export interface FileTail {
   readonly from: number;
   readonly bytes: Uint8Array;
   readonly size: number;
+  readonly versions: readonly Version[];
 }
 
 export class WasmSource implements Source {
@@ -115,8 +118,7 @@ export class WasmSource implements Source {
   /** The recording's file name, for the sidecar's `recording` check. */
   get fileName(): string | null {
     if (this.#file) return this.#file.name;
-    const last = new URL(this.#url!).pathname.split("/").pop();
-    return last ? decodeURIComponent(last) : null;
+    return fileNameOf(new URL(this.#url!)) || null;
   }
 
   /** Opens the recording in the worker once; a failed open is tried again on the next call. */

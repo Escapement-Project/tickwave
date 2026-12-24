@@ -394,7 +394,9 @@ fn a_spans_listed_entries_are_those_it_needs_of_the_whole_list() {
             let at = format!("D, {span:?}");
             let got = rec.listed(D, span.clone()).unwrap();
             let Some(Listed::Gaps {
-                gaps: g, start: s, ..
+                source_gaps: g,
+                source_start: s,
+                ..
             }) = &got
             else {
                 panic!("{at}: {got:?}")
@@ -405,20 +407,10 @@ fn a_spans_listed_entries_are_those_it_needs_of_the_whole_list() {
                 assert_eq!(*s, start, "{at}");
             }
             assert!(s.is_some() || span.start > 30, "{at}");
-            let shifted = moved.listed(D, span.start + by..span.end + by).unwrap();
-            let Some(Listed::Gaps {
-                gaps: m, start: s2, ..
-            }) = shifted
-            else {
-                panic!("{at}: moved")
-            };
-            let back = |g: &Gap| Gap {
-                from: g.from - by,
-                to: g.to - by,
-                level: g.level,
-            };
-            assert_eq!(m.iter().map(back).collect::<Vec<_>>(), *g, "{at}: moved");
-            assert_eq!(s2, s.map(|s| s + by), "{at}: moved");
+            let shifted = moved.listed(D, span.start + by..span.end + by);
+            let shifted = shifted.unwrap().unwrap();
+            // Gaps are in the source's ticks, as breaks are.
+            assert_eq!(Some(shifted), got, "{at}: moved");
         }
     }
     assert!(ends.0 > 8 && ends.1 > 8, "{ends:?}");

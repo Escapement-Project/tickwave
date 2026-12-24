@@ -20,6 +20,8 @@
 //   decode holds, at the recording's start and near its end.
 // - fixtures/sessions.bundle.tickwave: the SWD recording with a 1.1 sidecar of SWD and its
 //   sessions' `[[decode]]` tables and an alias of a session's transfer.
+// - fixtures/uart.tickwave: a UART's two directions at 115,200 baud, two lines of text on TX and an
+//   answer on RX with one framing error in it, written by the converter from a VCD.
 // - fixtures/persistence.bundle.tickwave: swd-long with a 1.3 sidecar of an SWD `[[decode]]` table
 //   and three persistence views: both lines about each SWCLK rise, SWCLK about each SWDIO edge, and
 //   SWDIO about each decoded transfer. fixtures/persistence-analog.bundle.tickwave, the overlaid
@@ -50,7 +52,7 @@ console.log("fixtures/identify-swd.swd.jsonl");
 const cli = resolve(web, "../target/release/tickwave");
 for (const f of ["identify-swd", "roles", "overlaid", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions", "persistence", "persistence-analog"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
 for (const f of ["decoding", "swd-long", "swd-long-aliases", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
-rmSync(resolve(web, "fixtures/swd-long.tickwave"), { force: true });
+for (const f of ["swd-long", "uart"]) rmSync(resolve(web, `fixtures/${f}.tickwave`), { force: true });
 for (const f of ["render-energy", "render-swd", "render-persistence"]) for (const end of [".svg", "-day.png", "-night.png"]) rmSync(resolve(web, `fixtures/${f}${end}`), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
 else {
@@ -181,6 +183,18 @@ else {
     console.log(`${cli} wrote no decode record (see above): the decode tests will skip`);
   }
   try {
+    const vcd = mkdtempSync(resolve(tmpdir(), "tickwave-uart-"));
+    try {
+      writeFileSync(resolve(vcd, "uart.vcd"), uartVcd());
+      run(cli, ["convert", "vcd", resolve(vcd, "uart.vcd"), "-o", "fixtures/uart.tickwave", "--channel", "top.TX=TX", "--channel", "top.RX=RX"]);
+      console.log("fixtures/uart.tickwave");
+    } finally {
+      rmSync(vcd, { recursive: true, force: true });
+    }
+  } catch {
+    console.log(`${cli} didn't convert the UART's VCD (see above): its tests will skip`);
+  }
+  try {
     const swd = ["../testdata/decoders/swd-wait-runs.tickwave", "--sidecar", "../crates/render/tests/sidecars/swd-wait-runs.annotations.toml"];
     const renders: [string, string[]][] = [
       ["render-energy", ["fixtures/energy.tickwave", "--width", "480"]],
@@ -241,5 +255,36 @@ function swdVcd(reads: number): string {
     at += half();
   }
   out.push(`#${at}`, "0!");
+  return out.join("\n") + "\n";
+}
+
+/** A UART's two lines at 115,200 baud, 8 data bits, no parity and 1 stop bit, on 1 ns ticks as a
+ * VCD: TX sends two lines of text from 100 us on, and RX answers the first, the stop bit of its "?"
+ * low. */
+function uartVcd(): string {
+  const BIT = 1e9 / 115_200;
+  const edges: [number, string][] = [];
+  const send = (id: string, from: number, text: string, unstopped: string) => {
+    let [at, level] = [from, 1];
+    const hold = (to: number, bits: number) => {
+      if (to !== level) edges.push([Math.round(at), `${to}${id}`]);
+      level = to;
+      at += bits * BIT;
+    };
+    for (const c of text) {
+      hold(0, 1);
+      for (let k = 0; k < 8; k++) hold((c.charCodeAt(0) >> k) & 1, 1);
+      if (c === unstopped) hold(0, 1);
+      // An idle after it, so the next start bit is a sure one.
+      hold(1, c === unstopped ? 12 : 1);
+    }
+    return at;
+  };
+  const end = send("!", 100_000, "hello from TX\r\n\tand a tab\r\n", "");
+  send('"', 1_500_000, "ok?go on\r\n", "?");
+  edges.sort((a, b) => a[0] - b[0]);
+  const out = ["$timescale 1ns $end", "$scope module top $end", "$var wire 1 ! TX $end", '$var wire 1 " RX $end', "$upscope $end", "$enddefinitions $end", "#0", "1!", '1"'];
+  for (const [at, change] of edges) out.push(`#${at}`, change);
+  out.push(`#${Math.round(end) + 200_000}`, "1!");
   return out.join("\n") + "\n";
 }

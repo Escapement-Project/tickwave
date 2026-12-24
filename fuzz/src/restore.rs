@@ -1,18 +1,21 @@
 //! The restore target: a reference decoder made from arbitrary bytes, then run in its stack on
 //! wires a structured input builds, as `wires` runs them. Nothing may panic, whatever the bytes;
-//! the host may refuse a restored decoder's turn, since a reader then leaves its chain out.
+//! the host may stop a restored decoder, since a reader then leaves its chain out.
 //!
 //! An input is `[decoder u8][state's length u16][state][case]`: the decoder by its place among
-//! the three stacks' analyses (SWD's, then JTAG's, then cJTAG's), and the case as `Case`'s
+//! the four stacks' analyses (SWD's, JTAG's, cJTAG's, then the UART's), and the case as `Case`'s
 //! `Arbitrary` reads it. A seed is a state a decoder wrote, so mutations start from one that
 //! restores.
 
-use crate::wires::{self, CJTAG_STACK, Case, JTAG_STACK, Mode, SWD_STACK};
+use crate::wires::{self, CJTAG_STACK, Case, JTAG_STACK, Mode, SWD_STACK, UART_STACK};
 use arbitrary::{Arbitrary, Unstructured};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-const DECODERS: usize = SWD_STACK + JTAG_STACK + CJTAG_STACK;
+/// Where cJTAG's stack and the UART start among them.
+const CJTAG: usize = SWD_STACK + JTAG_STACK;
+const UART: usize = CJTAG + CJTAG_STACK;
+const DECODERS: usize = UART + UART_STACK;
 
 pub fn run(data: &[u8]) {
     let (Some(&which), Some(len)) = (data.first(), data.get(1..3)) else {
@@ -32,14 +35,15 @@ pub fn run(data: &[u8]) {
     };
     match which {
         k if k < SWD_STACK => wires::swd_with(&case, &mode(k)),
-        k if k < SWD_STACK + JTAG_STACK => wires::jtag_with(&case, &mode(k - SWD_STACK)),
-        k => wires::cjtag_with(&case, &mode(k - SWD_STACK - JTAG_STACK)),
+        k if k < CJTAG => wires::jtag_with(&case, &mode(k - SWD_STACK)),
+        k if k < UART => wires::cjtag_with(&case, &mode(k - CJTAG)),
+        k => wires::uart_with(&case, &mode(k - UART)),
     }
 }
 
 /// Seeds from a decoder target's input `case`: of the states each decoder of `stack` (0 SWD's, 1
-/// JTAG's, 2 cJTAG's) wrote at its turns, the first, the middle and the last, each as an input
-/// with the case after it.
+/// JTAG's, 2 cJTAG's, 3 the UART's) wrote after its steps, the first, the middle and the last, each as
+/// an input with the case after it.
 pub fn seeds(stack: usize, case: &[u8]) -> Vec<Vec<u8>> {
     let Ok(c) = Case::arbitrary(&mut Unstructured::new(case)) else {
         return vec![];
@@ -55,9 +59,13 @@ pub fn seeds(stack: usize, case: &[u8]) -> Vec<Vec<u8>> {
             wires::jtag_with(&c, &mode);
             SWD_STACK
         }
-        _ => {
+        2 => {
             wires::cjtag_with(&c, &mode);
-            SWD_STACK + JTAG_STACK
+            CJTAG
+        }
+        _ => {
+            wires::uart_with(&c, &mode);
+            UART
         }
     };
     let written = into.lock().unwrap();

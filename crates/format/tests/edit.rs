@@ -315,6 +315,60 @@ stretched = "3 us"
     );
 }
 
+/// A file of a later minor version, with a `measure` and keys this one doesn't know, and values
+/// that a form would write otherwise or leave out: a change touches the fields it names alone.
+#[test]
+fn change_sets_and_removes_the_fields_it_names_and_no_other() {
+    let table = r#"
+[[annotation]]
+ref = "wire_swd/misread/412000"
+id = "later"
+channels = [ "SWDIO",
+  "SWCLK" ]   # the data line first
+label = "old"
+kind = ""
+text = ""     # no caption
+measure = { what = "jitter", channel = "SWCLK", over = 0.50 }
+confidence = 0.90
+"#;
+    let text = [HEAD, table, C, TAIL].concat();
+    let change = |fields: &str, remove: &str| {
+        let op =
+            format!(r#"{{"op": "change", "index": 0, "fields": {fields}, "remove": {remove}}}"#);
+        ok(&text, &op)
+    };
+    assert_eq!(change("{}", "[]"), text);
+    assert_eq!(
+        change(r#"{"label": "new"}"#, "[]"),
+        text.replace("\"old\"", "\"new\"")
+    );
+    assert_eq!(
+        change("{}", r#"["text"]"#),
+        text.replace("text = \"\"     # no caption\n", "")
+    );
+    assert_eq!(
+        change(
+            r#"{"id": "now", "measure": {"channel": "SWDIO", "what": "rate"}}"#,
+            r#"["kind", "channels"]"#
+        ),
+        [
+            HEAD,
+            r#"
+[[annotation]]
+ref = "wire_swd/misread/412000"
+id = "now"
+label = "old"
+text = ""     # no caption
+measure = { channel = "SWDIO", what = "rate" }
+confidence = 0.90
+"#,
+            C,
+            TAIL
+        ]
+        .concat()
+    );
+}
+
 #[test]
 fn a_measure_written_as_dotted_keys_or_a_table_stays_until_it_changes() {
     let head = "format = 'x'\n\n[[annotation]]\nid = \"a\"\n";
@@ -508,6 +562,10 @@ fn an_edit_that_is_not_one_is_refused() {
         (
             r#"{"op": "remove", "index": 0, "to": 1}"#,
             "the edit: unknown field `to`",
+        ),
+        (
+            r#"{"op": "change", "index": 0, "fields": {}, "remove": ["values"]}"#,
+            "the editor doesn't manage `values`",
         ),
     ] {
         let message = refused(&text, op);

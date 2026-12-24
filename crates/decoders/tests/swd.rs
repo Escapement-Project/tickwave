@@ -3,9 +3,10 @@
 mod common;
 
 use common::*;
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Counts, FieldId, Host, HostOptions, InputSpec, Item, KindId,
-    Observation, Ref, Span, Status, Tick, Value, name,
+    AnalysisId, BindError, Counts, FieldId, Host, InputSpec, Item, KindId, Observation, Ref, Span,
+    Status, Tick, Value, name,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
 
@@ -18,90 +19,36 @@ fn all() -> Vec<Span> {
     }]
 }
 
-fn host(w: Wires, window: Tick, local: Option<Tick>) -> (Host, [AnalysisId; 3]) {
-    host_with(HostOptions::default(), w, window, local)
+/// SWD, ADIv5 and MEM-AP on `w`, at most `most` ticks of its edges a read.
+fn host(w: Wires, most: usize, local: Option<Tick>) -> (Host, [AnalysisId; 3]) {
+    host_adi(w, most, local, &[])
 }
 
-fn host_with(
-    options: HostOptions,
-    w: Wires,
-    window: Tick,
-    local: Option<Tick>,
-) -> (Host, [AnalysisId; 3]) {
-    host_adi(options, w, window, local, &[])
-}
-
-/// SWD, ADIv5 bound with `adi` and MEM-AP.
+/// As `host`, with ADIv5 bound with `adi`.
 fn host_adi(
-    options: HostOptions,
     w: Wires,
-    window: Tick,
+    most: usize,
     local: Option<Tick>,
     adi: &[(&str, escapement_tickwave_decode::Setting)],
 ) -> (Host, [AnalysisId; 3]) {
-    let mut h = Host::new(options);
-    let s = h
-        .add(
-            name("swd"),
-            swd::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local,
-            },
-            swd::Swd::factory(window),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let a = h
-        .add(
-            name("adi"),
-            adiv5::adi_definition(),
-            InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
-            adi,
-            all(),
-        )
-        .unwrap();
-    let m = h
-        .add(
-            name("mem"),
-            adiv5::mem_definition(),
-            InputSpec::Upstream(a),
-            adiv5::Mem::factory(),
-            &[],
-            all(),
-        )
-        .unwrap();
+    let mut h = Host::default();
+    let (swd, input) = (run::edges::<swd::Swd>(), wire(Few { of: w, most }, local));
+    let s = add(&mut h, "swd", swd::definition(), input, swd, &[]);
+    let (makes, on) = (run::items::<adiv5::Adi>(), InputSpec::Upstream(s));
+    let a = add(&mut h, "adi", adiv5::adi_definition(), on, makes, adi);
+    let (makes, on) = (run::items::<adiv5::Mem>(), InputSpec::Upstream(a));
+    let m = add(&mut h, "mem", adiv5::mem_definition(), on, makes, &[]);
     (h, [s, a, m])
 }
 
-fn run(h: &mut Host) {
+fn finish(h: &mut Host) {
     h.run_until(|_| false).unwrap();
 }
 
-fn decoded(w: Wires, window: Tick) -> [Counts; 3] {
-    decoded_with(HostOptions::default(), w, window)
-}
-
-fn decoded_with(options: HostOptions, w: Wires, window: Tick) -> [Counts; 3] {
-    let (mut h, a) = host_with(options, w, window, None);
-    run(&mut h);
+fn decoded(w: Wires, most: usize) -> [Counts; 3] {
+    let (mut h, a) = host(w, most, None);
+    finish(&mut h);
     a.map(|a| h.store(a).counts)
-}
-
-/// Host options that bound each read to `ticks` ticks of observations.
-fn reads_of(ticks: usize) -> HostOptions {
-    let mut o = HostOptions::default();
-    o.window_ticks = ticks;
-    o
-}
-
-/// Host options that fill each window to `n` observations.
-fn filled(n: usize) -> HostOptions {
-    let mut o = HostOptions::default();
-    o.window_fill = n;
-    o
 }
 
 fn of(h: &Host, a: AnalysisId, kind: KindId) -> Vec<Item> {
@@ -172,7 +119,7 @@ fn transfers_decode_as_encoded() {
     let ts = session();
     let (b, _) = bits(&ts);
     let (mut h, [s, a, m]) = host(wires(&b, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     for x in [s, a, m] {
         fits_its_rows(&h, x);
     }
@@ -266,7 +213,7 @@ fn ap_registers_are_named_by_the_class_an_idr_read_gives() {
     ];
     let (b, _) = bits(&ts);
     let (mut h, [_, a, m]) = host(wires(&b, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     let writes = of(&h, a, adiv5::AP_WRITE);
     let got: Vec<_> = (writes.iter())
         .map(|i| (named(i, adiv5::AP_NAME), value(i, adiv5::AP_CLASS)))
@@ -330,8 +277,8 @@ fn the_idr_setting_identifies_aps_from_the_start_until_an_idr_read() {
     ];
     let (b, _) = bits(&ts);
     let idr = adiv5::idr(&[IDR.into(), JTAG_AP_IDR.into(), adiv5::IDR_NOT_GIVEN]);
-    let (mut h, [_, a, m]) = host_adi(HostOptions::default(), wires(&b, P), 100, None, &[idr]);
-    run(&mut h);
+    let (mut h, [_, a, m]) = host_adi(wires(&b, P), 100, None, &[idr]);
+    finish(&mut h);
     let class = |n| Some(Value::Name(n));
     let got: Vec<_> = (of(&h, a, adiv5::AP_WRITE).iter())
         .map(|i| (named(i, adiv5::AP_NAME), value(i, adiv5::AP_CLASS)))
@@ -379,11 +326,61 @@ fn an_aps_class_outlasts_a_gap() {
     let mut w = wires(&b, P);
     w.lines[1].gaps.push(gap);
     let (mut h, [_, a, _]) = host(w, 64, None);
-    run(&mut h);
+    finish(&mut h);
     let writes = of(&h, a, adiv5::AP_WRITE);
     assert_eq!(writes.len(), 1);
     assert_eq!(named(&writes[0], adiv5::AP_CLASS), Some(adiv5::JTAG_AP));
     assert_eq!(named(&writes[0], adiv5::AP_NAME), Some(11), "PSEL");
+}
+
+/// From the recording's start nothing says that SELECT isn't known. After a gap an item does, until
+/// SELECT is written, and each access says why it knows neither its bank nor its AP.
+#[test]
+fn a_gap_loses_select_until_it_is_written_again() {
+    let ts = [
+        dp_write(0x8, 0),
+        dp_read(0x4, 0xF000_0040),
+        dp_read(0x0, DPIDR),
+        dp_read(0x4, 0xF000_0040),
+        ap_write(0x0, 0x2300_0012),
+        dp_write(0x8, 0),
+        ap_write(0x0, 0x2300_0012),
+    ];
+    let (b, starts) = bits(&ts);
+    let gap = Span {
+        start: rise(starts[2] + 5, P),
+        end: rise(starts[3] - 2, P),
+    };
+    let mut w = wires(&b, P);
+    w.lines.iter_mut().for_each(|l| l.gaps.push(gap));
+    let (mut h, [_, a, _]) = host(w, 64, None);
+    finish(&mut h);
+    let needs = |reason| {
+        Some(Value::Unknown {
+            reason,
+            needs: Some(adiv5::NEEDS_SELECT),
+        })
+    };
+    let contexts = of(&h, a, adiv5::CONTEXT);
+    let writes = of(&h, a, adiv5::DP_WRITE);
+    assert_eq!((contexts.len(), writes.len()), (1, 2));
+    let lost = &contexts[0];
+    assert_eq!((lost.start, lost.end), (gap.end, Some(writes[1].start)));
+    assert_eq!(value(lost, adiv5::SELECT), needs(adiv5::LOST_SELECT));
+    assert_eq!(
+        lost.links,
+        [(adiv5::RESOLVED_BY, Ref::Own(writes[1].id))],
+        "the write that says it again"
+    );
+    let regs: Vec<_> = (of(&h, a, adiv5::DP_READ).iter())
+        .map(|i| value(i, adiv5::DP_REG))
+        .collect();
+    assert_eq!(regs, [Some(Value::Name(6)), needs(adiv5::LOST_BANK)]);
+    let aps: Vec<_> = (of(&h, a, adiv5::AP_WRITE).iter())
+        .map(|i| value(i, adiv5::AP))
+        .collect();
+    let ap = Some(Value::Word { value: 0, bits: 8 });
+    assert_eq!(aps, [needs(adiv5::LOST_SELECT), ap]);
 }
 
 #[test]
@@ -410,20 +407,12 @@ fn an_idr_gives_the_class_table_c1_3_does() {
 }
 
 #[test]
-fn window_size_does_not_change_the_output() {
+fn how_much_is_read_at_a_time_does_not_change_the_output() {
     for ts in [session(), runs()] {
         let (b, _) = bits(&ts);
-        let want = decoded(wires(&b, P), 1 << 20);
-        for window in [1, 7, 64, 333, 5000] {
-            assert_eq!(decoded(wires(&b, P), window), want, "windows of {window}");
-        }
-        for ticks in [1, 2, 5, 64] {
-            let got = decoded_with(reads_of(ticks), wires(&b, P), 1 << 20);
-            assert_eq!(got, want, "reads of {ticks} ticks");
-        }
-        for n in [1, 5, 256] {
-            let got = decoded_with(filled(n), wires(&b, P), 7);
-            assert_eq!(got, want, "windows filled to {n}");
+        let want = decoded(wires(&b, P), usize::MAX);
+        for most in [1, 2, 7, 64, 333] {
+            assert_eq!(decoded(wires(&b, P), most), want, "{most} ticks a read");
         }
     }
 }
@@ -463,7 +452,7 @@ fn a_gap_is_lost_input_that_every_stacked_analysis_declares_again() {
     let mut w = wires(&b, P);
     w.lines[1].gaps.push(gap);
     let (mut h, [s, a, m]) = host(w, 64, None);
-    run(&mut h);
+    finish(&mut h);
     for x in [s, a, m] {
         assert_eq!(h.lost(x), &[gap], "{}", h.name(x));
     }
@@ -501,7 +490,7 @@ fn mem_ap_follows_tar_and_csw_through_posted_reads() {
     ];
     let (b, _) = bits(&ts);
     let (mut h, [_, a, m]) = host(wires(&b, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     let writes = of(&h, a, adiv5::AP_WRITE);
     let (csw, tar) = (writes[0].id, writes[1].id);
     let reads = of(&h, m, adiv5::MEM_READ);
@@ -544,10 +533,10 @@ fn a_restored_chain_ends_where_the_whole_run_does() {
         h.step().unwrap();
     }
     let cut = h.checkpoint(s).unwrap();
-    run(&mut h);
+    finish(&mut h);
     assert_eq!([s, a, m].map(|x| h.store(x).counts), want);
     h.restore(&cut).unwrap();
-    run(&mut h);
+    finish(&mut h);
     assert_eq!([s, a, m].map(|x| h.store(x).counts), want);
 }
 
@@ -562,7 +551,7 @@ fn a_local_start_says_what_it_cannot_know_yet() {
     let (b, starts) = bits(&ts);
     let local = rise(starts[1], P) - P;
     let (mut h, [s, a, m]) = host(wires(&b, P), 64, Some(local));
-    run(&mut h);
+    finish(&mut h);
     assert_eq!(
         of(&h, s, swd::TRANSFER).len(),
         3,
@@ -622,7 +611,7 @@ fn line_resets_and_selection_sequences_are_masked() {
     head.extend(reset());
     head.append(&mut b);
     let (mut h, [s, _, _]) = host(wires(&head, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     assert_eq!(of(&h, s, swd::TRANSFER).len(), ts.len());
 }
 
@@ -637,7 +626,7 @@ fn mem_ap_does_not_increment_past_a_1_kib_boundary() {
     ];
     let (b, _) = bits(&ts);
     let (mut h, [_, _, m]) = host(wires(&b, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     let w = of(&h, m, adiv5::MEM_WRITE);
     assert_eq!(word(&w[0], adiv5::ADDRESS), Some(0x2000_03FC));
     assert_eq!(
@@ -653,7 +642,7 @@ fn mem_ap_does_not_increment_past_a_1_kib_boundary() {
 fn write_addresses(ts: &[T]) -> Vec<Option<Value>> {
     let (b, _) = bits(ts);
     let (mut h, [_, _, m]) = host(wires(&b, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     (of(&h, m, adiv5::MEM_WRITE).iter())
         .map(|i| value(i, adiv5::ADDRESS))
         .collect()
@@ -744,7 +733,7 @@ fn mem_ap_forgets_tar_across_a_gap() {
     let mut w = wires(&b, P);
     w.lines[1].gaps.push(gap);
     let (mut h, [_, _, m]) = host(w, 64, None);
-    run(&mut h);
+    finish(&mut h);
     let reads = of(&h, m, adiv5::MEM_READ);
     assert_eq!(reads.len(), 1);
     assert_eq!(
@@ -760,7 +749,7 @@ fn mem_ap_forgets_tar_across_a_gap() {
 fn accesses(ts: &[T]) -> Vec<Item> {
     let (b, _) = bits(ts);
     let (mut h, [_, _, m]) = host(wires(&b, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     let mut all = of(&h, m, adiv5::MEM_READ);
     all.extend(of(&h, m, adiv5::MEM_WRITE));
     all.sort_by_key(|i| i.start);
@@ -982,7 +971,7 @@ fn a_gap_cuts_a_wide_access_short() {
     let mut w = wires(&b, P);
     w.lines[1].gaps.push(gap);
     let (mut h, [_, _, m]) = host(w, 64, None);
-    run(&mut h);
+    finish(&mut h);
     let got = of(&h, m, adiv5::MEM_WRITE);
     assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
     assert_eq!(got[0].status, Some(Status::Incomplete(adiv5::MEM_GAP_CUT)));
@@ -1023,16 +1012,26 @@ fn banked_data_accesses_reach_tars_16_byte_block_and_leave_tar() {
 
 #[test]
 fn a_doubleword_through_banked_data_takes_a_register_pair() {
-    // Table C2-11: BD2 then BD3 make the doubleword at the block's + 8.
+    // Table C2-11: BD2 then BD3 make the doubleword at the block's + 8. TAR stays in the block, for
+    // BD0 and BD1 after them, though a DRW access of the size would move it to the next.
     let then = [
         dp_write(0x8, 0x0000_0010),
         ap_write(0x8, 0x1111_1111),
         ap_write(0xC, 0x2222_2222),
+        ap_write(0x0, 0x3333_3333),
+        ap_write(0x4, 0x4444_4444),
     ];
-    let got = accesses(&at_csw(0x13, 0x2000_0004, &then));
-    assert_eq!(got.len(), 1);
-    assert_eq!(word(&got[0], adiv5::ADDRESS), Some(0x2000_0008));
-    assert_eq!(mem(&got[0]), Some(0x2222_2222_1111_1111));
+    let got = accesses(&at_csw(0x13, 0x2000_000C, &then));
+    let seen: Vec<_> = (got.iter())
+        .map(|i| (word(i, adiv5::ADDRESS), mem(i)))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some(0x2000_0008), Some(0x2222_2222_1111_1111)),
+            (Some(0x2000_0000), Some(0x4444_4444_3333_3333)),
+        ]
+    );
     // The pair's second register first, or a size other than word or doubleword: unpredictable.
     let bank1 = |reg| [dp_write(0x8, 0x0000_0010), ap_write(reg, 1)];
     let got = accesses(&at_csw(0x13, 0x2000_0000, &bank1(0x4)));
@@ -1075,7 +1074,7 @@ fn a_parity_failure_drops_a_write_and_leaves_a_reads_value_unknown() {
     b[starts[3] + 8 + 1 + 3 + 1 + 32] ^= true;
     b[starts[5] + 8 + 1 + 3 + 32] ^= true;
     let (mut h, [_, _, m]) = host(wires(&b, P), 100, None);
-    run(&mut h);
+    finish(&mut h);
     let mut got = of(&h, m, adiv5::MEM_READ);
     got.extend(of(&h, m, adiv5::MEM_WRITE));
     got.sort_by_key(|i| i.start);
@@ -1141,12 +1140,12 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
                     source: Box::new(wires(&b, P)),
                     local: None,
                 },
-                swd::Swd::factory(64),
+                run::edges::<swd::Swd>().factory,
                 &[swd::turnaround(trn)],
                 all(),
             )
             .unwrap();
-        run(&mut h);
+        finish(&mut h);
         let got = of(&h, s, swd::TRANSFER);
         assert_eq!(got.len(), ts.len(), "turnaround {trn}");
         let data: Vec<_> = got.iter().map(|i| word(i, swd::DATA)).collect();
@@ -1189,7 +1188,7 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
                 source: Box::new(wires(&[], P)),
                 local: None,
             },
-            swd::Swd::factory(64),
+            run::edges::<swd::Swd>().factory,
             &[swd::turnaround(bad)],
             all(),
         );
@@ -1198,45 +1197,6 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
             Some(BindError::SettingValue(name("turnaround")))
         );
     }
-}
-
-#[test]
-fn a_transfer_whose_rises_are_not_held_closes_incomplete_rather_than_going_missing() {
-    let t = swd::Transfer {
-        anchor: 1_000,
-        ap: false,
-        read: true,
-        address: 0,
-        ack: 1,
-        word: Some(0x0BC1_1477),
-        parity: Some(true),
-        turnaround: 1,
-        data_phase: true,
-    };
-    let mut track = swd::Track::default();
-    let mut out = escapement_tickwave_decode::Out::default();
-    let rises: Vec<swd::Rise> = (0..10)
-        .map(|k| swd::Rise::new(1_000 + k * P, false))
-        .collect();
-    track.emit(&t, None, 0, &rises, &[], &mut out);
-    let id = escapement_tickwave_decode::Id::new(swd::TRANSFER, 1_000);
-    assert_eq!(
-        out.ops,
-        vec![
-            escapement_tickwave_decode::Op::Open {
-                id,
-                parent: None,
-                start: 1_000
-            },
-            escapement_tickwave_decode::Op::Close {
-                cut: None,
-                id,
-                end: 1_001,
-                status: Status::Incomplete(swd::DROPPED)
-            },
-        ],
-        "fewer rises held than a transfer spans"
-    );
 }
 
 /// `transfers` onto `out` with a turnaround of `trn` cycles, a WAIT or FAULT carrying a data
@@ -1279,12 +1239,12 @@ fn swd_of(b: &[bool], settings: &[(&str, escapement_tickwave_decode::Setting)]) 
                 source: Box::new(wires(b, P)),
                 local: None,
             },
-            swd::Swd::factory(64),
+            run::edges::<swd::Swd>().factory,
             settings,
             all(),
         )
         .unwrap();
-    run(&mut h);
+    finish(&mut h);
     of(&h, s, swd::TRANSFER)
 }
 
@@ -1350,6 +1310,63 @@ fn a_dlcr_write_sets_the_turnaround_and_a_line_reset_sets_it_back() {
     );
 }
 
+/// The line reset is at least 50 clocks with SWDIO high (ADIv5.2, B4.3.3).
+#[test]
+fn a_line_reset_is_fifty_ones_and_no_fewer() {
+    let read = [dp_read(0x0, DPIDR)];
+    for (ones, trn) in [(49, 2), (50, 1)] {
+        let mut b = vec![false; 8];
+        link_bits(&mut b, &read, 2, false);
+        b.push(false);
+        b.extend(vec![true; ones]);
+        b.extend([false; 12]);
+        link_bits(&mut b, &read, trn, false);
+        b.extend([false; 8]);
+        let whole: Vec<Item> = (swd_of(&b, &[swd::turnaround(2)]).into_iter())
+            .filter(|t| word(t, swd::DATA) == Some(DPIDR.into()))
+            .collect();
+        assert_eq!(turnarounds(&whole), [2, trn as Tick], "{ones} ones");
+    }
+}
+
+/// 50 ones in a row are a line reset, but not where a gap parts them: what the line did in it isn't
+/// known.
+#[test]
+fn ones_a_gap_parts_are_no_line_reset() {
+    let read = [dp_read(0x0, DPIDR)];
+    let mut b = vec![false; 8];
+    link_bits(&mut b, &read, 2, false);
+    let ones = b.len();
+    b.extend([true; 60]);
+    b.extend([false; 12]);
+    link_bits(&mut b, &read, 2, false);
+    b.extend([false; 8]);
+    for (gap, cycles) in [(false, vec![2]), (true, vec![2, 2])] {
+        let mut w = wires(&b, P);
+        if gap {
+            let at = rise(ones + 40, P);
+            let (start, end) = (at + 1, at + 3);
+            w.lines[1].gaps.push(Span { start, end });
+        }
+        let mut h = Host::default();
+        let (makes, turn) = (run::edges::<swd::Swd>(), [swd::turnaround(2)]);
+        let s = add(
+            &mut h,
+            "swd",
+            swd::definition(),
+            wire(w, None),
+            makes,
+            &turn,
+        );
+        finish(&mut h);
+        let ts = of(&h, s, swd::TRANSFER);
+        let whole: Vec<Item> = (ts.into_iter())
+            .filter(|t| word(t, swd::DATA) == Some(DPIDR.into()))
+            .collect();
+        assert_eq!(turnarounds(&whole), cycles, "a gap {gap}");
+    }
+}
+
 /// With CTRL/STAT.ORUNDETECT written under bank 0, or set at the start, a WAIT or FAULT keeps an
 /// OK transfer's timing: a read's data cycles undriven, a write's data the target ignores.
 #[test]
@@ -1393,81 +1410,41 @@ fn with_orundetect_a_wait_or_fault_carries_a_data_phase() {
     assert_eq!(word(&ts[2], swd::DATA), Some(0xF000_0001));
 }
 
-/// SWD, ADIv5 and MEM-AP, each decoder swapped every `every`th turn for one restored from its
-/// state, in windows of `window` ticks; and the states each wrote.
-fn swapped(w: Wires, window: Tick, every: usize) -> (Host, [AnalysisId; 3], [Written; 3]) {
-    let written: [Written; 3] = Default::default();
-    let mut h = Host::default();
-    let s = h
-        .add(
-            name("swd"),
-            swd::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local: None,
-            },
-            swapping(
-                swd::Swd::factory(window),
-                swd::Swd::restorer(window),
-                every,
-                &written[0],
-            ),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let a = h
-        .add(
-            name("adi"),
-            adiv5::adi_definition(),
-            InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let m = h
-        .add(
-            name("mem"),
-            adiv5::mem_definition(),
-            InputSpec::Upstream(a),
-            adiv5::Mem::factory(),
-            &[],
-            all(),
-        )
-        .unwrap();
-    (h, [s, a, m], written)
+/// Restores a run of `ts` after every step, or every few, with a few edges to a step: at every phase
+/// of a transfer. Each ends as an unbroken run does. Gives the states of the finest, by decoder.
+fn restored_anywhere(ts: &[T]) -> Vec<Vec<Vec<u8>>> {
+    let (b, _) = bits(ts);
+    let want = decoded(wires(&b, P), usize::MAX);
+    let states = [(1, 1), (5, 1), (5, 3), (200, 1)].map(|(most, every)| {
+        let (mut h, a) = host(wires(&b, P), most, None);
+        let states = run_restored(&mut h, a[0], every);
+        let got = a.map(|x| h.store(x).counts);
+        assert_eq!(got, want, "{most} ticks a read, every {every}");
+        states
+    });
+    let [finest, ..] = states;
+    finest
 }
 
-/// Windows of a few ticks put a turn's end inside every transfer, at every phase of it: the
-/// request, the turnaround, the acknowledge and the data.
-#[test]
-fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
-    let (b, _) = bits(&session());
-    for (window, every) in [(3, 1), (7, 1), (50, 1), (50, 3), (1000, 1)] {
-        let want = decoded(wires(&b, P), window);
-        let (mut h, a, written) = swapped(wires(&b, P), window, every);
-        run(&mut h);
-        assert_eq!(
-            a.map(|x| h.store(x).counts),
-            want,
-            "windows of {window}, every {every}"
-        );
-        let n = written[0].lock().unwrap().len();
-        let transfers = of(&h, a[0], swd::TRANSFER).len();
-        if window < P {
-            assert!(n > 40 * transfers, "{n} states over {transfers} transfers");
-        }
+/// Each decoder's restorer, as `refuses_broken_states` asks of it, on the states it wrote.
+fn broken_states_are_refused(ts: &[T], states: &[Vec<Vec<u8>>]) {
+    let (h, a) = host(wires(&bits(ts).0, P), 1, None);
+    let restorers = [
+        run::edges::<swd::Swd>().restorer,
+        run::items::<adiv5::Adi>().restorer,
+        run::items::<adiv5::Mem>().restorer,
+    ];
+    for ((restorer, a), written) in restorers.iter().zip(a).zip(states) {
+        refuses_broken_states(restorer, h.settings(a), written);
     }
 }
 
 #[test]
-fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
-    let (b, _) = bits(&session());
-    let (mut h, [s, ..], written) = swapped(wires(&b, P), 7, 1);
-    run(&mut h);
-    let written = written[0].lock().unwrap();
-    refuses_broken_states(&swd::Swd::restorer(7), h.settings(s), &written);
+fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
+    let ts = session();
+    let states = restored_anywhere(&ts);
+    assert!(states[0].len() > 40 * ts.len(), "{}", states[0].len());
+    broken_states_are_refused(&ts, &states);
 }
 
 // WAIT runs: each run of WAITs to one request is an item, from its first WAIT'd transfer's anchor
@@ -1505,10 +1482,10 @@ fn named_in(list: &[escapement_tickwave_decode::Name], words: &str) -> u16 {
     at.unwrap_or_else(|| panic!("none says {words:?}")) as u16
 }
 
-/// SWD's items of every kind from `w`, read from `local`, in windows of 100 ticks.
+/// SWD's items of every kind from `w`, read from `local`.
 fn swd_items(w: Wires, local: Option<Tick>) -> Vec<Item> {
     let (mut h, [s, ..]) = host(w, 100, local);
-    run(&mut h);
+    finish(&mut h);
     fits_its_rows(&h, s);
     let mut items: Vec<Item> = h.store(s).items().values().cloned().collect();
     items.sort_by_key(|i| (i.start, i.id));
@@ -1786,23 +1763,9 @@ fn runs() -> Vec<T> {
 
 #[test]
 fn a_state_restored_inside_a_run_decodes_the_rest_as_an_unbroken_run_does() {
-    let (b, _) = bits(&runs());
-    for (window, every) in [(3, 1), (7, 1), (50, 1), (50, 3), (1000, 1)] {
-        let want = decoded(wires(&b, P), window);
-        let (mut h, a, written) = swapped(wires(&b, P), window, every);
-        run(&mut h);
-        assert_eq!(
-            a.map(|x| h.store(x).counts),
-            want,
-            "windows of {window}, every {every}"
-        );
-        assert_eq!(of(&h, a[0], kind("wait-run")).len(), 4);
-        assert!(!written[0].lock().unwrap().is_empty());
-    }
-    let (mut h, [s, ..], written) = swapped(wires(&b, P), 7, 1);
-    run(&mut h);
-    let written = written[0].lock().unwrap();
-    refuses_broken_states(&swd::Swd::restorer(7), h.settings(s), &written);
+    let ts = runs();
+    let states = restored_anywhere(&ts);
+    broken_states_are_refused(&ts, &states);
 }
 
 /// A run's length reads in the unit its size takes, its digits exact.
@@ -1883,63 +1846,6 @@ fn a_known_runs_label_at_each_width_is_one_its_count_gives() {
             assert_eq!(fit(&all), fit(&known), "{count} WAIT at {width} characters");
         }
     }
-}
-
-/// A run after a transfer the decoder dropped may have begun with that transfer: how many WAITs
-/// it holds is unknown, as after a gap.
-#[test]
-fn a_run_after_a_dropped_transfer_may_have_begun_unseen() {
-    use escapement_tickwave_decode::{Cause, Id, Op, Out, Reason};
-    let wait = |anchor| swd::Transfer {
-        anchor,
-        ap: true,
-        read: true,
-        address: 0xC,
-        ack: 2,
-        word: None,
-        parity: None,
-        turnaround: 1,
-        data_phase: false,
-    };
-    let rises = |from: Tick| -> Vec<swd::Rise> {
-        (0..13)
-            .map(|k| swd::Rise::new(from + k * P, false))
-            .collect()
-    };
-    let mut track = swd::Track::default();
-    let mut out = Out::default();
-    track.emit(&wait(1_000), None, 0, &rises(1_000), &[], &mut out);
-    track.dropped(1_200, &mut out);
-    track.emit(&wait(1_400), None, 0, &rises(1_400), &[], &mut out);
-    track.finish(&mut out);
-    let schema = swd::schema();
-    let run = |anchor| Id::new(kind("wait-run"), anchor);
-    let closed = |id: Id| {
-        (out.ops.iter()).find_map(|op| match op {
-            Op::Close { id: i, status, .. } if *i == id => Some(*status),
-            _ => None,
-        })
-    };
-    let dropped = Cause(named_in(&schema.causes, "transfer after it"));
-    assert_eq!(closed(run(1_000)), Some(Status::Incomplete(dropped)));
-    let ends = Cause(named_in(&schema.causes, "recording ends"));
-    assert_eq!(closed(run(1_400)), Some(Status::Incomplete(ends)));
-    let waits = field_of("wait-run", "waits");
-    let set = (out.ops.iter()).find_map(|op| match op {
-        Op::Set {
-            id, field, value, ..
-        } if *id == run(1_400) && *field == waits => Some(value.clone()),
-        _ => None,
-    });
-    let why = Reason(named_in(&schema.reasons, "may have begun"));
-    assert_eq!(
-        set,
-        Some(Value::Unknown {
-            reason: why,
-            needs: None
-        }),
-        "a run after a dropped transfer may have begun with it"
-    );
 }
 
 #[test]

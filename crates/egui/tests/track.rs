@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui_kittest::Harness;
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     AnalysisId, Host, Id, InputSpec, Ref, Schema, Span, Store, Tick, Value, name, wire::WireSource,
 };
@@ -122,7 +123,7 @@ fn jtag_case(path: &Path) -> Case {
                 source: Box::new(source),
                 local: None,
             },
-            jtag::Jtag::factory(50_000),
+            jtag::makes().factory,
             &[],
             all(),
         )
@@ -156,7 +157,7 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
                 source: Box::new(source),
                 local: None,
             },
-            cjtag::Cjtag::factory(1_000_000),
+            run::edges::<cjtag::Cjtag>().factory,
             &[cjtag::assume_qualified(true)],
             all(),
         )
@@ -166,7 +167,7 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
             name("JTAG"),
             jtag::definition(),
             InputSpec::Upstream(c),
-            jtag::Jtag::factory(1 << 16),
+            jtag::makes().factory,
             &[],
             all(),
         )
@@ -229,7 +230,7 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
                 source: Box::new(source),
                 local: None,
             },
-            swd::Swd::factory(1 << 16),
+            run::edges::<swd::Swd>().factory,
             &[],
             all(),
         )
@@ -239,7 +240,7 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
             name("ADIv5"),
             adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
+            run::items::<adiv5::Adi>().factory,
             &[],
             all(),
         )
@@ -249,7 +250,7 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
             name("MEM-AP"),
             adiv5::mem_definition(),
             InputSpec::Upstream(a),
-            adiv5::Mem::factory(),
+            run::items::<adiv5::Mem>().factory,
             &[],
             all(),
         )

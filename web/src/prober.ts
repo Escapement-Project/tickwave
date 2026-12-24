@@ -14,6 +14,7 @@ import {
   knownSpan,
   pulseFigures,
   pulseFromEdges,
+  type AnalogAt,
   type Known,
   type Pulse,
   type PulseFigures,
@@ -24,10 +25,12 @@ import type { Tile } from "./render/track.ts";
 import { lowerBound } from "./search.ts";
 import {
   channelSampleTick,
+  cut,
   inChannel,
-  readingStep,
+  knownSpans,
+  mapOf,
   rebased,
-  sampleAtOrBefore,
+  sampleHolding,
   spanned,
   type AnalogChannel,
   type DigitalOverview,
@@ -79,7 +82,7 @@ export type Probed =
 
 /** Whether a measured pulse holds `tick`. */
 function within(p: Pulse, tick: number): boolean {
-  return (p.start == null || p.start <= tick) && (p.end == null || tick < p.end);
+  return (p.start == null || p.start.axis <= tick) && (p.end == null || tick < p.end.axis);
 }
 
 /** Whether ticks `a` and `b` lie in one pulse, as far as `tile` shows: no edge between them. */
@@ -196,11 +199,14 @@ export class Prober {
    * the tile holds none.
    */
   #analog(c: AnalogChannel, tile: Tile, t0: number, t1: number, col: number, tick: number): { line: string; tick: number; lo: number; hi: number } | null {
-    const at = tile.kind === "samples" ? analogFromSamples(c, tile.data, t0, t1, tick) : tile.kind === "analog-overview" ? analogFromOverview(tile.data, t0, t1) : null;
+    let at: AnalogAt | null = null;
+    if (tile.kind === "samples") at = analogFromSamples(c, tile.data, t0, t1, tick);
+    // A pixel that lies in a pause can meet a bucket that holds samples past it.
+    else if (tile.kind === "analog-overview" && knownSpans(c, Math.floor(t0), Math.ceil(t1)).length > 0) at = analogFromOverview(tile.data, t0, t1);
     const v = (x: number) => formatValue(x, c.resolution, c.unit, c.significant);
     const middle = this.#plot.tickAt(col + 0.5);
     if (at?.kind === "value") {
-      const i = tile.kind === "samples" ? sampleAtOrBefore(c, Math.floor(tick)) : null;
+      const i = tile.kind === "samples" ? sampleHolding(c, Math.floor(tick)) : null;
       return { line: v(at.value), tick: i === null ? middle : channelSampleTick(c, i), lo: at.value, hi: at.value };
     }
     if (at?.kind !== "range") return null;
@@ -236,8 +242,8 @@ export class Prober {
       const read = o.traces.map((t, k) => {
         const tl = t.track.tile;
         const cc = spanned(t.track.channel, tl?.data.listed);
-        if (!tl || tick < tl.start || tick >= tl.end || cc.kind !== "analog") return { line: NONE_READ, point: null };
         if (lostIn(t.track.channel, t.track.layers()).some((g) => g.from <= tick && tick < g.to)) return { line: UNMEASURED, point: null };
+        if (!tl || tick < tl.start || tick >= tl.end || cc.kind !== "analog") return { line: NONE_READ, point: null };
         if (!inChannel(cc, tick)) return { line: NONE_READ, point: null };
         const at = this.#analog(cc, tl, t0, t1, col, tick);
         return at ? { line: at.line, point: { row, tick: at.tick, lo: at.lo, hi: at.hi, trace: k } } : { line: NONE_READ, point: null };
@@ -254,16 +260,17 @@ export class Prober {
     // A channel whose list is in pages, as the tile's span sees it.
     const c = spanned(track.channel, tile?.data.listed);
     const text = (lines: string[]) => this.#set({ kind: "text", row, lines });
-    if (!tile || tick < tile.start || tick >= tile.end) {
-      this.#set(null);
-      return false;
-    }
-    // Where the instrument lost what the row would read, it says so, as the row shades it.
+    // Where the instrument lost what the row would read, it says so, as the row shades it: past the
+    // data a tile holds too, where samples were lost before the first or after the last.
     if (c.kind !== "unavailable" && lostIn(track.channel, track.layers()).some((g) => g.from <= tick && tick < g.to)) {
       text([c.kind === "analog" ? UNMEASURED : EDGES_LOST]);
       return false;
     }
-    if (!inChannel(c, tick)) {
+    if (!tile || tick < tile.start || tick >= tile.end) {
+      this.#set(null);
+      return false;
+    }
+    if (c.kind === "unavailable" || !inChannel(c, tick)) {
       this.#set(null);
       return false;
     }
@@ -273,19 +280,20 @@ export class Prober {
       return false;
     }
     let pulse: Pulse | null = null;
-    const step = readingStep(loaded.info, [track.index]);
+    const step = mapOf(c).m;
     const span = knownSpan(c, tick);
     if (tile.kind === "edges") {
       const from = rebased(c, tile.start, tile.data, tick);
       const t = tile.data.ticks;
-      // Two edges in the pixel: no one pulse is under the pointer.
-      if (lowerBound(t, Math.ceil(t1)) - lowerBound(t, Math.ceil(t0)) > 1) {
-        text([...denseFigures(denseFromEdges(from.edges, t0, t1, span), loaded.info.timebase, step), ZOOM_IN]);
+      // Two edges in the pixel, on the pointer's side of any gap: no one pulse is under it.
+      const [lo, hi] = [Math.max(Math.ceil(t0), span.start.axis), Math.min(Math.ceil(t1), span.end.axis)];
+      if (lowerBound(t, hi) - lowerBound(t, lo) > 1) {
+        text([...denseFigures(denseFromEdges(from.edges, c, t0, t1, span), loaded.info.timebase, step), ZOOM_IN]);
         return false;
       }
       // The edges past a gap of lost edges after the tick are another pulse's: the span ends there.
-      const e = { level: from.edges.level, ticks: from.edges.ticks.subarray(0, lowerBound(from.edges.ticks, span.end)) };
-      pulse = pulseFromEdges(e, from.start, Math.min(tile.end, span.end), span, tick);
+      const e = { level: from.edges.level, ...cut(from.edges, 0, lowerBound(from.edges.ticks, span.end.axis)) };
+      pulse = pulseFromEdges(e, c, from.start, Math.min(tile.end, span.end.axis), span, tick);
     } else if (tile.kind === "digital-overview") {
       const o = tile.data;
       const k0 = Math.max(0, Math.floor((t0 - o.start) / o.bucket));
@@ -294,7 +302,7 @@ export class Prober {
       let quiet = level !== null;
       for (let k = k0 + 1; k < k1 && quiet; k++) quiet = quietLevel(o, k) === level;
       if (!quiet) {
-        text([...denseFigures(denseFromOverview(o, t0, t1, loaded.info.length), loaded.info.timebase, step), ZOOM_IN]);
+        text([...denseFigures(denseFromOverview(o, t0, t1, span, loaded.info.length, step), loaded.info.timebase, step), ZOOM_IN]);
         return false;
       }
       pulse = { level: level!, start: undefined, end: undefined, next: undefined };
@@ -309,21 +317,21 @@ export class Prober {
       known?.source === loaded.source &&
       known.index === track.index &&
       within(known.pulse, tick) &&
-      known.known.start <= tick &&
-      tick < known.known.end
+      known.known.start.axis <= tick &&
+      tick < known.known.end.axis
     )
       pulse = known.pulse;
     if (complete(pulse)) {
       const figures = pulseFigures(pulse, loaded.info.timebase, span, step);
       const { start, end } = pulse;
       const mark: PulseMark | null =
-        typeof start === "number" && typeof end === "number"
-          ? { row, level: pulse.level, start, end, next: pulse.next ?? null, width: figures.width, period: figures.period }
+        start && end
+          ? { row, level: pulse.level, start: start.axis, end: end.axis, next: pulse.next?.axis ?? null, width: figures.width, period: figures.period }
           : null;
       const gaps = c.kind === "digital" ? (c.gaps ?? []) : [];
       const lost = {
-        before: start === null && gaps.some((g) => g.to === span.start),
-        after: end === null && gaps.some((g) => g.from === span.end),
+        before: start === null && gaps.some((g) => g.to === span.start.axis),
+        after: end === null && gaps.some((g) => g.from === span.end.axis),
       };
       this.#set({ kind: "pulse", row, pulse, figures, mark, on: mark ? this.#plot.markFits(mark) : { width: false, period: false }, lost });
       return false;
@@ -346,7 +354,7 @@ export class Prober {
       this.#abort = abort;
       this.#measuring = { source: loaded.source, index: track.index, tick, level: pulse.level };
       this.#timer = window.setTimeout(() => {
-        completePulse(loaded.source, track.index, asked, tick, span, abort.signal).then(
+        completePulse(loaded.source, track.index, c, asked, tick, span, abort.signal).then(
           (done) => {
             if (abort.signal.aborted) return;
             this.#measuring = null;

@@ -12,6 +12,7 @@ use escapement_tickwave_format::decode::{
 };
 use escapement_tickwave_format::header::ChannelKind as HeaderKind;
 use escapement_tickwave_format::index::{Located, Table, TableIndex};
+use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Gap, Sample};
 use escapement_tickwave_format::overview::{
     AnalogOverview, BLOCK_BUCKETS, ChannelOverview, DigitalBucket, Level,
@@ -21,11 +22,16 @@ use escapement_tickwave_format::samples::{self, Values};
 use crate::bytes::read;
 use crate::cache::{Entry, Key, Reading, block_size, list_size};
 use crate::cursor::DigitalCursor;
+use crate::readouts::SourceEdges;
 use crate::recording::{BlockAt, BlockFrom, Error, Finished, Part, Place, Recording, Rule, Store};
 use crate::runs::index_at_or_after;
 
 /// The most samples `values` takes room for before any block decodes: 128 MB of them.
 const SAMPLES_UP_FRONT: u64 = 1 << 24;
+
+/// The level before a span's first edge, its edges on the axis, and each one's source tick where
+/// the read gives them.
+pub type Sourced = (bool, Vec<i64>, Option<Vec<i64>>);
 
 pub(crate) fn check(cancel: &AtomicBool) -> Result<(), Error> {
     if cancel.load(Ordering::Relaxed) {
@@ -522,27 +528,95 @@ impl Recording {
         cancel: &AtomicBool,
     ) -> Result<(bool, Vec<i64>), Error> {
         let (span, d) = self.back(channel, from..to);
-        let (level, mut ticks) = self.edges_at(channel, span.start, span.end, cancel)?;
+        let (level, mut ticks, _) =
+            self.edges_at(channel, span.start, span.end, cancel, |_| false)?;
         if d != 0 {
             ticks.iter_mut().for_each(|t| *t = t.saturating_add(d));
         }
         Ok((level, ticks))
     }
 
-    /// `edges` read unmoved.
+    /// `edges`, and each edge's source tick: None where those are the axis's own.
+    pub fn edges_and_source(
+        &self,
+        channel: usize,
+        from: i64,
+        to: i64,
+        cancel: &AtomicBool,
+    ) -> Result<Sourced, Error> {
+        let (span, d) = self.back(channel, from..to);
+        let own = |map: &Mapping| !map.is_identity();
+        let (level, ticks, source) = self.edges_at(channel, span.start, span.end, cancel, own)?;
+        if d == 0 {
+            return Ok((level, ticks, source));
+        }
+        let moved = ticks.iter().map(|t| t.saturating_add(d)).collect();
+        Ok((level, moved, Some(source.unwrap_or(ticks))))
+    }
+
+    /// Digital channel `channel`'s edges and gap ends over axis ticks [from, to) in its source's
+    /// ticks, as a `measure` reads them. A move leaves them as they are.
+    pub fn source_edges(
+        &self,
+        channel: usize,
+        span: Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<SourceEdges, Error> {
+        self.digital(channel)?;
+        let (from, to) = (span.start, span.end);
+        let ((level, on_axis, source), ends) = both(
+            self.edges_and_source(channel, from, to, cancel),
+            self.source_gap_ends(channel, span, cancel),
+        )?;
+        let m = self.stored_mapping(channel)?.m();
+        Ok(SourceEdges::new(level, source.unwrap_or(on_axis), ends, m))
+    }
+
+    /// `source_edges` over `span` of a timeline that `map` places on the axis, as a decoded item's
+    /// is (`cursor::timeline_map`). Where that is the channel's own source's, an edge is in the span
+    /// by its source tick: on a shortened source, the span's end can map to its last edge's axis
+    /// tick.
+    pub fn source_edges_along(
+        &self,
+        channel: usize,
+        map: &Mapping,
+        span: Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<SourceEdges, Error> {
+        let own = self.moved_mapping(channel, self.stored_mapping(channel)?);
+        let to = map.axis_saturating(span.end);
+        let on_axis = map.axis_saturating(span.start)..to;
+        if !own.shares_ticks() || (own.m(), own.origin()) != (map.m(), map.origin()) {
+            return self.source_edges(channel, on_axis, cancel);
+        }
+        let mut e = self.source_edges(channel, on_axis.start..to.saturating_add(1), cancel)?;
+        let source = |t: i64| t.saturating_add(map.offset()).saturating_sub(own.offset());
+        let (from, to) = (source(span.start), source(span.end));
+        // Two of the source's ticks at most share an axis tick, so only an edge, or a gap's end, on
+        // the one before the span's first is read with it. The level read has the gap's already.
+        let before = e.ticks.partition_point(|&t| t < from);
+        e.level ^= before % 2 == 1;
+        e.ticks.truncate(e.ticks.partition_point(|&t| t < to));
+        e.ticks.drain(..before.min(e.ticks.len()));
+        e.gap_ends.retain(|g| (from..to).contains(&g.0));
+        Ok(e)
+    }
+
+    /// `edges` read unmoved, with each edge's source tick where the channel's mapping `wants` them.
     pub(crate) fn edges_at(
         &self,
         channel: usize,
         from: i64,
         to: i64,
         cancel: &AtomicBool,
-    ) -> Result<(bool, Vec<i64>), Error> {
+        wants: impl Fn(&Mapping) -> bool,
+    ) -> Result<Sourced, Error> {
         let r = Reading::new(cancel);
         let (place, blocks) = both(
             self.place_over(&r, channel, from..to.max(from.saturating_add(1))),
             self.edge_blocks(&r, channel, from, to),
         )?;
-        self.edges_of(&r, channel, &place, &blocks, from, to)
+        self.edges_of(&r, channel, &place, &blocks, from, to, wants)
     }
 
     /// How many edges digital channel `channel` has in [from, to), within the recording. A
@@ -654,7 +728,22 @@ impl Recording {
         to: i64,
     ) -> Result<(bool, Vec<i64>), Error> {
         let blocks = self.edge_blocks(r, channel, from, to)?;
-        self.edges_of(r, channel, place, &blocks, from, to)
+        let (level, ticks, _) = self.edges_of(r, channel, place, &blocks, from, to, |_| false)?;
+        Ok((level, ticks))
+    }
+
+    /// `edges_in`, with each edge's source tick where two of those can share an axis tick.
+    pub(crate) fn edges_sourced(
+        &self,
+        r: &Reading,
+        channel: usize,
+        place: &Place,
+        from: i64,
+        to: i64,
+    ) -> Result<Sourced, Error> {
+        let blocks = self.edge_blocks(r, channel, from, to)?;
+        let shares = Mapping::shares_ticks;
+        self.edges_of(r, channel, place, &blocks, from, to, shares)
     }
 
     /// `from` held within the recording: its last tick for one past it.
@@ -674,7 +763,12 @@ impl Recording {
         self.blocks_covering(r, channel, from, to.min(self.length).max(from + 1))
     }
 
-    /// `edges_in`, from the blocks `edge_blocks` gives.
+    /// `edges_in`, from the blocks `edge_blocks` gives, with each edge's source tick where the
+    /// channel's mapping `wants` them.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a channel's span, its place and blocks, and what it wants of them"
+    )]
     fn edges_of(
         &self,
         r: &Reading,
@@ -683,11 +777,13 @@ impl Recording {
         blocks: &[BlockAt],
         from: i64,
         to: i64,
-    ) -> Result<(bool, Vec<i64>), Error> {
+        wants: impl Fn(&Mapping) -> bool,
+    ) -> Result<Sourced, Error> {
         let Place::Digital {
             gaps,
             leading,
             initial,
+            map,
             ..
         } = place
         else {
@@ -696,12 +792,18 @@ impl Recording {
         let (from, to) = (self.first_within(from), to.min(self.length));
         let mut level = *initial;
         let mut out = Vec::new();
+        let mut source = wants(map).then(Vec::new);
         let mut lacking = NotHere::default();
         for (k, at) in blocks.iter().enumerate() {
             let Some(block) = lacking.take(self.block(r, channel, at))? else {
                 continue;
             };
-            let BlockChannel::Digital { initial, edges, .. } = &block.data else {
+            let BlockChannel::Digital {
+                initial,
+                edges,
+                source: stored,
+            } = &block.data
+            else {
                 return Err(Error::NoChannel(channel));
             };
             let lo = edges.partition_point(|&t| t < from);
@@ -718,9 +820,12 @@ impl Recording {
             }
             let hi = lo + edges[lo..].partition_point(|&t| t < to);
             out.extend_from_slice(&edges[lo..hi]);
+            if let Some(source) = &mut source {
+                source.extend_from_slice(&stored.as_ref().unwrap_or(edges)[lo..hi]);
+            }
         }
         lacking.done()?;
-        Ok((level, out))
+        Ok((level, out, source))
     }
 
     /// Analog or derived channel `channel`'s sample values, samples `i0..i1`, as far as the

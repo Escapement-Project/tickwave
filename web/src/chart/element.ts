@@ -1139,6 +1139,13 @@ export class TickwaveChart extends HTMLElement {
     if (go && !view) return;
     this.#closeEvidence();
     if (!go || !view) return;
+    // The module that defines the page's view, which can still be loading.
+    try {
+      await loadElements();
+    } catch (e) {
+      this.#fail(e);
+      return;
+    }
     await view.reveal(evidence.annotation);
   }
 

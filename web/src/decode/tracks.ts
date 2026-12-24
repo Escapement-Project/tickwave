@@ -76,6 +76,8 @@ export interface DecodeHooks {
 export class ViewDecode {
   readonly #hooks: DecodeHooks;
   #decoding: Decoding | null = null;
+  /** Until the decode worker has bound the analyses, or refused to. */
+  #binding = true;
   #closed = false;
   #bound: Bound | null = null;
   #analyses: Analyses | null = null;
@@ -117,6 +119,7 @@ export class ViewDecode {
     this.#hooks = hooks;
     this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), options)).then(
       (d) => {
+        this.#binding = false;
         if (this.#closed) {
           void d.close();
           return null;
@@ -132,6 +135,7 @@ export class ViewDecode {
         return d.bound;
       },
       (e) => {
+        this.#binding = false;
         if (!this.#closed) hooks.failed(e);
         return null;
       },
@@ -355,9 +359,10 @@ export class ViewDecode {
     this.#hooks.pushed?.(p);
   }
 
-  /** Whether the tracks hold their answer for `window`: none is out, and none is still deriving. */
+  /** Whether the tracks hold their answer for `window`: none is out, and none is still deriving.
+   * Without a decode, as where the bind failed, there is none to wait for. */
   settled(window: { start: number; end: number }): boolean {
-    if (!this.#decoding) return true;
+    if (!this.#decoding) return !this.#binding;
     const a = this.#answered;
     if (this.#changes) return false;
     if (!this.#analyses?.analyses.length) return true;

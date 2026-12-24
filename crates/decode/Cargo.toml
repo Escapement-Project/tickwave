@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 escapement-tickwave-view = { version = "0.3.0", path = "../view", default-features = false, optional = true }
 foldhash = "0.2.0"
-serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde = { version = "1.0.229", features = ["derive"] }
 smallvec = { version = "1.16.6", features = ["union"] }
 thiserror = "2.0.21"
 
@@ -26,5 +26,6 @@ recipe = ["wire"]
 # The decode record: a chain's checkpoint as data and back, and the pass that writes a record of a
 # recipe over a recording.
 record = ["recipe"]
-# Serde for the output's types: what a decoder writes its state with, where it holds them.
-serde = ["dep:serde"]
+
+[dev-dependencies]
+fastrand = "2.5.0"

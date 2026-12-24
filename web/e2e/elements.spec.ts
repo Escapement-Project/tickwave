@@ -523,10 +523,11 @@ test("an inset takes its final height once its footer and sidecar are in, and it
     `/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=dpidr-read&firstRead=512&tag=${tag}&after=2&stall=1000`,
   );
   await expect(page.locator("#i .measure")).toHaveText("SWCLK 999.93 kHz mean of 45 periods", { timeout: 10_000 });
+  // The measure is in before the frame that shows it.
+  await page.waitForFunction(() => (window as unknown as { frames: [number, string][] }).frames.at(-1)![1] !== "");
   const frames = await page.evaluate(() => (window as unknown as { frames: [number, string][] }).frames);
-  // The label came well before the data: frames without the measure, then with it.
+  // The label came well before the data: frames without the measure.
   expect(frames.filter(([, m]) => m === "").length).toBeGreaterThan(20);
-  expect(frames.at(-1)![1]).not.toBe("");
   expect(new Set(frames.map(([h]) => h))).toEqual(new Set([frames[0][0]]));
 });
 

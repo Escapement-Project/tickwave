@@ -24,11 +24,7 @@ fn a_duty_rounds_as_to_fixed_and_math_round_do() {
         (0, 5, "0\u{a0}%"),
     ];
     for (high, period, want) in cases {
-        assert_eq!(
-            format_duty(high, period, Ratio::ONE),
-            want,
-            "{high} of {period}"
-        );
+        assert_eq!(format_duty(high, period), want, "{high} of {period}");
     }
 }
 

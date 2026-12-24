@@ -9,6 +9,7 @@ use egui::{
     Align2, CursorIcon, Id, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
     WidgetInfo, pos2, vec2,
 };
+use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
@@ -425,7 +426,7 @@ impl Graph<'_> {
     fn step(held: Option<&Held>, channel: usize) -> Ratio {
         held.and_then(|h| {
             let at = h.request.channels.iter().position(|&c| c == channel)?;
-            h.steps.get(at).copied()
+            h.maps.get(at).map(Mapping::m)
         })
         .unwrap_or(Ratio::ONE)
     }

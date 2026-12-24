@@ -30,9 +30,9 @@ use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::convert::Keep;
-use escapement_tickwave_import::merge::{Anchor, parse_stretch};
+use escapement_tickwave_import::merge::{Anchor, check_mark, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
-use escapement_tickwave_import::shape::check_time;
+use escapement_tickwave_import::shape::{bare_ticks, check_time};
 use tracing_indicatif::IndicatifLayer;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -192,15 +192,16 @@ struct MergeArgs {
     #[arg(short, long)]
     output: PathBuf,
     /// A channel to take, as `<input>:<name>` or `<input>:<name>=<new name>`, inputs counted
-    /// from 1. An input with none named gives every channel under its own name; a name
-    /// another input took is then `<file stem>/<name>`.
+    /// from 1. The new name is what follows the last `=`. An input with none named gives every
+    /// channel under its own name; a name another input took is then `<file stem>/<name>`.
     #[arg(long = "channel", value_name = "N:NAME[=NEW]", value_parser = taken)]
     channels: Vec<(usize, String, Option<String>)>,
     /// Move an input's channels together, as `<input>=<time>`, at the merged rate: a whole
-    /// number of merged ticks, or a decimal with a unit, within 0.01 of a merged tick.
+    /// number of merged ticks, or a decimal with a unit, within 0.01 of a merged tick. Where a
+    /// merged tick is under 1/100 of the fastest input's, it goes to the nearest instead.
     /// Positive moves it later. Or place it by two marks, `<input>=<x>@<y>,<x>@<y>`: each
-    /// an event's time in the input's own time and the merged time it takes, which give the
-    /// input's move and its stretch.
+    /// an event's time in the input's own time and the merged time it takes, both with a unit,
+    /// such as 1.5ms@2.25ms, which give the input's move and its stretch.
     #[arg(long = "align", value_name = "N=TIME", value_parser = align)]
     aligns: Vec<(usize, String)>,
     /// Stretch an input's ticks, as `<input>=<a>/<b>` or `<input>=<±N>ppm`: above 1, or a
@@ -222,11 +223,11 @@ struct MergeArgs {
     #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
     offsets: Vec<(String, String)>,
     /// Keep only part of an output channel, as `<name>=<from>..<to>`, in its input's own
-    /// time, before any alignment or --offset moves it.
+    /// time, before any alignment or --offset moves it. Both times take a unit, or neither.
     #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
     keeps: Vec<Keep>,
     /// An analog output channel's unit, as `<name>=<unit>`.
-    #[arg(long = "unit", value_parser = pair)]
+    #[arg(long = "unit", value_name = "NAME=UNIT", value_parser = named)]
     units: Vec<(String, String)>,
     /// Overlay the channels the inputs share: for each name two or more inputs give an analog
     /// or derived channel, an `[[overlay]]` table of each input's, by its name in the merge.
@@ -306,8 +307,8 @@ struct DecodeArgs {
 #[derive(Args)]
 struct RenderArgs {
     recording: PathBuf,
-    /// The window, as START..END: each end a whole number of the recording's ticks or a
-    /// decimal with a unit, as `tickwave open --window` takes it, such as 8ms..27ms. Without it
+    /// The window, as START..END: both ends whole numbers of the recording's ticks or both
+    /// decimals with a unit, as `tickwave open --window` takes it, such as 8ms..27ms. Without it
     /// or --annotation, the span the recording's stored view opens at (its sidecar's `[view]`),
     /// else the whole recording.
     #[arg(long, value_name = "START..END", value_parser = parse_window, conflicts_with = "annotation")]
@@ -397,7 +398,7 @@ struct OpenArgs {
     /// Open at an annotation's ID or a decoded citation, such as swd/read/377094557.
     #[arg(long, value_name = "ID")]
     at: Option<String>,
-    /// Open over START..END, in ticks or with time units, such as 377ms..378ms.
+    /// Open over START..END, both in ticks or both with time units, such as 377ms..378ms.
     #[arg(long, value_name = "START..END", value_parser = parse_window)]
     window: Option<(String, String)>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
@@ -507,7 +508,7 @@ enum Source {
         output: PathBuf,
         /// A channel to take, as `<file stem>=<name>`, such as `digital_3_0=SWCLK`. Channels not
         /// named are left out.
-        #[arg(long = "channel", value_parser = pair, required = true)]
+        #[arg(long = "channel", value_name = "STEM=NAME", value_parser = named, required = true)]
         channels: Vec<(String, String)>,
         /// The sample rate, in hertz, with an optional k, M or G, such as 50M. A version 0
         /// export (from a Logic 8, Logic Pro 8 or Logic Pro 16) doesn't record its digital
@@ -526,7 +527,7 @@ enum Source {
         output: PathBuf,
         /// A channel to take, as `<probe name>=<name>`. Without any, every enabled channel goes
         /// in under its own name.
-        #[arg(long = "channel", value_parser = pair)]
+        #[arg(long = "channel", value_name = "PROBE=NAME", value_parser = named)]
         channels: Vec<(String, String)>,
         #[command(flatten)]
         common: Common,
@@ -540,7 +541,7 @@ enum Source {
         output: PathBuf,
         /// A signal to take, as `<scope path>=<name>`, such as `top.dut.clk=CLK`. Without any,
         /// every one-bit signal goes in under its scope path.
-        #[arg(long = "channel", value_parser = pair)]
+        #[arg(long = "channel", value_name = "PATH=NAME", value_parser = named)]
         channels: Vec<(String, String)>,
         #[command(flatten)]
         common: Common,
@@ -563,7 +564,7 @@ struct Common {
     #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
     block_kib: u32,
     /// An analog channel's unit, as `<name>=<unit>`, where the source does not state one.
-    #[arg(long = "unit", value_parser = pair)]
+    #[arg(long = "unit", value_name = "NAME=UNIT", value_parser = named)]
     units: Vec<(String, String)>,
     /// Move a channel along the time axis, as `<name>=<time>`, such as `SWCLK=-40ns`. A positive
     /// time moves it later. The name is the one stored, after --channel. The time is the source's:
@@ -572,8 +573,9 @@ struct Common {
     #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
     offsets: Vec<(String, String)>,
     /// Keep only part of a channel, as `<name>=<from>..<to>`, such as `SWCLK=1.2ms..2ms`; either
-    /// end may be left open, as in `SWCLK=1.2ms..`. The times are the channel's own in the
-    /// source, before any --offset moves it, and round to the nearest tick.
+    /// end may be left open, as in `SWCLK=1.2ms..`. Both take a unit, or neither. The times are
+    /// the channel's own in the source, before any --offset moves it, and round to the nearest
+    /// tick.
     #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
     keeps: Vec<Keep>,
 }
@@ -588,12 +590,21 @@ fn pair(s: &str) -> Result<(String, String), String> {
     Ok((k.to_owned(), v.to_owned()))
 }
 
+/// `<name>=<value>`, split at the last `=`: a channel's name can hold one, and a time, a span, a unit
+/// or a new name given here can't.
+fn named(s: &str) -> Result<(String, String), String> {
+    s.rsplit_once('=')
+        .filter(|(name, value)| !name.is_empty() && !value.is_empty())
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .ok_or_else(|| format!("expected <name>=<value>, got {s:?}"))
+}
+
 /// `<input>:<name>` or `<input>:<name>=<new>`, the input counted from 1.
 fn taken(s: &str) -> Result<(usize, String, Option<String>), String> {
     let wrong = || format!("expected <input>:<name> or <input>:<name>=<new name>, got {s:?}");
     let (input, rest) = s.split_once(':').ok_or_else(wrong)?;
     let input: usize = input.parse().ok().filter(|&n| n >= 1).ok_or_else(wrong)?;
-    let (name, new) = match rest.split_once('=') {
+    let (name, new) = match rest.rsplit_once('=') {
         Some((name, new)) => (name, Some(new)),
         None => (rest, None),
     };
@@ -612,9 +623,10 @@ fn align(s: &str) -> Result<(usize, String), String> {
         None => check_time(time)?,
         Some((a, b)) => {
             for mark in [a, b] {
-                let (x, y) = mark.split_once('@').ok_or_else(wrong)?;
-                check_time(x)?;
-                check_time(y)?;
+                if !mark.contains('@') {
+                    return Err(wrong());
+                }
+                check_mark(mark)?;
             }
         }
     }
@@ -657,7 +669,7 @@ fn anchor(s: &str) -> Result<(Option<usize>, String, Given), String> {
 }
 
 fn offset(s: &str) -> Result<(String, String), String> {
-    let (name, time) = pair(s).map_err(|_| format!("expected <name>=<time>, got {s:?}"))?;
+    let (name, time) = named(s).map_err(|_| format!("expected <name>=<time>, got {s:?}"))?;
     check_time(&time)?;
     Ok((name, time))
 }
@@ -665,9 +677,15 @@ fn offset(s: &str) -> Result<(String, String), String> {
 fn keep(s: &str) -> Result<Keep, String> {
     let wrong = || format!("expected <name>=<from>..<to>, got {s:?}");
     let (name, span) = s
-        .split_once('=')
+        .rsplit_once('=')
         .filter(|(name, _)| !name.is_empty())
         .ok_or_else(wrong)?;
+    // A third dot would read as the point of a time below 1.
+    if span.contains("...") {
+        return Err(format!(
+            "{span:?}: a span has two dots, and a time below 1 takes its 0, as 0..0.5ms"
+        ));
+    }
     let (from, to) = span.split_once("..").ok_or_else(wrong)?;
     let end = |time: &str| -> Result<Option<String>, String> {
         if time.trim().is_empty() {
@@ -676,7 +694,14 @@ fn keep(s: &str) -> Result<Keep, String> {
         check_time(time)?;
         Ok(Some(time.to_owned()))
     };
-    Ok((name.to_owned(), end(from)?, end(to)?))
+    let (from, to) = (end(from)?, end(to)?);
+    if let (Some(from), Some(to)) = (&from, &to)
+        && let (Some(n), None) | (None, Some(n)) = (bare_ticks(from), bare_ticks(to))
+        && n != 0
+    {
+        return Err(format!("{span:?}: give both times a unit, or neither"));
+    }
+    Ok((name.to_owned(), from, to))
 }
 
 fn main() -> std::process::ExitCode {
@@ -806,7 +831,9 @@ fn parse_window(text: &str) -> std::result::Result<(String, String), String> {
     (escapement_tickwave_view::time::parse_span(text))
         .and_then(|_| text.split_once(".."))
         .map(|(start, end)| (start.trim().to_owned(), end.trim().to_owned()))
-        .ok_or_else(|| "expected START..END in ticks or with time units, such as 0ms..5ms".into())
+        .ok_or_else(|| {
+            "expected START..END, both in ticks or both with a unit, such as 0ms..5ms".into()
+        })
 }
 
 #[cfg(test)]
@@ -948,6 +975,101 @@ mod tests {
             ]),
             want(&[one, two])
         );
+    }
+
+    /// The merge settings a flag gives, or why it's refused.
+    fn merge_args(flags: &[&str]) -> Result<MergeArgs, String> {
+        let all = [&["tickwave", "merge", "a", "b", "-o", "m"], flags].concat();
+        match Cli::try_parse_from(all).map(|c| c.command) {
+            Ok(Command::Merge(args)) => Ok(args),
+            Ok(_) => unreachable!("a merge"),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// A channel's name can hold `=`: what is said of the channel follows the last one. Metadata's
+    /// value can hold one, and its key can't.
+    #[test]
+    fn a_name_ends_at_the_last_equals_sign() {
+        let text = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let args = merge_args(&[
+            "--channel=1:A=B=NEW",
+            "--channel=2:CLK",
+            "--offset=A=B=-5ns",
+            "--keep=A=B=1ms..2ms",
+            "--unit=A=B=V",
+            "--meta=url=x?a=b",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.channels,
+            [
+                (1, "A=B".to_owned(), Some("NEW".to_owned())),
+                (2, "CLK".to_owned(), None)
+            ]
+        );
+        assert_eq!(args.offsets, [text("A=B", "-5ns")]);
+        assert_eq!(
+            args.keeps,
+            [("A=B".to_owned(), Some("1ms".into()), Some("2ms".into()))]
+        );
+        assert_eq!(args.units, [text("A=B", "V")]);
+        assert_eq!(args.meta, [text("url", "x?a=b")]);
+        for (from, flag) in [
+            ("saleae", "--channel=digital_0=A"),
+            ("sigrok", "--channel=A=B=C"),
+        ] {
+            let all = ["tickwave", "convert", from, "x", "-o", "y", flag];
+            let Ok(Command::Convert { from }) = Cli::try_parse_from(all).map(|c| c.command) else {
+                panic!("{flag}")
+            };
+            let (Source::Saleae { channels, .. }
+            | Source::Sigrok { channels, .. }
+            | Source::Vcd { channels, .. }) = from;
+            assert!(channels == [text("digital_0", "A")] || channels == [text("A=B", "C")]);
+        }
+    }
+
+    #[test]
+    fn a_kept_span_has_two_dots_and_a_unit_on_both_ends_or_neither() {
+        let kept = |span: &str| merge_args(&[&format!("--keep=CLK={span}")]).map(|a| a.keeps);
+        for (span, from, to) in [
+            ("1ms..2ms", Some("1ms"), Some("2ms")),
+            ("1000..2000", Some("1000"), Some("2000")),
+            ("0..5ms", Some("0"), Some("5ms")),
+            ("-1us..0", Some("-1us"), Some("0")),
+            ("7..", Some("7"), None),
+            ("..2ms", None, Some("2ms")),
+        ] {
+            let want = ("CLK".to_owned(), from.map(Into::into), to.map(Into::into));
+            assert_eq!(kept(span).unwrap(), [want], "{span}");
+        }
+        for (span, why) in [
+            ("1..2ms", "give both times a unit, or neither"),
+            ("1ms..2", "give both times a unit, or neither"),
+            ("0ms..5", "give both times a unit, or neither"),
+            ("0...5ms", "a span has two dots"),
+            ("...5ms", "a span has two dots"),
+        ] {
+            let err = kept(span).unwrap_err();
+            assert!(err.contains(why), "{span}: {err}");
+        }
+    }
+
+    /// Ticks in an alignment's move, and in a mark nothing says whose: they take a unit there.
+    #[test]
+    fn a_marks_times_take_a_unit_or_are_0() {
+        let aligned = |to: &str| merge_args(&[&format!("--align=2={to}")]).map(|a| a.aligns);
+        for taken in ["-1000", "0@0,1ms@1.001ms", "-1us@0,1ms@1ms"] {
+            assert_eq!(aligned(taken).unwrap(), [(2, taken.to_owned())]);
+        }
+        for refused in ["3000@2000,9000@8000", "0@1,1ms@1ms", "1ms@1ms,2ms@2"] {
+            let err = aligned(refused).unwrap_err();
+            assert!(
+                err.contains("a mark's time takes a unit"),
+                "{refused}: {err}"
+            );
+        }
     }
 
     /// Runs `tickwave` as a user would, with `args`.

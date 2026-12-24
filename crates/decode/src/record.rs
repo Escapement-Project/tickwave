@@ -35,6 +35,12 @@ pub enum WriteError {
     Recipe(#[from] RecipeError),
     #[error("a decoder's turn was refused: {0}")]
     Refused(#[from] Refusal),
+    /// A decoder on `contract` broke a rule, so a record would hold only what it gave before.
+    #[error("analysis {analysis} stopped {stopped}")]
+    Stopped {
+        analysis: String,
+        stopped: crate::StoppedAt,
+    },
     #[error("{0}")]
     Record(#[from] rec::RecordError),
     #[error("{0}")]
@@ -338,8 +344,8 @@ impl Default for Options {
 
 /// Writes the decode record of `recipe` over `recording`, through `registry`'s decoders: one
 /// forward pass from the start, keeping no items, with the host's default bounds and each wire
-/// decoder reading windows of about 100 µs (`recipe::window`), as FORMAT.md's "Writing the record"
-/// says.
+/// decoder that takes turns reading windows of about 100 µs (`recipe::window`), as FORMAT.md's
+/// "Writing the record" says.
 pub fn write(
     recording: &Arc<Recording>,
     recipe: &Recipe,
@@ -450,7 +456,7 @@ pub fn write_reporting(
             let schema = &h.definition(a).schema;
             for item in handed {
                 let seqs = schema.kind(item.id.kind).map_or(0, |k| k.sequences.len());
-                summaries[k].push(crate::host::item_data(&item, None, seqs));
+                summaries[k].push(crate::host::item_data(&item, None, seqs)?);
             }
         }
         for (c, map) in chains.iter_mut().zip(&root_maps) {
@@ -493,6 +499,14 @@ pub fn write_reporting(
                     stats.declined += 1;
                 }
                 Err(e) => return Err(e.into()),
+            }
+        }
+        for &a in &ids {
+            if let Some(stopped) = h.stopped(a) {
+                return Err(WriteError::Stopped {
+                    analysis: h.name(a).to_owned(),
+                    stopped: stopped.clone(),
+                });
             }
         }
         if !more {

@@ -133,21 +133,25 @@ pub struct At {
 /// `annotations`, a file or an address, at `at`: the options, then `--` and the recording, so
 /// a recording named like an option stays a recording.
 pub fn native_args(recording: &OsStr, annotations: Option<&OsStr>, at: &At) -> Vec<OsString> {
-    let mut args = Vec::new();
-    if let Some(annotations) = annotations {
-        args.extend(["--annotations".into(), annotations.to_owned()]);
-    }
-    if let Some(id) = &at.persistence {
-        args.extend(["--persistence".into(), id.into()]);
-    }
-    if let Some(annotation) = &at.annotation {
-        args.extend(["--at".into(), annotation.into()]);
-    }
-    if let Some((start, end)) = &at.window {
-        args.extend(["--window".into(), format!("{start}..{end}").into()]);
-    }
-    args.extend(["--".into(), recording.to_owned()]);
-    args
+    // Each value in its option's own argument: one that starts with `-`, as `-5us..5us` does, would
+    // read as an option.
+    let option = |name: &str, value: &OsStr| {
+        let mut arg = OsString::from(name);
+        arg.push(value);
+        arg
+    };
+    let window = (at.window.as_ref()).map(|(start, end)| format!("{start}..{end}"));
+    [
+        annotations.map(|a| option("--annotations=", a)),
+        (at.persistence.as_ref()).map(|id| option("--persistence=", id.as_ref())),
+        (at.annotation.as_ref()).map(|id| option("--at=", id.as_ref())),
+        window.map(|w| option("--window=", w.as_ref())),
+        Some("--".into()),
+        Some(recording.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Starts tickwave-viewer, from beside this program or else from PATH, with `args`.
@@ -1151,7 +1155,7 @@ mod tests {
         );
         let at = At {
             annotation: Some("first-wait".into()),
-            window: Some(("1ms".into(), "2ms".into())),
+            window: Some(("-5us".into(), "5us".into())),
             persistence: Some("rails".into()),
         };
         assert_eq!(
@@ -1161,14 +1165,10 @@ mod tests {
                 &at,
             ),
             [
-                os("--annotations"),
-                os("https://e.org/r.annotations.toml"),
-                os("--persistence"),
-                os("rails"),
-                os("--at"),
-                os("first-wait"),
-                os("--window"),
-                os("1ms..2ms"),
+                os("--annotations=https://e.org/r.annotations.toml"),
+                os("--persistence=rails"),
+                os("--at=first-wait"),
+                os("--window=-5us..5us"),
                 os("--"),
                 os("https://e.org/r.tickwave"),
             ]

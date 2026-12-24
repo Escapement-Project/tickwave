@@ -450,7 +450,8 @@ impl Decoder for Late {
                 }
             }
             self.next = w.upto;
-            ex.frontier(w.upto);
+            // Short of what it read, so that a checkpoint holds the ids given since.
+            ex.frontier(w.upto - 1_000);
             if let Some(end) = w.end {
                 self.eof = Some(end);
                 return Pause::Work;
@@ -518,6 +519,11 @@ fn with_late() -> Registry {
     let mut reg = registry();
     reg.decoders.push(entry);
     reg
+}
+
+/// The SWD recording with `Late` alone on its clock.
+fn late() -> (Arc<Recording>, Recipe, Registry) {
+    (swd().0, Recipe::parse(LATE).unwrap(), with_late())
 }
 
 const LATE: &str = r#"
@@ -966,8 +972,7 @@ impl Decoder for First {
 
 #[test]
 fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_asks_again() {
-    let (rec, recipe) = swd();
-    let reg = registry();
+    let (rec, recipe, reg) = late();
     let w = written(&rec, &recipe, &reg);
     let mut h = bound(&rec, &recipe, &reg, &[]);
     let r = Reading::new(
@@ -976,23 +981,19 @@ fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_
         &recipe,
     );
     let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
-    for a in ["swd", "adi", "mem", "sessions"] {
-        let entry = reg.find(
-            &recipe.analyses.iter().find(|x| x.id == a).unwrap().decoder,
-            1,
-        );
-        let inner: Restorer = entry.unwrap().restorer(recipe::window(&rec)).unwrap();
-        let seen = seen.clone();
-        let wrapped: Restorer = Box::new(move |b, bytes| {
-            Ok(Box::new(First {
-                inner: inner(b, bytes)?,
-                seen: seen.clone(),
-                first: true,
-            }) as Box<dyn Decoder>)
-        });
-        h.set_restorer(h.index(a).unwrap(), wrapped);
-    }
-    let root = h.index("swd").unwrap();
+    let root = h.index("late").unwrap();
+    let inner: Restorer = (reg.find("late", 1).unwrap())
+        .restorer(recipe::window(&rec))
+        .unwrap();
+    let first = seen.clone();
+    let wrapped: Restorer = Box::new(move |b, bytes| {
+        Ok(Box::new(First {
+            inner: inner(b, bytes)?,
+            seen: first.clone(),
+            first: true,
+        }) as Box<dyn Decoder>)
+    });
+    h.set_restorer(root, wrapped);
     let at = r.checkpoints(root).unwrap()[3];
     let window = Span {
         start: at.entry.consumed,
@@ -1002,14 +1003,12 @@ fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_
         .derive(&mut h, root, window, at, frame_of(&r, &w.record, at))
         .unwrap();
     h.run_until(|h| h.window_settled(d.window)).unwrap();
-    let swd = h.window_run(d.window, root).unwrap();
+    let run = h.window_run(d.window, root).unwrap();
     assert!(
-        swd.consumed() >= window.end,
+        run.consumed() >= window.end,
         "it read on from the checkpoint"
     );
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 4, "each restored decoder took a turn");
-    assert!(seen.iter().all(|s| !s));
+    assert_eq!(*seen.lock().unwrap(), [false], "one first turn, no reply");
 }
 
 #[test]
@@ -1268,8 +1267,9 @@ fn a_checkpoint_that_breaks_a_rule_as_it_restores_leaves_its_chain() {
     );
 }
 
+/// The chain of a decoder that takes none has nothing waiting between two steps.
 #[test]
-fn a_checkpoint_is_taken_only_where_the_chain_is_quiet_and_restores_from_a_host_keeping_items() {
+fn a_checkpoint_may_be_taken_after_any_step_and_restores_from_a_host_keeping_items() {
     let (rec, recipe) = swd();
     let reg = registry();
     let all = Span {
@@ -1279,31 +1279,17 @@ fn a_checkpoint_is_taken_only_where_the_chain_is_quiet_and_restores_from_a_host_
     let mut h = bound(&rec, &recipe, &reg, &[all]);
     let fresh = bound(&rec, &recipe, &reg, &[]);
     let root = h.index("swd").unwrap();
-    let (mut busy, mut restored) = (0, 0);
-    while h.step().unwrap() {
-        if !h.quiet_below(root) {
-            busy += 1;
-            assert!(
-                h.checkpoint_data(root).is_err(),
-                "a stacked analysis has work"
-            );
-            continue;
-        }
+    let mut behind = 0;
+    while h.step().unwrap() && h.finished(root).is_none() {
+        assert!(h.quiet_below(root));
         // The store keeps closed items behind the input taken; a checkpoint leaves them out.
         let consumed = h.consumed(root);
-        let behind = (h.store(root).items().values()).any(|i| i.end.is_some_and(|e| e <= consumed));
-        if restored < 8
-            && behind
-            && let Ok((c, o, data)) = h.checkpoint_data(root)
-        {
-            fresh.checkpoint_from_data(root, c, o, &data).unwrap();
-            restored += 1;
-        }
+        let mut items = h.store(root).items().values();
+        behind += usize::from(items.any(|i| i.end.is_some_and(|e| e <= consumed)));
+        let (c, o, data) = h.checkpoint_data(root).unwrap();
+        fresh.checkpoint_from_data(root, c, o, &data).unwrap();
     }
-    assert!(
-        busy > 0 && restored == 8,
-        "{busy} busy, {restored} restored"
-    );
+    assert!(behind > 8, "{behind}");
 }
 
 #[test]
@@ -1517,13 +1503,13 @@ fn a_checkpoint_holding_losses_restores_them_and_a_window_across_them_holds_the_
 #[test]
 fn a_restored_run_refuses_to_open_again_an_id_it_holds_as_recent_as_the_live_host_does() {
     use escapement_tickwave_decode::{Batch, Op, Refusal, Refused};
-    let (rec, recipe, reg) = jtag();
+    let (rec, recipe, reg) = late();
     let w = written(&rec, &recipe, &reg);
     let (e, c) = (checkpoints_of(&rec, &w, 0).into_iter())
         .find(|(_, c)| !c.analyses[0].recent.is_empty())
         .expect("a checkpoint holding recent ids");
     let mut h = bound(&rec, &recipe, &reg, &[]);
-    let root = h.index("jtag").unwrap();
+    let root = h.index("late").unwrap();
     let cut = h
         .checkpoint_from_data(root, e.consumed, e.observed, &c)
         .unwrap();
@@ -1558,7 +1544,7 @@ fn a_restored_run_refuses_to_open_again_an_id_it_holds_as_recent_as_the_live_hos
     // The live host's forward run where it took the checkpoint, its next batch's number read from
     // the refusal of a wrong one: the same open refused alike.
     let mut live = bound(&rec, &recipe, &reg, &[]);
-    let lr = live.index("jtag").unwrap();
+    let lr = live.index("late").unwrap();
     while live.consumed(lr) < e.consumed {
         assert!(live.step().unwrap());
     }
@@ -2097,8 +2083,14 @@ fn a_window_from_a_checkpoint_under_an_output_only_setting_holds_what_a_pass_und
 fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
     let (rec, recipe) = swd();
     let reg = registry();
+    // Nor does one of that contract name the fields it reads.
     let old = changed(&reg, "swd-sessions", |d| {
-        d.contract = Contract { major: 1, minor: 1 }
+        d.contract = Contract { major: 1, minor: 1 };
+        for input in &mut d.inputs {
+            if let InputDecl::Upstream(up) = input {
+                up.fields.clear();
+            }
+        }
     });
     let w = written(&rec, &recipe, &reg);
     let mut items = w

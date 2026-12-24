@@ -375,7 +375,15 @@ An analog channel's `coding` says how its samples are stored:
 
 A reading of an f32 or f64 channel shows four significant figures unless the channel states
 `significant`. A reading of an `int` channel keeps to one code step and to `significant` where
-stated, whichever is coarser.
+stated, whichever is coarser. A reading of a `codes` channel does the same, with the magnitude of
+`s` for its step.
+
+The source of a `codes` channel states no step. A converter finds `s` from the values, as the
+largest step that gives every one of them, so in a channel of few values it can be a multiple of the
+instrument's own. It takes a channel's whole capture for that, also where it keeps only part of the
+channel, so a cut reads as the whole does. One value shows no step at all, and any `s` would claim
+one: a converter stores a channel of one value as `f32`. The content id is the same either way (see
+Content id).
 
 ### Derived channels
 
@@ -472,12 +480,19 @@ be a whole number of the new grid's units. A converter refuses a cut where it is
 run whose phase has a finer denominator than the period's and the cut's first phase can meet.
 
 A cut states the samples lost before the first or after the last (see Gaps) whose whole time lies in
-the span, so a recording can start or end at the cut. It states none where it keeps no sample.
+the span, so a recording can start or end at the cut. An end it leaves where the source had it is no
+cut: the last sample lost there can end a fraction of a tick past `to`, as it does in the source. A
+cut states no loss where it keeps no sample.
 
 When no channel is moved or cut, and there is one source with no stretch, the recording starts at
 the source's tick `−origin`: where the source does, for a capture converted whole. Otherwise it
 starts at the earliest of the channels' starts on the axis, each after its move and its source's
 alignment and stretch: a channel starts at the tick its kept span's `from` maps to.
+
+A merged recording's `length` is the least that holds every channel's kept span, with a digital
+channel's last source tick there and an analog one's last sample, and the samples a channel states
+as lost after its last. Where a source tick isn't a whole number of axis ticks, the last tick or
+sample can share an axis tick with `to`, so `to` alone doesn't give the length.
 
 ### Gaps
 
@@ -1148,8 +1163,8 @@ one that is not current, fails the check.
 ### Writing the record
 
 `tickwave decode --record` runs the recipe's forward pass from the recording's start to its end,
-keeping no items, with the host's default bounds, and with each wire decoder reading windows of 100
-µs of the recording's axis. It keeps every item of a summary kind as the item closes.
+keeping no items, with the host's default bounds, and the host reading the wire about 256 edges at a
+time. The pass keeps every item of a summary kind as the item closes.
 
 It counts every item the pass closes in the density overview, in its kind's row. A row's finest
 shift is the coarser of two. The first is its chain's: the coarsest shift at which no 1,024 buckets

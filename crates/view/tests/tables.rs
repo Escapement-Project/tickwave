@@ -22,12 +22,12 @@ use escapement_tickwave_view::overlay::{self, RowOf, TraceColour};
 use escapement_tickwave_view::persistence::{
     self, Budget, Fold, Needs, PaintFrom, PaintSpan, Persistence, Progress, Row, RowGrid,
 };
-use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse};
-use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats};
+use escapement_tickwave_view::probe::{self, AnalogAt, Dense, EdgeAt, Known, Pulse, SourceTicks};
+use escapement_tickwave_view::readouts::{self, Measure, PeriodCounter, PeriodStats, SourceEdges};
 use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::{self, Runs};
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
-use escapement_tickwave_view::spans::ChannelPlace;
+use escapement_tickwave_view::spans::{ChannelPlace, SourcePlace, Tick};
 use escapement_tickwave_view::{Bytes, Cache, Recording, axis, shade, shape, time};
 use serde_json::{Map, Value, json};
 
@@ -174,19 +174,38 @@ fn run_groups(
 /// A row's stats, each field written over those of one period: `PeriodStats` is built only in
 /// the view core.
 fn stats_in(v: &Value) -> PeriodStats {
-    let mut s = readouts::period_stats(false, &[0, 1, 2], &[]).expect("one period");
+    let edges = SourceEdges::new(false, vec![0, 1, 2], Vec::new(), Ratio::ONE);
+    let mut s = readouts::period_stats(&edges).expect("one period");
     s.count = uint(&v["count"]);
-    s.median = opt(&v["median"], int);
-    s.min = int(&v["min"]);
-    s.max = int(&v["max"]);
+    s.source_median = opt(&v["source_median"], int);
+    s.source_min = int(&v["source_min"]);
+    s.source_max = int(&v["source_max"]);
     s.used = uint(&v["used"]);
     s.runs = uint(&v["runs"]);
-    s.span = int(&v["span"]);
+    s.source_span = int(&v["source_span"]);
     s
 }
 
 fn stats_out(s: &PeriodStats) -> Value {
-    json!({"count": s.count, "median": s.median, "min": s.min, "max": s.max, "used": s.used, "runs": s.runs, "span": s.span})
+    json!({
+        "count": s.count,
+        "source_median": s.source_median,
+        "source_min": s.source_min,
+        "source_max": s.source_max,
+        "used": s.used,
+        "runs": s.runs,
+        "source_span": s.source_span,
+    })
+}
+
+/// A row's edges in their source's ticks, `m` 1 where it gives none.
+fn source_edges(a: &Value) -> SourceEdges {
+    SourceEdges::new(bit(&a["level"]), ticks(&a["ticks"]), gap_ends(a), m(a))
+}
+
+/// A row's `m`: how many of the recording's ticks one of the source's lasts.
+fn m(a: &Value) -> Ratio {
+    opt(&a["m"], ratio).unwrap_or(Ratio::ONE)
 }
 
 /// The stats a `then` row reads: the row before's result, or its own `stats`.
@@ -215,7 +234,7 @@ fn readouts() {
         "format_source_interval" => json!(readouts::format_source_interval(
             int(&a["ticks"]),
             ratio(&a["timebase"]),
-            ratio(&a["m"])
+            m(a)
         )),
         "format_bytes" => json!(readouts::format_bytes(uint(&a["n"]))),
         "nice_step" => readouts::nice_step(f(&a["x"])).map_or(
@@ -230,20 +249,27 @@ fn readouts() {
             step(a)
         )),
         "period_stats" => {
-            readouts::period_stats(bit(&a["level"]), &ticks(&a["ticks"]), &gap_ends(a))
-                .map_or(Value::Null, |s| stats_out(&s))
+            readouts::period_stats(&source_edges(a)).map_or(Value::Null, |s| stats_out(&s))
         }
         "format_clock_rate" => json!(readouts::format_clock_rate(
             &stats(a, before),
             ratio(&a["timebase"]),
-            step(a)
+            m(a)
         )),
         "format_clock_period" => json!(readouts::format_clock_period(
             &stats(a, before),
             ratio(&a["timebase"]),
-            step(a)
+            m(a)
         )),
         "clock_note" => json!(readouts::clock_note(&stats(a, before))),
+        "format_tick" => json!(readouts::format_tick(ratio(&a["timebase"]), ratio(&a["m"]))),
+        "format_difference" => json!(readouts::format_difference(
+            f(&a["a"]),
+            f(&a["b"]),
+            opt(&a["resolution"], f),
+            a["unit"].as_str().unwrap(),
+            opt(&a["significant"], |v| uint(v) as u32)
+        )),
         "format_value" => json!(readouts::format_value(
             f(&a["value"]),
             opt(&a["resolution"], f),
@@ -277,15 +303,8 @@ fn readouts() {
                 "duration" => Measure::Duration,
                 other => panic!("no measure {other}"),
             };
-            readouts::measure_reading(
-                what,
-                bit(&a["level"]),
-                &ticks(&a["ticks"]),
-                &gap_ends(a),
-                ratio(&a["timebase"]),
-                step(a),
-            )
-            .map_or(Value::Null, |r| json!({"value": r.value, "note": r.note}))
+            readouts::measure_reading(what, &source_edges(a), ratio(&a["timebase"]))
+                .map_or(Value::Null, |r| json!({"value": r.value, "note": r.note}))
         }
         other => panic!("readouts has no {other}"),
     });
@@ -768,13 +787,34 @@ fn edge_in(v: &Value) -> EdgeAt {
     match v {
         Value::Null => EdgeAt::Open,
         Value::String(s) if s == "unread" => EdgeAt::Unread,
-        other => EdgeAt::Tick(int(other)),
+        other => EdgeAt::Tick(tick_in(other)),
+    }
+}
+
+/// A tick alike on the axis and in its source, or `[axis, source]`.
+fn tick_in(v: &Value) -> Tick {
+    match v {
+        Value::Array(pair) => Tick {
+            axis: int(&pair[0]),
+            source: int(&pair[1]),
+        },
+        both => Tick {
+            axis: int(both),
+            source: int(both),
+        },
+    }
+}
+
+fn tick_out(t: Tick) -> Value {
+    match t.axis == t.source {
+        true => json!(t.axis),
+        false => json!([t.axis, t.source]),
     }
 }
 
 fn edge_out(e: EdgeAt) -> Value {
     match e {
-        EdgeAt::Tick(t) => json!(t),
+        EdgeAt::Tick(t) => tick_out(t),
         EdgeAt::Open => Value::Null,
         EdgeAt::Unread => json!("unread"),
     }
@@ -782,16 +822,35 @@ fn edge_out(e: EdgeAt) -> Value {
 
 fn known(v: &Value) -> Known {
     Known {
-        start: int(&v["start"]),
-        end: int(&v["end"]),
+        start: tick_in(&v["start"]),
+        end: tick_in(&v["end"]),
     }
+}
+
+/// Gaps as `[from, to]`; their levels don't matter to a span.
+fn gaps_in(v: &Value) -> Vec<Gap> {
+    (v.as_array().unwrap().iter())
+        .map(|g| Gap {
+            from: int(&g[0]),
+            to: int(&g[1]),
+            level: false,
+        })
+        .collect()
+}
+
+/// A row's `map`: its channel's ticks where the axis has them, where it gives none.
+fn map_in(v: &Value) -> Mapping {
+    opt(v, |m| {
+        Mapping::new(int(&m["origin"]), int(&m["offset"]), ratio(&m["m"]))
+    })
+    .unwrap_or(Mapping::IDENTITY)
 }
 
 fn dense_in(v: &Value) -> Dense {
     Dense {
         edges: (uint(&v["edges"][0]), uint(&v["edges"][1])),
-        ticks: int(&v["ticks"]),
-        exact: opt(&v["exact"], |e| (int(&e["high"]), int(&e["known"]))),
+        ticks: f(&v["ticks"]),
+        exact: opt(&v["exact"], |e| (f(&e["high"]), f(&e["known"]))),
         share: opt(&v["share"], |s| (f(&s[0]), f(&s[1]))),
     }
 }
@@ -799,8 +858,8 @@ fn dense_in(v: &Value) -> Dense {
 fn dense_out(d: Dense) -> Value {
     json!({
         "edges": [d.edges.0, d.edges.1],
-        "ticks": d.ticks,
-        "exact": d.exact.map(|(high, known)| json!({"high": high, "known": known})),
+        "ticks": num(d.ticks),
+        "exact": d.exact.map(|(high, known)| json!({"high": num(high), "known": num(known)})),
         "share": d.share.map(|(least, most)| json!([num(least), num(most)])),
     })
 }
@@ -822,8 +881,14 @@ fn probe() {
                 level: bit(&a["edges"]["level"]),
                 ticks: &t,
             };
+            let source = opt(&a["edges"]["source"], ticks);
+            let source = SourceTicks {
+                map: map_in(&a["map"]),
+                ticks: source.as_deref(),
+            };
             let p = probe::pulse_from_edges(
                 &edges,
+                source,
                 int(&a["from"]),
                 int(&a["to"]),
                 known(&a["known"]),
@@ -839,8 +904,7 @@ fn probe() {
                 end: edge_in(&p["end"]),
                 next: edge_in(&p["next"]),
             };
-            let fig =
-                probe::pulse_figures(&pulse, ratio(&a["timebase"]), known(&a["known"]), step(a));
+            let fig = probe::pulse_figures(&pulse, ratio(&a["timebase"]), known(&a["known"]), m(a));
             let mut out = Map::new();
             out.insert("level".into(), json!(fig.level));
             out.insert("width".into(), json!(fig.width));
@@ -850,11 +914,7 @@ fn probe() {
             out.insert("duty".into(), json!(fig.duty));
             Value::Object(out)
         }
-        "format_duty" => json!(probe::format_duty(
-            int(&a["high"]),
-            int(&a["period"]),
-            step(a)
-        )),
+        "format_duty" => json!(probe::format_duty(int(&a["high"]), int(&a["period"]))),
         "analog_from_samples" => with_samples(a, |s, runs| {
             analog_at(probe::analog_from_samples(
                 runs,
@@ -870,20 +930,21 @@ fn probe() {
         }),
         "known_span" => {
             let c = &a["channel"];
-            let gaps: Vec<Gap> = (c["gaps"].as_array().unwrap().iter())
-                .map(|g| Gap {
-                    from: int(&g[0]),
-                    to: int(&g[1]),
-                    level: false,
-                })
-                .collect();
+            let gaps = gaps_in(&c["gaps"]);
+            let source = opt(&c["source"], |s| SourcePlace {
+                start: int(&s["start"]),
+                end: int(&s["end"]),
+                gaps: gaps_in(&s["gaps"]),
+            });
             let place = ChannelPlace::Digital {
                 start: int(&c["start"]),
                 end: int(&c["end"]),
                 gaps: &gaps,
+                map: map_in(&c["map"]),
+                source: source.as_ref(),
             };
-            let k = probe::known_span(&place, opt(&a["tick"], int));
-            json!({"start": k.start, "end": k.end})
+            let k = probe::known_span(&place, opt(&a["tick"], int)).unwrap();
+            json!({"start": tick_out(k.start), "end": tick_out(k.end)})
         }
         "data_end" => {
             let r = &a["runs"];
@@ -893,15 +954,12 @@ fn probe() {
                 opt(&r["phase"], ratio),
             )
             .unwrap();
-            let map = opt(&r["map"], |m| {
-                Mapping::new(int(&m["origin"]), int(&m["offset"]), ratio(&m["m"]))
-            });
             let runs = Runs {
                 first: int(&r["first"]),
                 grid,
                 count: uint(&r["count"]),
                 breaks: &b,
-                map: map.unwrap_or(Mapping::IDENTITY),
+                map: map_in(&r["map"]),
             };
             json!(runs::data_end(
                 &runs,
@@ -915,8 +973,14 @@ fn probe() {
                 level: bit(&a["edges"]["level"]),
                 ticks: &t,
             };
+            let source = opt(&a["edges"]["source"], ticks);
+            let source = SourceTicks {
+                map: map_in(&a["map"]),
+                ticks: source.as_deref(),
+            };
             dense_out(probe::dense_from_edges(
                 &edges,
+                source,
                 f(&a["t0"]),
                 f(&a["t1"]),
                 known(&a["known"]),
@@ -940,7 +1004,9 @@ fn probe() {
                 &ov,
                 f(&a["t0"]),
                 f(&a["t1"]),
+                known(&a["known"]),
                 int(&a["length"]),
+                m(a),
             ))
         }
         "dense_figures" => json!(probe::dense_figures(
@@ -1372,10 +1438,7 @@ fn shaped() {
             "edge_count" => json!(moved.edge_count(c(), from(), to(), &never).unwrap()),
             "periods" => match moved.periods(c(), from()..to(), &never).unwrap().stats {
                 None => Value::Null,
-                Some(s) => json!({
-                    "count": s.count, "median": s.median, "min": s.min, "max": s.max,
-                    "used": s.used, "runs": s.runs, "span": s.span,
-                }),
+                Some(s) => stats_out(&s),
             },
             "samples" => {
                 let first = moved.index_at(c(), from()).unwrap();

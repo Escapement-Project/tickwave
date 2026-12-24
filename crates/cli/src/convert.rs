@@ -86,6 +86,7 @@ impl Common {
             units: self.units.clone(),
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
+            keeps_begin_s: None,
         }
     }
 }

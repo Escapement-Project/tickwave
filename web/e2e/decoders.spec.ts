@@ -20,9 +20,14 @@ const READ_LABEL = "Read DP 0x00: OK, 0x6BA02477";
  * last. */
 const LONG = "fixtures/swd-long-aliases.record.tickwave";
 const END = { start: 47_981_626, end: 48_041_626 };
+/** A UART's two lines at 115,200 baud, and what each sent as the Text tab writes it. */
+const UART = "fixtures/uart.tickwave";
+const SENT = { TX: ["hello from TX\\n", "\\tand a tab\\n"], RX: ["ok?go on\\n"] };
+/** The first start bit on its TX, which cites the first byte and the rate from there on. */
+const FIRST = 100_000;
 const SITE = "/dist/site/";
 
-test.skip(![RECORD, LONG, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
+test.skip(![RECORD, LONG, UART, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
 
 /** Opens a view, counting each `tickwave-recipe` it fires with its recipe. Its panel opens under
  * the plot, as these tests measure it. */
@@ -1125,6 +1130,8 @@ const watchTop = (view: Locator, label: string) =>
     frame();
   }, label);
 const tops = (page: Page) => page.evaluate(() => (window as unknown as { tops: number[] }).tops);
+const topOf = (view: Locator, label: string) =>
+  view.locator(".track-name").filter({ has: view.page().getByRole("button", { name: label, exact: true }) }).evaluate((e) => parseFloat((e as HTMLElement).style.top));
 
 /** Presses track `label`'s grip and moves the pointer, held, to `y`. */
 async function dragGrip(page: Page, view: Locator, label: string, y: number): Promise<void> {
@@ -1218,29 +1225,37 @@ test("a grip the browser gives no focus when pressed, as Safari doesn't a button
 
 test("tracks slide to a new order over a few frames, quick at first; at once where the reader asks for less motion", async ({ page }) => {
   const view = await openThree(page);
+  // The page's clock goes 16 ms a frame, so that the slide takes as many frames on any machine, and
+  // no draw counts as slow, which would make it jump.
+  await page.evaluate(() => {
+    let now = performance.now();
+    performance.now = () => now;
+    const frame = () => {
+      now += 16;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  const first = await topOf(view, "SWD");
   await watchTop(view, "Clock");
   await row(view, "Clock").focus();
   await page.keyboard.press("Tab");
   await expect(grip(view, "Clock")).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect.poll(() => trackOrder(view)).toEqual(["Clock", "SWD", "SWD sessions"]);
-  await settled(view);
+  await expect.poll(() => topOf(view, "Clock")).toBe(first);
   const slid = await tops(page);
   expect(slid.length, JSON.stringify(slid)).toBeGreaterThan(3);
   for (let i = 1; i < slid.length; i++) expect(slid[i], JSON.stringify(slid)).toBeLessThan(slid[i - 1]);
   // Quick at first: the first half of the way in fewer steps than the second.
-  const half = (slid[0] + slid.at(-1)!) / 2;
+  const half = (slid[0] + first) / 2;
   expect(slid.findIndex((t) => t <= half), JSON.stringify(slid)).toBeLessThan(slid.length / 2);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await watchTop(view, "Clock");
   await page.keyboard.press("ArrowDown");
   await expect.poll(() => trackOrder(view)).toEqual(["SWD", "SWD sessions", "Clock"]);
   await settled(view);
-  // The sampler may read the slide's last frame, a fraction of a pixel short, before the one after.
-  const jumped = await tops(page);
-  expect(jumped, JSON.stringify([slid, jumped])).toHaveLength(2);
-  expect(Math.abs(jumped[0] - slid.at(-1)!)).toBeLessThan(1);
-  expect(jumped[1]).toBe(slid[0]);
+  expect(await tops(page), JSON.stringify(slid)).toEqual([first, slid[0]]);
 });
 
 /** SWD and its sessions, as Escapement's SWD view shows them. */
@@ -1791,4 +1806,53 @@ test("on the Open page a sidecar whose tables the editor can't write takes no ch
     await expect(dialog(view)).toBeHidden();
   }
   expect(await binds()).toBe(1);
+});
+
+/** The heading the panel gives the item `citation` names, once it is selected. */
+async function headingOf(view: Locator, citation: string): Promise<Locator> {
+  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation)).toBe(citation);
+  return view.locator(".panel .heading");
+}
+
+/** The Text tab's lines, the tab opened. */
+async function textLines(view: Locator): Promise<Locator> {
+  if (!(await view.locator(".panel").isVisible())) await view.locator(".toolbar button.panel-open").click();
+  await view.locator("[role=tab][data-tab=text]").click();
+  return view.locator(".panel .rows.text .row .label");
+}
+
+test("the UART's form asks for the rate first and offers to measure it next, and measuring reads a line whose rate was typed wrong", async ({ page }) => {
+  const view = await open(page, `src=${UART}`);
+  const form = await pickToAdd(view, "uart", "UART");
+  await expect(form.locator(".grid label").nth(0)).toHaveText("Baud rate");
+  await expect(form.locator(".grid label").nth(1)).toHaveText("Measure the baud rate");
+  await expect(form.getByRole("textbox", { name: "Baud rate", exact: true })).toHaveValue("115200");
+  await form.getByRole("combobox", { name: "UART: line", exact: true }).selectOption("TX");
+  await edit(view, "UART", { "Baud rate": "9600", "Measure the baud rate": true });
+  await expect.poll(() => settings(view)).toMatchObject({ baud: 9600, measure: true });
+  await settled(view);
+  await expect(await headingOf(view, `uart/rate/${FIRST}`)).toHaveText("115,200 baud, measured");
+  await expect(await headingOf(view, `uart/byte/${FIRST}`)).toHaveText("0x68 'h'");
+});
+
+test("the Text tab reads as the text a UART sent, a line at each newline", async ({ page }) => {
+  const view = await open(page, `src=${UART}`);
+  await addDecoder(view, "uart", "UART", { "UART: line": "TX" });
+  await settled(view);
+  await expect(await textLines(view)).toHaveText(SENT.TX);
+});
+
+test("the preset of a UART's two directions adds a track for each, TX and RX, each reading the channel of its name", async ({ page }) => {
+  const view = await open(page, `src=${UART}`);
+  const form = await pickToAdd(view, "uart", "UART, both directions");
+  for (const c of ["TX", "RX"]) await expect(form.getByRole("combobox", { name: `UART ${c}: line`, exact: true })).toHaveValue(c);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  for (const c of ["TX", "RX"]) await expect(row(view, `UART ${c}`)).toBeVisible();
+  await settled(view);
+  const lines = await textLines(view);
+  for (const c of ["TX", "RX"] as const) {
+    await view.locator(".panel").getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: `UART ${c}` });
+    await expect(lines).toHaveText(SENT[c]);
+  }
 });

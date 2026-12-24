@@ -3,8 +3,9 @@
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
 import { around, citesItem, indexAnnotations, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
-import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
+import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
+import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
 import { formatInterval, formatMarksSaid } from "../readouts.ts";
 import { Prober } from "../prober.ts";
@@ -245,6 +246,13 @@ function sameItem(a: Picked | null, b: Picked | null): boolean {
 
 export type { ChannelGroup, ChannelShape } from "./shaping.ts";
 
+/** The most characters of a title a view shows. A recording's can be as long as its header, and the
+ * browser lays out all it is given. */
+const TITLE_SHOWN = 1000;
+
+/** `title` as far as a view shows it. */
+const shownTitle = (title: string) => (title.length <= TITLE_SHOWN ? title : `${title.slice(0, TITLE_SHOWN).replace(/[\ud800-\udbff]$/, "")}…`);
+
 export class TickwaveView extends TickwaveElement {
   static observedAttributes = VIEW_ATTRIBUTES;
   readonly #plot: Plot;
@@ -329,9 +337,6 @@ export class TickwaveView extends TickwaveElement {
   #keyRoom = new ResizeObserver(() => this.#fitKey());
   /** Counts the texts handed in: one handed in later makes an earlier one's annotations stale. */
   #textSeq = 0;
-  /** The sidecar's problems and notes last reported, forgotten when another sidecar replaces it. */
-  #sidecarProblems: string[] = [];
-  #sidecarNotes: string[] = [];
   /** The rows last drawn, by channel index: a change of order alone keeps the view's place. */
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
@@ -784,17 +789,8 @@ export class TickwaveView extends TickwaveElement {
     if (annotations.partial) this.#readSpans.push(span);
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
     this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
-    this.#reportSidecar(annotations);
+    this.reportSidecar(annotations);
     this.#apply();
-  }
-
-  #reportSidecar({ errors, notes }: Resolved): void {
-    for (const m of this.#sidecarProblems) this.forgetProblem(m);
-    for (const m of this.#sidecarNotes) this.forgetNote(m);
-    this.#sidecarProblems = [...errors];
-    this.#sidecarNotes = [...notes];
-    for (const e of errors) this.fail(named("TickwaveSidecarError", e));
-    for (const n of notes) this.note(n);
   }
 
   protected override get storedColour(): Colour | null {
@@ -861,7 +857,9 @@ export class TickwaveView extends TickwaveElement {
       // room from the first draw where some are expected, so nothing moves when they land.
       const at = parseWindow(this.getAttribute("window"))?.kind === "annotation";
       if (text === null) sidecarAhead(src, annotations);
-      this.#loading = loadHead(src).then(
+      const head = loadHead(src);
+      this.opening(head);
+      this.#loading = head.then(
         async (head) => {
           if (this.#loadKey !== key) return null;
           this.#laneKept = text !== null || annotations !== null || head.info.bundled === true;
@@ -905,7 +903,7 @@ export class TickwaveView extends TickwaveElement {
             this.#editor.annotate(list);
             this.#apply();
           }
-          this.#reportSidecar(list);
+          this.reportSidecar(list);
           if (this.#annotationsText !== text) void this.#reannotate();
           // The view may have moved past the span read while it was read.
           else this.#readMore();
@@ -1002,7 +1000,8 @@ export class TickwaveView extends TickwaveElement {
     }
     // Collapsed, the view shows what is here; the head arrives once the view scrolls into sight.
     const info = peekInfo(src);
-    const title = info?.title ?? decodeURIComponent(src.pathname.split("/").pop() ?? "");
+    const whole = info?.title ?? fileNameOf(src);
+    const title = shownTitle(whole);
     // The facts count the channels the view opens with, so they wait for a stored view still being
     // read, as they wait for the head: no fact shown, compared or sent before them.
     const pending = info !== null && this.#storedPending(src, info);
@@ -1028,18 +1027,18 @@ export class TickwaveView extends TickwaveElement {
     }
     let matches = true;
     for (const [what, page, own] of [
-      ["title", pageTitle, title],
+      ["title", pageTitle, whole],
       ["facts", slotted(this.#factsSlot), factsText],
     ] as const) {
       if (page === null || page === collapse(own)) continue;
       matches = false;
-      const warning = `tickwave-view${this.id ? `#${this.id}` : ""} src="${this.getAttribute("src")}": the page's ${what} "${page}" ${what === "title" ? "differs" : "differ"} from the recording's, "${own}"`;
+      const warning = `tickwave-view${this.id ? `#${this.id}` : ""} src="${this.getAttribute("src")}": the page's ${what} "${page}" ${what === "title" ? "differs" : "differ"} from the recording's, "${shownTitle(own)}"`;
       if (!this.#warned.has(warning)) {
         this.#warned.add(warning);
         console.warn(warning);
       }
     }
-    this.#setSummary({ title, facts: factsText, matches });
+    this.#setSummary({ title: whole, facts: factsText, matches });
   }
 
   /**
@@ -1053,12 +1052,11 @@ export class TickwaveView extends TickwaveElement {
   #renderDownloads(src: URL, title: string): void {
     const file = this.root.querySelector<HTMLAnchorElement>(".summary a.download")!;
     const on = this.hasAttribute("download") && (src.protocol === "blob:" ? isRegistered(src) : true) && !isMergePreview(src);
-    const name = (u: URL) => decodeURIComponent(u.pathname.split("/").pop() ?? "");
     const show = (a: HTMLAnchorElement, url: URL | null, label: string) => {
       a.hidden = url === null;
       if (url === null) return;
       if (a.href !== url.href) a.href = url.href;
-      a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : name(url);
+      a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : fileNameOf(url);
       a.setAttribute("aria-label", label);
     };
     const annotations = this.getAttribute("annotations");
@@ -1068,7 +1066,7 @@ export class TickwaveView extends TickwaveElement {
     else if (on && local.filter((f) => f.name.endsWith(".toml")).length === 1) files = { kind: "local", files: local };
     // One control for the job: the recording's link alone, or a menu of it and its sidecar's files.
     show(file, on && !files ? src : null, `Download ${title}`);
-    const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : name(src), href: src.href } : null;
+    const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : fileNameOf(src), href: src.href } : null;
     this.#files.set(files, title, recording);
   }
 
@@ -1120,8 +1118,16 @@ export class TickwaveView extends TickwaveElement {
     if (w !== this.#windowAttr) {
       this.#windowAttr = w;
       const spec = parseWindow(w);
+      let problem = spec === null && w?.trim() ? unreadWindow(w) : null;
       if (spec?.kind === "annotation") void this.show(spec.id);
-      else if (spec) this.setWindow(toTicks(spec.start, l.info.timebase), toTicks(spec.end, l.info.timebase));
+      else if (spec) {
+        const [a, b] = [spec.start, spec.end].map((t) => toTicks(t, l.info.timebase));
+        // The view slides such a window back to its end. A channel moved later may reach past the
+        // recording's.
+        if (Math.min(a, b) >= Math.max(l.info.length, this.#extent())) problem = `window="${w}" starts past the recording's end, ${formatInterval(l.info.length, l.info.timebase)}`;
+        this.setWindow(a, b);
+      }
+      this.attributeProblem("window", problem);
     }
     // The stored view's span, where the page gives no window: once a recording, as it opens.
     const stored = l.annotations.declared.view;
@@ -1144,7 +1150,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plotBox.setAttribute(
       "aria-label",
       this.#persistenceSaid ??
-        `${l.info.title}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
+        `${shownTitle(l.info.title)}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
     );
   }
 
@@ -1278,7 +1284,10 @@ export class TickwaveView extends TickwaveElement {
     // Before the plot box is measured: the readout's room is taken from it.
     this.#readout.keepRoom();
     if (!this.#loaded || !this.palette || this.#size.width <= 0) return;
-    if (!force && this.#plot.layout) return;
+    if (!force && this.#plot.layout) {
+      this.rowsDrawn(this.#plot.layout);
+      return;
+    }
     // The plot box's height with the canvas collapsed: the page's, when it gives the element one,
     // else nothing, as the box only wraps the canvas. Neither the box with the canvas in it nor the
     // last layout tells the two apart: a readout appearing shrinks a given box below the canvas.
@@ -1294,7 +1303,7 @@ export class TickwaveView extends TickwaveElement {
     canvas.style.height = height;
     if (page && page.scrollTop !== at) page.scrollTop = at;
     const given = box > 1 ? box : null;
-    this.#plot.resize(this.#size.width, given);
+    this.rowsDrawn(this.#plot.resize(this.#size.width, given));
     this.#describeLane();
     this.#placeHandles();
     this.#decoding.placeTrackNames();
@@ -1812,7 +1821,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
     this.#loaded = { ...now, annotations };
     this.#editor.annotate(annotations);
-    this.#reportSidecar(annotations);
+    this.reportSidecar(annotations);
     this.#apply();
     this.#plot.focus = focus !== null && this.#decoding.annotationsOf(this.#loaded).byId.has(focus) ? focus : null;
     this.#stepIndex = at === undefined ? -1 : this.#ofKind().findIndex((a) => a.id === at);

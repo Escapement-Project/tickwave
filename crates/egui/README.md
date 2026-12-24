@@ -216,6 +216,8 @@ graph draws the answer it holds, moved to the window on screen, and the trace sc
 followed window's columns sit at fixed ticks, so its answer's window ends a whole column on, and now
 scrolls the picture between columns. A query that failed is asked again three seconds after a frame
 first draws the failure, while nothing else asks, and the graph asks egui for a frame when it's due.
+One whose bytes fail with `io::ErrorKind::StaleNetworkFileHandle`, as a host says that another file
+has taken the place of the one it opened, waits for the window or the channels to change.
 
 
 `Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
@@ -410,18 +412,22 @@ frame waits on a query.
 - **A crowded pixel.** A pixel holding several edges reads their count over its time, its share
   of time high, and "zoom in to measure". Where the answer holds the edges these are exact.
   Where the pixel was read from an overview, they are the bounds its buckets give,
-  "3 to 5 edges in 1.250 µs" and "high 37.5 to 62.5 %".
+  "3 to 5 edges in 1.250 µs" and "high 37.5 to 62.5 %". Where the pixel or one of its buckets meets
+  a gap, or an end of what the channel knows, it reads the count alone: a bucket's time high takes
+  no account of either.
 - **Measuring.** A pulse with an edge outside the answer reads its level and "measuring…". Once
   the pointer has rested within it for 150 ms, the viewer's query thread finds the missing edges.
   It runs this ahead of a snapshot waiting to be applied, among the other queries. Moving within
   the pulse doesn't restart the rest. A measured pulse then reads at once anywhere within it,
   except where the answer says for certain the tick is at the other level, and not past a gap of
   lost edges that bounds it. A measurement that
-  fails reads the level alone, and the pulse isn't asked again until the rest ends. While a
-  recording is being written, a measured pulse that runs to the end of what is known is
-  measured again after each rest, its end searched for from where it was known to, and its
-  figures read meanwhile. A graph handed another `Viewer` under the same id reads nothing the
-  old one measured.
+  fails reads the level alone, and the pulse isn't asked again until the rest ends. So does a
+  pointer at a tick before the channel's data starts or past its end, in a column that holds some of
+  it: there is no pulse there to measure, and the next tick the pointer comes to is asked anew.
+  While a recording is being written, a measured pulse that runs to the end of what is known is
+  measured again after each rest, its end searched for from where it was known to, and its figures
+  read meanwhile. A graph handed another `Viewer` under the same id reads nothing the old one
+  measured.
 - **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of the
   rows. A measured pulse's is centred under the pulse. Any other sits beside the pointer's x, as far
   from it on either side. It takes the left, or the right where the left has no room on screen, and
@@ -804,7 +810,8 @@ The side panel holds the decode's results, in three tabs:
   its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
-  bytes in memory order. Its ⋯ menu copies the lines, each after its start.
+  bytes in memory order, and so do a UART's bytes, in the order its line sent them. Its ⋯ menu
+  copies the lines, each after its start.
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 
@@ -842,13 +849,14 @@ nothing in it moves as it grows or shrinks, and it scrolls inside itself where i
 screen. Its first control takes the focus as it opens, and what opened it takes the focus back as it
 closes. "Add decoder…" opens it on a list, filtered as you type and ranked as the web viewer's lists
 are, of what can be added, the picks made first while nothing is typed: a decoder reading the
-recording's channels, one reading an analysis already there, or a preset stack. A decoder on an
-analysis is offered while it doesn't read it already, and a stack while not all of it is there.
-Under the list are the sidecar's citations of items of analyses the recipe lacks, and where each
-stands. Taking one shows its form in the same dialog, a section for each decoder of a stack, with
-each port on the channel of its name, and the clock that no channel is named for on the channel with
-clearly the most edges; one added that is there already is refused, saying so. A track added later
-lies right under the one it reads.
+recording's channels, one reading an analysis already there, or a preset, which adds several at once
+and says beside its name what it is: "a stack", or "2 decoders" for a UART's two directions. A
+decoder on an analysis is offered while it doesn't read it already, and a preset while not all of it
+is there. Under the list are the sidecar's citations of items of analyses the recipe lacks, and
+where each stands. Taking one shows its form in the same dialog, a section for each decoder of a
+preset, with each port on the channel of its name, and the clock that no channel is named for on the
+channel with clearly the most edges; one added that is there already is refused, saying so. A track
+added later lies right under the one it reads.
 
 The filtered list is yours to use behind a button of your own, from `panel::pick`: `pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is

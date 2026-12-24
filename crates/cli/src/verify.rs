@@ -19,7 +19,7 @@ use crate::TARGET;
 use crate::convert::capture_file;
 use crate::progress::Bars;
 use crate::recording::{is_recording, read_footer};
-use crate::words::describe_drift;
+use crate::words::{Origin, describe_drift, origins};
 
 /// The capture at `against` imported as the source `source` of the recording `h` says it was: its
 /// channels of that source by their source names, under the recording's names and units.
@@ -71,6 +71,7 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
     let (mut opened, _, head) = read_footer(file)?;
     let h = &head.header;
     let one_capture = h.sources.len() == 1 && against.len() == 1 && !is_recording(&against[0]);
+    let mut came_from = origins(h);
     let source = if against.is_empty() {
         // The recording as its index places its blocks, against its records read in order.
         let input = map(file).with_context(|| format!("reading {}", file.display()))?;
@@ -105,8 +106,16 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
                 }
                 capture(h, at, path)?
             };
+            let from = at;
             at += recording.sources.len();
             recordings.push(recording);
+            // The check below holds each recording to the sources it's given for.
+            for origin in came_from.iter_mut().take(at).skip(from) {
+                *origin = Origin {
+                    name: path.display().to_string(),
+                    input: Some(recordings.len()),
+                };
+            }
         }
         merge::expected(h, recordings).context("the recording does not follow from its inputs")?
     };
@@ -131,7 +140,7 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
     }
     let (h, drifts) = drift::of_file(map(file)?)?;
     for d in &drifts {
-        info!(target: TARGET, "{}", describe_drift(&h, d));
+        info!(target: TARGET, "{}", describe_drift(&h, d, &came_from));
     }
     Ok(())
 }

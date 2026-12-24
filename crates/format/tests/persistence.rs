@@ -346,7 +346,7 @@ fn each_broken_rule_is_a_problem_and_its_table_is_left_out() {
         ),
         (
             traced("{ channel = \"TMSC\", series = \"Verge\" }"),
-            "\"TMSC\": a series is lower-case letters, digits and '_', starting with a letter",
+            "\"TMSC\": a series is lower-case letters, digits, '_' and '-', starting with a letter",
         ),
         (traced("{ channel = \"TMSC\", colour = \"red\" }"), "\"TMSC\": colour is"),
         (
