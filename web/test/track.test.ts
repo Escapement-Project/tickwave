@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { digitalFromEdges, digitalFromLevels, NONE } from "../src/render/columns.ts";
 import { EDGES_AT_MOST, Track } from "../src/render/track.ts";
 import { MemorySource } from "../src/memory-source.ts";
+import { ShapedSource } from "../src/shaped-source.ts";
+import type { AnalogChannel, Channel, DigitalChannel, RecordingInfo, Source } from "../src/source.ts";
 
 // A clock edge every 1,000 ticks over 2^24 ticks: overview levels of 4,096 and 65,536 ticks.
 const LENGTH = 2 ** 24;
@@ -226,4 +228,64 @@ test("an analog row with no overview has its whole range once a read covers its 
   track.need(0, 50_000, 50);
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(track.wholeRange(), { lo: -5, hi: 9 });
+});
+
+/** A track of `channel`, whose reads `answers` gives, on [2,000, 3,000), its tile and its base in, and
+ * what it holds once the channel has moved by 250 ticks with what the moved source answers there. */
+async function movedTrack(channel: Channel, per: number, answers: Partial<Source>) {
+  const none = async () => null;
+  const source = { edges: none, samples: none, overview: none, prefetch: async () => {}, ...answers } as unknown as Source;
+  const shaped = new ShapedSource(source, { timebase: { num: 1e9, den: 1 }, length: 10_000, channels: [channel] } as unknown as RecordingInfo);
+  const track = new Track(shaped, 0, channel, () => {}, (e) => assert.fail(String(e)));
+  track.need(2000, 3000, per);
+  await arrive();
+  const { kind, start, end } = track.tile!;
+  shaped.setOffset(0, 250);
+  track.moveBy(shaped.shapedInfo.channels[0], 250);
+  // It still covers the view, moved: nothing reads it again.
+  assert.ok(track.settled(2250, 3250, per));
+  assert.deepEqual([track.tile!.kind, track.tile!.start, track.tile!.end], [kind, start + 250, end + 250]);
+  return { tile: track.tile!, layers: track.layers(), shaped };
+}
+
+const GAPS = { gaps: [{ from: 2100, to: 2200, level: 1 as const, sourceTicks: [2101, 2201] as const }], start: 1000, sourceStart: 1001 };
+const GAPS_MOVED = { gaps: [{ from: 2350, to: 2450, level: 1, sourceTicks: [2101, 2201] }], start: 1250, sourceStart: 1001 };
+const LANE: DigitalChannel = { kind: "digital", name: "D", end: 10_000, paged: true };
+const BREAKS = { breaks: [{ index: 200, tick: 2400, lost: 3 }], end: 9000 };
+const BREAKS_MOVED = { breaks: [{ index: 200, tick: 2400, lost: 3 }], end: 9250 };
+const TRACE: AnalogChannel = { kind: "analog", name: "A", unit: "V", end: 10_000, first: 0, period: { num: 10, den: 1 }, count: 900, resolution: null, paged: true };
+
+test("a row's edges moved take their gaps with them, and keep their source's ticks", async () => {
+  const answer = { level: 0 as const, ticks: Float64Array.of(2250, 2300), sourceTicks: Float64Array.of(2251, 2301), listed: GAPS };
+  const { tile, shaped } = await movedTrack(LANE, 1, { edges: async () => answer });
+  assert.deepEqual(tile.data, { level: 0, ticks: Float64Array.of(2500, 2550), sourceTicks: Float64Array.of(2251, 2301), listed: GAPS_MOVED });
+  assert.deepEqual(tile.data, await shaped.edges(0, tile.start, tile.end));
+});
+
+test("a digital row's buckets moved take their gaps with them, the coarse ones under them too", async () => {
+  const answer = { kind: "digital" as const, bucket: 16, start: 0, density: new Uint8Array(625), duty: new Uint8Array(625), listed: GAPS };
+  const { tile, layers, shaped } = await movedTrack(LANE, 16, { overview: async () => answer });
+  assert.deepEqual(tile.data, { ...answer, start: 250, listed: GAPS_MOVED });
+  assert.deepEqual(tile.data, await shaped.overview(0, tile.start, tile.end, 16));
+  for (const l of layers) assert.deepEqual(l.tile.data.listed, GAPS_MOVED);
+});
+
+test("an analog row's samples and buckets moved keep their breaks, in the source's ticks, and move where its data ends", async () => {
+  const values = new Float64Array(900);
+  const one = await movedTrack(TRACE, 1, { samples: async () => ({ first: 0, values, listed: BREAKS }) });
+  assert.deepEqual(one.tile.data, { first: 0, values, listed: BREAKS_MOVED });
+  assert.deepEqual(one.tile.data, await one.shaped.samples(0, one.tile.start, one.tile.end));
+  const answer = { kind: "analog" as const, bucket: 640, start: 0, min: new Float64Array(16), max: new Float64Array(16), listed: BREAKS };
+  const two = await movedTrack(TRACE, 640, { overview: async () => answer });
+  assert.deepEqual(two.tile.data, { ...answer, start: 250, listed: BREAKS_MOVED });
+  assert.deepEqual(two.tile.data, await two.shaped.overview(0, two.tile.start, two.tile.end, 640));
+});
+
+test("a row that lists nothing moves as it did, with nothing listed", async () => {
+  const { tile } = await movedTrack({ ...LANE, paged: undefined }, 1, { edges: async () => ({ level: 1 as const, ticks: Float64Array.of(2250) }) });
+  assert.deepEqual(tile.data, { level: 1, ticks: Float64Array.of(2500) });
+  // Samples are the same object, which what is worked out from them is kept by.
+  const answer = { first: 0, values: new Float64Array(900) };
+  const samples = await movedTrack({ ...TRACE, paged: undefined }, 1, { samples: async () => answer });
+  assert.equal(samples.tile.data, answer);
 });

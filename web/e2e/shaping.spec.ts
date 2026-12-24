@@ -344,6 +344,18 @@ test("a grip dragged over the row above trades places with it, and the view keep
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move SWCLK/);
 });
 
+test("a channel whose gaps are in pages takes them with it as it moves", async ({ page }) => {
+  // crates/format/examples/gaps.rs: paged-gaps' A is not known from 12,500 to 13,500, in its cycle
+  // from 12,000 to 16,000, where it is high from 12,000 to 14,000.
+  const view = await ready(page, "&src=fixtures/paged-gaps.tickwave");
+  await show(view, 10_000, 18_000);
+  expect(await readingAt(page, view, 0, 13_000)).toBe("edges lost");
+  await setShape(view, { A: { offset: 2_000, keep: null } });
+  await settled(view);
+  expect(await readingAt(page, view, 0, 15_000)).toBe("edges lost");
+  expect(await readingAt(page, view, 0, 13_000)).toMatch(/^low 2\.000 µs/);
+});
+
 test("without shaping, the view has no grips or trim handles and keeps no room for them, and draws the recording where it was recorded", async ({ page }) => {
   // The names column's width, which each row's height handle spans, in a view that never shaped.
   await page.goto("/e2e/pages/view.html?open");

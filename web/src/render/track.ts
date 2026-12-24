@@ -6,6 +6,7 @@ import {
   axisPeriod,
   channelStart,
   isAbort,
+  listedOnAxis,
   type AnalogOverview,
   type Channel,
   type DigitalOverview,
@@ -61,17 +62,21 @@ const MOST = Float64Array.from({ length: 256 }, (_, d) => (d === 0 ? 0 : Number(
 
 type Pending = { mode: Mode; start: number; end: number; per: number; abort: AbortController; since: number };
 
-/** `t` moved by `by` ticks. Samples go by index, so theirs move with the channel's first sample. */
+/** `t` moved by `by` ticks, as `ShapedSource` moves an answer: the gaps it lists with it, and no
+ * source tick. Samples go by index, so theirs move with the channel's first sample. */
 function moved(t: Tile, by: number): Tile {
+  const moves = listedOnAxis(t.data.listed, (x) => x + by);
+  const listed = moves && { listed: moves };
   switch (t.kind) {
     case "edges":
-      return { ...t, start: t.start + by, end: t.end + by, data: { level: t.data.level, ticks: t.data.ticks.map((x) => x + by) } };
+      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, ticks: t.data.ticks.map((x) => x + by), ...listed } };
     case "samples":
-      return { ...t, start: t.start + by, end: t.end + by };
+      // The columns' runs are kept by this object (columns.ts, `tileRuns`).
+      return { ...t, start: t.start + by, end: t.end + by, data: listed ? { ...t.data, ...listed } : t.data };
     case "digital-overview":
-      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, start: t.data.start + by } };
+      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, start: t.data.start + by, ...listed } };
     case "analog-overview":
-      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, start: t.data.start + by } };
+      return { ...t, start: t.start + by, end: t.end + by, data: { ...t.data, start: t.data.start + by, ...listed } };
   }
 }
 
