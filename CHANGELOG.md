@@ -186,6 +186,10 @@ decoders are in the recording. Save left them in a sidecar you had to save too. 
 Save on a recording you've just saved takes in what you've added since. Save with its sidecar is
 gone from Save's menu, as Save does it.
 
+A drag that starts at the very end of a row no longer trims the channel, and a click there places a
+cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
+just made.
+
 Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it

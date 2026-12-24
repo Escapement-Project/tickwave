@@ -685,6 +685,47 @@ fn trimming(
     kept
 }
 
+/// Clear, off with nothing to clear, takes back the trim a bar just made, and the channel's Time in
+/// the list with it.
+#[test]
+fn clear_takes_back_the_trim_just_made() {
+    const BAR: &str = "Start of what is kept of digital_4_0";
+    let (ctx, mut app) = shaped();
+    let c = channel(&app, "digital_4_0");
+    let clear = |app: &mut App| {
+        let nodes = nodes(app, &ctx);
+        let clear = node(&nodes, "Clear");
+        (clear.rect.center(), clear.off)
+    };
+    assert!(clear(&mut app).1, "nothing to clear");
+    quiet(&mut app, &ctx);
+    let bar = node(&nodes(&mut app, &ctx), BAR).rect.center();
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let to = bar + egui::vec2(80.0, 0.0);
+    for events in [
+        vec![egui::Event::PointerMoved(bar)],
+        vec![button(bar, true)],
+        vec![egui::Event::PointerMoved(to)],
+        vec![button(to, false)],
+    ] {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    assert!(shape(&app).keep(c).is_some());
+    let (at, off) = clear(&mut app);
+    assert!(!off);
+    crate::testing::click(at)
+        .into_iter()
+        .for_each(|e| frame(&mut app, &ctx, e, false, None).drop_without_applying_deltas());
+    quiet(&mut app, &ctx);
+    assert_eq!(shape(&app).keep(c), None);
+    assert!(clear(&mut app).1, "and nothing left to clear");
+}
+
 /// A trim bar's drag starts the decode again once, at its let-go, and its keys held once, at their
 /// release: an arrow key, whose repeats trim on, an item the trim keeps staying selected; and Home,
 /// which keeps the start again and so takes the bar out of the window, and the focus with it.

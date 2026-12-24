@@ -79,6 +79,8 @@ pub struct Capture {
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
+    /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
+    last_trim: Option<usize>,
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
@@ -313,6 +315,7 @@ impl Capture {
             folding: Folding::default(),
             length,
             press: None,
+            last_trim: None,
             fitted: false,
             details,
             details_open: false,
@@ -1397,6 +1400,7 @@ impl Capture {
                 };
                 let shown = Graph::shown(&response);
                 self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
+                self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
                 if let Some(shown) = shown {
                     scroll_names(ui, &shown);
                     if let Some(change) = shown.shape_change {
@@ -1515,6 +1519,13 @@ impl Capture {
             Some(v) => (v.cursor.is_some(), v.span.is_some()),
             None => (a.is_some(), self.state.selection.is_some()),
         };
+        // The trim just made, which Clear takes back before the marks.
+        let trim = self.last_trim.map(|c| {
+            let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+            let name = (typed.into_iter().find(|n| n.0 == c))
+                .map_or_else(|| self.channels[c].name.clone(), |n| n.1);
+            format!("Clear the trim of {name}")
+        });
         // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
         // panel's only line is the selection's.
         let copyable = cursor || (open && span);
@@ -1564,16 +1575,17 @@ impl Capture {
             }
             if ui
                 .add_enabled(
-                    cursor || span,
+                    cursor || span || trim.is_some(),
                     egui::Button::new("Clear").min_size(egui::vec2(button_width, height)),
                 )
-                .on_hover_text("Clear cursors and selection")
+                .on_hover_text(trim.as_deref().unwrap_or("Clear cursors and selection"))
                 .clicked()
             {
-                match view {
-                    // The view's own marks, which the graph clears as it takes the key (E4).
-                    Some(_) => self.press = Some(egui::Key::Escape),
-                    None => {
+                match (&view, &trim) {
+                    // The view's own marks, which the graph clears as it takes the key (E4), or the
+                    // trim just made, which it takes back.
+                    (Some(_), _) | (_, Some(_)) => self.press = Some(egui::Key::Escape),
+                    (None, None) => {
                         self.cursors.clear();
                         self.state.selection = None;
                     }

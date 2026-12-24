@@ -6,8 +6,8 @@
 use std::ops::Range;
 
 use egui::{
-    Align2, CursorIcon, Id, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    Align2, CursorIcon, Id, Key, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
+    Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -35,8 +35,9 @@ const EDGE: f32 = 8.0;
 /// The longest frame an edge scroll moves the window for, in seconds: a frame late moves it no
 /// further than this, as the web view's.
 const EDGE_FRAME: f32 = 0.1;
-/// The width a bar takes the pointer over, about its line.
-const BAR: f32 = 8.0;
+/// The width a bar takes the pointer over, outside what its channel keeps, so a press on the data
+/// is the plot's; the plot leaves as much at its right end for the bars there.
+pub(super) const BAR: f32 = 8.0;
 /// The opacity of a bar's line while nothing points at it and it hasn't the keys' focus, as the
 /// web view's.
 const BAR_REST: f32 = 0.55;
@@ -63,8 +64,13 @@ pub(super) enum ShapeDrag {
         from: f32,
         offset: i64,
     },
-    /// A bar's: its channel and the end of the kept span it sets.
-    Bar { channel: usize, end: End },
+    /// A bar's: its channel, the end of the kept span it sets, and what the channel kept when it
+    /// took hold.
+    Bar {
+        channel: usize,
+        end: End,
+        was: Option<(i64, i64)>,
+    },
     /// A group's grip's: its group, the pointer's x where it took hold and the tick under it then,
     /// and the group's alignment then.
     Head {
@@ -79,6 +85,16 @@ pub(super) enum ShapeDrag {
 pub(super) enum End {
     Start,
     End,
+}
+
+/// The trim a bar made last: its channel and end, what the channel kept before, and what it keeps.
+/// A keep the host has set since is past taking back.
+#[derive(Clone, Debug)]
+pub(super) struct LastTrim {
+    pub(super) channel: usize,
+    end: End,
+    was: Option<Range<i64>>,
+    now: Option<Range<i64>>,
 }
 
 /// What a group's grip reads of the frame: the rows laid out, the recording's facts, the answer
@@ -125,7 +141,7 @@ struct Shaped {
 }
 
 /// A bar at an end of a channel's kept span where the window shows it: that end, in the
-/// channel's own ticks, its x, and the rect it takes the pointer over.
+/// channel's own ticks, the x of its line, and the rect it takes the pointer over.
 struct Bar {
     end: End,
     own: i64,
@@ -279,11 +295,15 @@ impl Graph<'_> {
             .filter_map(|(end, own)| {
                 let x = view.x(own.saturating_add(d) as f64);
                 let shown = x >= rect.left() - 1.0 && x <= rect.right() + 1.0;
+                let (line, across) = match end {
+                    End::Start => (x - 1.0, x - BAR..=x),
+                    End::End => (x + 1.0, x..=x + BAR),
+                };
                 shown.then(|| Bar {
                     end,
                     own,
-                    x,
-                    rect: Rect::from_x_y_ranges(x - BAR / 2.0..=x + BAR / 2.0, rect.y_range()),
+                    x: line,
+                    rect: Rect::from_x_y_ranges(across, rect.y_range()),
                 })
             })
             .collect();
@@ -437,8 +457,9 @@ impl Graph<'_> {
     /// its focus, ← → move the channel a point's worth of ticks (`key_step`), ten with Shift, and
     /// ↑ ↓ its row. A bar's drag sets its end of the kept span, landing on the channel's own edge
     /// shown within `SNAP` points; with its focus, ← → move that end, and Home a start bar and End
-    /// an end bar to the data's own. While a drag holds a grip or a bar, the moves wait for its
-    /// let-go (`Memory::holding`). Each group's grip, on its first head band, comes before its
+    /// an end bar to the data's own. Escape there or on the `plot`, or pressed by the host, takes
+    /// back the trim just made: a drag, held still or let go of, or a run of keys. While a drag
+    /// holds a grip or a bar, the moves wait for its let-go (`Memory::holding`). Each group's grip, on its first head band, comes before its
     /// rows' grips (`head_grip`). What changed, and what the controls draw once the graph is
     /// drawn.
     #[expect(
@@ -448,7 +469,7 @@ impl Graph<'_> {
     pub(super) fn shape_controls(
         &mut self,
         ui: &Ui,
-        id: Id,
+        plot: &Response,
         layout: &Layout,
         facts: &Facts,
         held: Option<&Held>,
@@ -456,10 +477,14 @@ impl Graph<'_> {
         extent: Option<&Range<i64>>,
         memory: &mut Memory,
     ) -> (Option<ShapeChange>, Controls) {
+        let id = plot.id;
         let mut controls = Controls::default();
-        if self.shape.is_none() {
+        let Some(shape) = self.shape.as_deref() else {
+            memory.last_trim = None;
             return (None, controls);
-        }
+        };
+        (memory.last_trim).take_if(|t| shape.keep(t.channel) != t.now);
+        let mut left = plot.lost_focus();
         let channels = self.row_channels(layout);
         let rows = self.shaped_rows(layout, facts);
         let (pointer, origin, alt) = ui.input(|i| {
@@ -609,7 +634,12 @@ impl Graph<'_> {
                 ui.ctx().accesskit_node_builder(b.id, |node| {
                     node.set_value(format_interval(at, facts.timebase, step));
                 });
+                left |= b.lost_focus();
                 let mut to = None;
+                // What the channel kept before the change made now.
+                let mut was = (memory.last_trim.as_ref())
+                    .filter(|t| (t.channel, t.end) == (c, bar.end))
+                    .map_or_else(|| self.kept(c), |t| t.was.clone());
                 if b.has_focus() {
                     for (key, shift) in take_keys(ui, &BAR_KEYS) {
                         let by = key_step(view.per, shift, Ratio::ONE);
@@ -623,34 +653,46 @@ impl Graph<'_> {
                         };
                     }
                 }
-                if b.drag_started() {
+                // At its end too: a drag shorter than a click's reach lets go as a click, off the bar
+                // where the bar lies beside the pointer, which would take the focus.
+                if b.drag_started() || b.drag_stopped() {
                     b.request_focus();
                 }
                 if b.drag_started_by(PointerButton::Primary) {
                     memory.shape_drag = Some(ShapeDrag::Bar {
                         channel: c,
                         end: bar.end,
+                        was: self.kept(c).map(|k| (k.start, k.end)),
                     });
                     memory.holding = true;
                 }
                 if b.dragged_by(PointerButton::Primary)
-                    && let Some(ShapeDrag::Bar { channel, end }) = memory.shape_drag
+                    && let Some(ShapeDrag::Bar {
+                        channel,
+                        end,
+                        was: then,
+                    }) = memory.shape_drag
                     && (channel, end) == (c, bar.end)
                     && let Some(p) = pointer
                 {
                     dragging = true;
                     to = Some(self.bar_end(held, c, view.tick(p.x), view));
+                    was = then.map(|(from, to)| from..to);
                 }
                 if let Some(to) = to {
-                    let kept = (self.shape.as_deref())
-                        .and_then(|s| s.keep(c))
-                        .unwrap_or(span.clone());
+                    let kept = self.kept(c).unwrap_or(span.clone());
                     let keep = match bar.end {
                         End::Start => to..kept.end,
                         End::End => kept.start..to,
                     };
                     let keep = held_keep(keep, span.clone());
-                    if self.shape.as_deref().is_some_and(|s| s.keep(c) != keep) {
+                    if self.kept(c) != keep {
+                        memory.last_trim = (was != keep).then(|| LastTrim {
+                            channel: c,
+                            end: bar.end,
+                            was,
+                            now: keep.clone(),
+                        });
                         edits.push(Edit::Keep(c, keep));
                         trimmed = Some(c);
                     }
@@ -661,6 +703,17 @@ impl Graph<'_> {
                 let lit = b.hovered() || b.dragged() || (b.has_focus() && keyboard);
                 controls.bars.push((bar.rect, bar.x, lit));
             }
+        }
+        if moved.is_some() || aligned.is_some() {
+            memory.last_trim = None;
+        }
+        if memory.last_trim.is_some()
+            && self.escaped(ui, left)
+            && let Some(t) = memory.last_trim.take()
+        {
+            edits.push(Edit::Keep(t.channel, t.was));
+            trimmed = Some(t.channel);
+            dragging = false;
         }
         // A drag that ended, or whose control is gone, holds the moves no longer.
         if !dragging && memory.shape_drag.take().is_some() {
@@ -680,6 +733,18 @@ impl Graph<'_> {
             .or(trimmed.map(|channel| ShapeChange::Trimmed { channel }))
             .or(aligned.map(|group| ShapeChange::Aligned { group }));
         (change, controls)
+    }
+
+    /// What the shape keeps of `channel`'s own data; None for all of it.
+    fn kept(&self, channel: usize) -> Option<Range<i64>> {
+        self.shape.as_deref().and_then(|s| s.keep(channel))
+    }
+
+    /// Escape this frame, taken: pressed by the host, or by the reader where a control or the plot
+    /// `left` the focus for it.
+    fn escaped(&mut self, ui: &Ui, left: bool) -> bool {
+        let host = self.press.take_if(|k| *k == Key::Escape).is_some();
+        host || left && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
     }
 
     /// Each group's first head band, from the top: the one its grip goes on.
@@ -895,9 +960,10 @@ impl Graph<'_> {
                 painter.rect_stroke(rect, 4.0, Stroke::new(1.5, p.ink), StrokeKind::Outside);
             }
         }
+        let across = layout.plot.expand2(vec2(BAR, 0.0));
         let plot = ui
             .painter()
-            .with_clip_rect(layout.plot.intersect(ui.clip_rect()));
+            .with_clip_rect(across.intersect(ui.clip_rect()));
         for &(rect, x, lit) in &controls.bars {
             let ink = p.ink.gamma_multiply(if lit { 1.0 } else { BAR_REST });
             let line = [pos2(x, rect.top() + 2.0), pos2(x, rect.bottom() - 2.0)];

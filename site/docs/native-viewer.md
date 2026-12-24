@@ -300,16 +300,17 @@ before you save it as a recording.
 
 The plot and the list shape the capture together. Drag the grip at the left of a row's name sideways
 to move its channel in time, or up and down to move its row. Zoomed in far enough to show edges, an
-edge of it lands on another row's edge within a few pixels, unless you hold Alt. Drag the bar at
-either end of a channel's data to trim it, and the part left out fades. A focused grip takes ← and →
-to move its channel, Shift for ten times as far, and ↑ and ↓ to move its row. A focused bar takes ←
-and →, and Home on the start bar or End on the end bar keeps the channel's data from its start or to
-its end again. Time, at the end of a row, opens the channel's move and the span it keeps as fields,
-in ticks or as times such as `-40 ns`. They follow the grips and bars, and a time typed into one
-moves or trims the channel. Trim to the selection, on the bar under the toolbar, trims every channel
-to the span selected. A name typed for a channel shows in the plot, in the decoder dialog's channel
-choosers and in its words as you type it, and a channel you don't take leaves the plot. Take none,
-over the list, unticks every channel, and Take all ticks them again.
+edge of it lands on another row's edge within a few pixels, unless you hold Alt. Drag the bar
+outside either end of a channel's data to trim it, and the part left out fades. Escape, or Clear
+under the plot, takes back the trim you just made. A focused grip takes ← and → to move its channel,
+Shift for ten times as far, and ↑ and ↓ to move its row. A focused bar takes ← and →, and Home on
+the start bar or End on the end bar keeps the channel's data from its start or to its end again.
+Time, at the end of a row, opens the channel's move and the span it keeps as fields, in ticks or as
+times such as `-40 ns`. They follow the grips and bars, and a time typed into one moves or trims the
+channel. Trim to the selection, on the bar under the toolbar, trims every channel to the span
+selected. A name typed for a channel shows in the plot, in the decoder dialog's channel choosers and
+in its words as you type it, and a channel you don't take leaves the plot. Take none, over the list,
+unticks every channel, and Take all ticks them again.
 
 ### Saving it
 
