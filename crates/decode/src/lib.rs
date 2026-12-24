@@ -33,9 +33,8 @@ pub use host::{
     Seek, Source, SourceError, Stats, StopReason, StoppedAt, Window, WindowId, citation,
 };
 pub use output::{
-    BitBytes, Cause, Cut, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS,
-    MAX_LINKS, MAX_TEXT, Need, Observation, Op, Reason, Ref, Role, SeqId, Span, Status, Tick,
-    Value,
+    BitBytes, Cause, Cut, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_FIELDS, MAX_LINKS,
+    MAX_TEXT, Need, Observation, Reason, Ref, Role, SeqId, Span, Status, Tick, Value,
 };
 pub use schema::{
     CONTRACT, Contract, Decimal, Definition, ElementType, FieldDecl, FieldType, Find, InputDecl,

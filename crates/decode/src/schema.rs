@@ -1,12 +1,10 @@
 //! What a decoder declares: its name and versions, and the schema its output keeps to. A schema is
 //! data: a decoder built into tickwave declares one statically through borrowed names, and one
 //! loaded at run time hands one over owned. The host checks it when the decoder is added, then
-//! every operation against it.
+//! every item against it.
 
 use crate::Mode;
 use crate::output::{FieldId, Id, KindId, LinkId, Ref, Value};
-#[cfg(feature = "record")]
-use crate::output::{Op, Status};
 use crate::store::Item;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
@@ -1423,7 +1421,7 @@ pub enum SchemaError {
     OutputField { setting: Name, field: Name },
 }
 
-/// An operation its analysis's schema does not allow.
+/// What of an item its analysis's schema does not allow.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Mismatch {
@@ -1502,7 +1500,7 @@ fn at_most(len: usize, most: usize, what: &'static str) -> Result<(), SchemaErro
     Ok(())
 }
 
-/// A schema's names resolved to indices, for checking operations without comparing strings.
+/// A schema's names resolved to indices, for checking items without comparing strings.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Resolved {
     /// Each kind's allowed parents.
@@ -1949,128 +1947,6 @@ impl Schema {
                     return Err(over(&f.name));
                 }
                 _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "record")]
-    fn check_value(kind: &KindDecl, field: u16, value: &Value) -> bool {
-        let Some(f) = kind.fields.get(usize::from(field)) else {
-            return false;
-        };
-        match (value, &f.ty) {
-            (Value::Unknown { .. }, _) => true,
-            (Value::Phase, FieldType::Phase) | (Value::Bool(_), FieldType::Bool) => true,
-            (Value::Word { value, bits }, FieldType::Word { bits: b }) => {
-                *bits == *b && (*b >= 64 || value >> b == 0)
-            }
-            (Value::Name(n), FieldType::Name(list)) => usize::from(*n) < list.len(),
-            (Value::Text(t), FieldType::Text { max }) => t.len() <= *max,
-            (Value::Bits { bits, .. }, FieldType::Bits { max }) => bits <= max,
-            _ => false,
-        }
-    }
-
-    /// Checks one operation against the schema. It needs nothing but the operation: the kind
-    /// travels in the item's id.
-    #[cfg(feature = "record")]
-    pub(crate) fn check(&self, r: &Resolved, op: &Op) -> Result<(), Mismatch> {
-        let id: &Id = op.id();
-        let k = id.kind;
-        let kind = self.kind(k).ok_or(Mismatch::Kind(k))?;
-        let ki = usize::from(k.0);
-        match op {
-            Op::Open { parent, .. } => {
-                if let Some(p) = parent
-                    && !r.parents.get(ki).is_some_and(|ps| ps.contains(&p.kind))
-                {
-                    return Err(Mismatch::Parent {
-                        kind: k,
-                        parent: p.kind,
-                    });
-                }
-            }
-            Op::Set {
-                field,
-                value,
-                span,
-                driver,
-                ..
-            } => {
-                let f = field.0;
-                if usize::from(f) >= kind.fields.len() {
-                    return Err(Mismatch::Field { kind: k, field: f });
-                }
-                if !Self::check_value(kind, f, value) {
-                    return Err(Mismatch::Type { kind: k, field: f });
-                }
-                if let Value::Unknown { reason, needs } = value {
-                    if usize::from(reason.0) >= self.reasons.len() {
-                        return Err(Mismatch::Reason(reason.0));
-                    }
-                    if let Some(n) = needs
-                        && usize::from(n.0) >= self.needs.len()
-                    {
-                        return Err(Mismatch::Need(n.0));
-                    }
-                }
-                if (matches!(value, Value::Phase) || driver.is_some()) && span.is_none() {
-                    return Err(Mismatch::Unspanned { kind: k, field: f });
-                }
-                if let Some(role) = driver
-                    && usize::from(role.0) >= self.roles.len()
-                {
-                    return Err(Mismatch::Role(role.0));
-                }
-            }
-            Op::Extend { seq, elements, .. } => {
-                let s = kind
-                    .sequences
-                    .get(usize::from(seq.0))
-                    .ok_or(Mismatch::Sequence {
-                        kind: k,
-                        seq: seq.0,
-                    })?;
-                let most = match &s.element {
-                    ElementType::Bit => 1,
-                    ElementType::Name(list) => list.len().saturating_sub(1),
-                };
-                if let Some(e) = elements.iter().find(|e| usize::from(e.value) > most) {
-                    return Err(Mismatch::Element {
-                        kind: k,
-                        seq: seq.0,
-                        value: e.value,
-                    });
-                }
-            }
-            Op::Link { link, other, .. } => {
-                let to = r
-                    .links
-                    .get(ki)
-                    .and_then(|ls| ls.get(usize::from(link.0)))
-                    .ok_or(Mismatch::Link {
-                        kind: k,
-                        link: link.0,
-                    })?;
-                let target = match other {
-                    Ref::Own(o) => (false, o.kind),
-                    Ref::Upstream(o) => (true, o.kind),
-                };
-                if !to.contains(&target) {
-                    return Err(Mismatch::LinkTarget {
-                        kind: k,
-                        link: link.0,
-                        to: *other,
-                    });
-                }
-            }
-            Op::Close { status, .. } => {
-                if let Status::Incomplete(c) = status
-                    && usize::from(c.0) >= self.causes.len()
-                {
-                    return Err(Mismatch::Cause(c.0));
-                }
             }
         }
         Ok(())

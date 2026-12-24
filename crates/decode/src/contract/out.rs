@@ -210,13 +210,12 @@ impl Batch {
     pub(crate) fn put_back<'v>(
         &mut self,
         k: usize,
-        fields: impl Iterator<Item = (FieldId, Val<'v>, Option<Span>)>,
+        fields: impl Iterator<Item = (FieldId, Val<'v>, Option<Span>, Option<Role>)>,
         links: &[(LinkId, Ref)],
     ) {
         let mut earlier = (Range::default(), Range::default());
-        for (field, value, span) in fields {
+        for (field, value, span, driver) in fields {
             let value = self.hold(value);
-            let driver = None;
             let rec = FieldRec {
                 field,
                 value,

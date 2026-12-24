@@ -6,7 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use escapement_tickwave_decode::{Id, KindDecl, KindId, Op, Schema, Span, Status, Store, Tick};
+use escapement_tickwave_decode::contract::{Out, Val};
+use escapement_tickwave_decode::{FieldId, Id, KindDecl, KindId, Role, Schema, Span, Store, Tick};
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, sessions, swd};
 use escapement_tickwave_egui::track::{Density, Kept, Labels, Track, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
@@ -64,6 +65,25 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
     );
 }
 
+/// A store of what `f` gives of `schema`, every item kept.
+fn given(schema: &Schema, f: impl FnOnce(&mut Out<'_>)) -> Store {
+    let mut store = Store::with_keep(vec![Span {
+        start: Tick::MIN,
+        end: Tick::MAX,
+    }]);
+    store.fill(schema, None, f).unwrap();
+    store
+}
+
+/// A store of `items`: (kind, start, end).
+fn stored(schema: &Schema, items: impl IntoIterator<Item = (u16, Tick, Tick)>) -> Store {
+    given(schema, |out| {
+        for (kind, start, end) in items {
+            out.item(KindId(kind), start).close(end);
+        }
+    })
+}
+
 /// The boxes and overflow marks a track draws, counted from the shapes egui paints. `items` are
 /// (kind, start, end).
 fn drawn(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (usize, usize, f32) {
@@ -73,27 +93,7 @@ fn drawn(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (usize, usize, f32) {
 
 /// The boxes a track draws, the count of its overflow marks, and its height.
 fn boxes(schema: &Schema, items: &[(u16, Tick, Tick)]) -> (Vec<egui::Rect>, usize, f32) {
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    for &(kind, start, end) in items {
-        let id = Id::new(KindId(kind), start);
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start,
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-    }
+    let store = stored(schema, items.iter().copied());
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(schema, store.items(), &map, |_| false);
@@ -264,34 +264,15 @@ fn a_long_or_open_item_from_far_before_the_window_still_draws_beside_the_short_o
         KindDecl::new("open").with_row(1),
         KindDecl::new("short").with_row(2),
     ]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    let mut ops = vec![];
-    let open = |id, start| Op::Open {
-        id,
-        parent: None,
-        start,
-    };
-    let close = |id, end| Op::Close {
-        cut: None,
-        id,
-        end,
-        status: Status::Complete,
-    };
-    let long = Id::new(KindId(0), 0);
-    ops.extend([open(long, 0), close(long, 200_000)]);
-    ops.push(open(Id::new(KindId(1), 50_000), 50_000));
     let mut short = 0;
-    for start in (10..200_000).step_by(20) {
-        let id = Id::new(KindId(2), start);
-        ops.extend([open(id, start), close(id, start + 15)]);
-        short += usize::from(start < 101_000 && start + 15 >= 100_000);
-    }
-    for chunk in ops.chunks(1024) {
-        store.apply_batch(chunk, 8).unwrap();
-    }
+    let store = given(&schema, |out| {
+        out.item(KindId(0), 0).close(200_000);
+        out.item(KindId(1), 50_000);
+        for start in (10..200_000).step_by(20) {
+            out.item(KindId(2), start).close(start + 15);
+            short += usize::from(start < 101_000 && start + 15 >= 100_000);
+        }
+    });
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
     let labels = Labels::default();
@@ -358,31 +339,11 @@ fn a_long_or_open_item_from_far_before_the_window_still_draws_beside_the_short_o
 
 #[test]
 fn a_density_over_items_either_side_of_zero_is_built_and_drawn() {
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    let mut n = 0;
-    for start in (-100_000..100_000).step_by(20) {
-        let id = Id::new(KindId(0), start);
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start,
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end: start + 10,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-        n += 1;
-    }
-    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let starts = (-100_000..100_000).step_by(20);
+    let n = starts.clone().count() as u64;
     let schema = Schema::new(vec![KindDecl::new("a")]);
+    let store = stored(&schema, starts.map(|t| (0, t, t + 10)));
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
     assert_eq!(density.items(), n);
     // Zoomed out across zero, as density bins.
@@ -432,37 +393,20 @@ fn a_wire_is_painted_by_its_parts_only_where_the_track_draws_their_items_apart()
         escapement_tickwave_decode::field("p", escapement_tickwave_decode::FieldType::Phase),
     ])])
     .with_roles(["probe"]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    for start in (0..100_000).step_by(100) {
-        let id = Id::new(KindId(0), start);
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start,
-            },
-            Op::Set {
-                id,
-                field: escapement_tickwave_decode::FieldId(0),
-                value: escapement_tickwave_decode::Value::Phase,
-                span: Some(Span {
+    let store = given(&schema, |out| {
+        for start in (0..100_000).step_by(100) {
+            let mut item = out.item(KindId(0), start);
+            let (over, probe) = (
+                Span {
                     start,
                     end: start + 50,
-                }),
-                driver: Some(escapement_tickwave_decode::Role(0)),
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end: start + 100,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-    }
+                },
+                Role(0),
+            );
+            item.driven(FieldId(0), Val::Phase, over, probe);
+            item.close(start + 100);
+        }
+    });
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
     let paints = |window: std::ops::Range<i64>, width: f32| {
@@ -499,27 +443,7 @@ fn shapes_on(
     lit: Option<Span>,
 ) -> Vec<egui::Shape> {
     let schema = Schema::new(vec![KindDecl::new("a")]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    for &(kind, start, end) in items {
-        let id = Id::new(KindId(kind), start);
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start,
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-    }
+    let store = stored(&schema, items.iter().copied());
     let mut shown = Shown::new(window, 0.0..500.0);
     shown.grid = grid;
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
@@ -647,7 +571,7 @@ fn a_provisional_windows_items_draw_pale_with_dashed_outlines() {
 /// The texts a track over one item of kind `a`, its field `parity` set to `ok` over `part`, draws
 /// with `labels`, its parts row shown.
 fn texts(labels: Labels, part: (Tick, Tick)) -> Vec<String> {
-    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label, Value};
+    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label};
     let schema = Schema::new(vec![
         KindDecl::new("a")
             .with_fields(vec![
@@ -656,35 +580,12 @@ fn texts(labels: Labels, part: (Tick, Tick)) -> Vec<String> {
             ])
             .with_labels(vec![Label::default().text("parity ").field(FieldId(0))]),
     ]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    let id = Id::new(KindId(0), 100);
-    let ops = [
-        Op::Open {
-            id,
-            parent: None,
-            start: 100,
-        },
-        Op::Set {
-            id,
-            field: FieldId(0),
-            value: Value::Name(0),
-            span: Some(Span {
-                start: part.0,
-                end: part.1,
-            }),
-            driver: None,
-        },
-        Op::Close {
-            cut: None,
-            id,
-            end: 900,
-            status: Status::Complete,
-        },
-    ];
-    store.apply_batch(&ops, 8).unwrap();
+    let store = given(&schema, |out| {
+        let mut item = out.item(KindId(0), 100);
+        let (start, end) = part;
+        item.part(FieldId(0), Val::Name(0), Span { start, end });
+        item.close(900);
+    });
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -754,27 +655,7 @@ fn a_part_too_narrow_for_its_fields_name_shows_the_short_name_it_declares() {
 fn click(at: egui::Pos2, selected: Option<Id>) -> (Option<Id>, Vec<egui::Stroke>) {
     let items = [(0, 100, 300), (0, 400, 600)];
     let schema = Schema::new(vec![KindDecl::new("a")]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    for &(kind, start, end) in &items {
-        let id = Id::new(KindId(kind), start);
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start,
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-    }
+    let store = stored(&schema, items);
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -1005,25 +886,7 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
                 Label::default().text("read"),
             ]),
     ]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    let id = Id::new(KindId(0), 100);
-    let ops = [
-        Op::Open {
-            id,
-            parent: None,
-            start: 100,
-        },
-        Op::Close {
-            cut: None,
-            id,
-            end: 900,
-            status: Status::Complete,
-        },
-    ];
-    store.apply_batch(&ops, 8).unwrap();
+    let store = stored(&schema, [(0, 100, 900)]);
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -1069,7 +932,7 @@ fn a_label_naming_a_field_the_item_lacks_gives_way_to_the_next() {
 #[test]
 fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
     use escapement_tickwave_decode::{
-        FieldDecl, FieldId, FieldType, Label, LinkDecl, LinkId, LinkTo, Ref, Value,
+        FieldDecl, FieldId, FieldType, Label, LinkDecl, LinkId, LinkTo, Ref,
     };
     let schema = Schema::new(vec![
         KindDecl::new("group").with_fields(vec![FieldDecl::new("n", FieldType::Word { bits: 8 })]),
@@ -1088,50 +951,17 @@ fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
     ])
     .with_rows(["groups", "members"]);
     let drawn = |closed: bool| {
-        let mut store = Store::with_keep(vec![Span {
-            start: Tick::MIN,
-            end: Tick::MAX,
-        }]);
-        let (g, m) = (Id::new(KindId(0), 50), Id::new(KindId(1), 100));
-        let mut ops = vec![
-            Op::Open {
-                id: g,
-                parent: None,
-                start: 50,
-            },
-            Op::Set {
-                id: g,
-                field: FieldId(0),
-                value: Value::Word { value: 2, bits: 8 },
-                span: None,
-                driver: None,
-            },
-            Op::Open {
-                id: m,
-                parent: None,
-                start: 100,
-            },
-            Op::Link {
-                id: m,
-                link: LinkId(0),
-                other: Ref::Own(g),
-            },
-            Op::Close {
-                cut: None,
-                id: m,
-                end: 900,
-                status: Status::Complete,
-            },
-        ];
-        if closed {
-            ops.push(Op::Close {
-                cut: None,
-                id: g,
-                end: 950,
-                status: Status::Complete,
-            });
-        }
-        store.apply_batch(&ops, 8).unwrap();
+        let store = given(&schema, |out| {
+            let mut group = out.item(KindId(0), 50);
+            let g = group.set(FieldId(0), Val::Word(2)).id();
+            match closed {
+                true => _ = group.close(950),
+                false => drop(group),
+            }
+            let mut member = out.item(KindId(1), 100);
+            member.link(LinkId(0), Ref::Own(g));
+            member.close(900);
+        });
         let shown = Shown::new(0..1000, 0.0..500.0);
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
         let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -1183,7 +1013,7 @@ fn a_label_reads_a_linked_items_field_once_that_item_has_closed() {
 fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label, Reason, Value};
+    use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, Label, Reason};
     let schema = Schema::new(vec![
         KindDecl::new("a")
             .with_fields(vec![FieldDecl::new("value", FieldType::Word { bits: 8 })])
@@ -1191,63 +1021,18 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
                 Label::default().text("value ").field(FieldId(0)),
                 Label::default().text("v"),
             ]),
-    ]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    // 4 points wide at 2 ticks a point: too narrow for either label.
-    let id = Id::new(KindId(0), 100);
-    let ops = [
-        Op::Open {
-            id,
-            parent: None,
-            start: 100,
-        },
-        Op::Set {
-            id,
-            field: FieldId(0),
-            value: Value::Word {
-                value: 0x2A,
-                bits: 8,
-            },
-            span: None,
-            driver: None,
-        },
-        Op::Close {
-            cut: None,
-            id,
-            end: 108,
-            status: Status::Complete,
-        },
-    ];
-    store.apply_batch(&ops, 8).unwrap();
-    // A second box, whose value is not known: a heading would pass its first label over.
-    let unsure = Id::new(KindId(0), 300);
-    let ops = [
-        Op::Open {
-            id: unsure,
-            parent: None,
-            start: 300,
-        },
-        Op::Set {
-            id: unsure,
-            field: FieldId(0),
-            value: Value::Unknown {
-                reason: Reason(0),
-                needs: None,
-            },
-            span: None,
-            driver: None,
-        },
-        Op::Close {
-            cut: None,
-            id: unsure,
-            end: 308,
-            status: Status::Complete,
-        },
-    ];
-    store.apply_batch(&ops, 8).unwrap();
+    ])
+    .with_reasons(["not seen"]);
+    let store = given(&schema, |out| {
+        // 4 points wide at 2 ticks a point: too narrow for either label.
+        let mut item = out.item(KindId(0), 100);
+        item.set(FieldId(0), Val::Word(0x2A));
+        item.close(108);
+        // A second box, whose value is not known: a heading would pass its first label over.
+        let mut unsure = out.item(KindId(0), 300);
+        unsure.set(FieldId(0), Reason(0));
+        unsure.close(308);
+    });
     let shown = Shown::new(0..1000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -1306,28 +1091,13 @@ fn resting_the_pointer_on_a_box_gives_its_label_start_and_length() {
 /// anchored at its start but item 2000's, anchored a tick after.
 fn selection_ticks(selected: Id, provisional: bool) -> Vec<(f32, egui::Color32)> {
     let schema = Schema::new(vec![KindDecl::new("a")]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    for k in 0..5000 {
-        let (start, end) = (2 * k, 2 * k + 1);
-        let id = Id::new(KindId(0), if k == 2000 { start + 1 } else { start });
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start,
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-    }
+    let store = given(&schema, |out| {
+        for k in 0..5000 {
+            let (start, end) = (2 * k, 2 * k + 1);
+            let anchor = if k == 2000 { start + 1 } else { start };
+            out.anchored(KindId(0), start, anchor).close(end);
+        }
+    });
     let shown = Shown::new(0..10_000, 0.0..500.0);
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -1419,25 +1189,7 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
     let drawn = |room: f32| {
         // 2 ticks a point: a box `room` and its padding wide.
         let ticks = ((room + 6.0) * 2.0).round() as Tick;
-        let mut store = Store::with_keep(vec![Span {
-            start: Tick::MIN,
-            end: Tick::MAX,
-        }]);
-        let id = Id::new(KindId(0), 100);
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start: 100,
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end: 100 + ticks,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
+        let store = stored(&schema, [(0, 100, 100 + ticks)]);
         let shown = Shown::new(0..1000, 0.0..500.0);
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
         let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -1486,24 +1238,7 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
 /// lanes kept from window to window; without, each laid afresh.
 fn panned(mut kept: Option<&mut Kept>) -> BTreeMap<Tick, Vec<usize>> {
     let schema = Schema::new(vec![KindDecl::new("frame").with_lanes(2)]);
-    let mut store = Store::with_keep(vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]);
-    for start in (0..40).map(|i| i * 90) {
-        let id = Id::new(KindId(0), start);
-        let (parent, end, status) = (None, start + 100, Status::Complete);
-        let ops = [
-            Op::Open { id, parent, start },
-            Op::Close {
-                cut: None,
-                id,
-                end,
-                status,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-    }
+    let store = stored(&schema, (0..40).map(|i| (0, i * 90, i * 90 + 100)));
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, |_| false);
     let labels = Labels::default();

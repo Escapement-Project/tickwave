@@ -574,7 +574,8 @@ impl Found {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::{FieldType, KindDecl, LinkDecl, LinkTo, Op, Span, Status};
+    use escapement_tickwave_decode::contract::{Out, Val};
+    use escapement_tickwave_decode::{FieldType, KindDecl, LinkDecl, LinkTo, Span};
     use std::collections::BTreeSet;
 
     /// A small generator, so the cases repeat.
@@ -604,8 +605,23 @@ mod tests {
                 "of",
                 vec![LinkTo::Upstream(escapement_tickwave_decode::name("x"))],
             )]),
-            KindDecl::new("c"),
+            KindDecl::new("c").with_fields(vec![escapement_tickwave_decode::FieldDecl::new(
+                "b",
+                FieldType::Bits { max: 64 },
+            )]),
         ])
+        .with_reasons(["a reason"])
+        .with_causes(["a cause"])
+    }
+
+    /// The schema of what the items of kind b link to.
+    fn upstream() -> Schema {
+        Schema::new(vec![KindDecl::new("x")])
+    }
+
+    /// Has `store` take what `f` gives of `schema`.
+    fn give(store: &mut Store, f: impl FnOnce(&mut Out<'_>)) -> bool {
+        store.fill(&schema(), Some(&upstream()), f).is_ok()
     }
 
     /// Does one random thing to `store`: opens an item, sets its bytes or a link, or closes it
@@ -624,12 +640,7 @@ mod tests {
             let Some(id) = dropped.pop() else {
                 return;
             };
-            let open_again = Op::Open {
-                id,
-                parent: None,
-                start: id.anchor,
-            };
-            if store.apply_batch(&[open_again], 64).is_ok() {
+            if give(store, |out| drop(out.item(id.kind, id.anchor))) {
                 open.push(id);
             }
             return;
@@ -638,79 +649,45 @@ mod tests {
             *at += 1 + rng.below(3) as Tick;
             // Now and then an anchor behind the others.
             let anchor = if rng.below(8) == 0 { *at - 40 } else { *at };
-            let id = Id {
-                anchor,
-                kind: KindId(rng.below(3) as u16),
-                disc: rng.below(4) as u32,
-            };
+            let id = Id::new(KindId(rng.below(3) as u16), anchor);
             let start = anchor - rng.below(3) as Tick;
-            if store
-                .apply_batch(
-                    &[Op::Open {
-                        id,
-                        parent: None,
-                        start,
-                    }],
-                    64,
-                )
-                .is_ok()
-            {
+            if give(store, |out| drop(out.anchored(id.kind, start, anchor))) {
                 open.push(id);
             }
             return;
         }
         let k = rng.below(open.len() as u64) as usize;
         let id = open[k];
-        let unknown = Value::Unknown {
-            reason: escapement_tickwave_decode::Reason(0),
-            needs: None,
-        };
-        let op = match (pick, id.kind.0) {
-            // A value not known makes an open item a condition.
-            (4..=5, 0 | 2) if rng.below(4) == 0 => Op::Set {
-                id,
-                field: FieldId(0),
-                value: unknown,
-                span: None,
-                driver: None,
-            },
-            (4..=5, 0) => {
-                let n = rng.below(4) as usize;
-                let bytes = (0..n)
-                    .map(|_| [b'\r', b'\n', b'q', 0x15][rng.below(4) as usize])
-                    .collect();
-                Op::Set {
-                    id,
-                    field: FieldId(0),
-                    value: Value::Bits {
-                        bits: 8 * n as u32,
-                        bytes,
-                    },
-                    span: None,
-                    driver: None,
+        let close = !matches!((pick, id.kind.0), (4..=5, _));
+        let done = give(store, |out| {
+            let mut item = out.again(id);
+            match id.kind.0 {
+                _ if close => {
+                    let end = *at + rng.below(5) as Tick;
+                    match rng.below(3) {
+                        0 => item.incomplete(end, escapement_tickwave_decode::Cause(0)),
+                        _ => item.close(end),
+                    };
+                }
+                1 => {
+                    let of = Id::new(KindId(0), rng.below(200) as Tick);
+                    item.link(LinkId(0), Ref::Upstream(of));
+                }
+                // A value not known makes an open item a condition.
+                _ if rng.below(4) == 0 => {
+                    item.set(FieldId(0), escapement_tickwave_decode::Reason(0));
+                }
+                _ => {
+                    let n = rng.below(4) as usize;
+                    let bytes: Vec<u8> = (0..n)
+                        .map(|_| [b'\r', b'\n', b'q', 0x15][rng.below(4) as usize])
+                        .collect();
+                    let bits = Val::Bits(&bytes, 8 * n as u32);
+                    item.set(FieldId(0), bits);
                 }
             }
-            (4..=5, 1) => Op::Link {
-                id,
-                link: LinkId(0),
-                other: Ref::Upstream(Id::new(KindId(0), rng.below(200) as Tick)),
-            },
-            _ => {
-                let status = if rng.below(3) == 0 {
-                    Status::Incomplete(escapement_tickwave_decode::Cause(0))
-                } else {
-                    Status::Complete
-                };
-                Op::Close {
-                    cut: None,
-                    id,
-                    end: *at + rng.below(5) as Tick,
-                    status,
-                }
-            }
-        };
-        let close = matches!(op, Op::Close { .. });
-        if store.apply_batch(&[op], 64).is_ok() && close {
+        });
+        if done && close {
             open.swap_remove(k);
             if !store.items().contains_key(&id) {
                 dropped.push(id);
@@ -823,24 +800,10 @@ mod tests {
     #[test]
     fn a_byte_that_doesnt_print_shows_as_its_escape() {
         let mut store = Store::with_keep(vec![Span { start: 0, end: 10 }]);
-        let id = Id::new(KindId(0), 1);
         let bytes = b"a\tb\r\n\r\x1b\0";
-        let set = Op::Set {
-            id,
-            field: FieldId(0),
-            value: Value::Bits {
-                bytes: bytes[..].into(),
-                bits: 64,
-            },
-            span: None,
-            driver: None,
-        };
-        let open = Op::Open {
-            id,
-            parent: None,
-            start: 1,
-        };
-        store.apply_batch(&[open, set], 1).unwrap();
+        assert!(give(&mut store, |out| {
+            out.item(KindId(0), 1).set(FieldId(0), Val::Bits(bytes, 64));
+        }));
         let lines = joined(&store, &schema());
         let text: Vec<&str> = lines.iter().map(|l| l.2.as_str()).collect();
         assert_eq!(text, ["a\\tb\\n", "\\r\\x1b\\x00"]);
@@ -944,33 +907,24 @@ mod tests {
                 end: Tick::MAX,
             }])
         };
-        let open_closed = |id: Id, link: Option<Id>| {
-            let mut ops = vec![Op::Open {
-                id,
-                parent: None,
-                start: id.anchor,
-            }];
-            ops.extend(link.map(|read| Op::Link {
-                id,
-                link: LinkId(0),
-                other: Ref::Upstream(read),
-            }));
-            ops.push(Op::Close {
-                cut: None,
-                id,
-                end: id.anchor + 1,
-                status: Status::Complete,
-            });
-            ops
-        };
         let read = Id::new(KindId(0), 5);
         let mut up = all();
-        up.apply_batch(&open_closed(read, None), 8).unwrap();
+        up.fill(&schema, None, |out| {
+            out.item(KindId(0), 5).close(6);
+        })
+        .unwrap();
+        let to = LinkDecl::new("of", vec![LinkTo::Upstream("x".into())]);
+        let stacks = Schema::new(vec![KindDecl::new("reader").with_links(vec![to])]);
         let mut stacked = all();
-        for k in 0..33 {
-            let ops = open_closed(Id::new(KindId(0), 10 + k), Some(read));
-            stacked.apply_batch(&ops, 8).unwrap();
-        }
+        stacked
+            .fill(&stacks, Some(&schema), |out| {
+                for k in 0..33 {
+                    let mut reader = out.item(KindId(0), 10 + k);
+                    reader.link(LinkId(0), Ref::Upstream(read));
+                    reader.close(11 + k);
+                }
+            })
+            .unwrap();
         let mut indexes = [Index::default(), Index::default()];
         indexes[0].step(&up, &schema, false, READ_AT_MOST);
         indexes[1].step(&stacked, &schema, true, READ_AT_MOST);
@@ -996,47 +950,31 @@ mod tests {
 #[cfg(test)]
 mod cost {
     use super::*;
-    use escapement_tickwave_decode::{FieldDecl, FieldType, KindDecl, Op, Span, Status};
+    use escapement_tickwave_decode::contract::Val;
+    use escapement_tickwave_decode::{FieldDecl, FieldType, KindDecl, LinkDecl, LinkTo, Span};
 
-    /// `n` items of one kind, each with a byte of text or a link upstream where asked.
-    fn store(n: i64, text: bool, link: bool) -> Store {
+    /// `n` items of `schema`'s one kind, each with a byte of text or a link upstream where asked.
+    fn store(schema: &Schema, n: i64, text: bool, link: bool) -> Store {
         let mut s = Store::with_keep(vec![Span {
             start: 0,
             end: Tick::MAX,
         }]);
-        for k in 0..n {
-            let id = Id::new(KindId(0), k * 1000);
-            let mut ops = vec![Op::Open {
-                id,
-                parent: None,
-                start: k * 1000,
-            }];
-            if text {
-                ops.push(Op::Set {
-                    id,
-                    field: FieldId(0),
-                    value: Value::Word {
-                        value: u64::from(b'a' + (k % 26) as u8),
-                        bits: 8,
-                    },
-                    span: None,
-                    driver: None,
-                });
-            }
-            if link {
-                ops.push(Op::Link {
-                    id,
-                    link: LinkId(0),
-                    other: Ref::Upstream(Id::new(KindId(0), k * 1000)),
-                });
-            }
-            ops.push(Op::Close {
-                cut: None,
-                id,
-                end: k * 1000 + 800,
-                status: Status::Complete,
-            });
-            s.apply_batch(&ops, 8).unwrap();
+        let up = Schema::new(vec![KindDecl::new("x")]);
+        for from in (0..n).step_by(1 << 10) {
+            s.fill(schema, Some(&up), |out| {
+                for k in from..n.min(from + (1 << 10)) {
+                    let mut item = out.item(KindId(0), k * 1000);
+                    if text {
+                        item.set(FieldId(0), Val::Word(u64::from(b'a' + (k % 26) as u8)));
+                    }
+                    if link {
+                        let of = Id::new(KindId(0), k * 1000);
+                        item.link(LinkId(0), Ref::Upstream(of));
+                    }
+                    item.close(k * 1000 + 800);
+                }
+            })
+            .unwrap();
         }
         s
     }
@@ -1045,7 +983,8 @@ mod cost {
     #[ignore = "a measurement"]
     fn reading_cost_per_id() {
         let n = 1 << 20;
-        let plain = Schema::new(vec![KindDecl::new("x")]);
+        let to = LinkDecl::new("of", vec![LinkTo::Upstream("x".into())]);
+        let plain = Schema::new(vec![KindDecl::new("x").with_links(vec![to])]);
         let texted = Schema::new(vec![
             KindDecl::new("x")
                 .with_fields(vec![FieldDecl::new("d", FieldType::Word { bits: 8 })])
@@ -1056,7 +995,7 @@ mod cost {
             ("text", &texted, true, false),
             ("stacked, one link", &plain, false, true),
         ] {
-            let s = store(n, text, link);
+            let s = store(schema, n, text, link);
             let mut index = Index::default();
             let t = std::time::Instant::now();
             let mut frames = 0;

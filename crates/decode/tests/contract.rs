@@ -1794,6 +1794,98 @@ fn a_checkpoint_kept_as_data_says_where_its_input_stands_once() {
     assert!(matches!(e.err(), Some(CheckpointError::Broken(_))));
 }
 
+/// An item that a file gives is held to the schema and to its own times, as one a decoder gives is.
+#[cfg(feature = "record")]
+#[test]
+fn an_item_read_back_as_data_is_held_to_its_schema() {
+    use escapement_tickwave_view::format::decode_record as rec;
+    let mut h = Host::default();
+    let lines = vec![clock(100, &[])];
+    let a = wire(
+        &mut h,
+        Wrongs::definition(),
+        run::frames::<Wrongs>(),
+        lines,
+        3,
+        99,
+    )
+    .unwrap();
+    h.run_until(|h| h.consumed(a) > 300).unwrap();
+    let (consumed, observed, data) = h.checkpoint_data(a).unwrap();
+    let id = |kind: KindId, anchor| rec::Id {
+        anchor,
+        kind: kind.0,
+        disc: 0,
+    };
+    let field = |field: FieldId, value, end| rec::Field {
+        field: field.0,
+        value,
+        span: Some((consumed, end)),
+        driver: Some(0),
+    };
+    let (bits, value) = (8, 7);
+    let end = consumed + 10;
+    let whole = rec::Item {
+        id: id(FRAME, consumed + 1),
+        start: consumed,
+        parent: None,
+        state: rec::ItemState::Closed {
+            end,
+            cause: Some(0),
+        },
+        fields: vec![field(V, rec::Value::Word { bits, value }, end)],
+        links: vec![],
+    };
+    type Change<'a> = &'a dyn Fn(&mut rec::Item);
+    let taken = |change: Change<'_>| {
+        let (mut item, mut data) = (whole.clone(), data.clone());
+        change(&mut item);
+        data.analyses[0].items.push(item);
+        h.checkpoint_from_data(a, consumed, observed, &data)
+    };
+    assert!(taken(&|_| {}).is_ok());
+    let link = |link, to| rec::Link {
+        link,
+        upstream: false,
+        id: id(to, 10),
+    };
+    let ends = |end, cause| rec::ItemState::Closed { end, cause };
+    let breaks: [(&str, Change<'_>); 14] = [
+        ("anchor", &|i| i.id.anchor = consumed - 1),
+        ("no kind", &|i| i.id.kind = 9),
+        ("for parent", &|i| i.parent = Some(id(CHILD, 10))),
+        ("no field", &|i| i.fields[0].field = 9),
+        ("set before", &|i| i.fields.push(i.fields[0].clone())),
+        ("does not take", &|i| {
+            i.fields[0].value = rec::Value::Flag(true)
+        }),
+        // A value the field takes, spelt as wider than it is.
+        ("does not take", &|i| {
+            i.fields[0].value = rec::Value::Word { bits: 9, value }
+        }),
+        ("no role", &|i| i.fields[0].driver = Some(9)),
+        ("starts before its item", &|i| {
+            i.fields[0].span = Some((consumed - 1, end))
+        }),
+        ("no link", &|i| i.links.push(link(9, FRAME))),
+        ("link", &|i| i.links.push(link(0, CHILD))),
+        ("no cause", &|i| i.state = ends(end, Some(9))),
+        ("ends before what it holds", &|i| {
+            i.state = ends(end - 1, None)
+        }),
+        ("end before its start", &|i| {
+            i.fields.clear();
+            i.state = ends(consumed - 1, None);
+        }),
+    ];
+    for (why, change) in breaks {
+        let Some(CheckpointError::Broken(said)) = taken(change).err() else {
+            panic!("{why}");
+        };
+        assert!(said.contains(why), "{why}: {said}");
+    }
+}
+
 /// A run's state never says that its input ended while the run goes on, but a file may hold one that
 /// does. It ends, and doesn't leave the host stepping for ever.
 #[cfg(feature = "record")]

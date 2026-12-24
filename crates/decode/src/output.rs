@@ -1,6 +1,6 @@
-//! What a decoder emits. Kinds, fields, sequences, links, roles, reasons and causes are named by
-//! their index in the decoder's schema, so an operation carries no strings of the schema's and an
-//! id stays small and `Copy`.
+//! What an item is made of. Kinds, fields, sequences, links, roles, reasons and causes are named by
+//! their index in the decoder's schema, so an item carries no strings of the schema's and an id
+//! stays small and `Copy`.
 //!
 //! Each type's field and variant order is part of the state bytes of any decoder that holds it, so
 //! reordering them raises that decoder's state version.
@@ -235,69 +235,10 @@ impl Cut {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Op {
-    Open {
-        id: Id,
-        parent: Option<Id>,
-        start: Tick,
-    },
-    Set {
-        id: Id,
-        field: FieldId,
-        value: Value,
-        span: Option<Span>,
-        driver: Option<Role>,
-    },
-    Extend {
-        id: Id,
-        seq: SeqId,
-        offset: u32,
-        elements: Vec<Element>,
-    },
-    Link {
-        id: Id,
-        link: LinkId,
-        other: Ref,
-    },
-    Close {
-        id: Id,
-        end: Tick,
-        cut: Option<Cut>,
-        status: Status,
-    },
-}
-
-impl Op {
-    /// The item the operation belongs to.
-    pub fn id(&self) -> &Id {
-        match self {
-            Op::Open { id, .. }
-            | Op::Set { id, .. }
-            | Op::Extend { id, .. }
-            | Op::Link { id, .. }
-            | Op::Close { id, .. } => id,
-        }
-    }
-
-    pub(crate) fn letter(&self) -> char {
-        match self {
-            Op::Open { .. } => 'O',
-            Op::Set { .. } => 'S',
-            Op::Extend { .. } => 'X',
-            Op::Link { .. } => 'L',
-            Op::Close { .. } => 'C',
-        }
-    }
-}
-
 /// The most fields an item holds.
 pub const MAX_FIELDS: usize = 32;
 /// The most links an item holds.
 pub const MAX_LINKS: usize = 16;
-/// The most elements one extend carries.
-pub const MAX_CHUNK: usize = 64;
 /// The longest bit string a field holds.
 pub const MAX_BITS: u32 = 256;
 /// The longest text a field holds, in bytes.

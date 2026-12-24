@@ -222,8 +222,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (x, n) in [(c, "cjtag"), (j, "jtag")] {
         let k = h.store(x).counts;
         println!(
-            "{n} at the end: items {} ops {} elements {} digest {:016x}",
-            k.opens, k.ops, k.elements, k.digest
+            "{n} at the end: items {} operations {} elements {}",
+            k.opens, k.ops, k.elements
         );
     }
     println!(

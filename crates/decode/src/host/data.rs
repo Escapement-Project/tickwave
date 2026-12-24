@@ -4,11 +4,9 @@
 //! holds one a decoder gives it.
 
 use super::*;
-use crate::output::{
-    BitBytes, Cause, Cut, KindId, LinkId, Need, Op, Reason, Ref, Role, Status, Value,
-};
+use crate::output::{BitBytes, Cause, Cut, KindId, LinkId, Need, Reason, Ref, Role, Status, Value};
 use crate::schema::MAX_SEQUENCES;
-use crate::store::{Field, OpenState};
+use crate::store::{self, Field, OpenState};
 use escapement_tickwave_view::format::decode_record as rec;
 use foldhash::HashSet;
 
@@ -173,45 +171,22 @@ impl Host {
         chain
     }
 
-    /// Item `it` of analysis `x`, held to the analysis's schema as the host holds the operations
-    /// that would make it: its kind, parent, fields and their values, links and cause. An open one
+    /// Item `it` of analysis `x`, held to the analysis's schema as the host holds one its decoder
+    /// gives: its kind, parent, fields and their values, links and cause. An open one
     /// comes with its bookkeeping, a count of elements for each sequence its kind declares.
     fn item_of(&self, x: usize, it: &rec::Item) -> Result<(Item, Option<OpenState>), String> {
         let an = &self.analyses[x];
         let schema = &an.def.schema;
         let id = id_of(&it.id);
         let parent = it.parent.as_ref().map(id_of);
-        let kind = schema.kind(id.kind).ok_or_else(|| {
-            format!(
-                "an item of kind {}, which its schema doesn't declare",
-                id.kind.0
-            )
-        })?;
-        if it.fields.len() > crate::MAX_FIELDS || it.links.len() > crate::MAX_LINKS {
-            return Err("an item past the fields or links it holds".into());
-        }
-        let mut ops = vec![Op::Open {
-            id,
-            parent,
-            start: it.start,
-        }];
-        let mut fields = Vec::with_capacity(it.fields.len());
-        for f in &it.fields {
-            let field = Field {
+        let fields = (it.fields.iter())
+            .map(|f| Field {
                 field: FieldId(f.field),
                 value: value_of(&f.value),
                 span: f.span.map(|(start, end)| Span { start, end }),
                 driver: f.driver.map(Role),
-            };
-            ops.push(Op::Set {
-                id,
-                field: field.field,
-                value: field.value.clone(),
-                span: field.span,
-                driver: field.driver,
-            });
-            fields.push(field);
-        }
+            })
+            .collect();
         let links: Vec<(LinkId, Ref)> = (it.links.iter())
             .map(|l| {
                 let other = match l.upstream {
@@ -221,24 +196,14 @@ impl Host {
                 (LinkId(l.link), other)
             })
             .collect();
-        ops.extend(
-            links
-                .iter()
-                .map(|&(link, other)| Op::Link { id, link, other }),
-        );
         let (end, status, cut, open) = match &it.state {
             rec::ItemState::Closed { end, cause } => {
                 let (status, cut) = decode(*cause, an.def.contract)?;
-                ops.push(Op::Close {
-                    cut,
-                    id,
-                    end: *end,
-                    status,
-                });
                 (Some(*end), Some(status), cut, None)
             }
             rec::ItemState::Open { latest, elements } => {
-                if elements.len() != kind.sequences.len() {
+                let declared = schema.kind(id.kind).map_or(0, |k| k.sequences.len());
+                if elements.len() != declared {
                     return Err(
                         "an open item's counts not of each sequence its kind declares".into(),
                     );
@@ -248,27 +213,6 @@ impl Host {
                 (None, None, None, Some((*latest, next)))
             }
         };
-        for op in &ops {
-            schema
-                .check(&an.resolved, op)
-                .map_err(|m| format!("an item its schema refuses: {m}"))?;
-        }
-        // The store's own checks of a value, a span and an end, on a store of its own.
-        let mut scratch = Store::default();
-        let lone: Vec<Op> = ops
-            .into_iter()
-            .map(|op| match op {
-                Op::Open { id, start, .. } => Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                op => op,
-            })
-            .collect();
-        scratch
-            .apply_batch(&lone, usize::MAX)
-            .map_err(|(_, why)| format!("an item breaks its lifecycle: {why}"))?;
         let item = Item {
             id,
             parent,
@@ -280,6 +224,8 @@ impl Host {
             seqs: vec![],
             links,
         };
+        store::holds(schema, &an.resolved, &item)
+            .map_err(|why| format!("an item its schema refuses: {why}"))?;
         Ok((item, open))
     }
 

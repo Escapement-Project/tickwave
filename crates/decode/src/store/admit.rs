@@ -112,6 +112,15 @@ struct Parts {
 }
 
 impl Made {
+    fn new(open: Open) -> Self {
+        Self {
+            open,
+            elements: 0,
+            spanned: 0,
+            unknown: false,
+        }
+    }
+
     /// Takes what `r` adds, held to its kind and to what the item has.
     #[inline]
     fn add(&mut self, s: &Schema, to: &Resolved, b: &Batch, r: &ItemRec) -> Result<(), ItemFault> {
@@ -268,7 +277,70 @@ fn fits(value: Held, ty: &FieldType) -> bool {
     }
 }
 
+/// Holds `item`, read back from a record, to its schema and to its own bounds as one a decoder
+/// gives is, but for whether its parent is there.
+#[cfg(feature = "record")]
+pub(crate) fn holds(s: &Schema, to: &Resolved, item: &Item) -> Result<(), ItemFault> {
+    let k = item.id.kind;
+    let kind = s.kind(k).ok_or(Mismatch::Kind(k))?;
+    if item.id.anchor < item.start {
+        return Err(ItemFault::AnchorBeforeStart);
+    }
+    if let Some(p) = item.parent.filter(|p| !to.parent(k, p.kind)) {
+        let parent = p.kind;
+        return Err(Mismatch::Parent { kind: k, parent }.into());
+    }
+    let (mut b, mut ids) = (Batch::default(), Default::default());
+    let _ = Giving::new(&mut b, &mut ids).frame(item.start, Tick::MIN, |out| {
+        out.again(item.id);
+        None
+    });
+    let fields = (item.fields.iter()).map(|f| (f.field, Val::from(&f.value), f.span, f.driver));
+    b.put_back(0, fields, &item.links);
+    let mut r = b.items[0];
+    (r.fields, r.links) = r.earlier;
+    let mut made = Made::new(Open::new(item.start, None));
+    made.add(s, to, &b, &r)?;
+    // A word is as wide as its field, and a bit string has as many bytes as its bits fill.
+    let spelt = |f: &&Field| value(Val::from(&f.value), kind, f.field) != f.value;
+    if let Some(f) = item.fields.iter().find(spelt) {
+        let field = f.field.0;
+        return Err(Mismatch::Type { kind: k, field }.into());
+    }
+    match (item.end, item.status) {
+        (Some(end), Some(status)) => made.open.close(s, end, status),
+        _ => Ok(()),
+    }
+}
+
 impl Store {
+    /// Takes what `f` emits as a host's store takes what a decoder does: each item held to
+    /// `schema`, whose links may name the kinds of `upstream`, and closed, kept only where it meets
+    /// a span kept. For a store that a program fills by itself. What came before the first item
+    /// refused stays.
+    pub fn fill(
+        &mut self,
+        schema: &Schema,
+        upstream: Option<&Schema>,
+        f: impl FnOnce(&mut contract::Out<'_>),
+    ) -> Result<(), String> {
+        let to = schema.resolve(upstream, usize::MAX);
+        let to = to.map_err(|e| e.to_string())?;
+        let (mut b, mut ids, mut seen) = <(Batch, _, Seen)>::default();
+        let given = Giving::new(&mut b, &mut ids).frame(0, Tick::MIN, |out| {
+            f(out);
+            None
+        });
+        given.map_err(|e| e.why.to_string())?;
+        if let Some(r) = (b.items.iter()).find(|r| r.opens && self.items.contains_key(&r.id)) {
+            return Err(format!("{:?} is there already", r.id));
+        }
+        match self.admit(schema, &to, &mut b, &mut seen, false) {
+            (_, Some((id, why))) => Err(format!("{id:?}: {why}")),
+            _ => Ok(()),
+        }
+    }
+
     /// Admits `b`'s items in order, up to the first that breaks a rule: how many, and which one
     /// that was and why. What the batch leaves out of an item an earlier one opened is put back in
     /// it, and where `whole`, all that earlier ones gave each it closes.
@@ -375,12 +447,7 @@ impl Store {
         } else {
             self.open.get(&r.id).ok_or(Refused::NotOpen)?.clone()
         };
-        let made = items.push_mut(Made {
-            open,
-            elements: 0,
-            spanned: 0,
-            unknown: false,
-        });
+        let made = items.push_mut(Made::new(open));
         made.add(s, to, b, r)?;
         let o = &mut made.open;
         if let Some(p) = parts.pop_if(|p| p.of == r.id) {
@@ -446,7 +513,9 @@ impl Store {
             && r.closes.is_some()
             && let Some(item) = self.items.get(&r.id)
         {
-            let fields = (item.fields.iter()).map(|f| (f.field, given(&f.value), f.span));
+            // Who drives a field is no input of a decoder's.
+            let fields = item.fields.iter();
+            let fields = fields.map(|f| (f.field, Val::from(&f.value), f.span, None));
             b.put_back(k, fields, &item.links);
         }
         if let Some(kind) = s.kind(r.id.kind) {
@@ -527,7 +596,7 @@ impl Store {
         };
         let mut item = held.unwrap_or_else(|| Item::new(r.id, o.start));
         item.parent = o.parent;
-        self.fill(kind, b, r, &mut item);
+        self.add_to(&mut item, kind, b, r);
         if let Some(tally) = &mut self.tally {
             tally.extend(Closed::of(&item));
         }
@@ -542,7 +611,7 @@ impl Store {
     }
 
     /// Adds to `item` what `r` gives it, but for the elements no view keeps.
-    fn fill(&self, kind: &KindDecl, b: &Batch, r: &ItemRec, item: &mut Item) {
+    fn add_to(&self, item: &mut Item, kind: &KindDecl, b: &Batch, r: &ItemRec) {
         let fields = r.fields.of(&b.fields);
         item.fields.reserve_exact(fields.len());
         item.fields.extend(fields.iter().map(|f| Field {
@@ -639,15 +708,17 @@ pub(crate) fn value(v: Val<'_>, kind: &KindDecl, field: FieldId) -> Value {
     }
 }
 
-/// A held value as a decoder gave it.
-fn given(v: &Value) -> Val<'_> {
-    match v {
-        Value::Phase => Val::Phase,
-        &Value::Bool(b) => Val::Bool(b),
-        &Value::Word { value, .. } => Val::Word(value),
-        &Value::Name(n) => Val::Name(n),
-        Value::Text(t) => Val::Text(t),
-        Value::Bits { bytes, bits } => Val::Bits(bytes, *bits),
-        &Value::Unknown { reason, needs } => Val::Unknown(reason, needs),
+/// A held value as a decoder gives it.
+impl<'a> From<&'a Value> for Val<'a> {
+    fn from(v: &'a Value) -> Self {
+        match v {
+            Value::Phase => Val::Phase,
+            &Value::Bool(b) => Val::Bool(b),
+            &Value::Word { value, .. } => Val::Word(value),
+            &Value::Name(n) => Val::Name(n),
+            Value::Text(t) => Val::Text(t),
+            Value::Bits { bytes, bits } => Val::Bits(bytes, *bits),
+            &Value::Unknown { reason, needs } => Val::Unknown(reason, needs),
+        }
     }
 }

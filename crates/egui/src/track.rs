@@ -1151,31 +1151,20 @@ pub(crate) mod tests {
     /// than `shade::RATE_TOP` a second, the band takes its top opacity.
     #[test]
     fn a_steady_run_of_items_draws_one_band_of_the_rows_height() {
-        use escapement_tickwave_decode::{Op, Store};
+        use escapement_tickwave_decode::Store;
         use escapement_tickwave_view::shade::TOP;
         // A tick a nanosecond: 400 ticks apart over the first 100,000 ticks, then 4 apart.
         let starts = (0..250i64)
             .map(|k| k * 400)
             .chain((0..25_000).map(|k| 100_000 + k * 4));
-        let mut store = Store::with_keep(vec![all()]);
-        for t in starts {
-            let id = Id::new(KindId(0), t);
-            let ops = [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start: t,
-                },
-                Op::Close {
-                    cut: None,
-                    id,
-                    end: t + 1,
-                    status: Status::Complete,
-                },
-            ];
-            store.apply_batch(&ops, 8).unwrap();
-        }
         let schema = Schema::new(vec![escapement_tickwave_decode::KindDecl::new("item")]);
+        let mut store = Store::with_keep(vec![all()]);
+        let points = store.fill(&schema, None, |out| {
+            for t in starts {
+                out.item(KindId(0), t).close(t + 1);
+            }
+        });
+        points.unwrap();
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
         let density = Density::of(&schema, store.items(), &map, condition);
         // 1,000 ticks a point.
@@ -1240,40 +1229,21 @@ pub(crate) mod tests {
         provisional: bool,
         lanes: usize,
     ) -> (Vec<(Rect, egui::Color32)>, Palette) {
-        use escapement_tickwave_decode::{Cause, Op, Store};
-        let mut store = Store::with_keep(vec![all()]);
-        let (id, part) = (Id::new(KindId(0), 0), Id::new(KindId(1), 1_900));
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start: 0,
-            },
-            Op::Open {
-                id: part,
-                parent: Some(id),
-                start: 1_900,
-            },
-            Op::Close {
-                cut: None,
-                id: part,
-                end: 1_950,
-                status: Status::Incomplete(Cause(0)),
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end: 2_000,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
+        use escapement_tickwave_decode::{Cause, Store};
         let schema = Schema::new(vec![
             escapement_tickwave_decode::KindDecl::new("item"),
             (escapement_tickwave_decode::KindDecl::new("part").with_parents(["item"]))
                 .with_row(1)
                 .with_lanes(lanes),
-        ]);
+        ])
+        .with_causes(["a cause"]);
+        let mut store = Store::with_keep(vec![all()]);
+        let items = store.fill(&schema, None, |out| {
+            let mut item = out.item(KindId(0), 0);
+            item.child(KindId(1), 1_900).incomplete(1_950, Cause(0));
+            item.close(2_000);
+        });
+        items.unwrap();
         let map = Mapping::new(
             0,
             0,
@@ -1405,34 +1375,20 @@ pub(crate) mod tests {
     /// track is handed no summaries, every row bands.
     #[test]
     fn zoomed_out_a_summary_row_draws_its_items_beside_the_other_rows_bands() {
-        use escapement_tickwave_decode::{KindDecl, Op, Store};
+        use escapement_tickwave_decode::{KindDecl, Store};
         // A session from 20,000 to 150,000 ticks over 250 transfers, a tick a nanosecond.
         let schema = Schema::new(vec![
             KindDecl::new("session").as_summary(),
             KindDecl::new("transfer").with_row(1),
         ]);
         let mut store = Store::with_keep(vec![all()]);
-        let item = |kind: u16, start: i64, end: i64| {
-            let id = Id::new(KindId(kind), start);
-            [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                Op::Close {
-                    cut: None,
-                    id,
-                    end,
-                    status: Status::Complete,
-                },
-            ]
-        };
-        store.apply_batch(&item(0, 20_000, 150_000), 8).unwrap();
-        for k in 0..250 {
-            let t = 20_000 + k * 500;
-            store.apply_batch(&item(1, t, t + 100), 8).unwrap();
-        }
+        let items = store.fill(&schema, None, |out| {
+            out.item(KindId(0), 20_000).close(150_000);
+            for t in (0..250).map(|k| 20_000 + k * 500) {
+                out.item(KindId(1), t).close(t + 100);
+            }
+        });
+        items.unwrap();
         let summaries: std::collections::BTreeMap<Id, Item> = (store.items().iter())
             .filter(|(id, _)| id.kind == KindId(0))
             .map(|(id, i)| (*id, i.clone()))
