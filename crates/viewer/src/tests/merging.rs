@@ -4,7 +4,7 @@
 //! head's grip setting one alignment; a derived channel shown while its operands are taken;
 //! Remove merging what is left, or showing the one left alone; the list's fields kept across it.
 //! Save merges the recordings with their sidecars and the list's settings, as merged.json's
-//! Open page merge has them, through `<destination>.partial` with Cancel in its place, and Shape
+//! Open page merge has them, put in place whole, with Cancel in its place meanwhile, and Shape
 //! again shows the merge's list as it was.
 
 use escapement_tickwave_egui::{Progress, ShapeState};
@@ -544,7 +544,7 @@ fn merged_case(name: &str) -> serde_json::Value {
 /// was.
 #[test]
 fn save_writes_the_merge_the_cli_writes() {
-    use super::saving::{partials, saved};
+    use super::saving::{names as files, saved};
     let case = merged_case("the Open page's merge");
     let dir = tempfile::tempdir().unwrap();
     let Some(paths) = inputs_of(&case, dir.path()) else {
@@ -636,7 +636,9 @@ fn save_writes_the_merge_the_cli_writes() {
 
     press(&mut app, &ctx, &format!("Save {stem}.tickwave"));
     saved(&mut app, &ctx);
-    assert!(partials(dir.path()).is_empty());
+    let mut left: Vec<String> = (0..paths.len()).map(|k| k.to_string()).collect();
+    left.push(format!("{stem}.tickwave"));
+    assert_eq!(files(dir.path()), left);
     let bytes = std::fs::read(&to).unwrap();
     let footer = escapement_tickwave_format::decode::Footer::parse_file(&bytes).unwrap();
     let bundled: Vec<String> = (footer
@@ -701,13 +703,14 @@ fn save_writes_the_merge_the_cli_writes() {
 }
 
 /// While a merge's Save runs, Cancel stands in Save's place and the bar says the merge's pass, as
-/// a live region. Cancel leaves the merge's list as it was and no `.partial` beside the
-/// destination, and writes nothing there; the next Save writes it.
+/// a live region. Cancel leaves the merge's list as it was and nothing new in the destination's
+/// folder; the next Save writes it.
 #[test]
-fn a_merges_save_cancelled_leaves_the_list_and_no_partial() {
-    use super::saving::{partials, saved};
+fn a_merges_save_cancelled_leaves_the_list_and_no_file() {
+    use super::saving::{names, saved};
     let ctx = desktop_context();
     let (dir, mut app) = merging(&ctx);
+    let inputs = names(dir.path());
     let to = dir.path().join("cancelled.tickwave");
     crate::testing::set_save_to(&ctx, to.clone());
     let gate = crate::testing::Gate::shut();
@@ -750,20 +753,21 @@ fn a_merges_save_cancelled_leaves_the_list_and_no_partial() {
         "the merge stays"
     );
     let t = std::time::Instant::now();
-    while !partials(dir.path()).is_empty() {
+    while names(dir.path()) != inputs {
         assert!(
             t.elapsed() < std::time::Duration::from_secs(20),
-            "the partial file stays"
+            "left: {:?}",
+            names(dir.path())
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert!(!to.exists());
     assert_eq!(node(&nodes(&mut app, &ctx), label).rect, save);
 
     crate::testing::hold_passes(&ctx, None);
     press(&mut app, &ctx, label);
     saved(&mut app, &ctx);
-    assert!(to.exists() && partials(dir.path()).is_empty());
+    assert_eq!(names(dir.path()).len(), inputs.len() + 1);
+    assert!(to.exists());
 }
 
 /// What a merge's list can't save is said on the toolbar's line in the Open page's words, and
@@ -872,13 +876,34 @@ fn save_takes_each_time_on_its_own_ticks() {
     assert_eq!(saved.err(), None, "the merge takes them");
 }
 
+/// A merge's Save over one of its recordings is refused in the bar's words, and they stay.
+#[test]
+fn a_merges_save_over_an_input_is_refused() {
+    use super::saving::{names, problem};
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    let inputs = names(dir.path());
+    let to = dir.path().join("energy.tickwave");
+    let held = std::fs::read(&to).unwrap();
+    crate::testing::set_save_to(&ctx, to.clone());
+    press(&mut app, &ctx, "Save identify-swd+energy.tickwave");
+    run_until(&mut app, &ctx, SIZE, "the refusal", |app| {
+        problem(app).is_some()
+    });
+    let said = "Choose another file to save to: energy.tickwave stays as it is.";
+    assert_eq!(problem(&app).as_deref(), Some(said));
+    assert!(std::fs::read(&to).unwrap() == held);
+    assert_eq!(names(dir.path()), inputs);
+}
+
 /// A merge's Save cancelled once the merge is written puts nothing at the destination and leaves
-/// no partial file.
+/// nothing beside it.
 #[test]
 fn a_merges_save_cancelled_at_its_end_places_nothing() {
-    use super::saving::partials;
+    use super::saving::names;
     let ctx = desktop_context();
     let (dir, app) = merging(&ctx);
+    let inputs = names(dir.path());
     let capture = app.capture.as_ref().unwrap();
     let merging = capture.stage.merging().unwrap();
     let to = dir.path().join("cancelled.tickwave");
@@ -894,7 +919,7 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let cancelled = std::sync::atomic::AtomicBool::new(true);
     let saved = crate::save::save_merge(&ctx, plan, &progress, &cancelled);
     assert_eq!(saved.err().as_deref(), Some("the merge was stopped"));
-    assert!(!to.exists() && partials(dir.path()).is_empty());
+    assert_eq!(names(dir.path()), inputs);
 }
 
 /// A merge's decode reads a trim where Save cuts it. A tick of SWCLK and SWDIO spans twelve merged

@@ -214,9 +214,10 @@ fn every_rule_of_the_table_is_held_to() {
     assert!(refused(&analyses(recipe::ANALYSES_AT_MOST + 1)).contains("more than"));
 }
 
-/// The recipes this crate ships read and name its decoders, and each preset is one of them,
-/// named for its stack. The SWD preset decodes an SWD capture down to MEM-AP; the JTAG preset
-/// binds over a JTAG capture without TDO, leaving that port out, and decodes its scans.
+/// The recipes this crate ships read and name its decoders, and each preset is one of them, a stack
+/// named for its analyses. The SWD preset decodes an SWD capture down to MEM-AP; the JTAG preset
+/// binds over a JTAG capture without TDO, leaving that port out, and decodes its scans; the UART's
+/// decodes each of a recording's two directions.
 #[test]
 fn the_shipped_recipes_read_and_the_presets_bind() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes");
@@ -234,17 +235,33 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         }
         files.push(r);
     }
-    assert_eq!(reg.presets.len(), 3);
+    assert_eq!(reg.presets.len(), 4);
     for p in &reg.presets {
         assert!(files.contains(&p.recipe), "{}", p.name);
-        let labels: Vec<_> = (p.recipe.analyses.iter())
+        let analyses = &p.recipe.analyses;
+        let labels: Vec<_> = (analyses.iter())
             .map(|a| a.label.clone().unwrap_or_default())
             .collect();
-        assert_eq!(labels.join(", "), p.name, "a preset is named for its stack");
+        let stacked = |a: &recipe::Analysis| matches!(a.inputs[..], [(_, Input::Analysis(_))]);
+        if analyses.iter().any(stacked) {
+            assert_eq!(labels.join(", "), p.name, "a preset is named for its stack");
+            continue;
+        }
+        // Side by side, each on a channel of its own that its label names.
+        assert_eq!(p.name, "UART, both directions");
+        for (a, channel) in analyses.iter().zip(["TX", "RX"]) {
+            assert_eq!(a.label.as_deref(), Some(&*format!("UART {channel}")));
+            assert_eq!(a.inputs, [("line".into(), Input::Channel(channel.into()))]);
+        }
     }
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
-    for (preset, file, decodes) in [(0, "identify-swd", "mem"), (1, "identify-jtag", "jtag")] {
-        let file = std::fs::File::open(fixtures.join(format!("{file}.tickwave"))).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (preset, file, decodes) in [
+        (0, "web/fixtures/identify-swd", "mem"),
+        (1, "web/fixtures/identify-jtag", "jtag"),
+        (3, "testdata/decoders/uart", "uart-tx"),
+        (3, "testdata/decoders/uart", "uart-rx"),
+    ] {
+        let file = std::fs::File::open(root.join(format!("{file}.tickwave"))).unwrap();
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
         let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
         let recipe = reg.presets[preset].recipe.on_channels(&reg, &channels);
@@ -265,15 +282,19 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
 }
 
 /// Each reference decoder writes its state, so the registry holds what makes one from it, and
-/// marks as summary kinds the sessions' and the clock's own: each session, each SWD group and each
-/// clock example.
+/// marks as summary kinds the sessions', the UART's and the clock's own: each session, each SWD
+/// group, each stretch's rate and each clock example.
 #[test]
 fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds() {
     let r = registry();
     let mut summaries = vec![];
     for e in &r.decoders {
         let d = &e.definition;
-        let versions = if d.name == "swd" { (3, 2) } else { (2, 1) };
+        let versions = match d.name.as_ref() {
+            "swd" => (3, 2),
+            "uart" => (1, 1),
+            _ => (2, 1),
+        };
         assert_eq!((d.output, d.state), versions, "{}", d.name);
         assert!(e.restorer(64).is_some(), "{} has no restorer", d.name);
         for k in d.schema.kinds.iter().filter(|k| k.summary) {
@@ -285,6 +306,7 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
         [
             "swd-sessions/session",
             "swd-sessions/group",
+            "uart/rate",
             "clock/session",
             "clock/clock"
         ]

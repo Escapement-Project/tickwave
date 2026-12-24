@@ -394,6 +394,11 @@ fn keeping_through_a_link_keeps_the_link() {
     let target = dir.path().join("dotfiles").join("settings.json");
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(&target, r#"{"face": "night"}"#).unwrap();
+    let mode = |path: &std::path::Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode()
+    };
+    let was = mode(&target);
     let link = dir.path().join("config").join("settings.json");
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&target, &link).unwrap();
@@ -414,6 +419,7 @@ fn keeping_through_a_link_keeps_the_link() {
         serde_json::json!({"face": "night", "width": 800, "fitted": true})
     );
     assert_eq!(crate::kept::<Mine>(&link).unwrap(), mine);
+    assert_eq!(mode(&target), was, "its permissions stay");
 }
 
 /// Held still, egui's own animations finish at once as well as the window's.

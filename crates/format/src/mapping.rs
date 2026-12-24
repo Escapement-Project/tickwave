@@ -83,6 +83,24 @@ impl Mapping {
         *self == Self::IDENTITY
     }
 
+    /// Whether two source ticks can share an axis tick, so `first_at` can't always tell which of
+    /// them one is. It works back every axis tick of the others exactly.
+    #[inline]
+    pub fn shares_ticks(&self) -> bool {
+        self.num < self.den
+    }
+
+    /// How far source tick `k` lies past the axis tick it maps to, exactly: this many of the parts
+    /// `m`'s denominator divides an axis tick into. 0 where `m` is whole.
+    #[inline]
+    pub fn part_past(&self, k: i64) -> u64 {
+        if self.den == 1 {
+            return 0;
+        }
+        let x = (i128::from(k) + i128::from(self.offset)) * i128::from(self.num);
+        x.rem_euclid(i128::from(self.den)) as u64
+    }
+
     /// The axis tick source tick `k` maps to, exactly; None where it does not fit an i64. Any `k`
     /// is safe: `|k + offset| < 2^64` and `m`'s numerator is below 2^53, so the product fits
     /// 128 bits.

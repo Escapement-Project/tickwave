@@ -1,5 +1,5 @@
 //! Decoding and drawing decoded output, as instructions and estimated cycles under Callgrind, on
-//! synthetic SWD: no recording, no file and no query thread, so a count is the pattern's alone.
+//! synthetic lines: no recording, no file and no query thread, so a count is the pattern's alone.
 //!
 //! - `swd_session`: SWD, ADIv5 and MEM-AP over 2,000 transfers through the host, from windows already
 //!   built: the per-transfer path from framing to admission and delivery.
@@ -13,6 +13,12 @@
 //!   order: a burst holding more lengths than a few.
 //! - `clock_slow`: the clock over 2,000 periods of 1 ms, each longer than the windows it asks for,
 //!   read as a viewer reads: per read and turn.
+//! - `uart_session`: a UART over 4,000 bytes of text at a given rate, every other line of it back to
+//!   back and the rest spaced: per byte, its edges, its samples and its item.
+//! - `uart_measured`: the same line with its rate measured, so what measuring costs is the
+//!   difference.
+//! - `uart_sparse`: a UART over 2,000 single bytes 1 ms apart, read as a viewer reads: a console
+//!   line, mostly reads and turns that hold no edge.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -29,10 +35,10 @@ use std::sync::atomic::AtomicBool;
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::cjtag_wires;
 use escapement_tickwave_decode::{
-    Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Source,
+    Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
     SourceError, Span, Status, Store, Tick, TickLength, Window, name,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, sessions, swd};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, sessions, swd, uart};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_present as present;
@@ -183,13 +189,14 @@ const NS: TickLength = TickLength {
     den: 1_000_000_000,
 };
 
-/// One clock line rising at `rises`, low between, served from its edges.
-struct Clock {
+/// One line, `high` or low before its first edge, served from its edges.
+struct Line {
+    high: bool,
     edges: Vec<Tick>,
     end: Tick,
 }
 
-impl Source for Clock {
+impl Source for Line {
     fn window(
         &mut self,
         from: Tick,
@@ -203,18 +210,18 @@ impl Source for Clock {
         let mut w = Window::new(from, upto);
         w.events.push(Observed::Start {
             port: 0,
-            level: (from > 0).then_some(before % 2 == 1),
+            level: (from > 0).then_some(self.high ^ (before % 2 == 1)),
         });
         if from <= 0 {
             w.events.push(Observed::Known {
                 at: 0,
                 port: 0,
-                level: false,
+                level: self.high,
             });
         }
         let after = self.edges.partition_point(|&e| e < upto.min(self.end));
         for (k, &at) in self.edges[before..after].iter().enumerate() {
-            let level = (before + k) % 2 == 0;
+            let level = self.high ^ ((before + k) % 2 == 0);
             w.events.push(Observed::Edge { at, port: 0, level });
         }
         if self.end < upto {
@@ -408,7 +415,11 @@ fn clock_over(options: HostOptions, edges: Vec<Tick>, end: Tick) -> Host {
         name("clock"),
         clock::definition(),
         InputSpec::Wire {
-            source: Box::new(Clock { edges, end }),
+            source: Box::new(Line {
+                high: false,
+                edges,
+                end,
+            }),
             local: None,
         },
         clock::Clock::factory(1 << 16),
@@ -454,6 +465,111 @@ fn slow_host(_: ()) -> Host {
 #[library_benchmark]
 #[bench::counted(args = ((),), setup = slow_host)]
 fn clock_slow(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// A UART line that sends each of `bytes`, eight data bits and a stop bit at 115,200 baud, from the
+/// tick `at` gives it by its place and where the byte before it ended.
+fn uart_line(bytes: &[u8], at: impl Fn(usize, Tick) -> Tick) -> Line {
+    let mut edges = vec![];
+    let mut end = 0;
+    for (k, &b) in bytes.iter().enumerate() {
+        let start = at(k, end);
+        let place = |bit: i64| start + bit * 1_000_000_000 / 115_200;
+        let bits = u16::from(b) << 1 | 1 << 9;
+        let mut high = true;
+        for bit in 0..10 {
+            if (bits >> bit & 1 == 1) != high {
+                high = !high;
+                edges.push(place(bit));
+            }
+        }
+        end = place(10);
+    }
+    Line {
+        high: true,
+        edges,
+        end: end + 1_000_000,
+    }
+}
+
+/// A log's text, `bytes` long, no two lines alike.
+fn log_text(bytes: usize) -> Vec<u8> {
+    let lines = (0u32..).flat_map(|k| {
+        let word = k.wrapping_mul(2_654_435_761);
+        format!(
+            "[{:>5}.{:03}] read {word:#010x}: ok\r\n",
+            k / 8,
+            k % 8 * 125
+        )
+        .into_bytes()
+    });
+    lines.take(bytes).collect()
+}
+
+/// A UART over `line`, its rate given or measured, counting its items only.
+fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
+    let mut h = Host::new(options);
+    h.add(
+        name("uart"),
+        uart::definition(),
+        InputSpec::Wire {
+            source: Box::new(line),
+            local: None,
+        },
+        uart::Uart::factory(1 << 16),
+        &[("measure", Setting::Flag(measured))],
+        vec![],
+    )
+    .unwrap();
+    h
+}
+
+/// 4,000 bytes of text, the bytes of every other line back to back and the rest 30 us apart, about
+/// three and a half bits.
+fn uart_host(measured: bool) -> Host {
+    let text = log_text(4_000);
+    let spaced: Vec<bool> = (text.iter())
+        .scan(0, |line, &b| {
+            let now = *line;
+            *line += usize::from(b == b'\n');
+            Some(now % 2 == 1)
+        })
+        .collect();
+    let line = uart_line(&text, |k, end| match k {
+        0 => 1_000_000,
+        _ => end + if spaced[k] { 30_000 } else { 0 },
+    });
+    uart_over(HostOptions::default(), line, measured)
+}
+
+#[library_benchmark]
+#[bench::counted(args = (false,), setup = uart_host)]
+fn uart_session(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+#[library_benchmark]
+#[bench::counted(args = (true,), setup = uart_host)]
+fn uart_measured(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// 2,000 bytes, one each millisecond.
+fn uart_sparse_host(_: ()) -> Host {
+    let line = uart_line(&log_text(2_000), |k, _| (k as Tick + 1) * 1_000_000);
+    uart_over(HostOptions::filling(), line, false)
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = uart_sparse_host)]
+fn uart_sparse(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);
     h
@@ -654,6 +770,9 @@ library_benchmark_group!(
         clock_bursts,
         clock_jitter,
         clock_slow,
+        uart_session,
+        uart_measured,
+        uart_sparse,
         track_frame,
         driver_paint,
         summary_rows

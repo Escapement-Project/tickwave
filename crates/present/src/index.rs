@@ -355,6 +355,7 @@ impl Joiner<'_> {
                 return None;
             }
             Some(b'\n') => "\\n".to_owned(),
+            Some(b'\t') => "\\t".to_owned(),
             Some(c @ 0x20..=0x7e) => char::from(c).to_string(),
             Some(c) => format!("\\x{c:02x}"),
             None => "\u{b7}".to_owned(),
@@ -815,6 +816,34 @@ mod tests {
             }
             assert_eq!(items, first, "each once, as they first come");
         }
+    }
+
+    /// A newline shows at its line's end, the return before it dropped. A tab and any other return
+    /// show by their letters, and every other byte that doesn't print in hex.
+    #[test]
+    fn a_byte_that_doesnt_print_shows_as_its_escape() {
+        let mut store = Store::with_keep(vec![Span { start: 0, end: 10 }]);
+        let id = Id::new(KindId(0), 1);
+        let bytes = b"a\tb\r\n\r\x1b\0";
+        let set = Op::Set {
+            id,
+            field: FieldId(0),
+            value: Value::Bits {
+                bytes: bytes[..].into(),
+                bits: 64,
+            },
+            span: None,
+            driver: None,
+        };
+        let open = Op::Open {
+            id,
+            parent: None,
+            start: 1,
+        };
+        store.apply_batch(&[open, set], 1).unwrap();
+        let lines = joined(&store, &schema());
+        let text: Vec<&str> = lines.iter().map(|l| l.2.as_str()).collect();
+        assert_eq!(text, ["a\\tb\\n", "\\r\\x1b\\x00"]);
     }
 
     /// A line of two items, the first again at its end: each once, in the order they first come.

@@ -3,10 +3,10 @@
 // periods of the channel it measures, and where a span holds gaps, how many. Each line is read
 // from the recording; one overtaken by the next says nothing more.
 
-import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
-import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } from "../probe.ts";
+import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
+import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type PulseFigures } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
-import { channelSampleTick, edgesWithGaps, gapsMeeting, inChannel, isAbort, readingStep, sampleAtOrBefore, spanned, type Ratio } from "../source.ts";
+import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleAtOrBefore, sourceEdges, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
@@ -68,7 +68,7 @@ type Line = (...parts: (string | Node)[]) => HTMLElement;
  * where the source can: no edge comes to the page then. */
 function periodsOf(l: Loaded, index: number, from: number, to: number): Promise<PeriodStats | null> {
   if (l.source.periods) return l.source.periods(index, from, to);
-  return edgesWithGaps(l.source, index, l.info.channels[index], from, to).then((r) => periodStats(r.level, r.ticks, r.gapEnds));
+  return sourceEdges(l.source, index, l.info.channels[index], from, to).then((e) => periodStats(e));
 }
 
 /** How many of digital channel `index`'s gaps meet ticks [from, to): those its info states, or for
@@ -90,16 +90,25 @@ function gapNote(n: number): string[] {
 }
 
 /** Period figures as a readout gives them: their count, least, median and greatest, and the clock
- * they make, `step` the channel's reading step. */
-function periodItems(stats: PeriodStats, tb: Ratio, step: Ratio): (string | Node)[] {
+ * they make, `m` the recording's ticks one of the channel's source's lasts. */
+function periodItems(stats: PeriodStats, tb: Ratio, m: Ratio): (string | Node)[] {
+  const interval = (ticks: number) => formatSourceInterval(ticks, tb, m);
   return [
     item("count", formatCount(stats.count)),
-    item("min", formatInterval(stats.min, tb, step)),
-    item("median", stats.median === null ? held("\u2013", [formatInterval(stats.max, tb, step)]) : formatInterval(stats.median, tb, step)),
-    item("max", formatInterval(stats.max, tb, step)),
-    item("clock", formatClockRate(stats, tb, step)),
+    item("min", interval(stats.sourceMin)),
+    item("median", stats.sourceMedian === null ? held("\u2013", [interval(stats.sourceMax)]) : interval(stats.sourceMedian)),
+    item("max", interval(stats.sourceMax)),
+    item("clock", formatClockRate(stats, tb, m)),
     clockNote(stats),
   ];
+}
+
+/** Period figures as `tickwave-select` gives them: their times in the recording's ticks, `m` to each
+ * of the source's, which need not be whole. */
+export function selectedPeriods(stats: PeriodStats, m: Ratio) {
+  const { count, sourceMedian, sourceMin, sourceMax, used, runs, sourceSpan } = stats;
+  const ticks = (own: number) => (own * m.num) / m.den;
+  return { count, median: sourceMedian === null ? null : ticks(sourceMedian), min: ticks(sourceMin), max: ticks(sourceMax), used, runs, span: ticks(sourceSpan) };
 }
 
 export class Readout {
@@ -277,19 +286,19 @@ export class Readout {
     for (const t of this.#host.plot.drawn) {
       let c = t.channel;
       if (c.kind !== "digital" || (!c.paged && !inChannel(c, a))) continue;
-      let pulse: Pulse;
+      let f: PulseFigures;
       try {
         const e = await l.source.edges(t.index, a, a + 1);
         // A channel whose gaps are in pages knows them around the cursor from the answer.
         c = spanned(c, e.listed);
-        if (!inChannel(c, a)) continue;
-        pulse = await completePulse(l.source, t.index, pulseFromEdges(e, a, a + 1, knownSpan(c, a), a), a, knownSpan(c, a));
+        if (c.kind !== "digital" || !inChannel(c, a)) continue;
+        const known = knownSpan(c, a);
+        f = pulseFigures(await completePulse(l.source, t.index, c, pulseFromEdges(e, c, a, a + 1, known, a), a, known), tb, known, channelM(c));
       } catch (e) {
         failed(e);
         return false;
       }
       if (seq !== this.#seq) return false;
-      const f = pulseFigures(pulse, tb, knownSpan(c, a), readingStep(l.info, [t.index]));
       const parts: (string | Node)[] = [this.#host.plot.shownName(c), item(f.level, f.width)];
       if (f.inverseWidth) parts.push(item("1/width", f.inverseWidth));
       if (f.period) parts.push(item("period", f.period), fig(f.frequency ?? "–"), item("duty", f.duty ?? "–"));
@@ -310,8 +319,7 @@ export class Readout {
     if (seq !== this.#seq) return false;
     digital.forEach((t, i) => {
       const s = stats[i];
-      const step = readingStep(l.info, [t.index]);
-      line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, step) : ["fewer than two rising edges"]), ...gapNote(gaps[i]));
+      line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, channelM(t.channel)) : ["fewer than two rising edges"]), ...gapNote(gaps[i]));
     });
     return true;
   }
@@ -375,12 +383,12 @@ export class Readout {
       waiting.remove();
       let periodDetail: Record<string, unknown> | null = null;
       if (stats) {
-        const step = readingStep(l.info, [digital[chosen].index]);
-        const rate = formatClockRate(stats, tb, step);
-        const period = formatClockPeriod(stats, tb, step);
+        const m = channelM(digital[chosen].channel);
+        const rate = formatClockRate(stats, tb, m);
+        const period = formatClockPeriod(stats, tb, m);
         // A space before each, as a line has between its parts, for the live region.
-        periods!.append(...periodItems(stats, tb, step).flatMap((p) => [" ", p]));
-        periodDetail = { channel: digital[chosen].channel.name, ...stats, rate, period };
+        periods!.append(...periodItems(stats, tb, m).flatMap((p) => [" ", p]));
+        periodDetail = { channel: digital[chosen].channel.name, ...selectedPeriods(stats, m), rate, period };
       } else periods?.append("fewer than two rising edges");
       periods?.append(...gapNote(gaps[chosen] ?? 0).flatMap((p) => [" ", p]));
       return { start: sel.start, end: sel.end, duration: formatInterval(sel.end - sel.start, tb, free), edges: edgeCounts, periods: periodDetail };

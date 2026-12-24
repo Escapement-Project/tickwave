@@ -1,11 +1,12 @@
 //! This crate's decoders as a registry that binds recipes (`escapement_tickwave_decode::recipe`),
-//! with the stacks in `recipes/` as its presets.
+//! with recipes in `recipes/` as its presets.
 
-use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd};
+use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
 
-/// The presets: each `recipes/` file a whole stack, by the name it is offered under.
-const PRESETS: [(&str, &str); 3] = [
+/// The presets: each `recipes/` file a whole stack, or a UART's two directions side by side, by the
+/// name it is offered under.
+const PRESETS: [(&str, &str); 4] = [
     ("SWD, ADIv5, MEM-AP", include_str!("../recipes/swd.toml")),
     (
         "JTAG, JTAG-DP, ADIv5, MEM-AP",
@@ -14,6 +15,10 @@ const PRESETS: [(&str, &str); 3] = [
     (
         "cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP",
         include_str!("../recipes/cjtag-adi.toml"),
+    ),
+    (
+        "UART, both directions",
+        include_str!("../recipes/uart.toml"),
     ),
 ];
 
@@ -39,6 +44,8 @@ pub fn registry() -> Registry {
                 sessions::Sessions::factory()
             })
             .with_restorer(|_| sessions::Sessions::restorer()),
+            Entry::new(uart::definition(), "UART", uart::Uart::factory)
+                .with_restorer(uart::Uart::restorer),
             Entry::new(clock::definition(), "Clock", clock::Clock::factory)
                 .with_restorer(clock::Clock::restorer),
         ],

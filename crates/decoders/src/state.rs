@@ -129,6 +129,21 @@ pub(crate) mod small {
     }
 }
 
+/// Ticks in order, each as its difference from the one before it:
+/// `#[serde(with = "state::differences")]`.
+pub(crate) mod differences {
+    use escapement_tickwave_decode::Tick;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    pub(crate) fn serialize<S: Serializer>(ticks: &[Tick], s: S) -> Result<S::Ok, S::Error> {
+        super::deltas(0, ticks.iter().copied()).serialize(s)
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Tick>, D::Error> {
+        super::undeltas(0, &Vec::deserialize(d)?).map_err(D::Error::custom)
+    }
+}
+
 /// The most a restored count holds: no recording counts past it, so sums and products of a few
 /// stay in range.
 pub(crate) const COUNT_BOUND: u64 = 1 << 53;

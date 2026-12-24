@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLock
 use std::thread::JoinHandle;
 
 use escapement_tickwave_view::format::annotations::{Colour, Included, Role};
+use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 #[cfg(feature = "live")]
 use escapement_tickwave_view::format::snapshot::Snapshot;
@@ -117,9 +118,9 @@ pub(crate) struct Held {
     pub generation: u64,
     pub query: Arc<Query>,
     pub answer: Arc<Answer>,
-    /// Each of the request's channels' step, the ticks one tick of its source spans: a reading's
-    /// digits keep to it. 1 in a sketch, which reads nothing past the footer.
-    pub steps: Arc<[Ratio]>,
+    /// Each of the request's channels' mapping: a reading counts its source's ticks, and its digits
+    /// keep to one. The identity in a sketch, which reads nothing past the footer.
+    pub maps: Arc<[Mapping]>,
     /// The values over the extent of each channel the request asks a strip or a fallback of
     /// (`graph::wholes`), worked out once rather than at every frame.
     pub wholes: Arc<[(usize, Option<ValueRange>)]>,
@@ -337,7 +338,7 @@ fn replaced_under(e: &Error) -> bool {
     matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::StaleNetworkFileHandle)
 }
 
-type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Ratio]>), Error>>;
+type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Mapping]>), Error>>;
 
 impl Slot {
     /// Asks the query thread to put `recording`, a finished file's, in place of the one the viewer
@@ -391,7 +392,7 @@ impl Slot {
             return false;
         }
         match answered {
-            Ok(Ok((answer, query, steps))) => {
+            Ok(Ok((answer, query, maps))) => {
                 #[cfg(test)]
                 {
                     self.landed.push((job.generation, self.issued));
@@ -405,7 +406,7 @@ impl Slot {
                     generation: job.generation,
                     query: Arc::new(query),
                     answer: Arc::new(answer),
-                    steps,
+                    maps,
                 });
                 self.sketch = None;
                 self.query_failure = None;
@@ -1449,14 +1450,14 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
                 None => None,
             };
             let from_held = extended.is_some();
-            let steps = (job.request.channels.iter())
-                .map(|&c| recording.mapping(c).map_or(Ratio::ONE, |m| m.m()))
+            let maps = (job.request.channels.iter())
+                .map(|&c| recording.mapping(c).unwrap_or(Mapping::IDENTITY))
                 .collect();
             match extended {
                 Some(answer) => Ok(answer),
                 None => recording.query(&query, &job.cancel),
             }
-            .map(|answer| (answer, query, steps, from_held))
+            .map(|answer| (answer, query, maps, from_held))
         }))
     };
     let mut slot = shared.slot();
@@ -1467,7 +1468,7 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
         slot.runs += 1;
         slot.extends += u64::from(matches!(answered, Ok(Ok((_, _, _, true)))));
     }
-    let answered = answered.map(|a| a.map(|(answer, query, steps, _)| (answer, query, steps)));
+    let answered = answered.map(|a| a.map(|(answer, query, maps, _)| (answer, query, maps)));
     if slot.land(job, answered) {
         drop(slot);
         shared.ctx.request_repaint();
@@ -1478,15 +1479,15 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
 /// `m.tick` and the gaps bounding that span.
 fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Measured, Error> {
     let place = r.known(m.channel)?;
-    let known = probe::known_span(&place, Some(m.tick));
+    let known = probe::known_span(&place, Some(m.tick)).ok_or(Error::NoChannel(m.channel))?;
     let pulse = probe::complete_pulse(r, m.channel, &m.pulse, m.after, known, cancel)?;
     let gaps = match place {
         ChannelPlace::Digital { gaps, .. } => gaps,
         ChannelPlace::Analog { .. } => &[],
     };
     let lost = (
-        gaps.iter().any(|g| g.to == known.start),
-        gaps.iter().any(|g| g.from == known.end),
+        gaps.iter().any(|g| g.to == known.start.axis),
+        gaps.iter().any(|g| g.from == known.end.axis),
     );
     Ok(Measured {
         channel: m.channel,
@@ -1520,7 +1521,7 @@ fn sketch(shared: &Shared, job: &Job, live: bool) {
         return;
     }
     slot.sketch = Some(Held {
-        steps: vec![Ratio::ONE; job.request.channels.len()].into(),
+        maps: vec![Mapping::IDENTITY; job.request.channels.len()].into(),
         wholes: graph::wholes(&job.request, &answer),
         request: Arc::clone(&job.request),
         moves: Arc::clone(&slot.moves),
@@ -1542,6 +1543,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
+    use escapement_tickwave_view::format::mapping::Mapping;
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::{Cache, MarkerQuery, Recording};
 
@@ -1640,7 +1642,7 @@ mod tests {
             query: Arc::new(q.clone()),
             wholes: crate::graph::wholes(&follow, &a),
             answer: Arc::new(a.clone()),
-            steps: Arc::new([Ratio::ONE]),
+            maps: Arc::new([Mapping::IDENTITY]),
         };
         let mut s = slot(2, Some(held.clone()));
         let extend = Job {
@@ -1649,7 +1651,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             held: Some(held),
         };
-        assert!(!s.land(extend, Ok(Ok((a, q, Arc::new([Ratio::ONE]))))));
+        assert!(!s.land(extend, Ok(Ok((a, q, Arc::new([Mapping::IDENTITY]))))));
         assert_eq!(s.held.as_ref().map(|h| h.generation), Some(1));
         assert!(s.landed.is_empty());
         let pan = Arc::new(request(Window::At(0..1_000_000)));
@@ -1660,7 +1662,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             held: None,
         };
-        assert!(s.land(job, Ok(Ok((b, r, Arc::new([Ratio::ONE]))))));
+        assert!(s.land(job, Ok(Ok((b, r, Arc::new([Mapping::IDENTITY]))))));
         assert_eq!(s.held.as_ref().map(|h| h.generation), Some(2));
         assert_eq!(s.landed, [(2, 2)]);
     }

@@ -8,8 +8,8 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::format_interval;
 
+use crate::text::interval;
 use crate::{
     Found, Labels, field_name, flat_fields, heading, link_role, part_title, status, time, unknowns,
     when,
@@ -235,9 +235,8 @@ pub fn part_elements(
         return (vec![], 0);
     };
     let offset = |from: Tick, to: Tick| {
-        let ticks = map.axis_saturating(to) - map.axis_saturating(from);
-        let sign = if ticks < 0 { "" } else { "+" };
-        format!("{sign}{}", format_interval(ticks, timebase, map.m()))
+        let sign = if to < from { "" } else { "+" };
+        format!("{sign}{}", interval(map, timebase, from, to))
     };
     let all = item.seq(SeqId(k as u16));
     let shown = (all.iter().enumerate().take(ELEMENTS_AT_MOST))
@@ -287,7 +286,7 @@ impl Selected {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        FieldDecl, FieldType, KindDecl, KindId, LinkDecl, LinkId, LinkTo, Value,
+        Element, FieldDecl, FieldType, KindDecl, KindId, LinkDecl, LinkId, LinkTo, SeqDecl, Value,
     };
 
     fn item(kind: u16, anchor: Tick, values: Vec<Value>) -> Item {
@@ -330,6 +329,31 @@ mod tests {
             assert_eq!(marked(&i).as_deref(), want);
             assert_eq!(marked(&i).is_some(), crate::condition(&i));
         }
+    }
+
+    /// An element's time from its part's start is its source's ticks apart, on either side of it: by
+    /// exact fractions, 1,000 ticks of a 1 GS/s source shrunk 100 ppm last 999.9 ns, where the axis
+    /// ticks lie 1,000 apart before it and 999 after.
+    #[test]
+    fn an_elements_time_from_its_parts_start_is_the_sources_ticks() {
+        let schema = Schema::new(vec![
+            KindDecl::new("word")
+                .with_fields(vec![FieldDecl::new("data", FieldType::Phase)])
+                .with_sequences(vec![SeqDecl::new("data", ElementType::Bit)]),
+        ]);
+        let mut i = item(0, 9_999, vec![Value::Phase]);
+        let cell = Span { start: 0, end: 0 };
+        i.fields[0].span = Some(Span {
+            start: 9_999,
+            end: 10_999,
+        });
+        let at = |t| Element::new(1, Observation::Wire(t), cell);
+        i.seqs = vec![(SeqId(0), vec![at(8_999), at(10_999)])];
+        let map = Mapping::new(0, 0, Ratio::new(9_999, 10_000).unwrap());
+        let ns = Ratio::integer(1_000_000_000).unwrap();
+        let (elements, _) = part_elements(&schema, &map, ns, &i, &i.fields[0]);
+        let times: Vec<&str> = elements.iter().map(|e| e.2.as_str()).collect();
+        assert_eq!(times, ["\u{2212}999.9\u{a0}ns", "+999.9\u{a0}ns"]);
     }
 
     /// An item is cited by its analysis's id and read as by its name; a link to the analysis it is

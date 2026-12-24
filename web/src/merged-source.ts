@@ -5,8 +5,8 @@
 // multiple. Every input starts at tick 0; a view shaping the preview moves each one by its
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
-import { feed, PIECE_EDGES, PeriodCounter, periodStats, type PeriodStats } from "./readouts.ts";
-import { channelStart, edgesWithGaps, gapEnds, listedOnAxis, mapOf, mulDivFloor, spanned, type Channel, type Edges, type Overview, type Ratio, type RecordingInfo, type Samples, type Source } from "./source.ts";
+import { periodStats, type PeriodStats } from "./readouts.ts";
+import { channelStart, cut, firstAt, listedOnAxis, mapOf, mulDivFloor, sourceEdges, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -82,6 +82,21 @@ function inputAtOrAfter(x: number, q: Ratio): number {
   return -scaled(-x, { num: q.den, den: q.num });
 }
 
+// Where `q` is a whole number, a merged tick works back to its source's through the merged channel's
+// mapping, as the input's does through its own. Where it isn't, `scaled` rounds a tick the input's
+// mapping rounded before it, so the merged channel states its source's ticks.
+
+/** Digital channel `c`'s `gaps`, its own or an answer's, on the merge's axis. */
+function mergedGaps(c: DigitalChannel, gaps: readonly Gap[], q: Ratio): Gap[] {
+  const own = (t: number, stated?: number) => tickOf(mapOf(c), t, stated).source;
+  return gaps.map((g) => ({
+    ...g,
+    from: scaled(g.from, q),
+    to: scaled(g.to, q),
+    ...(q.den !== 1 && { sourceTicks: [own(g.from, g.sourceTicks?.[0]), own(g.to, g.sourceTicks?.[1])] as const }),
+  }));
+}
+
 /** Each channel's name, a later input's clashing one prefixed with its stem, numbered on if that
  * clashes too. */
 function uniqueNames(inputs: readonly MergeInput[]): string[] {
@@ -154,14 +169,16 @@ export class MergedSource implements Source {
       const map = mapOf(c);
       const merged = { origin: scaled(map.origin, q), offset: map.offset, m: product(map.m, q) };
       if (c.kind === "digital") {
+        const own = (t: number, stated?: number) => tickOf(map, t, stated).source;
         return {
           ...c,
           name,
           source,
           start: scaled(channelStart(c), q),
           end: scaled(c.end, q),
-          ...(c.gaps && { gaps: c.gaps.map((g) => ({ ...g, from: scaled(g.from, q), to: scaled(g.to, q) })) }),
+          ...(c.gaps && { gaps: mergedGaps(c, c.gaps, q) }),
           map: merged,
+          ...(q.den !== 1 && { sourceTicks: [own(channelStart(c), c.sourceTicks?.[0]), own(c.end, c.sourceTicks?.[1])] as const }),
         };
       }
       return {
@@ -212,8 +229,16 @@ export class MergedSource implements Source {
     while (lo < ticks.length && ticks[lo] < start) lo++;
     let hi = ticks.length;
     while (hi > lo && ticks[hi - 1] >= end) hi--;
-    const listed = listedOnAxis(got.listed, (t) => scaled(t, q));
-    return { level: (got.level ^ (lo & 1)) as 0 | 1, ticks: ticks.subarray(lo, hi), ...(listed && { listed }) };
+    const edges = { level: (got.level ^ (lo & 1)) as 0 | 1, ticks, ...(got.sourceTicks && { sourceTicks: got.sourceTicks }) };
+    let listed = listedOnAxis(got.listed, (t) => scaled(t, q));
+    const ic = input.info.channels[c];
+    if (q.den !== 1 && ic.kind === "digital") {
+      const own = (t: number) => firstAt(mapOf(ic), t);
+      edges.sourceTicks ??= got.ticks.map(own);
+      const { gaps, start: first, sourceStart } = got.listed ?? {};
+      listed &&= { ...listed, ...(gaps && { gaps: mergedGaps(ic, gaps, q) }), ...(first !== undefined && { sourceStart: sourceStart ?? own(first) }) };
+    }
+    return { ...edges, ...cut(edges, lo, hi), ...(listed && { listed }) };
   }
 
   /**
@@ -227,48 +252,12 @@ export class MergedSource implements Source {
     return input.source.edgeCount(c, s, e, signal);
   }
 
-  /**
-   * The span's periods, from the input's edges read a piece of at most `PIECE_EDGES` at a time,
-   * each mapped as `edges` maps it, in order, with its gaps' ends, twice over for `PeriodCounter`'s
-   * two passes, from where the input channel's level is first known (`edgesWithGaps`). Not the
-   * input's own periods scaled: their fences' one-tick floor would be the input's tick, not the
-   * merge's. Where the input can't count, the edges are read whole.
-   */
+  /** The input's periods over the same edges, which `edgeCount` counts: they are in the source's
+   * ticks, which a merge leaves as they are. */
   async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
-    const { input, c, s: from, e, q } = this.#span(channel, Math.ceil(start), Math.ceil(end));
-    const source = input.source;
-    if (!source.edgeCount) {
-      const got = await edgesWithGaps(this, channel, this.#info.channels[channel], Math.ceil(start), Math.ceil(end), signal);
-      return periodStats(got.level, got.ticks, got.gapEnds);
-    }
-    const ic = input.info.channels[c];
-    const s = Math.min(e, Math.max(from, channelStart(ic)));
-    const pieces: [number, number][] = [];
-    const split = async (a: number, b: number): Promise<void> => {
-      if (b <= a) return;
-      if (b - a > 1 && (await source.edgeCount!(c, a, b, signal)) > PIECE_EDGES) {
-        const mid = Math.floor((a + b) / 2);
-        await split(a, mid);
-        return split(mid, b);
-      }
-      pieces.push([a, b]);
-    };
-    await split(s, e);
-    let counter = null as PeriodCounter | null;
-    // `PeriodCounter`'s two passes, each over the pieces in order, with the gap ends each piece's
-    // answer gives.
-    const pass = async (each: (tick: number) => void): Promise<void> => {
-      for (const [a, b] of pieces) {
-        const got = await source.edges(c, a, b, signal);
-        counter ??= new PeriodCounter(got.level);
-        const g = spanned(ic, got.listed);
-        const ends = gapEnds(g.kind === "digital" ? g.gaps : undefined, a, b).map(([t, level]) => [scaled(t, q), level] as const);
-        feed(counter, got.ticks.map((t) => scaled(t, q)), ends, each);
-      }
-    };
-    await pass((t) => counter!.edge(t));
-    if (counter?.fences()) await pass((t) => counter!.again(t));
-    return counter?.stats() ?? null;
+    const { input, c, s, e } = this.#span(channel, Math.ceil(start), Math.ceil(end));
+    if (input.source.periods) return input.source.periods(c, s, e, signal);
+    return periodStats(await sourceEdges(input.source, c, input.info.channels[c], s, e, signal));
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {
