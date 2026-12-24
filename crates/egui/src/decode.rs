@@ -15,7 +15,7 @@ use crate::graph::{
 };
 use crate::keyboard;
 use crate::palette::{Palette, mix};
-use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, Viewer};
@@ -1957,7 +1957,7 @@ fn panel(
         let span = lane.map.axis_saturating(start)..lane.map.axis_saturating(end);
         (span.end > span.start).then(|| (kind.name.to_string(), span))
     });
-    let mut ask = None;
+    let (mut ask, mut find) = (None, None);
     let mut step = None;
     let beyond = (state.panel.selected)
         .and_then(|at| {
@@ -1965,6 +1965,9 @@ fn panel(
             Some(beyond(r, state, at, item.start))
         })
         .unwrap_or_default();
+    let counted: Vec<bool> = (0..r.lanes.len())
+        .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
+        .collect();
     let spans = Spans {
         window: window.clone(),
         held: (state.panel.selected)
@@ -1977,14 +1980,16 @@ fn panel(
         listing: r.listed(),
         store: r.list_lane().and_then(|k| r.listed_store(k)),
         at_most: r.list_at_most(),
-        counted: (0..r.lanes.len())
-            .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
-            .collect(),
+        counted: &counted,
         stopped: (0..r.lanes.len())
             .map(|k| r.stopped_before(k, &window))
             .collect(),
         span_stopped: (state.panel.span.as_ref())
             .and_then(|s| r.stopped_before(s.lane, r.list_axis()?)),
+        finding: r.finding(),
+        find_line: &|rows| r.find_line(rows),
+        find_short: r.find_short(),
+        find: &mut find,
         ask: &mut ask,
         beyond,
         selected_provisional: state
@@ -2005,15 +2010,26 @@ fn panel(
     // brings it into view, set before the graph draws again. The panel draws after the graph, so
     // this frame is drawn once more, which sends the new window's queries a frame sooner; a host
     // that allows egui one pass gets it next frame. A row of the List's span may lie outside the
-    // window's items, and an item that a link names may be in neither: its id says where it is.
-    let chosen = Panel::went(&response).and_then(|(k, id)| {
+    // window's items, as one of its Find box may, and an item that a link names may be in none of
+    // them: its id says where it is.
+    let went = Panel::went(&response);
+    let chosen = went.and_then(|(k, id)| {
         let item = (analyses.get(k)?.store.items().get(&id))
-            .or_else(|| r.listed_store(k)?.items().get(&id));
-        let (start, end) = item.map_or((id.anchor, id.anchor), |i| {
-            (i.start, i.end.unwrap_or(i.start))
-        });
+            .or_else(|| r.listed_store(k)?.items().get(&id))
+            .map(|i| (i.start, i.end));
+        let found = || {
+            let f = r.finding().filter(|f| f.lane() == k)?;
+            let m = f.found().iter().find(|m| m.id == id)?;
+            Some((m.start, m.end))
+        };
+        let (start, end) = item.or_else(found).unwrap_or((id.anchor, None));
         let map = r.lanes[k].map;
-        Some(map.axis_saturating(start)..map.axis_saturating(end))
+        Some(map.axis_saturating(start)..map.axis_saturating(end.unwrap_or(start)))
+    });
+    // A row the List took from elsewhere than a window that only counts its items: the window
+    // zooms to it, for panned there it would hold no item to show.
+    let uncounted = went.is_some_and(|(k, id)| {
+        state.panel.tab == Tab::List && counted[k] && r.item_in(k, &window, &id).is_none()
     });
     // Zoomed to the selected item, as the graph frames it (`Graph::frame`).
     let framed = std::mem::take(&mut state.panel.frame)
@@ -2025,7 +2041,7 @@ fn panel(
             let end = item.end.unwrap_or(item.start);
             Some(map.axis_saturating(item.start)..map.axis_saturating(end))
         });
-    if let Some(item) = framed {
+    if let Some(item) = framed.or(chosen.clone().filter(|_| uncounted)) {
         state.framing = Some(item);
     } else if let Some(to) = chosen.and_then(|item| bring(&window, item)) {
         state.jump = Some(to);
@@ -2036,6 +2052,20 @@ fn panel(
     }
     if state.framing.is_some() || state.jump.is_some() {
         ui.ctx().request_discard("a panel control moved the window");
+        ui.ctx().request_repaint();
+    }
+    if let Some(sought) = find {
+        match sought {
+            Some(Sought { query, lane, axis }) => {
+                let labels = r.lanes[lane].labels.clone();
+                state.panel.unsought = r.find_matches(lane, axis, query, labels).err();
+            }
+            None => r.drop_find(),
+        }
+        decode.wake();
+        // Drawn again, for this frame's List is still the last find's.
+        ui.ctx()
+            .request_discard("the Find box asked for another find");
         ui.ctx().request_repaint();
     }
     // A tab's span, decoded on the worker; one the decode refuses the List puts it back on the

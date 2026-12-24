@@ -9,6 +9,13 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
+place that says so in the whole capture, or in the span it lists, while the decoder reads on.
+`0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes
+that spell it. A click on a row goes there, and zooms in where the view only counted its items. A row
+you click stays where it is, where the native viewer moved it to the middle of the List. For Rust
+hosts, `present::find` has the rule, and `Running::find_matches` looks through a decode with it.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 
