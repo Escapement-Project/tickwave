@@ -1584,7 +1584,6 @@ dependencies = [
  "escapement-tickwave-view",
  "fastrand",
  "foldhash 0.2.0",
- "postcard",
  "serde",
  "smallvec",
  "thiserror 2.0.21",

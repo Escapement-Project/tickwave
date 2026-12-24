@@ -280,8 +280,10 @@ fn paged(file: &[u8], span: Range<i64>, shift: u32, cancel: &AtomicBool) {
             handed(file, &held, edges(&whole), || edges(&rec));
             let count = |r: &Recording| r.edge_count(c, a, b, cancel);
             handed(file, &held, count(&whole), || count(&rec));
-            let ends = |r: &Recording| r.gap_ends(c, a..b, cancel);
+            let ends = |r: &Recording| r.source_gap_ends(c, a..b, cancel);
             handed(file, &held, ends(&whole), || ends(&rec));
+            let sourced = |r: &Recording| r.source_edges(c, a..b, cancel);
+            handed(file, &held, sourced(&whole), || sourced(&rec));
             let samples = |r: &Recording| r.samples(c, a..b, cancel);
             handed(file, &held, samples(&whole), || samples(&rec));
             for shift in &shifts {

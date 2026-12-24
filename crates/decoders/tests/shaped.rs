@@ -155,7 +155,13 @@ fn keeps(names: &[&str], cuts: &[Cut]) -> Vec<Keep> {
 
 /// `file` as Save converts it with `cuts`.
 fn converted(file: &[u8], names: &[&str], cuts: &[Cut]) -> Vec<u8> {
-    let mut plan = Plan::new(&model(file), &offsets(names, cuts), &keeps(names, cuts)).unwrap();
+    let mut plan = Plan::new(
+        &model(file),
+        &offsets(names, cuts),
+        &keeps(names, cuts),
+        None,
+    )
+    .unwrap();
     plan.count(model(file));
     encode(plan.apply(model(file)), &Options::default()).unwrap()
 }

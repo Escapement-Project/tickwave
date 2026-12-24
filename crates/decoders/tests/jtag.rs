@@ -941,6 +941,44 @@ fn jtag_dp_reads_only_scans_as_long_as_the_register_selected() {
     assert_eq!(got, want);
 }
 
+/// Of two debug ports in one chain, each is read by the JTAG-DP whose setting names its TAP.
+#[test]
+fn jtag_dp_reads_the_tap_its_setting_names() {
+    let mut s = Session::new(5_000, 100);
+    s.tms(&[1, 1, 1, 1, 1, 0]);
+    // DPACC in one TAP and BYPASS in the other, then a write to the first: its 35 bits, with the
+    // other's bypass bit before them where that TAP is nearer TDO.
+    for (tap, data) in [(0, 0x10), (1, 0x20)] {
+        s.tms(&[1, 1, 0, 0]);
+        let ir = [0xFA, 0xAF][tap];
+        s.shift(&bits(ir, 8), &bits(0x11, 8), None, None);
+        s.tms(&[1, 0, 1, 0, 0]);
+        s.shift(
+            &bits(data << 3 << tap, 36),
+            &bits(0b010 << tap, 36),
+            None,
+            None,
+        );
+        s.tms(&[1, 0]);
+    }
+    s.end = s.t + 20;
+    let (mut h, j) = jtag_on(s.wires(), None, &[jtag::chain(&[4, 4])]);
+    let dps = [0, 1, 2].map(|tap| {
+        let (factory, input) = (jtagdp::factory(), InputSpec::Upstream(j));
+        let set = [("tap", Setting::Int(tap))];
+        add(&mut h, ["a", "b", "c"][tap as usize], factory, input, &set)
+    });
+    h.run_until(|_| false).unwrap();
+    let written = dps.map(|dp| {
+        let transfers = of(&h, dp, &[jtagdp::TRANSFER]);
+        transfers
+            .iter()
+            .map(|t| value(t, swd::DATA))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(written, [vec![word32(0x10)], vec![word32(0x20)], vec![]]);
+}
+
 /// ADIv5 takes SWD's or JTAG-DP's transfers; JTAG's scans are neither.
 #[test]
 fn adiv5_is_refused_on_jtag_without_jtag_dp() {

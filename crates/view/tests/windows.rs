@@ -142,6 +142,8 @@ fn a_windows_known_spans_are_the_whole_walks_clipped() {
         start: 2,
         end: 60,
         gaps: &gaps,
+        map: Mapping::IDENTITY,
+        source: None,
     };
     for c in [analog, digital] {
         for w in windows(-3, 70) {

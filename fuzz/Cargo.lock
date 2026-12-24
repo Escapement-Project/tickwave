@@ -371,7 +371,6 @@ version = "0.3.0"
 dependencies = [
  "escapement-tickwave-view",
  "foldhash",
- "postcard",
  "serde",
  "smallvec",
  "thiserror",

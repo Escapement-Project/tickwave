@@ -25,6 +25,7 @@
 //!   separates. With finer steps an exact coding can be missed.
 //! - The coding uses the largest step that works: if only every other code of an ADC occurs, the
 //!   codes come back halved and the scale doubled.
+//! - One value alone shows no step, so it has no coding.
 //! - Code 0 is the smallest value, not the instrument's own code 0.
 //! - A channel holding both +0.0 and -0.0 has no coding.
 
@@ -68,7 +69,7 @@ impl Codes {
 
 /// Finds `bits` from 1 to 16, a scale and an offset such that every value is
 /// `(offset + code as f64 * scale) as f32` bit for bit, for an integer code in `0..2^bits`. `None`
-/// when no such coding is found, or there are no values.
+/// when no such coding is found, or there are fewer than two distinct values.
 pub fn recover_codes(values: impl IntoIterator<Item = f32>) -> Option<Codes> {
     let limit = 1usize << MAX_BITS;
     let mut distinct = HashSet::new();
@@ -86,24 +87,9 @@ pub fn recover_codes(values: impl IntoIterator<Item = f32>) -> Option<Codes> {
         // +0.0 and -0.0.
         return None;
     }
-    match values.len() {
-        0 => return None,
-        1 => {
-            let (lo, hi) = rounding_interval(values[0]);
-            return decimals(lo, hi).into_iter().find_map(|offset| {
-                verified(
-                    &values,
-                    &[0.0],
-                    // One value takes code 0 of the narrowest coding the format holds.
-                    Codes {
-                        bits: 1,
-                        scale: 1.0,
-                        offset,
-                    },
-                )
-            });
-        }
-        _ => {}
+    // A reading takes the scale for the instrument's step, and one value shows none.
+    if values.len() < 2 {
+        return None;
     }
 
     let v: Vec<f64> = values.iter().map(|&x| f64::from(x)).collect();

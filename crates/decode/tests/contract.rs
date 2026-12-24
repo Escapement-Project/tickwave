@@ -1801,7 +1801,7 @@ fn a_state_whose_input_had_ended_ends() {
     // is past where the input does.
     let bytes = &mut data.analyses[0].decoder;
     assert_eq!(bytes[..4], [0; 4]);
-    bytes.splice(..3, [3, 0xA0, 0x1F]);
+    bytes.splice(..3, [3, 0xC0, 0x3E]);
     let cut = h
         .checkpoint_from_data(a, consumed, observed, &data)
         .unwrap();
