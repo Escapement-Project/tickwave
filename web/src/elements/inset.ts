@@ -45,7 +45,8 @@ figcaption { margin: 0 4px 2px; font-size: 12px; font-weight: 600; line-height: 
 canvas { display: block; }
 /* Over the plot: what the pointer and the keys reach. A link where the inset opens another page. */
 /* Two fingers zoom the trace, not the page. */
-.hit { position: absolute; inset: 0; display: block; border-radius: 4px; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.hit { position: absolute; inset: 0; display: block; border-radius: 4px; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+  user-select: none; -webkit-user-select: none; }
 .hit:focus { outline: none; }
 .hit:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
 .hit.opens { cursor: pointer; }
