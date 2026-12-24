@@ -2056,7 +2056,7 @@ fn dialog(
                     definition: r.host.definition(l.id),
                     bound: r.host.settings(l.id),
                     reads: l.reads,
-                    done: r.done(k),
+                    pass: r.pass_says(k),
                     items: r.items(k),
                     record: r.recorded(k),
                     record_said: r.recorded_plainly(k),

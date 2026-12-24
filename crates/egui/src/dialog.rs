@@ -22,7 +22,7 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Reg
 use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{
-    Change, Running, held, not_bound, on_channels, pass_says, preset_says,
+    Change, Running, held, not_bound, on_channels, preset_says,
 };
 
 use crate::decode::shown_as;
@@ -49,8 +49,8 @@ pub(crate) struct Configured<'a> {
     pub bound: &'a Bound,
     /// The analysis it reads, by its place among the dialog's.
     pub reads: Option<usize>,
-    /// How far its pass has come: the share of the recording behind it, until it finishes.
-    pub done: Option<f64>,
+    /// How far its pass has come, as a line (`Running::pass_says`).
+    pub pass: String,
     /// The items its pass has closed that are no part of another, or the decode record's count of
     /// them where it gives the analysis whole.
     pub items: u64,
@@ -567,7 +567,7 @@ impl<'a> Dialog<'a> {
             // hover.
             ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap())
                 .on_hover_text(format!("{}\n{}", a.record_said, a.record));
-            ui.label(self.figures(pass_says(a.items, a.done)));
+            ui.label(self.figures(a.pass.clone()));
             // Why it may decode nothing, while it has decoded none.
             if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
                 ui.add(egui::Label::new(self.quiet(why)).wrap());

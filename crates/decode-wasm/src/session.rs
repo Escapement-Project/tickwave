@@ -14,8 +14,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
-    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, pass_says,
-    preset_says, settings, tab_added, text_empty,
+    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, preset_says, settings,
+    tab_added, text_empty,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -485,7 +485,7 @@ impl Session {
                     "finished": at.finished.map(|f| map.axis_saturating(f) as f64),
                     "done": done,
                     "items": items,
-                    "pass": pass_says(items, done),
+                    "pass": r.pass_says(k),
                 })
             })
             .collect();
