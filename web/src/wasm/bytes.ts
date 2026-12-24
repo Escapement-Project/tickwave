@@ -140,8 +140,9 @@ export const SILENT_MS = 30_000;
  */
 export function patient(fetchFn: Fetch): Fetch {
   return async (url, init) => {
-    const { host, pathname } = new URL(url);
-    const silent = (what: string) => Object.assign(named("TickwaveNetworkError", `${decodeURIComponent(pathname.split("/").pop() ?? url)}: ${what} for ${SILENT_MS / 1000} s`), { silent: true });
+    const at = new URL(url);
+    const host = at.host || "the server";
+    const silent = (what: string) => Object.assign(named("TickwaveNetworkError", `${fileNameOf(at)}: ${what} for ${SILENT_MS / 1000} s`), { silent: true });
     const tries: AbortController[] = [];
     const timers: ReturnType<typeof setTimeout>[] = [];
     const answer = new Promise<{ res: Response; mine: AbortController }>((resolve, reject) => {
@@ -158,7 +159,7 @@ export function patient(fetchFn: Fetch): Fetch {
       ask(init);
       timers.push(
         setTimeout(() => ask({ ...init, cache: "no-store" }), ASK_AGAIN_MS),
-        setTimeout(() => reject(silent(`no answer from ${host || "the server"}`)), SILENT_MS),
+        setTimeout(() => reject(silent(`no answer from ${host}`)), SILENT_MS),
       );
     });
     let got: AbortController | null = null;
@@ -169,7 +170,7 @@ export function patient(fetchFn: Fetch): Fetch {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            reject(silent(`${host || "the server"} sent nothing more`));
+            reject(silent(`${host} sent nothing more`));
             mine.abort();
           }, SILENT_MS);
         });
