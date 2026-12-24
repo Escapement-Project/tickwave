@@ -19,7 +19,7 @@ const TICK_BOUND: i64 = 1 << 60;
 const COUNT_BOUND: u64 = 1 << 62;
 
 /// Appends `state`'s bytes to `out`.
-pub(super) fn write<T: Serialize>(state: &T, out: &mut Vec<u8>) -> Result<(), String> {
+pub(crate) fn write<T: Serialize>(state: &T, out: &mut Vec<u8>) -> Result<(), String> {
     state.serialize(Bounds).map_err(|e| e.to_string())?;
     let bytes = postcard::to_allocvec(state).map_err(|e| e.to_string())?;
     out.extend_from_slice(&bytes);
@@ -27,7 +27,7 @@ pub(super) fn write<T: Serialize>(state: &T, out: &mut Vec<u8>) -> Result<(), St
 }
 
 /// The state that `bytes` begin with, and the bytes after it.
-pub(super) fn read<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<(T, &[u8]), String> {
+pub(crate) fn read<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<(T, &[u8]), String> {
     let (state, rest) = postcard::take_from_bytes::<T>(bytes).map_err(|e| e.to_string())?;
     state.serialize(Bounds).map_err(|e| e.to_string())?;
     Ok((state, rest))

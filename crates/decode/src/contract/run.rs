@@ -1,9 +1,11 @@
 //! What a host runs a decoder through. A run is a decoder with its types put away. Each call of one
 //! takes and gives flat data, so that a decoder loaded at run time could answer it too, and what it
 //! answers is held to the input it was given. [`Feed`] gives a wire decoder's run its input.
+//!
+//! [`frames`], [`edges`] and [`items`] make what [`Host::add`](crate::Host::add) takes of a decoder.
 
 use super::{
-    Breach, Cut, Edge, EdgeDecoder, Got, StackedDecoder, Why, Wire, WireDecoder,
+    Breach, Broke, Cut, Edge, EdgeDecoder, Got, StackedDecoder, Why, Wire, WireDecoder,
     out::{Giving, Ids},
     state,
     wire::{Levels, Origin, Stage, Waits},
@@ -19,13 +21,14 @@ pub use super::{
     feed::{Feed, Step},
     out::Batch,
 };
+pub use crate::host::{Makes, edges, frames, items};
 
 /// The frames in a row that may take no input.
 pub(super) const STILL_AT_MOST: u32 = 16;
 
 pub trait Run: Send {
     /// Known input begins at `at`.
-    fn begin(&mut self, at: Tick, out: &mut Batch) -> Result<(), Breach>;
+    fn begin(&mut self, at: Tick, out: &mut Batch) -> Result<(), Broke>;
 
     /// Appends its state's bytes, or says why they wouldn't be read back.
     fn save(&self, out: &mut Vec<u8>) -> Result<(), String>;
@@ -40,9 +43,9 @@ pub trait WireRun: Run {
     /// Takes every whole frame of `input`, or as many as one call may.
     fn read(&mut self, input: &Input<'_>, out: &mut Batch) -> Answer;
 
-    /// The input ends. `clear` is where the first of it that no frame took began. Gives that, or
-    /// where the first of the edges the decoder held that made nothing began, if sooner.
-    fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<Tick, Breach>;
+    /// The input ends, and the frame under way with it, if any, which began at `from`. Gives where
+    /// the first of the edges its decoder held that made nothing began.
+    fn cut(&mut self, cut: Cut, from: Tick, out: &mut Batch) -> Result<Option<Tick>, Broke>;
 }
 
 /// A run of a stacked decoder.
@@ -55,10 +58,10 @@ pub trait ItemRun: Run {
         of: &Batch,
         from: usize,
         out: &mut Batch,
-    ) -> Result<usize, Breach>;
+    ) -> Result<usize, Broke>;
 
     /// The upstream's input ends.
-    fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<(), Breach>;
+    fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<(), Broke>;
 
     /// Where the earliest item its state holds back may start.
     fn holds(&self) -> Option<Tick>;
@@ -101,22 +104,25 @@ pub struct Answer {
 pub enum Stopped {
     /// It wants more input.
     More,
-    /// It came to the input's end. The first of it that no frame took began at `clear`.
+    /// It came to the input's end. The frame under way began at `from`, and the first edge of it at
+    /// `clear`: the end, where it had none.
     Cut {
+        from: Tick,
         clear: Tick,
     },
     /// It has given as much as one call may.
     Full,
-    Broke(Breach),
+    Broke(Broke),
 }
 
 /// An upstream kind that a stacked decoder reads.
 #[derive(Clone, Debug)]
 pub struct Reads {
     pub kind: KindId,
-    /// The fields and sequences it reads, in the order its input declares them.
+    /// The fields and sequences it reads, in the order its input declares them. None for a sequence
+    /// that only another of its kinds has.
     pub fields: Vec<FieldId>,
-    pub seqs: Vec<SeqId>,
+    pub seqs: Vec<Option<SeqId>>,
     /// Whether it gets each part of an open item as it comes, rather than whole items as they close.
     pub follows: bool,
 }
@@ -151,12 +157,12 @@ macro_rules! run {
         }
 
         impl<D: $decoder> Run for $run<D> {
-            fn begin(&mut self, at: Tick, out: &mut Batch) -> Result<(), Breach> {
+            fn begin(&mut self, at: Tick, out: &mut Batch) -> Result<(), Broke> {
                 let Self { decoder, state, kept } = self;
                 let holds: fn(&D, &D::State) -> Option<Tick> = $holds;
                 let begins: fn(Option<Tick>, Tick) -> Tick = $begins;
                 let floor = begins(holds(decoder, state), at);
-                Giving::new(out, &mut kept.ids).frame(floor, |out| {
+                Giving::new(out, &mut kept.ids).frame(at, floor, |out| {
                     decoder.begin(state, at, out);
                     holds(decoder, state)
                 })?;
@@ -209,6 +215,14 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
         let mut wire = Wire::new(input, &since, &waits);
         let mut giving = Giving::new(out, &mut kept.ids);
         let mut framed = false;
+        let ends = |wire: &Wire<'_>| Stopped::Cut {
+            from: wire.frame(),
+            clear: wire.unfinished(input.known),
+        };
+        let broke = |wire: &Wire<'_>, why| {
+            let at = wire.frame();
+            Stopped::Broke(Broke { at, why })
+        };
         let stop = loop {
             let frame = decoder.read(state, &mut wire);
             // What a read makes of where the host's input stops is no frame: it's read again once
@@ -217,19 +231,15 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
                 break Stopped::More;
             }
             if wire.loose {
-                break Stopped::Cut {
-                    clear: wire.frame(),
-                };
+                break ends(&wire);
             }
             if waits.astray.get() {
-                break Stopped::Broke(Breach::Astray);
+                break broke(&wire, Breach::Astray);
             }
             let Ok(frame) = frame else {
                 break match waits.ended.get() {
-                    true => Stopped::Cut {
-                        clear: wire.frame(),
-                    },
-                    false => Stopped::Broke(Breach::Kept),
+                    true => ends(&wire),
+                    false => broke(&wire, Breach::Kept),
                 };
             };
             kept.still = match wire.moved() {
@@ -237,11 +247,12 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
                 false => kept.still.saturating_add(1),
             };
             if kept.still > STILL_AT_MOST {
-                break Stopped::Broke(Breach::Still);
+                break broke(&wire, Breach::Still);
             }
             // A frame may hold a clone of the cursor.
             waits.stage.set(Stage::Over);
-            let given = giving.frame(wire.frame(), |out| {
+            let begins = wire.frame();
+            let given = giving.frame(begins, begins, |out| {
                 decoder.take(state, frame, out);
                 if waits.astray.get() {
                     out.broke.get_or_insert(Breach::Astray);
@@ -278,17 +289,17 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
         }
     }
 
-    fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<Tick, Breach> {
+    fn cut(&mut self, cut: Cut, from: Tick, out: &mut Batch) -> Result<Option<Tick>, Broke> {
         let Self {
             decoder,
             state,
             kept,
         } = self;
-        Giving::new(out, &mut kept.ids).frame(clear, |out| {
+        Giving::new(out, &mut kept.ids).frame(cut.at, from, |out| {
             decoder.cut(state, cut, out);
             None
         })?;
-        Ok(clear)
+        Ok(None)
     }
 }
 
@@ -307,7 +318,7 @@ impl<D: EdgeDecoder> WireRun for OnEdges<D> {
                 break None;
             };
             let floor = held.map_or(e.at, |t| t.min(e.at));
-            let given = giving.frame(floor, |out| {
+            let given = giving.frame(e.at, floor, |out| {
                 decoder.edge(state, e, out);
                 held = decoder.holds(state);
                 held
@@ -333,25 +344,28 @@ impl<D: EdgeDecoder> WireRun for OnEdges<D> {
             lets_go: None,
             floor: held.map_or(at, |t| t.min(at)),
             stop: ended.unwrap_or(match input.cut {
-                Some(_) => Stopped::Cut { clear: at },
+                Some(_) => Stopped::Cut {
+                    from: at,
+                    clear: at,
+                },
                 None => Stopped::More,
             }),
         }
     }
 
-    fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<Tick, Breach> {
+    fn cut(&mut self, cut: Cut, from: Tick, out: &mut Batch) -> Result<Option<Tick>, Broke> {
         let Self {
             decoder,
             state,
             kept,
         } = self;
-        let floor = decoder.holds(state).map_or(clear, |t| t.min(clear));
+        let floor = decoder.holds(state).map_or(from, |t| t.min(from));
         let mut unread = None;
-        Giving::new(out, &mut kept.ids).frame(floor, |out| {
+        Giving::new(out, &mut kept.ids).frame(cut.at, floor, |out| {
             unread = decoder.cut(state, cut, out);
             unread
         })?;
-        Ok(unread.map_or(clear, |t| t.min(clear)))
+        Ok(unread)
     }
 }
 
@@ -362,7 +376,7 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
         of: &Batch,
         from: usize,
         out: &mut Batch,
-    ) -> Result<usize, Breach> {
+    ) -> Result<usize, Broke> {
         let Self {
             decoder,
             state,
@@ -381,7 +395,7 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
                 reads,
             };
             let floor = held.map_or(got.from(), |t| t.min(got.from()));
-            let full = giving.frame(floor, |out| {
+            let full = giving.frame(item.start, floor, |out| {
                 decoder.take(state, &got, out);
                 held = decoder.holds(state);
                 held
@@ -393,14 +407,14 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
         Ok(of.items.len())
     }
 
-    fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<(), Breach> {
+    fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<(), Broke> {
         let floor = self.holds().map_or(clear, |t| t.min(clear));
         let Self {
             decoder,
             state,
             kept,
         } = self;
-        Giving::new(out, &mut kept.ids).frame(floor, |out| {
+        Giving::new(out, &mut kept.ids).frame(cut.at, floor, |out| {
             decoder.cut(state, cut, clear, out);
             None
         })?;

@@ -447,6 +447,10 @@ fn main() {
     for (k, input) in fz::decode_record::seeds().iter().enumerate() {
         c.put("record", &format!("fixture-{k}"), input);
     }
+    // The contract's: its programs read their lengths first, so noise makes ones that play to the end.
+    for k in 0..48 {
+        c.put("contract", &format!("noise-{k}"), &noise(k + 1, 4096));
+    }
     // The structured targets', from no fixture: a few lengths of a fixed stream each.
     let noise: Vec<(String, Vec<u8>)> = (NOISE.iter().enumerate())
         .map(|(k, &len)| (format!("noise-{len}"), noise(k as u64 + 1, len)))

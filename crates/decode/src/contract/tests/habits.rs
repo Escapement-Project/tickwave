@@ -140,7 +140,7 @@ fn never_shows<const HABIT: u8>() {
         for shared in [false, true] {
             let lines = spi(seed, 30, 6, shared);
             let ran = alike(&frames::<Spi<HABIT>>, &lines, &ways());
-            assert_eq!(ran.broke, None);
+            assert_eq!(ran.why(), None);
             assert!(ran.items().count() > 60);
         }
     }
@@ -185,7 +185,7 @@ fn a_find_that_comes_to_the_inputs_end_makes_no_frame() {
             .filter(|i| i.id.kind == WHOLE_KIND && i.opens)
             .count()
     };
-    assert_eq!((selects(&ran), ran.broke), (30, None));
+    assert_eq!((selects(&ran), ran.why()), (30, None));
 }
 
 /// The bytes that `MOSI` holds at the clock's rises between a select and its deselect, read off the

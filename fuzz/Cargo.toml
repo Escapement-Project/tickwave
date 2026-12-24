@@ -28,6 +28,7 @@ escapement-tickwave-format = { version = "0.3.0", path = "../crates/format", fea
 escapement-tickwave-import = { version = "0.3.0", path = "../crates/import" }
 escapement-tickwave-view = { version = "0.3.0", path = "../crates/view" }
 libfuzzer-sys = { version = "0.4.13", optional = true }
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = { version = "0.14.4", default-features = false }
@@ -169,6 +170,14 @@ required-features = ["fuzz"]
 [[bin]]
 name = "writer"
 path = "fuzz_targets/writer.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "contract"
+path = "fuzz_targets/contract.rs"
 test = false
 doc = false
 bench = false

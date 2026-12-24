@@ -461,6 +461,12 @@ impl<'a> Wire<'a> {
         }
     }
 
+    /// Where the first edge that no frame took is, or `end` where there is none.
+    pub(super) fn unfinished(&self, end: Tick) -> Tick {
+        let first = self.passed().first().map(|e| e.at);
+        self.asked.or(first).unwrap_or(end)
+    }
+
     /// Where the frame, or any after it, may begin at the earliest. A frame that passes no edge
     /// leaves the last one taken for the next to begin at.
     pub(super) fn promise(&self) -> Tick {

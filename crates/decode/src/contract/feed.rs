@@ -2,7 +2,7 @@
 //! stops here: how much of it is at hand, where a call ends, and where a checkpoint was taken.
 
 use super::{
-    Breach, Cut, Edge, Raw, Why,
+    Breach, Broke, Cut, Edge, Raw, Why,
     out::Batch,
     run::{Answer, Input, STILL_AT_MOST, Stopped, WireRun},
     state,
@@ -45,7 +45,7 @@ pub struct Feed {
     want: usize,
     fill: usize,
     frame_holds: usize,
-    broke: Option<Breach>,
+    broke: Option<Broke>,
 }
 
 /// Where the frames so far left the input, which a checkpoint holds.
@@ -68,6 +68,7 @@ enum Stage {
     /// It has read what is at hand.
     Wants,
     Cuts {
+        from: Tick,
         clear: Tick,
     },
 }
@@ -77,8 +78,8 @@ enum Stage {
 pub enum Step {
     /// It has read all it can of the input at hand.
     Wants,
-    /// It took some frames. No item still to come starts before `floor`.
-    Reads { floor: Tick },
+    /// It took some frames, and so many edges. No item still to come starts before `floor`.
+    Reads { floor: Tick, taken: usize },
     /// The input ended. The first of it that made nothing began at `clear`.
     Cuts { cut: Cut, clear: Tick },
     /// Known input begins at `at`: a stretch's start, or where the one before was cut as too dense.
@@ -131,6 +132,27 @@ impl Feed {
         self.last = levels;
     }
 
+    /// The run begins at `at` in a gap, or at the input's end: it's told of that before any stretch
+    /// begins.
+    pub fn begin_cut(&mut self, at: Tick, why: Why) {
+        self.begin(at, 0);
+        self.end = Some(why);
+        self.stage = Stage::Cuts {
+            from: at,
+            clear: at,
+        };
+    }
+
+    /// `line`'s level after the last change given.
+    pub fn high(&self, line: u8) -> bool {
+        self.last.unbounded_shr(line.into()) & 1 == 1
+    }
+
+    /// How far its frames took the input, which goes on from there after a checkpoint.
+    pub fn at(&self) -> Tick {
+        self.stands.at
+    }
+
     fn stand(&mut self, at: Tick, levels: Levels) {
         self.stands = Stands {
             at,
@@ -143,28 +165,34 @@ impl Feed {
         self.want = self.fill;
     }
 
-    /// `line` goes to `level` at `at`. A tick's changes come line by line, the lowest first, each
-    /// line's in the order it made them.
+    /// Each change is a tick, a line and its level from there. A tick's come line by line, the
+    /// lowest first, each line's in the order it made them.
     #[inline]
-    pub fn change(&mut self, at: Tick, line: u8, level: bool) {
-        if usize::from(line) >= self.lines {
-            return;
-        }
-        let bit: Levels = 1 << line;
-        self.last = match level {
-            true => self.last | bit,
-            false => self.last & !bit,
+    pub fn changes(&mut self, changes: impl IntoIterator<Item = (Tick, u8, bool)>) {
+        // One more change of the last edge's tick may be the next call's.
+        let last = Edge {
+            at: Tick::MIN,
+            levels: self.last,
+            changed: 0,
         };
-        match self.edges.last_mut() {
-            Some(e) if e.at == at && e.changed & bit == 0 => {
-                e.levels = self.last;
-                e.changed |= bit;
+        let mut e = self.edges.pop().unwrap_or(last);
+        for (at, line, level) in changes {
+            if usize::from(line) >= self.lines {
+                continue;
             }
-            _ => self.edges.push(Edge {
-                at,
-                levels: self.last,
-                changed: bit,
-            }),
+            let bit: Levels = 1 << line;
+            if e.at != at || e.changed & bit != 0 {
+                if e.changed != 0 {
+                    self.edges.push(e);
+                }
+                (e.at, e.changed) = (at, 0);
+            }
+            e.changed |= bit;
+            e.levels = e.levels & !bit | Levels::from(level) << line;
+        }
+        self.last = e.levels;
+        if e.changed != 0 {
+            self.edges.push(e);
         }
     }
 
@@ -195,7 +223,7 @@ impl Feed {
 
     /// Does the next thing there is to do with the input at hand. Once the decoder has broken a
     /// rule it does no more, and `out` holds what came before.
-    pub fn step(&mut self, out: &mut Batch) -> Result<Step, Breach> {
+    pub fn step(&mut self, out: &mut Batch) -> Result<Step, Broke> {
         out.clear();
         if let Some(why) = self.broke {
             return Err(why);
@@ -204,16 +232,16 @@ impl Feed {
             Stage::Between | Stage::Wants => Ok(Step::Wants),
             Stage::Begins => self.begins(out),
             Stage::Reads => self.reads(out),
-            Stage::Cuts { clear } => self.cuts(clear, out),
+            Stage::Cuts { from, clear } => self.cuts(from, clear, out),
         };
-        if step == Err(Breach::Lied) {
+        if step.is_err_and(|broke| broke.why == Breach::Lied) {
             out.clear();
         }
         self.broke = step.err();
         step
     }
 
-    fn begins(&mut self, out: &mut Batch) -> Result<Step, Breach> {
+    fn begins(&mut self, out: &mut Batch) -> Result<Step, Broke> {
         let at = self.stands.at;
         self.run.begin(at, out)?;
         self.floor = self.floor.max(at);
@@ -221,7 +249,7 @@ impl Feed {
         Ok(Step::Begins { at })
     }
 
-    fn reads(&mut self, out: &mut Batch) -> Result<Step, Breach> {
+    fn reads(&mut self, out: &mut Batch) -> Result<Step, Broke> {
         // A run restored inside a tick is given the whole of it again.
         if self.again > 0 && self.known > self.stands.at {
             let taken = self.edges.iter().take(self.again as usize);
@@ -251,14 +279,16 @@ impl Feed {
         };
         let answer = self.run.read(&input, out);
         let stood = self.stands.at;
-        self.stands.take(shown, known, cut, self.floor, &answer)?;
+        if !self.stands.take(shown, known, cut, self.floor, &answer) {
+            return Err(self.lied());
+        }
         self.from += answer.taken;
         self.full = match answer.stop {
             Stopped::Full if answer.taken == 0 && answer.at == stood => self.full + 1,
             _ => 0,
         };
         if self.full > FULL_AT_MOST {
-            return Err(Breach::Lied);
+            return Err(self.lied());
         }
         self.floor = self.floor.max(answer.floor);
         match answer.stop {
@@ -277,30 +307,38 @@ impl Feed {
                 };
                 self.stage = Stage::Wants;
             }
-            Stopped::Cut { clear } => self.stage = Stage::Cuts { clear },
-            Stopped::Broke(why) => return Err(why),
+            Stopped::Cut { from, clear } => self.stage = Stage::Cuts { from, clear },
+            Stopped::Broke(broke) => return Err(broke),
         }
-        Ok(Step::Reads { floor: self.floor })
+        Ok(Step::Reads {
+            floor: self.floor,
+            taken: answer.taken,
+        })
     }
 
-    fn cuts(&mut self, clear: Tick, out: &mut Batch) -> Result<Step, Breach> {
+    fn lied(&self) -> Broke {
+        Broke {
+            at: self.stands.at,
+            why: Breach::Lied,
+        }
+    }
+
+    fn cuts(&mut self, from: Tick, clear: Tick, out: &mut Batch) -> Result<Step, Broke> {
         let (at, why) = match (self.dense, self.end) {
             (Some(at), _) => (at, Why::TooDense),
             (None, why) => (self.known, why.unwrap_or(Why::Gap)),
         };
         let cut = Cut { at, why };
-        let cleared = self.run.cut(cut, clear, out)?;
-        if !(self.floor..=clear).contains(&cleared) {
-            return Err(Breach::Lied);
+        let unread = self.run.cut(cut, from, out)?;
+        if unread.is_some_and(|t| t < self.floor) {
+            return Err(self.lied());
         }
+        let clear = unread.map_or(clear, |t| t.min(clear));
         match self.dense.take() {
             Some(at) => self.goes_on_after(at),
             None => self.stage = Stage::Between,
         }
-        Ok(Step::Cuts {
-            cut,
-            clear: cleared,
-        })
+        Ok(Step::Cuts { cut, clear })
     }
 
     /// Nothing is lost but the frame: a stretch begins where it was cut. A tick that holds more
@@ -358,7 +396,7 @@ impl Feed {
 }
 
 impl Stands {
-    /// Moves on to where `a` left the edges shown, or finds that it answered for others.
+    /// Moves on to where `a` left the edges shown. False where it answered for others.
     fn take(
         &mut self,
         shown: &[Edge],
@@ -366,20 +404,24 @@ impl Stands {
         cut: Option<Why>,
         floor: Tick,
         a: &Answer,
-    ) -> Result<(), Breach> {
-        let taken = shown.get(..a.taken).ok_or(Breach::Lied)?;
+    ) -> bool {
+        let Some(taken) = shown.get(..a.taken) else {
+            return false;
+        };
         let last = taken.last().map_or(self.at, |e| e.at);
         let next = shown.get(a.taken).map_or(known, |e| e.at);
         let mut honest = (last..=next).contains(&a.at);
         honest &= match a.stop {
             Stopped::More => cut.is_none(),
-            Stopped::Cut { clear } => cut.is_some() && (a.floor..=known).contains(&clear),
+            Stopped::Cut { from, clear } => {
+                cut.is_some() && a.floor <= from && from <= clear && clear <= known
+            }
             Stopped::Full | Stopped::Broke(_) => true,
         };
         honest &= matches!(a.stop, Stopped::Broke(_)) || (floor..=known).contains(&a.floor);
         honest &= a.lets_go.is_none_or(|n| n <= a.taken);
         if !honest {
-            return Err(Breach::Lied);
+            return false;
         }
 
         let since = Cell::from_mut(&mut self.since[..]).as_slice_of_cells();
@@ -400,6 +442,6 @@ impl Stands {
             false => there,
         };
         (self.levels, self.at) = (Raw(levels(a.taken)), a.at);
-        Ok(())
+        true
     }
 }

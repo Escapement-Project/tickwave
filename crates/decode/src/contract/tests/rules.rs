@@ -152,7 +152,7 @@ fn cell(cell: Span) -> Element {
 /// `make`'s decoder is stopped for `why`, after `items` of them.
 fn stops(make: Make<'_>, lines: &Lines, items: usize, why: Breach) {
     let ran = alike(make, lines, &ways());
-    assert_eq!((ran.items().count(), ran.broke), (items, Some(why)));
+    assert_eq!((ran.items().count(), ran.why()), (items, Some(why)));
 }
 
 #[test]
@@ -244,7 +244,7 @@ impl WireDecoder for Ticks {
 #[test]
 fn frames_that_take_time_alone_go_on_through_a_silence() {
     let ran = alike(&frames::<Ticks>, &wire(1, 0, 2000, vec![]), &ways());
-    assert_eq!((ran.items().count(), ran.broke), (200, None));
+    assert_eq!((ran.items().count(), ran.why()), (200, None));
 }
 
 /// Starts each item where the line came to its level before the edge that ends it. Asked first, that
@@ -278,7 +278,7 @@ impl<const LOOKS: bool> WireDecoder for Lows<LOOKS> {
 #[test]
 fn a_frame_begins_at_the_last_edge_taken_where_that_is_asked_first() {
     let ran = alike(&frames::<Lows<false>>, &clock(100), &ways());
-    assert_eq!((ran.items().count(), ran.broke), (100, None));
+    assert_eq!((ran.items().count(), ran.why()), (100, None));
     stops(&frames::<Lows<true>>, &clock(100), 0, Breach::Late);
 }
 
@@ -326,7 +326,7 @@ impl WireDecoder for Waits {
 #[test]
 fn a_frame_of_time_alone_leaves_the_last_edge_for_the_next_to_begin_at() {
     let ran = alike(&frames::<Waits>, &clock(100), &ways());
-    assert_eq!(ran.broke, None);
+    assert_eq!(ran.why(), None);
     assert_eq!(ran.items().count(), 99 * 3 + 1);
 }
 
@@ -398,7 +398,7 @@ fn clock_with_a_gap(n: i64) -> Lines {
 #[test]
 fn what_a_decoder_of_edges_holds_is_asked_after_each() {
     let ran = alike(&edges::<Tens<FIRST>>, &clock_with_a_gap(1004), &ways());
-    assert_eq!((ran.items().count(), ran.broke), (200, None));
+    assert_eq!((ran.items().count(), ran.why()), (200, None));
     let unread = ran.told.iter().filter_map(|t| match t {
         Told::Cut(_, clear) => Some(*clear),
         _ => None,
@@ -537,7 +537,7 @@ fn reads(follows: bool) -> Vec<Reads> {
     vec![Reads {
         kind: WHOLE_KIND,
         fields: vec![A],
-        seqs: vec![BITS],
+        seqs: vec![Some(BITS)],
         follows,
     }]
 }
@@ -549,9 +549,9 @@ fn a_stacked_decoder_gives_the_same_whatever_the_reads() {
         let lines = &clock_with_a_gap(52);
         let on = |how| stacked::<Pairs<HOLDS>>(&edges::<Tens<FIRST>>, reads(false), lines, how);
         let whole = on(WHOLE);
-        assert_eq!((whole.0.items().count(), whole.0.broke), (items, broke));
+        assert_eq!((whole.0.items().count(), whole.0.why()), (items, broke));
         // What stops it doesn't stop what it is stacked on.
-        assert_eq!((whole.1.items().count(), whole.1.broke), (10, None));
+        assert_eq!((whole.1.items().count(), whole.1.why()), (10, None));
         for how in ways() {
             assert!(on(how) == whole, "{how:?}");
         }
@@ -567,10 +567,41 @@ fn a_follower_gets_an_open_items_elements_as_they_come() {
     let follow = |how| stacked::<Pairs<FIRST>>(&frames::<Selects>, reads(true), lines, how);
     let (ran, below) = follow(WHOLE);
     let elements = below.items().map(|i| i.elements.len()).sum();
-    assert_eq!((ran.items().count(), ran.broke), (elements, None));
+    assert_eq!((ran.items().count(), ran.why()), (elements, None));
     assert!(elements > 200);
     for how in ways() {
         assert!(follow(how).0 == ran, "{how:?}");
+    }
+}
+
+/// Gives an item where one it follows ends: from what a part that brings no span or cell says.
+struct Ends;
+
+impl StackedDecoder for Ends {
+    type State = ();
+
+    plain!();
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn take(&self, (): &mut (), item: &Got<'_>, out: &mut Out<'_>) {
+        if let Some(end) = item.end() {
+            out.item(WHOLE_KIND, end).close(end);
+        }
+    }
+
+    fn cut(&self, (): &mut (), _: Cut, _: Tick, _: &mut Out<'_>) {}
+}
+
+/// How far its upstream had read by then is the host's to know, so nothing says where such an item
+/// may start.
+#[test]
+fn what_is_made_of_a_part_with_no_place_is_refused() {
+    let lines = &spi(1, 30, 6, false);
+    for how in ways().into_iter().chain([WHOLE]) {
+        let (ran, below) = stacked::<Ends>(&frames::<Selects>, reads(true), lines, how);
+        assert_eq!((ran.items().count(), ran.why()), (0, Some(Breach::Late)));
+        assert_eq!(below.why(), None);
     }
 }
 
@@ -590,7 +621,7 @@ fn a_field_reads_as_it_was_set() {
         Val::Bits(&[0xA5, 1], 9),
         Val::Unknown(Reason(2), Some(Need(1))),
     ];
-    let gave = giving.frame(0, |out| {
+    let gave = giving.frame(0, 0, |out| {
         let mut item = out.item(KindId(4), 0);
         for (k, v) in given.into_iter().enumerate() {
             item.set(crate::FieldId(k as u16), v);
