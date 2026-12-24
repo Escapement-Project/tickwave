@@ -160,11 +160,11 @@ macro_rules! run {
             fn begin(&mut self, at: Tick, out: &mut Batch) -> Result<(), Broke> {
                 let Self { decoder, state, kept } = self;
                 let holds: fn(&D, &D::State) -> Option<Tick> = $holds;
-                let begins: fn(Option<Tick>, Tick) -> Tick = $begins;
-                let floor = begins(holds(decoder, state), at);
+                let begins: fn(Tick, Tick) -> Tick = $begins;
+                let floor = begins(earliest(holds(decoder, state)), at);
                 Giving::new(out, &mut kept.ids).frame(at, floor, |out| {
                     decoder.begin(state, at, out);
-                    holds(decoder, state)
+                    earliest(holds(decoder, state))
                 })?;
                 Ok(())
             }
@@ -200,8 +200,14 @@ run!(
     /// A run of a [`StackedDecoder`].
     OnItems of StackedDecoder,
     holds: D::holds,
-    begins: |held, at| held.map_or(at, |t| t.min(at))
+    begins: Tick::min
 );
+
+/// Where the earliest of what a decoder holds back may start: past every tick, where it holds none.
+#[inline]
+fn earliest(held: Option<Tick>) -> Tick {
+    held.unwrap_or(Tick::MAX)
+}
 
 impl<D: WireDecoder> WireRun for OnFrames<D> {
     fn read(&mut self, input: &Input<'_>, out: &mut Batch) -> Answer {
@@ -257,7 +263,7 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
                 if waits.astray.get() {
                     out.broke.get_or_insert(Breach::Astray);
                 }
-                None
+                Tick::MAX
             });
             let full = match given {
                 Ok(full) => full,
@@ -297,7 +303,7 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
         } = self;
         Giving::new(out, &mut kept.ids).frame(cut.at, from, |out| {
             decoder.cut(state, cut, out);
-            None
+            Tick::MAX
         })?;
         Ok(None)
     }
@@ -311,16 +317,16 @@ impl<D: EdgeDecoder> WireRun for OnEdges<D> {
             kept,
         } = self;
         let mut giving = Giving::new(out, &mut kept.ids);
-        let mut held = decoder.holds(state);
+        let mut held = earliest(decoder.holds(state));
         let mut taken = 0;
         let ended = loop {
             let Some(e) = input.edges.get(taken) else {
                 break None;
             };
-            let floor = held.map_or(e.at, |t| t.min(e.at));
+            let floor = held.min(e.at);
             let given = giving.frame(e.at, floor, |out| {
                 decoder.edge(state, e, out);
-                held = decoder.holds(state);
+                held = earliest(decoder.holds(state));
                 held
             });
             match given {
@@ -331,7 +337,7 @@ impl<D: EdgeDecoder> WireRun for OnEdges<D> {
                     }
                 }
                 Err(why) => {
-                    held = Some(floor);
+                    held = floor;
                     break Some(Stopped::Broke(why));
                 }
             }
@@ -342,7 +348,7 @@ impl<D: EdgeDecoder> WireRun for OnEdges<D> {
             at,
             framed: taken > 0,
             lets_go: None,
-            floor: held.map_or(at, |t| t.min(at)),
+            floor: held.min(at),
             stop: ended.unwrap_or(match input.cut {
                 Some(_) => Stopped::Cut {
                     from: at,
@@ -359,11 +365,11 @@ impl<D: EdgeDecoder> WireRun for OnEdges<D> {
             state,
             kept,
         } = self;
-        let floor = decoder.holds(state).map_or(from, |t| t.min(from));
+        let floor = earliest(decoder.holds(state)).min(from);
         let mut unread = None;
         Giving::new(out, &mut kept.ids).frame(cut.at, floor, |out| {
             unread = decoder.cut(state, cut, out);
-            unread
+            earliest(unread)
         })?;
         Ok(unread)
     }
@@ -383,7 +389,7 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
             kept,
         } = self;
         let mut giving = Giving::new(out, &mut kept.ids);
-        let mut held = decoder.holds(state);
+        let mut held = earliest(decoder.holds(state));
         for (k, item) in of.items.iter().enumerate().skip(from) {
             let read = |r: &&Reads| r.kind == item.id.kind && (r.follows || item.closes.is_some());
             let Some(reads) = reads.iter().find(read) else {
@@ -394,10 +400,10 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
                 item,
                 reads,
             };
-            let floor = held.map_or(got.from(), |t| t.min(got.from()));
+            let floor = held.min(got.from());
             let full = giving.frame(item.given, floor, |out| {
                 decoder.take(state, &got, out);
-                held = decoder.holds(state);
+                held = earliest(decoder.holds(state));
                 held
             })?;
             if full {
@@ -408,7 +414,7 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
     }
 
     fn cut(&mut self, cut: Cut, clear: Tick, out: &mut Batch) -> Result<(), Broke> {
-        let floor = self.holds().map_or(clear, |t| t.min(clear));
+        let floor = earliest(self.holds()).min(clear);
         let Self {
             decoder,
             state,
@@ -416,7 +422,7 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
         } = self;
         Giving::new(out, &mut kept.ids).frame(cut.at, floor, |out| {
             decoder.cut(state, cut, clear, out);
-            None
+            Tick::MAX
         })?;
         Ok(())
     }
