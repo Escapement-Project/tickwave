@@ -398,6 +398,59 @@ fn an_item_that_breaks_a_rule_stops_its_decoder_before_it() {
     assert_eq!(h.store(a).items().len(), 40);
 }
 
+#[test]
+fn a_stop_is_said_by_the_names_the_decoder_declares() {
+    let (kind, schema) = (FRAME, toy_schema());
+    let to = Ref::Own(Id::new(CHILD, 0));
+    let mismatches = [
+        (Mismatch::Kind(KindId(7)), "its decoder declares no kind 7"),
+        (
+            Mismatch::Parent {
+                kind,
+                parent: CHILD,
+            },
+            "a frame can't be part of a child",
+        ),
+        (Mismatch::Field { kind, field: 9 }, "a frame has no field 9"),
+        (
+            Mismatch::Type { kind, field: 3 },
+            "its b doesn't take that value",
+        ),
+        (
+            Mismatch::Sequence { kind, seq: 1 },
+            "a frame has no sequence 1",
+        ),
+        (
+            Mismatch::Element {
+                kind,
+                seq: 0,
+                value: 2,
+            },
+            "its bits has no element 2",
+        ),
+        (Mismatch::Role(1), "its decoder declares no role 1"),
+        (Mismatch::Reason(1), "its decoder declares no reason 1"),
+        (Mismatch::Need(1), "its decoder declares no need 1"),
+        (Mismatch::Cause(1), "its decoder declares no cause 1"),
+        (Mismatch::Link { kind, link: 1 }, "a frame has no link 1"),
+        (
+            Mismatch::LinkTarget { kind, link: 0, to },
+            "its next can't point to an item of that kind",
+        ),
+        (Mismatch::Unspanned { kind, field: 2 }, "its p needs a span"),
+    ];
+    for (why, says) in mismatches {
+        let (id, why) = (frame(30), ItemFault::Schema(why));
+        let why = StopReason::Item { id, why };
+        assert_eq!((&*why.says(&schema), why.item()), (says, Some(&id)));
+    }
+    let broke = StopReason::from(Breach::Late);
+    assert_eq!(
+        (broke.says(&schema), broke.item()),
+        (broke.to_string(), None)
+    );
+}
+
 // ---- What a chain does when one of it stops ------------------------------------------------------
 
 /// Counts the items it is given, and at the `does`th gives one that isn't its schema's.
@@ -452,6 +505,8 @@ fn a_decoder_that_breaks_a_rule_stops_with_what_is_stacked_on_it_and_no_other() 
         let stopped = h.stopped(bad).unwrap();
         assert_eq!(stopped.at, 30);
         assert!(matches!(&stopped.why, StopReason::Item { id, .. } if *id == frame(30)));
+        let by = [w, bad, above, good].map(|a| h.stopped_by(a));
+        assert_eq!(by, [None, Some(bad), Some(bad), None]);
         let above_it = h.stopped(above).unwrap();
         assert_eq!((above_it.at, &above_it.why), (30, &StopReason::Upstream));
         // What it gave before stands, and reached those stacked on it.

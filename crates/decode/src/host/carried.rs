@@ -11,7 +11,7 @@ use crate::{
         run::{Batch, ItemRun, OnEdges, OnFrames, OnItems, Reads, WireRun},
     },
     output::{Id, KindId, Span, Tick},
-    schema::{Definition, InputId, Time},
+    schema::{Definition, InputId, Schema, Time},
     store::ItemFault,
 };
 use std::sync::Arc;
@@ -166,6 +166,28 @@ pub enum StopReason {
     Upstream,
 }
 
+impl StopReason {
+    /// Why, for a person, by the names `schema` declares, its decoder's. It leaves out which item
+    /// that was (`item`).
+    pub fn says(&self, schema: &Schema) -> String {
+        match self {
+            Self::Item { why, .. } => match why {
+                ItemFault::Schema(why) => why.says(schema),
+                why => why.to_string(),
+            },
+            why => why.to_string(),
+        }
+    }
+
+    /// The item refused, where it was one.
+    pub fn item(&self) -> Option<&Id> {
+        match self {
+            Self::Item { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+}
+
 impl From<Broke> for StoppedAt {
     fn from(broke: Broke) -> Self {
         Self {
@@ -196,6 +218,15 @@ impl Host {
     /// or is stacked on one that did.
     pub fn stopped(&self, a: AnalysisId) -> Option<&StoppedAt> {
         self.analyses[a.index()].run.stopped.as_ref()
+    }
+
+    /// The analysis whose decoder broke the rule that stopped analysis `a`'s forward run: `a`, or
+    /// one down its chain. None where nothing stopped it.
+    pub fn stopped_by(&self, mut a: AnalysisId) -> Option<AnalysisId> {
+        while self.stopped(a)?.why == StopReason::Upstream {
+            a = self.bound(a)?.analysis;
+        }
+        Some(a)
     }
 
     /// The items analysis `a`'s decoder left open where its input ended, which the host closed
