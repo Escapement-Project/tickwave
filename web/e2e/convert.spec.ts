@@ -590,10 +590,10 @@ test("the Open page's split controls: Choose files offers a folder in its menu, 
   await converted(page);
   await menuButton(body, "stage").focus();
   await page.keyboard.press("ArrowDown");
-  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection"]);
-  // Shaping: Trim is the one that applies, and the arrows reach only it.
+  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection", "Use the setup of a recording…"]);
+  // Shaping: Shape again doesn't apply, and the arrows skip it.
   await expect(menuItems(body, "stage").first()).toHaveAttribute("aria-disabled", "true");
-  await expect(menuItems(body, "stage").last()).toBeFocused();
+  await expect(menuItems(body, "stage").nth(1)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menuButton(body, "stage")).toBeFocused();
   // Save's line and the view under it keep their places on the page as a note comes.
@@ -641,6 +641,62 @@ test("a saved recording opens on the window its view showed, a capture's and the
   // The whole recording needs no window stored.
   await zoom(whole.start, whole.end);
   expect(stored(await save(page))).toBeNull();
+});
+
+test("the next capture takes the last one's setup: its names, order, hidden channel and decoder, which Save writes too", async ({ page }) => {
+  const capture = join(DATA, "saleae/identify-swd");
+  const list = () => page.locator("#channels tr[data-source] input.name").evaluateAll((es) => es.map((e) => (e as HTMLInputElement).value));
+  const view = page.locator("#stage tickwave-view");
+  const decoders = () => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id));
+  const use = async (file: string) => {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), fromPageMenu(page, "stage", "Use the setup of a recording…")]);
+    await chooser.setFiles(file);
+  };
+  // The last capture's recording: SWDIO over SWCLK, SWCLK hidden, SWD on both, digital_3_2 left out.
+  const dir = scratch("tickwave-setup-");
+  const last = join(dir, "last.tickwave");
+  writeFileSync(last, cli(["saleae", capture, "--channel", "digital_3_1=SWDIO", "--channel", "digital_3_0=SWCLK"]));
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(join(REPO, "target/release/tickwave"), ["info", last], { encoding: "utf8" }))![0];
+  const hand = `format = "tickwave-annotations/1.1"\nrecording = "last.tickwave"\nrecording_id = "${id}"\n\n[view]\nchannels = ["SWDIO"]\n\n[[decode]]\nid = "swd"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n`;
+  writeFileSync(last, cliBundle(readFileSync(last), "last.tickwave", hand));
+
+  await page.goto(PAGE);
+  await page.locator("#folder").setInputFiles(capture);
+  await converted(page);
+  expect(await list()).toEqual(["digital_3_0", "digital_3_1", "digital_3_2"]);
+  // A file that's no recording says so, and changes nothing.
+  const other = join(dir, "other.tickwave");
+  writeFileSync(other, "nothing");
+  await use(other);
+  await expect(page.locator("#problem")).toContainText("other.tickwave isn't a tickwave recording.");
+  expect(await list()).toEqual(["digital_3_0", "digital_3_1", "digital_3_2"]);
+
+  await use(last);
+  await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder. The file Save writes hides 1 of them.");
+  await expect(page.locator("#problem")).toBeHidden();
+  expect(await list()).toEqual(["SWDIO", "SWCLK", "digital_3_2"]);
+  await expect(view).toHaveAttribute("channels", "digital_3_1 digital_3_0 digital_3_2");
+  expect(await view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_1: "SWDIO", digital_3_0: "SWCLK" });
+  await expect.poll(decoders, { timeout: 20_000 }).toEqual(["swd"]);
+
+  const saved = join(dir, "next.tickwave");
+  writeFileSync(saved, await save(page));
+  await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from the capture. It opens with 1 channel hidden.");
+  const written = execFileSync(process.execPath, ["scripts/bundled.ts", saved, "identify-swd.annotations.toml"], { encoding: "utf8" });
+  expect(written).toContain('[view]\nchannels = ["SWDIO", "digital_3_2"]\n');
+  expect(written).toContain('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }');
+  // The recording saved is no capture being shaped, which takes none.
+  await menuButton(page.locator("body"), "stage").click();
+  await expect(menuItems(page.locator("body"), "stage").filter({ hasText: "Use the setup" })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  // Merged with another recording, it takes no setup: Save's file hides nothing.
+  await page.locator("#add-files").setInputFiles("fixtures/energy.tickwave");
+  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await expect(page.locator("#setup-said")).toBeHidden();
+  const merged = join(dir, "merged.tickwave");
+  writeFileSync(merged, await save(page));
+  await expect(page.locator("#found")).not.toContainText("hidden");
+  expect(readFileSync(merged).includes("[view]")).toBe(false);
 });
 
 test("Save gives one file with the notes in it, as tickwave bundle writes it, on the capture and after a note on the recording it saved", async ({ page }) => {

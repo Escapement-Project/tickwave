@@ -153,21 +153,27 @@ export function carry(notes: readonly Note[], tables: readonly Analysis[], saved
     if (n.fields.measure && measured) out.measure = { channel: measured.name, what: n.fields.measure.what };
     fields.push(out);
   }
+  const decode = decoders(tables, (c) => saved.channels.get(c)?.name);
+  return { fields, decode, outside, past, unkept, aliases, decoders: tables.length - decode.length };
+}
+
+/** Of `tables`, those whose every channel has a name by `named`, reading it by that, and whose every
+ * decoder stays. */
+export function decoders(tables: readonly Analysis[], named: (channel: string) => string | undefined): Analysis[] {
   // Until nothing more goes: a decoder reading one that went goes too, wherever it is listed.
   let staying = new Set(tables.map((t) => t.id));
   for (let changed = true; changed; ) {
     const next = new Set(
       tables
-        .filter((t) => staying.has(t.id) && Object.values(t.inputs).every((i) => (typeof i === "string" ? saved.channels.has(i) : staying.has(i.analysis))))
+        .filter((t) => staying.has(t.id) && Object.values(t.inputs).every((i) => (typeof i === "string" ? named(i) !== undefined : staying.has(i.analysis))))
         .map((t) => t.id),
     );
     changed = next.size !== staying.size;
     staying = next;
   }
-  const decode = tables
+  return tables
     .filter((t) => staying.has(t.id))
-    .map((t) => ({ ...t, inputs: Object.fromEntries(Object.entries(t.inputs).map(([port, i]) => [port, typeof i === "string" ? saved.channels.get(i)!.name : i])) }));
-  return { fields, decode, outside, past, unkept, aliases, decoders: tables.length - decode.length };
+    .map((t) => ({ ...t, inputs: Object.fromEntries(Object.entries(t.inputs).map(([port, i]) => [port, typeof i === "string" ? named(i)! : i])) }));
 }
 
 /** What Save says of the notes and decoders it carried into the recording, or null where there were

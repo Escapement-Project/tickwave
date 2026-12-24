@@ -50,6 +50,9 @@ export interface Editor {
   notes(): Note[];
   /** The file's `[[decode]]` tables, which take the view's decoders as the reader changes them. */
   tables(): readonly Analysis[];
+  /** Puts `tables` in place of the file's decoders, which the view then runs. Where they can't go
+   * in, the line beside Edit annotations says why. */
+  decode(tables: readonly Analysis[]): Promise<void>;
   /** The view's shape changed: the list and the form show the notes where they are now drawn. */
   shaped(): void;
   /** The file's name. */
@@ -750,6 +753,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         if (!(await starting)) starting = null;
       }
       return text;
+    },
+    async decode(tables) {
+      if (text === null) {
+        starting ??= start();
+        if (!(await starting)) starting = null;
+      }
+      if (text === null) return;
+      const refused = await attempt(text, { op: "decode", tables });
+      if (refused) state.textContent = unwritten(refused.why);
     },
     shaped() {
       if (text === null) return;
