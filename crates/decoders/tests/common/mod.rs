@@ -19,7 +19,6 @@ use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_format::decode_record::Checkpoint;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// One line: its level from tick 0, its edges, and its gaps.
 #[derive(Clone, Debug, Default)]
@@ -59,16 +58,7 @@ pub struct Wires {
 }
 
 impl Source for Wires {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        if cancel.load(Relaxed) {
-            return Ok(None);
-        }
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let mut w = Window::new(from, upto);
         let mut points = vec![];
         for (port, line) in self.lines.iter().enumerate() {
@@ -115,7 +105,7 @@ impl Source for Wires {
             });
         }
         w.end = (self.end < w.upto).then_some(self.end);
-        Ok(Some(w))
+        Ok(w)
     }
     fn binding(&self) -> escapement_tickwave_decode::Binding {
         // Each line's edges after their count.
@@ -153,14 +143,8 @@ pub struct Few<S> {
 }
 
 impl<S: Source + Clone + 'static> Source for Few<S> {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        self.of.window(from, upto, most.min(self.most), cancel)
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.of.window(from, upto, most.min(self.most))
     }
     fn binding(&self) -> escapement_tickwave_decode::Binding {
         self.of.binding()
@@ -184,16 +168,8 @@ pub struct Without {
 }
 
 impl Source for Without {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        let Some(mut w) = self.wires.window(from, upto, most, cancel)? else {
-            return Ok(None);
-        };
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        let mut w = self.wires.window(from, upto, most)?;
         w.events.retain(|e| {
             let (Observed::Start { port, .. }
             | Observed::Edge { port, .. }
@@ -204,7 +180,7 @@ impl Source for Without {
             };
             port != self.port
         });
-        Ok(Some(w))
+        Ok(w)
     }
     fn binding(&self) -> escapement_tickwave_decode::Binding {
         let wires = self.wires.binding();

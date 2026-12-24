@@ -471,12 +471,9 @@ fn its_settings_are_times_its_wires_ticks_convert() {
             from: Tick,
             upto: Tick,
             most: usize,
-            cancel: &std::sync::atomic::AtomicBool,
-        ) -> Result<
-            Option<escapement_tickwave_decode::Window>,
-            escapement_tickwave_decode::SourceError,
-        > {
-            self.0.window(from, upto, most, cancel)
+        ) -> Result<escapement_tickwave_decode::Window, escapement_tickwave_decode::SourceError>
+        {
+            self.0.window(from, upto, most)
         }
         fn binding(&self) -> escapement_tickwave_decode::Binding {
             self.0.binding()

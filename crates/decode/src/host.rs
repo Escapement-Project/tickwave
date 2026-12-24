@@ -12,7 +12,7 @@ use crate::{
     store::{Closed, Item, Seen, Store},
 };
 use contract::run::Reads;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::Arc;
 
 mod carried;
 #[cfg(feature = "record")]
@@ -108,15 +108,8 @@ impl Window {
 pub trait Source: Send {
     /// The observations in `from..upto`, or up to where a live recording is settled, at most
     /// `most` ticks of them besides each port's start: past that, the window ends at the next
-    /// tick with observations, holding at least one tick's. None where `cancel` stopped the read:
-    /// the source is left as it was.
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError>;
+    /// tick with observations, holding at least one tick's.
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError>;
 
     /// What the source reads, its recording and channels, which checkpoints are keyed by: a
     /// checkpoint restores only onto a source whose binding is equal to its own.
@@ -783,8 +776,6 @@ struct Run {
     lost: Vec<Span>,
     lost_end: Tick,
     lost_total: u64,
-    /// Raised to stop the run's read in progress; the host lowers it once acted on.
-    interrupt: Arc<AtomicBool>,
 }
 
 struct Slot {
@@ -857,11 +848,6 @@ impl<'a> RunView<'a> {
         &self.run.lost
     }
 
-    /// The flag that stops its read in progress.
-    pub fn interrupt(&self) -> Arc<AtomicBool> {
-        self.run.interrupt.clone()
-    }
-
     /// Where the host stopped it, and why (`Host::stopped`).
     pub fn stopped(&self) -> Option<&'a StoppedAt> {
         self.run.stopped.as_ref()
@@ -874,8 +860,6 @@ impl<'a> RunView<'a> {
 pub struct Stats {
     /// The most items a run gave in one call.
     pub peak_batch: usize,
-    /// Reads an interrupt stopped.
-    pub cancelled_reads: u64,
 }
 
 /// Analyses, their runs and the schedule between them. Every method that takes an `AnalysisId`
@@ -1207,13 +1191,6 @@ impl Host {
     pub fn settled(&self, a: AnalysisId) -> Tick {
         let a = a.index();
         self.analyses[a].run.settled
-    }
-
-    /// The flag that stops analysis `a`'s current run's read in progress: another thread
-    /// raises it, and the host lowers it once acted on.
-    pub fn interrupt(&self, a: AnalysisId) -> Arc<AtomicBool> {
-        let a = a.index();
-        self.analyses[a].run.interrupt.clone()
     }
 
     /// The stretches analysis `a`'s run has lost its input over that are not yet settled
@@ -1953,7 +1930,6 @@ impl Run {
             lost: vec![],
             lost_end: Tick::MIN,
             lost_total: 0,
-            interrupt: Arc::new(AtomicBool::new(false)),
         }
     }
 }

@@ -12,10 +12,7 @@ use escapement_tickwave_decode::{
     SeqId, Setting, SettingDecl, SettingId, Source, SourceError, Span, Status, Tick, TickLength,
     UpstreamDecl, Window, field, name, seq,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering::Relaxed},
-};
+use std::sync::Arc;
 
 pub const FRAME: KindId = KindId(0);
 pub const CHILD: KindId = KindId(1);
@@ -75,14 +72,8 @@ impl Default for Nothing {
 }
 
 impl Source for Nothing {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        _: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        Ok(Some(Window::new(from, upto)))
+    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
+        Ok(Window::new(from, upto))
     }
 
     fn binding(&self) -> Binding {
@@ -224,16 +215,7 @@ impl Line {
 }
 
 impl Source for Line {
-    fn window(
-        &mut self,
-        from: Tick,
-        mut upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        if cancel.load(Relaxed) {
-            return Ok(None);
-        }
+    fn window(&mut self, from: Tick, mut upto: Tick, most: usize) -> Result<Window, SourceError> {
         let mut events = vec![Observed::Start {
             port: 0,
             level: self.level_at(from.max(0)),
@@ -270,7 +252,7 @@ impl Source for Line {
         let mut w = Window::new(from, upto);
         w.events = events;
         w.end = (self.end < upto).then_some(self.end);
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> Binding {
@@ -308,14 +290,8 @@ pub fn cut_at<T>(points: &[T], tick: impl Fn(&T) -> Tick, most: usize) -> Option
 pub struct Few(pub Line, pub usize);
 
 impl Source for Few {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        self.0.window(from, upto, most.min(self.1), cancel)
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.0.window(from, upto, most.min(self.1))
     }
 
     fn binding(&self) -> Binding {

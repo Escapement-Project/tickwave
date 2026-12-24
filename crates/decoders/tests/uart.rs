@@ -10,7 +10,6 @@ use escapement_tickwave_decode::{
     Reason, Setting, Source, SourceError, Span, Status, Tick, TickLength, Value, Window, contract,
 };
 use escapement_tickwave_decoders::uart::{self, Uart};
-use std::sync::atomic::AtomicBool;
 
 /// A UART on `source`, at most `most` ticks of its edges a read.
 fn host(
@@ -215,14 +214,8 @@ fn a_rate_off_by_less_than_the_frames_tolerance_reads_every_byte() {
 struct Ticked(Wires, Option<TickLength>);
 
 impl Source for Ticked {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        self.0.window(from, upto, most, cancel)
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.0.window(from, upto, most)
     }
     fn binding(&self) -> Binding {
         self.0.binding()
@@ -1424,14 +1417,8 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
 struct Slow(Wires);
 
 impl Source for Slow {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        self.0.window(from, upto.min(from + 1_000), most, cancel)
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.0.window(from, upto.min(from + 1_000), most)
     }
     fn binding(&self) -> Binding {
         self.0.binding()

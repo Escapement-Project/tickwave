@@ -20,7 +20,6 @@ use escapement_tickwave_decode::{
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// A byte from here on asks for what breaks a rule. Below it a player keeps to the contract, as far
 /// as it knows it, so that most programs are played to the input's end.
@@ -630,20 +629,14 @@ struct Cuts {
 }
 
 impl Source for Cuts {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let cut = self.reads.get(self.next % self.reads.len().max(1));
         self.next += 1;
         let most = match cut {
             Some(&n) if n < ODD => most.min(usize::from(n % 16) + 1),
             _ => most,
         };
-        self.inner.window(from, upto, most, cancel)
+        self.inner.window(from, upto, most)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

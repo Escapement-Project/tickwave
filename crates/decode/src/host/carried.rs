@@ -14,7 +14,7 @@ use crate::{
     schema::{InputId, Time},
     store::ItemFault,
 };
-use std::sync::{Arc, atomic::Ordering::Relaxed};
+use std::sync::Arc;
 
 /// A decoder's run as the host holds it.
 pub(super) enum Hand {
@@ -215,7 +215,7 @@ impl Host {
         read
     }
 
-    /// Reads the next window of run `id`'s input. None where an interrupt stopped it.
+    /// Reads the next window of run `id`'s input: none for a run that reads no lines.
     fn read_window(&mut self, id: RunId, lines: &Lines) -> Result<Option<Window>, ReadError> {
         let a = id.analysis.index();
         let (from, most) = lines.wants();
@@ -226,26 +226,14 @@ impl Host {
             let past = from.saturating_sub(end).max(self.reads_past(id.analysis));
             from.max(end).saturating_add(past)
         });
-        let Some(interrupt) = self.run_of(id).map(|r| r.interrupt.clone()) else {
-            return Ok(None);
-        };
         let source = match (chain, &mut self.analyses[a].input) {
             (Some(k), _) => &mut self.chains[k].source,
             (None, Input::Wire(source)) => source,
             (None, Input::Upstream { .. }) => return Ok(None),
         };
-        match source.window(from, far, most, &interrupt) {
-            Ok(Some(mut w)) => {
-                w.end = w.end.map(|e| e.max(from));
-                Ok(Some(w))
-            }
-            Ok(None) => {
-                interrupt.store(false, Relaxed);
-                self.stats.cancelled_reads += 1;
-                Ok(None)
-            }
-            Err(why) => Err(ReadError { run: id, why }),
-        }
+        let mut w = (source.window(from, far, most)).map_err(|why| ReadError { run: id, why })?;
+        w.end = w.end.map(|e| e.max(from));
+        Ok(Some(w))
     }
 
     /// Has run `id` take what `lines` was given.

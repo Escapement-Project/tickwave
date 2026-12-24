@@ -31,7 +31,6 @@
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{cjtag_wires, jtag_wires, log_text, uart_edges, uart_text};
@@ -133,13 +132,7 @@ impl Wires {
 }
 
 impl Source for Wires {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let before = self.events.partition_point(|e| e.0 < from);
         let full = self.events.get(before.saturating_add(most));
         let upto = full.map_or(upto, |e| e.0.min(upto));
@@ -174,7 +167,7 @@ impl Source for Wires {
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -204,13 +197,7 @@ struct Line {
 }
 
 impl Source for Line {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let before = self.edges.partition_point(|&e| e < from);
         let full = self.edges.get(before.saturating_add(most));
         let upto = full.map_or(upto, |&e| e.min(upto));
@@ -234,7 +221,7 @@ impl Source for Line {
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

@@ -9,7 +9,6 @@
 //!   items kept or not.
 //! - `swd_host`: SWD over 2,000 transfers the same way, and with ADIv5 stacked on it: `adi`.
 use std::hint::black_box;
-use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_bench::{swd_wires, uart_text};
 use escapement_tickwave_decode::contract::{
@@ -101,16 +100,10 @@ impl WireDecoder for Uart {
 struct Unread;
 
 impl Source for Unread {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        _: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
         let mut w = Window::new(from, upto);
         w.events.push(Observed::Unknown { at: from, port: 0 });
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -219,13 +212,7 @@ impl Lines {
 }
 
 impl Source for Lines {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let before = self.changes.partition_point(|c| c.0 < from);
         let full = self.changes.get(before.saturating_add(most));
         let mut w = Window::new(from, full.map_or(upto, |c| c.0.min(upto)));
@@ -247,7 +234,7 @@ impl Source for Lines {
         w.events
             .extend(self.changes[before..][..there].iter().map(edge));
         w.end = (self.end < w.upto).then_some(self.end);
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

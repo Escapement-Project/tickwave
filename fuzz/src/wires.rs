@@ -96,16 +96,7 @@ pub(crate) struct Wires {
 }
 
 impl Source for Wires {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        if cancel.load(Relaxed) {
-            return Ok(None);
-        }
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let mut w = Window::new(from, upto);
         let mut points = vec![];
         for (port, line) in self.lines.iter().enumerate() {
@@ -155,7 +146,7 @@ impl Source for Wires {
             });
         }
         w.end = (self.end < w.upto).then_some(self.end);
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

@@ -14,10 +14,7 @@ use escapement_tickwave_decode::{
     Need, Observed, PortDecl, Reason, Ref, Refused, Role, SeqId, SettingDecl, SettingId, Source,
     SourceError, Span, Status, StopReason, Tick, UpstreamDecl, Value, Window, name,
 };
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering::Relaxed},
-};
+use std::sync::{Arc, Mutex};
 
 /// Some lines, each with its edges and gaps, read so many ticks of observations at a time.
 #[derive(Clone)]
@@ -27,23 +24,17 @@ struct Lines {
 }
 
 impl Source for Lines {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let most = most.min(self.most);
         // Each line's window ends where it has `most` ticks. The least of them is all lines'.
         let mut ends = upto;
         for l in &mut self.lines {
-            let w = l.window(from, upto, most, cancel)?.unwrap();
+            let w = l.window(from, upto, most)?;
             ends = ends.min(w.upto);
         }
         let mut w = Window::new(from, ends);
         for (port, l) in (0..).zip(&mut self.lines) {
-            let one = l.window(from, ends, usize::MAX, cancel)?.unwrap();
+            let one = l.window(from, ends, usize::MAX)?;
             w.end = one.end;
             w.events.extend(one.events.into_iter().map(|mut e| {
                 match &mut e {
@@ -67,7 +58,7 @@ impl Source for Lines {
             }
         }
         w.events.sort_by_key(Observed::at);
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> Binding {
@@ -1429,25 +1420,16 @@ fn lines_text(lines: &[common::Line]) -> Vec<(&[Tick], &[Span])> {
     lines.iter().map(|l| (&l.edges[..], &l.gaps[..])).collect()
 }
 
-/// `Lines` whose every third read fails, and which stops where it's asked to.
+/// `Lines` whose every third read fails.
 #[derive(Clone)]
 struct Fails(Lines, usize);
 
 impl Source for Fails {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         self.1 += 1;
-        if cancel.load(Relaxed) {
-            return Ok(None);
-        }
         match self.1 % 3 {
             0 => Err(SourceError::new(std::io::Error::other("no bytes"))),
-            _ => self.0.window(from, upto, most, cancel),
+            _ => self.0.window(from, upto, most),
         }
     }
 
@@ -1461,12 +1443,12 @@ impl Source for Fails {
 }
 
 #[test]
-fn a_read_that_fails_or_is_interrupted_is_made_again() {
+fn a_read_that_fails_is_made_again() {
     let lines = Lines {
         lines: vec![clock(40, &[(105, 125)])],
         most: 1,
     };
-    let of = |source: Box<dyn Source>, spoilt: bool| {
+    let of = |source: Box<dyn Source>| {
         let mut h = Host::default();
         let input = InputSpec::Wire {
             source,
@@ -1482,9 +1464,6 @@ fn a_read_that_fails_or_is_interrupted_is_made_again() {
         while h.finished(a).is_none() {
             steps += 1;
             assert!(steps < 1000, "a read isn't made again");
-            if spoilt && steps % 5 == 0 {
-                h.interrupt(a).store(true, Relaxed);
-            }
             match h.step() {
                 Ok(_) => {}
                 Err(e) if e.to_string().contains("no bytes") => failed += 1,
@@ -1492,13 +1471,13 @@ fn a_read_that_fails_or_is_interrupted_is_made_again() {
             }
         }
         let made = format!("{:?} {:?}", h.store(a).items(), h.lost(a));
-        (made, failed, h.stats().cancelled_reads)
+        (made, failed)
     };
-    let (whole, failed, cancelled) = of(Box::new(lines.clone()), false);
-    assert_eq!((failed, cancelled), (0, 0));
-    let (spoilt, failed, cancelled) = of(Box::new(Fails(lines, 0)), true);
-    assert!(failed > 5 && cancelled > 5, "{failed} {cancelled}");
-    assert_eq!(spoilt, whole);
+    let (whole, failed) = of(Box::new(lines.clone()));
+    assert_eq!(failed, 0);
+    let (again, failed) = of(Box::new(Fails(lines, 0)));
+    assert!(failed > 5, "{failed}");
+    assert_eq!(again, whole);
 }
 
 // ---- Binding and checkpoints
