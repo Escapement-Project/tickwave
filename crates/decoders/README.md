@@ -13,12 +13,14 @@ contract alone, as a decoder loaded at run time would be.
 | `mem-ap` | ADIv5's accesses | MEM-AP memory accesses: the address, size and bytes each moved, single, packed, wide or banked; a read's bytes are its text |
 | `swd-sessions` | SWD's transfers | SWD's sessions: their transfers by acknowledge and their clocks; groups of transfers by kind and typical data period; stretched data periods; each error numbered among its session's |
 | `uart` | one direction of a UART's line | each byte with its start, data, parity and stop bits; framing errors, wrong parity, breaks and glitches; the rate the line is read at, as given or measured from its bytes, and the rate it runs at where that differs |
+| `i2c` | SCL and SDA | I2C transfers: the address, of 7 or 10 bits, the direction and each byte with its acknowledge, and their bits; who should drive SDA; addresses nobody answers and written bytes refused; where SCL is held low; pulses too short to count |
 | `clock` | any clock line | a clock's sessions, its bursts grouped by median period with each group's share, and an example run of each group |
 
 So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJTAG with the same
-stack on its JTAG. SWD's sessions stack on SWD beside ADIv5. The clock reads any channel, and a UART
-one line, so a port's two directions are two analyses side by side. Nothing here stacks on either.
-Each module's doc says what its decoder follows and what it leaves unknown, with the reason.
+stack on its JTAG. SWD's sessions stack on SWD beside ADIv5. The clock reads any channel, I2C a
+bus's two, and a UART one line, so a port's two directions are two analyses side by side. Nothing
+here stacks on any of these three. Each module's doc says what its decoder follows and what it
+leaves unknown, with the reason.
 
 ## SWD's parts, paint, errors and runs of WAITs
 
@@ -207,6 +209,74 @@ parity bit as the highest data bit, and 8E1 doesn't measure as 8N1 at all.
 A window decoded ahead of the pass at a rate given starts without context, so its bytes are marked
 until the line idles in it. It holds a `rate` item only for a stretch that begins after a gap in it.
 
+## I2C's transfers, notes and short pulses
+
+`i2c` reads a bus as NXP's specification describes it (UM10204 Rev. 7.0). A transfer runs from a
+START to the STOP or the next START. So reading a register is two transfers, a write of its number
+and a read, and the first says it ended in a repeated START.
+
+| Kind | Row | Span | Anchor | Parent |
+| --- | --- | --- | --- | --- |
+| `transfer` | transfers | from its START to what ends it | its START | none |
+| `address`, `byte` | bytes | from SCL's fall before the first bit to its fall after the acknowledge, or to what cuts it short | the rise that reads the first bit | its transfer |
+| `no-answer`, `refused` | notes | its byte's | its byte's | its transfer |
+| `held` | notes | SCL's low, from its fall to its rise | that fall | its transfer |
+| `short-pulses` | notes | from the first pulse to the end of the last | where the first begins | its transfer |
+
+A transfer's fields:
+
+- `address`, or `10-bit address`, and `direction`. A 10-bit read sends only the address's two high
+  bits, so its address is the one written just before it, with no STOP and no other address between.
+  Without one, it's unknown.
+- `reserved` names what the specification reserves the address for, such as a general call or a
+  START byte.
+- `moved` is how many data bytes it has, as text for its label: "Write 0x50, 3 bytes".
+- `ended by` is `STOP` or `repeated START`. It has none where a gap or the recording's end cuts it.
+
+An `address` item is one byte: the address and direction, or a 10-bit address's low bits. A `byte`
+holds its `data`, its `ack` and its `place` among the transfer's data bytes, from 1. Their bits are
+sequences. Where a START, a STOP, a gap or the recording's end comes before the ninth bit, the byte
+keeps the bits it has and says which came. Short of eight bits, its value is unknown. A bit counts
+once SCL has fallen after it, because until then its clock may be a START's or a STOP's.
+
+`no-answer` marks an address nobody acknowledges, and `refused` a written byte the device doesn't. A
+byte the controller reads and doesn't acknowledge has no note: that's how a read ends. Neither has
+an address that the specification lets nobody acknowledge: a START byte, a CBUS address and a
+high-speed controller code. `held` marks SCL low inside a transfer for as long as the setting
+`held`. It doesn't say who holds it, because a device that needs time and a controller that pauses
+look the same.
+
+The fields' drivers say who should drive SDA by the protocol. The lines don't show who does, so a
+device that pulls SDA low out of turn is painted as the controller's. The controller drives the
+START and the STOP, addresses, the data it writes and the acknowledge of what it reads. The device
+drives the data it sends and every other acknowledge.
+
+Nothing is decoded before the first START, or after a gap until the next one, because nothing says
+where a byte begins.
+
+### Which edges count
+
+A slow edge can cross the threshold several times, and a clock line that does so adds bits. So a
+line's level counts only once the line has held it for the setting `pulse`, and from the edge it
+began at. That holds for both lines, before a START, a STOP or a bit is read from any edge. 50 ns,
+the default, is what the specification has fast-mode devices ignore. No mode has a clock pulse that
+short.
+
+Shorter pulses are passed over. Inside a transfer a `short-pulses` note says where, one for each run
+of them that no edge that counts parts. The recording still shows every edge. A byte's rate is
+measured on those, so one with a short pulse on SCL can read a rate above the bus's.
+
+Where both lines change at one tick, SDA changed while SCL was low. A setting of `0 ns` counts every
+edge, and so does any recording whose ticks are as long as the setting.
+
+### What it leaves out
+
+- Lost arbitration: two controllers that collide read as the one that wins.
+- Ultra Fast-mode, which has no acknowledge. Its bytes read as refused.
+- What a device's registers mean, and SMBus's commands, packet checks and time-outs.
+
+A byte in which the lines change more than 65,536 times is cut there with its transfer, and says so.
+
 ## Summaries
 
 `swd-sessions` and `clock` summarise many transfers or periods in a few items, whose fields are the
@@ -281,16 +351,19 @@ its label, "Turnaround cycles" for `turnaround`:
   `"none"`, `"even"`, `"odd"`, `"mark"` or `"space"`; and `stop`, `"1"`, `"1.5"` or `"2"`: 8N1 by
   default. `msb_first`, whether a byte's most significant bit comes first, and `inverted`, whether
   the line idles low.
+- `i2c`: `pulse`, a time, the shortest a level lasts to count, 50 ns by default, and `held`, a time,
+  how long SCL stays low before a note says so, 50 us by default.
 - `swd-sessions` and `clock`: their times and `share`, as Summaries says.
 
-A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole tick of the
-recording. The clock's `share` and the UART's `baud` are each a whole number or a number with up to
-2 decimal places, as `2` or `45.45`.
+A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole number of
+the recording's ticks. I2C's two bind to the fewest ticks that last as long. The clock's `share` and
+the UART's `baud` are each a whole number or a number with up to 2 decimal places, as `2` or
+`45.45`.
 
 ## State as data
 
-SWD has output version 4 and state version 3, JTAG-DP and MEM-AP 2 and 2, the UART 1 and 1, and every
-other decoder here 3 and 2.
+SWD has output version 4 and state version 3, JTAG-DP and MEM-AP 2 and 2, the UART and I2C
+1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
 order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
@@ -315,6 +388,7 @@ holds and how to write it again). The fixtures and what they exercise:
 | `testdata/decoders/cjtag.tickwave` | `cjtag`, and `jtag` on it |
 | `testdata/decoders/swd-wait-runs.tickwave` | `swd`'s runs of WAITs |
 | `testdata/decoders/uart.tickwave` | `uart` on TX, at a rate given and measured, and on RX, an inverted 7O2 line |
+| `testdata/decoders/i2c.tickwave` | `i2c`, as it comes and with every edge counting |
 
 The clock's state isn't held, since the decode record takes no checkpoints of its chain.
 
@@ -351,5 +425,6 @@ cargo run --release -p escapement-tickwave-decoders --example cjtag_check -- cap
   view's forward pass on a worker, a seek through checkpoints, and a window decoded beside the
   pass.
 
-The tests run every stack and the UART on seeded random wires and through the host, and `fuzz/` has
-a target for each stack, one for the UART and one for the host.
+The tests run every stack, the UART and I2C on seeded random wires and through the host, and `fuzz/`
+has a target for each stack, one for the UART and one for I2C. I2C's wires are all synthetic: its
+tests hold it to what a controller and devices were told to send.

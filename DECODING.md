@@ -1,9 +1,9 @@
 # Protocol decoding
 
-tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG and UART, and draws what
-they carried under the graph. This document is for you if you're writing a decoder, or a program
-that runs them. The API itself is documented in the crates: `crates/decode` holds the contract and
-the host, and `crates/decoders` the reference decoders.
+tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG, UART and I2C, and draws
+what they carried under the graph. This document is for you if you're writing a decoder, or a
+program that runs them. The API itself is documented in the crates: `crates/decode` holds the
+contract and the host, and `crates/decoders` the reference decoders.
 
 ## The parts
 
@@ -724,6 +724,8 @@ A decoder that views read well also does this:
 - It declares everything it emits, with a sentence for each port, setting and input.
 - It says what it can't know, with the schema's reasons, rather than guess.
 - It declares a measure on a kind whose figure a reader wants, rather than compute it.
+- It anchors an item at the clock edge that reads its first bit (`Out::anchored`), which is what a
+  citation names ([ANNOTATIONS.md, "Decoded items"](ANNOTATIONS.md#decoded-items)).
 - It closes what it has open at a cut (`Draft::cut`), with what cut it.
 - It marks as summary kinds those whose items are few, come of the whole pass, and are wanted at
   once.
