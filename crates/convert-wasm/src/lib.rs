@@ -292,7 +292,8 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 
 /// Applies one edit to a sidecar's hand-written TOML `text` and returns the new text. `op` is
 /// JSON: `{op: "start", recording, recording_id}` on empty text, `{op: "insert" | "replace",
-/// index, fields}`, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
+/// index, fields}`, `{op: "change", index, fields, remove}`, which leaves every field it doesn't
+/// name as it is, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
 /// recipe}` or `{op: "decode", tables}`, which puts a recipe's `[[decode]]` tables, or tables
 /// given as JSON, in place of the file's. Throws with a message
 /// when the edit can't be made. Needs nothing from `tickwaveConvert`, so a page can call it from
