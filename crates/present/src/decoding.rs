@@ -1992,14 +1992,14 @@ pub fn shown_as<'a>(shown: &[(&'a str, &'a str)], c: &'a str) -> &'a str {
 }
 
 /// The port a wire decoder reads its clock on, by its name, as the decoders name theirs: SWD's
-/// SWCLK, JTAG's TCK, cJTAG's TCKC, the clock decoder's clock.
+/// SWCLK, JTAG's TCK, cJTAG's TCKC, I2C's SCL, the clock decoder's clock.
 pub fn clock_port(def: &Definition) -> Option<&str> {
     def.wire_input()?;
     (def.ports.iter())
         .map(|p| p.name.as_ref())
         .find(|n: &&str| {
             let n = n.to_ascii_uppercase();
-            n.contains("CLK") || n.contains("TCK") || n == "CLOCK"
+            n.contains("CLK") || n.contains("TCK") || n == "SCL" || n == "CLOCK"
         })
 }
 
@@ -3079,6 +3079,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
             (&["SWCLK", "SWDIO"][..], Some("SWCLK")),
             (&["TMS", "TCK", "TDI"][..], Some("TCK")),
             (&["TCKC", "TMSC"][..], Some("TCKC")),
+            (&["SCL", "SDA"][..], Some("SCL")),
             (&["clock"][..], Some("clock")),
             (&["SWDIO"][..], None),
         ] {
