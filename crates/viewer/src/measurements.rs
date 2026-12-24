@@ -27,6 +27,8 @@ pub struct Measurements {
     /// recording closes, so nothing moves under the reader as lines come and go.
     room: f32,
     cursor: Read<CursorAsk, CursorRead>,
+    /// The cursor rows hold their last figures until the next are in.
+    following: bool,
     selection: Read<SelectionAsk, SelectionRead>,
     /// The digital channel whose periods the selection's lines give, where it is shown; else the
     /// first digital row shown.
@@ -56,16 +58,18 @@ impl<Q, A> Default for Read<Q, A> {
 impl<Q: Clone + PartialEq + Send + 'static, A: Send + 'static> Read<Q, A> {
     /// Asks `ask`. The same ask keeps its job or its answer; another drops them, cancels the job
     /// under way and starts its own once that has stopped, so one reader at a time reads the file
-    /// however fast the asks change.
+    /// however fast the asks change. Where `follows`, another keeps the last answer until its own is
+    /// in, and lets the job under way finish first, so figures come however long the asks go on
+    /// changing.
     pub(crate) fn ask(
         &mut self,
         ctx: &egui::Context,
         viewer: &Arc<Viewer>,
-        ask: Option<Q>,
+        (ask, follows): (Option<Q>, bool),
         name: &str,
         read: fn(&Recording, &Q, &AtomicBool) -> A,
     ) {
-        if self.asked.as_ref().is_some_and(|a| Some(a) != ask.as_ref()) {
+        if self.asked.is_some() && self.asked != ask && !follows {
             (self.asked, self.answer, self.problem) = (None, None, None);
             if let Some(job) = &self.job {
                 job.cancel();
@@ -82,9 +86,10 @@ impl<Q: Clone + PartialEq + Send + 'static, A: Send + 'static> Read<Q, A> {
             }
             self.job = None;
         }
-        let Some(ask) = ask.filter(|_| self.asked.is_none()) else {
+        let Some(ask) = ask.filter(|a| self.asked.as_ref() != Some(a)) else {
             return;
         };
+        self.problem = None;
         let (viewer, asked) = (Arc::clone(viewer), ask.clone());
         let job = Pending::cancellable(ctx, name, move |cancel| {
             viewer.recording(|recording| read(recording, &asked, cancel))
@@ -149,6 +154,8 @@ pub struct Shown<'a> {
     pub cursors: [Option<i64>; 2],
     /// Whether A is placed, its edge search perhaps still under way.
     pub placed: bool,
+    /// Whether the reader is dragging one (`Cursors::moving`).
+    pub moving: bool,
     pub selection: Option<Range<i64>>,
     /// The selection's statistics, once the viewer's answer holds them.
     pub statistics: Option<&'a [Option<ChannelStatistics>]>,
@@ -190,8 +197,15 @@ impl Measurements {
             channels,
             digital: if b.is_some() { digital.clone() } else { vec![] },
         });
+        // While a drag moves a cursor over the same rows, they hold their last figures, and after
+        // it until those of where it ended are in.
+        let rows = |ask: &CursorAsk| (ask.channels.clone(), ask.digital.clone());
+        let read = &self.cursor;
+        let landing = read.job.is_some() || read.asked != cursor;
+        self.following = (shown.moving || (self.following && landing))
+            && read.asked.as_ref().map(rows) == cursor.as_ref().map(rows);
         let name = "tickwave cursor measurements";
-        self.cursor.ask(ctx, viewer, cursor, name, read_cursor);
+        (self.cursor).ask(ctx, viewer, (cursor, self.following), name, read_cursor);
         let chosen = self.chosen(&digital);
         let selection = (shown.selection.clone())
             .filter(|_| self.open)
@@ -202,7 +216,7 @@ impl Measurements {
             });
         let name = "tickwave selection measurements";
         self.selection
-            .ask(ctx, viewer, selection, name, read_selection);
+            .ask(ctx, viewer, (selection, false), name, read_selection);
     }
 
     /// The channel the selection's periods are of: the chosen one where shown, else the first
