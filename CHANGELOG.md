@@ -52,6 +52,23 @@ analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 
+A page that shows a recording while it's replaced on its server says so and asks for a reload, where
+it could draw parts of both versions.
+
+The native viewer says so too on a server that ignores `If-Range` or sends weak ETags, where it drew
+the new recording's samples in the old one's place.
+
+The native viewer reads on when a site publishes a recording again without changing it, or when
+several servers behind one address each date their own copy, where it said that the recording had
+changed on the server.
+
+In Chromium, a recording opens on the next visit after a longer one took its place, where the page
+said it was cut off, or drew nothing. And a view there reads on after a site is published again,
+where it could download the whole recording.
+
+A recording longer than 32 KiB opens from a server that takes a read of the file's end for one of
+its start, as sirv does.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
