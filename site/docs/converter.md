@@ -102,7 +102,7 @@ If the source doesn't state a channel's unit, give it with `--unit <name>=<unit>
 
 `--keep <name>=<from>..<to>` keeps only that part of a channel, in the capture's time before any move: `--keep SWCLK=1.2ms..9.8ms`. Leave out either end to keep from the channel's start or to its end. Give both ends a unit, or neither: `1..2ms` is refused, and only `0` goes with either.
 
-Here `<name>` is the name the channel takes in the recording, and it ends at the last `=`, since a name can hold one. A time is ticks or a decimal with a unit, as a sidecar writes it. The recording says how far each channel was moved and, for every channel, where it holds the capture's data, so nobody takes a move or a cut for what the instrument recorded. A recording with a channel moved or trimmed starts where its earliest kept data does. An analog channel's cut moves forward to the next sample that keeps every sample on its tick.
+Here `<name>` is the name the channel takes in the recording, and it ends at the last `=`, since a name can hold one. A time is ticks or a decimal with a unit, as a sidecar writes it. The recording says how far each channel was moved and, for every channel, where it holds the capture's data, so nobody takes a move or a cut for what the instrument recorded. A recording with a channel moved or trimmed starts where its earliest kept data does. Every edge and sample in the part you keep stays where it was, and an analog channel starts at the cut itself, whether or not a sample falls there.
 
 ### Options every conversion takes
 
@@ -169,7 +169,7 @@ both.tickwave: 0.01 MB, 2 blocks, blake3:bf6d9b174fd87fdec0b2bd6811a2a82e032365c
 
 The merged recording ticks at the least common multiple of the recordings' tick rates, so 500 MHz and 96 MHz merge at 12 GHz, a tick of 83 ps. Where that rate would need a number past 2^53, it ticks at the fastest recording's rate instead. Each channel keeps its own instrument's ticks, and the merged recording states where each instrument's ticks lie on its time axis. Nothing is resampled: every edge and sample keeps its time. A reading still keeps to the tick of the recording it reads, so it never shows more digits than that recording carries.
 
-The recordings share no clock, because none of the captures tickwave reads records the time of day it started. So each recording starts at the merged recording's start. `--align <n>=<time>` moves recording `n`, counting from 1, later when the time is positive, to line it up with the others, on an edge both instruments saw, say. The time is a decimal with a unit, or a whole number of the merged recording's ticks. Those ticks are at the rate the merge picks, so a time with a unit says the same thing whichever rate that is. The merged recording states an alignment as a claim, as it does a move.
+The recordings share no clock, because none of the captures tickwave reads records the time of day it started. So each recording starts at the merged recording's start. `--align <n>=<time>` moves recording `n`, counting from 1, later when the time is positive, to line it up with the others, on an edge both instruments saw, say. The time is a decimal with a unit, or a whole number of the merged recording's ticks. Those ticks are at the rate the merge picks, so a time with a unit says the same thing whichever rate that is. It has to lie within a hundredth of one of those ticks, or the merge refuses it. But where they're over 100 times as fine as the fastest recording's, the time goes to the nearest one, since no instrument there could tell the difference. The merged recording states an alignment as a claim, as it does a move.
 
 Instruments' clocks drift apart. At 20 ppm, an alignment by one edge stays within one tick of a 96 MHz clock for about half a millisecond either side of the edge, and within 10 µs for about half a second. `--stretch <n>=<ratio>` lengthens recording `n`'s ticks to make up for it, as a ratio such as `1001/1000` or a change such as `+20ppm`. A stretch above 1 says the recording's clock ran slow. The merged recording states the stretch on the recording's sources, as a claim. What a stretch leaves is the clocks' wander.
 
@@ -351,6 +351,14 @@ It reads the included files from beside the TOML file, and refuses an included n
 identify-swd.annotations.toml: annotation 1: ref "swd/wait/1" does not resolve
 Error: 1 problem
 ```
+
+A sidecar can be written for a later version of the format than your tickwave knows. Every command that reads one leaves out what it doesn't know and names it on standard error. That isn't a problem, so the exit status doesn't change:
+
+```text
+identify-swd.annotations.toml: the TOML file: "tickwave-annotations/1.4" is newer than this reader, which leaves out annotation.weight
+```
+
+`tickwave bundle` still copies the sidecar's files whole, and `tickwave merge` carries what a generator's annotations hold.
 
 `--json` prints the annotations as resolved: times in ticks, refs followed, in the sidecar's order. An alias of a decoded item keeps its `ref`, and has no span until a decode resolves it.
 

@@ -275,6 +275,141 @@ fn copies(inputs: &[(Vec<u8>, &str)], settings: &Settings, expect: &[&str]) {
     assert_eq!(copied(&copy, inputs), expect);
 }
 
+/// `file`, each channel stating the span it keeps.
+fn kept(channels: Vec<(Channel, i64, i64)>) -> Vec<u8> {
+    let length = channels.iter().map(|&(_, _, to)| to).max().unwrap();
+    let channels = (channels.into_iter())
+        .map(|(mut c, from, to)| {
+            c.shaping = Shaping::default().with_kept(Some(Kept { from, to }));
+            c
+        })
+        .collect();
+    file(1_000_000, length, channels)
+}
+
+/// A trim between two slow samples keeps a channel with none: its one block is empty, and starts no
+/// run.
+#[test]
+fn an_analog_channel_with_no_sample_is_copied() {
+    let x = kept(vec![
+        (digital("A", edges(0, 500), Vec::new(), 40_000), 0, 40_000),
+        (analog("V", 0, Vec::new()), 1_200, 1_800),
+    ]);
+    let y = file(
+        1_000_000,
+        900,
+        vec![digital("C", edges(9, 10), Vec::new(), 900)],
+    );
+    let inputs = [(x, "x"), (y, "y")];
+    copies(&inputs, &settings(Vec::new()), &["A", "C", "V"]);
+    // V alone, before C: the merge starts at its 1,200, and its source's tick 0 lies before that.
+    let v = InputSettings {
+        channels: vec![("V".into(), None)],
+        ..InputSettings::default()
+    };
+    let c = InputSettings {
+        align: Some("1300".into()),
+        ..InputSettings::default()
+    };
+    copies(&inputs, &settings(vec![v, c]), &["C", "V"]);
+}
+
+/// V's samples fill its first block, which closes past the last of them, and its last block is
+/// empty. The merge ends before that block starts, so it holds the first alone.
+#[test]
+fn an_empty_block_past_the_merges_end_is_left_out() {
+    let x = kept(vec![
+        (digital("A", edges(0, 2_000), Vec::new(), 90_000), 0, 90_000),
+        (analog("V", 128, Vec::new()), 0, 1_280),
+    ]);
+    let y = file(
+        1_000_000,
+        900,
+        vec![digital("C", edges(9, 10), Vec::new(), 900)],
+    );
+    let index = Index::of_file(&x).unwrap();
+    let starts: Vec<i64> = index.blocks[1].iter().map(|b| b.start).collect();
+    assert!(starts.len() == 2 && starts[1] > 1_280, "{starts:?}");
+    let s = Settings {
+        keeps: vec![("A".into(), None, Some("1000".into()))],
+        ..settings(Vec::new())
+    };
+    let inputs = [(x, "x"), (y, "y")];
+    let copy = merged(&inputs, &s, false);
+    assert_eq!(content_id(&copy), content_id(&merged(&inputs, &s, true)));
+    assert_eq!(Index::of_file(&copy).unwrap().footer.header.length, 1_280);
+    assert_eq!(frames(&copy)["V"], frames(&inputs[0].0)["V"][..1]);
+}
+
+/// V, kept from 600 of its 1,000 ticks, in two blocks, the first of them empty and up to 500, beside
+/// E, kept whole: tickwave's writer leaves no such block, and another's may.
+fn late_start() -> Vec<u8> {
+    let late = |count| {
+        let mut v = analog("V", count, Vec::new());
+        if let ChannelData::Analog(a) = &mut v.data {
+            a.first = 600;
+        }
+        v
+    };
+    let [empty, samples] = [0, 3].map(|n| {
+        let f = file(1_000_000, 1_000, vec![late(n)]);
+        let length = Index::of_file(&f).unwrap().blocks[0][0].row.decoded_length;
+        (frames(&f)["V"][0].clone(), length)
+    });
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let recording = Recording {
+        timebase,
+        length: 1_000,
+        channels: [
+            (late(3), 600),
+            (digital("E", vec![5], Vec::new(), 1_000), 0),
+        ]
+        .map(|(mut c, from)| {
+            c.shaping = Shaping::default().with_kept(Some(Kept { from, to: 1_000 }));
+            c
+        })
+        .into(),
+        derived: Vec::new(),
+        sources: vec![Source::new(SourceFormat::Other("test".into()), timebase)],
+    };
+    let blocks = [(0..500, empty), (500..1_000, samples)];
+    let blocks: CopiedBlocks = Arc::new(move |b| {
+        let (span, (frame, length)) = blocks.get(b)?.clone();
+        Some(Ok(CopiedBlock::new(span, frame.into(), length)))
+    });
+    let mut o = Options::default();
+    o.copied = vec![(0, blocks)];
+    encode(recording, &o).unwrap()
+}
+
+/// An empty block before a channel's first sample starts no run: the block with the sample does.
+/// Where the merge takes V alone and starts at its 600, that block ends before it, and is left out.
+#[test]
+fn an_empty_block_before_the_first_sample_starts_no_run() {
+    let x = late_start();
+    let blocks = &Index::of_file(&x).unwrap().blocks[0];
+    assert_eq!(blocks.iter().map(|b| b.start).collect::<Vec<_>>(), [0, 500]);
+    let y = file(
+        1_000_000,
+        900,
+        vec![digital("C", edges(9, 10), Vec::new(), 900)],
+    );
+    let inputs = [(x, "x"), (y, "y")];
+    copies(&inputs, &settings(Vec::new()), &["C", "E", "V"]);
+    let v = InputSettings {
+        channels: vec![("V".into(), None)],
+        ..InputSettings::default()
+    };
+    let c = InputSettings {
+        align: Some("700".into()),
+        ..InputSettings::default()
+    };
+    let s = settings(vec![v, c]);
+    let copy = merged(&inputs, &s, false);
+    assert_eq!(content_id(&copy), content_id(&merged(&inputs, &s, true)));
+    assert_eq!(frames(&copy)["V"], frames(&inputs[0].0)["V"][1..]);
+}
+
 #[test]
 fn a_channel_that_cant_be_copied_is_encoded_alone() {
     const LENGTH: i64 = 100_000;

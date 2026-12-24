@@ -2,7 +2,9 @@
 //! write one again (FORMAT.md, "Preamble" and "Records"): a later minor version, an auxiliary
 //! record (kinds 192 to 255) and the header's `auxiliary` object, and an optional record (kinds
 //! 128 to 191). Readers take each. Re-cutting, repair, merging and bundling refuse a later minor
-//! version and an optional record, and drop an auxiliary record and the `auxiliary` object.
+//! version and an optional record, and drop an auxiliary record and the `auxiliary` object. And
+//! what a later version may put in a sidecar (ANNOTATIONS.md, "Versions"), which each command that
+//! reads one leaves out and names.
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -314,4 +316,208 @@ fn a_later_minor_version_is_read_and_refused_by_every_rewriting_tool() {
     );
     // Its own minor version and earlier are written again.
     recut(&with_minor(&plain(), 0)).unwrap();
+}
+
+/// The SWD example in a folder of its own, with a sidecar and its generator's file beside it: of a
+/// later minor version and holding what this one doesn't know where `later`, and otherwise the
+/// same without it. A chart recipe reads that sidecar for each of two series.
+fn with_sidecar(later: bool) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: String| std::fs::write(dir.path().join(name), text).unwrap();
+    let swd = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/fixtures/identify-swd.tickwave");
+    let swd = std::fs::read(swd).unwrap();
+    std::fs::write(dir.path().join("r.tickwave"), &swd).unwrap();
+    let id = Footer::parse_file(&swd).unwrap().header.content_id;
+    let only = |text: &str| {
+        if later {
+            text.to_owned()
+        } else {
+            String::new()
+        }
+    };
+    let format = format!("tickwave-annotations/1{}", if later { ".9" } else { ".3" });
+    write(
+        "r.annotations.toml",
+        format!(
+            r#"format = "{format}"
+recording_id = "{id}"
+include = ["r.g.jsonl"]
+{}
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+inputs = {{ SWCLK = "SWCLK", SWDIO = "SWDIO" }}
+
+[[persistence]]
+id = "p"
+anchor = "SWCLK:rise"
+around = "-20ns..80ns"
+traces = [{{ channel = "SWDIO" }}]
+
+[[annotation]]
+id = "a"
+start = 8000
+end = 20000
+kind = "k"
+values = {{ n = "1 MHz", y = "2 V" }}
+{}
+"#,
+            only("zap = 1"),
+            only("zop = 3\nmeasure = { channel = \"SWCLK\", what = \"jitter\" }"),
+        ),
+    );
+    write(
+        "r.g.jsonl",
+        format!(
+            "{{\"format\":\"{format}\",\"source\":\"g\",\"recording_id\":\"{id}\"{}}}\n\
+             {{\"id\":\"g/1\",\"start\":9000{}}}\n",
+            only(",\"hue\":1"),
+            only(",\"zz\":1"),
+        ),
+    );
+    let series = |id: &str, colour: &str| {
+        format!(
+            r#"
+[[series]]
+recording = "r.tickwave"
+id = "{id}"
+name = "{id}"
+short = "{id}"
+colour = "{colour}"
+pattern = "solid"
+marker = "circle"
+"#
+        )
+    };
+    write(
+        "c.chart.toml",
+        format!(
+            r#"format = "tickwave-chart-recipe/1"
+x = {{ name = "X", unit = "MHz", scale = "log", key = "n" }}
+pick = {{ kind = "k" }}
+
+[[chart]]
+file = "c.chart.json"
+y = {{ name = "Y", unit = "V", scale = "linear", key = "y" }}
+{}{}"#,
+            series("one", "verge"),
+            series("two", "nxp")
+        ),
+    );
+    dir
+}
+
+/// `tickwave` run in `dir` with `args`, apart at spaces: its status, its output and its errors.
+fn run_in(dir: &std::path::Path, args: &str) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+        .args(args.split(' '))
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// What `said` names as left out, a line each: the text after the log's own `tickwave: `.
+fn left_out(said: &str) -> Vec<&str> {
+    (said.lines())
+        .filter(|l| l.contains("is newer than this reader"))
+        .map(|l| l.split_once("tickwave: ").unwrap().1)
+        .collect()
+}
+
+/// The two lines for the sidecar `name` names: what this version leaves out of each of its files.
+fn notes_of(name: &str) -> [String; 2] {
+    let newer = r#""tickwave-annotations/1.9" is newer than this reader, which leaves out"#;
+    [
+        format!(
+            "{name}: the TOML file: {newer} annotation.measure.what \"jitter\", annotation.zop, zap"
+        ),
+        format!("{name}: r.g.jsonl: {newer} annotation.zz, hue"),
+    ]
+}
+
+/// ANNOTATIONS.md, "Versions": what a later minor version adds is left out and named, a line for
+/// each file, once a run however often it is read. It isn't a problem: a command's status and its
+/// output are what the same sidecar without it gives.
+#[test]
+fn every_command_that_reads_a_sidecar_names_what_it_leaves_out_of_a_later_one() {
+    let (later, known) = (with_sidecar(true), with_sidecar(false));
+    let given = "r.annotations.toml";
+    let bundled = "b.tickwave (bundled r.annotations.toml)";
+    for (args, name) in [
+        ("annotations check r.tickwave r.annotations.toml", given),
+        (
+            "annotations check r.tickwave r.annotations.toml --json",
+            given,
+        ),
+        (
+            "annotations check r.tickwave r.annotations.toml --decode --json",
+            given,
+        ),
+        ("bundle r.tickwave r.annotations.toml -o b.tickwave", given),
+        ("bundle --check b.tickwave r.annotations.toml", given),
+        (
+            "render r.tickwave --sidecar r.annotations.toml --annotation a",
+            given,
+        ),
+        ("render b.tickwave --window 0..50000", bundled),
+        ("render b.tickwave --persistence p", bundled),
+        ("render b.tickwave --annotation a", bundled),
+        ("decode r.tickwave --sidecar r.annotations.toml", given),
+        ("decode b.tickwave --record -o d.tickwave", bundled),
+        (
+            "decode d.tickwave --check",
+            "d.tickwave (bundled r.annotations.toml)",
+        ),
+        ("chart c.chart.toml", given),
+    ] {
+        let (status, out, said) = run_in(later.path(), args);
+        assert_eq!(left_out(&said), notes_of(name), "{args}: {said}");
+        let (plain, plain_out, plain_said) = run_in(known.path(), args);
+        assert_eq!(left_out(&plain_said), [""; 0], "{args}");
+        assert_eq!(status, plain, "{args}: {said}");
+        assert!(out == plain_out, "{args}: its output differs");
+    }
+}
+
+/// A sidecar with a problem names what it leaves out beside the problem.
+#[test]
+fn a_later_sidecar_with_a_problem_names_what_it_leaves_out_too() {
+    let dir = with_sidecar(true);
+    let hand = dir.path().join("r.annotations.toml");
+    let text = std::fs::read_to_string(&hand).unwrap();
+    std::fs::write(&hand, text.replace("end = 20000", "end = 7000")).unwrap();
+    let (status, _, said) = run_in(
+        dir.path(),
+        "annotations check r.tickwave r.annotations.toml",
+    );
+    assert_eq!(status, Some(1), "{said}");
+    assert_eq!(left_out(&said), notes_of("r.annotations.toml"));
+    assert!(
+        said.contains("annotation 1: ends before it starts"),
+        "{said}"
+    );
+}
+
+/// A merge leaves a hand-written file behind and says what of it this version doesn't know, of the
+/// one beside an input and the one an input bundles. A generator's it carries, and says that
+/// instead, whether or not an anchor reads the same sidecar.
+#[test]
+fn a_merge_names_what_it_leaves_out_of_a_hand_written_file_and_what_it_carries() {
+    let dir = with_sidecar(true);
+    let bundle = "bundle r.tickwave r.annotations.toml -o b.tickwave";
+    assert_eq!(run_in(dir.path(), bundle).0, Some(0));
+    let merge = "merge r.tickwave b.tickwave --channel 2:SWCLK=C --channel 2:SWDIO=D -o m.tickwave";
+    for args in [merge.to_owned(), format!("{merge} --anchor @a")] {
+        let (status, _, said) = run_in(dir.path(), &args);
+        assert_eq!(status, Some(0), "{said}");
+        let [beside, _] = notes_of("r.annotations.toml");
+        let [bundled, _] = notes_of("b.tickwave (bundled r.annotations.toml)");
+        assert_eq!(left_out(&said), [beside, bundled], "{args}: {said}");
+        let carried = "'s annotations carried what this version doesn't know, annotation.zz";
+        assert_eq!(said.matches(carried).count(), 2, "{args}: {said}");
+    }
 }

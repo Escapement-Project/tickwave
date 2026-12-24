@@ -72,6 +72,12 @@ For Rust hosts, `probe::dense_from_overview` takes the channel's known span arou
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 
+For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
+edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
+what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
+broke a rule, and `Host::left_open` which items it closed for one. Decoders that take turns run as
+before, and can stack on these.
+
 A page that shows a recording while it's replaced on its server says so and asks for a reload, where
 it could draw parts of both versions.
 
@@ -213,9 +219,30 @@ Some arguments that read as another time than meant are refused:
 name holds one. A new name can't hold one any more. `tickwave open --native` passes on a `--window`
 that starts before 0.
 
+A merge keeps two things it could drop without a word: a sample the instrument lost at the very end
+of a recording, also where you trim only its start, and a gap that ends on the last tick of a
+recording stretched by less than 1, whose level then read as known. `tickwave verify --against`
+refuses a merge that lacks one, so merge those recordings again.
+
+A merge, and Save on one, takes more of what it's given:
+
+- an alignment given as a time, where the merge ticks at its fastest recording's rate, or over 100
+  times as fast
+- a recording with an analog channel trimmed to no sample
+- a recording stretched by less than 1 whose last edge or sample met the merge's end
+- a channel cut before a stretch of samples on a finer grid than the part it keeps, in a conversion
+  too
+- a channel whose file holds an empty block outside the merge's span
+
+A merge of a merge leaves its title and metadata off the recordings in it that had none.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
+
+The commands that read a sidecar name what they leave out of one written for a later version of the
+format: `annotations check`, `bundle`, `render`, `chart`, `decode`, `merge` and `open`. The lines go
+to standard error. Exit statuses and what `--json` prints stay as they were.
 
 ## v0.3.0
 
