@@ -25,9 +25,12 @@ const UART = "fixtures/uart.tickwave";
 const SENT = { TX: ["hello from TX\\n", "\\tand a tab\\n"], RX: ["ok?go on\\n"] };
 /** The first start bit on its TX, which cites the first byte and the rate from there on. */
 const FIRST = 100_000;
+/** An I2C bus: a memory's text read once its place is written, from this START on. */
+const I2C = "fixtures/i2c.tickwave";
+const I2C_START = 100_000;
 const SITE = "/dist/site/";
 
-test.skip(![RECORD, LONG, UART, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
+test.skip(![RECORD, LONG, UART, I2C, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
 
 /** Opens a view, counting each `tickwave-recipe` it fires with its recipe. Its panel opens under
  * the plot, as these tests measure it. */
@@ -1855,4 +1858,13 @@ test("the preset of a UART's two directions adds a track for each, TX and RX, ea
     await view.locator(".panel").getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: `UART ${c}` });
     await expect(lines).toHaveText(SENT[c]);
   }
+});
+
+test("I2C is added on the channels named SCL and SDA, and its transfer shows what was addressed and moved", async ({ page }) => {
+  const view = await open(page, `src=${I2C}`);
+  const form = await pickToAdd(view, "i2c", "I2C");
+  for (const c of ["SCL", "SDA"]) await expect(form.getByRole("combobox", { name: `I2C: ${c}`, exact: true })).toHaveValue(c);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await settled(view);
+  await expect(await headingOf(view, `i2c/transfer/${I2C_START}`)).toHaveText("Write 0x50, 1 byte");
 });

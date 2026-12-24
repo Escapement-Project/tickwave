@@ -22,6 +22,8 @@
 //   sessions' `[[decode]]` tables and an alias of a session's transfer.
 // - fixtures/uart.tickwave: a UART's two directions at 115,200 baud, two lines of text on TX and an
 //   answer on RX with one framing error in it, written by the converter from a VCD.
+// - fixtures/i2c.tickwave: an I2C bus at 400 kHz, a memory's text read, a sensor that holds the
+//   clock, an address nobody answers and a byte refused, written by the converter from a VCD.
 // - fixtures/persistence.bundle.tickwave: swd-long with a 1.3 sidecar of an SWD `[[decode]]` table
 //   and three persistence views: both lines about each SWCLK rise, SWCLK about each SWDIO edge, and
 //   SWDIO about each decoded transfer. fixtures/persistence-analog.bundle.tickwave, the overlaid
@@ -52,7 +54,7 @@ console.log("fixtures/identify-swd.swd.jsonl");
 const cli = resolve(web, "../target/release/tickwave");
 for (const f of ["identify-swd", "roles", "overlaid", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions", "persistence", "persistence-analog"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
 for (const f of ["decoding", "swd-long", "swd-long-aliases", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
-for (const f of ["swd-long", "uart"]) rmSync(resolve(web, `fixtures/${f}.tickwave`), { force: true });
+for (const f of ["swd-long", "uart", "i2c"]) rmSync(resolve(web, `fixtures/${f}.tickwave`), { force: true });
 for (const f of ["render-energy", "render-swd", "render-persistence"]) for (const end of [".svg", "-day.png", "-night.png"]) rmSync(resolve(web, `fixtures/${f}${end}`), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
 else {
@@ -182,17 +184,19 @@ else {
   } catch {
     console.log(`${cli} wrote no decode record (see above): the decode tests will skip`);
   }
-  try {
-    const vcd = mkdtempSync(resolve(tmpdir(), "tickwave-uart-"));
+  for (const [name, text, channels] of [["uart", uartVcd(), ["TX", "RX"]], ["i2c", i2cVcd(), ["SCL", "SDA"]]] as const) {
     try {
-      writeFileSync(resolve(vcd, "uart.vcd"), uartVcd());
-      run(cli, ["convert", "vcd", resolve(vcd, "uart.vcd"), "-o", "fixtures/uart.tickwave", "--channel", "top.TX=TX", "--channel", "top.RX=RX"]);
-      console.log("fixtures/uart.tickwave");
-    } finally {
-      rmSync(vcd, { recursive: true, force: true });
+      const vcd = mkdtempSync(resolve(tmpdir(), `tickwave-${name}-`));
+      try {
+        writeFileSync(resolve(vcd, `${name}.vcd`), text);
+        run(cli, ["convert", "vcd", resolve(vcd, `${name}.vcd`), "-o", `fixtures/${name}.tickwave`, ...channels.flatMap((c) => ["--channel", `top.${c}=${c}`])]);
+        console.log(`fixtures/${name}.tickwave`);
+      } finally {
+        rmSync(vcd, { recursive: true, force: true });
+      }
+    } catch {
+      console.log(`${cli} didn't convert the VCD of ${name} (see above): its tests will skip`);
     }
-  } catch {
-    console.log(`${cli} didn't convert the UART's VCD (see above): its tests will skip`);
   }
   try {
     const swd = ["../testdata/decoders/swd-wait-runs.tickwave", "--sidecar", "../crates/render/tests/sidecars/swd-wait-runs.annotations.toml"];
@@ -286,5 +290,74 @@ function uartVcd(): string {
   const out = ["$timescale 1ns $end", "$scope module top $end", "$var wire 1 ! TX $end", '$var wire 1 " RX $end', "$upscope $end", "$enddefinitions $end", "#0", "1!", '1"'];
   for (const [at, change] of edges) out.push(`#${at}`, change);
   out.push(`#${Math.round(end) + 200_000}`, "1!");
+  return out.join("\n") + "\n";
+}
+
+/** An I2C bus at 400 kHz on 1 ns ticks as a VCD, from 100 us on, SDA changing 300 ns after SCL falls.
+ * A memory at 0x50 has a place written and its text read back. A sensor at 0x48 is read the same way
+ * and holds the clock for 80 us before it answers. Nobody answers at 0x2C. The memory refuses the
+ * last byte written, whose clock has a pulse of 20 ns. */
+function i2cVcd(): string {
+  const HALF = 1_250;
+  const edges: [number, string][] = [];
+  let [at, scl, sda] = [100_000, 1, 1];
+  const put = (id: "!" | '"', to: number, after = 0) => {
+    if (to !== (id === "!" ? scl : sda)) edges.push([at + after, `${to}${id}`]);
+    if (id === "!") scl = to;
+    else sda = to;
+  };
+  // From SCL's fall to its rise, with SDA put on the way.
+  const rise = (to: number, held = 0) => {
+    put('"', to, 300);
+    at += HALF + held;
+    put("!", 1);
+    at += HALF;
+  };
+  const start = () => {
+    if (scl === 0) rise(1);
+    put('"', 0);
+    at += HALF;
+    put("!", 0);
+  };
+  const byte = (v: number, ack = 0, held = 0) => {
+    for (let k = 7; k >= 0; k--) {
+      rise((v >> k) & 1, k === 7 ? held : 0);
+      put("!", 0);
+    }
+    rise(ack);
+    put("!", 0);
+  };
+  const stop = () => {
+    rise(0);
+    put('"', 1);
+    at += 20_000;
+  };
+  const text = [...Buffer.from("hello from 0x50\r\n")];
+  start();
+  [0xa0, 0x00].forEach((v) => byte(v));
+  start();
+  byte(0xa1);
+  text.forEach((v, k) => byte(v, k === text.length - 1 ? 1 : 0));
+  stop();
+  start();
+  [0x90, 0x00].forEach((v) => byte(v));
+  start();
+  byte(0x91);
+  byte(0x19, 0, 80_000);
+  byte(0x80, 1);
+  stop();
+  start();
+  byte(0x58, 1);
+  stop();
+  start();
+  [0xa0, 0x10].forEach((v) => byte(v));
+  // In the low before the byte's first bit.
+  edges.push([at + 600, "1!"], [at + 620, "0!"]);
+  byte(0xee, 1);
+  stop();
+  edges.sort((a, b) => a[0] - b[0]);
+  const out = ["$timescale 1ns $end", "$scope module top $end", "$var wire 1 ! SCL $end", '$var wire 1 " SDA $end', "$upscope $end", "$enddefinitions $end", "#0", "1!", '1"'];
+  for (const [when, change] of edges) out.push(`#${when}`, change);
+  out.push(`#${at + 80_000}`, "1!");
   return out.join("\n") + "\n";
 }
