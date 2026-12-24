@@ -17,8 +17,9 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::format::snapshot::Snapshot;
 use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::probe::{self, Known, Pulse};
+use escapement_tickwave_view::readouts::finest_step;
 use escapement_tickwave_view::scale::ValueRange;
-use escapement_tickwave_view::spans::ChannelPlace;
+use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
     Answer, Bytes, Cache, ChannelInfo, Error, MarkerQuery, Query, Recording,
 };
@@ -152,6 +153,8 @@ pub(crate) struct Measured {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Landed {
     Measured(Measured),
+    /// The channel isn't known at the tick asked, so no pulse holds it.
+    Outside,
     /// It failed: the row's own query reports why.
     Failed,
 }
@@ -160,6 +163,8 @@ pub(crate) enum Landed {
 #[derive(Clone, Debug)]
 pub(crate) struct Facts {
     pub timebase: Ratio,
+    /// The finest source's tick, in the recording's: what a time tied to no channel reads to.
+    pub step: Ratio,
     pub channels: Arc<[ChannelInfo]>,
     /// The recording has annotations, read or not, its aliases of decoded items among them: the
     /// graph shows its lane of notes where `Notes::Annotated` asks.
@@ -200,6 +205,7 @@ impl Facts {
         });
         Self {
             timebase: r.timebase(),
+            step: finest_step(r.timebase(), r.sources()),
             channels: r.channels().into(),
             // A sidecar of aliases alone has no marker until a decode resolves one. Where there is
             // no marker, `decoded_aliases` reads nothing: a file without a bundle has none to read,
@@ -1360,7 +1366,8 @@ fn measure_job<'s>(
     // waiting on it, and the row's own query reports why.
     if !cancel.load(Ordering::Relaxed) {
         let landed = match done {
-            Ok(Ok(found)) => Landed::Measured(found),
+            Ok(Ok(Some(found))) => Landed::Measured(found),
+            Ok(Ok(None)) => Landed::Outside,
             _ => Landed::Failed,
         };
         slot.measured = Some((ask, landed));
@@ -1459,9 +1466,13 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
 }
 
 /// `m`'s pulse with the edges it lacks found in `r`, the span its channel is known over around
-/// `m.tick` and the gaps bounding that span.
-fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Measured, Error> {
+/// `m.tick` and the gaps bounding that span. None where the channel isn't known at `m.tick`: a
+/// column its data starts in is drawn from there, and its first ticks lie outside it.
+fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Option<Measured>, Error> {
     let place = r.known(m.channel)?;
+    if known_spans(&place, m.tick, m.tick.saturating_add(1)).is_empty() {
+        return Ok(None);
+    }
     let known = probe::known_span(&place, Some(m.tick)).ok_or(Error::NoChannel(m.channel))?;
     let pulse = probe::complete_pulse(r, m.channel, &m.pulse, m.after, known, cancel)?;
     let gaps = match place {
@@ -1472,13 +1483,13 @@ fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Measured, 
         gaps.iter().any(|g| g.to == known.start.axis),
         gaps.iter().any(|g| g.from == known.end.axis),
     );
-    Ok(Measured {
+    Ok(Some(Measured {
         channel: m.channel,
         pulse,
         known,
         lost,
         length: r.length(),
-    })
+    }))
 }
 
 /// The sketch of `job`'s request, held for frames to draw until an answer lands, unless the job
@@ -1559,6 +1570,7 @@ mod tests {
             replaced: 0,
             facts: Facts {
                 timebase: Ratio::ONE,
+                step: Ratio::ONE,
                 channels: Arc::new([]),
                 markers: false,
                 live: true,

@@ -119,8 +119,8 @@ interface HeaderDerived extends HeaderTables {
 
 /** The value one code step stands for, or null for a float channel. */
 function resolution(coding: Coding): number | null {
-  if (coding.type === "codes") return coding.scale;
-  if (coding.type === "int") return coding.scale ? coding.scale[0] / coding.scale[1] : 1;
+  if (coding.type === "codes") return Math.abs(coding.scale);
+  if (coding.type === "int") return coding.scale ? Math.abs(coding.scale[0] / coding.scale[1]) : 1;
   return null;
 }
 

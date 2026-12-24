@@ -2,6 +2,7 @@
 
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::drift;
+use escapement_tickwave_view::readouts::{finest_step, tick_place};
 use tracing::{info, warn};
 
 use crate::TARGET;
@@ -19,18 +20,16 @@ pub fn annotations(n: u64) -> String {
     }
 }
 
-/// A tick as seconds, to the decimal place of one tick and no further: as many digits as the
-/// timebase carries. Ticks where the arithmetic would pass u128.
+/// A tick as seconds, to the decimal place of one tick of the finest source and no further. Ticks
+/// where the arithmetic would pass u128.
 pub fn seconds(ticks: i64, header: &Header) -> String {
     let (num, den) = (
         u128::from(header.timebase.num()),
         u128::from(header.timebase.den()),
     );
     let ticks = ticks.max(0) as u128;
-    let mut places = 0;
-    while 10u128.pow(places) * den < num {
-        places += 1;
-    }
+    let step = finest_step(header.timebase, &header.sources);
+    let places = (-tick_place(header.timebase, step)).max(0) as u32;
     let unit = 10u128.pow(places);
     let Some(scaled) = ticks
         .checked_mul(den)

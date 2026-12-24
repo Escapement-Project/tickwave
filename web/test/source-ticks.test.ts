@@ -104,9 +104,15 @@ for (const fixture of ["identify-swd.4k", "middle-gap", "leading-gap", "paged-ga
             assert.deepEqual(got && own(got.pulse), want && own(want.pulse), where);
             if (got && want) {
               const [now, then] = [knownSpan(got.c, on(k)), knownSpan(want.c, k)];
-              assert.deepEqual([now.start.source, now.end.source], [then.start.source, then.end.source], where);
+              // A gap ends the span at the first source tick that shares the axis tick it starts at,
+              // or at the one before, where a merge rounds that axis tick again.
+              let end = then.end.source;
+              while (then.end.axis < channel.end && on(end - 1) === on(then.end.source)) end--;
+              if (source === page && now.end.source < end) end--;
+              assert.deepEqual([now.start.source, now.end.source], [then.start.source, end], where);
               const figures = pulseFigures(got.pulse, info.timebase, now, mapOf(got.c).m);
-              assert.deepEqual(figures, pulseFigures(want.pulse, merged.info.timebase, then, m), where);
+              const known = { ...then, end: { axis: end, source: end } };
+              assert.deepEqual(figures, pulseFigures(want.pulse, merged.info.timebase, known, m), where);
               read++;
             }
             const now = await sourceEdges(source, index, info.channels[index], on(k), on(to));
