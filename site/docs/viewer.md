@@ -768,9 +768,14 @@ Each case gives what you see, why it happens, and what to do.
   or one compressed some other way than stored or deflated, and the page says which. Zip the files
   again with no password and no two files of one name, as common zip tools write them.
 - **"… holds nothing to open or convert"** The zip holds no recording and no capture.
-- **"The sidecar has problems, so the recording shows without its annotations:"** and a list. Mend
-  each problem the list names. [`tickwave annotations check`](converter.md#checking-a-sidecar)
-  lists the same problems.
+- **"The sidecar has problems, so the recording shows without what breaks a rule:"** and a list. The
+  rest of the sidecar shows, unless the list says the file doesn't parse, is of another format or is
+  for another recording. Then none of it does. Mend each problem the list names. [`tickwave
+  annotations check`](converter.md#checking-a-sidecar) lists the same problems.
+- **"decode … does not bind: …"** The sidecar asks for a decoder this viewer doesn't have, such as
+  one a newer version added, or gives one a setting it doesn't take. That decoder has no track, and
+  neither does one that reads it. The others decode as usual, and a change you make to them keeps
+  its table in the sidecar. Open the recording in a newer tickwave to see it.
 - **A row that says it's unavailable.** The recording holds a channel this viewer can't read, such
   as one a newer tool wrote in a way this version doesn't know. Its row keeps its place, but
   nothing of it is drawn. Annotations that name it are left out, and a note under the view says

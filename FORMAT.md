@@ -838,8 +838,9 @@ finish, the generators in the order the hand-written file includes their files.
 The annotation bundle record holds the sidecar's files without the parts' lines. Its payload is a
 u32, the decoded length, then one zstd frame of UTF-8 JSON: an object of strings that gives each
 file's name, once, and its text. A generator file's text is its first line alone, with its newline,
-and that line states no key twice. A reader refuses a bundle that names a file twice, or whose
-generator file is anything else. The whole generator file is that line, then the lines of every part
+and that line states no key twice. A bundle holds one file of each generator. A reader refuses a
+bundle that names a file twice, holds two files of one generator, or whose generator file is
+anything else. The whole generator file is that line, then the lines of every part
 whose generator is its own, in the order of the parts' rows. A live recording's hand-written file
 holds no annotation of its own, includes the generator files in the order of their generators' first
 annotations, and may hold a `[view]` (ANNOTATIONS.md, "The stored view"). A file holds at most one

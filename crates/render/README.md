@@ -53,12 +53,13 @@ refused with `Error::Persistence`.
 
 `render_with` draws from a `Decode` the caller binds instead of the one `decoders` binds, for a
 caller that needs the decode before it asks, as `tickwave render --annotation` finds a decoded
-item's span in it. `Decode::bind` binds the recording's tables, given the window the render will
-draw or a citation to watch for; `from_start` names the first analysis the decode record doesn't
-give, which `run` then decodes from the recording's start; and after `run`, `item` gives the span
-of an alias or the citation watched for. Given a window, the decode tallies its items only there
-and a width either side (`DecodeOptions::tally_within`), not over the whole recording. A decode
-bound over another recording, even one of the same file, is refused with `Error::Decode`.
+item's span in it. A table that doesn't bind draws no track, and `Decode::left_out` says why.
+`Decode::bind` binds the recording's tables, given the window the render will draw or a citation to
+watch for; `from_start` names the first analysis the decode record doesn't give, which `run` then
+decodes from the recording's start; and after `run`, `item` gives the span of an alias or the
+citation watched for. Given a window, the decode tallies its items only there and a width either
+side (`DecodeOptions::tally_within`), not over the whole recording. A decode bound over another
+recording, even one of the same file, is refused with `Error::Decode`.
 
 ## Writing
 

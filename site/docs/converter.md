@@ -263,7 +263,7 @@ serving the viewer until Ctrl-C
 
 `open` shows the recording in your browser, on [the Open page](https://escapement-project.github.io/tickwave/open.html), with its sidecar's annotations. A page can't read a file from your disk, so `tickwave open` serves the recording and the viewer itself. It serves them to your own computer only, at 127.0.0.1, and from your disk it only serves the recording, its sidecar and the files the sidecar includes. The viewer reads the recording as you move through it, so `open` keeps serving until you stop it with Ctrl-C.
 
-It takes the sidecar beside the recording by its name, `identify-swd.annotations.toml` for `identify-swd.tickwave`, and `--annotations <file>` names another. It checks the sidecar first and lists any problems, and the viewer then shows the recording without its annotations. A recording cut off before its end is refused, and `tickwave repair` finishes it.
+It takes the sidecar beside the recording by its name, `identify-swd.annotations.toml` for `identify-swd.tickwave`, and `--annotations <file>` names another. It checks the sidecar first and lists any problems, and the viewer then shows the recording without what breaks a rule ([What a reader leaves out](../../ANNOTATIONS.md#what-a-reader-leaves-out)). A recording cut off before its end is refused, and `tickwave repair` finishes it.
 
 It prints the viewer's address and starts your browser on it. `--no-browser` only prints the address, for a browser you start yourself. `--port <n>` serves on that port, where otherwise the system chooses one.
 
@@ -532,7 +532,7 @@ adi/ap-write: 20
 adi/ap-read: 84
 ```
 
-`decode` runs the decoders from the recording's start and counts the items of each kind. Without `--recipe`, it takes the `[[decode]]` tables of a sidecar: the hand-written file `--sidecar` names, checked first, or the sidecar bundled in the recording. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
+`decode` runs the decoders from the recording's start and counts the items of each kind. Without `--recipe`, it takes the `[[decode]]` tables of a sidecar: the hand-written file `--sidecar` names, checked first, or the sidecar bundled in the recording. A sidecar's table whose decoder this tickwave lacks, or can't run, is left out and named, with every table that reads it, and the others decode. `--record` and `--check` need every table's decoder. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
 
 `--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 

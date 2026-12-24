@@ -98,6 +98,32 @@ give what a cut-off recording's hand-written file held.
 `tickwave verify`, `repair` and `recut` read a recording whose overview blocks don't state their
 decoded size, and one written on a machine that stores a NaN sum with other bits.
 
+A decoder that tickwave lacks, or can't run, no longer stops the others. The page, the native
+viewer, `tickwave render`, `chart` and `decode` name its `[[decode]]` table, leave it out with every
+table that reads it, and decode the rest. A change you make in the decoder dialog keeps the table in
+the sidecar as it was. `annotations check --decode` still fails for it.
+
+A sidecar beside a recording with something wrong in it shows the rest, on the page and in the
+native viewer, as one bundled in the recording did already. Each problem is named. A sidecar that
+doesn't parse, is of a format the viewer can't read, or is for another recording still shows
+nothing.
+
+A persistence view of a bundled sidecar counts an alias of a generated annotation, takes its
+`paint`, and finds a `span` that names it. `tickwave render` used to draw such a view with no
+occurrence.
+
+`tickwave annotations check` finds two included files of one generator, which `bundle` wrote into a
+recording that `info`, `verify` and `merge` then refused. It also finds an `end` of null in a
+generator's line, which `bundle` refused and `merge` dropped, and a `[[decode]]` setting that isn't
+finite. The page refuses an `end` of `inf`, as the check does.
+
+A change in the decoder dialog keeps a setting such as `0.250` as you wrote it.
+
+For Rust hosts, `Recipe::bind_rest` binds what it can and says what it left out, and
+`Recording::with_sidecar` leaves out what breaks a rule rather than refusing the sidecar.
+`annotations::Resolved::refused` says when none of it is the recording's to show. For a page,
+`resolveSidecar` and `readSidecar` still reject a sidecar with any problem.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

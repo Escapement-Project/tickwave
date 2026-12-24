@@ -183,10 +183,11 @@ which it keeps across launches. It holds still when the desktop asks for reduced
 
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the recording on
 disk, including its JSONL files and stored starting view. Use Open annotations… to choose another
-sidecar. A sidecar with problems doesn't stop the recording opening: it opens without the sidecar,
-and a box under the toolbar lists each problem on a line of its own until you close it. A sidecar
-with problems that you open over a recording already shown isn't opened: the recording keeps its
-annotations, and the same box lists the problems.
+sidecar. A sidecar with problems doesn't stop the recording opening: it opens without what breaks a
+rule, and a box under the toolbar lists each problem on a line of its own until you close it. A
+sidecar that doesn't parse, is of a format the viewer can't read, or is for another recording shows
+nothing. Opened over a recording already shown, it leaves that recording its annotations, and the
+same box says why.
 
 The annotations on the channels shown sit in a lane over the first row, as in the web viewer: a
 span as a bracket and a point as a tick, each labelled where its label fits. Where the lane has no

@@ -194,14 +194,16 @@ since each finds the parts another has read.
 
 An element's `annotations` attribute names a sidecar's TOML file. The worker fetches it and the
 files it includes, relative to its URL, while the recording's footer comes, and resolves them with
-the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses
-that, read from the file when a view first asks for it. A view draws before its annotations come,
-with room kept for their lane, and once they've come, a lane with none on the channels shown says
-so. A sidecar's problems go to the console and to a short notice in the element, and the recording
-still draws. A sidecar of a later minor version than this reader knows (ANNOTATIONS.md,
-"Versions") reads as far as this reader can, and what it leaves out goes to the console and to the
-notice too, without a `tickwave-error`. A notice shows a problem before a note. A notice goes with
-its cause, so a new recording or sidecar starts without the last one's.
+the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses that,
+read from the file when a view first asks for it. A view draws before its annotations come, with
+room kept for their lane, and once they've come, a lane with none on the channels shown says so. A
+sidecar's problems go to the console and to a short notice in the element. The recording still
+draws, with what holds to the rules (ANNOTATIONS.md, "What a reader leaves out"). A `[[decode]]`
+table that can't run here is named there too, and the others decode. A sidecar of a later minor
+version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this reader can, and
+what it leaves out goes to the console and to the notice too, without a `tickwave-error`. A notice
+shows a problem before a note. A notice goes with its cause, so a new recording or sidecar starts
+without the last one's.
 
 Resolved annotations keep the sidecar's order: the hand-written file's, then each included file's.
 That order says which kind a view steps through first, while the lane and the stepping sort by time

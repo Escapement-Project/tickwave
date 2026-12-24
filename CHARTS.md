@@ -441,7 +441,9 @@ A series' points are annotations in its recording's sidecar. `recording` is the 
 relative to the recipe. `annotations` is the sidecar's, where it isn't the one beside the recording
 by the usual name, `<name>.annotations.toml`. The sidecar is resolved as `tickwave annotations check
 --decode` resolves it, so an alias of a decoded item takes the item's span, measure and values
-(ANNOTATIONS.md, "Decoded items"). A sidecar that doesn't check is an error. Where the recording's
+(ANNOTATIONS.md, "Decoded items"). A sidecar that doesn't check is an error. A `[[decode]]` table
+whose decoder the command lacks, or can't run, is left out with a line, and so is each annotation
+that names an item of it, and neither is an error. Where the recording's
 decode record is missing or stale, the command decodes the recording instead and says so in a line,
 and that isn't an error. A broken record, whose stamps match the sidecar's tables but a part of
 which doesn't read, is an error, as it is for `annotations check --decode`.
