@@ -19,6 +19,13 @@ smaller.
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+The Open page's editor changes only the fields you change. Applying a change to an annotation could
+delete or rewrite its other fields. An annotation that names a generated one lost its own channels
+and an empty text. A measure from a later version was deleted, and so was one of a channel the page
+can't read. Channels were put in the recording's order, a label's lines were joined, and spaces
+around a text were dropped. If you've saved a sidecar from that page, check the annotations you
+changed.
+
 A rate, a period, a pulse's width or duty, a decoded item's length or a duration can change on a
 merged or stretched recording. Each now counts the ticks the channel's source recorded. Before, it
 counted the recording's ticks that those land on, which moved each edge by up to a tick, so a steady
@@ -103,13 +110,6 @@ Save in the native viewer and on the Open page cuts a capture, and places its no
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
 held.
-
-The Open page's editor changes only the fields you change. Applying a change to an annotation could
-delete or rewrite its other fields. An annotation that names a generated one lost its own channels
-and an empty text. A measure from a later version was deleted, and so was one of a channel the page
-can't read. Channels were put in the recording's order, a label's lines were joined, and spaces
-around a text were dropped. If you've saved a sidecar from that page, check the annotations you
-changed.
 
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
