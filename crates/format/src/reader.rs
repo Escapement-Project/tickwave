@@ -101,17 +101,15 @@ pub enum Ending {
 enum Phase {
     Preamble,
     Records,
-    /// Inside a record of a kind a later minor version added, longer than the reader holds: its
-    /// bytes are hashed as they come, and `left` of them are still to come, its check included.
+    /// Inside a record longer than the reader holds: its bytes are hashed as they come, and `left`
+    /// of them are still to come, its check included.
     Skipping {
         kind: u8,
         hasher: Box<blake3::Hasher>,
         left: u64,
         check: Vec<u8>,
         start: u64,
-        /// For a block or overview block record of a channel this version can't read, longer
-        /// than its kind's records of this version: the payload's head, which places it.
-        head: Option<Vec<u8>>,
+        gives: Gives,
     },
     /// The footer was read; the trailer follows. The footer record started at `footer_at`.
     Trailer {
@@ -121,6 +119,19 @@ enum Phase {
     Done,
     /// Stopped at a record that is not whole.
     Stopped,
+}
+
+/// What a record the reader doesn't hold gives, once it is whole and its check matches.
+enum Gives {
+    /// A later minor version's record, skipped.
+    Skipped,
+    /// A block or overview block record of a channel this version can't read, longer than its
+    /// kind's records of this version: the payload's head, which places it.
+    Unread(Vec<u8>),
+    /// A refusal: the reader needs its payload, of this many bytes. One that isn't whole is
+    /// where the file was cut off, whatever length it claims, as what follows a crash can be any
+    /// bytes.
+    Refused(u64),
 }
 
 /// The most entries of `table` that can come behind a page due (FORMAT.md, "Index" and
@@ -505,7 +516,7 @@ impl Reader {
                         mut left,
                         mut check,
                         start,
-                        head,
+                        gives,
                     } = std::mem::replace(&mut self.phase, Phase::Stopped)
                     else {
                         unreachable!()
@@ -524,7 +535,7 @@ impl Reader {
                             left,
                             check,
                             start,
-                            head,
+                            gives,
                         };
                         continue;
                     }
@@ -534,11 +545,21 @@ impl Reader {
                         return Ok(None);
                     }
                     self.phase = Phase::Records;
-                    let Some(head) = head else {
-                        return Ok(Some(Event::Skipped { kind }));
+                    return match gives {
+                        Gives::Skipped => Ok(Some(Event::Skipped { kind })),
+                        Gives::Unread(head) => {
+                            let n = self.position() - start - record::FRAMING as u64;
+                            self.unread_record(kind, &head, n, start).map(Some)
+                        }
+                        Gives::Refused(_) if Kind::from_byte(kind).is_none() => {
+                            Err(unknown_kind(kind))
+                        }
+                        Gives::Refused(n) => Err(DecodeError::Resource(format!(
+                            "the record at byte {start} holds {n} bytes, more than this reader \
+                             holds ({})",
+                            self.max
+                        ))),
                     };
-                    let n = self.position() - start - record::FRAMING as u64;
-                    return self.unread_record(kind, &head, n, start).map(Some);
                 }
                 Phase::Trailer { footer_at, .. } => {
                     if rest.len() < TRAILER_LEN {
@@ -578,34 +599,17 @@ impl Reader {
                             self.phase = Phase::Stopped;
                             return Ok(None);
                         }
-                        Next::TooLarge(n) if record::skippable(rest[0]) => {
-                            // A later minor version's record past what the reader holds: hashed as
-                            // it comes, never held. Only after the declaration.
-                            if self.declaration.is_none() {
-                                return Err(corrupt("the first record is not the declaration"));
-                            }
-                            let mut hasher = blake3::Hasher::new();
-                            hasher.update(&rest[..1]);
-                            hasher.update(&rest[1..5]);
-                            let start = self.position();
-                            self.record_at = start;
-                            self.pos += 5;
-                            self.phase = Phase::Skipping {
-                                kind: rest[0],
-                                hasher: Box::new(hasher),
-                                left: n + record::CHECK_LEN as u64,
-                                check: Vec::new(),
-                                start,
-                                head: None,
-                            };
-                            continue;
-                        }
+                        // Past what the reader holds: hashed as it comes, never held.
                         Next::TooLarge(n) => {
-                            return Err(DecodeError::Resource(format!(
-                                "the record at byte {} holds {n} bytes, more than this reader holds ({})",
-                                self.position(),
-                                self.max
-                            )));
+                            let gives = match record::skippable(rest[0]) {
+                                true if self.declaration.is_none() => {
+                                    return Err(corrupt("the first record is not the declaration"));
+                                }
+                                true => Gives::Skipped,
+                                false => Gives::Refused(n),
+                            };
+                            self.skip(n, gives);
+                            continue;
                         }
                         // A block or overview block record of a channel this version can't
                         // read, past its kind's length here: a later version's limit for its
@@ -615,20 +619,8 @@ impl Reader {
                                 // Its head is still to come.
                                 return Ok(None);
                             };
-                            let mut hasher = blake3::Hasher::new();
-                            hasher.update(&rest[..5]);
                             let head = rest[5..5 + held].to_vec();
-                            let start = self.position();
-                            self.record_at = start;
-                            self.pos += 5;
-                            self.phase = Phase::Skipping {
-                                kind,
-                                hasher: Box::new(hasher),
-                                left: n + record::CHECK_LEN as u64,
-                                check: Vec::new(),
-                                start,
-                                head: Some(head),
-                            };
+                            self.skip(n, Gives::Unread(head));
                             continue;
                         }
                         // Not a whole record of its kind: the file is cut off where it starts.
@@ -649,6 +641,24 @@ impl Reader {
                 }
             }
         }
+    }
+
+    /// Goes past the record at the reader's place, of an `n`-byte payload, without holding it.
+    fn skip(&mut self, n: u64, gives: Gives) {
+        let head = &self.buf[self.pos..self.pos + record::PAYLOAD_AT];
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(head);
+        let (kind, start) = (head[0], self.position());
+        self.record_at = start;
+        self.pos += record::PAYLOAD_AT;
+        self.phase = Phase::Skipping {
+            kind,
+            hasher: Box::new(hasher),
+            left: n + record::CHECK_LEN as u64,
+            check: Vec::new(),
+            start,
+            gives,
+        };
     }
 
     /// Ends the reading: no more bytes come.
@@ -682,7 +692,7 @@ impl Reader {
             if record::skippable(kind) {
                 return Ok(Some(Event::Skipped { kind }));
             }
-            return Err(corrupt(format!("a record of unknown kind {kind}")));
+            return Err(unknown_kind(kind));
         };
         if (kind == Kind::Declaration) == self.declaration.is_some() {
             return Err(corrupt(if kind == Kind::Declaration {
@@ -1482,6 +1492,10 @@ impl Reader {
         })?;
         Ok(frame_offset)
     }
+}
+
+fn unknown_kind(kind: u8) -> DecodeError {
+    corrupt(format!("a record of unknown kind {kind}"))
 }
 
 /// The most a zstd frame's header takes (`ZSTD_FRAMEHEADERSIZE_MAX`): what states its decoded

@@ -86,6 +86,29 @@ a stream such as `/dev/stdout`. `tickwave render` writes to standard output with
 viewer's Save refuses the capture or recording it's saving from. Where a file can't be replaced
 because its folder takes no new file, the error says so.
 
+`tickwave repair` finishes more of the recordings a crash cuts off: with stray bytes after the
+crash, with a mark after the last data, and with overview blocks written as soon as FORMAT.md
+allows. Where it can't keep the file's bytes, it writes the recording again and says why. If you
+repaired a recording that held more than 64 KiB of one generator's annotations after its last flush,
+check the copy with `tickwave verify`. Where that refuses it, repair the cut-off file again.
+`tickwave recut` takes stray bytes after a crash too.
+
+A cut-off recording with a derived channel and no known-through records keeps everything but the
+samples one operand holds past the other. `tickwave repair` and `tickwave recut` say how many they
+leave out, and keep a loss the recorder had reported.
+
+`tickwave verify` takes each overview block from the moment FORMAT.md says it settles, whatever
+order the channels come in. A long recording that tickwave writes can hold some overview blocks a
+little earlier than before.
+
+FORMAT.md asks a live recorder that knows a loss is running to report it at each flush. Without that,
+a recording cut off during the loss says the level was known. It also asks one that writes no
+known-through records to close the blocks of a derived channel's operands together.
+
+For Rust hosts, `Repairer::finish` rather than `feed` gives an error that a re-cut mends, and
+`RepairError::recuts` tells it from the others. `Repaired::trimmed` and `Recutter::trimmed` say what
+a derived channel's operands lost.
+
 If another recording takes a recording's name while `tickwave decode --record` runs on it, the
 command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
 bundled into the recording meanwhile stays.
