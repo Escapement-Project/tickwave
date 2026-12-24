@@ -916,13 +916,18 @@ test("a note stepped to during an inset's ease comes into the span the inset is 
   // identify-swd's DPIDR read: zoomed in twice about the middle, the request at the span's start is
   // out of where the inset is going; stepping to it at once moves that span to it.
   const inset = await insetReady(page, INSET.replace("annotation=attach", "annotation=dpidr-read"), /^Reading/);
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
-  const to = (await zoomed(inset))!;
-  const drawn = await shown(inset);
+  // All in one task, so that the ease is still under way at the step, whatever the machine's load.
+  const [to, drawn, stepped] = await inset.evaluate((e) => {
+    const i = e as unknown as Inset;
+    const press = (key: string, shiftKey = false) =>
+      (e.shadowRoot!.activeElement ?? e).dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, composed: true }));
+    press("ArrowUp");
+    press("ArrowUp");
+    const [to, drawn] = [i.zoomed!, i.window!];
+    press("ArrowRight", true);
+    return [to, drawn, i.zoomed!];
+  });
   expect(span(drawn)).toBeGreaterThan(span(to) * 1.05);
-  await page.keyboard.press("Shift+ArrowRight");
-  const stepped = (await zoomed(inset))!;
   const [start, end] = [377_094_557, 377_094_557 + 8001];
   expect(stepped.start).toBeLessThanOrEqual(start);
   expect(stepped.end).toBeGreaterThanOrEqual(end);
