@@ -321,8 +321,8 @@ struct Followed {
     eligible: bool,
     units: u64,
     next: u64,
-    /// Where the wire analysis had taken its input to at the last checkpoint. Before the first,
-    /// `Tick::MIN`, which it has taken its input to until it takes some.
+    /// Where the wire analysis had taken its input to at the last checkpoint, or where its input
+    /// starts before the first.
     last: Tick,
     work: Vec<(u64, u64)>,
     checkpoints: Vec<(i64, u64, Vec<u8>)>,
@@ -430,7 +430,7 @@ pub fn write_reporting(
             eligible,
             units: 0,
             next: options.spacing,
-            last: Tick::MIN,
+            last: 0,
             work: vec![],
             checkpoints: vec![],
         });
