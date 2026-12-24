@@ -29,8 +29,7 @@ pub struct Decoded {
     pub lost: Vec<u64>,
 }
 
-/// `recipe` over `r`, read `window` axis ticks at a time; or why binding was refused, or the pass
-/// stopped.
+/// `recipe` over `r`; or why binding was refused, or the pass stopped.
 pub fn decode(r: Recording, recipe: &str) -> Result<Decoded, String> {
     let r = Arc::new(r);
     let recipe = Recipe::parse(recipe).unwrap();

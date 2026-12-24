@@ -6,10 +6,10 @@
 //!
 //! With RUNNING set, the forward pass is not stopped: after every second of input it takes, a
 //! window three seconds behind it is asked for and derived while the forward pass carries on,
-//! sharing turns as `HostOptions::window_steps` says.
+//! sharing steps as `HostOptions::window_steps` says.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example cjtag_window -- REC [PAUSE_S]
-//! [EVENTS] [RUNNING] [WINDOW_TURNS]`
+//! [EVENTS] [RUNNING] [WINDOW_STEPS]`
 
 #[path = "check/mod.rs"]
 mod check;

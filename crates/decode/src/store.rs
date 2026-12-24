@@ -48,7 +48,7 @@ pub enum Refused {
     /// A parent closing while a child is open.
     #[error("a parent closes while a child is open")]
     ChildOpen,
-    /// A batch that leaves more items open than its analysis declares.
+    /// An item that leaves more open than its analysis declares.
     #[error("{open} items open, past the {at_most} declared")]
     TooManyOpen { open: usize, at_most: usize },
 }
@@ -159,8 +159,7 @@ impl Item {
         self.end.filter(|_| self.cut.is_none())
     }
 
-    /// An item of `id` from `start`, still open and holding nothing: what a stacked decoder
-    /// builds of an item it read in pieces, to label it as its own analysis would.
+    /// An item of `id` from `start`, still open and holding nothing.
     pub fn new(id: Id, start: Tick) -> Self {
         Self {
             id,
@@ -434,9 +433,9 @@ impl Store {
     }
 
     /// Puts closed `item` in place of the open item of its id, logging it, and returns whether one
-    /// was open: a decode record's closed summary item, where a window chain that takes no more
-    /// turns holds it open. For a store that applies no batch after it: an open parent's count of
-    /// its open children stays as it was.
+    /// was open: a decode record's closed summary item, where a window chain that has settled holds
+    /// it open. For a store that takes no batch after it: an open parent's count of its open
+    /// children stays as it was.
     #[cfg(feature = "record")]
     pub(crate) fn close_from(&mut self, item: Item) -> bool {
         if item.end.is_none() || self.open.remove(&item.id).is_none() {
@@ -448,8 +447,8 @@ impl Store {
         true
     }
 
-    /// Drops the items open that start at `end` or after, logging them: for a window chain that takes
-    /// no more turns, whose window ends there.
+    /// Drops the items open that start at `end` or after, logging them: for a window chain that
+    /// has settled, whose window ends there.
     #[cfg(feature = "record")]
     pub(crate) fn drop_open_from(&mut self, end: Tick) {
         let past = self.open.iter().filter(|(_, o)| o.start >= end);

@@ -1440,8 +1440,7 @@ fn a_read_that_fails_is_made_again() {
     assert_eq!(again, whole);
 }
 
-// ---- Binding and checkpoints
-// ----------------------------------------------------------------------
+// ---- Binding and checkpoints ---------------------------------------------------------------------
 
 #[test]
 fn what_a_decoder_is_bound_to_is_what_it_reads() {

@@ -59,7 +59,7 @@ struct Asks {
     on: At,
 }
 
-/// What a wire source reads of a merge for a host's turn: at most so many groups, and no block
+/// What a wire source reads of a merge for a host's step: at most so many groups, and no block
 /// larger than a fuzzed file's reads take elsewhere.
 const TURN: Budget = Budget {
     items: 256,

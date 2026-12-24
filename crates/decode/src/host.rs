@@ -485,9 +485,9 @@ struct Link {
 
 /// How a host keeps checkpoints of a wire analysis and everything stacked on it as its input
 /// advances: one each time it has taken `every` more ticks, or sooner where `events` is set,
-/// each time it has taken that many more observations, at most `budget` bytes of them. Replay
-/// costs about the same per observation, so spacing by observations makes every replay about
-/// the same work where the input's density varies.
+/// each time it has taken that many more edges, at most `budget` bytes of them. Replay costs
+/// about the same per edge, so spacing by edges makes every replay about the same work where the
+/// input's density varies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Keeping {
@@ -523,7 +523,7 @@ struct Keeper {
 
 impl Keeper {
     /// Drops checkpoints until the rest fit the budget. Each time the one dropped is the one
-    /// whose loss leaves the shortest stretch between its neighbours to replay, in observations
+    /// whose loss leaves the shortest stretch between its neighbours to replay, in edges
     /// where `events` is set and in ticks otherwise; the first and the latest stay while there
     /// are others.
     fn fit(&mut self) {
@@ -563,7 +563,7 @@ pub struct Kept {
     pub count: usize,
     pub bytes: usize,
     /// The input consumed at the first and the latest, and the longest stretch between two
-    /// neighbours, in ticks and in observations.
+    /// neighbours, in ticks and in edges.
     pub first: Option<Tick>,
     pub latest: Option<Tick>,
     pub widest: Tick,
@@ -1559,10 +1559,9 @@ impl Host {
 
     /// Restores the latest checkpoint kept for wire analysis `a` that had taken its input no
     /// further than `t`, or replaces its chain from where its forward run started where there is
-    /// none. Running
-    /// the host then replays from there. A kept checkpoint holds the items still open at it and
-    /// those closed that end past the input it had taken, so the stores afterwards hold those and
-    /// what the replay keeps. `t` is the start of the span to re-derive: every item that meets it
+    /// none. Running the host then replays from there. A kept checkpoint holds the items still open
+    /// at it and those closed that end past the input it had taken, so the stores afterwards hold
+    /// those and what the replay keeps. `t` is the start of the span to re-derive: every item that meets it
     /// is open at the checkpoint, ends past its input, or is emitted by the replay, but a later
     /// checkpoint would leave out what closed between `t` and it. The runs replaced include a
     /// forward pass under way: to carry it on, seek again to the latest checkpoint.
@@ -1798,8 +1797,8 @@ impl Host {
     }
 
     /// Retires window chain `w`: its runs never run again, and their decoders, stores and forked
-    /// source are dropped. `window_run` finds none of them afterwards. A chain
-    /// retired already is left as it is.
+    /// source are dropped. `window_run` finds none of them afterwards. A chain retired already is
+    /// left as it is.
     pub fn retire(&mut self, w: WindowId) {
         let Some(k) = self.chains.iter().position(|c| c.id == w) else {
             return;

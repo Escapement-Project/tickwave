@@ -823,9 +823,9 @@ impl Reading {
     }
 
     /// Puts each summary item the reading takes in place of the same item open in window chain
-    /// `w`'s stores, once the chain takes no more turns: an SWD session or group open across the
-    /// window's end, which the forward pass closes only past it. Returns how many it put: none
-    /// while the chain runs.
+    /// `w`'s stores, once the chain has settled: an SWD session or group open across the window's
+    /// end, which the forward pass closes only past it. Returns how many it put: none while the
+    /// chain runs.
     pub fn close_summaries(&self, host: &mut Host, w: WindowId) -> usize {
         host.close_open(w, |a, id| {
             let summaries = self.summaries(a).ok()?;

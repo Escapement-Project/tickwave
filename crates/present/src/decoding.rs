@@ -469,7 +469,7 @@ impl Running {
     ) -> Result<Self, String> {
         let recording = open().map_err(|e| e.to_string())?;
         let head = Record::head(&recording);
-        // A window from the record's checkpoints takes every turn until it settles, rather than
+        // A window from the record's checkpoints takes every step until it settles, rather than
         // sharing them with the forward pass of a chain the record doesn't give. Set wherever the
         // head reads, the record current or not: it changes how soon a window draws, nothing
         // that draws.

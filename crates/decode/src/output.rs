@@ -35,7 +35,7 @@ index!(
     LinkId
 );
 index!(
-    /// A driver role, in phase 7d's sense, by its index in the schema's roles.
+    /// Who drives a line, by its index in the schema's roles.
     Role
 );
 index!(

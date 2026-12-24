@@ -243,7 +243,7 @@ fn record_overview((bytes, e, schema, ladder): (Vec<u8>, rec::Expect, Schema, bo
     black_box(items)
 }
 
-/// A host bound with the recipe, its forward pass not run, window chains taking every turn they
+/// A host bound with the recipe, its forward pass not run, window chains taking every step they
 /// can; the record read on it; a window in the recording's middle, and the checkpoint a reader
 /// takes for it with its frame's bytes.
 fn to_restore(_: ()) -> (Host, Reading, Span, At, Vec<u8>) {

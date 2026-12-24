@@ -61,7 +61,7 @@ pub enum Progress {
     Binding,
     /// Each analysis's, in the order of their tracks.
     Running(Vec<Reached>),
-    /// Why binding or a turn was refused.
+    /// Why binding was refused, or a read failed.
     Refused(String),
     /// Released, until `reopen`.
     Released,

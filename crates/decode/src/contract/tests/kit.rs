@@ -47,13 +47,13 @@ pub fn wire(lines: usize, levels: u64, end: Tick, changes: Vec<(Tick, u8, bool)>
 /// How the host cuts the lines into reads.
 #[derive(Clone, Copy, Debug)]
 pub struct Ways {
-    /// The edges a turn is filled to.
+    /// The edges a read asks for.
     pub fill: usize,
     /// The most ticks the input goes on by, as one still being written does.
     pub creep: Option<Tick>,
     /// The records after which a call ends.
     pub room: usize,
-    /// Whether each turn goes to a run restored from a checkpoint taken after the one before.
+    /// Whether each read goes to a run restored from a checkpoint taken after the one before.
     pub restored: bool,
     /// The most edges a frame holds.
     pub holds: usize,

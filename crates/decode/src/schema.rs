@@ -673,7 +673,7 @@ pub struct KindDecl {
 #[non_exhaustive]
 pub struct Schema {
     pub kinds: Vec<KindDecl>,
-    /// Driver roles, in phase 7d's sense; a spanned field names one.
+    /// Who may drive its lines. A spanned field names one.
     pub roles: Vec<Name>,
     /// Why a value may be unknown.
     pub reasons: Vec<Name>,

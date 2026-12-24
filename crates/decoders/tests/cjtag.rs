@@ -8,10 +8,7 @@ use escapement_tickwave_decode::{
     AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
     Mode, Out, Schema, Setting, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
 };
-use escapement_tickwave_decoders::{
-    cjtag::{self},
-    jtag,
-};
+use escapement_tickwave_decoders::{cjtag, jtag};
 
 // ---- Running it ---------------------------------------------------------------------------------
 

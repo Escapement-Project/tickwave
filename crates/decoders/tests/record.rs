@@ -171,7 +171,7 @@ fn expect(rec: &Recording) -> rec::Expect {
     rec::Expect::new(*rec.content_id().unwrap().as_bytes(), rec.length())
 }
 
-/// `recipe` bound over `rec` keeping `keep`, window chains taking every turn they can.
+/// `recipe` bound over `rec` keeping `keep`, window chains taking every step they can.
 fn bound(rec: &Arc<Recording>, recipe: &Recipe, reg: &Registry, keep: &[Span]) -> Host {
     let mut o = HostOptions::default();
     o.window_steps = usize::MAX;
@@ -193,7 +193,7 @@ type Seen = BTreeMap<String, BTreeMap<Id, Item>>;
 /// items of each analysis it runs, each closed one in full, and each one it holds open still
 /// from the same start, as one open across the window's end stays open in a window chain. One
 /// it holds open that the pass closed before the window, `every` holding all the pass's items,
-/// is open only until a later turn closes it there: an SWD session through a pause.
+/// is open only until a later step closes it there: an SWD session through a pause.
 fn alike(got: &Seen, want: &Seen, every: &Seen, w: Span) -> Result<(), String> {
     for (n, items) in got {
         let theirs = &want[n];
@@ -1447,7 +1447,7 @@ fn a_recipe_listing_an_analysis_before_what_it_reads_writes_the_same_record_and_
     assert_eq!(order, ["swd", "adi", "mem", "sessions", "clock"]);
     // Read with tables in another order: each analysis matched by id, and a window derived from
     // each checkpoint of the SWD chain holds what an unbroken pass holds there. The host takes the
-    // analyses in another order, so a window settles after other turns: an item one holds open
+    // analyses in another order, so a window settles after other steps: an item one holds open
     // another may have closed, each as `alike` allows.
     let other = at(&["clock", "mem", "sessions", "adi", "swd"]);
     let every = unbroken(&rec, &recipe, &reg);
@@ -1480,7 +1480,7 @@ fn a_recipe_listing_an_analysis_before_what_it_reads_writes_the_same_record_and_
     }
 }
 
-/// A chain held takes no turns, so no forward pass runs over it, while a window derived beside it
+/// A chain held takes no steps, so no forward pass runs over it, while a window derived beside it
 /// from the record's checkpoint settles and another chain runs. Let go, it runs from where it was
 /// held; a run that replaces it, as a change of its settings starts, isn't held.
 #[test]
@@ -1522,11 +1522,11 @@ fn a_held_chain_runs_no_pass_while_a_window_derives_beside_it() {
     let turnaround = escapement_tickwave_decode::Setting::Int(2);
     h.rebind(swd, &[("turnaround", turnaround)]).unwrap();
     assert!(h.run_id(swd) != before && !h.held(swd) && !h.held(sessions));
-    assert!(h.step().unwrap(), "the new run takes turns");
+    assert!(h.step().unwrap(), "the new run takes steps");
 }
 
 /// Where a window derived from the record holds a session and its group open across its end, the
-/// record's closed items take their places once the window takes no more turns, each a change its
+/// record's closed items take their places once the window has settled, each a change its
 /// store's log names; while the window runs, nothing changes. The summaries' own store holds
 /// every one, closed.
 #[test]

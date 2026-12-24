@@ -135,8 +135,8 @@ impl Factory {
     }
 }
 
-/// Where the host stopped a decoder, and why. What it gave before then stands. What
-/// is stacked on it stops too, and the rest of its chain goes on.
+/// Where the host stopped a decoder, and why. What it gave before then stands. What is stacked on it
+/// stops too, and the rest of its chain goes on.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("at tick {at}, {why}")]
 #[non_exhaustive]
@@ -360,8 +360,8 @@ impl Host {
     }
 
     /// Admits what run `id` emitted, the last of it where it `ends`, moves its start frontier to
-    /// `floor`, and has what is stacked on it take the items. It's stopped at the first that breaks a
-    /// rule.
+    /// `floor`, and has what is stacked on it take the items. It's stopped at the first that breaks
+    /// a rule.
     fn admit_items(&mut self, id: RunId, batch: &mut Batch, floor: Option<Tick>, ends: bool) {
         let a = id.analysis.index();
         // The store holds an item that ends past the input taken, for a checkpoint.

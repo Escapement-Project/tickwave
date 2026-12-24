@@ -14,7 +14,7 @@ use std::cell::Cell;
 
 /// The most edges one frame holds.
 const FRAME_HOLDS: usize = 1 << 16;
-/// The edges a turn is filled to, where no frame needs more.
+/// The edges a read asks for, where no frame needs more.
 const FILL: usize = 256;
 /// The calls in a row that may end full and take nothing: more than an honest run makes, whose frames
 /// that take nothing are `STILL_AT_MOST` in a row.
@@ -117,7 +117,7 @@ impl Feed {
         }
     }
 
-    /// Turns of so many edges, and frames of so many at the most.
+    /// Reads of so many edges, and frames of so many at the most.
     #[cfg(test)]
     pub(super) fn limit(&mut self, fill: usize, frame_holds: usize) {
         (self.fill, self.frame_holds) = (fill, frame_holds);

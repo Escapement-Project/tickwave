@@ -19,7 +19,7 @@
 //! - `uart_measured`: the same line with its rate measured, so what measuring costs is the
 //!   difference.
 //! - `uart_sparse`: a UART over 2,000 single bytes 1 ms apart, read as a viewer reads: a console
-//!   line, mostly reads and turns that hold no edge.
+//!   line, mostly silence.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in

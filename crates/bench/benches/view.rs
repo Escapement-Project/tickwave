@@ -445,7 +445,7 @@ fn merged(ports: usize) -> (Recording, Merge) {
     (rec, merge)
 }
 
-/// What a wire source reads of a merge for a host's turn: a window, and at most so many groups.
+/// What a wire source reads of a merge for a host's step: a window, and at most so many groups.
 const WINDOW: i64 = 1 << 17;
 const TURN: Budget = Budget {
     items: 512,
