@@ -29,7 +29,8 @@ use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Regi
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
-    RunId, Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId, grouped,
+    RunId, Schema, Setting, SettingDecl, SettingId, SettingType, Span, Store, Tick, Time, WindowId,
+    grouped,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::annotations::analyses::generator_named;
@@ -2265,7 +2266,7 @@ fn not_default(
                 return true;
             };
             if let (SettingType::Time { default }, Setting::Time(t)) = (&d.ty, v) {
-                let ticks = |x: escapement_tickwave_decode::Time| tick.and_then(|k| x.ticks(k));
+                let ticks = |x: escapement_tickwave_decode::Time| tick.and_then(|k| d.ticks(x, k));
                 return t != default && (ticks(*t).is_none() || ticks(*t) != ticks(*default));
             }
             settings::default_of(d).is_none_or(|default| *v != default)
@@ -2273,11 +2274,21 @@ fn not_default(
         .collect()
 }
 
-/// Time setting `id` as `bound` holds it: its ticks, as a time.
-pub fn setting_time(bound: &Bound, id: SettingId) -> Option<Time> {
-    match bound.time(id)? {
+/// Time setting `id` as `bound` holds it: its ticks, as a time, or its `default` where that is as
+/// many, which it's then at (`not_default`).
+pub fn setting_time(
+    bound: &Bound,
+    id: SettingId,
+    decl: &SettingDecl,
+    default: Time,
+) -> Option<Time> {
+    let ticks = bound.time(id)?;
+    if bound.tick().and_then(|t| decl.ticks(default, t)) == Some(ticks) {
+        return Some(default);
+    }
+    match ticks {
         0 => Some(Time::ZERO),
-        t => Time::from_ticks(t, bound.tick()?),
+        t => decl.time_of(t, bound.tick()?),
     }
 }
 
@@ -2294,7 +2305,9 @@ pub fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
                     Setting::Name(names.get(bound.choice(id)?)?.clone())
                 }
                 SettingType::List { .. } => Setting::List(bound.list(id)?.to_vec()),
-                SettingType::Time { .. } => Setting::Time(setting_time(bound, id)?),
+                &SettingType::Time { default } => {
+                    Setting::Time(setting_time(bound, id, d, default)?)
+                }
                 &SettingType::Decimal { places, .. } => {
                     Setting::Decimal(Decimal::new(bound.decimal(id)?, places)?)
                 }
@@ -2715,7 +2728,9 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::{Definition, SettingDecl, TickLength, Time};
+    use escapement_tickwave_decode::{
+        Binding, Definition, InputSpec, Source, SourceError, TickLength, Time, Window,
+    };
 
     #[test]
     fn a_window_charges_each_frame_once_and_admits_the_limit() {
@@ -3074,6 +3089,59 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
             .with_ports([PortDecl::new("TCK")])
             .with_inputs([InputDecl::Upstream(upstream)]);
         assert_eq!(clock_port(&reads), None, "reads no wire");
+    }
+
+    /// Two silent lines on a timeline of these ticks.
+    struct Silent(TickLength);
+
+    impl Source for Silent {
+        fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
+            Ok(Window::new(from, upto))
+        }
+        fn binding(&self) -> Binding {
+            Binding::new([])
+        }
+        fn ports(&self) -> Vec<bool> {
+            vec![true; 2]
+        }
+        fn tick(&self) -> Option<TickLength> {
+            Some(self.0)
+        }
+    }
+
+    /// A form shows a time as bound, which is so many ticks, but one at its default by its default:
+    /// at 96 MHz, I2C's 50 ns is 5 ticks, not 52.083 ns.
+    #[test]
+    fn a_time_bound_at_its_default_shows_as_the_default() {
+        let shown = |mhz: u64, given: &[(&str, Setting)]| -> Vec<String> {
+            let mut host = Host::default();
+            let source = Silent(TickLength {
+                num: 1,
+                den: mhz * 1_000_000,
+            });
+            let input = InputSpec::Wire {
+                source: Box::new(source),
+                local: None,
+            };
+            let factory = escapement_tickwave_decoders::i2c::factory();
+            let a = (host.add("i2c".into(), factory, input, given, vec![])).unwrap();
+            let def = host.definition(a);
+            (held(def, host.settings(a)).iter())
+                .map(|(n, v)| {
+                    let decl = def.settings.iter().find(|d| d.name == n.as_str()).unwrap();
+                    settings::said(decl, v)
+                })
+                .collect()
+        };
+        for mhz in [24, 96, 150, 1_000] {
+            assert_eq!(shown(mhz, &[]), ["50 ns", "50 us"], "{mhz} MHz");
+        }
+        let given = |t| [("pulse", Setting::Time(t))];
+        assert_eq!(shown(100, &given(Time::ns(100))), ["100 ns", "50 us"]);
+        // What it shows binds to as many ticks: 40 ns takes one at 24 MHz, and 41,667 ps two.
+        for t in [Time::ns(40), Time::ps(41_666)] {
+            assert_eq!(shown(24, &given(t)), ["41666 ps", "50 us"]);
+        }
     }
 
     /// A recipe keeps the settings changed from their defaults: a time at its default in ticks is
