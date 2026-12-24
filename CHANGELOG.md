@@ -123,6 +123,9 @@ For Rust hosts that run decoders:
   Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
   reads and decodes. `Source::window` takes no flag to cancel it, and always gives a window.
+- A source of your own makes its `Window` with each port's level before it, and tells it of what
+  comes after with `change`, `found` and `lost`. `Observed`, `Window::events` and `Window::from` are
+  gone.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
 - An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
   from the start. It got only those past the checkpoint.
