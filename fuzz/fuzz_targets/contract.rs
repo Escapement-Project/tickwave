@@ -1,5 +1,6 @@
 //! Decoders on `contract` that play a program, their input cut into reads, restored from
-//! checkpoints and from ones with bytes changed: no panic, and one answer.
+//! checkpoints and from ones with bytes changed, while the host derives windows, seeks and starts
+//! its pass again: no panic, one answer, and no bound passed.
 #![no_main]
 
 use escapement_tickwave_fuzz::contract::{self, Case};

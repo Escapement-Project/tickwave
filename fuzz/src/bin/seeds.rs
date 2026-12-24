@@ -457,7 +457,6 @@ fn main() {
         .collect();
     for target in [
         "writer",
-        "host",
         "decode_swd",
         "decode_jtag",
         "decode_cjtag",
