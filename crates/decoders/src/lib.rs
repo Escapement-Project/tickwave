@@ -16,14 +16,12 @@ pub mod sessions;
 pub mod swd;
 pub mod uart;
 
+use escapement_tickwave_decode::Tick;
+use std::collections::BTreeMap;
+
 /// Counts `n` at `key` in `map`. Where `full`, a key the map lacks counts at the nearest it holds
 /// instead, the lower of two as near, so a map that is full grows no more. Whether it added a key.
-pub(crate) fn tally(
-    map: &mut std::collections::BTreeMap<escapement_tickwave_decode::Tick, u64>,
-    key: escapement_tickwave_decode::Tick,
-    n: u64,
-    full: bool,
-) -> bool {
+fn tally(map: &mut BTreeMap<Tick, u64>, key: Tick, n: u64, full: bool) -> bool {
     if let Some(c) = map.get_mut(&key) {
         *c += n;
         return false;
@@ -45,6 +43,22 @@ pub(crate) fn tally(
     true
 }
 
+/// The median of the lengths `counts` counts in half ticks, exact: twice the middle length, or the
+/// sum of the middle two where there are two.
+fn half_median(counts: &BTreeMap<Tick, u64>) -> Option<i128> {
+    // Wider than a count, which a restored state may give any of.
+    let n: u128 = counts.values().map(|&c| u128::from(c)).sum();
+    // The `k`th length, from 0, in order.
+    let nth = |k: u128| {
+        let mut seen = 0;
+        counts.iter().find_map(|(&t, &c)| {
+            seen += u128::from(c);
+            (seen > k).then_some(i128::from(t))
+        })
+    };
+    Some(nth(n.checked_sub(1)? / 2)? + nth(n / 2)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,7 +67,7 @@ mod tests {
     /// A full map counts a key it lacks at the nearest it holds, the lower of two as near.
     #[test]
     fn a_full_tally_grows_no_more() {
-        let mut m = std::collections::BTreeMap::new();
+        let mut m = BTreeMap::new();
         assert!(tally(&mut m, 10, 1, false) && tally(&mut m, 20, 2, false));
         assert!(!tally(&mut m, 10, 1, false), "a key it holds");
         assert!(!tally(&mut m, 14, 1, true), "nearer 10");
@@ -61,11 +75,21 @@ mod tests {
         assert!(!tally(&mut m, 16, 1, true), "nearer 20");
         assert!(!tally(&mut m, 5, 1, true) && !tally(&mut m, 99, 1, true));
         assert_eq!(m.into_iter().collect::<Vec<_>>(), [(10, 5), (20, 4)]);
-        let mut empty = std::collections::BTreeMap::new();
+        let mut empty = BTreeMap::new();
         assert!(
             tally(&mut empty, 7, 1, true),
             "an empty map takes its first key"
         );
+    }
+
+    /// A restored state may give each length any count.
+    #[test]
+    fn a_median_of_any_counts_is_in_range() {
+        let of = |counts: &[(Tick, u64)]| half_median(&counts.iter().copied().collect());
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[(70, 1), (73, 1)]), Some(143));
+        assert_eq!(of(&[(70, 1), (72, 2)]), Some(144));
+        assert_eq!(of(&[(70, u64::MAX), (72, u64::MAX)]), Some(142));
     }
 
     /// A form that binds a decoder says what each of its ports, settings and upstream inputs is,

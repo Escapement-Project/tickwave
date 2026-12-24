@@ -386,7 +386,7 @@ impl Session {
         burst.count_pending();
         let n = std::mem::take(&mut burst.periods);
         if n >= BURST_AT_LEAST
-            && let Some(half) = half_median(&burst.lengths)
+            && let Some(half) = crate::half_median(&burst.lengths)
             && let Ok(median) = Tick::try_from(half.div_euclid(2))
             && (self.groups.len() < GROUPS_AT_MOST || self.groups.contains_key(&median))
         {
@@ -542,25 +542,6 @@ fn merged(groups: &BTreeMap<Tick, Group>) -> Vec<(Tick, Group)> {
         .collect();
     out.sort_by_key(|(m, _)| *m);
     out
-}
-
-/// The median of the lengths `counts` counts in half ticks, exact: twice the middle length, or the
-/// sum of the middle two where there are two. A group is keyed by its lower half.
-fn half_median(counts: &BTreeMap<Tick, u64>) -> Option<i128> {
-    let n: u64 = counts.values().sum();
-    // The `k`th length, from 0, in order.
-    let nth = |k: u64| {
-        let mut seen = 0;
-        counts.iter().find_map(|(&t, &c)| {
-            seen += c;
-            (seen > k).then_some(t)
-        })
-    };
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(2 * i128::from(nth(n / 2)?)),
-        _ => Some(i128::from(nth(n / 2 - 1)?) + i128::from(nth(n / 2)?)),
-    }
 }
 
 /// `n / d` to the nearest whole number, half up, where `d` is positive.

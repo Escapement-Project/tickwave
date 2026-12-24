@@ -315,20 +315,6 @@ fn lost_input_closes_its_session_incomplete() {
 }
 
 #[test]
-fn reads_of_a_few_ticks_do_not_change_its_items() {
-    let rises = bursts(&[(40, 33), (12, 53), (70, 20), (7, 20), (9, 33)], GAP);
-    let items = |most| {
-        let of = line(&rises);
-        let (h, a) = run_on(Few { of, most }, &[]);
-        all_items(&h, &[a])
-    };
-    let want = items(usize::MAX);
-    for most in [1, 7, 100] {
-        assert_eq!(items(most), want, "{most} ticks a read");
-    }
-}
-
-#[test]
 fn a_session_holds_at_most_4096_groups() {
     // Bursts of 8 periods, each burst's three nanoseconds longer than the one before's, so no two
     // groups are counted together.

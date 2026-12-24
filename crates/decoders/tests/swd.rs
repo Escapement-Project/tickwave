@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Counts, FieldId, Host, InputSpec, Item, KindId, Ref, Span, Status, Tick,
+    AnalysisId, BindError, CutBy, FieldId, Host, InputSpec, Item, KindId, Ref, Span, Status, Tick,
     Value, name,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
@@ -44,10 +44,10 @@ fn finish(h: &mut Host) {
     h.run_until(|_| false).unwrap();
 }
 
-fn decoded(w: Wires, most: usize) -> [Counts; 3] {
-    let (mut h, a) = host(w, most, None);
+fn decoded(w: Wires) -> Vec<String> {
+    let (mut h, a) = host(w, usize::MAX, None);
     finish(&mut h);
-    a.map(|a| h.store(a).counts)
+    all_items(&h, &a)
 }
 
 fn of(h: &Host, a: AnalysisId, kind: KindId) -> Vec<Item> {
@@ -406,17 +406,6 @@ fn an_idr_gives_the_class_table_c1_3_does() {
 }
 
 #[test]
-fn how_much_is_read_at_a_time_does_not_change_the_output() {
-    for ts in [session(), runs()] {
-        let (b, _) = bits(&ts);
-        let want = decoded(wires(&b, P), usize::MAX);
-        for most in [1, 2, 7, 64, 333] {
-            assert_eq!(decoded(wires(&b, P), most), want, "{most} ticks a read");
-        }
-    }
-}
-
-#[test]
 fn a_data_change_at_a_rise_counts_after_it_in_either_order() {
     let ts = session();
     let (b, starts) = bits(&ts);
@@ -429,14 +418,11 @@ fn a_data_change_at_a_rise_counts_after_it_in_either_order() {
     moved.lines[1].edges[e] = rise(k, P);
     let mut held = b.clone();
     held[k] = b[k - 1];
-    let want = decoded(wires(&held, P), 100);
-    assert_eq!(decoded(moved.clone(), 100), want);
+    let want = decoded(wires(&held, P));
+    assert_eq!(decoded(moved.clone()), want);
     moved.reversed = true;
-    assert_eq!(
-        decoded(moved, 100),
-        want,
-        "the order of coincident changes does not matter"
-    );
+    let same = "the order of coincident changes does not matter";
+    assert_eq!(decoded(moved), want, "{same}");
 }
 
 #[test]
@@ -521,22 +507,6 @@ fn mem_ap_follows_tar_and_csw_through_posted_reads() {
     let w = of(&h, m, adiv5::MEM_WRITE);
     assert_eq!(word(&w[0], adiv5::ADDRESS), Some(0x2000_0008));
     assert_eq!(mem(&w[0]), Some(0x3333_3333));
-}
-
-#[test]
-fn a_restored_chain_ends_where_the_whole_run_does() {
-    let (b, _) = bits(&session());
-    let want = decoded(wires(&b, P), 50);
-    let (mut h, [s, a, m]) = host(wires(&b, P), 50, None);
-    while h.consumed(s) < rise(40, P) {
-        h.step().unwrap();
-    }
-    let cut = h.checkpoint(s).unwrap();
-    finish(&mut h);
-    assert_eq!([s, a, m].map(|x| h.store(x).counts), want);
-    h.restore(&cut).unwrap();
-    finish(&mut h);
-    assert_eq!([s, a, m].map(|x| h.store(x).counts), want);
 }
 
 #[test]
@@ -711,6 +681,36 @@ fn a_csw_read_shows_whether_the_mem_ap_took_packed_word_accesses() {
             [at(0x2000_0000), second],
             "CSW read back as 0x{held:08X}"
         );
+    }
+}
+
+/// An item says that SELECT isn't known after a gap. Another gap leaves it incomplete, and the
+/// recording's end doesn't.
+#[test]
+fn what_says_select_is_not_known_is_incomplete_where_a_gap_cuts_it() {
+    let ts = [0, 1, 2, 3, 4].map(|_| ap_read(0xC, 0));
+    let (b, starts) = bits(&ts);
+    let mut w = wires(&b, P);
+    for k in [0, 2] {
+        w.lines[1].gaps.push(Span {
+            start: rise(starts[k] + 20, P),
+            end: rise(starts[k + 1] - 1, P),
+        });
+    }
+    let (mut h, [_, a, m]) = host(w, 64, None);
+    finish(&mut h);
+    for (x, context, gap) in [
+        (a, adiv5::CONTEXT, adiv5::GAP_CUT),
+        (m, adiv5::MEM_CONTEXT, adiv5::MEM_GAP_CUT),
+    ] {
+        let cut: Vec<_> = (of(&h, x, context).iter())
+            .filter_map(|i| Some((i.cut?, i.status?)))
+            .collect();
+        let want = [
+            (CutBy::Gap, Status::Incomplete(gap)),
+            (CutBy::RecordingEnd, Status::Complete),
+        ];
+        assert_eq!(cut, want, "{}", h.name(x));
     }
 }
 
@@ -1403,12 +1403,12 @@ fn with_orundetect_a_wait_or_fault_carries_a_data_phase() {
 /// of a transfer. Each ends as an unbroken run does. Gives the states of the finest, by decoder.
 fn restored_anywhere(ts: &[T]) -> Vec<Vec<Vec<u8>>> {
     let (b, _) = bits(ts);
-    let want = decoded(wires(&b, P), usize::MAX);
+    let want = decoded(wires(&b, P));
     let states = [(1, 1), (5, 1), (5, 3), (200, 1)].map(|(most, every)| {
         let (mut h, a) = host(wires(&b, P), most, None);
         let states = run_restored(&mut h, a[0], every);
-        let got = a.map(|x| h.store(x).counts);
-        assert_eq!(got, want, "{most} ticks a read, every {every}");
+        let same = all_items(&h, &a) == want;
+        assert!(same, "{most} ticks a read, every {every}");
         states
     });
     let [finest, ..] = states;
