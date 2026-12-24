@@ -370,10 +370,10 @@ fn an_item_that_breaks_a_rule_stops_its_decoder_before_it() {
             let a = wire(&mut h, makes, lines, most, does as i64).unwrap();
             run_all(&mut h);
             let stopped = h.stopped(a).unwrap_or_else(|| panic!("{does}: {want:?}"));
-            let StopReason::Item { id, why } = &stopped.why else {
+            let StopReason::Item { why, .. } = &stopped.why else {
                 panic!("{does}: {stopped:?}");
             };
-            assert_eq!((why, stopped.at), (&want, id.anchor), "{does}");
+            assert_eq!((why, stopped.at), (&want, at), "{does}");
             assert_eq!(h.finished(a), None);
             // The item isn't there, nor any part of it. All before it is.
             let given = match does {
@@ -547,6 +547,105 @@ fn a_rule_of_the_contract_stops_a_decoder_where_the_run_says() {
     }
 }
 
+/// Opens an item at the first edge and adds a bit to it at each, and at the 20th closes it at a
+/// tick before its start where it `does` that.
+struct Long(i64);
+
+impl EdgeDecoder for Long {
+    type State = (u32, Option<Id>);
+
+    fn definition() -> Definition {
+        definition("long", &["line"])
+    }
+
+    fn bind(b: &Bound) -> Self {
+        Self(does_what(b))
+    }
+
+    fn start(&self, _: Option<Tick>) -> Self::State {
+        (0, None)
+    }
+
+    fn edge(&self, (n, long): &mut Self::State, e: &Edge, out: &mut Out<'_>) {
+        *n += 1;
+        let id = *long.get_or_insert(frame(e.at));
+        let mut item = match n {
+            1 => out.item(FRAME, e.at),
+            _ => out.again(id),
+        };
+        item.elements(BITS, [cell(e.at, 1)]);
+        if *n == 20 && self.0 == 1 {
+            item.close(id.anchor - 1);
+        }
+    }
+
+    fn cut(&self, _: &mut Self::State, _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+        None
+    }
+
+    fn holds(&self, _: &Self::State) -> Option<Tick> {
+        None
+    }
+}
+
+/// Follows a frame's bits, and at the 20th gives an item that starts before all it was given, or
+/// closes one open since the first at a tick before its start.
+struct AtBits(i64);
+
+impl StackedDecoder for AtBits {
+    type State = u32;
+
+    fn definition() -> Definition {
+        let up = UpstreamDecl::new("in", Mode::Parts).with_kinds(["frame"]);
+        Definition::new("at bits", 1, toy_schema())
+            .with_versions(1, 1)
+            .with_inputs([up.with_sequences(["bits"])])
+            .with_settings(vec![does()])
+    }
+
+    fn bind(b: &Bound) -> Self {
+        Self(does_what(b))
+    }
+
+    fn start(&self, _: Option<Tick>) -> u32 {
+        0
+    }
+
+    fn take(&self, n: &mut u32, item: &Got<'_>, out: &mut Out<'_>) {
+        *n += 1;
+        match (*n, self.0) {
+            (20, 2) => drop(out.item(FRAME, item.start() - 1)),
+            (1, 3) => drop(out.item(FRAME, item.start())),
+            (20, 3) => drop(out.again(item.id()).close(item.start() - 1)),
+            _ => {}
+        }
+    }
+
+    fn cut(&self, _: &mut u32, _: Cut, _: Tick, _: &mut Out<'_>) {}
+}
+
+/// Each breaks a rule at tick 200, over an item open since tick 10.
+#[test]
+fn a_stop_is_where_the_input_had_got_however_long_ago_the_item_began() {
+    for (does, most) in (1..=3).flat_map(|does| READS.map(|most| (does, most))) {
+        let mut h = Host::default();
+        let lines = vec![clock(40, &[])];
+        let w = wire(&mut h, Factory::edges::<Long>(), lines, most, does).unwrap();
+        let f = on(&mut h, w, "at bits", Factory::items::<AtBits>(), does).unwrap();
+        run_all(&mut h);
+        let stopped = h.stopped(if does == 1 { w } else { f }).unwrap();
+        let why = match does {
+            2 => Breach::Late.into(),
+            _ => StopReason::Item {
+                id: frame(10),
+                why: Refused::EndBeforeStart.into(),
+            },
+        };
+        assert_eq!((stopped.at, &stopped.why), (200, &why), "{most} at a time");
+        assert_eq!(h.stopped(w).is_some(), does == 1);
+    }
+}
+
 /// Gives items on and on, and holds back the first tick it saw.
 struct Hoards;
 
@@ -588,17 +687,12 @@ fn ids_held_ahead_of_the_frontier_have_a_bound() {
     let hoards = Factory::edges::<Hoards>();
     let a = wire(&mut h, hoards, lines(), 16, 0).unwrap();
     run_all(&mut h);
-    let why = &h.stopped(a).unwrap().why;
-    assert!(
-        matches!(
-            why,
-            StopReason::TooManyIds {
-                held: 101..=116,
-                at_most: 100
-            }
-        ),
-        "{why:?}"
-    );
+    let stopped = h.stopped(a).unwrap();
+    let StopReason::TooManyIds { held, at_most: 100 } = stopped.why else {
+        panic!("{stopped:?}");
+    };
+    assert!((101..=116).contains(&held), "{held}");
+    assert_eq!(stopped.at, 10 * held as Tick, "the last it gave");
     // One whose frontier moves on gives as many, and the host lets go of those behind it.
     let mut h = Host::new(options);
     let wrongs = Factory::frames::<Wrongs>();
