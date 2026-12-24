@@ -931,13 +931,22 @@ export function sampleIndexAtOrAfter(first: number, period: Ratio, count: number
 }
 
 /**
- * The index of the last sample at or before axis tick `tick`: the value a cursor there reads. Null
- * before the first sample or past the channel's end.
+ * The index of the last sample at or before axis tick `tick`, whose time may have ended before it
+ * (`sampleHolding`). Null before the first sample or past the channel's end.
  */
 export function sampleAtOrBefore(c: AnalogChannel, tick: number): number | null {
   if (tick < channelStart(c) || tick >= c.end || c.count === 0) return null;
   const i = firstPast(c, tick, true) - 1;
   return i < 0 ? null : Math.min(i, c.count - 1);
+}
+
+/**
+ * The index of the sample whose time holds axis tick `tick` (FORMAT.md, "Gaps"): the value a cursor
+ * there reads. Null where samples were lost or the instrument paused, or outside the channel's data.
+ */
+export function sampleHolding(c: AnalogChannel, tick: number): number | null {
+  const i = sampleAtOrBefore(c, tick);
+  return i !== null && tick < placeAfter(c, i) ? i : null;
 }
 
 /**

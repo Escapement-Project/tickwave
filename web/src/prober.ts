@@ -14,6 +14,7 @@ import {
   knownSpan,
   pulseFigures,
   pulseFromEdges,
+  type AnalogAt,
   type Known,
   type Pulse,
   type PulseFigures,
@@ -26,9 +27,10 @@ import {
   channelSampleTick,
   cut,
   inChannel,
+  knownSpans,
   mapOf,
   rebased,
-  sampleAtOrBefore,
+  sampleHolding,
   spanned,
   type AnalogChannel,
   type DigitalOverview,
@@ -197,11 +199,14 @@ export class Prober {
    * the tile holds none.
    */
   #analog(c: AnalogChannel, tile: Tile, t0: number, t1: number, col: number, tick: number): { line: string; tick: number; lo: number; hi: number } | null {
-    const at = tile.kind === "samples" ? analogFromSamples(c, tile.data, t0, t1, tick) : tile.kind === "analog-overview" ? analogFromOverview(tile.data, t0, t1) : null;
+    let at: AnalogAt | null = null;
+    if (tile.kind === "samples") at = analogFromSamples(c, tile.data, t0, t1, tick);
+    // A pixel that lies in a pause can meet a bucket that holds samples past it.
+    else if (tile.kind === "analog-overview" && knownSpans(c, Math.floor(t0), Math.ceil(t1)).length > 0) at = analogFromOverview(tile.data, t0, t1);
     const v = (x: number) => formatValue(x, c.resolution, c.unit, c.significant);
     const middle = this.#plot.tickAt(col + 0.5);
     if (at?.kind === "value") {
-      const i = tile.kind === "samples" ? sampleAtOrBefore(c, Math.floor(tick)) : null;
+      const i = tile.kind === "samples" ? sampleHolding(c, Math.floor(tick)) : null;
       return { line: v(at.value), tick: i === null ? middle : channelSampleTick(c, i), lo: at.value, hi: at.value };
     }
     if (at?.kind !== "range") return null;
@@ -295,7 +300,7 @@ export class Prober {
       let quiet = level !== null;
       for (let k = k0 + 1; k < k1 && quiet; k++) quiet = quietLevel(o, k) === level;
       if (!quiet) {
-        text([...denseFigures(denseFromOverview(o, t0, t1, loaded.info.length), loaded.info.timebase, step), ZOOM_IN]);
+        text([...denseFigures(denseFromOverview(o, t0, t1, span, loaded.info.length), loaded.info.timebase, step), ZOOM_IN]);
         return false;
       }
       pulse = { level: level!, start: undefined, end: undefined, next: undefined };

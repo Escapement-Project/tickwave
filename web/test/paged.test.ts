@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { MemoryBytes } from "../src/wasm/bytes.ts";
 import { handJson } from "../src/wasm/hand.ts";
 import { Opened } from "../src/wasm/opened.ts";
-import { channelSampleTick, endLosses, knownSpans, sampleAtOrBefore, spanned, type AnalogChannel, type Break, type Gap } from "../src/source.ts";
+import { channelSampleTick, endLosses, knownSpans, sampleAtOrBefore, sampleHolding, spanned, type AnalogChannel, type Break, type Gap } from "../src/source.ts";
 import { wasm } from "../scripts/node-wasm.ts";
 import { blockRows, directories, layout, leaves, range, type Entry } from "./layout.ts";
 
@@ -240,7 +240,7 @@ test("breaks in pages carry their phases: a window's samples sit at the ticks th
     const [k, j] = [Math.floor(n / 20), n % 20];
     return Math.floor(100 + 100 * k + (k === 0 ? 3 : k % 4) / 4 + 2.5 * j);
   };
-  let checked = 0;
+  let [checked, paused] = [0, 0];
   // Windows over runs 1 to 3, over the end of run 100 and the start of 101 across the pause
   // between, and over run 197: each holds a run whose phase is not 0.
   for (const [s, e] of [
@@ -258,11 +258,20 @@ test("breaks in pages carry their phases: a window's samples sit at the ticks th
       assert.equal(sampleAtOrBefore(place, tickOf(n)), n, `[${s}, ${e}) sample ${n}`);
       checked++;
     }
+    // A cursor at each tick reads the sample whose time holds it, 5/2 ticks from its place: none
+    // in the pause after each run.
+    for (let t = s; t < e; t++) {
+      const n = Array.from({ length: 4000 }, (_, n) => n).findLast((n) => tickOf(n) <= t)!;
+      const [k, j] = [Math.floor(n / 20), n % 20];
+      const end = Math.floor(100 + 100 * k + (k === 0 ? 3 : k % 4) / 4 + 2.5 * (j + 1));
+      assert.equal(sampleHolding(place, t), t < end ? n : null, `[${s}, ${e}) at ${t}`);
+      paused += Number(t >= end);
+    }
     // The window holds every sample whose tick lies in it, and no other.
     const want = Array.from({ length: 4000 }, (_, n) => n).filter((n) => tickOf(n) >= s && tickOf(n) < e);
     assert.deepEqual([got.first, got.values.length], [want[0], want.length], `[${s}, ${e})`);
   }
-  assert.ok(checked > 50, `${checked}`);
+  assert.ok(checked > 50 && paused > 50, `${checked}, ${paused}`);
 });
 
 test("a first draw reads no list page; the exact answer reads those its span needs", async () => {
