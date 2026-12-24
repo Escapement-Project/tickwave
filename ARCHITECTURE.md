@@ -20,7 +20,7 @@ flowchart BT
     import --> files
     view["view<br/>what a window shows"] --> format
     decode["decode<br/>decoder contract and host"] --> view
-    decoders["decoders<br/>SWD, JTAG, cJTAG, ..."] --> decode
+    decoders["decoders<br/>SWD, JTAG, cJTAG, UART, ..."] --> decode
     present["present<br/>what is said of decoded items"] --> decode
     desktop["desktop<br/>the project's look for its apps"] --> files
     egui["egui<br/>native renderer"] --> present
@@ -126,4 +126,4 @@ In the native viewer:
 | what a readout says | `testdata/view/readouts.json`, then `web/src/readouts.ts` and `crates/view/src/readouts.rs` |
 | how a row draws | `web/src/render/plot.ts`, `crates/egui/src/draw.rs` and `crates/render/src/plot.rs` |
 | what the side panel says | `crates/present`, then `web/src/elements/panel.ts` and `crates/egui/src/panel.rs` |
-| a command of the converter | `crates/cli/src/main.rs` |
+| a command of the converter | its file in `crates/cli/src`, such as `merge.rs`; its arguments are in `main.rs` |

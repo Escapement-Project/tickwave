@@ -2,9 +2,10 @@
 //! full disk (FORMAT.md, "Repairing a cut-off file"). The file is cut just after its latest
 //! known-through record, or, with none, after its last record at which every derived channel's
 //! operands hold as many samples, and before the first record only a finish writes; the records
-//! before the cut stay as they are.
+//! before the cut stay as they are. Where they can't, `RepairError::recuts` says so, and a
+//! `Recutter` finishes the file instead.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 use crate::annotations::{Carried, Lines, carried_notes};
 use crate::compress::compress;
@@ -20,13 +21,14 @@ use crate::header::{
 use crate::index::{Row, Table};
 use crate::mapping::Mapping;
 use crate::model::{Break, Gap};
-use crate::overview::{self, Column, Ladder, Level, Pair, Settled};
+use crate::overview::{self, Column, Level, Pair, Tracks};
 use crate::parts::{Part, PartRow, placed_span};
 use crate::reader::{Ending, Event, Follow, Reader};
-use crate::record::{self, BlockHead, Kind, OverviewHead, Rewrite};
+use crate::record::{self, BlockHead, Kind, MAX_PART, OverviewHead, Rewrite};
+use crate::samples::Values;
 use crate::writer::{
-    Bundle, Bundling, ChannelTops, Ended, OVERVIEW_BLOCK_LEVEL, Pending, WriteError,
-    bundle_payload, bundled_files, channel_entry, footer_payload, generator_head,
+    Bundle, Bundling, ChannelTops, Ended, OVERVIEW_BLOCK_LEVEL, PART_TARGET, Pending, WriteError,
+    bundle_payload, bundled_files, channel_entry, footer_payload, generator_head, groups,
     write_part_record,
 };
 
@@ -35,6 +37,36 @@ use crate::writer::{
 /// annotations kept.
 pub fn repaired_length(end: i64, latest_annotation: Option<i64>) -> i64 {
     latest_annotation.map_or(end, |start| end.max(start.saturating_add(1)))
+}
+
+/// How far a cut-off file with no known-through record knows each channel, from the end of each
+/// one's last whole block: an operand of a derived channel goes no further than its `partners`,
+/// so they keep only the samples they all hold (FORMAT.md, "Repairing a cut-off file").
+pub(crate) fn kept_ends(ends: &[i64], partners: &[Vec<usize>]) -> Vec<i64> {
+    let kept = |(&end, partners): (&i64, &Vec<usize>)| {
+        partners.iter().map(|&p| ends[p]).fold(end, i64::min)
+    };
+    ends.iter().zip(partners).map(kept).collect()
+}
+
+/// A note for each operand whose blocks hold more samples than its `partners`' do, of `samples`,
+/// each channel's.
+pub(crate) fn trimmed_notes(
+    d: &Declaration,
+    samples: &[u64],
+    partners: &[Vec<usize>],
+) -> Vec<String> {
+    let note = |(c, partners): (usize, &Vec<usize>)| {
+        let &p = partners.iter().min_by_key(|&&p| samples[p])?;
+        let more = samples[c].checked_sub(samples[p]).filter(|&n| n > 0)?;
+        Some(format!(
+            "channel {}: {more} {} left out, past the last that channel {} holds",
+            d.channels[c].name,
+            if more == 1 { "sample" } else { "samples" },
+            d.channels[p].name
+        ))
+    };
+    partners.iter().enumerate().filter_map(note).collect()
 }
 
 /// The latest start among annotations, with the line `line` taken in.
@@ -93,8 +125,13 @@ impl Tail {
 /// What repair does, for a refusal's words.
 const DOING: &str = "repairing";
 
-/// The overview blocks a ladder settles at a step, as a writer does.
-const SETTLE_STEP: usize = 16;
+/// About the bytes a block's `values` take in memory while they are held back.
+pub(crate) fn values_size(values: &Values) -> usize {
+    64 + match values {
+        Values::F32(v) => 4 * v.len(),
+        v => 8 * v.len(),
+    }
+}
 
 /// About the bytes `event` takes in memory once read.
 fn held_size(event: &Event) -> usize {
@@ -103,10 +140,7 @@ fn held_size(event: &Event) -> usize {
             BlockChannel::Digital { edges, source, .. } => {
                 8 * (edges.len() + source.as_ref().map_or(0, Vec::len))
             }
-            BlockChannel::Analog { values, .. } => match values {
-                crate::samples::Values::F32(v) => 4 * v.len(),
-                v => 8 * v.len(),
-            },
+            BlockChannel::Analog { values, .. } => values_size(values),
         },
         Event::OverviewBlock { frame, .. } => frame.len(),
         Event::Annotation(a) => a.source.len() + a.line.len(),
@@ -126,8 +160,26 @@ pub enum RepairError {
     NoDeclaration,
     #[error("the file holds no whole block, no known-through record and no annotation record")]
     NoBlock,
-    #[error("an overview block or page in the file differs from the one its content gives")]
+    /// Re-cut the file instead (`Recutter`), which computes the overview again.
+    #[error(
+        "an overview block or page in the file differs from the one its content gives there: \
+         re-cut the file instead"
+    )]
     Overview,
+    /// With no known-through record, the file is cut where every derived channel's operands hold
+    /// as many samples, and blocks that stand lie after the last such place. Re-cut it instead
+    /// (`Recutter`), which leaves out only what one operand holds past the other.
+    #[error(
+        "every derived channel's operands last hold as many samples at byte {at}, and blocks to \
+         keep lie after it: re-cut the file instead"
+    )]
+    OperandsApart { at: u64 },
+    /// Re-cut the file instead (`Recutter`), which writes the lines in parts of its own.
+    #[error(
+        "generator {generator:?}: its annotation records since its last part hold more than the \
+         part to cover them can, 4 MiB: re-cut the file instead"
+    )]
+    Uncovered { generator: String },
     #[error(
         "the file holds {0} bytes of decoded records past its latest known-through record, or \
          since its derived channels' operands last held as many samples: more than repair holds \
@@ -181,6 +233,23 @@ pub enum RepairError {
     Write(#[from] WriteError),
 }
 
+impl RepairError {
+    /// Whether what the file holds can still be finished, by a re-cut (`Recutter`): repair keeps
+    /// the bytes before its cut, and something in them can't stay in a finished file, or it can't
+    /// tell where to cut.
+    pub fn recuts(&self) -> bool {
+        matches!(
+            self,
+            Self::Overview
+                | Self::OperandsApart { .. }
+                | Self::Uncovered { .. }
+                | Self::HeldBack(_)
+                | Self::GapRecordKept { .. }
+                | Self::AuxiliaryKept { .. }
+        )
+    }
+}
+
 /// What repair comes to: keep the file's first `keep` bytes, then append `tail`. The annotations
 /// it keeps are in the copy's parts: `Footer::each_generated_line` reads them back a part at a
 /// time.
@@ -196,11 +265,14 @@ pub struct Repaired {
     /// doesn't know, which a later minor version may add, a note naming what repair carried, as
     /// `Recutter::carried` gives them.
     pub carried: Vec<String>,
+    /// For each operand of a derived channel that held samples past its partner's last, how many
+    /// went with the cut, as `Recutter::trimmed` gives them.
+    pub trimmed: Vec<String>,
 }
 
 /// The records of a file read in order that a repair or a re-cut may still drop: those after its
-/// latest known-through record, or, before any, those after the last record at which every
-/// derived channel's operands hold as many samples. What it holds back it gives up, in order,
+/// latest known-through record, or, before any, for a repair, those after the last record at which
+/// every derived channel's operands hold as many samples. What it holds back it gives up, in order,
 /// once a later record shows it stands. It holds at most `HOLD` bytes of what it decoded: a
 /// writer's file holds back a flush interval, or one block of a derived channel's operand.
 pub(crate) struct Hold {
@@ -228,6 +300,15 @@ impl Hold {
                 .map(|(a, b, _)| (a, b))
                 .collect(),
             counts: vec![0; d.channels.len()],
+        }
+    }
+
+    /// One that gives up every record until a known-through record comes, for a re-cut, which
+    /// itself trims the operands.
+    pub fn after_known(d: &Declaration) -> Self {
+        Self {
+            pairs: Vec::new(),
+            ..Self::new(d)
         }
     }
 
@@ -330,7 +411,6 @@ struct Chan {
 }
 
 struct OChan {
-    ladder: Option<Ladder>,
     column: Column,
     levels: Vec<Option<Follow<OverviewRow>>>,
 }
@@ -341,16 +421,11 @@ struct State {
     ochans: Vec<OChan>,
     pairs: Vec<Pair>,
     operand_of: Vec<Vec<usize>>,
+    /// Each channel's partners among the derived channels' operands, which end where it does.
+    partners: Vec<Vec<usize>>,
     known: Option<i64>,
-    /// The overview blocks the content settles that the file has not shown, by overview
-    /// channel, in the order a writer settles them, which is the order it writes them.
-    expected: VecDeque<(usize, Settled)>,
-    /// What the content asked of the ladders and they have not done: an overview channel and
-    /// the tick it settles to.
-    asked: VecDeque<(usize, i64)>,
-    /// The ladders' ends, once the file shows a writer's finish began them: the length, and
-    /// each overview channel's strip and levels in blocks.
-    ended: Option<(i64, Vec<Level>, Vec<Vec<u8>>)>,
+    /// The overview the content gives, which the file's overview blocks are held to.
+    tracks: Tracks,
 }
 
 impl State {
@@ -402,9 +477,7 @@ impl State {
         let columns = overview::columns(&d.channels, &d.derived);
         let ochans = columns
             .iter()
-            .enumerate()
-            .map(|(o, &column)| OChan {
-                ladder: Some(overview::ladder_of(&d, o, column)),
+            .map(|&column| OChan {
                 column,
                 levels: Vec::new(),
             })
@@ -419,39 +492,34 @@ impl State {
         }
         Ok(Self {
             pairs: Pair::of(&d.channels, &d.derived),
+            partners: groups(d.channels.len(), &products),
+            tracks: Tracks::of(&d, &columns),
             declaration: d,
             chans,
             ochans,
             operand_of,
             known: None,
-            expected: VecDeque::new(),
-            asked: VecDeque::new(),
-            ended: None,
         })
     }
 
-    /// An overview block record comes that the content has settled no block for: where every
-    /// channel's blocks end at one tick, a writer's finish closed them there and then ended the
-    /// ladders, whose last blocks follow. They end here as they did there.
-    fn end_ladders(&mut self) {
-        let length = self.chans.first().map_or(0, |c| c.next_start);
-        if self.ended.is_some() || length < 1 || self.chans.iter().any(|c| c.next_start != length) {
-            return;
-        }
-        let mut strips = Vec::with_capacity(self.ochans.len());
-        let mut levels = Vec::with_capacity(self.ochans.len());
-        for o in 0..self.ochans.len() {
-            let Some(ladder) = self.ochans[o].ladder.take() else {
-                return;
-            };
-            let end = ladder.finish(length);
-            for s in end.settled {
-                self.expected.push_back((o, s));
+    /// An overview block record of overview channel `o` comes that the content has settled no
+    /// block for: a writer's finish closed the channel where its blocks end and then ended its
+    /// ladder, whose last blocks follow. It ends here as it did there.
+    fn end_ladder(&mut self, o: usize) {
+        let (a, b) = match o.checked_sub(self.chans.len()) {
+            None => (o, o),
+            Some(d) => {
+                let [(a, _), (b, _)] = self.pairs[d].operands;
+                (a, b)
             }
-            strips.push(end.strip);
-            levels.push(end.levels);
+        };
+        let length = self.chans[a].next_start;
+        if length > 0
+            && length == self.chans[b].next_start
+            && self.known.is_none_or(|k| k <= length)
+        {
+            self.tracks.end(o, length);
         }
-        self.ended = Some((length, strips, levels));
     }
 
     fn known_of(&self, o: usize) -> i64 {
@@ -465,82 +533,20 @@ impl State {
         }
     }
 
-    /// Overview channel `o` settles to where it is known: asked now, done as the file's overview
-    /// blocks or the finish need it, in the order asked, so a long span's blocks are made a few
-    /// at a time.
+    /// Overview channel `o` settles to where it is known.
     fn settle(&mut self, o: usize) {
-        let to = self.known_of(o);
-        self.asked.push_back((o, to));
+        self.tracks.settle(o, self.known_of(o));
     }
 
-    /// Does what was asked, a step at a time, until an overview block of overview channel `o`'s
-    /// level of `shift` is expected, or nothing is left to do. A channel's levels keep their own
-    /// order, and no other.
-    fn fill_for(&mut self, o: usize, shift: u8) {
-        while !self
-            .expected
-            .iter()
-            .any(|(x, s)| (*x, s.shift) == (o, shift))
-        {
-            let Some(&(a, to)) = self.asked.front() else {
-                return;
-            };
-            let reached = match self.ochans[a].ladder.as_mut() {
-                Some(l) => {
-                    let reached = l.settle_some(to, SETTLE_STEP);
-                    for s in l.take_settled() {
-                        self.expected.push_back((a, s));
-                    }
-                    reached
-                }
-                None => true,
-            };
-            if reached {
-                self.asked.pop_front();
-            }
-        }
-    }
-
-    /// The next overview block expected of overview channel `o`'s level of `shift`, taken.
-    fn take_expected(&mut self, o: usize, shift: u8) -> Option<Settled> {
-        let i = self
-            .expected
-            .iter()
-            .position(|(x, s)| (*x, s.shift) == (o, shift))?;
-        self.expected.remove(i).map(|(_, s)| s)
-    }
-
-    /// Does what was asked, a step at a time, until an overview block is expected or nothing is
-    /// left to do.
-    fn fill(&mut self) {
-        while self.expected.is_empty() {
-            let Some(&(o, to)) = self.asked.front() else {
-                return;
-            };
-            let reached = match self.ochans[o].ladder.as_mut() {
-                Some(l) => {
-                    let reached = l.settle_some(to, SETTLE_STEP);
-                    for s in l.take_settled() {
-                        self.expected.push_back((o, s));
-                    }
-                    reached
-                }
-                None => true,
-            };
-            if reached {
-                self.asked.pop_front();
-            }
-        }
-    }
-
-    /// Writes every overview block the content settles and the file lacks, in order, to `tail`
-    /// at `keep`, each with its row and the pages that come due.
-    fn write_expected(&mut self, tail: &mut Vec<u8>, keep: u64) -> Result<(), RepairError> {
-        loop {
-            self.fill();
-            let Some((o, s)) = self.expected.pop_front() else {
-                return Ok(());
-            };
+    /// Writes every overview block of overview channel `o` the content settles and the file lacks,
+    /// in order, to `tail` at `keep`, each with its row and the pages that come due.
+    fn write_expected(
+        &mut self,
+        o: usize,
+        tail: &mut Vec<u8>,
+        keep: u64,
+    ) -> Result<(), RepairError> {
+        while let Some(s) = self.tracks.next(o) {
             let levels = &mut self.ochans[o].levels;
             if levels.len() <= s.li {
                 levels.resize_with(s.li + 1, || None);
@@ -566,14 +572,13 @@ impl State {
             });
             follow.finish_due(tail, keep);
         }
+        Ok(())
     }
 
-    fn settle_channel(&mut self, c: usize) {
-        self.settle(c);
-        for i in 0..self.operand_of[c].len() {
-            let d = self.operand_of[c][i];
-            self.settle(self.chans.len() + d);
-        }
+    /// Channel `c`'s overview channels: its own, and each derived channel's it is an operand of.
+    fn overviews_of(&self, c: usize) -> Vec<usize> {
+        let derived = self.operand_of[c].iter().map(|d| self.chans.len() + d);
+        std::iter::once(c).chain(derived).collect()
     }
 }
 
@@ -602,8 +607,10 @@ pub struct Repairer {
     /// from there on, which go as those after the cut do.
     finishing: Option<u64>,
     after: Vec<(u64, Event)>,
-    /// The first auxiliary record before the cut: where it lies, and its kind.
-    auxiliary: Option<(u64, u8)>,
+    /// Why the bytes before the cut can't be kept, found on the way: nothing after it is taken in.
+    recut: Option<RepairError>,
+    /// `Repaired::trimmed`, once the cut is known.
+    trimmed: Vec<String>,
     /// Whether the file ends as a finished one does.
     tail: Tail,
 }
@@ -627,7 +634,8 @@ impl Repairer {
             parts: Follow::new(0, Table::Parts, false),
             finishing: None,
             after: Vec::new(),
-            auxiliary: None,
+            recut: None,
+            trimmed: Vec::new(),
             tail: Tail::default(),
         }
     }
@@ -645,7 +653,8 @@ impl Repairer {
         &self.left_out
     }
 
-    /// The file's next bytes, from its start.
+    /// The file's next bytes, from its start. An error is one no re-cut mends: `finish` gives
+    /// those one does (`RepairError::recuts`), once the file has shown it is cut off.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), RepairError> {
         self.tail.feed(bytes);
         self.reader.feed(bytes);
@@ -671,6 +680,9 @@ impl Repairer {
             {
                 return Err(why.into());
             }
+            if self.recut.is_some() {
+                continue;
+            }
             if self.finishing.is_none() && finish_only(&event) {
                 self.finishing = Some(at);
             }
@@ -683,13 +695,19 @@ impl Repairer {
             };
             let stand = match hold.take(at, event) {
                 Ok(stand) => stand,
-                Err(held) => return Err(RepairError::HeldBack(held)),
+                Err(held) => {
+                    self.hold = None;
+                    self.recut = Some(RepairError::HeldBack(held));
+                    continue;
+                }
             };
             for (at, event) in stand {
-                if self.error.is_none()
-                    && let Err(e) = self.commit(at, event)
-                {
-                    self.error = Some(e);
+                if self.error.is_some() || self.recut.is_some() {
+                    break;
+                }
+                match self.commit(at, event) {
+                    Err(e) if e.recuts() => self.recut = Some(e),
+                    done => self.error = done.err(),
                 }
             }
         }
@@ -720,8 +738,14 @@ impl Repairer {
                 a.source
             ))
         })?;
+        let pending = self.generator(&a.source);
+        if pending.part_len(a.line.len() + 1) > MAX_PART {
+            return Err(RepairError::Uncovered {
+                generator: a.source,
+            });
+        }
+        pending.push(&a.line, span);
         self.latest_annotation = latest_start(self.latest_annotation, &a.line);
-        self.generator(&a.source).push(&a.line, span);
         self.annotated = true;
         Ok(())
     }
@@ -773,7 +797,7 @@ impl Repairer {
                     let to = ch.map.axis(gap.to).unwrap_or(i64::MAX);
                     gaps.push(gap);
                     gap_ends.push(to);
-                    if let Some(l) = s.ochans[channel].ladder.as_mut() {
+                    if let Some(l) = s.tracks.ladder(channel) {
                         l.gap(gap, to);
                     }
                 }
@@ -793,11 +817,13 @@ impl Repairer {
                     s.settle(o);
                 }
             }
-            Event::Block(_) if s.ended.is_some() => {
-                return Err(corrupt("a block record after the overview's last blocks").into());
-            }
             Event::Block(block) => {
                 let c = block.head.channel as usize;
+                // An overview block came before the content settled it, which looked like the
+                // channel's last.
+                if (s.overviews_of(c).iter()).any(|&o| s.tracks.ends_at(o).is_some()) {
+                    return Err(RepairError::Overview);
+                }
                 let stored = s.chans.len();
                 let source = block.data.source_ticks().unwrap_or_default().to_vec();
                 let ch = &mut s.chans[c];
@@ -814,10 +840,7 @@ impl Repairer {
                             ..
                         },
                     ) => {
-                        let l = s.ochans[c]
-                            .ladder
-                            .as_mut()
-                            .expect("a ladder until the finish");
+                        let l = s.tracks.ladder(c).expect("a ladder until the finish");
                         for (&k, &tick) in source.iter().zip(edges) {
                             ch.hasher.edge(k);
                             l.edge(k, tick);
@@ -852,17 +875,15 @@ impl Repairer {
                                 ))
                             })?;
                             ch.hasher.sample(value);
-                            s.ochans[c]
-                                .ladder
-                                .as_mut()
+                            s.tracks
+                                .ladder(c)
                                 .expect("a ladder until the finish")
                                 .sample(tick, value);
                             for i in 0..s.operand_of[c].len() {
                                 let d = s.operand_of[c][i];
                                 if let Some(p) = s.pairs[d].take(c, value) {
-                                    s.ochans[stored + d]
-                                        .ladder
-                                        .as_mut()
+                                    s.tracks
+                                        .ladder(stored + d)
                                         .expect("a ladder until the finish")
                                         .sample(tick, p);
                                 }
@@ -882,25 +903,26 @@ impl Repairer {
                     decoded_length: block.head.decoded_length,
                     word: block.head.word,
                 });
-                s.settle_channel(c);
+                for o in s.overviews_of(c) {
+                    s.settle(o);
+                }
             }
             Event::OverviewBlock { head, frame, .. } => {
                 let o = head.channel as usize;
-                s.fill_for(o, head.shift);
-                if s.expected
-                    .iter()
-                    .all(|(x, w)| (*x, w.shift) != (o, head.shift))
-                {
-                    s.end_ladders();
+                let mut next = s.tracks.next_of(o, head.shift);
+                if matches!(next, Ok(None)) {
+                    s.end_ladder(o);
+                    next = s.tracks.next_of(o, head.shift);
                 }
-                let want = s
-                    .take_expected(o, head.shift)
+                let want = (next.ok().flatten())
                     .filter(|w| (w.k, w.n) == (head.k, head.n))
                     .ok_or(RepairError::Overview)?;
-                let oc = &mut s.ochans[o];
-                if inflate_limited(&frame, want.raw.len(), MAX_DECODED)? != *want.raw {
+                if !inflate_limited(&frame, want.raw.len(), MAX_DECODED)
+                    .is_ok_and(|raw| raw == *want.raw)
+                {
                     return Err(RepairError::Overview);
                 }
+                let oc = &mut s.ochans[o];
                 let levels = &mut oc.levels;
                 if levels.len() <= want.li {
                     levels.resize_with(want.li + 1, || None);
@@ -938,9 +960,7 @@ impl Repairer {
             }
             Event::Footer(_) => return Err(RepairError::Finished),
             // An optional record was refused as it came.
-            Event::Skipped { kind } => {
-                self.auxiliary.get_or_insert((at, kind));
-            }
+            Event::Skipped { kind } => return Err(RepairError::AuxiliaryKept { kind, at }),
             Event::Declaration(_)
             | Event::Annotation(_)
             | Event::Part { .. }
@@ -987,8 +1007,8 @@ impl Repairer {
         {
             return Err(RepairError::Shaped(c.name.clone()));
         }
-        if let Some((at, kind)) = self.auxiliary {
-            return Err(RepairError::AuxiliaryKept { kind, at });
+        if let Some(e) = self.recut.take() {
+            return Err(e);
         }
         let mut dropped = self.hold.take().map(Hold::dropped).unwrap_or_default();
         let keep = dropped
@@ -997,9 +1017,32 @@ impl Repairer {
             .or(self.finishing)
             .unwrap_or(end_at);
         dropped.append(&mut self.after);
+        if state.known.is_none() {
+            let kept: Vec<i64> = state.chans.iter().map(|c| c.next_start).collect();
+            let mut ends = kept.clone();
+            let mut samples: Vec<u64> = (state.chans.iter())
+                .map(|c| match c.data {
+                    Data::Analog { count, .. } => count,
+                    Data::Digital { .. } => 0,
+                })
+                .collect();
+            for (_, event) in &dropped {
+                if let Event::Block(b) = event {
+                    let c = b.head.channel as usize;
+                    ends[c] = b.head.end;
+                    if let BlockChannel::Analog { values, .. } = &b.data {
+                        samples[c] += values.len() as u64;
+                    }
+                }
+            }
+            if kept_ends(&ends, &state.partners) != kept {
+                return Err(RepairError::OperandsApart { at: keep });
+            }
+            self.trimmed = trimmed_notes(&state.declaration, &samples, &state.partners);
+        }
         // What stands after the cut, to write again in the order it came: annotation records
-        // whose line checks, parts that stand alone, and, where a known-through record cuts the
-        // file, gap records whose `from` maps before its tick.
+        // whose line checks, parts that stand alone, and gap records whose `from` maps before the
+        // tick their channel is known through.
         let mut again: Vec<Again> = Vec::new();
         for (_, event) in dropped {
             match event {
@@ -1027,11 +1070,9 @@ impl Repairer {
                     part, covers: 0, ..
                 } => again.push(Again::Part(part)),
                 Event::Gap { channel, gap } => {
-                    let map = state.chans[channel].map;
-                    if state
-                        .known
-                        .is_some_and(|k| map.axis(gap.from).is_some_and(|t| t < k))
-                    {
+                    let ch = &state.chans[channel];
+                    let known = state.known.unwrap_or(ch.next_start);
+                    if ch.map.axis(gap.from).is_some_and(|t| t < known) {
                         again.push(Again::Gap(channel, gap));
                     }
                 }
@@ -1189,12 +1230,23 @@ impl Repairer {
         length: i64,
         tail: &mut Appended,
     ) -> Result<(), RepairError> {
-        state.write_expected(&mut tail.bytes, tail.keep)?;
+        for o in 0..state.ochans.len() {
+            state.write_expected(o, &mut tail.bytes, tail.keep)?;
+        }
         for a in again {
             match a {
+                // Its generator's part goes where the writer puts one: before a line it can't
+                // take, and after the one that fills it.
                 Again::Annotation(a) => {
+                    let source = a.source.clone();
+                    if self.generator(&source).part_len(a.line.len() + 1) > MAX_PART {
+                        self.write_pending(&source, &mut tail.bytes, tail.keep)?;
+                    }
                     record::write(&mut tail.bytes, Kind::Annotation, &[&a.to_payload()]);
                     self.annotation(a)?;
+                    if self.generator(&source).lines.len() >= PART_TARGET {
+                        self.write_pending(&source, &mut tail.bytes, tail.keep)?;
+                    }
                 }
                 Again::Part(part) => {
                     // The generator's records since its last part go in a part of their own
@@ -1253,7 +1305,7 @@ impl Repairer {
             }
             if let Data::Digital { gaps, .. } = &state.chans[c].data
                 && let Some(g) = gaps.get(kept)
-                && let Some(l) = state.ochans[c].ladder.as_mut()
+                && let Some(l) = state.tracks.ladder(c)
             {
                 l.forget_gaps(g.from);
             }
@@ -1303,8 +1355,10 @@ impl Repairer {
                     list.finish_due(&mut tail.bytes, tail.keep);
                 }
             }
-            state.settle_channel(c);
-            state.write_expected(&mut tail.bytes, tail.keep)?;
+            for o in state.overviews_of(c) {
+                state.settle(o);
+                state.write_expected(o, &mut tail.bytes, tail.keep)?;
+            }
         }
         // The known-through record a writer's finish writes at the length, after the closes.
         if state.known.is_some_and(|k| length > k) {
@@ -1323,30 +1377,20 @@ impl Repairer {
         length: i64,
         tail: &mut Appended,
     ) -> Result<(Vec<Level>, Vec<Vec<u8>>), RepairError> {
-        // Each ladder to the length, its last overview blocks and its strip, unless the file
-        // holds the finish that ended them.
-        let (strips, ladders) = match state.ended.take() {
-            Some((ended, strips, ladders)) if ended == length => (strips, ladders),
-            Some(_) => return Err(RepairError::Overview),
-            None => {
-                let mut strips = Vec::with_capacity(state.ochans.len());
-                let mut ladders = Vec::with_capacity(state.ochans.len());
-                for o in 0..state.ochans.len() {
-                    let end = state.ochans[o]
-                        .ladder
-                        .take()
-                        .expect("a ladder until the finish")
-                        .finish(length);
-                    for s in end.settled {
-                        state.expected.push_back((o, s));
-                    }
-                    strips.push(end.strip);
-                    ladders.push(end.levels);
-                }
-                (strips, ladders)
+        // Each ladder ends at the length, unless the file holds a finish that ended it elsewhere.
+        let mut strips = Vec::with_capacity(state.ochans.len());
+        let mut ladders = Vec::with_capacity(state.ochans.len());
+        for o in 0..state.ochans.len() {
+            if state.tracks.ends_at(o).unwrap_or(length) != length {
+                return Err(RepairError::Overview);
             }
-        };
-        state.write_expected(&mut tail.bytes, tail.keep)?;
+            state.tracks.end(o, length);
+            state.write_expected(o, &mut tail.bytes, tail.keep)?;
+            let (strip, levels) =
+                (state.tracks.take_end(o)).expect("every block it owed is written");
+            strips.push(strip);
+            ladders.push(levels);
+        }
         Ok((strips, ladders))
     }
 
@@ -1552,6 +1596,7 @@ impl Repairer {
             header,
             left_out: self.left_out,
             carried: carried_notes(&self.carried),
+            trimmed: self.trimmed,
         })
     }
 }
@@ -1585,27 +1630,15 @@ enum Again {
 }
 
 impl Repairer {
-    /// Generator `source`'s lines since its last part, in parts of about `PART_TARGET` bytes and
-    /// none past 4 MiB, to `tail` at `keep`, each with its row.
+    /// Generator `source`'s lines since its last part, in a part to `tail` at `keep`, with its row.
     fn write_pending(
         &mut self,
         source: &str,
         tail: &mut Vec<u8>,
         keep: u64,
     ) -> Result<(), RepairError> {
-        let level = self.level;
-        let timebase = self.timebase();
-        let Some(g) = self.generators.iter().position(|g| g.source == source) else {
-            return Ok(());
-        };
-        let Some((raw, _)) = self.generators[g].take() else {
-            return Ok(());
-        };
-        let part = Part::parse_raw(&raw).map_err(corrupt)?;
-        let parts =
-            crate::writer::split_into_parts(source, part.lines(), timebase).map_err(corrupt)?;
-        for (raw, span) in parts {
-            let row = write_part_record(tail, keep, &raw, span, level)?;
+        if let Some((raw, span)) = self.generator(source).take() {
+            let row = write_part_record(tail, keep, &raw, span, self.level)?;
             self.parts.push(row);
             self.parts.finish_due(tail, keep);
         }

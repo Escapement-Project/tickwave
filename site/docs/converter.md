@@ -354,6 +354,14 @@ identify-swd.annotations.toml: annotation 1: ref "swd/wait/1" does not resolve
 Error: 1 problem
 ```
 
+A sidecar can be written for a later version of the format than your tickwave knows. Every command that reads one leaves out what it doesn't know and names it on standard error. That isn't a problem, so the exit status doesn't change:
+
+```text
+identify-swd.annotations.toml: the TOML file: "tickwave-annotations/1.4" is newer than this reader, which leaves out annotation.weight
+```
+
+`tickwave bundle` still copies the sidecar's files whole, and `tickwave merge` carries what a generator's annotations hold.
+
 `--json` prints the annotations as resolved: times in ticks, refs followed, in the sidecar's order. An alias of a decoded item keeps its `ref`, and has no span until a decode resolves it.
 
 ### Checking what a sidecar decodes
@@ -555,6 +563,19 @@ settings = { pause = "20 ms" }
 
 A session's `request`, `read_data` and `write_data` read as a sidecar's values do, such as `"read_data":{"value":"1.0 MHz"}`. A transfer's label here says how many of its group there are: `"Read DP 0x00: OK, 0x6BA02477 (one of 127 whose data periods are mostly 1000 ns)"`. But the group only has that count once it closes, at the session's end, so `decode` reads the recording twice. The first time it keeps the groups and sessions, and the second time it writes every line with its label whole.
 
+A UART takes one table for each line it reads, with the line's rate and format as settings. Here RX runs at 57,600 baud with 7 data bits, odd parity and 2 stop bits, and idles low:
+
+```toml
+[[decode]]
+id = "uart-rx"
+decoder = "uart"
+version = 1
+inputs = { line = "RX" }
+settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
+```
+
+`parity` and `stop` are choices, so they go in quotes: `stop = 2` is refused. `measure = true` has the decoder measure the rate instead ([Measuring the baud rate](viewer.md#measuring-the-baud-rate)).
+
 ### Writing the decode into the recording
 
 A recording can carry what its decoders give, as its decode record ([Decode record](../../FORMAT.md#decode-record)). That's the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. With a record, a view and `annotations check` don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
@@ -593,9 +614,9 @@ tickwave repair identify-swd.cut.tickwave -o identify-swd.tickwave
 identify-swd.tickwave: 2868 of 3000 bytes kept, 12 blocks to 0.381306210 s, blake3:fc7977ba429b8b9f5fcadfec048ace6eb58e8ff8310f229e0c388be9f9c537cd
 ```
 
-A recorder that flushes notes, after each flush, the time up to which every channel's data is in the file. Where the file holds such a note, repair keeps every channel to the latest one. Otherwise it keeps each channel's blocks up to its last whole one, and the capture ends where the latest of those ends. Either way, what came after was lost with the rest of the file. Repair then writes the index and the footer, and writes the copy to `-o`. If the recorder generated annotations, each generator's file goes beside the copy, as `<name>.<generator>.jsonl`. A finished recording is refused, since there's nothing to repair. So is one with a channel moved or trimmed: convert it again from its capture.
+A recorder that flushes notes, after each flush, the time up to which every channel's data is in the file. Where the file holds such a note, repair keeps every channel to the latest one. Otherwise it keeps each channel's blocks up to its last whole one, and the capture ends where the latest of those ends. The two channels a derived channel is computed from then keep only the samples both hold, and repair says how many it leaves out. Either way, what came after was lost with the rest of the file. Repair then writes the index and the footer, and writes the copy to `-o`. If the recorder generated annotations, each generator's file goes beside the copy, as `<name>.<generator>.jsonl`. A finished recording is refused, since there's nothing to repair. So is one with a channel moved or trimmed: convert it again from its capture.
 
-Now and then a recording can't be finished as it stands, because a loss the recorder was reporting when it stopped leaves a record that a finished file can't hold. Repair then re-cuts the recording instead, as `tickwave recut` does below, and says so. The copy holds the same content either way.
+Now and then a recording can't be finished as it stands. A loss the recorder was reporting when it stopped can leave a record that a finished file can't hold, for example. Repair then re-cuts the recording instead, as `tickwave recut` does below, and says why. The copy holds the same content either way.
 
 ## Re-cutting a recording
 

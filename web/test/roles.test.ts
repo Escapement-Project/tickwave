@@ -55,3 +55,17 @@ test("a page's dash and weight tokens read as numbers, the bounds left to roleLo
   assert.equal(parseWeight("5"), 5);
   for (const bad of ["", "-1", "thick", "1em"]) assert.equal(parseWeight(bad), null, bad);
 });
+
+test("a row under more paints than a call takes arguments is cut as one under few", () => {
+  const roles = ["a", "b"].map((name) => ({ name, label: name, colour: null, weight: 0, dash: null }));
+  // Each inside the one before it, the last from column 300 to 1,500.
+  const spans = Array.from({ length: 150_000 }, (_, i) => ({ from: Math.floor(i / 500), to: 1800 - Math.floor(i / 500), role: i % 1000 < 500 ? "a" : "b" }));
+  const cut = paintStretches(spans, roles, 0, 1800);
+  assert.equal(cut.length, 2 * 299 + 1);
+  assert.deepEqual([cut[0], cut[1], cut[299], cut.at(-1)], [
+    { px0: 0, px1: 1, role: "a" },
+    { px0: 1, px1: 2, role: "b" },
+    { px0: 299, px1: 1501, role: "b" },
+    { px0: 1799, px1: 1800, role: "a" },
+  ]);
+});

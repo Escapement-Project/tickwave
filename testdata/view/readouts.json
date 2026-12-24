@@ -46,19 +46,19 @@
     {
       "name": "periodStats: rising edge to rising edge, starting low",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[377094556,377095556,377096556,377097556,377099556,377100556,377101556,377104078,377106074]},"expect":{"count":4,"median":2000,"min":2000,"max":4518,"used":4,"runs":1,"span":11518},"note":"SWDIO, low before the first edge. Rising at 377094556, 377096556, 377099556, 377101556, 377106074: periods 2000, 3000, 2000, 4518. Sorted 2000, 2000, 3000, 4518; the lower middle is 2000 (the mean of the middle two, 2500, did not occur). Falling-to-falling would give three periods with a maximum of 3522; counting edges would give 9 or 8. Tukey's fences: Q1 = p[0] = 2000, Q3 = p[3] = 4518, IQR 2518; all four inside, one run of 11518 ticks."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[377094556,377095556,377096556,377097556,377099556,377100556,377101556,377104078,377106074]},"expect":{"count":4,"source_median":2000,"source_min":2000,"source_max":4518,"used":4,"runs":1,"source_span":11518},"note":"SWDIO, low before the first edge. Rising at 377094556, 377096556, 377099556, 377101556, 377106074: periods 2000, 3000, 2000, 4518. Sorted 2000, 2000, 3000, 4518; the lower middle is 2000 (the mean of the middle two, 2500, did not occur). Falling-to-falling would give three periods with a maximum of 3522; counting edges would give 9 or 8. Tukey's fences: Q1 = p[0] = 2000, Q3 = p[3] = 4518, IQR 2518; all four inside, one run of 11518 ticks."}
       ]
     },
     {
       "name": "periodStats: starting high, the first edge falls",
       "rows": [
-        {"fn":"period_stats","args":{"level":1,"ticks":[377095556,377096556,377097556,377099556,377100556,377101556,377104078,377106074]},"expect":{"count":3,"median":3000,"min":2000,"max":4518,"used":3,"runs":1,"span":9518},"note":"The same SWDIO from its second edge, high before it. Rising at 377096556, 377099556, 377101556, 377106074: periods 3000, 2000, 4518, all inside the fences (Q1 2000, Q3 4518). Taking the first edge as rising measures the falling edges instead: 2000, 3000, 3522."}
+        {"fn":"period_stats","args":{"level":1,"ticks":[377095556,377096556,377097556,377099556,377100556,377101556,377104078,377106074]},"expect":{"count":3,"source_median":3000,"source_min":2000,"source_max":4518,"used":3,"runs":1,"source_span":9518},"note":"The same SWDIO from its second edge, high before it. Rising at 377096556, 377099556, 377101556, 377106074: periods 3000, 2000, 4518, all inside the fences (Q1 2000, Q3 4518). Taking the first edge as rising measures the falling edges instead: 2000, 3000, 3522."}
       ]
     },
     {
       "name": "periodStats: SWCLK at 1 MHz, and fewer than two rising edges",
       "rows": [
-        {"fn":"period_stats","args":{"level":1,"ticks":[377094557,377095057,377095557,377096057,377096557,377097058,377097558,377098058]},"expect":{"count":3,"median":1000,"min":1000,"max":1001,"used":3,"runs":1,"span":3001},"note":"SWCLK idles high; rising at 377095057, 377096057, 377097058, 377098058."},
+        {"fn":"period_stats","args":{"level":1,"ticks":[377094557,377095057,377095557,377096057,377096557,377097058,377097558,377098058]},"expect":{"count":3,"source_median":1000,"source_min":1000,"source_max":1001,"used":3,"runs":1,"source_span":3001},"note":"SWCLK idles high; rising at 377095057, 377096057, 377097058, 377098058."},
         {"fn":"period_stats","args":{"level":1,"ticks":[377094557,377095057,377095557]},"expect":null},
         {"fn":"period_stats","args":{"level":0,"ticks":[]},"expect":null}
       ]
@@ -66,49 +66,49 @@
     {
       "name": "Tukey's fences: a 50 MHz SWD request keeps all seven periods",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1009,1019,1030,1041,1049,1058,1069,1080,1090,1100,1109,1119,1130,1141]},"expect":{"used":7,"runs":1,"span":141},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"49.6\u00a0MHz"}],"note":"Periods 19, 22, 17, 22, 20, 19, 22 ns (wire_swd/request/380567191 in gcc-swd-reads), each high for half its period, from tick 1000. Sorted 17 19 19 20 22 22 22: Q1 = p[1] = 19, Q3 = p[5] = 22, IQR 3, fences [14.5, 26.5]. All seven, one run of 141 ticks: 7 / 141 ns = 49.645 MHz, uncertain by 1/141 of it, 352 kHz: 49.6 MHz. The one-tick window keeps 20, 19, 19 in two runs, 58 ticks, and reads 52 MHz."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1009,1019,1030,1041,1049,1058,1069,1080,1090,1100,1109,1119,1130,1141]},"expect":{"used":7,"runs":1,"source_span":141},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"49.6\u00a0MHz"}],"note":"Periods 19, 22, 17, 22, 20, 19, 22 ns (wire_swd/request/380567191 in gcc-swd-reads), each high for half its period, from tick 1000. Sorted 17 19 19 20 22 22 22: Q1 = p[1] = 19, Q3 = p[5] = 22, IQR 3, fences [14.5, 26.5]. All seven, one run of 141 ticks: 7 / 141 ns = 49.645 MHz, uncertain by 1/141 of it, 352 kHz: 49.6 MHz. The one-tick window keeps 20, 19, 19 in two runs, 58 ticks, and reads 52 MHz."}
       ]
     },
     {
       "name": "Tukey's fences: one 80 ns period among 27 ns ones is dropped",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1081,1094,1108,1121,1135,1175,1215,1228,1242,1255,1269,1282,1296,1309,1323,1336,1350]},"expect":{"used":10,"runs":2,"span":270},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"37.0\u00a0MHz"}],"note":"27 ×5, 80, 27 ×5. Sorted, Q1 = p[2] = 27, Q3 = p[8] = 27, IQR 1 (the floor): fences [25.5, 28.5]. Ten kept, in two runs of 135: 10 / 270 ns = 37.04 MHz, uncertain by 2/270 of it, 274 kHz: 37.0 MHz."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1081,1094,1108,1121,1135,1175,1215,1228,1242,1255,1269,1282,1296,1309,1323,1336,1350]},"expect":{"used":10,"runs":2,"source_span":270},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"37.0\u00a0MHz"}],"note":"27 ×5, 80, 27 ×5. Sorted, Q1 = p[2] = 27, Q3 = p[8] = 27, IQR 1 (the floor): fences [25.5, 28.5]. Ten kept, in two runs of 135: 10 / 270 ns = 37.04 MHz, uncertain by 2/270 of it, 274 kHz: 37.0 MHz."}
       ]
     },
     {
       "name": "Tukey's fences: the IQR is at least one tick, so a tick of jitter stays",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1081,1094,1108,1121,1135,1149,1163,1176,1190,1203,1217,1230,1244,1257,1271,1284,1298]},"expect":{"used":11,"runs":1,"span":298},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"36.9\u00a0MHz"}],"note":"27 ×5, 28, 27 ×5: Q1 = Q3 = 27. With IQR 0 the fences would be [27, 27] and drop the 28; at one tick they are [25.5, 28.5]. All 11 kept, 298 ticks: 36.91 MHz, uncertain by 1/298, 124 kHz: 36.9 MHz."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1081,1094,1108,1121,1135,1149,1163,1176,1190,1203,1217,1230,1244,1257,1271,1284,1298]},"expect":{"used":11,"runs":1,"source_span":298},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"36.9\u00a0MHz"}],"note":"27 ×5, 28, 27 ×5: Q1 = Q3 = 27. With IQR 0 the fences would be [27, 27] and drop the 28; at one tick they are [25.5, 28.5]. All 11 kept, 298 ticks: 36.91 MHz, uncertain by 1/298, 124 kHz: 36.9 MHz."}
       ]
     },
     {
       "name": "Tukey's fences: Q3 is p[⌈3(n \u2212 1)/4⌉], not the floor",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1010,1020,1035,1050,1060,1070,1080,1090,1115,1140,1150,1160]},"expect":{"used":5,"runs":2,"span":110},"note":"Six periods, sorted 20 20 20 20 30 50: Q1 = p[1] = 20, Q3 = p[⌈3.75⌉] = p[4] = 30, IQR 10, fences [5, 45]: the 30 stays, the 50 goes. Q3 = p[3] = 20 would give IQR 1 and drop the 30."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1010,1020,1035,1050,1060,1070,1080,1090,1115,1140,1150,1160]},"expect":{"used":5,"runs":2,"source_span":110},"note":"Six periods, sorted 20 20 20 20 30 50: Q1 = p[1] = 20, Q3 = p[⌈3.75⌉] = p[4] = 30, IQR 10, fences [5, 45]: the 30 stays, the 50 goes. Q3 = p[3] = 20 would give IQR 1 and drop the 30."}
       ]
     },
     {
       "name": "Tukey's fences: 93 and 100 ns alternating are both kept",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1046,1093,1143,1193,1239,1286,1336,1386,1432,1479,1529,1579,1625,1672,1722,1772]},"expect":{"used":8,"runs":1,"span":772},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"10.36\u00a0MHz"}],"note":"Sorted 93 ×4, 100 ×4: Q1 = p[1] = 93, Q3 = p[6] = 100, IQR 7, fences [82.5, 110.5]. All eight, one run of 772 ticks: 8 / 772 ns = 10.3627 MHz, uncertain by 1/772, 13.4 kHz: 10.36 MHz. The one-tick window around the median (93) keeps only the 93s."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1046,1093,1143,1193,1239,1286,1336,1386,1432,1479,1529,1579,1625,1672,1722,1772]},"expect":{"used":8,"runs":1,"source_span":772},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"10.36\u00a0MHz"}],"note":"Sorted 93 ×4, 100 ×4: Q1 = p[1] = 93, Q3 = p[6] = 100, IQR 7, fences [82.5, 110.5]. All eight, one run of 772 ticks: 8 / 772 ns = 10.3627 MHz, uncertain by 1/772, 13.4 kHz: 10.36 MHz. The one-tick window around the median (93) keeps only the 93s."}
       ]
     },
     {
       "name": "Tukey's fences: a 33 and a 34 ns stretch among 27 ns periods are both dropped",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1081,1097,1114,1127,1141,1154,1168,1181,1195,1212,1229,1242,1256,1269,1283,1296,1310,1323,1337]},"expect":{"used":10,"runs":3,"span":270},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"37.0\u00a0MHz"}],"note":"27 27 27 33 27 27 27 34 27 27 27 27. Sorted, Q1 = p[2] = 27, Q3 = p[9] = 27, IQR 1, fences [25.5, 28.5]: both stretches out. A window of 25 % around the median, [20.25, 33.75], would keep the 33 and drop the 34. Ten kept in three runs, 270 ticks: 37.04 MHz, uncertain by 3/270 of it, 412 kHz: 37.0 MHz."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1081,1097,1114,1127,1141,1154,1168,1181,1195,1212,1229,1242,1256,1269,1283,1296,1310,1323,1337]},"expect":{"used":10,"runs":3,"source_span":270},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"37.0\u00a0MHz"}],"note":"27 27 27 33 27 27 27 34 27 27 27 27. Sorted, Q1 = p[2] = 27, Q3 = p[9] = 27, IQR 1, fences [25.5, 28.5]: both stretches out. A window of 25 % around the median, [20.25, 33.75], would keep the 33 and drop the 34. Ten kept in three runs, 270 ticks: 37.04 MHz, uncertain by 3/270 of it, 412 kHz: 37.0 MHz."}
       ]
     },
     {
       "name": "the running clock: a quantised 26.67 ns clock",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1080,1093,1107,1120,1134,1147,1160,1173,1187,1200,1214,1227,1240,1253,1267,1280,1294,1307,1320,1333,1347,1360,1374,1387,1400,1413,1427,1440,1454,1467,1480,1493,1507,1520,1534,1547,1560,1573,1587,1600,1614,1627,1640,1653,1667,1680,1694,1707,1720,1733,1747,1760,1774,1787,1800,1813,1827,1840,1854]},"expect":{"count":32,"median":27,"min":26,"max":27,"used":32,"runs":1,"span":854},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"37.47\u00a0MHz"},{"fn":"format_clock_period","args":{"timebase":[1000000000,1]},"expect":"26.69\u00a0ns"},{"fn":"clock_note","args":{},"expect":"mean of 32 periods"}],"note":"A 26.67 ns clock sampled at 1 ns reads as 26 ns ten times and 27 ns twenty-two times, here 27, 27, 26 over and over. The median is 27 ns (37.04 MHz). Sorted, Q1 = p[7] = 26 and Q3 = p[24] = 27, IQR 1, fences [24.5, 28.5]: all 32 periods inside, one run of 854 ticks: 32 / 854 ns is 37,470,726 Hz, uncertain by 1/854 of that, 43.9 kHz, so to 10 kHz: 37.47 MHz. The mean period, 854 / 32 = 26.6875 ns, is uncertain by 1/32 ns: to 0.01 ns, 26.69 ns."}
+        {"fn":"period_stats","args":{"level":0,"ticks":[1000,1013,1027,1040,1054,1067,1080,1093,1107,1120,1134,1147,1160,1173,1187,1200,1214,1227,1240,1253,1267,1280,1294,1307,1320,1333,1347,1360,1374,1387,1400,1413,1427,1440,1454,1467,1480,1493,1507,1520,1534,1547,1560,1573,1587,1600,1614,1627,1640,1653,1667,1680,1694,1707,1720,1733,1747,1760,1774,1787,1800,1813,1827,1840,1854]},"expect":{"count":32,"source_median":27,"source_min":26,"source_max":27,"used":32,"runs":1,"source_span":854},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"37.47\u00a0MHz"},{"fn":"format_clock_period","args":{"timebase":[1000000000,1]},"expect":"26.69\u00a0ns"},{"fn":"clock_note","args":{},"expect":"mean of 32 periods"}],"note":"A 26.67 ns clock sampled at 1 ns reads as 26 ns ten times and 27 ns twenty-two times, here 27, 27, 26 over and over. The median is 27 ns (37.04 MHz). Sorted, Q1 = p[7] = 26 and Q3 = p[24] = 27, IQR 1, fences [24.5, 28.5]: all 32 periods inside, one run of 854 ticks: 32 / 854 ns is 37,470,726 Hz, uncertain by 1/854 of that, 43.9 kHz, so to 10 kHz: 37.47 MHz. The mean period, 854 / 32 = 26.6875 ns, is uncertain by 1/32 ns: to 0.01 ns, 26.69 ns."}
       ]
     },
     {
       "name": "the running clock: a span with a gap between bursts",
       "rows": [
-        {"fn":"period_stats","args":{"level":1,"ticks":[377135559,377136060,377136559,377137060,377137560,377138060,377138560,377139060,377139560,377140060,377230478,377230978,377231478,377231978,377232478,377232978,377233478,377233978,377234478,377234978]},"expect":{"count":9,"median":1000,"min":1000,"max":90918,"used":8,"runs":2,"span":8000},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"1.0000\u00a0MHz"},{"fn":"format_clock_period","args":{"timebase":[1000000000,1]},"expect":"1.0000\u00a0µs"},{"fn":"clock_note","args":{},"expect":"mean of 8 of 9 periods"}],"note":"Real SWCLK: the end of the DPIDR read's burst and the start of the next transfer's. Periods 1000 four times, the 90,918-tick gap, then 1000 four times. First-to-last would be 9 periods over 98,918 ticks, 90.98 kHz. Q1 = Q3 = 1000, IQR 1, fences [998.5, 1001.5]: the running clock takes the eight 1000s, two runs of 8000 ticks in all: 1 MHz, uncertain by 2/8000 of it, 250 Hz, so to 100 Hz. Its period, 1000 ticks, is uncertain by 2/8 of a tick: to 0.1 ns."}
+        {"fn":"period_stats","args":{"level":1,"ticks":[377135559,377136060,377136559,377137060,377137560,377138060,377138560,377139060,377139560,377140060,377230478,377230978,377231478,377231978,377232478,377232978,377233478,377233978,377234478,377234978]},"expect":{"count":9,"source_median":1000,"source_min":1000,"source_max":90918,"used":8,"runs":2,"source_span":8000},"then":[{"fn":"format_clock_rate","args":{"timebase":[1000000000,1]},"expect":"1.0000\u00a0MHz"},{"fn":"format_clock_period","args":{"timebase":[1000000000,1]},"expect":"1.0000\u00a0µs"},{"fn":"clock_note","args":{},"expect":"mean of 8 of 9 periods"}],"note":"Real SWCLK: the end of the DPIDR read's burst and the start of the next transfer's. Periods 1000 four times, the 90,918-tick gap, then 1000 four times. First-to-last would be 9 periods over 98,918 ticks, 90.98 kHz. Q1 = Q3 = 1000, IQR 1, fences [998.5, 1001.5]: the running clock takes the eight 1000s, two runs of 8000 ticks in all: 1 MHz, uncertain by 2/8000 of it, 250 Hz, so to 100 Hz. Its period, 1000 ticks, is uncertain by 2/8 of a tick: to 0.1 ns."}
       ]
     },
     {
@@ -214,17 +214,17 @@
       "name": "the running clock's count: one period, one of several, a mean of the rest",
       "rows": [
         {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[1000,1039,1079],"timebase":[1000000000,1]},"expect":{"value":"79\u00a0ns","note":"one period"},"note":"A single 79 ns period: \"79 ns, one period\", not \"mean of 1 periods\"."},
-        {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[1000,60941,120882],"timebase":[12000000000,1],"step":[125,1]},"expect":{"value":"9.99\u00a0µs","note":"one period"},"note":"A 96 MHz source's marker on a 12 GHz axis: one period of 119,882 ticks, 9.990167 µs, uncertain by one of the source's ticks, 125 of the axis's, 10.4 ns: to 10 ns. A step of 1 would read 9.99017 µs."},
-        {"fn":"measure_reading","args":{"what":"duration","level":0,"ticks":[1000,50000],"timebase":[12000000000,1],"step":[125,1]},"expect":{"value":"4.08\u00a0µs","note":"first edge to last"},"note":"49,000 ticks at 12 GHz, 4.083333 µs, to the source's tick of 10.4 ns: 10 ns. A step of 1 would read 4.08333 µs."},
-        {"fn":"clock_note","args":{"stats":{"count":7,"median":27,"min":27,"max":27,"used":1,"runs":1,"span":27}},"expect":"one of 7 periods"},
-        {"fn":"clock_note","args":{"stats":{"count":7,"median":27,"min":27,"max":27,"used":7,"runs":1,"span":27}},"expect":"mean of 7 periods"},
-        {"fn":"clock_note","args":{"stats":{"count":32,"median":27,"min":27,"max":27,"used":31,"runs":1,"span":27}},"expect":"mean of 31 of 32 periods"}
+        {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[8,488,967],"timebase":[12000000000,1],"m":[125,1]},"expect":{"value":"9.99\u00a0µs","note":"one period"},"note":"A 96 MHz source's marker on a 12 GHz axis: one period of 959 of the source's ticks, 9.989583 µs, uncertain by one of them, 125 of the axis's, 10.4 ns: to 10 ns."},
+        {"fn":"measure_reading","args":{"what":"duration","level":0,"ticks":[8,400],"timebase":[12000000000,1],"m":[125,1]},"expect":{"value":"4.08\u00a0µs","note":"first edge to last"},"note":"392 ticks at 96 MHz, 4.083333 µs, to the source's tick of 10.4 ns: 10 ns."},
+        {"fn":"clock_note","args":{"stats":{"count":7,"source_median":27,"source_min":27,"source_max":27,"used":1,"runs":1,"source_span":27}},"expect":"one of 7 periods"},
+        {"fn":"clock_note","args":{"stats":{"count":7,"source_median":27,"source_min":27,"source_max":27,"used":7,"runs":1,"source_span":27}},"expect":"mean of 7 periods"},
+        {"fn":"clock_note","args":{"stats":{"count":32,"source_median":27,"source_min":27,"source_max":27,"used":31,"runs":1,"source_span":27}},"expect":"mean of 31 of 32 periods"}
       ]
     },
     {
       "name": "the running clock across a gap: no period spans it, and the level from its end is the gap's",
       "rows": [
-        {"fn":"period_stats","args":{"level":0,"ticks":[400000,405000,410000,415000,420000,425000,505000,510000,515000,520000,525000,530000],"gap_ends":[[500000,1]]},"expect":{"count":4,"median":10000,"min":10000,"max":10000,"used":4,"runs":2,"span":40000},"note":"middle-gap.tickwave's A: a 10 µs clock, unknown to 500 µs here and high from there, so 505 µs falls. Two periods either side; joined, an 85 µs period would span the gap."},
+        {"fn":"period_stats","args":{"level":0,"ticks":[400000,405000,410000,415000,420000,425000,505000,510000,515000,520000,525000,530000],"gap_ends":[[500000,1]]},"expect":{"count":4,"source_median":10000,"source_min":10000,"source_max":10000,"used":4,"runs":2,"source_span":40000},"note":"middle-gap.tickwave's A: a 10 µs clock, unknown to 500 µs here and high from there, so 505 µs falls. Two periods either side; joined, an 85 µs period would span the gap."},
         {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[400000,405000,410000,415000,420000,425000,505000,510000,515000,520000,525000,530000],"gap_ends":[[500000,1]],"timebase":[1000000000,1]},"expect":{"value":"100.000\u00a0kHz","note":"mean of 4 periods"},"note":"4 periods in 40 µs, wrong by less than 2 ticks in 2 runs: 100 kHz give or take 5 Hz, so to the Hz. Joined, the 85 µs period would be fenced out and the note read \"mean of 4 of 5 periods\"."},
         {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[400000,405000,410000,415000,505000,510000,515000],"gap_ends":[[500000,0]],"timebase":[1000000000,1]},"expect":{"value":"10.000\u00a0µs","note":"mean of 2 periods"},"note":"A gap that keeps the phase: one period either side, 20 µs over 2 periods in 2 runs, so the mean is uncertain by 2 / 2 ticks, 1 ns: to the ns. Joined, a 95 µs period would be kept in the fences and the mean would be 38.3 µs."},
         {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[400000,405000,410000,415000,420000],"gap_ends":[[300000,1]],"timebase":[1000000000,1]},"expect":{"value":"100.00\u00a0kHz","note":"one period"},"note":"A span that starts inside a gap, high from its end at 300 µs: 400 µs falls, and 405 to 415 µs is the one period. 1 in 10 µs, wrong by less than a tick: 100 kHz give or take 10 Hz."},
@@ -244,8 +244,8 @@
         {"fn":"format_value","args":{"value":2,"resolution":1e-38,"unit":"V"},"expect":"\u2013","note":"2 at that step is scaled to 2 × 10^38, past it."},
         {"fn":"format_rate","args":{"periods":9007199254740991,"span":1,"timebase":[1000000000,1],"runs":18889465931478},"expect":"0\u00a0GHz","note":"2^53 \u2212 1 periods at 1 GHz: n = 9007199254740991 × 10^9. The place takes n × runs × 1: at 18889465931478 runs, 170141183460463980967443814698000000000, under the bound."},
         {"fn":"format_rate","args":{"periods":9007199254740991,"span":1,"timebase":[1000000000,1],"runs":18889465931479},"expect":"\u2013","note":"One run more passes it."},
-        {"fn":"format_clock_period","args":{"stats":{"count":1,"median":1,"min":1,"max":1,"used":1,"runs":2097152,"span":1},"timebase":[1,9007199254740991],"step":[9007199254740991,1]},"expect":"0\u00a0s","note":"The place takes runs × the step's numerator × the timebase's denominator: 2097152 × (2^53 \u2212 1)^2, under the bound."},
-        {"fn":"format_clock_period","args":{"stats":{"count":1,"median":1,"min":1,"max":1,"used":1,"runs":2097153,"span":1},"timebase":[1,9007199254740991],"step":[9007199254740991,1]},"expect":"\u2013","note":"2097153 runs pass it."},
+        {"fn":"format_clock_period","args":{"stats":{"count":1,"source_median":1,"source_min":1,"source_max":1,"used":1,"runs":2097152,"source_span":1},"timebase":[1,9007199254740991],"m":[9007199254740991,1]},"expect":"0\u00a0s","note":"The place takes runs × m's numerator × the timebase's denominator: 2097152 × (2^53 \u2212 1)^2, under the bound."},
+        {"fn":"format_clock_period","args":{"stats":{"count":1,"source_median":1,"source_min":1,"source_max":1,"used":1,"runs":2097153,"source_span":1},"timebase":[1,9007199254740991],"m":[9007199254740991,1]},"expect":"\u2013","note":"2097153 runs pass it."},
         {"fn":"format_interval","args":{"ticks":1701411,"timebase":[9007199254740991,1],"step":[1,9007199254740991]},"expect":"188.89456665505124243138\u00a0ps","note":"A source's tick of 1 / (2^53 \u2212 1)^2 s puts the last digit at 10^-32 s, so 1701411 ticks are scaled to 1701411 × 10^32, under the bound."},
         {"fn":"format_interval","args":{"ticks":1701412,"timebase":[9007199254740991,1],"step":[1,9007199254740991]},"expect":"\u2013","note":"1701412 ticks are scaled past it."},
         {"fn":"format_marks","args":{"top":1e38,"bottom":0,"place":37,"unit":"V"},"expect":["100000000000000000000000000000\u00a0GV","0\u00a0GV"],"note":"1e38 at place 37 is 10: both marks in the unit it picks."},
@@ -263,6 +263,21 @@
         {"fn":"nice_step","args":{"x":-1},"expect":null,"note":"A negative size has no step."},
         {"fn":"nice_step","args":{"x":"Infinity"},"expect":null,"note":"No power of ten is above it."},
         {"fn":"nice_step","args":{"x":"NaN"},"expect":null,"note":"Not a number."}
+      ]
+    },
+    {
+      "name": "a source whose ticks are not the axis's: a clock's figures and a duration count its own",
+      "rows": [
+        {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[1000,1250,2000,2250,3000,3250,4000],"timebase":[1000000000,1],"m":[10001,10000]},"expect":{"value":"1.0001\u00a0µs","note":"mean of 3 periods"},"note":"A clock of 1,000 of its source's ticks, each lengthened by 100 ppm to 1.0001 ns: 3,000 of them over 3 periods, 1.0001 µs each, uncertain by a third of one. On the axis its rises lie at 1000, 2000, 3000 and 4000, and further on 1,001 ticks apart once in ten."},
+        {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[1000,1250,2000,2250,3000,3250,4000],"timebase":[1000000000,1],"m":[10001,10000]},"expect":{"value":"999.9\u00a0kHz","note":"mean of 3 periods"},"note":"999.90 kHz, uncertain by 1/3000 of it, 333 Hz: to 100 Hz."},
+        {"fn":"measure_reading","args":{"what":"duration","level":0,"ticks":[1000,1250,2000,2250,3000,3250,4000],"timebase":[1000000000,1],"m":[10001,10000]},"expect":{"value":"3.000\u00a0µs","note":"first edge to last"}},
+        {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[1000,1250,2000,2250,3000,3250,4000],"timebase":[1000000000,1],"m":[9999,10000]},"expect":{"value":"999.9\u00a0ns","note":"mean of 3 periods"},"note":"The same shortened by 100 ppm, each tick 0.9999 ns, so it lands at 999, 1999, 2999 and 3999 of the axis's: 999.9 ns."},
+        {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[1000,1250,2000,2250,3000,3250,4000],"timebase":[1000000000,1],"m":[9999,10000]},"expect":{"value":"1.0001\u00a0MHz","note":"mean of 3 periods"},"note":"1.00010 MHz, uncertain by 333 Hz: to 100 Hz."},
+        {"fn":"measure_reading","args":{"what":"duration","level":0,"ticks":[1000,1250,2000,2250,3000,3250,4000],"timebase":[1000000000,1],"m":[9999,10000]},"expect":{"value":"2.9997\u00a0µs","note":"first edge to last"},"note":"3,000 ticks of 0.9999 ns: 2.9997 µs, to 100 ps, the largest power of ten not above one. 3,000 of the axis's would read 3.0000 µs."},
+        {"fn":"measure_reading","args":{"what":"period","level":0,"ticks":[100,113,127,140,154,167,181,194,208,221,235,248,263,276,290,303,317,330,344,357,371,384,398],"timebase":[1000000000,1],"m":[10,1]},"expect":{"value":"270.9\u00a0ns","note":"mean of 11 periods"},"note":"A clock at 100 MS/s merged with a source at 1 GS/s: eleven periods, one a tick longer than the others. The fences' floor is one of the source's ticks, so it stays, as it does before the merge; one of the axis's would drop it and read the mean of 10 of 11."},
+        {"fn":"measure_reading","args":{"what":"rate","level":0,"ticks":[100,113,127,140,154,167,181,194,208,221,235,248,263,276,290,303,317,330,344,357,371,384,398],"timebase":[1000000000,1],"m":[10,1]},"expect":{"value":"3.69\u00a0MHz","note":"mean of 11 periods"}},
+        {"fn":"format_clock_rate","args":{"stats":{"count":1000,"source_median":24,"source_min":24,"source_max":24,"used":1000,"runs":1,"source_span":24000},"timebase":[1000000000,1],"m":[125,3]},"expect":"1.00000\u00a0MHz","note":"24 MHz on a 1 GHz axis, 125/3 ticks each: 24,000 of them hold 1,000 periods, 1 ms exactly; uncertain by 1/24000 of 1 MHz, 42 Hz: to 10 Hz."},
+        {"fn":"format_clock_period","args":{"stats":{"count":1000,"source_median":24,"source_min":24,"source_max":24,"used":1000,"runs":1,"source_span":24000},"timebase":[1000000000,1],"m":[125,3]},"expect":"1.00000\u00a0µs","note":"1 µs, uncertain by a thousandth of 41.7 ns: to 10 ps."}
       ]
     }
   ]

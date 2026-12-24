@@ -4,7 +4,9 @@ import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor } from "../registry.ts";
-import type { RecordingInfo, Source } from "../source.ts";
+import { formatCount } from "../readouts.ts";
+import { named, type RecordingInfo, type Source } from "../source.ts";
+import { STALL_MS } from "../render/plot.ts";
 import { HOST_TEXT } from "./summary-style.ts";
 
 export const SHARED_CSS = `
@@ -131,7 +133,8 @@ export async function readAnnotations(recording: URL, annotations: string | null
     list = read?.annotations ?? [];
     declared = read?.declared ?? NONE_DECLARED;
     decode = { analyses: read?.analyses ?? [], pending: read?.pending ?? [], generators: read?.generators ?? [] };
-    errors.push(...(read?.problems ?? []));
+    // Not spread into a call: there can be more than its arguments take.
+    for (const p of read?.problems ?? []) errors.push(p);
     notes = read?.notes ?? [];
     partial = read !== null && !read.complete;
   }
@@ -140,6 +143,9 @@ export async function readAnnotations(recording: URL, annotations: string | null
   list = kept;
   return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view, overlays: declared.overlays, persistences: declared.persistences }, notes, decode);
 }
+
+/** The most of a sidecar's problems, and of its notes, that take a line each in the console. */
+const LINES = 100;
 
 export abstract class TickwaveElement extends HTMLElement {
   protected readonly root: ShadowRoot;
@@ -247,19 +253,45 @@ export abstract class TickwaveElement extends HTMLElement {
    */
   protected fail(e: unknown): void {
     const message = e instanceof Error ? e.message : String(e);
-    if (this.#reportedErrors.has(message)) return;
-    this.#reportedErrors.add(message);
-    console.warn(`<${this.localName}${this.id ? ` id="${this.id}"` : ""}>: ${message}`);
-    this.dispatchEvent(new CustomEvent("tickwave-error", { detail: { message, error: e }, bubbles: true, composed: true }));
+    if (!this.#report(e, message)) return;
+    this.#log((m) => console.warn(m), [message]);
     this.#showNotice();
   }
 
-  /** Says something the reader should know that is not a problem, once: in the console, and in the
-   * notice where no problem is. */
-  protected note(message: string): void {
-    if (this.#notes.has(message)) return;
-    this.#notes.add(message);
-    console.info(`<${this.localName}${this.id ? ` id="${this.id}"` : ""}>: ${message}`);
+  /** Counts a problem in, and fires its event; false where it is reported already. */
+  #report(error: unknown, message: string): boolean {
+    if (this.#reportedErrors.has(message)) return false;
+    this.#reportedErrors.add(message);
+    this.dispatchEvent(new CustomEvent("tickwave-error", { detail: { message, error }, bubbles: true, composed: true }));
+    return true;
+  }
+
+  /** Gives the console each of `lines` with the element's name, those past `LINES` in one message. */
+  #log(say: (message: string) => void, lines: readonly string[]): void {
+    const tag = `<${this.localName}${this.id ? ` id="${this.id}"` : ""}>`;
+    for (const m of lines.slice(0, LINES)) say(`${tag}: ${m}`);
+    if (lines.length > LINES) say(`${tag}: ${lines.length - LINES} more:\n${lines.slice(LINES).join("\n")}`);
+  }
+
+  /** What the sidecar read last left out, and why, and what else it had to say. */
+  #sidecarSaid: Pick<Resolved, "errors" | "notes"> = { errors: [], notes: [] };
+
+  /**
+   * Reports each of the problems a sidecar was read with, and says each of its notes: something the
+   * reader should know that is not a problem, in the console, and in the notice where no problem is.
+   * Those of the read before that this one no longer has are forgotten. A sidecar can have a great
+   * many, so the notice changes once, after them all.
+   */
+  protected reportSidecar({ errors, notes }: Resolved): void {
+    const [problems, said] = [new Set(errors), new Set(notes)];
+    for (const m of this.#sidecarSaid.errors) if (!problems.has(m)) this.#reportedErrors.delete(m);
+    for (const m of this.#sidecarSaid.notes) if (!said.has(m)) this.#notes.delete(m);
+    this.#sidecarSaid = { errors, notes };
+    const found = [...problems].filter((m) => this.#report(named("TickwaveSidecarError", m), m));
+    const told = [...said].filter((m) => !this.#notes.has(m));
+    for (const m of told) this.#notes.add(m);
+    this.#log((m) => console.warn(m), found);
+    this.#log((m) => console.info(m), told);
     this.#showNotice();
   }
 
@@ -268,17 +300,13 @@ export abstract class TickwaveElement extends HTMLElement {
   protected clearProblems(): void {
     this.#reportedErrors.clear();
     this.#notes.clear();
+    this.#leftOut = null;
     this.#showNotice();
   }
 
   /** Forgets one problem, once what it was about has gone. */
   protected forgetProblem(message: string): void {
     if (this.#reportedErrors.delete(message)) this.#showNotice();
-  }
-
-  /** As `forgetProblem`, for a note. */
-  protected forgetNote(message: string): void {
-    if (this.#notes.delete(message)) this.#showNotice();
   }
 
   /** Says a read has run `ms` and is still going, or with null that none is. A problem or a note
@@ -288,11 +316,42 @@ export abstract class TickwaveElement extends HTMLElement {
     this.#showNotice();
   }
 
+  /** The open under way that `opening` says of. */
+  #opening: Promise<unknown> | null = null;
+
+  /** Says that `head`, a recording's open, is still going once it has run as long as a read of an
+   * open one that says so. */
+  protected opening(head: Promise<unknown>): void {
+    this.#opening = head;
+    const timer = setTimeout(() => this.#opening === head && this.waiting(STALL_MS), STALL_MS);
+    const done = () => {
+      clearTimeout(timer);
+      if (this.#opening !== head) return;
+      this.#opening = null;
+      this.waiting(null);
+    };
+    head.then(done, done);
+  }
+
+  /** What the element says of rows it can't draw; null where it draws them all. */
+  #leftOut: string | null = null;
+
+  /** Says how many of its rows the element draws, where they don't all fit in a canvas: in the
+   * console, and in the notice as a note is. Called at each layout. */
+  protected rowsDrawn({ rows, of }: { readonly rows: readonly unknown[]; readonly of: number }): void {
+    const what = this.localName === "tickwave-inset" ? "inset" : "view";
+    const say = rows.length < of ? `This ${what} shows the first ${formatCount(rows.length)} of ${formatCount(of)} rows.` : null;
+    if (say === this.#leftOut) return;
+    this.#leftOut = say;
+    if (say) this.#log((m) => console.info(m), [say]);
+    this.#showNotice();
+  }
+
   #showNotice(): void {
     const notice = this.root.querySelector(".notice") as HTMLElement | null;
     if (!notice) return;
     const problems = [...this.#reportedErrors].flatMap((m) => m.split("\n")).filter(Boolean);
-    const shown = problems.length > 0 ? problems : [...this.#notes];
+    const shown = problems.length > 0 ? problems : [...(this.#leftOut ? [this.#leftOut] : []), ...this.#notes];
     const word = problems.length > 0 ? "problem" : "note";
     notice.hidden = shown.length === 0 && this.#waiting === null;
     notice.textContent =

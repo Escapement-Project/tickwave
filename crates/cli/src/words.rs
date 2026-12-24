@@ -116,20 +116,25 @@ pub fn describe_drift(h: &Header, d: &drift::Drift, origins: &[Origin]) -> Strin
     )
 }
 
-/// What repair or a re-cut says of the annotation lines it wrote again: each it left out, as it
-/// would not resolve, and, by generator, what it carried that this version doesn't know.
-pub struct Lines {
+/// What repair or a re-cut says of what it wrote again: each annotation line it left out, as it
+/// would not resolve, what it carried that this version doesn't know, by generator, and the
+/// samples it left out of a derived channel's operand, as the other holds none beside them.
+pub struct Rewritten {
     pub left_out: Vec<String>,
     pub carried: Vec<String>,
+    pub trimmed: Vec<String>,
 }
 
-impl Lines {
+impl Rewritten {
     pub fn report(&self) {
         for why in &self.left_out {
             warn!(target: TARGET, "left out an annotation that would not resolve: {why}");
         }
         for what in &self.carried {
             info!(target: TARGET, "{what}");
+        }
+        for what in &self.trimmed {
+            warn!(target: TARGET, "{what}");
         }
     }
 }

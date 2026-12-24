@@ -153,9 +153,8 @@ enum Command {
     },
     /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
     /// copy with every whole record and a footer for them. Each annotation generator's file goes
-    /// beside the copy, as `<name>.<source>.jsonl`. Where a record before the cut can't stay in
-    /// the copy, a loss's the header can't leave out or an auxiliary one, the recording is re-cut
-    /// instead, as `recut` does.
+    /// beside the copy, as `<name>.<source>.jsonl`. Where those records can't be finished as they
+    /// lie, the recording is re-cut instead, as `recut` does, and a line says why.
     Repair {
         file: PathBuf,
         #[arg(short, long)]

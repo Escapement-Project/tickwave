@@ -6,10 +6,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MemorySource, type MemoryRecording } from "../src/memory-source.ts";
-import { periodStats } from "../src/readouts.ts";
+import { ONE, periodStats } from "../src/readouts.ts";
 import { ShapedSource, shaped } from "../src/shaped-source.ts";
 import { channelStart, type DigitalChannel, type RecordingInfo, type Source } from "../src/source.ts";
-import { ratio, runTable } from "./tables.ts";
+import { ratio, runTable, statsRow } from "./tables.ts";
 
 interface Spec {
   timebase: [number, number];
@@ -51,7 +51,7 @@ runTable("shaped", {
     return { level: e.level, ticks: [...e.ticks] };
   },
   edge_count: async (a) => (await moved(a.offsets)).s.edgeCount(a.channel, a.from, a.to),
-  periods: async (a) => (await moved(a.offsets)).s.periods(a.channel, a.from, a.to),
+  periods: async (a) => statsRow(await (await moved(a.offsets)).s.periods(a.channel, a.from, a.to)),
   samples: async (a) => {
     const got = await (await moved(a.offsets)).s.samples(a.channel, a.from, a.to);
     return { first: got.first, values: [...got.values] };
@@ -70,13 +70,13 @@ test("a moved channel's periods are asked of the source, where it measures them,
     async periods(channel: number, start: number, end: number) {
       this.asked.push([channel, start, end]);
       const e = await this.edges(channel, start, end);
-      return periodStats(e.level, e.ticks, []);
+      return periodStats({ level: e.level, ticks: e.ticks, gapEnds: [], m: ONE });
     }
   }
   const inner = new Measuring(rec, { levels: [16, 64] });
   const shaped = new ShapedSource(inner, await inner.info());
   shaped.setOffset(0, 50);
-  assert.equal((await shaped.periods(0, 100, 1_050))?.median, 200);
+  assert.equal((await shaped.periods(0, 100, 1_050))?.sourceMedian, 200);
   assert.deepEqual(inner.asked, [[0, 50, 1_000]]);
 });
 
@@ -108,7 +108,7 @@ test("a moved channel's periods, where its source works out none, end their run 
   const gaps = [{ from: 200, to: 300, level: 1 as const }];
   const s = new ShapedSource(inner, { ...info, channels: [{ ...(info.channels[0] as DigitalChannel), gaps }] });
   s.setOffset(0, 50);
-  assert.deepEqual(await s.periods(0, 0, length + 50), { count: 28, median: 10, min: 10, max: 10, used: 28, runs: 2, span: 280 });
+  assert.deepEqual(await s.periods(0, 0, length + 50), { count: 28, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 28, runs: 2, sourceSpan: 280 });
   // From inside the gap: the 9 after it alone.
-  assert.deepEqual(await s.periods(0, 300, length + 50), { count: 9, median: 10, min: 10, max: 10, used: 9, runs: 1, span: 90 });
+  assert.deepEqual(await s.periods(0, 300, length + 50), { count: 9, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 9, runs: 1, sourceSpan: 90 });
 });

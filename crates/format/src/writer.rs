@@ -1194,7 +1194,10 @@ pub(crate) fn place_dues<R: Row>(
 
 /// Which channels close their blocks together: each derived channel's operands, and theirs in
 /// turn. Each channel's partners.
-fn groups(channels: usize, products: &[(usize, usize, samples::Product)]) -> Vec<Vec<usize>> {
+pub(crate) fn groups(
+    channels: usize,
+    products: &[(usize, usize, samples::Product)],
+) -> Vec<Vec<usize>> {
     let mut group: Vec<usize> = (0..channels).collect();
     fn root(g: &[usize], mut c: usize) -> usize {
         while g[c] != c {

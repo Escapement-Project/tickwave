@@ -72,6 +72,19 @@ test("recipe adds an analysis and leaves it out again, the tracks laid out for t
   expect(await page.evaluate(() => (window as unknown as { recipes: number }).recipes)).toBe(0);
 });
 
+test("settled() waits for the tracks of a recipe set on an open view, however long the decoder takes to start", async ({ page }) => {
+  await page.route("**/tickwave-decode.wasm", async (route) => {
+    await new Promise((r) => setTimeout(r, 1000));
+    await route.continue();
+  });
+  const view = await open(page, "src=fixtures/identify-swd.tickwave");
+  const tracks = view.locator(".track-name");
+  expect(await tracks.count()).toBe(0);
+  await setRecipe(view, '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n');
+  await settled(view);
+  expect(await tracks.count()).toBe(1);
+});
+
 test("a recipe that changes the tracks keeps the selection where its analysis stays bound, and the panel open: an analysis added; and lets the selection go with its analysis left out", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await page.evaluate(() => {

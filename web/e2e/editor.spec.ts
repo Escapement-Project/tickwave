@@ -4,7 +4,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { fromPageMenu, menuButton, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
+import { fromPageMenu, menuButton, menuItems, pick as pickFrom, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const SITE = "/dist/site/";
 const IDENTIFY = `${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`;
@@ -237,6 +237,110 @@ test("the paint field offers the roles the sidecar declares, and a paint naming 
   await page.locator("#note-apply").click();
   await expect(problem).toBeHidden();
   await expect.poll(() => handed(view)).toContain('paint = "target"');
+});
+
+// Every field an annotation has, as a hand might write it, in a file of a later minor version: with
+// keys and a measure this one doesn't know, an alias with channels of its own and an empty text, and
+// a measure of E, a digital channel of unavailable.tickwave this version can't read.
+const EVERY = `format = "tickwave-annotations/1.4"
+recording_id = "blake3:ea4051b21b9f0b885bfdf6015ebe2c615f344cb333790007b7acd94429428513"
+include = ["every.gen.jsonl"]
+drawn = "by a later version"
+
+[[role]]
+name = "probe"
+
+[[annotation]]
+id = "own"
+start = "10.0us"   # as the scope gave it
+end = 90000
+channels = ["I", "D"]   # not in the recording's order
+label = "  old  "
+kind = "read"
+text = """
+Two lines,
+of them"""
+paint = "probe"
+measure = { what = "jitter", channel = "D", over = 0.50 }   # a later measure
+values = { clock = "10 MHz" }
+confidence = 0.90
+
+[[annotation]]
+id = "of-e"
+start = 100
+end = 90000
+label = "old"
+measure = { channel = "E", what = "rate" }
+
+[[annotation]]
+id = "alias"
+ref = "gen/read"
+channels = ["D"]   # not the generator's
+label = "old"
+text = ""          # no caption
+`;
+const EVERY_GENERATED = `{"format": "tickwave-annotations/1", "source": "gen", "recording_id": "blake3:ea4051b21b9f0b885bfdf6015ebe2c615f344cb333790007b7acd94429428513"}
+{"id": "read", "start": 1000, "end": 5000, "channels": ["I"], "label": "A read", "kind": "transfer", "text": "What the generator says"}
+`;
+
+/** Opens EVERY in the editor. */
+async function openEvery(page: Page): Promise<Locator> {
+  await page.route("**/fixtures/every.annotations.toml", (route) => route.fulfill({ body: EVERY, contentType: "application/toml" }));
+  await page.route("**/fixtures/every.gen.jsonl", (route) => route.fulfill({ body: EVERY_GENERATED, contentType: "application/jsonl" }));
+  await page.goto(`${SITE}open.html?src=../../fixtures/unavailable.tickwave&annotations=fixtures/every.annotations.toml`);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes li")).toHaveCount(4);
+  return view;
+}
+
+test("a change to one field of an annotation leaves every other as the file has it, those the form can't show or offer too", async ({ page }) => {
+  const view = await openEvery(page);
+  const pick = (id: string) => page.locator("#notes .pick .what", { hasText: new RegExp(`^${id}( |$)`) }).click();
+  const field = (id: string, value: string) => () => page.locator(`#note-${id}`).fill(value);
+  const measured = page.locator("#note-measure option:checked");
+  let text = EVERY;
+  /** Applies what `change` does to the form, which takes the file from `was` to `is` there alone. */
+  const changes = async (change: () => Promise<unknown>, was: string, is: string) => {
+    await change();
+    await page.locator("#note-apply").click();
+    expect(text.split(was).length, `${was} is in the file once`).toBe(2);
+    text = text.replace(was, () => is);
+    await expect.poll(() => handed(view)).toBe(text);
+    await expect(page.locator("#note-problem")).toBeHidden();
+  };
+
+  // Each alone, where the others stand as they were written.
+  await pick("alias");
+  await changes(field("label", "new"), 'label = "old"\ntext', 'label = "new"\ntext');
+  // Its own, not the generator's.
+  await expect(pickerButton(page.locator("body"), "note-channels").locator(".held > span:not(.widest)")).toHaveText("D ▾");
+  await changes(field("kind", "write"), 'text = "" ', 'kind = "write"\ntext = "" ');
+  // Its empty text is its own; a label it no longer gives is the generator's.
+  await expect(page.locator("#note-text")).toHaveAttribute("placeholder", "");
+  await changes(field("label", ""), 'label = "new"\n', "");
+  await expect(page.locator("#note-label")).toHaveAttribute("placeholder", "A read");
+
+  await pick("of-e");
+  await changes(field("label", "new"), 'label = "old"', 'label = "new"');
+  await expect(measured).toHaveText("rate of E");
+
+  await pick("own");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#note-label")).toBeFocused();
+  expect(await handed(view)).toBe(text);
+  await changes(field("kind", "write"), 'kind = "read"', 'kind = "write"');
+  await expect(measured).toHaveText("jitter of D");
+  await changes(field("label", "now"), 'label = "  old  "', 'label = "now"');
+  await changes(field("id", "mine"), 'id = "own"', 'id = "mine"');
+  await changes(field("start", "20 us"), '"10.0us"', '"20 us"');
+  await changes(field("end", "80000"), "end = 90000\nchannels", "end = 80000\nchannels");
+  await changes(() => pickFrom(page.locator("body"), "note-channels", "I", "I"), '["I", "D"]', '["D"]');
+  await changes(field("text", "One line"), '"""\nTwo lines,\nof them"""', '"One line"');
+  await changes(field("paint", ""), 'paint = "probe"\n', "");
+  await changes(() => page.locator("#note-measure").selectOption({ label: "none" }), 'measure = { what = "jitter", channel = "D", over = 0.50 }   # a later measure\n', "");
+  // The measure the file no longer has isn't offered.
+  await expect(page.locator("#note-measure option", { hasText: "jitter" })).toHaveCount(0);
 });
 
 test("a generator's annotation is read, not edited, and naming it adds a hand-written one that refers to it", async ({ page }) => {
