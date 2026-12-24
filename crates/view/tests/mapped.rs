@@ -255,7 +255,10 @@ fn a_stretched_source_s_samples_and_edges_lie_where_its_mapping_puts_them() {
         [69, 72, 1_295],
         "worked by hand"
     );
-    let ChannelPlace::Digital { start, end, gaps } = rec.known(b2).unwrap() else {
+    let ChannelPlace::Digital {
+        start, end, gaps, ..
+    } = rec.known(b2).unwrap()
+    else {
         panic!("B2 is digital")
     };
     assert_eq!((start, end), (b_axis(0, 3), b_axis(1_600, 3)));

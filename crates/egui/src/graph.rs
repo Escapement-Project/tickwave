@@ -3686,7 +3686,7 @@ pub(crate) fn say(ctx: &egui::Context, id: egui::Id, text: &str, secs: f64) {
 mod wholes {
     use std::sync::atomic::AtomicBool;
 
-    use escapement_tickwave_view::format::model::Ratio;
+    use escapement_tickwave_view::format::mapping::Mapping;
     use escapement_tickwave_view::{Cache, Recording};
 
     use super::*;
@@ -3719,7 +3719,7 @@ mod wholes {
             generation: 1,
             query: Arc::new(query),
             answer: Arc::new(answer.clone()),
-            steps: Arc::new([Ratio::ONE; 3]),
+            maps: Arc::new([Mapping::IDENTITY; 3]),
         };
         let by_hand = |over: &StripAnswer| {
             let Drawn::Analog { columns, .. } = &over.channel else {

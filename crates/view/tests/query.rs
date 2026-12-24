@@ -1143,8 +1143,8 @@ fn a_crowded_column_at_a_recordings_end_reads_its_time_to_the_length() {
     let Drawn::Digital { crowded, .. } = &a.channels[0] else {
         panic!("not digital")
     };
-    let ticks: Vec<(usize, i64)> = crowded.iter().map(|(k, d)| (k, d.ticks)).collect();
+    let ticks: Vec<(usize, f64)> = crowded.iter().map(|(k, d)| (k, d.ticks)).collect();
     let (last, whole) = ticks.split_last().expect("crowded columns");
-    assert!(whole.iter().all(|&(_, t)| t == 16), "{ticks:?}");
-    assert_eq!(last.1, 15, "{ticks:?}");
+    assert!(whole.iter().all(|&(_, t)| t == 16.0), "{ticks:?}");
+    assert_eq!(last.1, 15.0, "{ticks:?}");
 }

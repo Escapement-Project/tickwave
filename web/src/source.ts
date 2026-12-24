@@ -4,9 +4,11 @@
 // Channels are named by their index in `RecordingInfo.channels`. Ticks are integers below 2^53,
 // counted from the capture's start; ranges are half-open, [start, end). Every tick a method takes
 // or gives is on the recording's axis. An analog channel states its samples' places in its
-// source's own ticks, which its `map` places on the axis (FORMAT.md, "Times").
+// source's own ticks, which its `map` places on the axis (FORMAT.md, "Times"). A time between two
+// ticks of one digital channel is its source ticks' (FORMAT.md, "Sources"), which its `map` works
+// back from the axis, but for a channel that states them (`sourceTicks`).
 
-import type { GapEnd, PeriodStats } from "./readouts.ts";
+import type { GapEnd, PeriodStats, SourceEdges } from "./readouts.ts";
 
 /** A positive rational number, num / den. */
 export interface Ratio {
@@ -57,6 +59,29 @@ export function firstAt(map: Mapping, t: number): number {
   return -mulDivFloor(-(t - map.origin), map.m.den, map.m.num) - map.offset;
 }
 
+/** How far source tick `k` lies past the axis tick it maps to, in the parts `m`'s denominator
+ * divides one into. 0 where `m` is whole. */
+export function partPast(map: Mapping, k: number): number {
+  const { num, den } = map.m;
+  if (den === 1) return 0;
+  const x = (k + map.offset) * num;
+  if (Number.isSafeInteger(x)) return ((x % den) + den) % den;
+  const [n, d] = [BigInt(k + map.offset) * BigInt(num), BigInt(den)];
+  return Number(((n % d) + d) % d);
+}
+
+/** A tick of a digital channel: where it lies on the axis, and which of its source's ticks it is. */
+export interface Tick {
+  readonly axis: number;
+  readonly source: number;
+}
+
+/** Axis tick `axis` of a digital channel mapped by `map`, and its source tick: `stated`, where the
+ * channel states them, else worked back. */
+export function tickOf(map: Mapping, axis: number, stated?: number): Tick {
+  return { axis, source: stated ?? firstAt(map, axis) };
+}
+
 export interface DigitalChannel {
   readonly kind: "digital";
   readonly name: string;
@@ -75,9 +100,13 @@ export interface DigitalChannel {
    * the channel carries the gaps its span needs (`Listed`).
    */
   readonly paged?: boolean;
-  /** Where its source's ticks lie on the axis, which places its stated `kept` span; absent, at
-   * their own ticks. Its other ticks are on the axis already. */
+  /** Where its source's ticks lie on the axis, which places its stated `kept` span and works its
+   * other ticks, on the axis already, back to its source's; absent, at their own ticks. */
   readonly map?: Mapping;
+  /** `start` and `end` in the source's ticks, where `map` can't work every tick back: two of the
+   * source's can share one on the axis, or a merge's rounding moved it. Its gaps and edges then
+   * state theirs too (`Gap.sourceTicks`, `Edges.sourceTicks`). */
+  readonly sourceTicks?: readonly [start: number, end: number];
 }
 
 /** Ticks `from..to` where a digital channel's level was not known; from `to` on it is `level`. */
@@ -85,6 +114,8 @@ export interface Gap {
   readonly from: number;
   readonly to: number;
   readonly level: 0 | 1;
+  /** Both in the source's ticks, as `DigitalChannel.sourceTicks` has it. */
+  readonly sourceTicks?: readonly [from: number, to: number];
 }
 
 /**
@@ -176,9 +207,14 @@ export interface Sourced {
 
 export type Channel = (DigitalChannel | AnalogChannel | UnavailableChannel) & Shaped & Sourced;
 
-/** An analog channel's mapping to the axis. */
-export function mapOf(c: Pick<AnalogChannel, "map">): Mapping {
+/** A channel's mapping to the axis. */
+export function mapOf(c: { readonly map?: Mapping }): Mapping {
   return c.map ?? IDENTITY;
+}
+
+/** How many of the recording's ticks one of channel `c`'s source's lasts, its `m`. */
+export function channelM(c: Channel): Ratio {
+  return c.kind === "unavailable" ? IDENTITY.m : mapOf(c).m;
 }
 
 /** Axis ticks between an analog channel's samples, as a float: for a choice of drawing, not a
@@ -209,10 +245,11 @@ export function gapAt(c: DigitalChannel, tick: number): Gap | null {
   return null;
 }
 
-/** The ends of `gaps` in [start, end), in order, as `PeriodCounter.gap` takes them. No edge lies
- * at a gap's end (FORMAT.md, "Gaps"), so a gap end and an edge never share a tick. */
-export function gapEnds(gaps: readonly Gap[] | undefined, start: number, end: number): GapEnd[] {
-  return (gaps ?? []).filter((g) => g.to >= start && g.to < end).map((g) => [g.to, g.level] as const);
+/** The ends of `c`'s gaps in [start, end), in order, each in its source's ticks, as
+ * `PeriodCounter.gap` takes them. No edge lies at a gap's end (FORMAT.md, "Gaps"), so a gap end and
+ * an edge never share a source tick. */
+export function sourceGapEnds(c: Pick<DigitalChannel, "gaps" | "map">, start: number, end: number): GapEnd[] {
+  return (c.gaps ?? []).filter((g) => g.to >= start && g.to < end).map((g) => [tickOf(mapOf(c), g.to, g.sourceTicks?.[1]).source, g.level] as const);
 }
 
 /** How many of `gaps` meet [start, end). */
@@ -222,20 +259,23 @@ export function gapsMeeting(gaps: readonly Gap[] | undefined, start: number, end
 
 /** A digital channel's edges in [start, end) as the period figures take them (`periodStats`): read
  * from where its level is first known, since inside a gap from the channel's start an answer's
- * level isn't, with the level there and the ends of its gaps in the span. `c` is channel `index`
- * of `source`. */
-export async function edgesWithGaps(
+ * level isn't, with the level there and the ends of its gaps in the span, in its source's ticks.
+ * `c` is channel `index` of `source`. */
+export async function sourceEdges(
   source: Source,
   index: number,
   c: Channel,
   start: number,
   end: number,
   signal?: AbortSignal,
-): Promise<{ level: 0 | 1; ticks: Float64Array; gapEnds: GapEnd[] }> {
+): Promise<SourceEdges> {
   const from = Math.max(start, channelStart(c));
   const e = await source.edges(index, from, Math.max(from, end), signal);
   const s = spanned(c, e.listed);
-  return { level: e.level, ticks: e.ticks, gapEnds: gapEnds(s.kind === "digital" ? s.gaps : undefined, from, end) };
+  if (s.kind !== "digital") throw new RangeError(`channel ${index} is not digital`);
+  const map = mapOf(s);
+  const ticks = e.sourceTicks ?? (s.map ? e.ticks.map((t) => firstAt(map, t)) : e.ticks);
+  return { level: e.level, ticks, gapEnds: sourceGapEnds(s, from, end), m: map.m };
 }
 
 /**
@@ -280,7 +320,12 @@ export function rebased(c: Channel, start: number, e: Edges, from: number): { st
   if (!gap) return { start, edges: e };
   let lo = 0;
   while (lo < e.ticks.length && e.ticks[lo] < gap.to) lo++;
-  return { start: gap.to, edges: { level: gap.level, ticks: e.ticks.subarray(lo) } };
+  return { start: gap.to, edges: { level: gap.level, ...cut(e, lo) } };
+}
+
+/** Edges [from, to) of `e`, each with its source tick where `e` states them. */
+export function cut(e: Edges, from: number, to = e.ticks.length): Pick<Edges, "ticks" | "sourceTicks"> {
+  return { ticks: e.ticks.subarray(from, to), ...(e.sourceTicks && { sourceTicks: e.sourceTicks.subarray(from, to) }) };
 }
 
 // Where an analog channel's samples sit: crates/view/src/runs.rs, which the Rust view reads. A
@@ -622,6 +667,8 @@ export interface Listed {
   readonly gaps?: readonly Gap[];
   /** A digital channel's first known tick, where the answer reaches a gap from its start. */
   readonly start?: number;
+  /** `start` in the source's ticks, as `DigitalChannel.sourceTicks` has it. */
+  readonly sourceStart?: number;
   readonly breaks?: readonly Break[];
   /** An analog channel's end, where the answer reaches its last run. */
   readonly end?: number;
@@ -643,7 +690,10 @@ export function listedOnAxis(listed: Listed | undefined, f: (tick: number) => nu
  * answer's, which hold for ticks in that span. Any other is itself. */
 export function spanned(c: Channel, listed: Listed | undefined): Channel {
   if (c.kind === "unavailable" || !c.paged || !listed) return c;
-  if (c.kind === "digital") return { ...c, gaps: listed.gaps ?? [], ...(listed.start !== undefined && { start: listed.start }) };
+  if (c.kind === "digital") {
+    const own = c.sourceTicks && listed.sourceStart !== undefined && { sourceTicks: [listed.sourceStart, c.sourceTicks[1]] as const };
+    return { ...c, gaps: listed.gaps ?? [], ...(listed.start !== undefined && { start: listed.start }), ...own };
+  }
   return { ...c, breaks: listed.breaks ?? [], ...(listed.end !== undefined ? { end: listed.end } : { lostAfter: undefined }) };
 }
 
@@ -754,6 +804,8 @@ export interface Edges {
   readonly level: 0 | 1;
   /** Every edge in [start, end), in order. Two can share a tick: a pulse the source stamped with one time. */
   readonly ticks: Float64Array;
+  /** Each edge's source tick, as `DigitalChannel.sourceTicks` has it. */
+  readonly sourceTicks?: Float64Array;
   /** For a channel whose gaps are in pages, the gaps the span needs. */
   readonly listed?: Listed;
 }
@@ -835,8 +887,9 @@ export interface Source {
   edgeCount?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<number>;
 
   /** A digital channel's periods in [start, end), rising edge to rising edge, as `periodStats`
-   * gives them from its edges and gap ends, worked out where the edges are read, so none of them
-   * comes back to the caller. A source without it is measured from `edges` (`edgesWithGaps`). */
+   * gives them from its edges and gap ends, in its source's ticks, worked out where the edges are
+   * read, so none of them comes back to the caller. A source without it is measured from `edges`
+   * (`sourceEdges`). */
   periods?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null>;
 
   /**

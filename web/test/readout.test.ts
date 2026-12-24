@@ -1,10 +1,11 @@
 // The readout's count of the gaps a span meets, for a channel whose gaps its info states and for one
-// whose list is in pages (fixtures/paged-gaps.tickwave, written by crates/format/examples/gaps.rs).
-// Expected values are worked by hand from the example's rules.
+// whose list is in pages (fixtures/paged-gaps.tickwave, written by crates/format/examples/gaps.rs),
+// and the period figures a selection's event carries. Expected values are worked by hand, the gaps'
+// from the example's rules.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gapsIn } from "../src/elements/readout.ts";
+import { gapsIn, selectedPeriods } from "../src/elements/readout.ts";
 import type { Source } from "../src/source.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 
@@ -48,4 +49,11 @@ test("where the source gives no overview, the span's edges carry the gaps", asyn
   };
   for (const [from, to, n] of SPANS) assert.equal(await gapsIn({ info: r.info, source }, 0, from, to), n, `[${from}, ${to})`);
   assert.equal(overviews, SPANS.length);
+});
+
+test("a selection's event gives its periods in the recording's ticks, whole or not", () => {
+  const stats = { count: 3, sourceMedian: 1000, sourceMin: 998, sourceMax: 1001, used: 3, runs: 1, sourceSpan: 2999 };
+  // 24 MHz on a 1 GHz axis, 125/3 ticks to each of the source's.
+  assert.deepEqual(selectedPeriods(stats, { num: 125, den: 3 }), { count: 3, median: 125_000 / 3, min: 124_750 / 3, max: 125_125 / 3, used: 3, runs: 1, span: 374_875 / 3 });
+  assert.deepEqual(selectedPeriods({ ...stats, sourceMedian: null }, { num: 1, den: 1 }), { count: 3, median: null, min: 998, max: 1001, used: 3, runs: 1, span: 2999 });
 });
