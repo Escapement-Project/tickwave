@@ -182,15 +182,77 @@ impl fmt::Debug for Http {
     }
 }
 
-/// The file's versions, each by its strong ETag, else its Last-Modified. The last of `known` is the
-/// `If-Range` of every request after the first, which a server that holds another version answers
-/// with a 200. That can still be the same file: GitHub Pages gives every file a new ETag and date
-/// each time a site is published.
+/// How many times a read asks for the file's end to settle one answer's version.
+const ROUNDS: usize = 12;
+
+/// What an answer shows of the version it came under, besides the file's size.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Version {
+    etag: Option<String>,
+    modified: Option<String>,
+}
+
+impl Version {
+    fn of(res: &Response<Body>) -> Self {
+        Self {
+            etag: header_of(res, header::ETAG),
+            modified: header_of(res, header::LAST_MODIFIED),
+        }
+    }
+
+    /// Whether two answers can be under one version, by what both show.
+    fn agrees(&self, other: &Self) -> bool {
+        let opaque = |etag: &str| etag.strip_prefix("W/").unwrap_or(etag).to_owned();
+        if let (Some(a), Some(b)) = (&self.etag, &other.etag) {
+            if a == b && !a.starts_with("W/") {
+                return true;
+            }
+            if opaque(a) != opaque(b) {
+                return false;
+            }
+        }
+        !matches!((&self.modified, &other.modified), (Some(a), Some(b)) if a != b)
+    }
+}
+
+/// What tells the file read from another, by the rule the page's reader has (`FileVersions` in
+/// web/src/wasm/bytes.ts). Its size and its end do: the end holds the footer, which names the
+/// content. An ETag or a date only says that the file may have changed, so an answer under a
+/// version not met before is settled by the file's end, read again, for the version that comes
+/// under. The two are read again until one settles the other, `ROUNDS` times. A server under which
+/// that never happens gives each answer a version of its own, and from then on an answer is taken
+/// where the end read after it is the same, as long as no end has been another file's.
 #[derive(Debug, Default)]
 struct Versions {
-    known: Vec<String>,
+    /// Those known to be the file read: the first is that its end came under.
+    known: Vec<Version>,
     /// Those found to be another file.
-    others: Vec<String>,
+    others: Vec<Version>,
+    /// Whether no version comes twice.
+    loose: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Judged {
+    Same,
+    Unsure,
+    Changed,
+}
+
+impl Versions {
+    /// Whether an answer under `said` is from the file read. What it shows that the version known
+    /// didn't is held to from then on.
+    fn judge(&mut self, said: &Version) -> Judged {
+        if let Some(known) = self.known.iter_mut().find(|v| v.agrees(said)) {
+            known.etag = known.etag.take().or_else(|| said.etag.clone());
+            known.modified = known.modified.take().or_else(|| said.modified.clone());
+            Judged::Same
+        } else if self.others.iter().any(|v| self.loose || v.agrees(said)) {
+            Judged::Changed
+        } else {
+            Judged::Unsure
+        }
+    }
 }
 
 /// What the reader holds of the file.
@@ -273,7 +335,7 @@ impl Http {
             landed: Condvar::new(),
         };
         let tail = http.options.tail;
-        let mut res = http.get(&format!("bytes=-{tail}"), None)?;
+        let mut res = http.get(&format!("bytes=-{tail}"))?;
         match res.status().as_u16() {
             200 => {
                 let (file, size) = http.spool(&mut res, stop, progress)?;
@@ -288,17 +350,14 @@ impl Http {
                         return Err(http.refused("a 206 without a range"));
                     }
                 };
-                if last + 1 != total || first != total.saturating_sub(tail) {
-                    let said = header_of(&res, header::CONTENT_RANGE).unwrap_or_default();
-                    return Err(
-                        http.refused(&format!("asked for the last {tail} bytes, got {said}"))
-                    );
-                }
-                http.versions().known.extend(validator(&res));
                 http.size = total;
-                let end = http.body(&mut res, last + 1 - first)?;
-                let kept = http.kept.get_mut().unwrap_or_else(|e| e.into_inner());
-                (kept.end, kept.end_from) = (end, first);
+                if last + 1 == total && first == total.saturating_sub(tail) {
+                    let end = http.body(&mut res, last + 1 - first)?;
+                    http.hold(end, first, Version::of(&res));
+                } else {
+                    // Some servers take a read from the end for one from the start.
+                    http.end_by_offsets()?;
+                }
             }
             // A file shorter than the read: RFC 9110 sends it whole, but GitHub Pages answers 416
             // with its size, and the file is read from its start. Its end, as the first request
@@ -312,11 +371,7 @@ impl Http {
                 };
                 http.size = total;
                 if total > 0 {
-                    let from = total.saturating_sub(tail);
-                    let (bytes, validator) = http.fetch(from, total)?;
-                    http.versions().known.extend(validator);
-                    let kept = http.kept.get_mut().unwrap_or_else(|e| e.into_inner());
-                    (kept.end, kept.end_from) = (bytes, from);
+                    http.end_by_offsets()?;
                 }
             }
             status => {
@@ -364,14 +419,27 @@ impl Http {
         }
     }
 
-    /// One request for `range`, with `validator` as its `If-Range`; refused where a redirect took
-    /// it from https to http.
-    fn get(&self, range: &str, validator: Option<&str>) -> Result<Response<Body>, HttpError> {
-        let mut request = self.agent.get(&self.url).header(header::RANGE, range);
-        if let Some(validator) = validator {
-            request = request.header(header::IF_RANGE, validator);
-        }
-        let res = request
+    /// Holds `end`, the file's end from `from`: later answers are held against it, and against
+    /// `version`, which it came under.
+    fn hold(&mut self, end: Vec<u8>, from: u64, version: Version) {
+        self.versions().known.push(version);
+        let kept = self.kept.get_mut().unwrap_or_else(|e| e.into_inner());
+        (kept.end, kept.end_from) = (end, from);
+    }
+
+    /// Reads the file's end by an explicit range, its size known.
+    fn end_by_offsets(&mut self) -> Result<(), HttpError> {
+        let from = self.size.saturating_sub(self.options.tail);
+        let (end, version) = self.part(from, self.size)?;
+        self.hold(end, from, version);
+        Ok(())
+    }
+
+    /// One request for `range`, refused where a redirect took it from https to http. It never
+    /// sends `If-Range`, which has the server compare what doesn't settle whether the file changed,
+    /// and lets it leave Last-Modified out of its answer.
+    fn get(&self, range: &str) -> Result<Response<Body>, HttpError> {
+        let res = (self.agent.get(&self.url).header(header::RANGE, range))
             .call()
             .map_err(|e| unanswered(e, &self.name, &self.host))?;
         if res.get_redirect_history().is_some_and(downgraded) {
@@ -422,71 +490,65 @@ impl Http {
         }
     }
 
-    /// Bytes `[from, to)`, by one request, or by one more where the server holds another version
-    /// that is the same file. With the validator the answer gave.
-    fn fetch(&self, from: u64, to: u64) -> Result<(Vec<u8>, Option<String>), HttpError> {
-        let range = format!("bytes={from}-{}", to - 1);
-        let sent = self.versions().known.last().cloned();
-        let mut res = self.get(&range, sent.as_deref())?;
-        if res.status() == 200 && sent.is_some() {
-            let said = validator(&res);
-            drop(res);
-            let now = self.settle(said)?;
-            res = self.get(&range, Some(&now))?;
-            if res.status() == 200 {
-                return Err(self.changed());
+    /// Bytes `[from, to)` of the file read, by one request where its answer's version is known.
+    fn fetch(&self, from: u64, to: u64) -> Result<Vec<u8>, HttpError> {
+        let mut round = 1;
+        loop {
+            let (bytes, said) = self.part(from, to)?;
+            if self.settle(&said, round)? {
+                return Ok(bytes);
             }
+            round += 1;
         }
-        self.part(res, from, to)
     }
 
-    /// Settles whether the file is still the one read, once the server has answered an `If-Range`
-    /// with another version, `said`, and gives the `If-Range` to go on with. A version not met
-    /// before is this file where the end kept is still its end. The end holds the trailer and
-    /// the footer's check just before it, so the footer is the same too: the content id, the top
-    /// index and every length. The content id covers neither a decode record nor a bundled
+    /// Whether an answer under the version `said` is from the file read; refused where it isn't, and
+    /// false where the file's end, read again, came under a third version. The end holds the trailer
+    /// and the footer's check just before it, so the same end has the same footer: the content id,
+    /// the top index and every length. The content id covers neither a decode record nor a bundled
     /// sidecar. One of the same length with other bytes passes, unless the end kept reaches them.
     ///
     /// One read asks at a time, and those that meet the version meanwhile wait for the answer.
-    fn settle(&self, said: Option<String>) -> Result<String, HttpError> {
+    fn settle(&self, said: &Version, round: usize) -> Result<bool, HttpError> {
         let mut versions = self.versions();
-        if let Some(said) = said {
-            if versions.others.contains(&said) {
-                return Err(self.changed());
-            }
-            if let Some(at) = versions.known.iter().position(|v| *v == said) {
-                versions.known.remove(at);
-                versions.known.push(said.clone());
-                return Ok(said);
-            }
+        match versions.judge(said) {
+            Judged::Same => return Ok(true),
+            Judged::Changed => return Err(self.changed()),
+            Judged::Unsure => {}
         }
+        versions.loose |= round >= ROUNDS;
         let (from, end) = {
             let kept = self.kept();
             (kept.end_from, kept.end.clone())
         };
-        let res = self.get(&format!("bytes={from}-{}", self.size - 1), None)?;
-        let (bytes, now) = self.part(res, from, self.size)?;
-        let now = now.ok_or_else(|| self.changed())?;
+        let (bytes, now) = self.part(from, self.size)?;
         if bytes != end {
             versions.others.push(now);
             return Err(self.changed());
         }
-        versions.known.push(now.clone());
-        Ok(now)
+        if !versions.loose && !versions.known.contains(&now) {
+            versions.known.push(now);
+        }
+        match versions.judge(said) {
+            Judged::Same => Ok(true),
+            Judged::Changed => Err(self.changed()),
+            Judged::Unsure => Ok(versions.loose),
+        }
     }
 
-    /// The bytes `[from, to)` that `res` brings, checked: a 206 for exactly those of a file of
-    /// the size the first answer said, uncompressed. With the validator it gave.
-    fn part(
-        &self,
-        mut res: Response<Body>,
-        from: u64,
-        to: u64,
-    ) -> Result<(Vec<u8>, Option<String>), HttpError> {
+    /// The bytes `[from, to)` by one request, and the version they came under: a 206 for exactly
+    /// those of a file of the size the first answer said, uncompressed.
+    fn part(&self, from: u64, to: u64) -> Result<(Vec<u8>, Version), HttpError> {
+        let mut res = self.get(&format!("bytes={from}-{}", to - 1))?;
         match res.status().as_u16() {
             206 => {}
             200 => {
                 return Err(self.refused("the server sent the whole file where it had sent a part"));
+            }
+            // The range lies within the size the first answer said.
+            416 if !matches!(self.range(&res), Ok(ContentRange::Unsatisfied { total }) if total == self.size) =>
+            {
+                return Err(self.changed());
             }
             status => {
                 return Err(HttpError::Status {
@@ -508,8 +570,8 @@ impl Http {
                 );
             }
         }
-        let validator = validator(&res);
-        Ok((self.body(&mut res, to - from)?, validator))
+        let version = Version::of(&res);
+        Ok((self.body(&mut res, to - from)?, version))
     }
 
     /// The whole file a 200 sends, into a spool file: refused past `options.whole`, before its
@@ -631,7 +693,7 @@ impl Http {
             kept = self.kept();
             kept.fetching.retain(|f| !(p..=r).contains(f));
             self.landed.notify_all();
-            let (bytes, _) = fetched?;
+            let bytes = fetched?;
             copy(buf, from, &bytes);
             for (n, bytes) in (p..).zip(bytes.chunks(page as usize)) {
                 kept.pages.insert(n, (bytes.into(), now));
@@ -700,7 +762,7 @@ impl Bytes for Http {
             }
             drop(kept);
             if at < end_from {
-                bytes.extend(self.fetch(at, end_from)?.0);
+                bytes.extend(self.fetch(at, end_from)?);
             }
             let mut kept = self.kept();
             let (head, rest) = buf.split_at_mut(bytes.len());
@@ -887,12 +949,6 @@ fn header_of(res: &Response<Body>, name: header::HeaderName) -> Option<String> {
     res.headers().get(name)?.to_str().ok().map(str::to_owned)
 }
 
-/// What `If-Range` may carry from `res`: a strong ETag, else Last-Modified.
-fn validator(res: &Response<Body>) -> Option<String> {
-    let etag = header_of(res, header::ETAG).filter(|e| !e.starts_with("W/"));
-    etag.or_else(|| header_of(res, header::LAST_MODIFIED))
-}
-
 /// The name of the file at `url`, as the viewer says it: its address's last part, its escapes
 /// undone, or the address itself where it has no last part.
 pub fn name_of_address(url: &str) -> String {
@@ -938,7 +994,6 @@ pub(crate) mod tests {
     pub struct Asked {
         pub path: String,
         pub range: Option<String>,
-        pub if_range: Option<String>,
     }
 
     /// What the test server answers: a head and a body, written as they are, or nothing while
@@ -1016,10 +1071,8 @@ pub(crate) mod tests {
                             first = false;
                         } else if let Some((name, value)) = text.split_once(':') {
                             let value = Some(value.trim().to_owned());
-                            match name.to_ascii_lowercase().as_str() {
-                                "range" => request.range = value,
-                                "if-range" => request.if_range = value,
-                                _ => {}
+                            if name.eq_ignore_ascii_case("range") {
+                                request.range = value;
                             }
                         }
                     }
@@ -1079,7 +1132,7 @@ pub(crate) mod tests {
     }
 
     /// `file`'s answer to `asked` from a server that keeps to RFC 9110: a 206 for the range,
-    /// with `etag`, or the whole file where `If-Range` names another version.
+    /// with `etag`.
     pub fn ranged(file: &[u8], asked: &Asked, etag: &str) -> Reply {
         let size = file.len() as u64;
         let tagged = ("ETag", etag.to_owned());
@@ -1090,9 +1143,6 @@ pub(crate) mod tests {
             ),
             body: file.to_vec(),
         };
-        if asked.if_range.as_deref().is_some_and(|v| v != etag) {
-            return whole();
-        }
         let Some(range) = &asked.range else {
             return whole();
         };
@@ -1249,8 +1299,7 @@ pub(crate) mod tests {
     }
 
     /// The first request asks for the file's last 32 KiB, which gives its size; a read is served
-    /// from what was kept or by pages, every byte as the file holds it; every later request
-    /// carries `If-Range` with the first answer's ETag.
+    /// from what was kept or by pages, every byte as the file holds it.
     #[test]
     fn an_honest_server_answers_every_read_as_the_file_holds() {
         let file = noise((1 << 20) + 12_345);
@@ -1262,7 +1311,6 @@ pub(crate) mod tests {
         assert_eq!(http.name(), "f.tickwave");
         assert_eq!(http.url(), server.url("/f.tickwave"));
         assert_eq!(ranges(&server), ["bytes=-32768"]);
-        assert_eq!(server.asked()[0].if_range, None);
         for (from, n) in [
             (0, 8),
             (100_000, 70_000),
@@ -1276,7 +1324,6 @@ pub(crate) mod tests {
                 "{from} + {n}"
             );
         }
-        let asked = server.asked();
         assert_eq!(
             ranges(&server),
             [
@@ -1285,12 +1332,6 @@ pub(crate) mod tests {
                 "bytes=65536-196607",
                 "bytes=983040-1028152"
             ]
-        );
-        assert!(
-            asked[1..]
-                .iter()
-                .all(|a| a.if_range.as_deref() == Some(TAG)),
-            "{asked:?}"
         );
         let counts = server.counts();
         read(&http, 120_000, 1000).unwrap();
@@ -1752,11 +1793,11 @@ pub(crate) mod tests {
         for (range, said) in [
             (
                 "bytes 1-999/1000",
-                "f.tickwave: asked for the last 32768 bytes, got bytes 1-999/1000",
+                "f.tickwave: asked for bytes 0 to 999, got bytes 1-999/1000",
             ),
             (
                 "bytes 0-998/1000",
-                "f.tickwave: asked for the last 32768 bytes, got bytes 0-998/1000",
+                "f.tickwave: asked for bytes 0 to 999, got bytes 0-998/1000",
             ),
         ] {
             let server = tail(range);
@@ -1842,81 +1883,105 @@ pub(crate) mod tests {
         }
     }
 
-    /// `If-Range` carries a strong ETag, else Last-Modified, never a weak ETag, which RFC 9110
-    /// forbids there.
-    #[test]
-    fn if_range_carries_a_strong_validator_only() {
-        let spools = tempfile::tempdir().unwrap();
-        let date = "Wed, 09 Dec 2026 10:00:00 GMT";
-        for (etag, said) in [("\"s\"", "\"s\""), ("W/\"w\"", date)] {
-            let file = noise(100_000);
-            let server = serve(move |asked| {
-                // What the reader sends is what's checked here, not what the server makes of it.
-                let asked = Asked {
-                    if_range: None,
-                    ..asked.clone()
-                };
-                match ranged(&file, &asked, etag) {
-                    Reply::Answer { head, body } => Reply::Answer {
-                        head: head
-                            .replace("\r\n\r\n", &format!("\r\nLast-Modified: {date}\r\n\r\n")),
-                        body,
-                    },
-                    silent => silent,
-                }
-            });
-            let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
-            read(&http, 0, 8).unwrap();
-            assert_eq!(server.asked()[1].if_range.as_deref(), Some(said), "{etag}");
+    const CHANGED: &str = "f.tickwave changed on the server while it was read: open it again";
+    const DATES: [&str; 2] = [
+        "Wed, 09 Dec 2026 10:00:00 GMT",
+        "Thu, 10 Dec 2026 10:00:00 GMT",
+    ];
+
+    /// `reply` with the ETag and the date given, in place of what it says of either.
+    fn under(reply: Reply, etag: Option<&str>, modified: Option<&str>) -> Reply {
+        let Reply::Answer { head, body } = reply else {
+            return reply;
+        };
+        let mut lines: Vec<String> = (head.trim_end().split("\r\n"))
+            .filter(|line| !line.starts_with("ETag: "))
+            .map(str::to_owned)
+            .collect();
+        lines.extend(etag.map(|etag| format!("ETag: {etag}")));
+        lines.extend(modified.map(|date| format!("Last-Modified: {date}")));
+        Reply::Answer {
+            head: lines.join("\r\n") + "\r\n\r\n",
+            body,
         }
     }
 
-    /// A file replaced on the server while it is read is refused: by its size where the server
-    /// sent no validator, and by the 200 its `If-Range` brings back where it did.
+    /// A file replaced on the server while it is read is refused, whatever its answers show of a
+    /// version, a longer or a shorter one where they show nothing, one that no longer reaches the
+    /// bytes asked for too.
     #[test]
     fn a_file_replaced_while_it_is_read_is_refused() {
         let spools = tempfile::tempdir().unwrap();
-        let (old, new) = (noise(200_000), noise(210_000));
-        let by_size = {
-            let (old, new) = (old.clone(), new.clone());
-            serve(move |asked| {
-                let mut asked = asked.clone();
-                asked.if_range = None;
-                let (file, tag) = if is_tail(&asked) {
-                    (&old, "")
-                } else {
-                    (&new, "")
-                };
-                match ranged(file, &asked, tag) {
-                    Reply::Answer { head, body } => Reply::Answer {
-                        head: head.replace("ETag: \r\n", ""),
-                        body,
-                    },
-                    silent => silent,
+        let old = noise(200_000);
+        let same_size = |b: u8| (old.iter()).map(|x| x ^ b).collect::<Vec<u8>>();
+        let shown: [[(Option<&'static str>, Option<&'static str>); 2]; 5] = [
+            [(Some("\"a\""), None), (Some("\"b\""), None)],
+            [(Some("W/\"a\""), None), (Some("W/\"b\""), None)],
+            [(None, Some(DATES[0])), (None, Some(DATES[1]))],
+            [
+                (Some("W/\"a\""), Some(DATES[0])),
+                (Some("W/\"a\""), Some(DATES[1])),
+            ],
+            [(None, None), (None, None)],
+        ];
+        for [before, after] in shown {
+            for new in [same_size(1), noise(210_000), noise(90_000)] {
+                if before == after && new.len() == old.len() {
+                    continue;
                 }
-            })
-        };
-        let http = open(&by_size.url("/f.tickwave"), options(spools.path())).unwrap();
-        assert!(http.versions().known.is_empty());
-        let err = read(&http, 0, 8).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "f.tickwave changed on the server while it was read: open it again"
-        );
-        let by_tag = serve(move |asked| {
-            if is_tail(asked) {
-                ranged(&old, asked, TAG)
-            } else {
-                ranged(&new, asked, "\"v2\"")
+                let what = format!("{before:?} {}", new.len());
+                let old = old.clone();
+                let server = serve(move |asked| {
+                    let (file, (etag, modified)) = if is_tail(asked) {
+                        (&old, before)
+                    } else {
+                        (&new, after)
+                    };
+                    under(ranged(file, asked, TAG), etag, modified)
+                });
+                let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+                for at in [0, 131_072] {
+                    let err = read(&http, at, 8).unwrap_err();
+                    assert_eq!(err.to_string(), CHANGED, "{what}, at {at}");
+                }
             }
+        }
+    }
+
+    /// A server whose first answer shows nothing of a version is held to what a later one shows.
+    #[test]
+    fn a_version_shown_later_is_held_to() {
+        let file = noise(400_000);
+        let other: Vec<u8> = file.iter().map(|b| !b).collect();
+        let spools = tempfile::tempdir().unwrap();
+        let old = file.clone();
+        let server = serve(move |asked| match asked.range.as_deref() {
+            Some("bytes=-32768") => under(ranged(&old, asked, TAG), None, None),
+            Some("bytes=0-65535") => under(ranged(&old, asked, TAG), None, Some(DATES[0])),
+            _ => under(ranged(&other, asked, TAG), None, Some(DATES[1])),
         });
-        let http = open(&by_tag.url("/f.tickwave"), options(spools.path())).unwrap();
-        let err = read(&http, 0, 8).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "f.tickwave changed on the server while it was read: open it again"
-        );
-        assert_eq!(by_tag.asked()[1].if_range.as_deref(), Some(TAG));
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        assert_eq!(read(&http, 0, 8).unwrap(), file[..8]);
+        assert_eq!(read(&http, 200_000, 8).unwrap_err().to_string(), CHANGED);
+    }
+
+    /// A server that takes a read from the end for one from the start: the file's end is read by
+    /// its offsets.
+    #[test]
+    fn an_end_that_comes_from_the_start_is_read_by_its_offsets() {
+        let file = noise(200_000);
+        let spools = tempfile::tempdir().unwrap();
+        let served = file.clone();
+        let server = serve(move |asked| {
+            let mut asked = asked.clone();
+            if is_tail(&asked) {
+                asked.range = Some("bytes=0-32768".into());
+            }
+            ranged(&served, &asked, TAG)
+        });
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        assert_eq!(read(&http, 199_000, 1000).unwrap(), file[199_000..]);
+        assert_eq!(ranges(&server), ["bytes=-32768", "bytes=167232-199999"]);
     }
 
     /// A server that answers as RFC 9110 says with the file and the ETag `now` holds.
@@ -1942,24 +2007,144 @@ pub(crate) mod tests {
         assert_eq!(read(&http, 200_000, 8).unwrap(), file[200_000..200_008]);
         now.lock().unwrap().1 = TAG;
         assert_eq!(read(&http, 100_000, 8).unwrap(), file[100_000..100_008]);
-        let asked: Vec<_> = (server.asked().into_iter())
-            .map(|a| (a.range.unwrap(), a.if_range))
-            .collect();
-        let asked: Vec<_> = (asked.iter())
-            .map(|(range, tag)| (range.as_str(), tag.as_deref()))
-            .collect();
         assert_eq!(
-            asked,
+            ranges(&server),
             [
-                ("bytes=-32768", None),
-                ("bytes=0-65535", Some(TAG)),
-                ("bytes=367232-399999", None),
-                ("bytes=0-65535", Some("\"v2\"")),
-                ("bytes=196608-262143", Some("\"v2\"")),
-                ("bytes=65536-131071", Some("\"v2\"")),
-                ("bytes=65536-131071", Some(TAG)),
+                "bytes=-32768",
+                "bytes=0-65535",
+                "bytes=367232-399999",
+                "bytes=196608-262143",
+                "bytes=65536-131071",
             ]
         );
+    }
+
+    /// Numbers no two runs of which repeat soon, the same for each `seed`.
+    fn random(seed: u64) -> impl FnMut(u64) -> u64 {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        move |below| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 16) % below
+        }
+    }
+
+    /// Copies on several machines, each under its own ETag and date, are read on, whichever
+    /// machine answers.
+    #[test]
+    fn copies_on_several_machines_are_read_on() {
+        let file = noise(1_000_000);
+        let spools = tempfile::tempdir().unwrap();
+        for seed in 0..30 {
+            let served = file.clone();
+            let machine = Mutex::new(random(seed + 1));
+            let server = serve(move |asked| {
+                let i = machine.lock().unwrap()(4);
+                let tag = format!("\"{i}\"");
+                let date = format!("Wed, 09 Dec 2026 10:00:0{i} GMT");
+                under(ranged(&served, asked, TAG), Some(&tag), Some(&date))
+            });
+            let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+            for at in (0..900_000).step_by(65_536) {
+                let got = read(&http, at, 8).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+                assert_eq!(got, file[at as usize..][..8], "seed {seed}");
+            }
+        }
+    }
+
+    /// While one machine of several has another file of the size, a read brings the first file's
+    /// bytes or is refused.
+    #[test]
+    fn no_read_mixes_the_files_of_several_machines() {
+        let file = noise(400_000);
+        let other: Vec<u8> = file.iter().map(|b| !b).collect();
+        let spools = tempfile::tempdir().unwrap();
+        let (mut read_on, mut refused) = (0, 0);
+        for seed in 0..60 {
+            let (old, new) = (file.clone(), other.clone());
+            let machine = Mutex::new(random(seed + 1));
+            let server = serve(move |asked| {
+                let i = if is_tail(asked) {
+                    0
+                } else {
+                    machine.lock().unwrap()(3)
+                };
+                let served = if i == 2 { &new } else { &old };
+                ranged(served, asked, &format!("\"{i}\""))
+            });
+            let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+            for at in (0..360_000).step_by(65_536) {
+                match read(&http, at, 8) {
+                    Ok(got) => {
+                        assert_eq!(got, file[at as usize..][..8], "seed {seed}");
+                        read_on += 1;
+                    }
+                    Err(e) => {
+                        assert_eq!(e.to_string(), CHANGED);
+                        refused += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            read_on > 50 && refused > 50,
+            "{read_on} read, {refused} refused"
+        );
+    }
+
+    /// The end of a file of 400,000 bytes, as a read that settles a version asks for it.
+    const END: &str = "bytes=367232-399999";
+
+    /// A machine with another file is found out by the last of the looks at the file's end, where
+    /// none before came from it.
+    #[test]
+    fn the_last_look_at_the_end_can_tell_another_file() {
+        let file = noise(400_000);
+        let other: Vec<u8> = file.iter().map(|b| !b).collect();
+        let spools = tempfile::tempdir().unwrap();
+        let old = file.clone();
+        let looks = AtomicU64::new(0);
+        let server = serve(move |asked| {
+            let old_one = is_tail(asked)
+                || asked.range.as_deref() == Some(END)
+                    && looks.fetch_add(1, Ordering::SeqCst) + 1 < ROUNDS as u64;
+            if old_one {
+                ranged(&old, asked, TAG)
+            } else {
+                ranged(&other, asked, "\"v2\"")
+            }
+        });
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        assert_eq!(read(&http, 0, 8).unwrap_err().to_string(), CHANGED);
+        assert_eq!(ranges(&server).iter().filter(|r| *r == END).count(), 12);
+    }
+
+    /// Under an ETag that never repeats a file is read on, each read by one look at its end, until
+    /// another takes its place. From then on no end makes up for an unknown version.
+    #[test]
+    fn a_file_under_an_etag_that_never_repeats_is_read_on_until_it_is_replaced() {
+        let file = noise(400_000);
+        let spools = tempfile::tempdir().unwrap();
+        // What pages come from, and the file's end.
+        let now = Arc::new(Mutex::new([file.clone(), file.clone()]));
+        let served = Arc::clone(&now);
+        let n = AtomicU64::new(0);
+        let server = serve(move |asked| {
+            let tag = format!("\"{}\"", n.fetch_add(1, Ordering::SeqCst));
+            let end = is_tail(asked) || asked.range.as_deref() == Some(END);
+            ranged(&served.lock().unwrap()[usize::from(end)], asked, &tag)
+        });
+        let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
+        assert_eq!(read(&http, 0, 8).unwrap(), file[..8]);
+        let before = server.counts().0;
+        assert_eq!(read(&http, 200_000, 8).unwrap(), file[200_000..200_008]);
+        assert_eq!(ranges(&server)[before..], ["bytes=196608-262143", END]);
+        let other: Vec<u8> = file.iter().map(|b| !b).collect();
+        for end in [other.clone(), file] {
+            *now.lock().unwrap() = [other.clone(), end];
+            assert_eq!(read(&http, 100_000, 8).unwrap_err().to_string(), CHANGED);
+        }
     }
 
     /// Reads that meet the new version at once ask for the file's end once between them.
@@ -2001,10 +2186,7 @@ pub(crate) mod tests {
         let http = open(&server.url("/f.tickwave"), options(spools.path())).unwrap();
         *now.lock().unwrap() = (other, "\"v2\"");
         for _ in 0..2 {
-            assert_eq!(
-                read(&http, 0, 8).unwrap_err().to_string(),
-                "f.tickwave changed on the server while it was read: open it again"
-            );
+            assert_eq!(read(&http, 0, 8).unwrap_err().to_string(), CHANGED);
         }
         assert_eq!(
             ranges(&server),
@@ -2096,7 +2278,6 @@ pub(crate) mod tests {
         assert_eq!(ranges(&server), ["bytes=-32768", "bytes=0-999"]);
         assert!(read(&http, 0, 1000).unwrap() == file);
         assert_eq!(server.counts().0, 2, "kept");
-        assert_eq!(http.versions().known, [TAG]);
         // A 416 that says the file is longer than the first request: its end, as asked.
         let longer = noise(100_000);
         let server = pages(longer.clone());
@@ -2121,10 +2302,9 @@ pub(crate) mod tests {
                 ranged(&[], asked, TAG)
             }
         });
-        let url = huge.url("/f.tickwave");
         assert_eq!(
-            refusal(open(&url, options(spools.path()))),
-            format!("{url}: HTTP 416")
+            refusal(open(&huge.url("/f.tickwave"), options(spools.path()))),
+            CHANGED
         );
         assert_eq!(
             ranges(&huge)[1],
