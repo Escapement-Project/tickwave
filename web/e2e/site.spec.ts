@@ -328,7 +328,9 @@ test.describe("the viewer", () => {
     });
     await page.goto(`${SITE}open.html?src=fixtures/cut-off.tickwave`);
     await expect(page.locator("#problem")).toHaveText("fixtures/cut-off.tickwave is a tickwave recording cut off before its end, or still being written. The command tickwave repair finishes it.");
-    expect(ranges).toEqual(["bytes=-32768", "bytes=0-7"]);
+    // Twice, the second time past the browser's cache, which can hold part of an older file.
+    const open = ["bytes=-32768", "bytes=0-7"];
+    expect(ranges).toEqual([...open, ...open]);
   });
 
   test("says a file that is not a recording isn't one, and one that is neither recording nor capture is nothing to open", async ({ page }) => {

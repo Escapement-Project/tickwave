@@ -4,7 +4,10 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Counts, Host, HostOptions, InputSpec, Observed, Source, Span, Tick, name,
+    Bound, Counts, Definition, FieldId, FieldType, Host, HostOptions, InputSpec, Item, KindDecl,
+    KindId, Observed, Schema, Source, Span, Tick, Value,
+    contract::{Cut, Edge, EdgeDecoder, Out, Val, run},
+    field, name,
     wire::{BindWire, WireSource},
 };
 use escapement_tickwave_decoders::{adiv5, swd};
@@ -455,4 +458,134 @@ fn a_live_recordings_window_ends_where_it_is_settled_and_its_input_has_no_end_ye
         got.events, want.events,
         "the finished recording's, up to there"
     );
+}
+
+/// Gives an item for each edge: which lines changed at it, and their levels after it.
+struct Edges;
+
+impl EdgeDecoder for Edges {
+    type State = ();
+
+    fn definition() -> Definition {
+        let word = |n| field(n, FieldType::Word { bits: 2 });
+        let edge = KindDecl::new("edge").with_fields(vec![word("changed"), word("after")]);
+        Definition::new("edges", 1, Schema::new(vec![edge])).with_ports(["a", "b"])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn edge(&self, (): &mut (), e: &Edge, out: &mut Out<'_>) {
+        let both = |f: &dyn Fn(u8) -> bool| Val::Word(u64::from(f(0)) | u64::from(f(1)) << 1);
+        let mut item = out.item(KindId(0), e.at);
+        item.set(FieldId(0), both(&|line| e.changed(line)));
+        item.set(FieldId(1), both(&|line| e.after(line)));
+        item.close(e.at);
+    }
+
+    fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+        None
+    }
+
+    fn holds(&self, (): &()) -> Option<Tick> {
+        None
+    }
+}
+
+/// The rule that an edge follows: a tick's changes come port by port, the lowest first and each
+/// port's in order, and an edge takes them until a line would change twice. The channels may be
+/// bound the other way round, a tick may lie where a block ends, and a read may end anywhere.
+#[test]
+fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
+    let never = AtomicBool::new(false);
+    let mut shared = 0;
+    for seed in 0..40 {
+        let mut r = fastrand::Rng::with_seed(seed);
+        let mut line = || {
+            let mut t = 0;
+            let edges = (0..200).map(|_| {
+                t += [0, 0, 1, 1, 2, 9][r.usize(..6)];
+                t + 1
+            });
+            Line {
+                edges: edges.collect(),
+                ..Line::default()
+            }
+        };
+        let lines = vec![line(), line()];
+        let end = lines.iter().flat_map(|l| &l.edges).max().unwrap() + 5;
+        let w = Wires {
+            lines,
+            end,
+            reversed: false,
+        };
+        let rec = open(recording(&w));
+        for ports in [[0, 1], [1, 0]] {
+            let mut events = vec![];
+            for (port, &c) in (0..).zip(&ports) {
+                let edges = w.lines[c].edges.iter().zip(0..);
+                events.extend(edges.map(|(&at, k)| Observed::Edge {
+                    at,
+                    port,
+                    level: k % 2 == 0,
+                }));
+            }
+            // Each port's stay in their order.
+            events.sort_by_key(Observed::at);
+            let mut source = WireSource::new(rec.clone(), ports.to_vec()).unwrap();
+            let mut read = vec![];
+            let mut from = 1;
+            while from < end {
+                let most = r.usize(1..40);
+                let w = source.window(from, end, most, &never).unwrap().unwrap();
+                read.extend(
+                    w.events
+                        .into_iter()
+                        .filter(|e| matches!(e, Observed::Edge { .. })),
+                );
+                from = w.upto;
+            }
+            assert_eq!(read, events, "seed {seed}, {ports:?}");
+
+            let mut want: Vec<(Tick, u64, u64)> = vec![];
+            let mut levels = 0;
+            for e in &events {
+                let &Observed::Edge { at, port, level } = e else {
+                    continue;
+                };
+                let bit = 1 << port;
+                levels = levels & !bit | u64::from(level) << port;
+                match want.last_mut().filter(|e| e.0 == at && e.1 & bit == 0) {
+                    Some(e) => (e.1, e.2) = (e.1 | bit, levels),
+                    None => want.push((at, bit, levels)),
+                }
+                shared += usize::from(want.last().is_some_and(|e| e.1 == 3));
+            }
+            let mut h = Host::default();
+            let source = Box::new(WireSource::new(rec.clone(), ports.to_vec()).unwrap());
+            let input = InputSpec::Wire {
+                source,
+                local: None,
+            };
+            let def = Arc::new(Edges::definition());
+            let makes = run::edges::<Edges>();
+            let a = h
+                .add(name("edges"), def, input, makes.factory, &[], all())
+                .unwrap();
+            h.run_until(|_| false).unwrap();
+            let word = |i: &Item, f| match i.field(FieldId(f)).map(|f| &f.value) {
+                Some(Value::Word { value, .. }) => *value,
+                v => panic!("{v:?}"),
+            };
+            let items = h.store(a).items().values();
+            let got: Vec<_> = items
+                .map(|i| (i.id.anchor, word(i, 0), word(i, 1)))
+                .collect();
+            assert_eq!(got, want, "seed {seed}, {ports:?}");
+        }
+    }
+    assert!(shared > 1000, "{shared} edges of both lines");
 }

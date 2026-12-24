@@ -156,10 +156,32 @@ opened once, in one worker that holds the WASM module.
   samples, the row is shaded and the trace breaks: between runs, before the first sample and after
   the last. A pause only breaks it. A view spans the samples lost at either end. A derived channel,
   such as power from current and voltage, reads as an analog channel after the stored ones.
-- A server that answers 200 instead of 206 has sent the whole file. It's kept, and every later
-  read is served from it.
+- An answer of 200 instead of 206 has the whole file. Chromium can bring one about by itself, where
+  its cache holds part of an older version. So the worker stops one longer than 32 KiB and asks
+  again, past the browser's cache. A file sent whole again is kept, and every later read is served
+  from it.
 - A 206 with a `Content-Encoding` is refused, because its ranges count bytes of the compressed
   stream.
+- An answer from another file than the one read is refused (`TickwaveChanged`). What tells the two
+  apart is the file's size and its end, whose footer names the content. An `ETag` or a
+  `Last-Modified` only says that the file may have changed: GitHub Pages gives every file new ones
+  with each publish, and copies on several servers behind one address each have their own. So where
+  an answer comes under a version the worker hasn't met, it reads the file's end again. The same
+  bytes make the version they came under a known one. If that isn't the answer's, the worker asks
+  for both again. After twelve such tries it takes it that no version comes twice there, and accepts
+  an answer if the end read after it is the same. The native viewer follows the same rule
+  (`crates/viewer/src/http.rs`).
+- After a refusal the worker renews the browser's cache, so that reloading the page reads the new
+  file alone. A sidecar is asked for anew at each open, since the browser's copy can belong to the
+  recording that was replaced.
+- A recording that doesn't open though the server answered, as one that seems cut off, is opened
+  again, once, past the browser's cache, which can hold part of an older file.
+- A request with no answer after 5 s goes out a second time, past the browser's cache, and the first
+  answer of the two is taken. Chromium holds a request for an address until the one before it is
+  answered, so one lost request would hold up those after it. A read that has brought nothing for
+  30 s fails, as the native viewer's does, and the next request for its span reads it afresh.
+- An address on the page's own site can lead to a recording on another site. A read from the end
+  then fails, as it takes a preflight, and the file is read from its start, as any on another site.
 - A local file reads through `File.slice`.
 - The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
   and index pages, in one cache that lets go of the least recently used first, whichever
@@ -197,11 +219,12 @@ files it includes, each by its name beside that file, while the recording's foot
 resolves them with the Rust core once both are in. Without the attribute, a recording with a bundled
 sidecar uses that, read from the file when a view first asks for it. A view draws before its
 annotations come, with room kept for their lane, and once they've come, a lane with none on the
-channels shown says so. A sidecar's problems go to the console and to a short notice in the element, and the recording
-still draws. A sidecar of a later minor version than this reader knows (ANNOTATIONS.md,
-"Versions") reads as far as this reader can, and what it leaves out goes to the console and to the
-notice too, without a `tickwave-error`. A notice shows a problem before a note. A notice goes with
-its cause, so a new recording or sidecar starts without the last one's.
+channels shown says so. A sidecar's problems go to the console and to a short notice in the element,
+and the recording still draws. Past 100 of them, the console gets the rest in one message. A sidecar
+of a later minor version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this
+reader can, and what it leaves out goes to the console and to the notice too, without a
+`tickwave-error`. A notice shows a problem before a note. A notice goes with its cause, so a new
+recording or sidecar starts without the last one's.
 
 Resolved annotations keep the sidecar's order: the hand-written file's, then each included file's.
 That order says which kind a view steps through first, while the lane and the stepping sort by time
@@ -363,6 +386,15 @@ another site needs that site to send `Access-Control-Allow-Origin`, as GitHub Pa
 decoder then asks for the whole file, and stops the read once the answer gives the file's size, so
 a recording larger than the first read, 32 KiB by default, takes one more request to open.
 
+When a recording is replaced on its server while a page shows it, the page stops reading it, and the
+element's notice says to reload the page. The page looks into it where an answer shows another size,
+`ETag` or `Last-Modified` than before. For a recording on another site, a browser shows the page
+only `Last-Modified`, unless that site also sends
+`Access-Control-Expose-Headers: Content-Range, ETag`. If it sends no date and exposes neither, a
+recording of any size can take another's place there without the page noticing, and the view can
+draw the new one's samples beside the old one's. A recording published again as it was stays
+readable, and so does one with copies on several servers, each with an `ETag` and a date of its own.
+
 A page that shows a closed view can write the view's title and facts into it. The view then lays
 out before `tickwave.js` has loaded, and keeps its height once it has:
 
@@ -397,8 +429,9 @@ compares the two, taking any run of spaces as one, and warns in the console of e
 Where the page names no channels and the recording has a sidecar, named or bundled, the facts count
 the channels its stored view names. So the view reads that first, and only then fills in its own
 facts, compares, and sends its summary. A sidecar that doesn't read leaves the facts on every
-channel. `summary` and the `tickwave-summary` event say that the view has compared, so a page's
-check can tell a match from a view whose footer never came.
+channel. The view shows the first 1,000 characters of a longer title. `summary` gives it whole.
+`summary` and the `tickwave-summary` event say that the view has compared, so a page's check can
+tell a match from a view whose footer never came.
 
 | Attribute | Means |
 |---|---|
@@ -529,7 +562,9 @@ label gives them too, with the pulse's level.
 A pulse's edges can lie far past what the row has read, as on a quiet line zoomed in close. Once
 the pointer rests, the view finds them through the overview, and reads just those. Moving within
 the pulse lets the search go on, and once they're found, the pulse reads at once anywhere in it.
-Where one pixel holds several edges, the label asks for a closer look.
+Where one pixel holds several edges, the label gives their count and how much of the pixel's time
+was high, and asks for a closer look. Read from the overview, it leaves the time high out where the
+pixel meets a gap, or an end of the channel's data. In a pause, an analog channel has no label.
 
 The label sits beside the row it reads, towards the middle of the rows, so it never covers the wave
 there, and the row is washed and its name drawn in ink. A measured pulse's label is centred under
@@ -556,11 +591,12 @@ edge within 6 pixels on the row clicked. A click on the annotation lane, between
 cursor too, on no row's edges.
 
 The readout gives both cursors' times, the interval between them, and each analog channel's value
-at each. That value is the last sample at or before the cursor, to the digit one code step carries,
-and where the recording gives the channel no unit, its line says "no unit". The readout also gives
-each digital channel's pulse at cursor A, with the figures the pointer gives. With B placed, it
-gives each digital channel's periods between the cursors, with the figures a selection gives for
-one channel (below). From the view's first layout, the readout keeps room for cursor A's line, with
+at each. That value is the sample whose time holds the cursor, to the digit one code step carries.
+Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
+the recording gives the channel no unit, its line says "no unit". The readout also gives each
+digital channel's pulse at cursor A, with the figures the pointer gives. With B placed, it gives
+each digital channel's periods between the cursors, with the figures a selection gives for one
+channel (below). From the view's first layout, the readout keeps room for cursor A's line, with
 Clear and a tap's words. The lines a cursor or a selection adds under it grow the readout the first
 time they come, and it keeps the most it has been, so after that no readout, and no Clear, moves
 anything under the view. In a view the page gives a height, that first line comes out of the plot's.
@@ -580,7 +616,9 @@ so their memory grows with how many different periods the span holds, not with h
 holds. Past 2,097,152 distinct periods, far more than a clock's, the count, minimum and maximum
 stay exact. But the median is null (the readout shows a dash in its place), and the running clock
 is the mean of every period, the pauses included, and the note says so. `tickwave-select`'s
-`periods` carries the same figures.
+`periods` carries the same figures. Its `min`, `median`, `max` and `span` are in the recording's
+ticks, and need not be whole: a period is a whole number of its source's ticks, and in a merged or
+stretched recording one of those may not last a whole number of the recording's.
 
 The stepper at the toolbar's end, a dropdown of kinds, ‹, a count and ›, steps through one kind of
 annotation, as "3 of 16". It starts with the kind of the annotation the view opened at, or else the
@@ -927,7 +965,7 @@ and again as it ends, not each count between, and the keys.
 |---|---|
 | `tickwave-open` | the view opens: `{src}` |
 | `tickwave-window` | the span shown changes: `{start, end}` |
-| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel |
+| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole |
 | `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
@@ -1210,16 +1248,29 @@ and fall back to system colours on a page without them:
 | `--tickwave-panel-lines` | the most lines a view's panel takes under its tabs while it is under the rows, its content's own height under that: a whole number, 24 where it is unset or not one. Read again each time the view resizes, so a media or container query that changes it takes effect then |
 | `--tickwave-panel-beside` | the view's width from which its panel opens beside the rows rather than under them: any CSS length, `1200px` where it is unset. `none`, or a length past any view's width, keeps the panel under the rows. Compared with the view's own width, never the window's, and read again each time the view resizes |
 
-A digital row reads at most 2,097,152 edges for a view: the view's, and a view's width either side.
-Where the overview it holds can't rule more out, it counts them from the recording's index first.
-Where those hold more, as a burst far busier than the rest of a long capture can, the row draws its
-finest overview level, each bucket across the columns it spans, until the view narrows enough.
+A digital row reads at most 2,097,152 edges for a view, and an analog row as many samples: the
+view's, and a view's width either side. Where the overview a digital row holds can't rule more out,
+it counts them from the recording's index first. Where those hold more, as a burst far busier than
+the rest of a long capture can, or an analog channel whose finest overview level is coarse, the row
+draws its finest overview level, each bucket across the columns it spans, until the view narrows
+enough. Between them, a plot's rows hold at most 33,554,432 edges and samples, those kept from the
+views before included. Where they want more, the rows that want the most draw their finest level too,
+and rows that want alike draw alike. A row draws what it held until its new read lands, so for that
+long the plot can hold the last view's as well.
+
+A plot is one canvas, and browsers draw one only up to a size: Chromium's limits are 65,535 pixels a
+side and 268,435,456 in all. Where the rows don't fit at the screen's pixel ratio, the plot draws at
+1. Where they don't fit at 1 either, it draws the first that do: some 800 analog rows, or 2,300
+digital ones, at their usual heights. The element's notice then says "This view shows the first 2,339
+of 4,096 rows." The rows left out read nothing, and the readouts leave them out too. `channels` picks
+others.
 
 While a zoom's finer data loads, a row draws the coarser data it has, and where that data shows a
 change it can't place yet, the row draws it in the trace's colour, faded. A read still going after
 5 s puts "Still loading" in the element's notice until it lands. A read that fails puts "Data did
 not load" there, with the cause, and the stretch stays faded. The row asks again when the view next
-redraws, 3 s or more later, and the notice goes once the read lands.
+redraws, 3 s or more later, and the notice goes once the read lands. The notice says "Still loading"
+of a recording that takes as long to open, too.
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the

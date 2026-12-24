@@ -2,7 +2,7 @@
 // requests; each answer goes back with its arrays transferred, not copied.
 
 import init, { cutOff, footerStart, Recording, setCacheBytes as setModuleBytes } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
-import { FileBytes, HttpBytes, type Bytes } from "./bytes.ts";
+import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts";
 import { beside, isFileName, unescaped } from "../names.ts";
 import { handJson } from "./hand.ts";
 import { Opened, setCacheBytes, type WasmApi } from "./opened.ts";
@@ -23,8 +23,10 @@ async function recording(key: string): Promise<Opened> {
   return r;
 }
 
+/** The text at `url`, as the server has it: a sidecar from the browser's cache can be for the
+ * recording an open one took the place of. */
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
-  const r = await fetch(url, { signal });
+  const r = await patient(fetch)(url, { signal, cache: "no-cache" });
   if (!r.ok) throw new Error(`${unescaped(new URL(url).pathname)}: HTTP ${r.status}`);
   return r.text();
 }
@@ -48,8 +50,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       if (m.cacheBytes) setCacheBytes(m.cacheBytes);
       let r = opened.get(m.key);
       if (!r) {
-        const bytes: Bytes = m.file ? new FileBytes(m.file, m.file.name) : new HttpBytes(m.url!);
-        r = loadApi().then((a) => Opened.open(a, bytes, m.firstRead ?? FIRST_READ, m.maxDecoded));
+        const open = async (bytes: Bytes) => Opened.open(await loadApi(), bytes, m.firstRead ?? FIRST_READ, m.maxDecoded);
+        r = m.file ? open(new FileBytes(m.file, m.file.name)) : openFresh((f) => open(new HttpBytes(m.url!, f)));
         opened.set(m.key, r);
         r.catch(() => opened.delete(m.key));
       }

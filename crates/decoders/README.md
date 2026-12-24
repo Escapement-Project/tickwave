@@ -167,7 +167,9 @@ Under a rate given, `runs at` is the line's own rate, where that differs. It's t
 the item covers whose start is proven and which have no error, by the last fall inside each. It's
 there only where the difference is more than rounding edges to ticks can make. Falls are timed
 against falls, so a line that rises slower than it falls doesn't move it. Both it and a measured
-rate are rounded to the last digit those edges can tell.
+rate are rounded to the last digit those edges can tell. A framing error in a byte whose start is
+proven leaves it out: at that far from the line's own rate, other bytes can be misread with no error
+to show for it.
 
 With `measure` on, the setting `baud` isn't used, and the rate comes from the line. A low lasts a
 whole number of bits, so each low, over each number of bits a frame allows, may give the bit. The

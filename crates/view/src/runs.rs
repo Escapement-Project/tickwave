@@ -88,14 +88,22 @@ pub fn index_at_or_after(runs: &Runs, tick: f64) -> u64 {
     first_past(runs, tick, false)
 }
 
-/// The index of the last sample at or before axis tick `tick`: the value a cursor there reads.
-/// None before the first sample or at or past `end`, the end of the channel's data, an axis tick.
+/// The index of the last sample at or before axis tick `tick`, whose time may have ended before it
+/// (`sample_holding`). None before the first sample or at or past `end`, the end of the channel's
+/// data, an axis tick.
 pub fn sample_at_or_before(runs: &Runs, end: i64, tick: f64) -> Option<u64> {
     if tick < runs.start() as f64 || tick >= end as f64 || runs.count == 0 {
         return None;
     }
     let after = first_past(runs, tick, true);
     Some(after.checked_sub(1)?.min(runs.count - 1))
+}
+
+/// The index of the sample whose time holds axis tick `tick` (FORMAT.md, "Gaps"): the value a
+/// cursor there reads. None where samples were lost or the instrument paused, or outside the
+/// channel's data, which ends at `end`.
+pub fn sample_holding(runs: &Runs, end: i64, tick: f64) -> Option<u64> {
+    sample_at_or_before(runs, end, tick).filter(|&i| tick < place_after(runs, i) as f64)
 }
 
 /// The first sample whose axis tick reaches `tick` (passes it, where `strict`), `count` where none

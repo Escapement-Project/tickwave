@@ -1479,20 +1479,27 @@ impl Ladder {
     /// Bucket `b` of level `li` settles: store it, and fold it into the next level.
     fn push_one(&mut self, li: usize, b: u64, value: &Value) {
         self.store(li, value);
+        self.fold_up(li, b, 1, value);
+    }
+
+    /// Buckets `b..b + n` of level `li`, children of one bucket of the next, fold into it as
+    /// `value`, theirs together. It settles with its last child, as a level's block settles once
+    /// the channel is known to the block's end.
+    fn fold_up(&mut self, li: usize, b: u64, n: u64, value: &Value) {
         let Some(next) = self.rungs.get_mut(li + 1) else {
             return;
         };
-        let parent = b >> STEP;
-        let done = match &mut next.acc {
-            Some((p, acc)) if *p == parent => {
-                acc.fold(value);
-                None
+        let (_, acc) = match &mut next.acc {
+            Some(open) => {
+                open.1.fold(value);
+                open
             }
-            open => open.replace((parent, *value)),
+            open => open.insert((b >> STEP, *value)),
         };
-        // A child of a later parent: the one before has all its children.
-        if let Some((p, acc)) = done {
-            self.push_one(li + 1, p, &acc);
+        if (b + n).is_multiple_of(1 << STEP) {
+            let whole = *acc;
+            next.acc = None;
+            self.push_one(li + 1, b >> STEP, &whole);
         }
     }
 
@@ -1538,31 +1545,19 @@ impl Ladder {
         for _ in 0..left {
             self.store(li, value);
         }
-        let Some(next) = self.rungs.get_mut(li + 1) else {
+        if li + 1 == self.rungs.len() {
             return;
-        };
-        let (first, last) = (b >> STEP, (b + n - 1) >> STEP);
-        // The parent the run starts in: its earlier children are in `acc`, and the run's children
-        // in it fold in, as many as there are.
-        let in_first = (((first + 1) << STEP).min(b + n)) - b;
-        let done = match &mut next.acc {
-            Some((p, acc)) if *p == first => {
-                acc.fold(&value.times(in_first));
-                None
-            }
-            open => open.replace((first, value.times(in_first))),
-        };
-        if let Some((p, acc)) = done {
-            self.push_one(li + 1, p, &acc);
         }
-        if last > first {
-            let Some((p, acc)) = self.rungs[li + 1].acc.take() else {
-                unreachable!("the run's first parent is open")
-            };
-            self.push_one(li + 1, p, &acc);
-            let whole = value.times(1 << STEP);
-            self.push_quiet(li + 1, first + 1, last - first - 1, &whole);
-            self.rungs[li + 1].acc = Some((last, value.times(b + n - (last << STEP))));
+        // The next level's bucket they start in, then its buckets they fill, then what is left.
+        let end = b + n;
+        let first = end.min(((b >> STEP) + 1) << STEP) - b;
+        self.fold_up(li, b, first, &value.times(first));
+        let b = b + first;
+        let whole = (end - b) >> STEP;
+        self.push_quiet(li + 1, b >> STEP, whole, &value.times(1 << STEP));
+        let rest = end - b - (whole << STEP);
+        if rest > 0 {
+            self.fold_up(li, end - rest, rest, &value.times(rest));
         }
     }
 
@@ -1695,6 +1690,136 @@ fn emit(settled: &mut Vec<Settled>, li: usize, shift: u8, run: Run) {
         n: run.n as u32,
         raw: run.raw,
     });
+}
+
+/// The overview blocks a ladder settles at a step, as a writer does.
+const SETTLE_STEP: usize = 16;
+
+/// Each overview channel's ladder as a reader in order holds a file's overview blocks to it. How
+/// far a channel is known is noted as the records say it, and the ladder settles there as the
+/// file's blocks need it, so a long span's blocks are made a few at a time. Each channel waits on
+/// itself alone, so the channels' blocks can come in any order.
+pub(crate) struct Tracks {
+    tracks: Vec<Track>,
+    /// The bytes of the blocks settled and not taken yet.
+    held: usize,
+}
+
+struct Track {
+    /// None once it ended.
+    ladder: Option<Ladder>,
+    /// How far the channel is known.
+    to: i64,
+    /// Whether the ladder has settled to `to`.
+    reached: bool,
+    /// Where the channel ends, once its last block has: no item comes after.
+    length: Option<i64>,
+    settled: VecDeque<Settled>,
+    /// The strip and the shifts of the levels in blocks, once the ladder ended.
+    end: Option<(Level, Vec<u8>)>,
+}
+
+impl Tracks {
+    /// A checked declaration's, whose channels are all available, `columns` theirs.
+    pub fn of(d: &crate::header::Declaration, columns: &[Column]) -> Self {
+        let track = |(o, &column)| Track {
+            ladder: Some(ladder_of(d, o, column)),
+            to: 0,
+            reached: true,
+            length: None,
+            settled: VecDeque::new(),
+            end: None,
+        };
+        Self {
+            tracks: columns.iter().enumerate().map(track).collect(),
+            held: 0,
+        }
+    }
+
+    /// Channel `o`'s ladder, to take its items; None once `end` has said where it ends.
+    pub fn ladder(&mut self, o: usize) -> Option<&mut Ladder> {
+        let t = &mut self.tracks[o];
+        t.ladder.as_mut().filter(|_| t.length.is_none())
+    }
+
+    /// Channel `o` is known through axis tick `to`.
+    pub fn settle(&mut self, o: usize, to: i64) {
+        let t = &mut self.tracks[o];
+        if t.length.is_none() && to > t.to {
+            t.to = to;
+            t.reached = false;
+        }
+    }
+
+    /// Channel `o` ends at `length`, at or past where it is known; its first end stands.
+    pub fn end(&mut self, o: usize, length: i64) {
+        self.settle(o, length);
+        self.tracks[o].length.get_or_insert(length);
+    }
+
+    /// Where `end` said channel `o` ends.
+    pub fn ends_at(&self, o: usize) -> Option<i64> {
+        self.tracks[o].length
+    }
+
+    /// Channel `o`'s strip and the shifts of its levels in blocks, once its ladder ended.
+    pub fn take_end(&mut self, o: usize) -> Option<(Level, Vec<u8>)> {
+        self.tracks[o].end.take()
+    }
+
+    /// Does what channel `o`'s ladder owes, or a step of it: whether it owed anything.
+    fn step(&mut self, o: usize) -> bool {
+        let t = &mut self.tracks[o];
+        let Some(l) = t.ladder.as_mut() else {
+            return false;
+        };
+        let settled = if !t.reached {
+            t.reached = l.settle_some(t.to, SETTLE_STEP);
+            l.take_settled()
+        } else if let Some(length) = t.length {
+            let end = t.ladder.take().expect("just seen").finish(length);
+            t.end = Some((end.strip, end.levels));
+            end.settled
+        } else {
+            return false;
+        };
+        self.held += settled.iter().map(|s| s.raw.len()).sum::<usize>();
+        t.settled.extend(settled);
+        true
+    }
+
+    /// The next overview block channel `o` settles, in the order a writer writes them.
+    pub fn next(&mut self, o: usize) -> Option<Settled> {
+        while self.tracks[o].settled.is_empty() {
+            if !self.step(o) {
+                return None;
+            }
+        }
+        self.take(o, 0)
+    }
+
+    /// The next overview block channel `o` settles at its level of `shift`, whatever its other
+    /// levels wait for; the bytes held, where those come to more than `HOLD` on the way.
+    pub fn next_of(&mut self, o: usize, shift: u8) -> Result<Option<Settled>, usize> {
+        loop {
+            let waiting = &self.tracks[o].settled;
+            if let Some(i) = waiting.iter().position(|s| s.shift == shift) {
+                return Ok(self.take(o, i));
+            }
+            if self.held > crate::decode::HOLD {
+                return Err(self.held);
+            }
+            if !self.step(o) {
+                return Ok(None);
+            }
+        }
+    }
+
+    fn take(&mut self, o: usize, i: usize) -> Option<Settled> {
+        let s = self.tracks[o].settled.remove(i)?;
+        self.held -= s.raw.len();
+        Some(s)
+    }
 }
 
 /// The most bytes of an operand's samples, in its coding, that wait for the other operand's: a

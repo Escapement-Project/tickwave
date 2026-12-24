@@ -31,6 +31,7 @@ pub struct Case {
     pub setting: u8,
 }
 
+#[derive(Clone)]
 struct Line {
     initial: bool,
     edges: Vec<Tick>,
@@ -77,7 +78,8 @@ impl Line {
 
 /// The lines as a source, its observations at one tick in port order or in reverse, and the line
 /// of port `without` not read.
-struct Wires {
+#[derive(Clone)]
+pub(crate) struct Wires {
     lines: Vec<Line>,
     end: Tick,
     reversed: bool,
@@ -186,6 +188,22 @@ fn cut_at<T>(points: &[T], tick: impl Fn(&T) -> Tick, most: usize) -> Option<Tic
         }
     }
     None
+}
+
+/// The first three of `lines` as a source, each low where there are fewer.
+pub(crate) fn source(lines: &[LineIn], end: u16) -> Wires {
+    let low = LineIn {
+        initial: false,
+        steps: vec![],
+        gaps: vec![],
+    };
+    let lines = lines.iter().chain(std::iter::repeat(&low)).take(3);
+    Wires {
+        lines: lines.map(Line::from).collect(),
+        end: Tick::from(end) + 1,
+        reversed: false,
+        without: None,
+    }
 }
 
 fn all() -> Vec<Span> {

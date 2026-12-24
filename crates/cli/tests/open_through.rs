@@ -35,10 +35,8 @@ fn native_passes_the_sidecar_place_and_window_on() {
                 "capture.tickwave",
             ],
             vec![
-                "--at",
-                "swd/read/377094557",
-                "--window",
-                "377ms..378 ms",
+                "--at=swd/read/377094557",
+                "--window=377ms..378 ms",
                 "--",
                 "capture.tickwave",
             ],
@@ -50,15 +48,18 @@ fn native_passes_the_sidecar_place_and_window_on() {
                 "https://e.org/r.annotations.toml",
             ],
             vec![
-                "--annotations",
-                "https://e.org/r.annotations.toml",
+                "--annotations=https://e.org/r.annotations.toml",
                 "--",
                 "https://e.org/r.tickwave",
             ],
         ),
         (
             vec!["capture.tickwave", "--persistence", "rails"],
-            vec!["--persistence", "rails", "--", "capture.tickwave"],
+            vec!["--persistence=rails", "--", "capture.tickwave"],
+        ),
+        (
+            vec!["capture.tickwave", "--window=-5us..5us"],
+            vec!["--window=-5us..5us", "--", "capture.tickwave"],
         ),
     ] {
         let _ = fs::remove_file(dir.path().join("done"));

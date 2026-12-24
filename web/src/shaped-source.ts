@@ -4,7 +4,7 @@
 // else moves with it. Nothing is resampled: every edge and sample keeps its tick, plus the offset.
 
 import { periodStats, type PeriodStats } from "./readouts.ts";
-import { edgesWithGaps, listedOnAxis, mapOf, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "./source.ts";
+import { listedOnAxis, mapOf, sourceEdges, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "./source.ts";
 
 export class ShapedSource implements Source {
   readonly #inner: Source;
@@ -62,7 +62,7 @@ export class ShapedSource implements Source {
     const got = await this.#inner.edges(channel, s, e, signal);
     if (d === 0) return got;
     const listed = listedOnAxis(got.listed, (t) => t + d);
-    return { level: got.level, ticks: got.ticks.map((t) => t + d), ...(listed && { listed }) };
+    return { ...got, ticks: got.ticks.map((t) => t + d), ...(listed && { listed }) };
   }
 
   async edgeCount(channel: number, start: number, end: number, signal?: AbortSignal): Promise<number> {
@@ -71,12 +71,11 @@ export class ShapedSource implements Source {
     return (await this.#inner.edges(channel, s, e, signal)).ticks.length;
   }
 
-  /** A moved channel's periods are its source's: a move shifts every edge alike. */
+  /** A moved channel's periods are its source's: a move changes none of its source's ticks. */
   async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
     const [s, e] = this.#span(channel, start, end);
     if (this.#inner.periods) return this.#inner.periods(channel, s, e, signal);
-    const got = await edgesWithGaps(this.#inner, channel, this.#base.channels[channel], s, e, signal);
-    return periodStats(got.level, got.ticks, got.gapEnds);
+    return periodStats(await sourceEdges(this.#inner, channel, this.#base.channels[channel], s, e, signal));
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {
@@ -103,8 +102,8 @@ export function shaped(info: RecordingInfo, offsets: readonly number[]): Recordi
     // A channel this version can't read has nothing to move.
     if (d === 0 || c.kind === "unavailable") return c;
     // Its source's ticks stay its own: the source's tick 0 moves. A digital channel's other ticks,
-    // its gaps' among them, are on the axis already; its map only places a stated kept span, where
-    // it has one.
+    // its gaps' among them, are on the axis already, and its map works them back to its source's.
+    // With no map they are its source's, moved: a time between two of them is the same.
     const map = mapOf(c);
     const moved = { ...map, origin: map.origin + d };
     if (c.kind === "digital") {

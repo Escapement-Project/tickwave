@@ -21,7 +21,11 @@ import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type Merge
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** Says what went wrong in `box`: a lead sentence, and a list under it. */
+/** The most lines a list of problems shows. */
+const LISTED = 100;
+
+/** Says what went wrong in `box`: a lead sentence, and a list under it, with how many more there are
+ * past `LISTED`. */
 function problems(box: HTMLElement): { say: (lead: string, items?: string[]) => void; clear: () => void } {
   return {
     say(lead, items = []) {
@@ -29,8 +33,10 @@ function problems(box: HTMLElement): { say: (lead: string, items?: string[]) => 
       box.append(Object.assign(document.createElement("p"), { textContent: lead }));
       if (items.length > 0) {
         const ul = document.createElement("ul");
-        for (const item of items) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
+        for (const item of items.slice(0, LISTED)) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
         box.append(ul);
+        const more = items.length - LISTED;
+        if (more > 0) box.append(Object.assign(document.createElement("p"), { textContent: `And ${more} more.` }));
       }
       box.hidden = false;
     },
@@ -272,11 +278,18 @@ function openPage(): void {
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
     const sidecar: string[] = [];
+    let saying = false;
     view.addEventListener("tickwave-error", (e) => {
       const error = (e as CustomEvent<{ error: unknown; message: string }>).detail.error;
       if (error instanceof Error && error.name === "TickwaveSidecarError") {
-        sidecar.push(...error.message.split("\n"));
-        say("The sidecar has problems, so the recording shows without its annotations:", sidecar);
+        for (const line of error.message.split("\n")) sidecar.push(line);
+        // They come one after another, in one task: said together, after the last.
+        if (saying) return;
+        saying = true;
+        queueMicrotask(() => {
+          saying = false;
+          if (token === opened) say("The sidecar has problems, so the recording shows without its annotations:", sidecar);
+        });
       } else say(explain(error, src, name));
     });
     here.append(view);
@@ -914,11 +927,11 @@ function openPage(): void {
   async function carried(src: string, file: File, from: Carrying): Promise<{ text: string | null; said: string | null }> {
     const info = await recordingInfo(src);
     if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
-    const origin = (i: RecordingInfo) => i.sources?.[0]?.origin ?? 0;
+    const axis = ({ timebase, sources }: RecordingInfo) => ({ timebase, origin: sources?.[0]?.origin ?? 0, beginS: sources?.[0]?.begin_s ?? 0 });
     const c = carry(from.notes, from.tables, {
       channels: from.channels,
-      from: { timebase: from.info.timebase, origin: origin(from.info) },
-      to: { timebase: info.timebase, origin: origin(info), length: info.length },
+      from: axis(from.info),
+      to: { ...axis(info), length: info.length },
     });
     const said = carriedText(c);
     if (c.fields.length === 0 && c.decode.length === 0) return { text: null, said };
@@ -947,7 +960,8 @@ function openPage(): void {
       if (s.offset !== 0) offsets.push([name, settingTime(s.offset, tb)]);
       if (s.keep) keeps.push([name, settingTime(s.keep.from, tb), settingTime(s.keep.to, tb)]);
     }
-    return { ...chosen, offsets, keeps };
+    const keepsBeginS = keeps.length > 0 ? (captureInfo?.sources?.[0]?.begin_s ?? null) : null;
+    return { ...chosen, offsets, keeps, keepsBeginS };
   }
 
 

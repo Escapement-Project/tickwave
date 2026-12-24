@@ -85,15 +85,19 @@ pub fn check_time(text: &str) -> Result<(), String> {
     exact(text, Ratio::ONE).map(drop)
 }
 
+/// The ticks a time counts, where it's a whole number with no unit.
+pub fn bare_ticks(text: &str) -> Option<i64> {
+    text.trim().parse().ok()
+}
+
 pub(crate) fn exact(text: &str, timebase: Ratio) -> Result<ExactTicks, String> {
-    let text = text.trim();
-    match text.parse::<i64>() {
-        Ok(ticks) => Ok(ExactTicks {
+    match bare_ticks(text) {
+        Some(ticks) => Ok(ExactTicks {
             negative: ticks < 0,
             numerator: i128::from(ticks.unsigned_abs()),
             denominator: 1,
         }),
-        Err(_) => annotations::exact_ticks(text, timebase),
+        None => annotations::exact_ticks(text.trim(), timebase),
     }
 }
 
@@ -113,6 +117,25 @@ pub(crate) fn off_grid(exact: &ExactTicks, tick: i64) -> bool {
         .is_none_or(|off| off > exact.denominator.unsigned_abs())
 }
 
+/// The first tick at or past a time `exact` ticks after another axis's start, which lies `later`
+/// ticks after this one's: a cut between two ticks keeps what the other axis shows past it.
+fn first_past(exact: &ExactTicks, later: f64) -> Option<i64> {
+    // A time this little past a tick is on it: one is written to within 0.01 of a tick, and `later`
+    // is a difference of two f64 times.
+    const ERROR: f64 = 0.02;
+    let n = if exact.negative {
+        -exact.numerator
+    } else {
+        exact.numerator
+    };
+    let whole = i64::try_from(n.div_euclid(exact.denominator)).ok()?;
+    let part = n.rem_euclid(exact.denominator) as f64 / exact.denominator as f64;
+    let past = (part + (later - later.floor()) - ERROR).ceil();
+    whole
+        .checked_add(later.floor() as i64)?
+        .checked_add(past as i64)
+}
+
 /// Each channel's move and cut, and where the recording starts: everything a pass needs to shape
 /// a recording as it opens it.
 #[derive(Clone, Debug)]
@@ -128,8 +151,7 @@ pub struct Plan {
 struct ChannelPlan {
     /// Ticks the channel moves, positive later.
     offset: i64,
-    /// Where the channel is cut, in its own source ticks; None at an end not cut. An analog
-    /// channel's `from` has moved to its first sample where that keeps the samples' ticks.
+    /// Where the channel is cut, in its own source ticks; None at an end not cut.
     from: Option<i64>,
     to: Option<i64>,
     /// An analog channel's samples kept: how many to skip, then how many to keep.
@@ -140,13 +162,21 @@ struct ChannelPlan {
 
 impl Plan {
     /// Resolves `offsets` and `keeps` against `recording`: its channels' names and the sample
-    /// rate its timebase gives the times.
+    /// rate its timebase gives the times. `keeps_begin_s` is where the keeps' times count from, as
+    /// `convert::Settings` has it.
     pub fn new(
         recording: &Recording,
         offsets: &[(String, String)],
         keeps: &[Keep],
+        keeps_begin_s: Option<f64>,
     ) -> Result<Self, Error> {
         let timebase = recording.timebase;
+        // How many ticks past this recording's tick 0 the keeps' times count from.
+        let keeps_later = keeps_begin_s.map(|from| {
+            let begin = recording.sources.first().and_then(|s| s.begin_s);
+            let rate = timebase.num() as f64 / timebase.den() as f64;
+            (from - begin.unwrap_or(from)) * rate
+        });
         let length = recording.length;
         let has = || recording.channels.iter().map(|c| c.name.clone()).collect();
         let find = |what, name: &str| {
@@ -214,8 +244,16 @@ impl Plan {
                 });
             }
             let tick = |time: &Option<String>| {
+                let ticks = |t: &str| {
+                    let e = exact(t, timebase)?;
+                    match keeps_later {
+                        None => rounded(t, &e),
+                        Some(later) => first_past(&e, later)
+                            .ok_or_else(|| format!("{:?}: out of range", t.trim())),
+                    }
+                };
                 time.as_deref()
-                    .map(|t| exact(t, timebase).and_then(|e| rounded(t, &e)))
+                    .map(ticks)
                     .transpose()
                     .map_err(time_error(name))
             };
@@ -303,7 +341,7 @@ impl Plan {
                 ));
             }
         }
-        let plan = Self::new(source, &offsets, &keeps)?;
+        let plan = Self::new(source, &offsets, &keeps, None)?;
         if plan.base != -origin {
             return Err(Error::Origin {
                 origin,
@@ -408,8 +446,8 @@ impl ChannelPlan {
                     ChannelData::Digital(digital(d, from, to, count))
                 }
                 ChannelData::Analog(a) => {
-                    let (skip, keep) = self.samples.expect("an analog channel's plan");
-                    ChannelData::Analog(analog(a, from, to, skip, keep))
+                    let samples = self.samples.expect("an analog channel's plan");
+                    ChannelData::Analog(analog(a, (from, to), self.to.is_some(), samples))
                 }
             }
         };
@@ -481,11 +519,11 @@ fn grid_of(a: &Analog) -> Grid {
     Grid::new(a.period, a.phase).unwrap_or(Grid::WHOLE)
 }
 
-/// Where an analog channel with its first `skip` samples left out starts, with `breaks`: its
-/// first kept sample's place as a whole tick and a phase, and each later run's phase on the grid
-/// that phase gives. None where a later run's phase is finer than that grid holds (FORMAT.md,
-/// "Header": a channel's grid follows from its phase and period).
-fn cut_start(a: &Analog, skip: u64) -> Option<(i64, Option<Ratio>, Vec<Break>)> {
+/// Where an analog channel with its first `skip` samples left out and the next `keep` kept starts,
+/// with the breaks it keeps: its first kept sample's place as a whole tick and a phase, and each
+/// later run's phase on the grid that phase gives. None where a later run's phase is finer than that
+/// grid holds (FORMAT.md, "Header": a channel's grid follows from its phase and period).
+fn cut_start(a: &Analog, skip: u64, keep: u64) -> Option<(i64, Option<Ratio>, Vec<Break>)> {
     let grid = grid_of(a);
     let (first, f) = grid.split(grid.sample_place(a.first, &a.breaks, skip));
     let phase = Ratio::new(u64::from(f), grid.d()).map(Ratio::lowest);
@@ -496,7 +534,7 @@ fn cut_start(a: &Analog, skip: u64) -> Option<(i64, Option<Ratio>, Vec<Break>)> 
     let breaks = a
         .breaks
         .iter()
-        .filter(|b| b.index > skip)
+        .filter(|b| b.index > skip && b.index - skip < keep)
         .map(|b| {
             (u64::from(b.phase) % scale == 0).then_some(Break {
                 index: b.index - skip,
@@ -508,11 +546,13 @@ fn cut_start(a: &Analog, skip: u64) -> Option<(i64, Option<Ratio>, Vec<Break>)> 
     Some((first, phase, breaks))
 }
 
-/// An analog channel stating, of the samples lost before its first and after its last, those whose
-/// whole time lies in source ticks `from..to` (FORMAT.md, "Moved and trimmed channels"): the
-/// recording can start at `from` or end at `to`, and a loss lies inside it.
-pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64) -> Analog {
-    let grid = grid_of(&a);
+/// How many of the samples lost before an analog channel's first and after its last it states, kept
+/// at source ticks `from..to`: those whose whole time lies in the span (FORMAT.md, "Moved and trimmed
+/// channels"), since the recording can start at `from` or end at `to`. Where `to` isn't cut, but the
+/// source's own end, the last of them can end a fraction of a tick past it: the source ends at a
+/// whole tick, which a sample's time needn't.
+pub(crate) fn losses_held(a: &Analog, from: i64, to: i64, end_cut: bool) -> (u64, u64) {
+    let grid = grid_of(a);
     let at = |tick: i64| i128::from(tick) * i128::from(grid.d());
     // Whole periods in `units`; none where the samples reach past the span's end.
     let periods = |units: i128| u128::try_from(units).unwrap_or(0) / grid.step();
@@ -520,9 +560,24 @@ pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64) -> Analog {
         u64::try_from(periods(units)).map_or(lost, |whole| lost.min(whole))
     };
     let first = grid.start(grid.first_run(a.first, 0));
-    let after_last = grid.sample_place(a.first, &a.breaks, a.count);
-    a.lost_before = held(a.lost_before, first - at(from));
-    a.lost_after = held(a.lost_after, at(to) - after_last);
+    let after_last = lost_end(a, 0);
+    let end = at(to) + if end_cut { 0 } else { i128::from(grid.d()) - 1 };
+    (
+        held(a.lost_before, first - at(from)),
+        held(a.lost_after, end - after_last),
+    )
+}
+
+/// Where `lost` samples after an analog channel's last end, in units of its grid.
+pub(crate) fn lost_end(a: &Analog, lost: u64) -> i128 {
+    let grid = grid_of(a);
+    let last = grid.run_of(a.first, &a.breaks, a.count.saturating_sub(1));
+    grid.place(last, a.count.saturating_add(lost))
+}
+
+/// `a` stating the losses `losses_held` gives.
+pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64, end_cut: bool) -> Analog {
+    (a.lost_before, a.lost_after) = losses_held(&a, from, to, end_cut);
     a
 }
 
@@ -530,16 +585,20 @@ pub(crate) fn hold_losses(mut a: Analog, from: i64, to: i64) -> Analog {
 /// and the next `keep` kept. Every kept sample keeps its place (FORMAT.md, "Moved and trimmed
 /// channels"): a cut inside a run starts the first run at the first kept sample's place, its whole
 /// tick as `first` and the rest as its phase. `AnalogCut::new` has checked that the cut can be
-/// stated.
-pub(crate) fn analog(a: Analog, from: i64, to: i64, skip: u64, keep: u64) -> Analog {
-    let a = hold_losses(a, from, to);
+/// stated. `end_cut` says whether `to` is the cut's or the source's own end.
+pub(crate) fn analog(
+    a: Analog,
+    (from, to): (i64, i64),
+    end_cut: bool,
+    (skip, keep): (u64, u64),
+) -> Analog {
+    let a = hold_losses(a, from, to, end_cut);
     let end = skip + keep;
     let (first, phase, breaks) = if keep == 0 {
         (0, None, Vec::new())
     } else {
-        cut_start(&a, skip).expect("a cut AnalogCut::new checked")
+        cut_start(&a, skip, keep).expect("a cut AnalogCut::new checked")
     };
-    let breaks = breaks.into_iter().filter(|b| b.index < keep).collect();
     /// Skips `0` samples, then keeps `1`.
     struct Cut(u64, u64);
     impl Wrap for Cut {
@@ -592,14 +651,14 @@ pub(crate) struct AnalogCut {
 
 impl AnalogCut {
     /// Every sample whose place lies in `from..to` is kept. None where the first kept sample's
-    /// phase gives a grid too coarse for a later run's phase.
+    /// phase gives a grid too coarse for a later kept run's phase.
     pub(crate) fn new(a: &Analog, from: Option<i64>, to: i64) -> Option<Self> {
         let grid = grid_of(a);
         let runs = runs(a, grid);
         let end = first_at(&runs, grid, to);
         let skip = from.map_or(0, |f| first_at(&runs, grid, f)).min(end);
         if skip < end && skip > 0 {
-            cut_start(a, skip)?;
+            cut_start(a, skip, end - skip)?;
         }
         Some(Self {
             skip,

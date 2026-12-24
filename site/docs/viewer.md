@@ -156,10 +156,10 @@ Point at a row to read it there. Here the pointer is on a pulse of SWCLK:
 
 Where the instrument lost data, the row is shaded and the trace breaks. That's where a digital
 channel's level wasn't known, and where an analog channel lost samples: between two runs of
-samples, before its first or after its last. Where the instrument only paused, the trace breaks
-and nothing is shaded. Over lost samples the label says "unmeasured", and where a digital channel's
-edges were lost it says "edges lost". A pulse that runs into such a gap reads "at least" its width,
-and the label adds "edges lost before" or "edges lost after".
+samples, before its first or after its last. Where the instrument only paused, the trace breaks,
+nothing is shaded, and there's no value to read. Over lost samples the label says "unmeasured", and
+where a digital channel's edges were lost it says "edges lost". A pulse that runs into such a gap
+reads "at least" its width, and the label adds "edges lost before" or "edges lost after".
 
 ### Where the label sits
 
@@ -297,9 +297,10 @@ The readout under the view gives each channel of the row as its own, as it does 
 [![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to select a span", and a drag along the axis selecting 30 µs. The readout under the view gives the selection and its length, SWCLK's 60 edges and SWDIO's 14, then SWCLK's periods: count 29, min, median and max, and its clock, 999.97 kHz, the mean of 29 periods](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
 
 The readout under the view gives both cursors' times and the interval between them. It gives each
-analog channel's value at each cursor, with "no unit" where the recording gives it none, and each
-digital channel's pulse at cursor A. With both cursors placed, it gives each digital channel's
-periods between them, the way a selection gives them for one channel.
+analog channel's value at each cursor, with "no unit" where the recording gives it none. Where
+samples were lost or the instrument paused, it gives a dash. It gives each digital channel's pulse
+at cursor A. With both cursors placed, it gives each digital channel's periods between them, the way
+a selection gives them for one channel.
 
 For a span, the readout gives its length and counts each channel's edges in it. For one channel it
 measures the clock: how many periods there are, their least, median and greatest, and the running
@@ -816,8 +817,9 @@ Home shows that whole window, with each analog trace's whole range, and Enter on
   each stretch's edge count to within about 19 %, and its time high to the nearest fourteenth.
   There the label gives the range those allow, such as "1,024 to 1,217 edges" and "high 32.1 to
   39.3 %". A stretch with edges and almost no time high reads "high under 3.6 %", because the edges
-  show the channel did go high. Closer in, the view reads the edges themselves, and the figures are
-  exact.
+  show the channel did go high. Beside lost edges, or where the channel's data starts or ends, the
+  label gives the edge count alone, as the overview can't say how long the channel was high there.
+  Closer in, the view reads the edges themselves, and the figures are exact.
 - **A clock measure** over a span, the running clock, is the mean of the periods with the pauses
   left out. Past 2,097,152 different periods it takes every period, pauses included, and the
   readout says so.
@@ -856,6 +858,8 @@ Each case gives what you see, why it happens, and what to do.
   cut or a full disk stopped its writer before the index at its end.
   [`tickwave repair`](converter.md#repairing-a-recording) finishes it, and `tickwave info` names
   `repair` for it. A recording still being written opens once its writer has finished it.
+- **"… changed on the server while it was read: reload the page."** Another recording took its place
+  on the server after the page opened it. Reload the page to read the new one.
 - **"There's nothing here to open or convert."** The files are neither a recording nor a capture
   the page reads. Logic 2's own `.sal` files are one of these, so export the capture from Logic 2
   as binary raw data first ([Converting a capture](converter.md#converting-a-capture)).

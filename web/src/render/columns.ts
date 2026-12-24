@@ -56,11 +56,22 @@ export interface Grid {
   readonly x0: number;
   readonly per: number;
   readonly count: number;
+  /** Where the grid is part of a wider one (`columnsOver`): how many of that one's columns, from
+   * `x0`, come before its first. */
+  readonly skip?: number;
+}
+
+/** The columns of `g` that [from, to) meets, each over the ticks it has in `g`: a piece of a row
+ * works through these alone, however wide the row. */
+export function columnsOver(g: Grid, from: number, to: number): Grid & { readonly skip: number } {
+  const [c0, c1] = columnRange(g, from, to);
+  return { x0: g.x0, per: g.per, count: c1 - c0, skip: (g.skip ?? 0) + c0 };
 }
 
 function columnRange(g: Grid, from: number, to: number): [number, number] {
-  const c0 = Math.max(0, Math.floor((from - g.x0) / g.per));
-  const c1 = Math.min(g.count, Math.ceil((to - g.x0) / g.per));
+  const skip = g.skip ?? 0;
+  const c0 = Math.max(0, Math.floor((from - g.x0) / g.per) - skip);
+  const c1 = Math.min(g.count, Math.ceil((to - g.x0) / g.per) - skip);
   return [c0, Math.max(c0, c1)];
 }
 
@@ -74,18 +85,19 @@ export function digitalFromEdges(g: Grid, edges: Edges, from: number, to: number
   const [count, high, known] = [new Float64Array(g.count), new Float64Array(g.count), new Float64Array(g.count)];
   const t = edges.ticks;
   const [c0, c1] = columnRange(g, from, to);
-  const colStart = (c: number) => Math.max(from, g.x0 + c * g.per);
+  const skip = g.skip ?? 0;
+  const colStart = (c: number) => Math.max(from, g.x0 + (skip + c) * g.per);
   let i = lowerBound(t, colStart(c0));
   let level = edges.level ^ (i & 1);
   for (let c = c0; c < c1; c++) {
     const start = colStart(c);
-    const end = Math.min(to, g.x0 + (c + 1) * g.per);
+    const end = Math.min(to, g.x0 + (skip + c + 1) * g.per);
     const j = gallop(t, end, i);
     const n = j - i;
     if (n === 0) state[c] = level ? HIGH : LOW;
     else if (n === 1) {
       state[c] = level ? FALL : RISE;
-      at[c] = (t[i] - (g.x0 + c * g.per)) / g.per;
+      at[c] = (t[i] - (g.x0 + (skip + c) * g.per)) / g.per;
     } else state[c] = BUSY;
     // The time high: the falls' ticks less the rises', and the column's end where it ends high
     // less its start where it starts high. The edges alternate, the first falling where the column
@@ -121,9 +133,10 @@ export function digitalFromLevels(g: Grid, ov: DigitalLevels, from: number, to: 
   const lo = Math.max(from, ov.start);
   const hi = Math.min(to, ov.start + n * ov.bucket);
   const [c0, c1] = columnRange(g, lo, hi);
+  const skip = g.skip ?? 0;
   for (let c = c0; c < c1; c++) {
-    const s = Math.max(lo, g.x0 + c * g.per);
-    const e = Math.min(hi, g.x0 + (c + 1) * g.per);
+    const s = Math.max(lo, g.x0 + (skip + c) * g.per);
+    const e = Math.min(hi, g.x0 + (skip + c + 1) * g.per);
     const k0 = Math.max(0, Math.floor((s - ov.start) / ov.bucket));
     const k1 = Math.min(n, Math.ceil((e - ov.start) / ov.bucket));
     let edges = 0;
@@ -238,10 +251,11 @@ export function analogFromSamples(
   // The columns' ends rise, so one search carries on through them.
   const next = indicesAtOrAfter(channel);
   const at = (tick: number) => inTile(s, next(tick));
-  let i = at(Math.max(from, g.x0 + c0 * g.per));
-  const runs = runsOf(s, Math.ceil(i / RUN), Math.floor(tileIndex(s, channel, Math.min(to, g.x0 + c1 * g.per)) / RUN));
+  const skip = g.skip ?? 0;
+  let i = at(Math.max(from, g.x0 + (skip + c0) * g.per));
+  const runs = runsOf(s, Math.ceil(i / RUN), Math.floor(tileIndex(s, channel, Math.min(to, g.x0 + (skip + c1) * g.per)) / RUN));
   for (let c = c0; c < c1; c++) {
-    const j = Math.max(i, at(Math.min(to, g.x0 + (c + 1) * g.per)));
+    const j = Math.max(i, at(Math.min(to, g.x0 + (skip + c + 1) * g.per)));
     // NaN samples are left out, as the overview leaves them out.
     let lo = Infinity;
     let hi = -Infinity;
@@ -279,12 +293,13 @@ export function analogFromSamples(
 export function lineSamples(g: Grid, s: Samples, channel: Runs, from: number, to: number, pad: number): [number, number] {
   const v = s.values;
   const at = (tick: number) => tileIndex(s, channel, tick);
+  const skip = g.skip ?? 0;
   const lo = at(from);
   const hi = at(to);
   if (hi <= lo) return [lo, lo];
-  let k0 = Math.min(Math.max(lo, at(g.x0 - pad) - 1), hi - 1);
+  let k0 = Math.min(Math.max(lo, at(g.x0 + skip * g.per - pad) - 1), hi - 1);
   while (k0 > lo && Number.isNaN(v[k0])) k0--;
-  let k1 = Math.max(Math.min(hi, at(g.x0 + g.count * g.per + pad) + 1), lo + 1);
+  let k1 = Math.max(Math.min(hi, at(g.x0 + (skip + g.count) * g.per + pad) + 1), lo + 1);
   while (k1 < hi && Number.isNaN(v[k1 - 1])) k1++;
   return [k0, k1];
 }
@@ -393,9 +408,10 @@ export function analogFromOverview(g: Grid, ov: AnalogOverview, from: number, to
   const lo = Math.max(from, ov.start);
   const hi = Math.min(to, ov.start + n * ov.bucket);
   const [c0, c1] = columnRange(g, lo, hi);
+  const skip = g.skip ?? 0;
   for (let c = c0; c < c1; c++) {
-    const s = Math.max(lo, g.x0 + c * g.per);
-    const e = Math.min(hi, g.x0 + (c + 1) * g.per);
+    const s = Math.max(lo, g.x0 + (skip + c) * g.per);
+    const e = Math.min(hi, g.x0 + (skip + c + 1) * g.per);
     const k0 = Math.max(0, Math.floor((s - ov.start) / ov.bucket));
     const k1 = Math.min(n, Math.ceil((e - ov.start) / ov.bucket));
     for (let k = k0; k < k1; k++) {

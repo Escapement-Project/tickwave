@@ -147,7 +147,7 @@ fn try_run(
 ) -> Result<Out, convert::Error> {
     let mut out = Cursor::new(Vec::new());
     let converted = convert::convert(open, settings, &Quiet, &mut out)?;
-    let base = Plan::new(&open()?, &settings.offsets, &settings.keeps)?.base();
+    let base = Plan::new(&open()?, &settings.offsets, &settings.keeps, None)?.base();
     let file = out.into_inner();
     // Checked against the source, moved and cut as its header says, as `tickwave verify` does.
     let source = || convert::set_units(open()?, &settings.units);
@@ -410,7 +410,7 @@ fn a_shaped_conversion_checks_against_the_source_moved_and_cut() {
     );
     // `convert` checked the file it wrote; check it again, against the source shaped and not.
     let out = run(&|| Ok(source()), &s);
-    let mut plan = Plan::new(&source(), &s.offsets, &s.keeps).unwrap();
+    let mut plan = Plan::new(&source(), &s.offsets, &s.keeps, None).unwrap();
     plan.count(source());
     verify(&out.file[..], plan.apply(source())).unwrap();
     let err = verify(&out.file[..], source()).expect_err("the source as it is differs");
@@ -424,7 +424,7 @@ fn a_shaped_conversion_checks_against_the_source_moved_and_cut() {
         &[("A", "-3"), ("V", "5")],
         &[("A", Some("12"), Some("91")), ("V", Some("4"), None)],
     );
-    let mut plan = Plan::new(&source(), &other.offsets, &other.keeps).unwrap();
+    let mut plan = Plan::new(&source(), &other.offsets, &other.keeps, None).unwrap();
     plan.count(source());
     assert!(verify(&out.file[..], plan.apply(source())).is_err());
 }
@@ -626,7 +626,7 @@ fn with_losses(phase: Option<Ratio>) -> Recording {
             breaks: Vec::new(),
             samples: Samples::F32(Box::new((0..4).map(|i| i as f32))),
             lost_before: 3,
-            lost_after: if phase.is_some() { 2 } else { 3 },
+            lost_after: 3,
             phase,
         }),
         shaping: Shaping::default(),
@@ -660,9 +660,10 @@ fn a_cut_states_the_lost_samples_whose_time_lies_in_its_span() {
         // A span with no sample states no loss: there is no run to place one on.
         (None, Some("5"), Some("25"), 0, (0, 0)),
         (None, Some("65"), Some("95"), 0, (0, 0)),
-        // Places half a tick past each whole one.
-        (half, Some("10"), None, 4, (2, 2)),
-        (half, Some("11"), None, 4, (1, 2)),
+        // Places half a tick past each whole one: the last lost sample's time ends at 100.5, past
+        // the capture's 100, and only a cut of that end leaves it out.
+        (half, Some("10"), None, 4, (2, 3)),
+        (half, Some("11"), None, 4, (1, 3)),
         (half, None, Some("81"), 4, (3, 1)),
         (half, None, Some("80"), 4, (3, 0)),
     ] {
@@ -963,6 +964,19 @@ fn a_cut_whose_first_run_cannot_state_a_later_runs_phase_is_refused() {
     let breaks: Vec<(u64, i64, u32)> = breaks.iter().map(|b| (b.index, b.tick, b.phase)).collect();
     assert_eq!((*first, *phase), (2, Ratio::new(1, 2)));
     assert_eq!(breaks, [(1, 10, 0), (3, 20, 1)]);
+    // From 9 to 20: the run at 20.5 isn't kept, so the one at 10 has whole ticks to itself.
+    let out = run(&open, &settings(&[], &[("X", Some("9"), Some("20"))]));
+    let ChannelKind::Analog {
+        first,
+        phase,
+        breaks,
+        count,
+        ..
+    } = &out.header.channels[3].data
+    else {
+        panic!()
+    };
+    assert_eq!((*first, *phase, breaks.len(), *count), (10, None, 0, 2));
     // From 9: sample 2, at 10, starts the channel at phase 0, a grid of whole ticks, which the
     // run at 20.5 can't sit on.
     let err = match try_run(&open, &settings(&[], &[("X", Some("9"), None)])) {

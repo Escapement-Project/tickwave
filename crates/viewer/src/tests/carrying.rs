@@ -248,6 +248,83 @@ fn save_carries_the_notes_into_the_recordings_sidecar() {
     );
 }
 
+/// Writes a Logic MSO export into `dir`: `digital_0`, ten edges 1 us apart from 100 us on, and
+/// `analog_0`, which begins 5 us before it.
+fn early_analog(dir: &Path) {
+    let file = |kind: i32| {
+        let mut b = b"<SALEAE>".to_vec();
+        b.extend(1i32.to_le_bytes());
+        b.extend(kind.to_le_bytes());
+        b.extend(1i64.to_le_bytes());
+        b
+    };
+    let mut digital = file(0);
+    digital.extend(0u32.to_le_bytes());
+    for t in [1e9f64, 0.0, 1e-3] {
+        digital.extend(t.to_le_bytes());
+    }
+    digital.extend(10i64.to_le_bytes());
+    for i in 0..10 {
+        digital.extend((f64::from(100_000 + 1_000 * i) / 1e9).to_le_bytes());
+    }
+    let mut analog = file(1);
+    for t in [-5e-6f64, 0.0, 1e6] {
+        analog.extend(t.to_le_bytes());
+    }
+    analog.extend(1u64.to_le_bytes());
+    analog.extend(1_000u64.to_le_bytes());
+    for i in 0..1_000u16 {
+        analog.extend((f32::from(i % 7) * 0.25).to_le_bytes());
+    }
+    std::fs::create_dir(dir).unwrap();
+    std::fs::write(dir.join("digital_0.bin"), digital).unwrap();
+    std::fs::write(dir.join("analog_0.bin"), analog).unwrap();
+}
+
+/// Save without the channel that began first: its recording starts later than the view did, and
+/// the trim still keeps the edges it held there, with the notes over them.
+#[test]
+fn save_without_the_channel_that_began_first_cuts_where_the_view_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (export, to) = (dir.path().join("mso"), dir.path().join("saved.tickwave"));
+    early_analog(&export);
+    let (ctx, mut app) = shaped(&export, &to);
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    list.take_as(&[("digital_0".to_owned(), "D".to_owned())]);
+    let (d, _) = list.channel_named("D").unwrap();
+    // The ten edges lie from 105,000 on the view's axis.
+    list.shape.set_keep(d, Some(105_000..115_000));
+    let burst = (105_000, 114_001);
+    edit(&mut app, &ctx, note(0, "on-d", burst, &["digital_0"]));
+    edit(&mut app, &ctx, note(1, "every", burst, &[]));
+    press(&mut app, &ctx, "Save mso.tickwave");
+    saved(&mut app, &ctx);
+    let shown = capture(&mut app);
+    let header = crate::annotation_bundle::footer(&std::fs::read(&to).unwrap()).unwrap();
+    let channel = &header.header.channels[0];
+    let kept = channel.shaping.kept.unwrap();
+    assert_eq!((kept.from, kept.to), (100_000, 110_000));
+    use escapement_tickwave_format::header::ChannelKind;
+    assert!(
+        matches!(channel.data, ChannelKind::Digital { edges: 10, .. }),
+        "{channel:?}"
+    );
+    let marked: Vec<(String, i64, Option<i64>)> = shown.viewer().recording(|r| {
+        let page = r.markers(i64::MIN..i64::MAX, None, 100);
+        (page.entries.iter())
+            .map(|m| {
+                (
+                    m.annotation.id.clone(),
+                    m.annotation.start,
+                    m.annotation.end,
+                )
+            })
+            .collect()
+    });
+    let at = |id: &str| (id.to_owned(), 0, Some(9_001));
+    assert_eq!(marked, [at("on-d"), at("every")]);
+}
+
 /// Save over a file through a link, once as the conversion wrote the recording and once with its
 /// sidecar bundled: the file the link leads to is replaced and keeps its permissions, the link
 /// stays, and a file named as the destination with `.partial` after it is left alone.

@@ -163,6 +163,14 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
 
+      # The build downloads the fonts' sources, each from a pinned commit, and the server turns a
+      # runner away at times.
+      - uses: actions/cache@v6
+        with:
+          path: escapement-project.github.io/design/fonts-source
+          key: fonts-source-${{ hashFiles('escapement-project.github.io/design/tokens.toml') }}
+          restore-keys: fonts-source-
+
       - working-directory: escapement-project.github.io
         run: |
           uv run design/build.py --check \

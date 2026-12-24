@@ -799,6 +799,23 @@ fn every_capture_lists_what_import_describes() {
     }
 }
 
+/// `--window` as `tickwave open --native` hands it over, one that starts before 0 too; and refused
+/// where one end alone has a unit.
+#[test]
+fn the_window_flag_takes_a_span_from_before_0() {
+    let window = |value: &str| {
+        let args = ["tickwave-viewer", value, "--", "capture.tickwave"];
+        crate::Args::try_parse_from(args).map(|mut args| args.target().window.unwrap())
+    };
+    let rate = escapement_tickwave_format::model::Ratio::integer(1_000_000_000).unwrap();
+    let ticks = |value| crate::navigation::window_ticks(window(value).unwrap(), rate);
+    assert_eq!(ticks("--window=-5us..5us"), Ok(-5_000..5_000));
+    assert_eq!(ticks("--window=0..5us"), Ok(0..5_000));
+    for refused in ["--window=1..2ms", "--window=1ms...5ms"] {
+        assert!(window(refused).is_err(), "{refused}");
+    }
+}
+
 /// `--persistence` names a table beside `--at`, and only with a capture; an open asked for one
 /// shows it, and one the sidecar lacks opens at the rows, the toolbar's line saying so.
 #[test]

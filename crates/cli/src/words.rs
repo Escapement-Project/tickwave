@@ -51,21 +51,62 @@ pub fn seconds(ticks: i64, header: &Header) -> String {
     }
 }
 
-/// A drift as `info` and `verify` state it.
-pub fn describe_drift(h: &Header, d: &drift::Drift) -> String {
-    let name = |p: &drift::Periodic| &h.channels[p.channel].name;
+/// The recording each source of a merged one came from: what to call it, and its number as `merge`
+/// counts its recordings, from 1, where that is certain.
+pub struct Origin {
+    pub name: String,
+    pub input: Option<usize>,
+}
+
+/// Where the sources of the recording `h` describes came from, by its header alone: each by its
+/// file, and numbered only where there are two. A merge gives a source to each recording at least,
+/// so two came from one each; any more could have come from a merge of merges.
+pub fn origins(h: &Header) -> Vec<Origin> {
+    (h.sources.iter().enumerate())
+        .map(|(i, s)| Origin {
+            name: match &s.files[..] {
+                [] => s.format.to_string(),
+                [only] => only.clone(),
+                [first, rest @ ..] => format!("{first} and {} more", rest.len()),
+            },
+            input: (h.sources.len() == 2).then_some(i + 1),
+        })
+        .collect()
+}
+
+/// A drift as `info` and `verify` state it, `origins` by source: each channel's recording by name,
+/// and the `--stretch` that takes the drift away. That is left out where a stretch is stated already,
+/// which a merge made again with this one would lose, and where it would say 0.
+pub fn describe_drift(h: &Header, d: &drift::Drift, origins: &[Origin]) -> String {
+    let of = |p: &drift::Periodic| &origins[p.source as usize];
+    let channel = |p: &drift::Periodic| {
+        let (name, from) = (&h.channels[p.channel].name, &of(p).name);
+        // The source as `info` numbers it, only where the name doesn't tell it from another.
+        let alike = origins.iter().filter(|o| o.name == *from).count() > 1;
+        let which = if alike || h.sources[p.source as usize].files.is_empty() {
+            format!(", source {}", p.source)
+        } else {
+            String::new()
+        };
+        format!("{name} ({from}{which})")
+    };
+    let ppm = format!("{:+.1}", d.ppm);
+    let stretched = |p: &drift::Periodic| h.sources[p.source as usize].stretch.is_some();
+    let option = match (of(&d.a).input, of(&d.b).input) {
+        (Some(a), Some(b))
+            if a != b && !stretched(&d.a) && !stretched(&d.b) && ppm[1..] != *"0.0" =>
+        {
+            format!(", `--stretch {a}={ppm}ppm` in the merge")
+        }
+        _ => String::new(),
+    };
     format!(
-        "drift: {} (source {}) against {} (source {}): {:+.1} ± {:.1} ppm, the stretch source {} \
-         would take to tick as source {} does; periods {:.6} ms and {:.6} ms over {} and {} rises, \
-         {:.1} µs and {:.1} µs rms off a straight line",
-        name(&d.a),
-        d.a.source,
-        name(&d.b),
-        d.b.source,
-        d.ppm,
+        "drift: {} against {}: {ppm} ± {:.1} ppm, the stretch that would make the first tick as the \
+         second does{option}; periods {:.6} ms and {:.6} ms over {} and {} rises, {:.1} µs and \
+         {:.1} µs rms off a straight line",
+        channel(&d.a),
+        channel(&d.b),
         d.ppm_se,
-        d.a.source,
-        d.b.source,
         d.a.period * 1e3,
         d.b.period * 1e3,
         d.a.rises,
@@ -75,20 +116,25 @@ pub fn describe_drift(h: &Header, d: &drift::Drift) -> String {
     )
 }
 
-/// What repair or a re-cut says of the annotation lines it wrote again: each it left out, as it
-/// would not resolve, and, by generator, what it carried that this version doesn't know.
-pub struct Lines {
+/// What repair or a re-cut says of what it wrote again: each annotation line it left out, as it
+/// would not resolve, what it carried that this version doesn't know, by generator, and the
+/// samples it left out of a derived channel's operand, as the other holds none beside them.
+pub struct Rewritten {
     pub left_out: Vec<String>,
     pub carried: Vec<String>,
+    pub trimmed: Vec<String>,
 }
 
-impl Lines {
+impl Rewritten {
     pub fn report(&self) {
         for why in &self.left_out {
             warn!(target: TARGET, "left out an annotation that would not resolve: {why}");
         }
         for what in &self.carried {
             info!(target: TARGET, "{what}");
+        }
+        for what in &self.trimmed {
+            warn!(target: TARGET, "{what}");
         }
     }
 }
