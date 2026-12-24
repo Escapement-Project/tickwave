@@ -262,6 +262,113 @@ fn an_aliass_span_and_channels_are_off_and_the_form_keeps_its_height() {
     assert_eq!(held, foot, "the form keeps its height");
 }
 
+/// Every change of testdata/view/edits.json, which the Open page's editor is held to as well
+/// (web/e2e/editor.spec.ts), typed and pressed in the form: the file is the one the table gives
+/// after each, whatever of an annotation the form can't show or offer.
+#[test]
+fn a_change_to_one_field_leaves_every_other_as_the_file_has_it() {
+    use egui::accesskit::Role;
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../testdata/view/edits.json")).unwrap();
+    let file = |key: &str| -> String {
+        (table[key].as_array().unwrap().iter())
+            .map(|l| format!("{}\n", l.as_str().unwrap()))
+            .collect()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let recording = dir.path().join("every.tickwave");
+    fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
+    fs::write(Sidecar::adjacent(&recording), file("hand")).unwrap();
+    fs::write(dir.path().join("every.gen.jsonl"), file("generated")).unwrap();
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    capture.edit();
+
+    // What the form shows of each note: its channels, its measure, and whether its text's hint is
+    // the generator's.
+    let shows = |capture: &mut Scene| {
+        let (nodes, texts) = capture.seen();
+        let text = field(&nodes, "Text").rect;
+        (
+            field(&nodes, "Channels").label.clone(),
+            field(&nodes, "Measure").value.clone(),
+            drawn_in(&texts, "What the generator says", text),
+        )
+    };
+    let mut text = file("hand");
+    let mut on = "";
+    for change in table["changes"].as_array().unwrap() {
+        let of = |key: &str| change[key].as_str();
+        let note = of("note").unwrap();
+        if note != on {
+            capture.press_row(note);
+            let expected = match note {
+                "alias" => ("D", "None", false),
+                "of-e" => ("Every channel", "E rate", false),
+                _ => ("2 channels", "D jitter", false),
+            };
+            let (channels, measure, hinted) = shows(&mut capture);
+            assert_eq!(
+                (channels.as_str(), measure.as_str(), hinted),
+                expected,
+                "{note}"
+            );
+        }
+        on = note;
+        let value = of("value").unwrap_or_default();
+        match of("field") {
+            None => {}
+            Some("channels") => {
+                let picker = field(&capture.seen().0, "Channels").rect.center();
+                capture.click(picker);
+                let nodes = capture.seen().0;
+                let choice = (nodes.iter()).find(|n| n.role == Role::CheckBox && n.label == value);
+                capture.click(choice.unwrap().rect.center());
+                capture.whole(vec![pressed(egui::Key::Escape)]);
+            }
+            Some(name @ ("paint" | "measure")) => {
+                assert_eq!(value, "", "the table takes one out");
+                let label = if name == "paint" { "Paint" } else { "Measure" };
+                let list = field(&capture.seen().0, label).rect;
+                capture.click(list.center());
+                // The list opens under or over its field, its first choice None.
+                let nodes = capture.seen().0;
+                let none = (nodes.iter())
+                    .find(|n| n.role != Role::ComboBox && n.label == "None")
+                    .unwrap_or_else(|| panic!("{label}'s None"));
+                capture.click(none.rect.center());
+            }
+            Some(name) => {
+                let label = match name {
+                    "label" => "Label",
+                    "id" => "ID",
+                    "start" => "Start",
+                    "end" => "End",
+                    "kind" => "Kind",
+                    "text" => "Text",
+                    other => panic!("{other}"),
+                };
+                capture.retype(label, value);
+                if value.is_empty() {
+                    capture.whole(vec![pressed(egui::Key::Backspace)]);
+                }
+            }
+        }
+        if let (Some(was), Some(is)) = (of("was"), of("is")) {
+            assert_eq!(text.matches(was).count(), 1, "{was} is in the file once");
+            text = text.replace(was, is);
+        }
+        let nodes = capture.seen().0;
+        let apply = (nodes.iter())
+            .find(|n| n.role == Role::Button && n.label == "Apply")
+            .unwrap();
+        capture.click(apply.rect.center());
+        capture.landed();
+        let doc = capture.annotating.editing.document().unwrap();
+        assert_eq!(doc.problem(), None, "{change}");
+        assert_eq!(doc.text(), text, "{change}");
+    }
+}
+
 /// A sidecar whose generator file holds one line with a label, a kind and a text.
 fn events_copy() -> (tempfile::TempDir, PathBuf) {
     let (dir, recording) = identify_copy(false);
@@ -329,6 +436,50 @@ fn name_it_opens_an_alias_with_the_generated_ones_words_as_hints() {
     assert_eq!(field(&nodes, "ID").value, "target-ready");
     assert_eq!(field(&nodes, "Start").value, "377.100000 ms");
     assert!(field(&nodes, "Start").off);
+}
+
+/// An alias's empty Label, Kind and Text are its own where the file gives them as empty: the form
+/// shows no hint of the generated one's there. Neither drawing them nor a text typed and taken out
+/// again is a change, so another annotation picked asks nothing. Its measure, a later version's with
+/// no channel, reads by its name.
+#[test]
+fn an_aliass_empty_fields_show_no_hints_and_are_no_changes() {
+    let (_dir, recording) = events_copy();
+    let path = Sidecar::adjacent(&recording);
+    let hand = (fs::read_to_string(&path).unwrap()).replace("annotations/1\"", "annotations/1.4\"")
+        + "\n[[annotation]]\nid = \"quiet\"\nref = \"events/ready\"\nlabel = \"\"\nkind = \"\"\n\
+           text = \"\"\nmeasure = { what = \"ripple\", of = \"SWCLK\" }\n";
+    fs::write(&path, &hand).unwrap();
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    capture.edit();
+    capture.press_row("quiet");
+    let (nodes, texts) = capture.seen();
+    for (label, hint) in [
+        ("Label", "Target ready"),
+        ("Kind", "event"),
+        ("Text", "The target answers."),
+    ] {
+        let rect = field(&nodes, label).rect;
+        assert!(!drawn_in(&texts, hint, rect), "{label} hints at {hint}");
+    }
+    assert_eq!(field(&nodes, "Measure").value, "ripple");
+    capture.retype("Label", "Loud");
+    capture.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
+    capture.whole(vec![pressed(egui::Key::Backspace)]);
+    capture.press_row("events/ready");
+    let doc = capture.annotating.editing.document().unwrap();
+    assert!(!doc.asking(), "nothing changed");
+    assert_eq!(doc.text(), hand);
+    assert_eq!(capture.title(), "events/ready");
+    // Another field's change leaves them empty.
+    capture.press_row("quiet");
+    capture.retype("ID", "hush");
+    let nodes = capture.whole(vec![]);
+    capture.click(at(&nodes, "Apply").center());
+    capture.landed();
+    let doc = capture.annotating.editing.document().unwrap();
+    assert_eq!(doc.problem(), None);
+    assert_eq!(doc.text(), hand.replace("\"quiet\"", "\"hush\""));
 }
 
 /// The Channels picker says "Every channel" for none, the channel's name for one, and "n

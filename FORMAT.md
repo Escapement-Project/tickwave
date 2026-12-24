@@ -770,8 +770,10 @@ A channel's level decodes to, for its `n` buckets:
   a maximum, the first in index order counts. A sum starts at +0, so an empty bucket's is 0. A
   bucket of the finest level sums its samples in index order, and a bucket of a coarser level sums
   the 16 buckets of the level below it that it covers, in order, so every writer gives the same
-  bytes. An integer sum is exact. A bucket's sample count follows from `first`, `phase`, `period`,
-  `breaks` and the mapping, so the overview doesn't store it.
+  bytes, but for a sum that is NaN, as one of infinities of both signs is: which NaN it is depends
+  on the machine, and a reader that compares sums takes any NaN for any other. An integer sum is
+  exact. A bucket's sample count follows from `first`, `phase`, `period`, `breaks` and the mapping,
+  so the overview doesn't store it.
 - **Derived.** As an analog channel, in the coding its operation gives (see Derived channels): an
   integer product as signed or unsigned `int` codes whose `bits` are its operands' summed, an
   integer difference as signed `int` codes of its `bits`, and an f64 result as `f64`.
@@ -1285,9 +1287,11 @@ first starts at tick 0, and the starts strictly increase. A reader refuses an in
 edge or a sample outside its block.
 
 An overview row, 20 bytes: its frame's offset (u64), the frame's length (u32), its decoded length
-(u32) and `n` (u32), as its overview block record has them. A level's rows go in order of `k`, each
-starting where the one before ends, and their `n` sum to the level's `blocks`. A reader refuses a
-zero `n`, rows whose `n` sum to another count, and a last row of more than one block.
+(u32) and `n` (u32), as its overview block record has it. The decoded length is what one block's
+buckets take, 4,096 of them or the rest in a level's last block (see Overview), so a record whose
+frame doesn't state it is read all the same. A level's rows go in order of `k`, each starting where
+the one before ends, and their `n` sum to the level's `blocks`. A reader refuses a zero `n`, rows
+whose `n` sum to another count, and a last row of more than one block.
 
 A gap is 17 bytes, `from` (i64), `to` (i64) and `level` (u8); a break is 28 bytes, `index` (u64),
 `tick` (i64), `lost` (u64) and `phase` (u32), as Gaps defines them.

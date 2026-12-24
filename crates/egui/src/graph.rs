@@ -1194,7 +1194,8 @@ struct Memory {
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
-/// the tick read last frame, its measurement's ask once asked, and whether that failed.
+/// the tick read last frame, its measurement's ask once asked, whether that failed, and whether for
+/// a tick outside the channel's data, which says nothing of another tick.
 #[derive(Clone, Debug)]
 struct Rest {
     channel: usize,
@@ -1204,6 +1205,7 @@ struct Rest {
     window: Window,
     ask: Option<u64>,
     failed: bool,
+    outside: bool,
 }
 
 /// Ranges with low below high: a fixed range with none gets one.
@@ -2987,7 +2989,10 @@ impl Widget for Graph<'_> {
                 memory.measured = Some(found);
                 memory.rest = None;
             }
-            Some(Landed::Failed) => memory.rest.iter_mut().for_each(|r| r.failed = true),
+            Some(landed) => {
+                let outside = landed == Landed::Outside;
+                (memory.rest.iter_mut()).for_each(|r| (r.failed, r.outside) = (true, outside));
+            }
             None => {}
         }
         let mut probed = (pointer.zip(held.as_ref())).and_then(|(p, h)| {
@@ -3131,7 +3136,7 @@ impl Widget for Graph<'_> {
         }
         if let Some(lane) = &notes {
             if let Some(i) = lit {
-                lane.hover(ui, id, i, facts.timebase);
+                lane.hover(ui, id, i, (facts.timebase, facts.step));
             }
             lane.count(ui, id, layout.gutter, self.palette);
         }
@@ -3509,6 +3514,7 @@ impl Graph<'_> {
             r.channel == m.channel
                 && r.level == m.pulse.level
                 && r.window == self.state.window
+                && (!r.outside || r.tick == m.tick)
                 && memory.ease.is_none()
                 && held.is_some_and(|h| probe::one_pulse(h, m.channel, r.tick, m.tick))
         });
@@ -3524,6 +3530,7 @@ impl Graph<'_> {
                 window: self.state.window.clone(),
                 ask: None,
                 failed: false,
+                outside: false,
             });
         }
         let Some(r) = memory.rest.as_mut() else {

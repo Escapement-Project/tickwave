@@ -33,6 +33,34 @@ test("the charts the fixture's recipe writes parse, with their figures, judgemen
   assert.deepEqual(rate.series[1].points[2]!.evidence, { recording: "clock.tickwave", annotations: "clock-b.annotations.toml", annotation: "fast" });
 });
 
+/** Sets what the JSON pointer `at` names in `chart`, or takes it out where `value` is null. */
+function set(chart: unknown, at: string, value: unknown): void {
+  const keys = at.split("/").slice(1);
+  const last = keys.pop()!;
+  const parent = keys.reduce((o, k) => (o as Record<string, unknown>)[k], chart) as Record<string, unknown>;
+  if (value === null) delete parent[last];
+  else parent[last] = value;
+}
+
+test("what the parser refuses, refused.json holds the CLI to before it writes a chart", () => {
+  const { chart, cases } = testdata("refused.json") as { chart: unknown; cases: { set: Record<string, unknown>; problems: string[] }[] };
+  const refused = (c: unknown) => {
+    try {
+      parseChart(c);
+      return [];
+    } catch (e) {
+      return (e as Error).message.split("\n");
+    }
+  };
+  assert.deepEqual(refused(chart), []);
+  assert.ok(cases.length > 0);
+  for (const c of cases) {
+    const it = structuredClone(chart);
+    for (const [at, value] of Object.entries(c.set)) set(it, at, value);
+    assert.deepEqual(refused(it), c.problems, JSON.stringify(c.set));
+  }
+});
+
 test("the parser's series keys are the list keys.json holds the CLI's to", () => {
   assert.deepEqual([...SERIES_KEYS], testdata("keys.json").series);
 });

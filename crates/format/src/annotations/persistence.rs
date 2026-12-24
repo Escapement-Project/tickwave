@@ -441,7 +441,7 @@ fn paint(v: &Value, sidecar: &Sidecar<'_>) -> Result<PaintFilter, String> {
         None => return Err(format!("no channel {channel:?}")),
         Some(Kind::Derived(_)) => {
             return Err(format!(
-                "{channel:?} is a derived channel, which no annotation or analysis paints"
+                "{channel:?} is a derived channel, and a view's paint is another channel's"
             ));
         }
         Some(_) => {}
