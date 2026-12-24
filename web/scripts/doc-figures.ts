@@ -558,14 +558,38 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await still(page, view.locator('[part~="panel"]'), f("list"));
 
   await uart(page, f);
+  await i2c(page, f);
   await persistenceViews(page, f);
+}
+
+/** Stops unless a quote in the viewer's doc begins with `words`. */
+function quoted(words: string): void {
+  const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8").replace(/\s+/g, " ");
+  if (!doc.includes(`"${words}`)) fail(`the viewer's doc doesn't quote "${words}"`);
+}
+
+/** Selects the item `citation` names, and gives the panel's Selected tab as it reads it. */
+async function selected(view: Locator, citation: string): Promise<string> {
+  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
+  await view.page().waitForFunction(([v, c]) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation === c, [await view.elementHandle(), citation] as const, { timeout: 10_000 });
+  const panel = view.locator('[part~="panel"]');
+  if (!(await panel.isVisible())) await view.locator(".panel-open").click();
+  await settled(view);
+  return (await panel.innerText()).replace(/\s+/g, " ");
+}
+
+/** Stops unless Selected says each of `words` of the item `citation` names, and the doc quotes it. */
+async function says(view: Locator, citation: string, ...words: string[]): Promise<void> {
+  const text = await selected(view, citation);
+  for (const w of words) {
+    if (!text.includes(w)) fail(`${citation} reads "${text}", without "${w}"`);
+    quoted(w);
+  }
 }
 
 /** A UART in the viewer (site/docs/viewer.md, "Reading a UART"): both directions from their preset,
  * the messages the doc quotes, and the start of a capture that begins inside a byte. */
 async function uart(page: Page, f: (name: string) => string): Promise<void> {
-  const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8").replace(/\s+/g, " ");
-  const quoted = (words: string) => { if (!doc.includes(`"${words}`)) fail(`the viewer's doc doesn't quote "${words}"`); };
   writeFileSync(join(scratch, "uart.tickwave"), readFileSync(join(web, "fixtures", "uart.tickwave")));
   let view = await openPage(page, "src=scratch/uart.tickwave");
   await view.locator('[part~="toolbar-menu-button"]').click();
@@ -581,15 +605,6 @@ async function uart(page: Page, f: (name: string) => string): Promise<void> {
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await decoded(view);
 
-  /** Selects the item `citation` names, and the panel's Selected tab as it reads it. */
-  const selected = async (citation: string): Promise<string> => {
-    await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
-    await page.waitForFunction(([v, c]) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation === c, [await view.elementHandle(), citation] as const, { timeout: 10_000 });
-    const panel = view.locator('[part~="panel"]');
-    if (!(await panel.isVisible())) await view.locator(".panel-open").click();
-    await settled(view);
-    return (await panel.innerText()).replace(/\s+/g, " ");
-  };
   /** Changes the settings of UART `c` in its dialog. */
   const change = async (c: string, rate: string, measure: boolean): Promise<void> => {
     await view.locator(".track-name > button.name").and(view.getByRole("button", { name: `UART ${c}`, exact: true })).click();
@@ -600,22 +615,15 @@ async function uart(page: Page, f: (name: string) => string): Promise<void> {
     await dialog.waitFor({ state: "hidden" });
     await decoded(view);
   };
-  const says = async (citation: string, ...words: string[]) => {
-    const text = await selected(citation);
-    for (const w of words) {
-      if (!text.includes(w)) fail(`${citation} reads "${text}", without "${w}"`);
-      quoted(w);
-    }
-  };
-  await says("uart-tx/rate/100000", "115,200 baud, given");
-  await says("uart-rx/framing/1673611", "Framing error");
+  await says(view, "uart-tx/rate/100000", "115,200 baud, given");
+  await says(view, "uart-rx/framing/1673611", "Framing error");
   await change("TX", "112500", false);
-  await says("uart-tx/rate/100000", "112,500 baud, given; line runs at 115,200");
+  await says(view, "uart-tx/rate/100000", "112,500 baud, given; line runs at 115,200");
   // Measured, TX has bytes enough, and RX's few, one of them wrong, are too little.
   await change("TX", "115200", true);
-  await says("uart-tx/rate/100000", "115,200 baud, measured");
+  await says(view, "uart-tx/rate/100000", "115,200 baud, measured");
   await change("RX", "115200", true);
-  await says("uart-rx/rate/1500000", "No usable baud rate: bytes not decoded", "too little of the line comes before a gap or the recording's end to measure it");
+  await says(view, "uart-rx/rate/1500000", "No usable baud rate: bytes not decoded", "too little of the line comes before a gap or the recording's end to measure it");
   await change("TX", "115200", false);
   await change("RX", "115200", false);
 
@@ -648,7 +656,7 @@ inputs = { line = "TX" }
   const doubt = "may be a data bit";
   quoted(doubt);
   for (const [at, reads, marked] of [[30_383, "0xB1", true], [551_216, "0x81", true], [655_383, "0x73 's'", true], [1_263_022, "0x20 ' '", true], [1_523_438, "0x62 'b'", false]] as const) {
-    const text = await selected(`uart/byte/${at}`);
+    const text = await selected(view, `uart/byte/${at}`);
     if (!text.includes(reads) || text.includes(doubt) !== marked) fail(`the byte at ${at} reads "${text}", not ${reads}, ${marked ? "marked" : "with its start known"}`);
   }
   await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
@@ -656,6 +664,58 @@ inputs = { line = "TX" }
   await setWindow(view, 0, 1_900_000);
   await settled(view);
   await still(page, page.locator("#view"), f("uart-marked"));
+}
+
+/** An I2C bus in the viewer (site/docs/viewer.md, "Reading an I2C bus"): a register's read as its two
+ * transfers, the clock held in the second, then the notes on an address and on a byte. */
+async function i2c(page: Page, f: (name: string) => string): Promise<void> {
+  writeFileSync(join(scratch, "i2c.tickwave"), readFileSync(join(web, "fixtures", "i2c.tickwave")));
+  const view = await openPage(page, "src=scratch/i2c.tickwave");
+  await view.locator('[part~="toolbar-menu-button"]').click();
+  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  const dialog = view.locator("dialog.decoder-dialog");
+  await dialog.locator("input.find").fill("i2c");
+  await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^I2C$/ }) }).click();
+  for (const c of ["SCL", "SDA"]) if ((await dialog.getByRole("combobox", { name: `I2C: ${c}`, exact: true }).inputValue()) !== c) fail(`I2C's ${c} doesn't start on the channel ${c}`);
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await decoded(view);
+
+  // What the doc says of the figures: the read's two transfers and its last byte, then the notes.
+  await says(view, "i2c/transfer/577500", "Write 0x48, 1 byte", "ended by repeated START");
+  await says(view, "i2c/transfer/626250", "Read 0x48, 2 bytes");
+  await says(view, "i2c/byte/753750", "0x80, NACK");
+  await says(view, "i2c/held/650000", "SCL held low");
+  await says(view, "i2c/no-answer/800000", "No answer from 0x2C");
+  await says(view, "i2c/refused/891250", "Byte refused");
+  await says(view, "i2c/short-pulses/890600", "Short pulses ignored");
+  const place = await selected(view, "i2c/byte/891250");
+  if (!place.includes("0xEE, NACK") || !place.includes("place 2")) fail(`the byte refused reads "${place}"`);
+  await view.getByRole("tab", { name: "Text", exact: true }).click();
+  await view.locator('[part~="panel"]').getByText("\\x00hello from 0x50\\n").waitFor();
+  await view.getByRole("tab", { name: "Selected", exact: true }).click();
+
+  // With every edge counted, the short pulse is a clock.
+  const pulses = async (time: string) => {
+    await view.locator(".track-name > button.name").click();
+    await dialog.getByLabel("Ignore pulses shorter than", { exact: true }).fill(time);
+    await save.click();
+    await dialog.waitFor({ state: "hidden" });
+    await decoded(view);
+  };
+  await pulses("0 ns");
+  const counted = await selected(view, "i2c/byte/890600");
+  if (!counted.includes("0xF7, ACK")) fail(`with every edge counted, the byte refused reads "${counted}"`);
+  await pulses("50 ns");
+
+  // Each figure with nothing selected and the panel away.
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+  await view.locator(".panel-open").click();
+  for (const [name, start, end] of [["i2c", 565_000, 790_000], ["i2c-notes", 790_000, 922_000]] as const) {
+    await setWindow(view, start, end);
+    await settled(view);
+    await still(page, page.locator("#view"), f(name));
+  }
 }
 
 /** The viewer's persistence views (site/docs/viewer.md, "Persistence views"): the doc's table, in a

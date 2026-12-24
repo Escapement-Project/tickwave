@@ -566,6 +566,8 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
 
 `parity` and `stop` are choices, so they go in quotes: `stop = 2` is refused. `measure = true` has the decoder measure the rate instead ([Measuring the baud rate](viewer.md#measuring-the-baud-rate)).
 
+An I2C bus takes one table for both its lines, with `inputs = { SCL = "SCL", SDA = "SDA" }`, and decodes without settings. `pulse` is how long a level has to last to count, 50 ns by default, and `held` how long SCL stays low before a note says so, 50 µs by default ([Reading an I2C bus](viewer.md#reading-an-i2c-bus)). Both are times, so they go in quotes with a unit, a pulse of 0 too: `settings = { pulse = "0 ns", held = "1 ms" }`.
+
 ### Writing the decode into the recording
 
 A recording can carry what its decoders give, as its decode record ([Decode record](../../FORMAT.md#decode-record)). That's the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. With a record, a view and `annotations check` don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
