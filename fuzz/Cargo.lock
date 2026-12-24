@@ -425,6 +425,7 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-view",
  "libfuzzer-sys",
+ "serde",
  "serde_json",
  "zip",
  "zstd",
