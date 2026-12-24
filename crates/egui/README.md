@@ -806,7 +806,8 @@ The side panel holds the decode's results, in three tabs:
   its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
-  bytes in memory order. Its ⋯ menu copies the lines, each after its start.
+  bytes in memory order, and so do a UART's bytes, in the order its line sent them. Its ⋯ menu
+  copies the lines, each after its start.
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 
@@ -844,13 +845,14 @@ nothing in it moves as it grows or shrinks, and it scrolls inside itself where i
 screen. Its first control takes the focus as it opens, and what opened it takes the focus back as it
 closes. "Add decoder…" opens it on a list, filtered as you type and ranked as the web viewer's lists
 are, of what can be added, the picks made first while nothing is typed: a decoder reading the
-recording's channels, one reading an analysis already there, or a preset stack. A decoder on an
-analysis is offered while it doesn't read it already, and a stack while not all of it is there.
-Under the list are the sidecar's citations of items of analyses the recipe lacks, and where each
-stands. Taking one shows its form in the same dialog, a section for each decoder of a stack, with
-each port on the channel of its name, and the clock that no channel is named for on the channel with
-clearly the most edges; one added that is there already is refused, saying so. A track added later
-lies right under the one it reads.
+recording's channels, one reading an analysis already there, or a preset, which adds several at once
+and says beside its name what it is: "a stack", or "2 decoders" for a UART's two directions. A
+decoder on an analysis is offered while it doesn't read it already, and a preset while not all of it
+is there. Under the list are the sidecar's citations of items of analyses the recipe lacks, and
+where each stands. Taking one shows its form in the same dialog, a section for each decoder of a
+preset, with each port on the channel of its name, and the clock that no channel is named for on the
+channel with clearly the most edges; one added that is there already is refused, saying so. A track
+added later lies right under the one it reads.
 
 The filtered list is yours to use behind a button of your own, from `panel::pick`: `pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is

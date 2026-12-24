@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_render::{Ask, Colours, Decode, render_with};
@@ -307,6 +307,17 @@ fn fold(
     Ok(())
 }
 
+/// `output::check`, which says of a stream how to write to one.
+fn check_output(output: &Path, reads: [Option<&PathBuf>; 2]) -> Result<()> {
+    let reads = reads.into_iter().flatten().map(PathBuf::as_path);
+    crate::output::check(output, reads).map_err(|e| match e.downcast_ref::<std::io::Error>() {
+        Some(io) if io.kind() == std::io::ErrorKind::InvalidInput => {
+            anyhow!("{e:#}. Leave out -o to write to standard output")
+        }
+        _ => e,
+    })
+}
+
 /// Runs `tickwave render`.
 pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     let format = format_of(asked.format, asked.output.as_deref())?;
@@ -324,6 +335,9 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
         bail!("--scale {}: device px a CSS px, at least 0.25", asked.scale);
     }
     let path = &asked.recording;
+    if let Some(output) = &asked.output {
+        check_output(output, [Some(path), asked.sidecar.as_ref()])?;
+    }
     let (mut file, _, footer) = crate::recording::read_footer(path)?;
     let sidecar = match &asked.sidecar {
         Some(s) => {

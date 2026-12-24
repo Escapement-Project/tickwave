@@ -17,7 +17,7 @@ import type { Analysis, Waiting } from "../src/annotations.ts";
 import { FIRST_READ } from "../src/wasm/protocol.ts";
 import { readFixture } from "../src/fixture-file.ts";
 import { formatLevels, MemorySource } from "../src/memory-source.ts";
-import { edgesWithGaps, gapEnds, isAbort, type Source } from "../src/source.ts";
+import { isAbort, sourceEdges, sourceGapEnds, type Source } from "../src/source.ts";
 import { formatInterval, measureReading, ONE as STEP_ONE, periodStats } from "../src/readouts.ts";
 import { openTickwave, wasm } from "../scripts/node-wasm.ts";
 import { blockRows, layout as tables, leaves, levelRows, range } from "./layout.ts";
@@ -237,7 +237,7 @@ test("a span's periods are worked out beside its edges, as periodStats gives the
       if (e <= s) continue;
       for (const c of [0, 1]) {
         const want = await m.edges(c, s, e);
-        assert.deepEqual(await r.periods(c, s, e), periodStats(want.level, want.ticks, []), `channel ${c}, [${s}, ${e})`);
+        assert.deepEqual(await r.periods(c, s, e), periodStats({ level: want.level, ticks: want.ticks, gapEnds: [], m: STEP_ONE }), `channel ${c}, [${s}, ${e})`);
       }
       spans++;
     }
@@ -317,7 +317,7 @@ test("the burst's 10 million periods, a few distinct values, are counted exactly
   assert.deepEqual(await r.periods(0, 0, length), want);
   // Not vacuous: more periods than the distinct ones counted at most, and the burst's period the
   // median.
-  assert.ok(want.count > 2 ** 21 && want.median === 4, JSON.stringify(want));
+  assert.ok(want.count > 2 ** 21 && want.sourceMedian === 4, JSON.stringify(want));
 });
 
 test("past the distinct periods a span counts, here 8, its count, least, most and mean stay exact, and it has no median", async () => {
@@ -327,8 +327,8 @@ test("past the distinct periods a span counts, here 8, its count, least, most an
   const got = await r.periods(0, 0, 523583100, undefined, { distinctAtMost: 8 });
   // SWCLK's periods are rising edge to rising edge: their ends, the first and the last.
   const rising = Array.from(joined.ticks).filter((_, i) => (joined.level ^ (i & 1)) === 0);
-  assert.deepEqual(got, { count: want.count, median: null, min: want.min, max: want.max, used: want.count, runs: 1, span: rising[rising.length - 1] - rising[0] });
-  assert.ok(want.median !== null);
+  assert.deepEqual(got, { count: want.count, sourceMedian: null, sourceMin: want.sourceMin, sourceMax: want.sourceMax, used: want.count, runs: 1, sourceSpan: rising[rising.length - 1] - rising[0] });
+  assert.ok(want.sourceMedian !== null);
 });
 
 test("every analog and derived channel's coarsest overview holds its least and greatest values: those of all its samples, exactly", async () => {
@@ -1113,7 +1113,7 @@ test("duration: first edge to last, of either polarity, of the edges in [start, 
   const tb = r.info.timebase;
   const duration = async (ch: number, s: number, e: number) => {
     const edges = await r.edges(ch, s, e);
-    return { edges, reading: measureReading("duration", edges.level, edges.ticks, [], tb, STEP_ONE) };
+    return { edges, reading: measureReading("duration", { level: edges.level, ticks: edges.ticks, gapEnds: [], m: STEP_ONE }, tb) };
   };
   // The DPIDR read on SWCLK: its first edge falls at 377094557, its span's start; its last rises
   // at 377140060 (the independent decode). 45,503 ticks.
@@ -1245,22 +1245,22 @@ test("a span's periods end their run at a gap, its end setting the level, the ga
   // rising at 580 and 590 µs, then falling at 705 and rising at 710 and 720 µs. Joined, 705 and
   // 715 µs would rise and a 115 µs period would span the gap.
   const m = await openTickwave("fixtures/middle-gap.tickwave");
-  assert.deepEqual(await m.periods(0, 580_000, 730_000), { count: 2, median: 10_000, min: 10_000, max: 10_000, used: 2, runs: 2, span: 20_000 });
+  assert.deepEqual(await m.periods(0, 580_000, 730_000), { count: 2, sourceMedian: 10_000, sourceMin: 10_000, sourceMax: 10_000, used: 2, runs: 2, sourceSpan: 20_000 });
   // Over spans either side of the gap's ends, the sorted figures of the edges with the gap's end.
   const ma = m.info.channels[0];
-  const gaps = ma.kind === "digital" ? ma.gaps : undefined;
+  assert.ok(ma.kind === "digital");
   const ticks = [0, 580_000, 599_000, 601_000, 699_000, 700_000, 701_000, 720_000, m.info.length];
   for (const s of ticks) {
     for (const e of ticks.filter((e) => e > s)) {
       const joined = await m.edges(0, s, e);
-      assert.deepEqual(await m.periods(0, s, e), sortedStats(joined.level, joined.ticks, gapEnds(gaps, s, e)), `[${s}, ${e})`);
+      assert.deepEqual(await m.periods(0, s, e), sortedStats(joined.level, joined.ticks, sourceGapEnds(ma, s, e)), `[${s}, ${e})`);
     }
   }
   // As the inset and a readout read them, through a source's edges: the same.
   const source = { edges: (c: number, s: number, e: number) => m.edges(c, s, e) } as Source;
-  const read = await edgesWithGaps(source, 0, ma, 580_000, 730_000);
+  const read = await sourceEdges(source, 0, ma, 580_000, 730_000);
   assert.deepEqual(read.gapEnds, [[700_000, 1]]);
-  assert.equal(measureReading("period", read.level, read.ticks, read.gapEnds, m.info.timebase, STEP_ONE)?.note, "mean of 2 periods");
+  assert.equal(measureReading("period", read, m.info.timebase)?.note, "mean of 2 periods");
   // leading-gap.tickwave's A: unknown until 300 µs and high there, falling at 400, 410 and 420 µs
   // and rising at 405 and 415 µs. From the recording's start, one rising edge by 412 µs, one
   // period by 422 µs.
@@ -1269,9 +1269,9 @@ test("a span's periods end their run at a gap, its end setting the level, the ga
   assert.equal((await l.periods(0, 0, 422_000))?.count, 1);
   // A source's edges give no level inside that gap, so a reader starts where the level is known.
   const fromStart = { edges: (c: number, s: number, e: number) => l.edges(c, s, e) } as Source;
-  const got = await edgesWithGaps(fromStart, 0, l.info.channels[0], 0, 422_000);
-  assert.deepEqual([got.level, [...got.ticks], got.gapEnds], [1, [400_000, 405_000, 410_000, 415_000, 420_000], []]);
-  assert.equal(periodStats(got.level, got.ticks, got.gapEnds)?.count, 1);
+  const got = await sourceEdges(fromStart, 0, l.info.channels[0], 0, 422_000);
+  assert.deepEqual([got.level, Array.from(got.ticks), got.gapEnds], [1, [400_000, 405_000, 410_000, 415_000, 420_000], []]);
+  assert.equal(periodStats(got)?.count, 1);
 });
 
 test("a gap that ends where a block starts sets the level there, read from inside that block", async (t) => {

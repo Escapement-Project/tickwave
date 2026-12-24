@@ -15,7 +15,7 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Seen, Until};
-use escapement_tickwave_view::readouts::period_stats;
+use escapement_tickwave_view::readouts::{SourceEdges, period_stats};
 use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Answer, Bytes, Cache, MarkerQuery, NoteLane, Query, Recording};
@@ -598,18 +598,18 @@ fn merge_shared((rec, mut merge, expected): (Recording, Merge, (u64, u64))) -> (
 /// Edges low before the first: the clock's DIO0, 500,000 periods of 192 ticks; or a million
 /// periods, period k 20 + (k × 7919) mod 300,001 ticks, each high for a tick, so 300,001
 /// distinct periods.
-fn period_edges(distinct: bool) -> Vec<i64> {
+fn period_edges(distinct: bool) -> SourceEdges {
+    let edges = |ticks| SourceEdges::new(false, ticks, Vec::new(), Ratio::ONE);
     if !distinct {
-        return clock_edges().collect();
+        return edges(clock_edges().collect());
     }
     let mut t = 100;
-    (0..1_000_000i64)
-        .flat_map(|k| {
-            let rising = t;
-            t += 20 + (k * 7919) % 300_001;
-            [rising, rising + 1]
-        })
-        .collect()
+    let ticks = (0..1_000_000i64).flat_map(|k| {
+        let rising = t;
+        t += 20 + (k * 7919) % 300_001;
+        [rising, rising + 1]
+    });
+    edges(ticks.collect())
 }
 
 // A counter's two passes (`period_stats`): a clock's periods, all one, which it tallies as they
@@ -617,10 +617,10 @@ fn period_edges(distinct: bool) -> Vec<i64> {
 #[library_benchmark]
 #[bench::clock(args = (false,), setup = period_edges)]
 #[bench::distinct(args = (true,), setup = period_edges)]
-fn period_counter(ticks: Vec<i64>) -> Vec<i64> {
-    let stats = period_stats(false, black_box(&ticks), &[]);
-    assert!(black_box(stats).is_some_and(|s| s.median.is_some()));
-    ticks
+fn period_counter(edges: SourceEdges) -> SourceEdges {
+    let stats = period_stats(black_box(&edges));
+    assert!(black_box(stats).is_some_and(|s| s.source_median.is_some()));
+    edges
 }
 
 /// Jittered just opened, and a span of its first 900,000 edges, whose blocks hold fewer than a

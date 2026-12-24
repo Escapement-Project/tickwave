@@ -1,6 +1,6 @@
 // The decoder dialog: one modal dialog for a decoder's ports and settings, adding and editing.
 // "Add decoder…" opens it on a list filtered as the reader types over the wire decoders, the
-// decoders that read an analysis here and the preset stacks; a pick shows its form in the same
+// decoders that read an analysis here and the presets; a pick shows its form in the same
 // dialog. A track's name opens it on that analysis's form, which also says what the analysis is,
 // where its result comes from, what it has decoded or why nothing, and where each alias of its items
 // stands. The form gives each port a channel dropdown with its edges and each setting one control
@@ -322,7 +322,7 @@ export class DecoderDialog {
   // Adding ---------------------------------------------------------------------------------------
 
   /** What can be added: each wire decoder, each decoder that reads an analysis here, and each
-   * preset stack, with its tables on the recording's channels as a form starts them. */
+   * preset, with its tables on the recording's channels as a form starts them. */
   #addable(a: Analyses): Addable[] {
     const wire = a.add.wire.map((w) => ({ id: `wire ${a.decoders[w.decoder]?.name ?? w.label}`, label: w.label, title: `Add ${w.label}`, tables: w.tables, settings: w.settings }));
     const fits = a.add.fits.map((f) => {
@@ -330,7 +330,7 @@ export class DecoderDialog {
       const on = a.analyses[f.analysis];
       return { id: `fit ${f.table.decoder} ${on?.id ?? ""}`, label: `${decoder} on ${on?.label ?? ""}`, title: `Add ${decoder} on ${on?.label ?? ""}`, tables: [f.table], settings: [f.settings] };
     });
-    const presets = a.add.presets.map((p) => ({ id: `preset ${p.name}`, label: p.name, hint: "a stack", title: `Add ${p.name}`, tables: p.tables, settings: p.settings }));
+    const presets = a.add.presets.map((p) => ({ id: `preset ${p.name}`, label: p.name, hint: p.hint, title: `Add ${p.name}`, tables: p.tables, settings: p.settings }));
     return [...wire, ...fits, ...presets];
   }
 
@@ -363,7 +363,7 @@ export class DecoderDialog {
     field.dataset.key = "find";
     field.spellcheck = false;
     field.setAttribute("role", "combobox");
-    field.setAttribute("aria-label", "Find a decoder or a stack");
+    field.setAttribute("aria-label", "Find a decoder or a preset");
     field.setAttribute("aria-autocomplete", "list");
     field.setAttribute("aria-controls", "decoder-dialog-options");
     field.setAttribute("part", "decoder-dialog-find");

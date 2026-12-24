@@ -21,13 +21,13 @@ import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } fro
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
-import { formatInterval, measureReading, type GapEnd } from "../readouts.ts";
+import { formatInterval, measureReading, type SourceEdges } from "../readouts.ts";
 import { laidOut, NOTHING_DECODED, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
 import { overlaysIn } from "../render/overlay.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
-import { edgesWithGaps, isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
+import { isAbort, named, readingStep, sourceEdges, type Ratio, type RecordingInfo } from "../source.ts";
 import { secondsValue, toTicks } from "../time.ts";
 import { browserKey } from "../keys.ts";
 import { tableLabel, windowAtScale } from "../persistence.ts";
@@ -1175,9 +1175,9 @@ export class TickwaveInset extends TickwaveElement {
       return;
     }
     try {
-      const edges = await edgesWithGaps(l.source, ch, l.info.channels[ch], a.start, a.end);
+      const edges = await sourceEdges(l.source, ch, l.info.channels[ch], a.start, a.end);
       if (seq !== this.#measureSeq) return;
-      this.#measure.innerHTML = measureText(a.measure.what, a.measure.channel, edges.level, edges.ticks, edges.gapEnds, l.info);
+      this.#measure.innerHTML = measureText(a.measure.what, a.measure.channel, edges, l.info.timebase);
       this.#fitMeasure();
     } catch (e) {
       if (!isAbort(e)) this.fail(e);
@@ -1388,8 +1388,8 @@ export class TickwaveInset extends TickwaveElement {
     const items: Item[] = [[...name, ["", " "], ["level", f.level], ["", " "], ["figures", f.width]]];
     const a = this.#annotation;
     const start = r.pulse.start;
-    if (a && typeof start === "number") {
-      const d = start - a.start;
+    if (a && start) {
+      const d = start.axis - a.start;
       items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info))], ["", d < 0 ? " before" : " in"]]);
     }
     if (f.period) items.push([["", "period "], ["figures", f.period]]);
@@ -1588,11 +1588,9 @@ export class TickwaveInset extends TickwaveElement {
 }
 
 /** The `measure` readout as HTML, in two parts, the figure and its note: empty when the span says
- * nothing. `gapEnds` are the ends of the channel's gaps in the span. */
-export function measureText(what: MeasureKind, channel: string, level: 0 | 1, ticks: Float64Array, gapEnds: readonly GapEnd[], info: RecordingInfo): string {
-  // To the digit of the channel's own source's tick.
-  const step = readingStep(info, [info.channels.findIndex((c) => c.name === channel)].filter((i) => i >= 0));
-  const r = measureReading(what, level, ticks, gapEnds, info.timebase, step);
+ * nothing. */
+export function measureText(what: MeasureKind, channel: string, edges: SourceEdges, timebase: Ratio): string {
+  const r = measureReading(what, edges, timebase);
   if (r === null) return "";
   return `<span><span class="what">${esc(channel)}</span> ${esc(r.value)}</span><span> <span class="what">${esc(r.note)}</span></span>`;
 }

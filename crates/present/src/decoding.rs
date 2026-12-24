@@ -2053,6 +2053,18 @@ pub fn busiest(channels: &[String], edges: impl Fn(&str) -> Option<u64>) -> Opti
         .map(|(_, c)| c)
 }
 
+/// What an add list says beside a preset's name: a stack where one of its analyses reads another,
+/// else how many decoders it adds side by side.
+pub fn preset_says(preset: &Recipe) -> String {
+    let reads = |i: &recipe::Input| matches!(i, recipe::Input::Analysis(_));
+    let mut inputs = preset.analyses.iter().flat_map(|a| &a.inputs);
+    match (inputs.any(|(_, i)| reads(i)), preset.analyses.len()) {
+        (true, _) => "a stack".to_owned(),
+        (false, 1) => "1 decoder".to_owned(),
+        (false, n) => format!("{n} decoders"),
+    }
+}
+
 /// `recipe` on `channels` as `Recipe::on_channels` starts a form, with each wire decoder's clock
 /// port that no channel is named for on the channel with clearly the most edges (`busiest`), where
 /// no other port of its table is on it.
@@ -2748,6 +2760,18 @@ mod tests {
 
         let mut compressed = WindowBudget::default();
         assert!(!compressed.admit(0, 1, 4 * (768 << 10) + 1));
+    }
+
+    #[test]
+    fn a_preset_is_a_stack_only_where_one_analysis_reads_another() {
+        let presets = escapement_tickwave_decoders::recipe::registry().presets;
+        let says =
+            |name: &str| preset_says(&presets.iter().find(|p| p.name == name).unwrap().recipe);
+        assert_eq!(says("SWD, ADIv5, MEM-AP"), "a stack");
+        assert_eq!(says("UART, both directions"), "2 decoders");
+        let mut one = presets[0].recipe.clone();
+        one.analyses.truncate(1);
+        assert_eq!(preset_says(&one), "1 decoder");
     }
 
     /// The List's line on its span, for each state the decode gives it.

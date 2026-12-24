@@ -5,7 +5,7 @@ use eframe::egui::{self, TextFormat, text::LayoutJob};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
-    PeriodStats, clock_note, format_clock_rate, format_count, format_interval,
+    PeriodStats, clock_note, format_clock_rate, format_count, format_source_interval,
 };
 
 /// What a figure reads before it is read.
@@ -102,22 +102,22 @@ pub fn live(ui: &egui::Ui, id: egui::Id) {
 }
 
 /// Period figures as a readout gives them: their count, least, median and greatest, and the clock
-/// they make, `step` the channel's reading step.
-pub fn period_items(stats: &PeriodStats, timebase: Ratio, step: Ratio) -> Vec<Part> {
-    let interval = |ticks| format_interval(ticks, timebase, step);
-    let median = match stats.median {
-        Some(m) => figures(interval(m)),
+/// they make, `m` the recording's ticks one of the channel's source's lasts.
+pub fn period_items(stats: &PeriodStats, timebase: Ratio, m: Ratio) -> Vec<Part> {
+    let interval = |ticks| format_source_interval(ticks, timebase, m);
+    let median = match stats.source_median {
+        Some(median) => figures(interval(median)),
         None => Part::Held {
             text: NONE.into(),
-            widest: interval(stats.max),
+            widest: interval(stats.source_max),
         },
     };
     let mut parts = Vec::new();
     parts.extend(item("count", format_count(stats.count as i64)));
-    parts.extend(item("min", interval(stats.min)));
+    parts.extend(item("min", interval(stats.source_min)));
     parts.extend([words("median"), median]);
-    parts.extend(item("max", interval(stats.max)));
-    let clock = format_clock_rate(stats, timebase, step);
+    parts.extend(item("max", interval(stats.source_max)));
+    let clock = format_clock_rate(stats, timebase, m);
     parts.extend(item("clock", clock.unwrap_or_else(|| NONE.into())));
     parts.push(words(clock_note(stats)));
     parts
@@ -148,7 +148,7 @@ mod tests {
             counter.edge(tick);
         }
         let stats = counter.stats().unwrap();
-        assert_eq!(stats.median, None);
+        assert_eq!(stats.source_median, None);
         let line = Line(period_items(
             &stats,
             Ratio::integer(1_000_000_000).unwrap(),
@@ -187,6 +187,38 @@ mod tests {
                 figure("20\u{a0}ns"),
                 words(" clock "),
             ]
+        );
+    }
+
+    /// Periods of 1,000 of the source's ticks, each lengthened or shortened by 100 ppm.
+    #[test]
+    fn period_figures_count_the_sources_ticks() {
+        let edges = [0, 250, 1000, 1250, 2000];
+        let mut counter = PeriodCounter::new(false, 8);
+        for tick in edges {
+            counter.edge(tick);
+        }
+        assert!(counter.fences());
+        for tick in edges {
+            counter.again(tick);
+        }
+        let stats = counter.stats().unwrap();
+        let text = |ppm: u64| {
+            let m = Ratio::new(ppm, 10_000).unwrap();
+            let line = Line(period_items(
+                &stats,
+                Ratio::integer(1_000_000_000).unwrap(),
+                m,
+            ));
+            line.text().replace('\u{a0}', " ")
+        };
+        assert_eq!(
+            text(10_001),
+            "count 2 min 1.000 µs median 1.000 µs max 1.000 µs clock 999.9 kHz mean of 2 periods"
+        );
+        assert_eq!(
+            text(9_999),
+            "count 2 min 999.9 ns median 999.9 ns max 999.9 ns clock 1.0001 MHz mean of 2 periods"
         );
     }
 

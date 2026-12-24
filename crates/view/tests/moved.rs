@@ -29,8 +29,8 @@ use escapement_tickwave_view::cursor::{
     AnalogCursor, Budget, DigitalCursor, Exact, Groups, Merge, Seen, Until, timeline_map,
     whole_line,
 };
-use escapement_tickwave_view::probe::{self, EdgeAt, Known, Pulse};
-use escapement_tickwave_view::spans::ChannelPlace;
+use escapement_tickwave_view::probe::{self, EdgeAt, Pulse, known_span};
+use escapement_tickwave_view::spans::{ChannelPlace, Tick};
 use escapement_tickwave_view::{
     Answer, Bytes, Cache, ChannelKind, Drawn, Error, NoteLane, Oversample, Query, Recording,
     StripAnswer,
@@ -93,7 +93,9 @@ struct Placed {
 /// What `known` says, its ticks moved by `by`.
 fn place(p: ChannelPlace<'_>, by: i64) -> Placed {
     match p {
-        ChannelPlace::Digital { start, end, gaps } => Placed {
+        ChannelPlace::Digital {
+            start, end, gaps, ..
+        } => Placed {
             start: start + by,
             end: end + by,
             gaps: (gaps.iter())
@@ -389,10 +391,14 @@ fn one_moved(name: &str, rec: &Recording, c: usize, asked: i64) {
                 );
             }
             both(
-                moved.gap_ends(c, mv(&span, by), &NEVER),
-                rec.gap_ends(c, span.clone(), &NEVER)
-                    .map(|e| e.iter().map(|&(t, l)| (t + by, l)).collect()),
+                moved.source_gap_ends(c, mv(&span, by), &NEVER),
+                rec.source_gap_ends(c, span.clone(), &NEVER),
                 &w("gap ends"),
+            );
+            both(
+                moved.source_edges(c, mv(&span, by), &NEVER),
+                rec.source_edges(c, span.clone(), &NEVER),
+                &w("source edges"),
             );
         }
         both(
@@ -474,18 +480,21 @@ fn one_moved(name: &str, rec: &Recording, c: usize, asked: i64) {
                     next: EdgeAt::Unread,
                 };
                 let edge = |e: EdgeAt| match e {
-                    EdgeAt::Tick(t) => EdgeAt::Tick(t + by),
+                    EdgeAt::Tick(t) => EdgeAt::Tick(Tick {
+                        axis: t.axis + by,
+                        ..t
+                    }),
                     other => other,
                 };
-                let k = rec.known(c).unwrap();
-                let known = Known {
-                    start: k.start(),
-                    end: k.end(),
-                };
-                let moved_known = Known {
-                    start: known.start + by,
-                    end: known.end + by,
-                };
+                let known = |r: &Recording| known_span(&r.known(c).unwrap(), None).unwrap();
+                let (known, moved_known) = (known(rec), known(&moved));
+                // A move leaves a channel's source ticks as they are.
+                assert_eq!(
+                    (known.start.source, known.end.source),
+                    (moved_known.start.source, moved_known.end.source),
+                    "{}",
+                    w("known span")
+                );
                 let mid = a + (b - a) / 2;
                 both(
                     probe::complete_pulse(&moved, c, &unread, mid + by, moved_known, &NEVER),
