@@ -389,24 +389,23 @@ const MASKED: [(u128, usize, usize, u8, bool); 4] = [
 struct Rise {
     at: Tick,
     level: bool,
-    /// Where SWCLK next fell, and where SWDIO first changed.
-    fall: Option<Tick>,
-    change: Option<Tick>,
-    /// The high bits in a row it ends, and those before it.
-    run: u8,
-    prior_run: u8,
     /// Whether it is part of a masked sequence.
     masked: bool,
+    /// Where SWDIO first changed, and whether SWCLK had fallen by then.
+    change: Option<Tick>,
+    late: bool,
+    /// The high bits in a row it ends.
+    #[serde(skip)]
+    run: u8,
 }
 
 const NO_RISE: Rise = Rise {
     at: 0,
     level: false,
-    fall: None,
-    change: None,
-    run: 0,
-    prior_run: 0,
     masked: false,
+    change: None,
+    late: false,
+    run: 0,
 };
 
 /// A transfer as framed: its rises are the first of those held.
@@ -451,15 +450,16 @@ struct Run {
 /// What the wire so far leaves SWD: the rises it has still to frame, and the DP's link state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Link {
-    /// The rises no transfer has taken, and the one before them.
+    /// The rises no transfer has taken, the one before them, and the high bits in a row that one
+    /// ends.
     rises: VecDeque<Rise>,
     before: Option<Tick>,
+    high: u8,
     /// Where the rises start being continuous: the run's start or a gap's end.
     floor: Tick,
-    /// The last 128 bits, the newest in the top bit; the high bits in a row; and how many bits to
-    /// come are masked.
+    /// The last bits held, the newest in the top bit, and how many bits to come are masked.
+    #[serde(skip)]
     recent: u128,
-    high: u8,
     after: u8,
     turnaround: u8,
     /// CTRL/STAT.ORUNDETECT, as the last write to it left it.
@@ -486,7 +486,7 @@ impl EdgeDecoder for Swd {
 
     fn definition() -> Definition {
         Definition::new("swd", 1, schema())
-            .with_versions(4, 3)
+            .with_versions(4, 4)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -517,9 +517,9 @@ impl EdgeDecoder for Swd {
         Link {
             rises: VecDeque::new(),
             before: None,
+            high: 0,
             floor: from.unwrap_or(0),
             recent: 0,
-            high: 0,
             after: 0,
             turnaround: self.turnaround,
             orundetect: self.orundetect,
@@ -537,17 +537,18 @@ impl EdgeDecoder for Swd {
     fn edge(&self, s: &mut Link, e: &Edge, out: &mut Out<'_>) {
         if e.rose(SWCLK) {
             s.push(e.at, e.before(SWDIO));
-            if let Some(t) = s.next(false, &mut None) {
+            if s.rises.len() >= HELD
+                && let Some(t) = s.next(false, &mut None)
+            {
                 self.transfer(s, &t, out);
             }
         }
-        if let Some(r) = s.rises.back_mut() {
-            if e.fell(SWCLK) {
-                r.fall = Some(e.at);
-            }
-            if e.changed(SWDIO) {
-                r.change.get_or_insert(e.at);
-            }
+        // Of a tick's changes, SWCLK's come first.
+        if e.changed(SWDIO)
+            && let Some(r) = s.rises.back_mut()
+            && r.change.is_none()
+        {
+            (r.change, r.late) = (Some(e.at), !e.after(SWCLK));
         }
     }
 
@@ -588,52 +589,81 @@ impl EdgeDecoder for Swd {
         if !s.rises.iter().is_sorted_by_key(|r| r.at) {
             return Err("clock rises out of order");
         }
+        let mut high = s.high;
+        for r in &mut s.rises {
+            high = run_of(high, r.level);
+            r.run = high;
+            s.recent = recent(s.recent, r.level);
+        }
         Ok(())
     }
 }
 
+/// The last bits, `level` the newest.
+fn recent(before: u128, level: bool) -> u128 {
+    before >> 1 | u128::from(level) << 127
+}
+
+/// The high bits in a row that a bit at `level` ends, after a bit that ended `before` of them.
+fn run_of(before: u8, level: bool) -> u8 {
+    match level {
+        true => before.saturating_add(1),
+        false => 0,
+    }
+}
+
 impl Link {
+    /// The high bits in a row that end just before the `k`th rise held.
+    fn high_before(&self, k: usize) -> u8 {
+        match k.checked_sub(1) {
+            Some(k) => self.rises[k].run,
+            None => self.high,
+        }
+    }
+
     fn push(&mut self, at: Tick, level: bool) {
-        let prior_run = self.high;
-        self.high = if level {
-            self.high.saturating_add(1)
-        } else {
-            0
-        };
-        let masked = self.after > 0;
-        self.after = self.after.saturating_sub(1);
         self.rises.push_back(Rise {
             at,
             level,
-            fall: None,
+            masked: self.after > 0,
             change: None,
-            run: self.high,
-            prior_run,
-            masked,
+            late: false,
+            run: run_of(self.high_before(self.rises.len()), level),
         });
-        self.recent = self.recent >> 1 | u128::from(level) << 127;
-        let n = self.rises.len();
-        for &(pattern, len, before, after, reset) in &MASKED {
-            // The rises held are the latest, so where there are `len` they are `recent`'s top.
-            if n < len || reset && self.rises[n - len].prior_run < 50 {
-                continue;
-            }
-            if self.recent >> (128 - len) == pattern {
-                let from = (n - len).saturating_sub(before);
-                self.rises.range_mut(from..n).for_each(|b| b.masked = true);
-                self.after = self.after.max(after);
-            }
+        self.after = self.after.saturating_sub(1);
+        self.recent = recent(self.recent, level);
+        // The newest 16 bits tell the four apart, so at most one is there.
+        let found = (MASKED.iter()).find(|m| self.recent >> (128 - m.1) == m.0);
+        if let Some(&sequence) = found {
+            self.mask(sequence);
         }
+    }
+
+    /// Masks a sequence the last bits end, where the rises held have it whole.
+    #[cold]
+    fn mask(&mut self, (_, len, before, after, reset): (u128, usize, usize, u8, bool)) {
+        let n = self.rises.len();
+        if n < len || reset && self.high_before(n - len) < 50 {
+            return;
+        }
+        let from = (n - len).saturating_sub(before);
+        self.rises.range_mut(from..n).for_each(|b| b.masked = true);
+        self.after = self.after.max(after);
     }
 
     /// Lets the first rise go, which begins no request. One of a line reset's ones sets the
     /// turnaround back to one cycle (DLCR.TURNROUND resets to 0b00).
     fn pass(&mut self) {
-        if let Some(b) = self.rises.pop_front() {
-            self.before = Some(b.at);
-            if b.run >= 50 {
-                self.turnaround = 1;
-            }
+        self.let_go(1);
+        if self.high >= 50 {
+            self.turnaround = 1;
+        }
+    }
+
+    /// Lets the first `n` of the rises held go.
+    fn let_go(&mut self, n: usize) {
+        if let Some(r) = self.rises.drain(..n).next_back() {
+            (self.before, self.high) = (Some(r.at), r.run);
         }
     }
 
@@ -650,8 +680,7 @@ impl Link {
             let b = &self.rises;
             if b.len() < header {
                 while !self.rises.is_empty() && !self.may_begin_a_request() {
-                    let b = self.rises.pop_front();
-                    self.before = b.map(|b| b.at);
+                    self.let_go(1);
                 }
                 if !self.rises.is_empty() {
                     partial.get_or_insert(self.partial_start());
@@ -713,7 +742,7 @@ impl Link {
     /// Lets go of the rises transfer `t` took, and follows the DP's link state where it is an OK
     /// write to the DP whose data's parity held.
     fn take(&mut self, t: &Transfer) {
-        self.before = self.rises.drain(..t.rises()).next_back().map(|r| r.at);
+        self.let_go(t.rises());
         let (1, false, false, Some(w), Some(true)) = (t.ack, t.ap, t.read, t.word, t.parity) else {
             return;
         };
@@ -979,15 +1008,11 @@ fn set_waits(item: &mut Draft<'_>, r: &Run) {
 
 /// Where the probe has the line back after the target's last bit, sampled at rise `last`: at
 /// SWDIO's first change after it, where that comes before SWCLK falls after rise `next`, the one
-/// that ends the turnaround; else at `next`. Only the probe can make that change. A fall not seen
-/// came after every change seen.
+/// that ends the turnaround; else at `next`. Only the probe can make that change.
 fn take_back(r: &[Rise], last: usize, next: usize) -> Tick {
-    let moved = r[last..=next].iter().find_map(|r| r.change);
-    match (moved, r[next].fall) {
-        (Some(m), Some(f)) if m < f => m,
-        (Some(m), None) => m,
-        _ => r[next].at,
-    }
+    let before = r[last..next].iter().find_map(|r| r.change);
+    let early = r[next].change.filter(|_| !r[next].late);
+    before.or(early).unwrap_or(r[next].at)
 }
 
 /// Whether the clock changes within the periods between these rises: one of the periods inside the
