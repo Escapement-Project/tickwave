@@ -62,15 +62,16 @@ tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 A cJTAG Check Packet that resets the controller ends its control level and its scan format on the
 tracks, as a reset escape does. JTAG on cJTAG takes the reset too. It goes to Test-Logic-Reset, or
 to Run-Test/Idle where the controller comes up offline, and a scan the reset interrupts says so. It
-went on from the state before the reset. Each of its bits shows the time it was read at, where it
-said "from upstream".
+went on from the state before the reset. Test-Logic-Reset starts where the reset ends, so its id can
+differ from 0.3.0's. If an annotation cites a TAP state over cJTAG, check it. Each of its bits shows
+the time it was read at, where it said "from upstream".
 
 A window over JTAG stops once nothing more starts in it, whatever is stacked on JTAG. A TAP state
 that runs on past the window shows no end until a window reads as far as its end. An exact window
 read on for that end where JTAG-DP was stacked on JTAG.
 
 The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
-`tickwave decode --record` writes them anew.
+`tickwave decode --record` writes them anew, and smaller.
 
 For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
 edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
