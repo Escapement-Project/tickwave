@@ -320,7 +320,11 @@ impl<'a> Dialog<'a> {
         let room = screen.height() - top - GUTTER - frame.total_margin().sum().y;
         let add = ui.make_persistent_id("tickwave decoder dialog add");
         let id = ui.make_persistent_id("tickwave decoder dialog");
-        let area = Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, top));
+        // Below its dropdowns' lists, which open in the foreground. In one order with it, a list
+        // opened again by a press and release in one frame stays under the dialog.
+        let area = Modal::default_area(id)
+            .order(egui::Order::Middle)
+            .anchor(Align2::CENTER_TOP, vec2(0.0, top));
         let shown = Modal::new(id)
             .area(area)
             .backdrop_color(self.palette.ink.gamma_multiply(0.3))

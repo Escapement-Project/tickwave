@@ -3432,6 +3432,37 @@ fn channels_shown_alike_are_named_by_their_own_names_in_the_dialogs_words() {
     h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
 }
 
+/// The dialog opened again, a port's list opens over it, a press and its release in one frame, as a
+/// quick click between two slow frames is.
+#[test]
+fn a_ports_list_opens_over_the_dialog_each_time() {
+    use egui::accesskit::Role;
+    let mut h = configuring("", 0..1_000_000);
+    for form in ["Add SWD", "Add SWD again"] {
+        super::take_from_list(&mut h, "SWD");
+        let chooser = (h.get_all_by_role(Role::ComboBox).next().expect("a port")).rect();
+        let click = |h: &mut Harness<'_, Configuring>, pos: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            h.event(egui::Event::PointerMoved(pos));
+            h.step();
+            (h.input_mut().events).extend([button(true), button(false)]);
+            h.run_steps(3);
+        };
+        click(&mut h, chooser.center());
+        let list = (h.get_by_label("SWDIO (1,874 edges)")).rect();
+        let layer = |pos| h.ctx.layer_id_at(pos).expect("a layer").id;
+        assert_ne!(layer(list.center()), layer(chooser.center()), "{form}");
+        click(&mut h, list.center());
+        h.get_by_label("Save").click();
+        h.run_steps(3);
+    }
+}
+
 /// Escape in the decoder dialog while one of its dropdowns is open closes the dropdown alone;
 /// pressed again, it closes the dialog, and the focus goes back to the name that opened it.
 #[test]
