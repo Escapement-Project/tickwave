@@ -163,16 +163,17 @@ Open Measurements below the plot to read the visible channels at the cursors. An
 traces show the recorded values at A and B and the difference, B − A. Digital lanes show the pulse
 at A. A dash means there is no value at that position. With B placed too, each digital lane gets a
 line of its periods from A to B: how many, the shortest, the median and the longest, and the clock
-they make.
+they make. A period that ends on the later cursor counts.
 
 Select a span and Measurements gives its start, end and length, each digital lane's edges in it,
 and the periods of the lane chosen beside Periods of, the first lane until you choose another. Each
 analog or derived trace gets its samples in the span, their least, mean and greatest value, and
-their integral over time: charge from a current, energy from a power. A lane whose level isn't known
+their integral over time: charge from a current, energy from a power. Where the span holds no
+measured time, in a pause or over lost samples, those are dashes. A lane whose level isn't known
 somewhere in the span, in a gap, says how many gaps the span holds, since its counts and periods
-leave them out. A figure still being read shows "…". The panel stays as tall as its lines have
-made it until you close the recording, up to almost half the window, and scrolls past that. Copy,
-beside Clear, copies every line the readout shows.
+leave them out. A figure still being read shows "…". The panel stays as tall as its lines have made
+it until you close the recording, up to almost half the window, and scrolls past that. Copy, beside
+Clear, copies every line the readout shows.
 
 ### Day and night
 
