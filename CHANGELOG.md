@@ -59,6 +59,16 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on.
 
+Around lost data, several readings change. In the native viewer, a pixel that holds many edges and
+several gaps no longer counts the same edges once for each gap. In both viewers, a pixel read from
+the overview leaves out its time high where it meets a gap, or where the channel's data starts or
+ends, since the time lost was counted in it. On a page, a cursor where samples were lost or the
+instrument paused shows a dash, as in the native viewer, where it gave the last sample before. The
+label at the pointer gives no value in a pause either.
+
+For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel, and
+`runs::sample_holding` gives the sample whose time holds a tick.
+
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 

@@ -554,7 +554,9 @@ label gives them too, with the pulse's level.
 A pulse's edges can lie far past what the row has read, as on a quiet line zoomed in close. Once
 the pointer rests, the view finds them through the overview, and reads just those. Moving within
 the pulse lets the search go on, and once they're found, the pulse reads at once anywhere in it.
-Where one pixel holds several edges, the label asks for a closer look.
+Where one pixel holds several edges, the label gives their count and how much of the pixel's time
+was high, and asks for a closer look. Read from the overview, it leaves the time high out where the
+pixel meets a gap, or an end of the channel's data. In a pause, an analog channel has no label.
 
 The label sits beside the row it reads, towards the middle of the rows, so it never covers the wave
 there, and the row is washed and its name drawn in ink. A measured pulse's label is centred under
@@ -581,11 +583,12 @@ edge within 6 pixels on the row clicked. A click on the annotation lane, between
 cursor too, on no row's edges.
 
 The readout gives both cursors' times, the interval between them, and each analog channel's value
-at each. That value is the last sample at or before the cursor, to the digit one code step carries,
-and where the recording gives the channel no unit, its line says "no unit". The readout also gives
-each digital channel's pulse at cursor A, with the figures the pointer gives. With B placed, it
-gives each digital channel's periods between the cursors, with the figures a selection gives for
-one channel (below). From the view's first layout, the readout keeps room for cursor A's line, with
+at each. That value is the sample whose time holds the cursor, to the digit one code step carries.
+Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
+the recording gives the channel no unit, its line says "no unit". The readout also gives each
+digital channel's pulse at cursor A, with the figures the pointer gives. With B placed, it gives
+each digital channel's periods between the cursors, with the figures a selection gives for one
+channel (below). From the view's first layout, the readout keeps room for cursor A's line, with
 Clear and a tap's words. The lines a cursor or a selection adds under it grow the readout the first
 time they come, and it keeps the most it has been, so after that no readout, and no Clear, moves
 anything under the view. In a view the page gives a height, that first line comes out of the plot's.

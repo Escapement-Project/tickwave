@@ -6,7 +6,7 @@
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type PulseFigures } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
-import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleAtOrBefore, sourceEdges, spanned, type Ratio } from "../source.ts";
+import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleHolding, sourceEdges, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
@@ -256,7 +256,7 @@ export class Readout {
         // A channel whose breaks are in pages is placed by those an answer at the tick carries.
         const cc = c.paged ? spanned(c, (await l.source.samples(t.index, tick, tick + 1)).listed) : c;
         if (cc.kind !== "analog") return null;
-        const i = sampleAtOrBefore(cc, tick);
+        const i = sampleHolding(cc, tick);
         if (i === null) return null;
         const from = channelSampleTick(cc, i);
         const s = await l.source.samples(t.index, from, from + 1);
